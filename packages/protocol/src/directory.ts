@@ -71,6 +71,8 @@ export const subagentSettings = {
 const randomId = z.string().regex(/^[A-Za-z0-9_-]{22}$/);
 export const scheduleIdSchema = randomId;
 export const webhookIdSchema = randomId;
+/** An open word, or empty for none. Read one that you do not know as none. */
+export const missionColorSchema = z.string().regex(/^[a-z-]{0,32}$/);
 export const runOutcomeSchema = z.enum([
   "starting",
   "started",
@@ -806,6 +808,8 @@ export const entityKinds = {
     data: z.object({
       title: boundedText(100),
       icon: z.string().max(64),
+      /** Absent for none. */
+      color: missionColorSchema.optional(),
       /** `working` or `reached`: an open word. */
       state: z.string().regex(/^[a-z-]{1,32}$/),
       /** The session of the coordinator. */

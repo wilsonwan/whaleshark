@@ -1,9 +1,10 @@
-import { useMemo, type ReactNode } from "react";
+import { useMemo, type CSSProperties, type ReactNode } from "react";
 import { composerColumn } from "../composer";
 import type { View } from "../history";
 import { useSessionReference, type Session } from "../sessions";
 import { PageHeader } from "../shell";
 import { ArchivedBar } from "./ArchivedBar";
+import { tintOf } from "./looks";
 import { useMission, useSessionsOf } from "./use";
 
 /** The chat with the coordinator of a project. */
@@ -27,8 +28,14 @@ export function MissionView({
   if (!shown)
     return <p className="p-5 text-muted">This project is not here. Its computer may be away.</p>;
   const coordinator = sessions.get(session);
+  const { title, color } = shown.row.data;
+  const tint = tintOf(color);
   return (
-    <section aria-label={shown.row.data.title} className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <section
+      aria-label={title}
+      style={tint ? ({ "--user-msg-bg": tint } as CSSProperties) : undefined}
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
+    >
       {coordinator ? (
         chat(coordinator, archived)
       ) : (

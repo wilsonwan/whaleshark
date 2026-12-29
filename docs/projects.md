@@ -8,7 +8,8 @@ enough.
 
 ## Start a project
 
-1. Open **Projects** in the sidebar, or at the bottom on your phone, and press **New project**.
+1. Open **Projects** in the sidebar, or at the bottom on your phone, and press **New project**. On a
+   computer, the plus beside **Projects** in the sidebar does it from anywhere.
 2. Give it a title, and an emoji as its icon if you like.
 3. Write the goal: what is true when the work is done, such as "Three friends use it every day without
    help from me". The coordinator stops when it is reached.
@@ -27,6 +28,72 @@ enough.
   merges when the checks pass, and shows you what can be seen.
 
 Every session of a project uses your account with the agent, like a session you start yourself.
+
+## Find a project
+
+On a computer, **Projects** shows a card for each project. The line under the name says, as far as
+it is true:
+
+- **2 for you**, in amber: so many things wait for you.
+- **3 working**: so many threads work or are queued. Only **working** means that the coordinator does.
+- **Goal reached** or **Archived**.
+- When something last happened in the project, and its computer when you have several.
+
+The name is bold and has a blue dot while there is something you have not read. Press the pin on a
+card to keep the project in a group at the top. Cards that you point at stay where they are until
+the pointer leaves them.
+
+Press the magnifier to search by name. With the button beside it you can sort by the last activity,
+the date a project was created, or the name, and hide the archived projects. The sorting stays on
+this device and does not change the sidebar.
+
+### In the sidebar
+
+The pinned projects stand first, in your own order, and the newest others below them, eight in all.
+A project further down shows as well while it needs you, has something new or is open. The sign at
+the end of a row is the first of these that is true:
+
+- **An amber number**: so many things wait for you.
+- **A dot that moves softly**: the coordinator or a thread works.
+- **A blue dot**: there is something you have not read. Reading the chat clears it on every device.
+
+To put the pinned projects in order, drag a row with the mouse. A project that you drop among them
+is pinned there. With the keyboard, press Alt+Up or Alt+Down on a row, or choose **Move** in its
+menu and press Up, Down and then Enter. The order follows you to your other devices. A new pin
+stands on top.
+
+The arrow beside **Projects** folds the rows. One sign then stands for all of them.
+
+### The menu of a project
+
+The three dots on a card, on a row of the sidebar and above an open project hold everything you can
+do with it. A right click on the card or the row opens the same menu. While it is open, the letter
+at the end of an entry does the same as pressing it.
+
+- **Pin** (P) and **Mark as unread** (U) are the pin and the mark of the chat with the coordinator, so
+  they are the same on every device.
+- **Rename** (R) turns the name into a field. Pressing the name above an open project does the same,
+  and so does F2 on a card or a row. Enter saves, and Escape gives the old name back. If the name
+  changed on another device meanwhile, yours stays in the field with the new one beside it, and Enter
+  saves it.
+- **Icon and colour** is described below.
+- **Change the project** (S) opens the title, the goal, the folders and the limits.
+- **Archive the project** (A) puts it away, see [When it is done](#when-it-is-done).
+
+### Icon and colour
+
+Press the icon beside the name of an open project to choose an emoji and one of nine colours. Each
+choice is saved at once, and **Reset** takes away both. The colour shows behind the icon in the
+list, on the icon in the sidebar and above the chat, and behind your own messages in the chat of the
+project. An emoji keeps its own colours. A colour never means anything: it only helps you to tell
+projects apart.
+
+A computer with an older version of the server offers no colours.
+
+### On your phone
+
+The list on the phone has no search, sorting, pins, colours or order of your own yet. There, a
+project is renamed in **Change the project**, and archiving does not ask first.
 
 ## Follow it
 
@@ -119,7 +186,7 @@ archived ones. Your choices stay on this device and count for all projects.
 
 ## When it needs you
 
-A project that needs you has an amber mark in the sidebar. You get a notice when work needs your
+A project that needs you has an amber number in the sidebar. You get a notice when work needs your
 help or the project reaches its goal. If a subagent asks a question only you can answer, you get
 a notice right away. The coordinator can keep working on other parts while you decide.
 
@@ -135,9 +202,9 @@ When the goal is reached, the coordinator says how it checked that, and may sugg
 next. Press a suggestion to go on with it. You can also choose **Change the project** and save a new
 goal or turn on **Has no end**. The coordinator starts again without a message from you.
 
-To put a project away, choose **Archive the project** in its menu. Its sessions go with it, and the
-automations that they made stop. Nothing is deleted. Under **Projects**, open the archived project to
-read everything in it, such as its rules and memory under **Rules**. On a computer, a bar stands in the
-place of the message box. Press **Bring back** to write, change the rules or answer questions again.
-That also turns on the automations that were on before. Times that passed in the meantime are not made
-up for.
+To put a project away, choose **Archive the project** in its menu. On a computer the app asks first.
+Its sessions stop and go with it, an answer in progress is cut off, and the automations that they made
+stop. Nothing is deleted. Under **Projects**, open the archived project to read everything in it, such
+as its rules and memory under **Rules**. On a computer, a bar stands in the place of the message box.
+Press **Bring back** to write, change the rules or answer questions again. That also turns on the
+automations that were on before. Times that passed in the meantime are not made up for.

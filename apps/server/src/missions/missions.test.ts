@@ -1610,6 +1610,35 @@ test("a stale goal stops the whole edit but a change to another field does not",
   expect(mission).toMatchObject({ title: "Desktop", goal: "Phone" });
 });
 
+test("a colour is kept until it is taken away, and none is the same as empty", async () => {
+  const h = setup();
+  const { id } = await begin(h, { color: "teal" });
+  const short = await watchProject(h, id);
+  await h.ask("missions.update", { id, title: "Shop" });
+  expect(short()).toMatchObject({ title: "Shop", color: "teal" });
+  await h.ask("missions.update", { id, color: "light-green" });
+  expect(short()).toMatchObject({ color: "light-green" });
+  const later = setup({ db: h.db });
+  expect((await later.ask("missions.get", { id })).mission.color).toBe("light-green");
+  const shortLater = await watchProject(later, id);
+  const taken = await later.ask("missions.update", { id, color: "" });
+  expect(taken.mission.color).toBe("");
+  expect(shortLater()).toMatchObject({ title: "Shop" });
+  expect(shortLater()).not.toHaveProperty("color");
+});
+
+test("a colour is checked against what the person saw", async () => {
+  const h = setup();
+  const { id } = await begin(h);
+  const change = (color: string, before: string) =>
+    h.request("missions.update", { id, color, ifUnchanged: { color: before } });
+  expect((await change("pink", "red")).error?.code).toBe("conflict");
+  expect((await change("pink", "")).result?.mission.color).toBe("pink");
+  expect((await change("", "")).error?.code).toBe("conflict");
+  expect((await change("", "pink")).result?.mission.color).toBe("");
+  expect((await change("Red", "")).error?.code).toBe("invalid_params");
+});
+
 test("accepting a coordinator question without text clears it for phones catching up", async () => {
   const h = setup();
   const stamp = { at: h.clock.now(), count: 1, by: "00000000000a-1" };

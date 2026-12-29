@@ -1,6 +1,7 @@
 import {
   missionIdSchema,
   missionEditsFeature,
+  missionLooksFeature,
   missionsFeature,
   missionThreadsFeature,
   missionUsageFeature,
@@ -38,6 +39,11 @@ const lost = "The connection was lost. Check before you try again.";
 
 export const tooOld = "The server on this connection is too old for projects.";
 
+type Edits = NonNullable<Params<"missions.update">["ifUnchanged"]>;
+
+const comparable = (values: Edits, key: keyof Edits) =>
+  JSON.stringify(key === "color" ? (values.color ?? "") : values[key]);
+
 /** The missions of one computer. The rows come with the directory, and the rest is read when shown. */
 export function createMissions(request: Request) {
   let rows: ReadonlyMap<string, MissionRow> = new Map();
@@ -46,13 +52,14 @@ export function createMissions(request: Request) {
   let checksEdits = false;
   let hasThreads = false;
   let hasUsage = false;
+  let hasLooks = false;
   let generation = 0;
   const details = new Map<string, MissionDetail>();
   const failures = new Map<string, string>();
   const reading = new Set<string>();
   const wanted = new Map<string, number>();
   const listeners = new Set<() => void>();
-  const read = () => ({ rows, connection, supported });
+  const read = () => ({ rows, connection, supported, hasLooks });
   let snapshot = read();
 
   function publish() {
@@ -64,6 +71,7 @@ export function createMissions(request: Request) {
     checksEdits = hasFeature(status, missionEditsFeature);
     hasThreads = hasFeature(status, missionThreadsFeature);
     hasUsage = hasFeature(status, missionUsageFeature);
+    const looks = hasFeature(status, missionLooksFeature);
     const next =
       status.source === "sample"
         ? 0
@@ -72,10 +80,11 @@ export function createMissions(request: Request) {
           : undefined;
     const has =
       hasFeature(status, missionsFeature) || (next === undefined && supported && rows.size > 0);
-    if (next === connection && has === supported) return;
+    if (next === connection && has === supported && looks === hasLooks) return;
     if (next !== connection) generation++;
     connection = next;
     supported = has;
+    hasLooks = looks;
     publish();
     if (next !== undefined) for (const id of wanted.keys()) void load(id);
   }
@@ -117,7 +126,7 @@ export function createMissions(request: Request) {
       const current = details.get(id)?.mission;
       if (current && ifUnchanged) {
         for (const key of Object.keys(ifUnchanged) as (keyof typeof ifUnchanged)[]) {
-          if (JSON.stringify(current[key]) !== JSON.stringify(ifUnchanged[key]))
+          if (comparable(current, key) !== comparable(ifUnchanged, key))
             throw new MissionError(
               "This project changed elsewhere. Reopen it to see the latest values.",
               "conflict",

@@ -109,7 +109,8 @@ import {
   repo,
   type FolderTree,
 } from "./mock-folders";
-import { moved, putBack, removedFrom, type Removed } from "./queue-order";
+import { moved } from "../ui/reorder";
+import { putBack, removedFrom, type Removed } from "./queue-order";
 import { mockUploads, sampleCommands, sampleMatches, sampleSkills } from "./mock-inputs";
 import type { SearchInside } from "./conversation-search";
 import { moving, type ContextFigure, type Project, type Session, type SessionState } from "./model";

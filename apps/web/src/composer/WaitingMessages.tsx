@@ -19,7 +19,6 @@ import {
   appFailures,
   hasFeature,
   mayHaveArrived,
-  moved,
   putBack,
   ready,
   useConnection,
@@ -48,7 +47,7 @@ import {
 } from "./drafts";
 import type { useQueue } from "./queue";
 import { inConversation, useRemovals, waitForQueue, type Removal } from "./removals";
-import { useReorder } from "./reorder";
+import { moved, useReorder } from "../ui/reorder";
 import { waitingWord } from "./waiting-word";
 import { EditedRow, RemovedRow, rowTextLimit, WaitingRow, type RowActions } from "./WaitingRow";
 
@@ -319,7 +318,7 @@ export function WaitingMessages({
         here.length > 1 && {
           move: {
             place: `${at + 1} of ${here.length}`,
-            drag: () => drag(entry),
+            drag: (event) => drag(entry, event),
             step: (by: -1 | 1) => step(entry, by),
           },
         }),

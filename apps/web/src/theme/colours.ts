@@ -187,7 +187,8 @@ export function derive(theme: ColourTheme) {
   );
   const text = adjust(primary, ink, (value) => controlsReadable(surface, value, sidebar));
   const accent = foreground(theme.accent);
-  const tint = (amount: number) => readable(mix(surface, accent, amount), paper, limit, 1);
+  const tint = (amount: number, colour = accent) =>
+    readable(mix(surface, colour, amount), paper, limit, 1);
   const textLimit = (dark ? Math.max : Math.min)(limit, controlLimit(surface, text, sidebar));
   const secondary = (amount: number) => readable(mix(text, surface, amount), ink, textLimit);
   const muted = secondary(0.32);
@@ -213,7 +214,9 @@ export function derive(theme: ColourTheme) {
       )
     )
       tokens[key] = foreground(value);
-    if (/^--(chart-|time-|usage-)/.test(key)) tokens[key] = readable(value, ink, limit, 3);
+    if (/^--(chart-|time-|usage-|look-\w+$)/.test(key))
+      tokens[key] = readable(value, ink, limit, 3);
+    if (/^--look-\w+-soft$/.test(key)) tokens[key] = tint(0.15, base[key.slice(0, -5)]);
   }
   const adjusted = { ...theme, background, surface, text, accent };
   return { tokens, adjusted, changed: fields.some((key) => adjusted[key] !== theme[key]) };

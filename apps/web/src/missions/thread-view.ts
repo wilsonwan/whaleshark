@@ -1,7 +1,5 @@
-import { useSyncExternalStore } from "react";
+import { isRecord, keptOnDevice, oneOf, yesNo } from "./kept";
 import { groupNames, type GroupKey } from "./thread-groups";
-
-const storageKey = "whaleshark.project-threads";
 
 export const groupings = [
   { value: "state", label: "State" },
@@ -38,22 +36,8 @@ interface Kept {
   open: Folds;
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null;
-
-const oneOf = <Value>(options: readonly { value: Value }[], value: unknown, initial: Value) =>
-  options.find((option) => option.value === value)?.value ?? initial;
-
-const yesNo = (value: unknown, initial: boolean) => (typeof value === "boolean" ? value : initial);
-
-function parsed(text: string | null): Kept {
-  let value: unknown;
-  try {
-    value = JSON.parse(text ?? "null");
-  } catch {
-    value = null;
-  }
-  const { view, open } = isRecord(value) ? value : {};
+const kept = keptOnDevice("whaleshark.project-threads", (stored): Kept => {
+  const { view, open } = isRecord(stored) ? stored : {};
   const { group, sort, resolved, archived } = isRecord(view) ? view : {};
   const folds: Folds = {};
   for (const key of Object.keys(groupNames) as GroupKey[]) {
@@ -69,66 +53,19 @@ function parsed(text: string | null): Kept {
     },
     open: folds,
   };
-}
-
-const listeners = new Set<() => void>();
-/** What storage did not take, for as long as the window is open. */
-let unsaved: string | undefined;
-let last: { text: string | null; kept: Kept } | undefined;
-
-function storedText() {
-  if (unsaved !== undefined) return unsaved;
-  try {
-    return localStorage.getItem(storageKey);
-  } catch {
-    return null;
-  }
-}
-
-function read(): Kept {
-  const text = storedText();
-  if (last?.text !== text || !last) last = { text, kept: parsed(text) };
-  return last.kept;
-}
-
-function announce() {
-  for (const listener of listeners) listener();
-}
-
-function keep(next: Partial<Kept>) {
-  const text = JSON.stringify({ ...read(), ...next });
-  try {
-    localStorage.setItem(storageKey, text);
-    unsaved = undefined;
-  } catch {
-    unsaved = text;
-  }
-  announce();
-}
-
-function changedElsewhere({ key }: StorageEvent) {
-  if (key === null || key === storageKey) announce();
-}
-
-function subscribe(listener: () => void) {
-  if (!listeners.size) window.addEventListener("storage", changedElsewhere);
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-    if (!listeners.size) window.removeEventListener("storage", changedElsewhere);
-  };
-}
+});
 
 const closedAtFirst: ReadonlySet<GroupKey> = new Set(["resolved", "archived"]);
 
 /** How the person looks at the threads of every project, kept on this device. */
 export function useThreadView() {
-  const { view, open } = useSyncExternalStore(subscribe, read, read);
+  const { view, open } = kept.use();
   const isOpen = (group: GroupKey) => open[group] ?? !closedAtFirst.has(group);
   return {
     view,
-    change: (next: Partial<ThreadView>) => keep({ view: { ...read().view, ...next } }),
+    change: (next: Partial<ThreadView>) => kept.keep({ view: { ...kept.read().view, ...next } }),
     isOpen,
-    fold: (group: GroupKey) => keep({ open: { ...read().open, [group]: !isOpen(group) } }),
+    fold: (group: GroupKey) =>
+      kept.keep({ open: { ...kept.read().open, [group]: !isOpen(group) } }),
   };
 }

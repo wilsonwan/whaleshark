@@ -1,44 +1,71 @@
-import { Archive, ArchiveRestore, Ellipsis, PanelBottom, PencilLine, Settings } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { Ellipsis, PanelBottom, Settings } from "lucide-react";
+import { useRef, useState, type ReactNode } from "react";
 import { commandById, runCommand } from "../commands";
 import { currentView, useHistory } from "../history";
 import { panesInMenu, projectOverlay, useLayout } from "../layout";
 import { IconButton } from "../ui/IconButton";
 import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
-import { useCall } from "./act";
-import { EditMission } from "./EditMission";
+import { archive, markUnread, pin, type Project } from "./acts";
+import { doInHeader } from "./in-header";
+import { ProjectItems } from "./ProjectItems";
+import { ProjectLayer, type LayerKind } from "./ProjectLayer";
 import { Failure } from "./rows";
-import { useMission, type ShownMission } from "./use";
+import { useProject } from "./use";
 
 /** What the header of a project offers. `children` are the items of its chat. */
 export function MissionMenu({ children }: { children?: ReactNode }) {
   const view = currentView(useHistory());
-  const shown = useMission(view.kind === "mission" ? view.id : "");
-  return shown ? <Items shown={shown}>{children}</Items> : null;
+  const project = useProject(
+    view.kind === "mission" ? view.machine : "",
+    view.kind === "mission" ? view.id : "",
+  );
+  return project ? (
+    <Items key={project.key} project={project}>
+      {children}
+    </Items>
+  ) : null;
 }
 
-function Items({ shown, children }: { shown: ShownMission; children: ReactNode }) {
-  const { store, row, detail, offline } = shown;
+function Items({ project, children }: { project: Project; children: ReactNode }) {
   const { window } = useLayout();
-  const { busy, failure, call } = useCall(store);
-  const [editing, setEditing] = useState(false);
   const bottomPane = commandById("layout.bottom");
-  const archived = row.data.archivedAt !== null;
-  const cannotChange = !detail || offline || archived;
-  const { id } = row;
+  const opener = useRef<HTMLButtonElement>(null);
+  const gear = useRef<HTMLButtonElement>(null);
+  const [layer, setLayer] = useState<{ kind: LayerKind; from: typeof opener }>();
+  const [failure, setFailure] = useState("");
+  const isElsewhere = useRef(false);
+  const { key } = project;
+  const run = (work: Promise<string>) => {
+    setFailure("");
+    void work.then(setFailure);
+  };
+  /** Does what takes the focus itself, so that the closing menu leaves it alone. */
+  const leaveTo = (next: () => void) => {
+    isElsewhere.current = true;
+    next();
+  };
   return (
     <>
       <Failure>{failure}</Failure>
       {!projectOverlay(window) && (
         <IconButton
+          ref={gear}
           label="Change the project"
           icon={<Settings />}
           className="order-2"
-          disabled={cannotChange}
-          onClick={() => setEditing(true)}
+          disabled={project.isAway || project.isBusy || project.data.archivedAt !== null}
+          onClick={() => setLayer({ kind: "change", from: gear })}
         />
       )}
-      <Menu trigger={<IconButton label="Project menu" icon={<Ellipsis />} className="order-3" />}>
+      <Menu
+        trigger={
+          <IconButton ref={opener} label="Project menu" icon={<Ellipsis />} className="order-3" />
+        }
+        finalFocus={() => !isElsewhere.current}
+        onOpenChange={(open) => {
+          if (open) isElsewhere.current = false;
+        }}
+      >
         {panesInMenu(window) && (
           <MenuItem
             icon={<PanelBottom />}
@@ -49,20 +76,29 @@ function Items({ shown, children }: { shown: ShownMission; children: ReactNode }
           </MenuItem>
         )}
         {children}
-        <MenuSeparator />
-        <MenuItem icon={<PencilLine />} disabled={cannotChange} onClick={() => setEditing(true)}>
-          Change the project
-        </MenuItem>
-        <MenuItem
-          icon={archived ? <ArchiveRestore /> : <Archive />}
-          disabled={offline || busy}
-          onClick={() => void call("missions.archive", { id, archived: !archived })}
-        >
-          {archived ? "Bring back" : "Archive the project"}
-        </MenuItem>
+        {children || panesInMenu(window) ? <MenuSeparator /> : null}
+        <ProjectItems
+          project={project}
+          doing={{
+            pin: (isPinned) => run(pin(project, isPinned)),
+            markUnread: (unread) => run(markUnread(project, unread)),
+            rename: () => leaveTo(() => doInHeader({ doing: "rename", key })),
+            look: () => leaveTo(() => doInHeader({ doing: "look", key })),
+            change: () => leaveTo(() => setLayer({ kind: "change", from: opener })),
+            archive: () => leaveTo(() => setLayer({ kind: "archive", from: opener })),
+            bringBack: () => run(archive(project, false)),
+          }}
+        />
       </Menu>
-      {editing && detail && (
-        <EditMission store={store} mission={detail.mission} onClose={() => setEditing(false)} />
+      {layer && (
+        <ProjectLayer
+          kind={layer.kind}
+          project={project}
+          anchor={() => layer.from.current}
+          opener={() => layer.from.current}
+          onArchive={() => run(archive(project, true))}
+          onClose={() => setLayer(undefined)}
+        />
       )}
     </>
   );

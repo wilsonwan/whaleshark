@@ -130,6 +130,25 @@
 
   --user-msg-bg: light-dark(#dfeaff, #1a3050);
 
+  --look-grey: light-dark(#5f6775, #a3adbc);
+  --look-red: light-dark(#c22f35, #f2797a);
+  --look-orange: light-dark(#b85309, #ef9354);
+  --look-brown: light-dark(#80592c, #c9a170);
+  --look-green: light-dark(#237a45, #5fc584);
+  --look-teal: light-dark(#0b7b80, #4cc3c5);
+  --look-blue: light-dark(#2b62d0, #6fa5f7);
+  --look-purple: light-dark(#7547c2, #b093f5);
+  --look-pink: light-dark(#b8357f, #ee86ba);
+  --look-grey-soft: light-dark(#e6e9ee, #272e38);
+  --look-red-soft: light-dark(#fde6e6, #46232a);
+  --look-orange-soft: light-dark(#fdeadb, #40271a);
+  --look-brown-soft: light-dark(#f1e8dc, #372d21);
+  --look-green-soft: light-dark(#def2e4, #193425);
+  --look-teal-soft: light-dark(#daf1f1, #143236);
+  --look-blue-soft: light-dark(#dfeaff, #1a3050);
+  --look-purple-soft: light-dark(#ece5fb, #31274f);
+  --look-pink-soft: light-dark(#fbe4f0, #432440);
+
   --syn-kw: light-dark(#7c3aed, #c4b5fd);
   --syn-fn: light-dark(#1d5bd6, #7dd3fc);
   --syn-str: light-dark(#0f766e, #6ee7b7);

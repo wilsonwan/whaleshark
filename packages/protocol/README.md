@@ -3284,6 +3284,14 @@ of projects; the coordinator works in the first), an agent and model for the
   memory. With an `ifUpdatedAt` that is not the current one, a write gives
   `conflict`. `index.md` goes to every session at its start.
 
+A server that announces `mission-looks` also keeps a `color`: a word of
+lower-case letters and hyphens, at most 32, or empty for none. The apps know
+`grey`, `red`, `orange`, `brown`, `green`, `teal`, `blue`, `purple` and `pink`,
+and show any other as none. The server does not check the word. Absent and empty
+are the same, also in `ifUnchanged`. Send it only to a server that announces
+`mission-looks`: an older one drops it. No client has to announce anything to
+receive it, in the results and in the entity `mission`.
+
 The entity `mission` says in short how it stands. `needsYou` counts the open
 asks and the open requests of all its sessions. A new `updatedAt` says that
 `missions.get` returns something else.

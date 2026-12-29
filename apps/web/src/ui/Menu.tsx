@@ -20,6 +20,25 @@ export interface MenuProps {
 
 const popup = "floating-layer min-w-52 overflow-y-auto rounded-card p-1";
 
+type PopupKey = Parameters<NonNullable<BaseMenu.Popup.Props["onKeyDown"]>>[0];
+
+/**
+ * In a menu with an item that has a `letter`, a letter presses its item. Base UI would move the
+ * highlight to the next label that begins with it.
+ */
+function pressLetter(event: PopupKey) {
+  const menu = event.currentTarget;
+  if (event.key.length !== 1 || event.key === " ") return;
+  if (event.ctrlKey || event.altKey || event.metaKey || event.nativeEvent.isComposing) return;
+  if (!(event.target instanceof Node && menu.contains(event.target))) return;
+  const items = [...menu.querySelectorAll<HTMLElement>("[data-letter]")];
+  if (!items.length) return;
+  event.preventDefault();
+  event.preventBaseUIHandler();
+  const item = items.find(({ dataset }) => dataset.letter === event.key.toUpperCase());
+  if (item && !item.hasAttribute("data-disabled")) item.click();
+}
+
 export function Menu({
   trigger,
   children,
@@ -43,6 +62,7 @@ export function Menu({
         <BaseMenu.Positioner sideOffset={4} align={align} className="z-50 outline-none">
           <BaseMenu.Popup
             finalFocus={finalFocus && noted(finalFocus)}
+            onKeyDown={pressLetter}
             className={cx(
               popup,
               "max-h-(--available-height)",
@@ -85,6 +105,7 @@ export function AnchoredMenu({ open, onClose, anchor, finalFocus, children }: An
         >
           <BaseMenu.Popup
             finalFocus={noted(finalFocus)}
+            onKeyDown={pressLetter}
             className={cx(popup, "max-h-[calc(100dvh-10px)] max-w-80")}
           >
             {children}
@@ -136,6 +157,8 @@ export interface MenuItemProps extends Omit<BaseMenu.Item.Props, "className" | "
   icon?: ReactNode;
   /** A keyboard shortcut shown at the end of the item. */
   hint?: string;
+  /** A capital letter that presses the item while the menu is open. It is shown at the end. */
+  letter?: string;
   /** A second line under the label, in smaller, muted text. */
   detail?: ReactNode;
   /** A short muted word or figure at the end of the item. */
@@ -143,12 +166,17 @@ export interface MenuItemProps extends Omit<BaseMenu.Item.Props, "className" | "
   children: ReactNode;
 }
 
-export function MenuItem({ icon, hint, detail, end, children, ...props }: MenuItemProps) {
+export function MenuItem({ icon, hint, letter, detail, end, children, ...props }: MenuItemProps) {
   return (
-    <BaseMenu.Item {...props} className={item}>
+    <BaseMenu.Item {...props} data-letter={letter} aria-keyshortcuts={letter} className={item}>
       <ItemBody lead={icon} hint={hint} detail={detail} end={end}>
         {children}
       </ItemBody>
+      {letter ? (
+        <span aria-hidden className="flex">
+          <KeyHint className="min-w-5 justify-center">{letter}</KeyHint>
+        </span>
+      ) : null}
     </BaseMenu.Item>
   );
 }

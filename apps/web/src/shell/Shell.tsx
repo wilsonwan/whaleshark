@@ -22,6 +22,7 @@ import {
   MissionsPage,
   MissionView,
   MissionTitle,
+  NewProject,
   ProjectPane,
   SidebarMissions,
   useHasMission,
@@ -572,7 +573,7 @@ function ViewMenu({ children }: { children?: ReactNode }) {
 const headerColumns: Partial<Record<View["kind"], string>> = {
   new: "basis-[712px] px-2.5",
   project: "basis-[712px] px-6",
-  missions: "basis-[712px] px-3.5",
+  missions: "basis-240 px-3.5",
   usage: "basis-372 px-6.5",
   session: "conversation-column basis-full px-[calc(16px-1.5*var(--spacing))]",
 };
@@ -1134,6 +1135,9 @@ export function Shell({
   return (
     <PageProvider desktop={pages} session={context?.session ?? null}>
       <HelpDialogs />
+      <SourceProvider source={directory ?? scope}>
+        <NewProject />
+      </SourceProvider>
       <GettingStarted gitFor={gitFor} />
       <WorktreeDialogs gitFor={gitFor} view={shown?.session.id}>
         <MoveDialogs source={directory ?? scope}>{layout}</MoveDialogs>

@@ -26,7 +26,7 @@ export interface RowActions {
   sendBlocked?: string;
   remove: () => void;
   /** Absent when there is nothing to move it past. */
-  move?: { place: string; drag: () => void; step: (by: -1 | 1) => void };
+  move?: { place: string; drag: (event: { clientY: number }) => void; step: (by: -1 | 1) => void };
 }
 
 const rowLook = "flex min-h-8 shrink-0 items-center gap-1 text-small";
@@ -87,7 +87,7 @@ export function WaitingRow({
               move.step(by);
             }}
             onPointerDown={(event) => {
-              if (event.button === 0) move.drag();
+              if (event.button === 0) move.drag(event);
             }}
           />
         )}

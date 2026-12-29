@@ -1021,7 +1021,7 @@ export class Missions {
   #publish(id: string): void {
     const mission = this.#store.find(id);
     if (!mission) return;
-    const { title, icon, state, seenAt, createdAt, updatedAt, archivedAt } = mission;
+    const { title, icon, color, state, seenAt, createdAt, updatedAt, archivedAt } = mission;
     const parts = this.#store.parts(id);
     const decisions = this.#store.decisions(id);
     const waiting = this.#conversation
@@ -1033,6 +1033,7 @@ export class Missions {
       data: {
         title,
         icon,
+        ...(color && { color }),
         state,
         session: this.#coordinator(id)?.session ?? null,
         done: parts.filter((part) => part.state === "done").length,
@@ -1286,7 +1287,11 @@ export class Missions {
       throw new MethodError(errorCode.notAllowed, "Keep the coordinator’s folder first.");
     const current = this.#store.get(id);
     if (ifUnchanged) {
-      const visible = { ...current, folders: this.#folders(current).map((folder) => folder.id) };
+      const visible = {
+        ...current,
+        color: current.color ?? "",
+        folders: this.#folders(current).map((folder) => folder.id),
+      };
       for (const key of Object.keys(ifUnchanged) as (keyof typeof ifUnchanged)[]) {
         if (!isDeepStrictEqual(visible[key], ifUnchanged[key]))
           throw new MethodError(

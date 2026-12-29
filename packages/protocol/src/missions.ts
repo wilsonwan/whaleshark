@@ -2,6 +2,7 @@ import { z } from "zod";
 import { agentIdSchema } from "./agent-identity.ts";
 import {
   entityIdSchema,
+  missionColorSchema,
   missionIdSchema,
   missionThreadSchema,
   modelIdSchema,
@@ -19,6 +20,7 @@ import { usageFiguresSchema } from "./usage.ts";
  */
 export const missionsFeature = "missions";
 export const missionEditsFeature = "mission-edits";
+export const missionLooksFeature = "mission-looks";
 export const missionThreadsFeature = "mission-threads";
 export const missionUsageFeature = "mission-usage";
 export const missionThreadItemsFeature = "mission-thread-items";
@@ -82,10 +84,29 @@ export const missionAgentSchema = z
   .refine(({ model, thinkingLevel }) => model !== null || thinkingLevel === null);
 export type MissionAgent = z.output<typeof missionAgentSchema>;
 
+/**
+ * The colours that the apps show. A server takes any other word too, and an app shows one that it
+ * does not know as none.
+ */
+export const missionColors = [
+  "grey",
+  "red",
+  "orange",
+  "brown",
+  "green",
+  "teal",
+  "blue",
+  "purple",
+  "pink",
+] as const;
+export type MissionColor = (typeof missionColors)[number];
+
 const definition = z.object({
   title: oneLine(missionLimits.title),
   /** An emoji, or empty for none. */
   icon: freeText(missionLimits.icon),
+  /** One of `missionColors`, or a word of a later app. Absent and empty are both none. */
+  color: missionColorSchema.optional(),
   goal: boundedText(missionLimits.goal).refine((text) => /\S/u.test(text)),
   /** A mission without an end is never reached. */
   endless: z.boolean(),

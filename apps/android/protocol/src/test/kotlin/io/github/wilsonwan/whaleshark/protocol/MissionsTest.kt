@@ -243,15 +243,15 @@ class MissionsTest {
     }
 
     @Test
-    fun theCallsAreThoseOfTheDesktop() {
-        val sent = params("missions.create").first()
+    fun theCallsAreThoseOfTheDesktopWithoutColours() {
+        val sent = JsonObject(params("missions.create").first() - "color")
         val mission = detail().mission
         assertEquals(sent, Missions.create(mission.plan.copy(mode = PermissionMode.AUTO)).params)
 
         val plan = mission.plan
         assertNull(Missions.change(id, plan, plan.copy(coordinator = MissionAgent("other"))))
         assertEquals(
-            params("missions.update"),
+            params("missions.update").filterNot { "color" in it },
             listOf(
                     plan.copy(rules = "- Decide by yourself."),
                     plan.copy(

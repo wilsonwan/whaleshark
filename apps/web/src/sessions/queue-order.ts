@@ -40,14 +40,3 @@ export function putBack(
   if (restore === undefined) return rows;
   return rows.filter(({ id }) => id === restore || !removed.some(({ entry }) => entry.id === id));
 }
-
-/** The entries with `entry` right before the one with the id, or at the end for null. */
-export function moved(
-  entries: readonly QueueEntry[],
-  entry: QueueEntry,
-  before: string | null,
-): readonly QueueEntry[] {
-  const others = entries.filter(({ id }) => id !== entry.id);
-  const at = others.findIndex(({ id }) => id === before);
-  return others.toSpliced(at === -1 ? others.length : at, 0, entry);
-}
