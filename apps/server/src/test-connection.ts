@@ -47,6 +47,12 @@ export function memoryDatabase(): DatabaseSync {
   return db;
 }
 
+const testSearch: NonNullable<HandlerOptions["search"]> = {
+  find: () => Promise.reject(new Error("These tests search no conversations")),
+  refresh: () => {},
+  close: () => Promise.resolve(),
+};
+
 export interface HandlerSetupOptions {
   forwardSocket?: HandlerOptions["forwardSocket"];
   grant?: import("./tools/endpoint.ts").SessionTools["grant"];
@@ -143,6 +149,7 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
       environment: options.environment ?? serverEnvironmentReader,
       gitHubTool: options.gitHubTool,
       dictation: fakeDictation,
+      search: testSearch,
       tools: firstTools(),
       ...(options.reader ? { reader: options.reader } : {}),
       ...(options.clock ? { clock: options.clock } : {}),

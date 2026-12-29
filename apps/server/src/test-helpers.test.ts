@@ -9,6 +9,7 @@ import { maxItemBytes as limitMaxItemBytes } from "@whaleshark/protocol/timeline
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { AgentProcess, killGraceMs } from "./agent-process.ts";
 import { finishWork } from "./server.ts";
+import { setupHandlers } from "./test-connection.ts";
 import { MemoryProcesses, TestClock } from "./test-sessions.ts";
 import { storedFiles } from "./test-support.ts";
 
@@ -228,4 +229,19 @@ test("storedFiles gives every file that stays, while others come and go", async 
 
 test("storedFiles gives nothing for a folder that is not there", () => {
   expect(storedFiles(join(tempFolder("ws-stored-"), "missing"))).toEqual([]);
+});
+
+test("setupHandlers starts no worker thread, however long the test file runs", async () => {
+  const started = vi.fn();
+  process.on("worker", started);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    for (let server = 0; server < 3; server++) setupHandlers();
+    vi.advanceTimersByTime(60_000);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(started).toHaveBeenCalledTimes(0);
+  } finally {
+    vi.useRealTimers();
+    process.off("worker", started);
+  }
 });

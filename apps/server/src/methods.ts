@@ -296,6 +296,8 @@ export interface HandlerOptions {
   linkedWork?: (work: LinkedWork) => Pick<ComputerLinks, "computers" | "awaySessions">;
   /** What runs Git. A runner of the server's own unless a test gives a fake. */
   runGit?: RunGit;
+  /** What searches the conversations. A thread of the server's own unless a test gives a stand-in. */
+  search?: Pick<ConversationSearch, "find" | "refresh" | "close">;
   /** The clock of the sessions. The system's unless a test gives a fake. */
   sessionClock?: SessionClock;
   idleCloseMs: number;
@@ -1420,13 +1422,15 @@ function serverHandlers(
     now: () => sessionClock.now(),
     log: parts.log,
   });
-  const search = new ConversationSearch({
-    dataDir: parts.dataDir,
-    clock: sessionClock,
-    log: parts.log,
-    sessions: (ids) => sessions.read({ sessions: ids }),
-    epoch: () => parts.directory.epoch,
-  });
+  const search =
+    options.search ??
+    new ConversationSearch({
+      dataDir: parts.dataDir,
+      clock: sessionClock,
+      log: parts.log,
+      sessions: (ids) => sessions.read({ sessions: ids }),
+      epoch: () => parts.directory.epoch,
+    });
   parts.onStop(() => search.close());
   const schedules = new Schedules({
     ...parts,
