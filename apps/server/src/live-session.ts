@@ -53,7 +53,7 @@ export type GivenInput =
       text: string;
       attachments: readonly StoredAttachment[];
     }
-  | { kind: "compact" };
+  | { kind: "compact"; again?: { words?: string } };
 
 /** `own` is a turn that the agent began by itself. */
 export type TurnInput = GivenInput | { kind: "own"; after?: BackgroundWork };

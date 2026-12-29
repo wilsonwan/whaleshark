@@ -91,7 +91,8 @@ If you see **This build of the app has no server to install**,
 
 When the app on your phone or your desktop is newer than the server on a computer, it updates the
 server by itself at a quiet moment. Agents need not finish first: they go on by themselves after the
-update. If that did not work, the computer's row says so, and **Try again** starts it once more. Press the computer to see why.
+update. An agent that was compacting its conversation does that again, and then gets the messages
+that waited. If that did not work, the computer's row says so, and **Try again** starts it once more. Press the computer to see why.
 If a newer update fails to replace one that is waiting, **Try again** retries the newer update.
 **Update now** and **Cancel** still apply to the waiting one.
 

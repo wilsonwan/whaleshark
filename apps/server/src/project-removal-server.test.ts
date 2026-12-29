@@ -112,6 +112,7 @@ test("deleting one archived conversation keeps the folder, branch, worktree and 
   const kept = [
     ["instead:" + session, "Another way"],
     ["turn-recovery:" + session, "{}"],
+    ["compact-again:" + session, "{}"],
     ["restored/" + session, "0"],
     ["merged/" + session, "0"],
     ["autoArchive/" + session, "null"],

@@ -172,7 +172,7 @@ describe("compacting a session", () => {
     expect(logs).toContain(`A auto compaction of session ${id} ended as done`);
   });
 
-  test("a crash before the first manual compaction item starts no turn on restart", async () => {
+  test("a compaction that a crash cut off before its first item is done again after the restart", async () => {
     const first = await done();
     first.report({ type: "reference", reference: "ref-one" });
     first.sessions.compact({ session: first.id });
@@ -182,8 +182,9 @@ describe("compacting a session", () => {
     next.sessions.goOnAfterRestart();
     next.clock.advance(goOnAfterMs);
     await tick();
-    expect(next.opened).toHaveLength(0);
-    expect(next.state(first.id)).toBe("stopped");
+    expect(next.last()).toMatchObject({ compactions: 1, turns: [] });
+    expect(next.state(first.id)).toBe("working");
+    next.report({ type: "turn-ended", outcome: "done" });
     next.sessions.send({ session: first.id, text: "More" });
     await tick();
     expect(next.last().turns).toEqual(["More"]);
