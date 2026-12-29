@@ -356,8 +356,20 @@ class ThreadPlacesTest {
         assertEquals(
             "messages after it are not here",
             listOf(setOf("b") to true, emptySet<String>() to true),
-            later(chat(*items, view = view().copy(newer = true))),
+            later(chat(*items, newer = true)),
         )
+    }
+
+    @Test
+    fun loadingTheEndChangesWhatTheCardKnowsWithoutMovingItOrTheSteps() {
+        val items = arrayOf(ask(1), suggested(2, "cart"), step(3), say(4))
+        val page = view(boundary = 1)
+        val before = chat(*items, view = page, newer = true)
+        val after = chat(*items, view = page)
+        assertEquals(listOf("ITEM i1", "STEPS steps-i3", "ITEM i4", "SUGGESTED i2"), before.shown())
+        assertEquals(before.shown(), after.shown())
+        assertEquals(true, before.last().later?.mayMiss)
+        assertEquals(false, after.last().later?.mayMiss)
     }
 
     @Test
@@ -433,8 +445,8 @@ class ThreadPlacesTest {
         today: LocalDate = this.today,
     ) = ChatView(today, zone, opened, showsEarlier, seen, older, boundary)
 
-    private fun chat(vararg items: TimelineItem, view: ChatView = view()) =
-        conversationRows(items.toList()).asChat(view, emptySet())
+    private fun chat(vararg items: TimelineItem, view: ChatView = view(), newer: Boolean = false) =
+        conversationRows(items.toList()).asChat(view, emptySet(), newer)
 
     private fun List<ConversationRow>.shown() = map { "${it.part} ${it.key}" }
 

@@ -244,7 +244,6 @@ internal fun Conversation(
                 next.snapshot.cursor == null || next.snapshot.older,
                 next.snapshot.pageBoundary,
                 steps = !hidesSteps,
-                newer = next.snapshot.detached,
             )
         return arrangement.of(next, connected, works, pulls, chat, coordinator, view, runs) {
             val until = next.snapshot.items.lastOrNull()?.time.takeIf { next.snapshot.detached }
@@ -256,7 +255,7 @@ internal fun Conversation(
                 when (chat) {
                     null -> all
                     ChatKind.COORDINATOR ->
-                        all.asChat(view, next.keys)
+                        all.asChat(view, next.keys, newer = next.snapshot.detached)
                             .withMade(madeFiles.read(next.snapshot, runs), view.opened)
                     ChatKind.THREAD -> all.asThread(view, coordinator)
                 }
@@ -349,10 +348,6 @@ internal fun Conversation(
     val rows = remember(messages, cards?.places, displayed, runs) { rowsOf(displayed) }
     val cardRows = remember(rows) { rows.filter { it.card != null } }
     if (cards != null) SideEffect(cards, cardRows) { cards.keepPlaces(cardRows) }
-    SideEffect(rows, works) {
-        val expected = machine.suggestions.expectedAtEnd(rows)
-        expectedAtEnd = if (expected > 0 && works) expected + 1 else expected
-    }
     DisposableEffect(shownAtEnd) {
         if (shownAtEnd != null) {
             list.requestScrollToItem(counted(page))
@@ -467,6 +462,10 @@ internal fun Conversation(
         onDispose {}
     }
     val end = rows.size + if (works) 1 else 0
+    SideEffect(rows, works) {
+        val expected = machine.suggestions.expectedAtEnd(rows)
+        expectedAtEnd = if (expected > 0 && works) expected + 1 else expected
+    }
     val lifecycle = LocalLifecycleOwner.current.lifecycle.currentStateFlow
     val window = LocalWindowInfo.current
     val activity = LocalActivity.current as? MainActivity

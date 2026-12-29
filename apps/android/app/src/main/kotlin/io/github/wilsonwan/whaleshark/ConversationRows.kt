@@ -20,9 +20,9 @@ internal enum class RowPart {
     THREADS,
     EARLIER,
     CARD,
+    SUGGESTED,
     MADE,
     FAILED,
-    SUGGESTED,
 }
 
 /**
@@ -79,12 +79,14 @@ internal fun List<ConversationRow>.indexOf(id: String, seq: Long): Int {
     val written = indexOfFirst { row ->
         row.part in writtenParts && row.holds(id) || row.lines.any { it.item == id }
     }
-    return if (written >= 0) written
-    else indexOfLast { it.part !in addedParts && !it.isMovedCard && it.item.seq <= seq }
+    if (written >= 0) return written
+    return indexOfLast {
+        it.item.seq <= seq && it.part !in addedParts && it.part != RowPart.NEW && !it.isMovedCard
+    }
 }
 
 /** What is no part of the conversation itself. */
-private val addedParts = setOf(RowPart.CARD, RowPart.MADE, RowPart.FAILED, RowPart.NEW)
+private val addedParts = setOf(RowPart.CARD, RowPart.MADE, RowPart.FAILED)
 
 internal val writtenParts = setOf(RowPart.ITEM, RowPart.STEPS, RowPart.TOGETHER, RowPart.SUGGESTED)
 

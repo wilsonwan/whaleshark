@@ -22,8 +22,6 @@ internal data class ChatView(
     val boundary: Long? = null,
     /** Whether the chat with a coordinator shows what it thinks and does. */
     val steps: Boolean = true,
-    /** Whether messages after the last loaded one are missing. */
-    val newer: Boolean = false,
 )
 
 private const val LONG_PAUSE = 3_600_000L
@@ -36,10 +34,14 @@ internal fun TimelineItem.placeOnly() = copy(rev = 0, content = ItemContent.Unkn
 private val ConversationRow.isMessage
     get() = isSentence || part == RowPart.ITEM && item.content is ItemContent.User
 
-/** The rows of the chat with a coordinator. A run of steps keeps the key it had in [keys]. */
+/**
+ * The rows of the chat with a coordinator. A run of steps keeps the key it had in [keys]. With
+ * [newer] there are messages after the last loaded one.
+ */
 internal fun List<ConversationRow>.asChat(
     view: ChatView,
     keys: Set<String>,
+    newer: Boolean = false,
 ): List<ConversationRow> {
     fun from(first: Int) = withThreadLines(keys, view.boundary, first)
     val near =
@@ -51,7 +53,7 @@ internal fun List<ConversationRow>.asChat(
         .opened(view)
         .withMarks(view, timed(view), whole)
         .withNews(view.opened)
-        .withLaterCards(this, view)
+        .withLaterCards(this, view, newer)
 }
 
 /** The rows of the conversation of a thread, whose tasks are from the session [coordinator]. */

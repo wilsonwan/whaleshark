@@ -95,6 +95,7 @@ internal fun ConversationRow.asCard(moved: Boolean) = copy(part = RowPart.SUGGES
 internal fun List<ConversationRow>.withLaterCards(
     all: List<ConversationRow>,
     view: ChatView,
+    newer: Boolean,
 ): List<ConversationRow> {
     if (none { it.part == RowPart.SUGGESTED }) return this
     val later = HashMap<String, LaterCards>()
@@ -104,7 +105,7 @@ internal fun List<ConversationRow>.withLaterCards(
         val threads = row.threads?.threads.orEmpty().map { it.id }
         val isBefore = view.older && view.boundary != null && row.item.seq < view.boundary
         later[row.item.id] =
-            LaterCards(threads.filterTo(HashSet()) { it in named }, view.newer || isBefore)
+            LaterCards(threads.filterTo(HashSet()) { it in named }, newer || isBefore)
         named += threads
     }
     return map { row ->
