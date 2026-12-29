@@ -5,6 +5,7 @@ import {
   errorCode,
   maxMessageLength,
   messageKeysFeature,
+  savedSettingsFeature,
 } from "@whaleshark/protocol";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { useFastClock } from "../test/fast-clock";
@@ -27,6 +28,7 @@ import {
 } from "../test/agents";
 import { idOf } from "../test/hub";
 import { needing, session } from "../test/sessions";
+import { writeSavedSetting } from "../saved-settings";
 import { renderApp } from "../test/app";
 import {
   archivedText,
@@ -1207,6 +1209,212 @@ test("corrections written while the computer was away reach a turn that ended me
     ["Second", "steer"],
     ["Third", "steer"],
   ]);
+});
+
+type Taking = "steers" | "refuses to be steered" | "takes nothing";
+
+/** A server whose turn begins with the first message, which the app only hears when told. */
+function turnUnheard(source: ReturnType<typeof start>["source"], taking: Taking = "steers") {
+  const taken: { key?: string; text: string; delivery: string }[] = [];
+  source.send.mockImplementation(async (_, text, delivery, _files, _again, key) => {
+    if (key && taken.some((message) => message.key === key)) return done();
+    if (taken.length && (delivery === "start" || taking === "takes nothing"))
+      return failed(`Busy, not taken as ${delivery}`, errorCode.sessionBusy);
+    if (taken.length && delivery === "steer" && taking !== "steers")
+      return failed("Not offered", errorCode.unsupported);
+    taken.push({ key, text, delivery });
+    return done();
+  });
+  return {
+    taken,
+    tries: () => source.send.mock.calls.map(([, text, delivery]) => [text, delivery]),
+  };
+}
+
+const steered = [
+  ["First", "start"],
+  ["Second", "start"],
+  ["Second", "steer"],
+];
+const queued = [...steered.slice(0, 2), ["Second", "queue"]];
+
+test("a second message right after the first goes into the turn that it began", async () => {
+  const { user, source, keys } = start();
+  const { tries } = turnUnheard(source);
+  await openSession();
+  await write(user, "First");
+  await write(user, "Second");
+  expect(tries()).toEqual(steered);
+  expect(keys()[1]).toMatch(/^[0-9a-f-]{36}$/);
+  expect(keys()[2]).toBe(keys()[1]);
+  expect(field().value).toBe("");
+  expect(document.activeElement).toBe(field());
+  expect(screen.queryByText(/Busy/)).toBeNull();
+  expect(readUnsent({ machine: "local", session: "a" }).messages).toEqual([]);
+});
+
+test("a second message right after the first is queued when messages wait for the end", async () => {
+  writeSavedSetting("sessions.waitForEnd", true);
+  const { user, source, keys } = start(undefined, [messageKeysFeature, savedSettingsFeature]);
+  const { tries } = turnUnheard(source);
+  await openSession();
+  await write(user, "First");
+  await write(user, "Second");
+  expect(tries()).toEqual(queued);
+  expect(keys()[2]).toBe(keys()[1]);
+  expect(field().value).toBe("");
+  expect(screen.queryByText(/Busy/)).toBeNull();
+});
+
+test("a server without the setting gets the second message in the turn", async () => {
+  writeSavedSetting("sessions.waitForEnd", true);
+  const { user, source } = start();
+  const { tries } = turnUnheard(source);
+  await openSession();
+  await write(user, "First");
+  await write(user, "Second");
+  expect(tries()).toEqual(steered);
+});
+
+test.each([true, false])(
+  "a second message for an agent that takes none in a turn is queued (known before: %s)",
+  async (known) => {
+    const agents = [
+      known ? agentWith("sample-ready", { ...allCapabilities, steer: false }) : steers,
+    ];
+    const { user, source } = startApp({
+      sessions: [session("a")],
+      agents,
+      features: [messageKeysFeature],
+    });
+    const { tries } = turnUnheard(source, "refuses to be steered");
+    await openSession();
+    await write(user, "First");
+    await write(user, "Second");
+    expect(tries()).toEqual(known ? queued : [...steered, ["Second", "queue"]]);
+    expect(field().value).toBe("");
+    expect(screen.queryByText("Not offered")).toBeNull();
+  },
+);
+
+test("messages sent while the first is on its way go into its turn, one after the other", async () => {
+  const { user, source, keys } = start();
+  await openSession();
+  const replies = [deferred<Outcome<void>>(), deferred<Outcome<void>>()];
+  const { tries, taken } = turnUnheard(source);
+  source.send.mockReturnValueOnce(replies[0]!.promise);
+  await write(user, "First");
+  await write(user, "Second");
+  await write(user, "Third");
+  expect(tries()).toEqual([["First", "start"]]);
+  source.send
+    .mockResolvedValueOnce(failed("Busy", errorCode.sessionBusy))
+    .mockReturnValueOnce(replies[1]!.promise);
+  await act(async () => replies[0]!.resolve(done()));
+  expect(tries()).toEqual(steered);
+  act(() => source.put({ sessions: [session("a", { state: "working" })] }));
+  await act(async () => replies[1]!.resolve(done()));
+  expect(tries()).toEqual([...steered, ["Third", "steer"]]);
+  expect(taken.map(({ text }) => text)).toEqual(["Third"]);
+  expect(new Set(keys()).size).toBe(3);
+  expect(field().value).toBe("");
+});
+
+test("a message behind one that may not have arrived is queued", async () => {
+  const { user, source } = start();
+  await openSession();
+  const { tries } = turnUnheard(source);
+  const reply = deferred<Outcome<void>>();
+  source.send.mockReturnValueOnce(reply.promise);
+  await write(user, "First");
+  await write(user, "Second");
+  await act(async () => reply.resolve(failed(appFailures.connection_lost)));
+  expect(tries()).toEqual([
+    ["First", "start"],
+    ["First", "start"],
+    ["Second", "start"],
+    ["Second", "queue"],
+  ]);
+});
+
+test("a message refused in every way is back in the box once, with the last reason", async () => {
+  const { user, source } = start();
+  const { tries } = turnUnheard(source, "takes nothing");
+  await openSession();
+  await write(user, "First");
+  await write(user, "Second");
+  expect(tries()).toEqual([...steered, ["Second", "queue"]]);
+  expect(field().value).toBe("Second");
+  expect(screen.getByText("Busy, not taken as queue")).toBeTruthy();
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+  expect(tries()).toHaveLength(4);
+  expect(field().value).toBe("Second");
+});
+
+test.each([errorCode.internal, errorCode.unsupported])(
+  "a message refused as %s at first is not sent in another way",
+  async (code) => {
+    const { user, source } = start();
+    await openSession();
+    source.send.mockResolvedValueOnce(failed("Not this one", code));
+    await write(user, "Only");
+    expect(source.send).toHaveBeenCalledTimes(1);
+    expect(field().value).toBe("Only");
+    expect(screen.getByText("Not this one")).toBeTruthy();
+  },
+);
+
+test("a message in the place of another is not sent in another way when the session is busy", async () => {
+  const { user, source } = start();
+  await openSession();
+  act(() => editSent(sessionDraft(source, "a"), "m1", { text: "Old" }));
+  source.send.mockResolvedValueOnce(failed("Busy", errorCode.sessionBusy));
+  await write(user, " and new");
+  expect(source.send).toHaveBeenCalledTimes(1);
+  expect(field().value).toBe("Old and new");
+  expect(screen.getByText("Busy")).toBeTruthy();
+  expect(sessionDraft(source, "a").read().replaces?.item).toBe("m1");
+});
+
+test.each(["before it leaves", "before its reply"])(
+  "a second try goes once when the connection breaks %s",
+  async (when) => {
+    const { user, source, keys } = start();
+    await openSession();
+    const { taken, tries } = turnUnheard(source);
+    await write(user, "First");
+    source.send
+      .mockResolvedValueOnce(failed("Busy", errorCode.sessionBusy))
+      .mockImplementationOnce(async (_, text, delivery, _files, _again, key) => {
+        source.disconnect();
+        if (when === "before it leaves") return failed(appFailures.not_connected);
+        taken.push({ key, text, delivery });
+        return failed(appFailures.connection_lost);
+      });
+    await write(user, "Second");
+    expect(tries()).toEqual(steered);
+    expect(rows()).toHaveLength(when === "before it leaves" ? 1 : 0);
+    expect(field().value).toBe("");
+    await act(async () => source.reconnect());
+    expect(tries().slice(3)).toEqual(
+      when === "before it leaves" ? queued.slice(1) : [["Second", "start"]],
+    );
+    expect(taken.map(({ text }) => text)).toEqual(["First", "Second"]);
+    expect(new Set(keys()).size).toBe(2);
+    expect(field().value).toBe("");
+    expect(readUnsent({ machine: "local", session: "a" }).messages).toEqual([]);
+  },
+);
+
+test("a second message is taken by a server without keys", async () => {
+  const { user, source, keys } = start(undefined, []);
+  const { tries } = turnUnheard(source);
+  await openSession();
+  await write(user, "First");
+  await write(user, "Second");
+  expect(tries()).toEqual(steered);
+  expect(keys()).toEqual([undefined, undefined, undefined]);
+  expect(field().value).toBe("");
 });
 
 test("a delivered row leaves the queue while its refresh is pending", async () => {

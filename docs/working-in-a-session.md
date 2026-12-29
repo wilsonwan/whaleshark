@@ -294,6 +294,9 @@ In **Settings → Sessions → Messages while the agent works**, choose **Wait f
 hold Send on the phone. The same setting applies to line comments and proof reviews. On the web
 and desktop, it also applies to spoken messages.
 
+A message you send right after another one is treated the same way, as the agent has begun with the
+first one.
+
 Choose **Send and go to next** from the menu beside Send (hold Send on the phone). When Return
 sends, you can also press Ctrl+Shift+Enter. This opens the first request in list order across
 connected computers, or the first unread answer if no request waits. You stay here if nothing
