@@ -110,6 +110,11 @@ export function applyAppearance(
   root.dataset.codeFont = appearance.codeFont;
 }
 
+function applyPanelMovement() {
+  const duration = readSavedSetting("panels.duration");
+  document.documentElement.style.setProperty("--motion-panel", `${duration}ms`);
+}
+
 function selectedThemes() {
   return {
     light: readSavedSetting("theme.light"),
@@ -158,10 +163,13 @@ export function initAppearance(window?: DesktopZoom) {
     ],
     refresh,
   );
+  const stopMovement = watchSavedSettings(["panels.duration"], applyPanelMovement);
   stopWatching = () => {
     stopZoom();
     stopSettings();
+    stopMovement();
   };
+  applyPanelMovement();
   refresh();
 }
 

@@ -8,6 +8,7 @@ import { Select } from "../ui/SearchSelect";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Switch } from "../ui/Switch";
 import { confirmations, type Confirmation } from "./confirmations";
+import { PanelMovement } from "./PanelMovement";
 import { SameEverywhereSetting } from "./SameEverywhereSetting";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 import { PixelSetting, ZoomSetting } from "./SizeSettings";
@@ -87,6 +88,7 @@ export function GeneralPage() {
         <ZoomSetting description="Only on this computer" />
         <PixelSetting setting="messageTextSize" name="Message size" />
         <PixelSetting setting="codeTextSize" name="Code size" />
+        <PanelMovement />
       </SettingsGroup>
       <ChangeSettings />
       <ConversationSettings />

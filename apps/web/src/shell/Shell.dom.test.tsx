@@ -1064,6 +1064,28 @@ describe("tool tabs", () => {
     await setWidth(width);
   });
 
+  test("in a narrow window without panel movement the focus is in the pane once it opens, and on its button once it closes", async () => {
+    writeSavedSetting("panels.duration", 0);
+    const { user } = await start();
+    const width = window.innerWidth;
+    await setWidth(900);
+    await user.keyboard("{Escape}");
+    for (const [name, label, wide] of [
+      ["Tools pane", "Tools", 900],
+      ["Sidebar", "Sidebar", 500],
+    ] as const) {
+      await setWidth(wide);
+      const pane = () => screen.queryByRole("complementary", { name: label });
+      expect(pane()).toBeNull();
+      await user.click(screen.getByRole("button", { name }));
+      expect(pane()!.contains(document.activeElement)).toBe(true);
+      await user.keyboard("{Escape}");
+      expect(pane()).toBeNull();
+      expect(document.activeElement).toBe(screen.getByRole("button", { name }));
+    }
+    await setWidth(width);
+  });
+
   test("a tab moves to the place of another, either way", () => {
     for (const tab of ["git", "changes", "files"] as const) openToolTab("a", tab);
     moveToolTab("a", "files", "changes");

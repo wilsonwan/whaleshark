@@ -291,6 +291,7 @@ object SettingNames {
             "interfaceSize",
             "messageTextSize",
             "codeTextSize",
+            "panels.duration",
             "reader.mode",
             "reader.expandReasoning",
             "sidebar.width",
