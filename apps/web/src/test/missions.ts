@@ -16,6 +16,7 @@ const day = 24 * 60 * minute;
 const idOf = (name: string) => name.padEnd(22, "_");
 
 export const missionId = idOf("friends");
+export const ruleChangeId = idOf("change");
 const inMission = (part?: string) => ({
   mission: { id: missionId, ...(part !== undefined && { part: idOf(part) }) },
 });
@@ -105,6 +106,34 @@ export function friends(now = Date.now()) {
         thread("pairing", "Pairing a phone"),
       ],
       time: now - day + 2 * minute,
+    },
+    {
+      id: "y4",
+      kind: "user",
+      text: "Add to the rules: ask me before a release.",
+      turn,
+      time: now - day + 5 * minute,
+    },
+    {
+      id: "y5",
+      kind: "notice",
+      text: "The rules of the project were changed, as you asked. You can read and change them under Rules.",
+      rules: {
+        change: ruleChangeId,
+        added: "- Ask before a release.",
+        removed: "",
+        undone: false,
+      },
+      time: now - day + 6 * minute,
+    },
+    {
+      id: "y6",
+      kind: "agent",
+      author: "Sample agent",
+      model: null,
+      text: "The rules now say to ask you before a release.",
+      streaming: false,
+      time: now - day + 7 * minute,
     },
     { id: "t1", kind: "user", text: "How far is the hub?", turn, time: ago(50) },
     {
@@ -253,6 +282,12 @@ export function friends(now = Date.now()) {
       thread: { id: idOf("pairing"), title: "Pairing a phone" },
       session: "pairing",
     }),
+    ruleChanges: {
+      [ruleChangeId]: {
+        before: "- Decide by yourself and write the decision down.",
+        after: "- Decide by yourself and write the decision down.\n- Ask before a release.",
+      },
+    },
   };
   return {
     sample: {

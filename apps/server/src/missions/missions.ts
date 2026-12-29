@@ -53,6 +53,7 @@ import { instructionsVersion, leftThreads, newInstructions } from "./instruction
 import { LeftThreads } from "./left-threads.ts";
 import { filesNamed, namedNote, namesIn, type SentWords } from "./named.ts";
 import { personMessage } from "./person-message.ts";
+import { RuleChanges, type RuleEdit } from "./rule-changes.ts";
 import { Telling } from "./telling.ts";
 import { threadLink } from "./thread-link.ts";
 import { canAct, resolver, standing, Threads } from "./threads.ts";
@@ -209,6 +210,7 @@ export class Missions {
   #untold: Untold;
   #telling: Telling;
   #left: LeftThreads;
+  #rules: RuleChanges;
   /** Since when each piece of news can be told, by its id. */
   #tellableSince = new Map<string, ReadonlyMap<number, number>>();
   /** The threads that said in their running turn that nothing is left to do. */
@@ -293,6 +295,7 @@ export class Missions {
       noteStarted: (coordinator, session) => this.noteThread(coordinator, session, "started"),
       background: (work) => this.#background(work),
     });
+    this.#rules = new RuleChanges({ ...options, store: this.#store });
     this.#threads = new Threads({
       suggestions: this.suggestions,
       startsSoon: (id) => [...this.suggestions.line(id), ...(this.#starting.get(id)?.keys() ?? [])],
@@ -2564,11 +2567,34 @@ export class Missions {
     if (changes.continueAfterLimit === false) this.#options.sessions.cancelContinues();
     if (changes.title !== undefined && coordinator)
       this.#options.sessions.rename({ session: coordinator.session, title: changes.title });
-    this.#touch(id);
+    if (givenGoal(next) !== givenGoal(current) || next.rules !== current.rules) this.#announce(id);
+    else this.#touch(id);
     if (changes.notify === "nothing") this.#options.quieted(id);
-    if (givenGoal(next) !== givenGoal(current) || next.rules !== current.rules)
-      this.#tellThreads(id);
     this.#arm(id);
+    return { mission: this.#read(id) };
+  }
+
+  /** After a change of the goal or the rules. */
+  #announce(id: string): void {
+    this.#touch(id);
+    this.#tellThreads(id);
+  }
+
+  /** Changes the rules as the person's last message asks, and gives the new ones. */
+  changeRules(session: string, asked: string, edits: readonly RuleEdit[]): string {
+    const mission = this.#activeMission(this.coordinated(session).id);
+    const rules = this.#rules.make(mission, session, asked, edits);
+    const member = this.#members.get(session)!;
+    const told = this.#briefs.get(member);
+    if (told?.rules === mission.rules) this.#briefs.set(member, { ...told, rules });
+    this.#announce(mission.id);
+    return rules;
+  }
+
+  undoRules({ id, change }: ParsedParams<"missions.undoRules">): Result<"missions.undoRules"> {
+    this.#store.get(id);
+    this.#rules.check(id, change);
+    if (this.#rules.undo(this.#openMission(id), change)) this.#announce(id);
     return { mission: this.#read(id) };
   }
 

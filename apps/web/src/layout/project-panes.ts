@@ -19,6 +19,7 @@ export interface ProjectPaneChoice {
 }
 
 const threadsTab = "threads";
+const rulesTab = "rules";
 const initial: ProjectPaneChoice = Object.freeze({
   open: true,
   tab: threadsTab,
@@ -197,12 +198,19 @@ const isOpen = (project: string) => (isNarrow() ? covers(project) : projectPaneO
 export const areThreadsShown = (project: string) =>
   isOpen(project) && projectPaneOf(project).tab === threadsTab;
 
-/** Puts the threads of a project on the screen, in a narrow window in the place of its chat. */
-export function showThreads(project: string) {
+function showTab(project: string, wanted: string, added?: readonly string[]) {
   const { open, tab } = projectPaneOf(project);
-  if (!open || tab !== threadsTab) changeProjectPane(project, { open: true, tab: threadsTab });
+  if (!open || tab !== wanted)
+    changeProjectPane(project, { open: true, tab: wanted, ...(added && { added }) });
   if (isNarrow()) coverChat(project);
 }
+
+/** Puts the threads of a project on the screen, in a narrow window in the place of its chat. */
+export const showThreads = (project: string) => showTab(project, threadsTab);
+
+/** The same for the rules of a project, in a tab that stays until it is closed. */
+export const showRules = (project: string) =>
+  showTab(project, rulesTab, [...new Set([...projectPaneOf(project).added, rulesTab])]);
 
 function close(project: string) {
   if (!isNarrow()) changeProjectPane(project, { open: false });

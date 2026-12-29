@@ -578,6 +578,18 @@ export const quoteLinksSchema = z
   .max(maxQuoteLinks);
 export type QuoteLink = z.output<typeof quoteLinksSchema>[number];
 
+/** The most characters that a line about changed rules shows of what came in, and of what went out. */
+export const maxRulesShownLength = 4000;
+export const missionRulesChangeSchema = z.object({
+  /** For `missions.undoRules`. */
+  change: missionIdSchema,
+  /** The whole lines that came in and that went out. Empty for nothing, and cut with `…`. */
+  added: z.union([z.literal(""), boundedText(maxRulesShownLength)]),
+  removed: z.union([z.literal(""), boundedText(maxRulesShownLength)]),
+  undone: z.boolean(),
+});
+export type MissionRulesChange = z.output<typeof missionRulesChangeSchema>;
+
 export const maxForwardedNoteLength = 20_000;
 export const forwardedSchema = z.object({
   /** What the coordinator added. */
@@ -650,6 +662,8 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
     text: boundedText(maxNoticeLength),
     /** Present when a turn that the agent began by itself starts here, as at a user message. */
     startsTurn: z.literal(true).optional(),
+    /** Present on the line about a change that the coordinator made to the rules of its mission. */
+    rules: missionRulesChangeSchema.optional(),
   }),
   pageItemSchema,
   buildItemSchema,

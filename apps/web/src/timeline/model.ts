@@ -2,6 +2,7 @@ import type {
   Attachment,
   QuoteLink,
   MissionNews,
+  MissionRulesChange,
   TimelineItem as ProtocolItem,
   Forwarded,
   NamedThreads,
@@ -199,7 +200,12 @@ export type TimelineItem =
   | AgentSwitch
   | Extract<ProtocolItem, { kind: "session-move" }>
   | SubagentItem
-  | (ItemFields & { kind: "notice"; text: string; startsTurn?: true })
+  | (ItemFields & {
+      kind: "notice";
+      text: string;
+      startsTurn?: true;
+      rules?: MissionRulesChange;
+    })
   | PageItem
   | BuildItem
   | ProofItem

@@ -18,7 +18,7 @@ export interface PersonMessage {
   names: NamedThreads;
 }
 
-const plain = (text: string) => text.trim().replace(/\s+/gu, " ").toLowerCase();
+export const plain = (text: string) => text.trim().replace(/\s+/gu, " ").toLowerCase();
 
 /**
  * The latest message that the person wrote into a conversation, or the latest of the last ones

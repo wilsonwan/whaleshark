@@ -170,9 +170,11 @@ internal fun conversationRows(
             else -> {
                 index++
                 val markdown =
-                    (body as? ItemContent.Notice)?.let {
-                        MarkdownSource(item.id, listOf(item.id to item.rev), it.text, false)
-                    }
+                    (body as? ItemContent.Notice)
+                        ?.takeIf { it.rules == null }
+                        ?.let {
+                            MarkdownSource(item.id, listOf(item.id to item.rev), it.text, false)
+                        }
                 add(ConversationRow(item, markdown))
             }
         }

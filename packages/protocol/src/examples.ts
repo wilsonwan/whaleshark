@@ -2132,6 +2132,7 @@ const turnedDownThread = {
 };
 const suggestedThreadId = "Tn5Gb6Hy7Uj8Ik9Ol0Pz1A";
 const resolvedThreadId = "Qa2Ws3Ed4Rf5Tg6Yh7Uj8K";
+const ruleChangeId = "Rb7Nd2Fg9Hk4Jm6Lp8Qs3T";
 const coordinatorUsage = {
   input: 1200,
   output: 800,
@@ -2466,6 +2467,10 @@ export const missionExamples = {
       },
     ],
     result: [{}],
+  },
+  "missions.undoRules": {
+    params: [{ ...missionKey, change: ruleChangeId }],
+    result: [{ mission }],
   },
   "missions.archive": {
     params: [
@@ -5057,6 +5062,23 @@ export const itemExamples: readonly unknown[] = [
     kind: "notice",
     text: "“npm test” failed in the background, so the agent went on by itself.",
     startsTurn: true,
+  },
+  {
+    ...envelope(843),
+    kind: "notice",
+    text: "The rules of the project were changed, as you asked. You can read and change them under Rules.",
+    rules: {
+      change: ruleChangeId,
+      added: "- Merge only after I have looked.\n- Give times in minutes.",
+      removed: "- Merge when the checks pass.",
+      undone: false,
+    },
+  },
+  {
+    ...envelope(844, 845),
+    kind: "notice",
+    text: "The change of the rules of the project was undone. You can read and change them under Rules.",
+    rules: { change: ruleChangeId, added: "- Give times in minutes.", removed: "", undone: true },
   },
   {
     ...envelope(85),

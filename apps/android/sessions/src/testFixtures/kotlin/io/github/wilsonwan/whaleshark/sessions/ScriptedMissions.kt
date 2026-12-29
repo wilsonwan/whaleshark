@@ -227,6 +227,9 @@ class ScriptedMissions {
         put("mission", details.getValue(id).getValue("mission"))
     }
 
+    /** The rules before each change that the coordinator made to them. */
+    val rulesBefore = mutableMapOf<String, String>()
+
     /** What a call answers, with the entity it changes. Null when the mission is gone. */
     internal fun respond(method: String, params: JsonObject): Pair<JsonObject, JsonObject?>? {
         if (method == "missions.create") {
@@ -243,6 +246,12 @@ class ScriptedMissions {
             "missions.get" -> detail to null
             "missions.update" -> {
                 change(id, params - "id" - "ifUnchanged")
+                mission(id) to entity(id)
+            }
+            "missions.undoRules" -> {
+                val before =
+                    rulesBefore[params.getValue("change").jsonPrimitive.content] ?: return null
+                change(id, mapOf("rules" to JsonPrimitive(before)))
                 mission(id) to entity(id)
             }
             "missions.archive" -> {

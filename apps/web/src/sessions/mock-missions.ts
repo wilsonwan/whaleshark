@@ -7,6 +7,7 @@ import {
   type MissionAsk,
   type MissionDecision,
   type MissionPart,
+  type MissionRulesChange,
   type MissionThread,
   type Params,
   type Result,
@@ -34,6 +35,14 @@ export interface MockMission {
   named?: Readonly<Record<string, Partial<MissionThread>>>;
   cutOff?: string[];
   newsWaiting?: number;
+  /** The rules before and after each change that the coordinator made to them. */
+  ruleChanges?: Readonly<Record<string, { before: string; after: string }>>;
+}
+
+/** Reads the line about a change of the rules in the chat with a coordinator, and writes it anew. */
+export interface RuleLines {
+  find: (session: string | null, change: string) => MissionRulesChange | undefined;
+  markUndone: (session: string | null, change: string) => void;
 }
 
 const plannedParts = ({ parts = [], turnedDown = {} }: MockMission) =>
@@ -207,12 +216,30 @@ function withStandIns(
   };
 }
 
+/** The rules without what a change did to them, or undefined when that cannot be told apart. */
+function rulesWithout(
+  rules: string,
+  { before, after }: { before: string; after: string },
+  { added, removed }: MissionRulesChange,
+): string | undefined {
+  if (rules === after) return before;
+  const lines = rules.split("\n");
+  const own = added.split("\n");
+  const starts = lines.flatMap((_, at) =>
+    own.every((line, i) => lines[at + i] === line) ? at : [],
+  );
+  if (!added || starts.length !== 1) return undefined;
+  lines.splice(starts[0]!, own.length, ...(removed ? removed.split("\n") : []));
+  return lines.join("\n");
+}
+
 /** Missions that are kept in the page, for the app without a server. */
 export function mockMissions(
   given: readonly MockMission[] = [],
   /** Makes the session of a coordinator, and gives its id and the folder it works in. */
   startCoordinator?: (mission: Mission) => { session: string; folder: string },
   libraries = mockLibraries(),
+  ruleLines?: RuleLines,
 ) {
   const held = new Map(given.map((one) => [one.mission.id, { ...one }]));
   for (const { mission, library } of given) libraries.add(mission.id, library);
@@ -286,6 +313,11 @@ export function mockMissions(
                 })),
               };
         return { outcome: "result", connection: 0, result: result as Result<M> };
+      }
+      if (method === "missions.undoRules") {
+        const { id, change } = params as Params<"missions.undoRules">;
+        const failure = undoRules(id, change);
+        if (failure) return { outcome: "error", ...failure };
       }
       const value = answer(method, params);
       return value
@@ -364,6 +396,25 @@ export function mockMissions(
     return { mission: next.mission };
   }
 
+  function undoRules(id: string, name: string): { code: string; message: string } | undefined {
+    const one = held.get(id);
+    const line = one && ruleLines?.find(one.mission.session, name);
+    const texts = one?.ruleChanges?.[name];
+    if (!line || !texts) return { code: "not_found", message: "No such change of the rules" };
+    if (one.mission.archivedAt !== null)
+      return { code: "session_archived", message: "The project is archived." };
+    if (line.undone) return undefined;
+    const rules = rulesWithout(one.mission.rules, texts, line);
+    if (rules === undefined)
+      return {
+        code: "conflict",
+        message: "The rules were changed again since. Change them under Rules.",
+      };
+    change(one, { rules });
+    ruleLines!.markUndone(one.mission.session, name);
+    return undefined;
+  }
+
   function answer(method: MissionMethod, params: Params<MissionMethod>): object | undefined {
     if (method === "missions.create") {
       const { mode: _, goal, folders, ...fields } = params as Params<"missions.create">;
@@ -413,6 +464,8 @@ export function mockMissions(
           files: names,
         } satisfies MissionDetail;
       }
+      case "missions.undoRules":
+        return { mission: one.mission };
       case "missions.threads":
         return threadsOf(one, params as Params<"missions.threads">);
       case "missions.usage":

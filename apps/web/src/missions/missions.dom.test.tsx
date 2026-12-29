@@ -177,7 +177,7 @@ test("the chat holds what was said, and folds reports and the days before", asyn
   const { user } = await open();
   expect(await screen.findByText(/^Joining works now/)).toBeTruthy();
   expect(screen.queryByText("Start with the hub.")).toBeNull();
-  await user.click(button("Yesterday and before · 2 messages"));
+  await user.click(button("Yesterday and before · 4 messages"));
   expect(await screen.findByText("Start with the hub.")).toBeTruthy();
   expect(screen.queryByText(/200 computers joined/)).toBeNull();
   await user.click(button("2 threads"));

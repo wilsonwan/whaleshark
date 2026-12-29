@@ -11,7 +11,7 @@ import {
 } from "@whaleshark/protocol";
 import type { RequestOutcome } from "../desktop";
 import { flush, connectedState } from "../test/server";
-import { friends, missionId } from "../test/missions";
+import { friends, missionId, ruleChangeId } from "../test/missions";
 import { createMissions, tooOld, type MissionDetail, type MissionMethod } from "./mission-store";
 import { mockMissions } from "./mock-missions";
 
@@ -179,6 +179,21 @@ test("only a server that lets a person change threads is asked to", async () => 
   replies.shift()!({ outcome: "result", connection: 2, result: {} } as never);
   expect(await changing).toEqual({});
   expect(request).toHaveBeenCalledWith("missions.changeThread", params);
+});
+
+test("a change of the rules is undone where the server can, which is known without it", async () => {
+  const { store, request } = setup();
+  const params = { id: missionId, change: ruleChangeId };
+  store.sync(live(1));
+  expect(store.snapshot().undoesRules).toBe(false);
+  await expect(store.call("missions.undoRules", params)).rejects.toThrow("too old");
+  expect(request).not.toHaveBeenCalled();
+  const able = live(2, [missionsFeature, "mission-rule-changes"]);
+  store.sync(able);
+  store.sync({ ...able, live: false });
+  expect(store.missions()).toMatchObject({ undoesRules: true, connection: undefined });
+  store.sync(live(3));
+  expect(store.snapshot().undoesRules).toBe(false);
 });
 
 test("the projects without a server resolve threads and turn suggestions down", async () => {

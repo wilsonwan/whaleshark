@@ -17,6 +17,7 @@ import { maxReportLength, type MarkedPart } from "../missions/words.ts";
 import { ActionError } from "../sessions.ts";
 import { textInput } from "./catalogue.ts";
 import { missionFile } from "./mission-file.ts";
+import { rulesTool } from "./rules-tool.ts";
 import { fitText, pageFrom } from "./session-results.ts";
 import { tool as sessionTool, type Conversation } from "./session-tools.ts";
 import { suggestTool } from "./suggest-tool.ts";
@@ -283,6 +284,7 @@ export const missionTools = [
   }),
   suggestTool,
   ...threadTools,
+  rulesTool,
   tool({
     name: "mission_ask",
     title: "Ask the person of the project",

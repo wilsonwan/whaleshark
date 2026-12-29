@@ -21,6 +21,7 @@ const val MISSION_LOOKS = "mission-looks"
 const val MISSION_THREADS = "mission-threads"
 const val MISSION_USAGE = "mission-usage"
 const val MISSION_THREAD_EDITS = "mission-thread-edits"
+const val MISSION_RULE_CHANGES = "mission-rule-changes"
 const val MISSION_THREAD_ITEMS = "mission-thread-items"
 const val MISSION_NOTICES = "mission-notices"
 const val MISSION_PAUSE = "mission-pause"
@@ -244,6 +245,17 @@ data class MissionAsk(
 data class MissionFile(val name: String, val updatedAt: Long)
 
 data class MissionText(val name: String, val updatedAt: Long, val text: String)
+
+/**
+ * One change that the coordinator made to the rules. [added] and [removed] are the lines that came
+ * in and went out, or empty.
+ */
+data class RulesChange(
+    val change: String,
+    val added: String,
+    val removed: String,
+    val undone: Boolean,
+)
 
 /** The [decisions] have the newest first. */
 data class MissionDetail(
@@ -526,6 +538,14 @@ private fun readUsage(f: Fields) =
         f.count("overridden"),
     )
 
+internal fun readRulesChange(f: Fields) =
+    RulesChange(
+        readMissionId(f.required("change"), f.at("change")),
+        f.bounded("added", Limits.MAX_RULES_SHOWN_LENGTH),
+        f.bounded("removed", Limits.MAX_RULES_SHOWN_LENGTH),
+        f.boolean("undone"),
+    )
+
 private fun Fields.fileName() = match("name", missionFile)
 
 private fun readDetail(f: Fields) =
@@ -576,6 +596,8 @@ object Missions {
             }
         }
     private val changingTask = SessionMethod("missions.changeTask") { Unit }
+    private val undoingRules =
+        SessionMethod("missions.undoRules") { readMission(it.fields("mission")) }
     private val archiving = SessionMethod("missions.archive") { readMission(it.fields("mission")) }
     private val pausing = SessionMethod("missions.pause") { readMission(it.fields("mission")) }
     private val continuing = SessionMethod("missions.goOn") { Unit }
@@ -603,6 +625,7 @@ object Missions {
             changingThread,
             startingThreads,
             changingTask,
+            undoingRules,
             archiving,
             pausing,
             continuing,
@@ -772,6 +795,16 @@ object Missions {
                 put("task", task)
                 before?.let { put("ifUnchanged", it) }
             },
+        )
+
+    /**
+     * Takes back one [change] that the coordinator made to the rules. Only for a server with
+     * [MISSION_RULE_CHANGES].
+     */
+    fun undoRules(id: String, change: String) =
+        SessionCall(
+            undoingRules,
+            call(id) { put("change", change.also { require(isMissionId(it)) }) },
         )
 
     /** Stops its sessions and puts it away with them, or brings it back. */
