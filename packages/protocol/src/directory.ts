@@ -308,7 +308,10 @@ export function priceRowsSchema(limit: number) {
 export const maxPriceOverrides = 200;
 export const priceOverridesSchema = priceRowsSchema(maxPriceOverrides);
 
-/** `needs-you`: a turn runs and waits on at least one open request. */
+/**
+ * `needs-you`: at least one request is open. A turn runs and waits on it, or no turn runs and
+ * something in the background or the server itself asks.
+ */
 export const sessionStates = ["idle", "working", "needs-you", "done", "stopped", "error"] as const;
 export type SessionState = (typeof sessionStates)[number];
 

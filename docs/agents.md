@@ -184,6 +184,10 @@ The permission mode says how much an agent may do without asking you.
 | **Auto**               | The agent decides which actions need you.                                          |
 | **Full access**        | It never asks. It can do what your user can do on that computer.                   |
 
+If Auto refuses a step and the agent stops for it, the session needs you. Your answer is a message to
+the agent: it does not allow anything by itself, and Auto still checks the step. This works with
+Claude Code and Codex.
+
 **New sessions start in Full access.** To change that, open **Settings**, then **Sessions**, and
 choose something else for **Permissions**.
 

@@ -758,16 +758,16 @@ A list holds at most 100 models, and the server keeps the first 100. The schema 
 
 A session is a conversation with one agent, in one project's folder. The server owns it, runs its agent, and keeps its timeline. A client sees sessions only through the directory, as entities of the kind `session`, and reads a timeline with `timeline.fetch`. Closing a client stops nothing.
 
-| `state`     | Meaning                                                                              |
-| ----------- | ------------------------------------------------------------------------------------ |
-| `idle`      | Started, and no turn has run yet.                                                    |
-| `working`   | A turn is running, and waits on no request.                                          |
-| `needs-you` | A turn is running and waits on at least one open request, see [Requests](#requests). |
-| `done`      | The last turn ended normally.                                                        |
-| `stopped`   | The last turn was stopped by the user, or cut by a server stop or crash.             |
-| `error`     | The last turn failed, or the agent could not start or ended during the turn.         |
+| `state`     | Meaning                                                                                                                                                          |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `idle`      | Started, and no turn has run yet.                                                                                                                                |
+| `working`   | A turn is running, and waits on no request.                                                                                                                      |
+| `needs-you` | At least one request is open, see [Requests](#requests). A turn runs and waits on it, or no turn runs and something in the background or the server itself asks. |
+| `done`      | The last turn ended normally.                                                                                                                                    |
+| `stopped`   | The last turn was stopped by the user, or cut by a server stop or crash.                                                                                         |
+| `error`     | The last turn failed, or the agent could not start or ended during the turn.                                                                                     |
 
-A later version adds a state by growth. A client that meets a `state` it does not know treats the session as `idle`, and `sessionStateSchema` reads it as `idle`. A client that meets `needs-you` knows it. `needs-you` counts as a running turn wherever this document speaks of `working`: a send fails with `session_busy`, and a stop ends the turn.
+A later version adds a state by growth. A client that meets a `state` it does not know treats the session as `idle`, and `sessionStateSchema` reads it as `idle`. A client that meets `needs-you` knows it. `needs-you` counts as a running turn wherever this document speaks of `working`: a send fails with `session_busy`, and a stop ends the turn. When no turn runs, a send starts one, and a stop cancels the server's question.
 
 - A session’s `startedBy` is the id of the session whose agent started it. It is `null` for a session a person started. Read a missing field from an older server as `null`. A top-level session started by an agent belongs to the user, and the turns that the agent starts there report to it (see [Sessions that an agent starts](#sessions-that-an-agent-starts)). A subagent has a `parent` equal to its `startedBy`. Treat an absent or null `parent` as top-level. A subagent inherits its parent’s working folder unless it owns a worktree. Its permission mode cannot exceed its parent’s current mode. Its turn result goes to the parent. It never continues automatically after a usage limit.
 - Three integer settings limit subagents. `subagentDepth` counts all launcher links (1 to 8, default 4), `subagentsRunning` limits running direct children including holds (1 to 16, default 4), and `subagentFailures` stops further starts after consecutive failures (1 to 10, default 3).
@@ -1754,6 +1754,15 @@ When the answer passes, the server closes the item with its outcome and what the
 | The agent withdraws it                                                                               | `cancelled`                                                   | as above                                        |
 | The turn ends in any way: normally, failed, stopped, the agent's process exits, or too many requests | `cancelled`                                                   | as the turn's ending says                       |
 | The server stops or crashes while it is open                                                         | `cancelled` at the next start, with an `interrupted` turn end | `stopped`                                       |
+
+The server can also ask a question itself, after a turn that ended: when the agent's own check refused a step in the mode `auto` and the agent stopped for it. The item has `background` `true`. No agent answers it, and it outlives the agent's process. It ends in these ways:
+
+| What happens                                                                                                      | The question                 | The session                                                       |
+| ----------------------------------------------------------------------------------------------------------------- | ---------------------------- | ----------------------------------------------------------------- |
+| A person answers                                                                                                  | `answered`, with the answers | `working`: the agent gets the answer as a message from the person |
+| A person dismisses it                                                                                             | `dismissed`                  | `done`                                                            |
+| A new turn starts in any way                                                                                      | `cancelled`                  | `working`                                                         |
+| The session is stopped or archived, its conversation goes back to before the question, or the server starts again | `cancelled`                  | `done`                                                            |
 
 A trust request cancelled by a stop or by the turn ending leaves the project's trust as it was.
 

@@ -1,4 +1,10 @@
-import type { Answer, QuestionAnswer, RequestDetails, RequestKind } from "@whaleshark/protocol";
+import type {
+  Answer,
+  ItemContent,
+  QuestionAnswer,
+  RequestDetails,
+  RequestKind,
+} from "@whaleshark/protocol";
 import type { RequestFiles } from "./files-together.ts";
 
 export const maxOpenRequests = 16;
@@ -107,7 +113,15 @@ export type OpenRequest =
     })
   | SettingsRequest
   | TrustRequest
-  | SecretRequest;
+  | SecretRequest
+  | RefusalRequest;
+
+/** The server's own question after a turn, about a step that the agent's check refused. */
+export type RefusalRequest = OpenRequestBase & {
+  kind: "question";
+  personOnly: true;
+  refused: ItemContent;
+};
 
 export type SettingsRequest = OpenRequestBase & {
   kind: "approval";
@@ -139,6 +153,13 @@ export type Closing =
   | { outcome: "answered"; answers: QuestionAnswer[] }
   | { outcome: "answered"; trusted: boolean }
   | { outcome: "answered" };
+
+export type StoredClosing =
+  | Exclude<Closing, { answers: unknown }>
+  | {
+      outcome: "answered";
+      answers: NonNullable<Extract<ItemContent, { kind: "request" }>["answers"]>;
+    };
 
 /** The reason an answer does not fit never quotes the answer. */
 export function closingOf(form: AnswerForm, answer: Answer): Closing | string {

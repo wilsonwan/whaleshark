@@ -632,15 +632,23 @@ export class ClaudeCodeMapping {
       this.#sink.clean,
     );
     call.finished = true;
-    this.#finishTool(id, call, "declined", message.message);
+    const byCheck = message.decision_reason_type === "classifier";
+    this.#finishTool(id, call, "declined", message.message, byCheck);
   }
 
-  #finishTool(id: string, call: ToolCall, status: ToolStatus, text: string): void {
+  #finishTool(
+    id: string,
+    call: ToolCall,
+    status: ToolStatus,
+    text: string,
+    refusedByAgent = false,
+  ): void {
     const show = () =>
       this.#sink.report({
         type: "item-changed",
         key: toolKey(id),
         content: toolContent(call.tool, status),
+        ...(refusedByAgent && { refusedByAgent }),
       });
     if (call.name === "Agent" && !call.shown)
       this.tasks.toolResult(id, text, status !== "done", show);

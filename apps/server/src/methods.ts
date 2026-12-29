@@ -2017,7 +2017,7 @@ function serverHandlers(
           errorCode.unsupported,
           "This connection cannot send files with an answer.",
         );
-      return sessions.answer(params);
+      return sessions.answer(params).pending ?? {};
     },
     "sessions.queue": (params) => sessions.queue(params),
     "sessions.unqueue": (params) => sessions.unqueue(params),
