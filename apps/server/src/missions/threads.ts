@@ -310,6 +310,7 @@ export class Threads {
         state,
         since,
         session: session?.session ?? null,
+        ...(state === "resolved" && part.deletedWithFolder && { deletedWithFolder: true as const }),
         about:
           session || state === "working"
             ? ""

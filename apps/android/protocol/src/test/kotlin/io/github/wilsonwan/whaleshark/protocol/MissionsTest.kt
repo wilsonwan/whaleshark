@@ -305,6 +305,8 @@ class MissionsTest {
         assertEquals(MissionThreadState.RESOLVED, resolved.state)
         assertEquals("person", resolved.resolvedBy)
         assertEquals(resolved.since, resolved.resolvedAt)
+        val gone = sent[2].with("session", JsonNull).with("deletedWithFolder", JsonPrimitive(true))
+        assertEquals(resolved.copy(session = null), entity("mission-thread", gone))
         assertEquals(EntityData.RemovedMissionThread, removed)
         turnedDown as EntityData.MissionThread
         assertEquals(MissionThreadState.ARCHIVED, turnedDown.state)

@@ -282,7 +282,7 @@ export function ThreadPane({
               </div>
             ) : deleted ? (
               <p>
-                {part?.deletedWithFolder
+                {thread.deletedWithFolder
                   ? "This thread’s conversation was deleted when its folder was removed from Whaleshark."
                   : "This thread’s conversation was deleted."}
               </p>

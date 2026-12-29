@@ -22,6 +22,7 @@ export interface Thread {
   state: ThreadState;
   /** The session it opens, by its id on the computer of the project. */
   session: string | null;
+  deletedWithFolder?: true | undefined;
   /** What it says for itself in one line, or empty. */
   line: string;
   failed: boolean;
@@ -49,6 +50,7 @@ export interface NamedThread {
   state: string;
   since: number;
   session: string | null;
+  deletedWithFolder?: true | undefined;
   /** The reason for a suggestion or a failed start, or the note of a deleted conversation. */
   about: string;
   createdAt: number;
@@ -402,6 +404,7 @@ export function threadsOf(given: GivenThreads, before: readonly Thread[] = []): 
       title: own?.title ?? part?.title ?? "",
       state,
       session: opens,
+      deletedWithFolder: part ? part.deletedWithFolder : own?.deletedWithFolder,
       line: restarting && !waitingHere ? "Getting started" : lineOf(state, facts, own?.about),
       failed: state !== "archived" && hasFailed && !restarting,
       stopped: isStopped(state, session),

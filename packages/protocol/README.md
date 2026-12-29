@@ -3630,6 +3630,8 @@ The entity `mission-thread` has:
 - `session`: the session that works on it or did last, or `null` before it has
   started or after deletion. The session entity has the rest, including its
   line and its request. A client joins the two.
+- `deletedWithFolder` is true only when removing this thread's folder deleted
+  its conversation. It is absent when the cause is unknown.
 - `about`: before it has started, why it could not start, or else its line as a
   suggestion, or else the start of what the part says, at most 500 characters.
   After deletion it holds the start of the last note. Empty with a session.
@@ -3669,8 +3671,8 @@ an earlier failure. `since` is then the moment of the start. A new one is not in
 For a `working` part with a null session, `missions.get` sends `starting` as
 `true` while making the session and `false` when the conversation is gone.
 Older servers omit it. A deleted conversation leaves the stored part state
-and any known resolver intact. Only a deletion caused by removing its folder
-sets `deletedWithFolder` on the part.
+and any known resolver intact. The part carries the same optional
+`deletedWithFolder` flag as the thread.
 
 The directory holds the threads of missions that are not archived. When a
 mission is put there, those are all that are neither `resolved` nor `archived`,

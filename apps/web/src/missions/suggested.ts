@@ -32,7 +32,7 @@ export type Standing =
 
 /** What is known of a suggested thread now. */
 export interface Known {
-  /** What the directory says of it. */
+  /** What the directory says, or the resolved thread from the project. */
   named?: Pick<MissionThread, "state" | "session" | "title" | "about" | "suggestion"> | undefined;
   /** What the plan says of it. */
   part?:
@@ -87,13 +87,12 @@ const lines: Partial<Record<Standing, string>> = {
   starting: "Starting",
   waiting: "Starts when there is room",
   "put-away": "Put away",
-  resolved: "Resolved",
   gone: "No longer suggested",
 };
 
 /** The line below the title. */
 export function lineOf(standing: Standing, { named, part }: Known, mention: ThreadMention) {
-  if (standing === "resolved" && part?.note) return part.note;
+  if (standing === "resolved") return (part?.note ?? named?.about) || "Resolved";
   return lines[standing] ?? (named?.about || mention.about || "");
 }
 

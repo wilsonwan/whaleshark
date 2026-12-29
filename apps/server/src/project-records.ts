@@ -58,15 +58,19 @@ export function isRemovedProject(db: DatabaseSync, project: string): boolean {
   return row !== undefined && row.removed_at !== null;
 }
 
-/** Parts in the plan whose last session deletion came from removing a folder. */
-export function threadsDeletedWithFolder(db: DatabaseSync, mission: string): Set<string> {
+/** Parts whose last session deletion came from removing a folder. */
+export function threadsDeletedWithFolder(
+  db: DatabaseSync,
+  mission: string,
+  parts: readonly string[],
+): Set<string> {
   const rows = db
     .prepare(
-      `SELECT p.id FROM mission_parts p JOIN settings s
-        ON s.name = 'mission-deletion:' || p.mission || '/' || p.id
-        WHERE p.mission = ? AND s.value = 'folder'`,
+      `SELECT p.value AS id FROM json_each(?) p JOIN settings s
+        ON s.name = 'mission-deletion:' || ? || '/' || p.value
+        WHERE s.value = 'folder'`,
     )
-    .all(mission);
+    .all(JSON.stringify(parts), mission);
   return new Set(rows.map(({ id }) => String(id)));
 }
 

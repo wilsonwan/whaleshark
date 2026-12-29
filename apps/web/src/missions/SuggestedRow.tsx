@@ -1,5 +1,13 @@
 import { ChevronDown, X } from "lucide-react";
-import { memo, type ReactNode, type RefObject, useId, useLayoutEffect, useRef } from "react";
+import {
+  memo,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useId,
+  useLayoutEffect,
+  useRef,
+} from "react";
 import { plainText } from "../git";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
@@ -123,7 +131,11 @@ export const SuggestedRow = memo(function SuggestedRow({
   /** Opens a thread that has started. */
   open: (thread: string) => void;
 }) {
-  const view = useSteady(desk.subscribe, () => desk.row(page, item, thread));
+  const subscribe = useCallback(
+    (listener: () => void) => desk.subscribe(listener, thread),
+    [desk, thread],
+  );
+  const view = useSteady(subscribe, () => desk.row(page, item, thread));
   const { standing, isAway, isPaused, isOpen, isChanged, isMoving, failure } = view;
   const isReadOnly = isRecord || view.isReadOnly;
   const row = useRef<HTMLLIElement>(null);

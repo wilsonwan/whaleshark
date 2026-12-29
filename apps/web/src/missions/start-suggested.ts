@@ -14,6 +14,7 @@ import {
   titleOf,
 } from "./suggested";
 import { problemWords, suggestedTasks, type SuggestedTasks } from "./suggested-tasks";
+import { threadBoard } from "./thread-board";
 
 /** How long a start may stand in the line before it counts as waiting for room, in milliseconds. */
 export const roomWait = 2_000;
@@ -79,6 +80,7 @@ function saidOf({ started, waiting, problems }: Batch) {
 }
 
 function createDesk(source: SessionSource, store: Missions, machine: string, mission: string) {
+  const board = threadBoard(source, machine, mission);
   const listeners = new Set<() => void>();
   const starts = new Map<string, Start>();
   const failures = new Map<string, string>();
@@ -100,10 +102,12 @@ function createDesk(source: SessionSource, store: Missions, machine: string, mis
   const namedOf = (thread: string) => store.snapshot().threads.get(thread);
   function known(thread: string): Known {
     const detail = store.known(mission);
+    const named = namedOf(thread);
+    const listed = named ? null : board.thread(thread);
     return {
-      named: namedOf(thread),
+      named: listed?.state === "resolved" ? { ...listed, about: listed.line } : named,
       part: detail?.parts.find((part) => part.id === thread),
-      readAt: detail?.mission.updatedAt,
+      readAt: listed === undefined ? undefined : detail?.mission.updatedAt,
       isStarting: starts.has(thread),
     };
   }
@@ -293,9 +297,11 @@ function createDesk(source: SessionSource, store: Missions, machine: string, mis
       moving.delete(thread);
       tell();
     },
-    subscribe(this: void, listener: () => void) {
+    subscribe(this: void, listener: () => void, thread?: string) {
       listeners.add(listener);
+      const stop = thread === undefined ? undefined : board.subscribe(listener, thread);
       return () => {
+        stop?.();
         listeners.delete(listener);
       };
     },

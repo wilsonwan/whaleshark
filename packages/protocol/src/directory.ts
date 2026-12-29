@@ -550,6 +550,8 @@ export const missionThreadSchema = z.object({
   since: safeCount(),
   /** Null before it has started or when its conversation was deleted. */
   session: entityIdSchema.nullable(),
+  /** Present only when removing this thread's folder deleted its conversation. */
+  deletedWithFolder: z.literal(true).optional().catch(undefined),
   /** What a suggestion is about or why it could not start. The last note for a deleted conversation. */
   about: z.string().max(maxThreadAboutLength),
   /**

@@ -3,8 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, onTestFinished, test } from "vite-plus/test";
 import { project } from "../tools/test-session-tools.ts";
+import { fullPlan } from "./old-parts.ts";
 import { MissionStore } from "./store.ts";
 import {
+  addParts,
   begin,
   type Harness,
   launchPart,
@@ -15,6 +17,7 @@ import {
   start,
   watchThreads,
   withFolders,
+  writeParts,
 } from "./test-missions.ts";
 
 function temporary() {
@@ -75,6 +78,7 @@ test("removing a folder and deleting an archived conversation keep both threads 
       if (state === "working") expect(kept.starting).toBe(false);
       expect(kept.deletedWithFolder).toBe(part === tea.id ? true : undefined);
       const listed = threads.find((one) => one.id === part)!;
+      expect(listed.deletedWithFolder).toBe(kept.deletedWithFolder);
       expect(listed).toMatchObject({
         title,
         state: "resolved",
@@ -92,6 +96,8 @@ test("removing a folder and deleting an archived conversation keep both threads 
         about: note,
       });
       expect(directory.of(part)).not.toHaveProperty("suggestion");
+      if (part === tea.id) expect(directory.of(part)).toHaveProperty("deletedWithFolder", true);
+      else expect(directory.of(part)).not.toHaveProperty("deletedWithFolder");
     }
     expect(directory.of(next)).toMatchObject({
       state: "suggested",
@@ -137,6 +143,30 @@ test("removing a folder and deleting an archived conversation keep both threads 
   await after.stop();
 });
 
+test("a folder deletion stays with a thread beyond the plan and the directory after restart", async () => {
+  const h = withFolders({}, ["tea", "Tea", temporary()]);
+  const { id, chief } = await begin(h, { folders: [project, "tea"] });
+  const tea = await start(h, chief, "Prices", { folder: "tea" });
+  await h.end(tea.session);
+  await h.ask("projects.remove", { id: "tea" });
+  h.clock.advance(1000);
+  writeParts(h, id, fullPlan - 1);
+  await addParts(h, chief, "Orders");
+  await h.stop();
+  const after = setup({ db: h.db });
+  expect((await watchThreads(after)).first.has(tea.id)).toBe(false);
+  const { parts } = await after.ask("missions.get", { id });
+  expect(parts.some((part) => part.id === tea.id)).toBe(false);
+  const { next } = await after.ask("missions.threads", { id });
+  const { threads } = await after.ask("missions.threads", { id, before: next });
+  expect(threads.find((thread) => thread.id === tea.id)).toMatchObject({
+    state: "resolved",
+    session: null,
+    deletedWithFolder: true,
+  });
+  await after.stop();
+});
+
 test("a later conversation deleted on its own does not inherit a folder removal", async () => {
   const h = withFolders({}, ["tea", "Tea", temporary()]);
   const { id, chief } = await begin(h, { folders: [project, "tea"] });
@@ -152,6 +182,9 @@ test("a later conversation deleted on its own does not inherit a folder removal"
   h.sessions.deleteArchived(second);
   expect(await part()).toMatchObject({ id: first.id, session: null });
   expect((await part()).deletedWithFolder).toBeUndefined();
+  expect((await h.ask("missions.threads", { id })).threads[0]).not.toHaveProperty(
+    "deletedWithFolder",
+  );
 });
 
 test("an archived session keeps its standing until deletion, then its recorded resolution wins", async () => {

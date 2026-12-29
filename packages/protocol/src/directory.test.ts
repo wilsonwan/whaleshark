@@ -116,6 +116,15 @@ describe("a thread of a mission", () => {
   };
   const parse = (data: object) => entityKinds["mission-thread"].data.safeParse(data);
 
+  test("a deleted conversation can carry the cause outside the plan", () => {
+    const gone = { ...thread, state: "resolved", session: null, deletedWithFolder: true };
+    expect(parse(gone)).toEqual({ success: true, data: gone });
+    expect(parse({ ...gone, deletedWithFolder: "unknown" })).toEqual({
+      success: true,
+      data: { ...gone, deletedWithFolder: undefined },
+    });
+  });
+
   test("words from a later server are kept, and fields it does not know are dropped", () => {
     const later = { ...thread, state: "merging", origin: "guest", resolvedBy: "guest" };
     expect(parse(later)).toEqual({ success: true, data: later });

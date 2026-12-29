@@ -422,7 +422,7 @@ export class Missions {
       store: this.#store,
       directory: options.directory,
       sessions: options.sessions,
-      parts: (id, ids) => this.#parts(id, ids),
+      parts: (id, ids) => this.#listedParts(id, ids),
       busyOutside: (id) => this.#busyOutside(id),
       canCoordinatorAct: (id) => this.#canCoordinatorAct(id),
     });
@@ -1304,6 +1304,20 @@ export class Missions {
 
   #part(id: string, part: string): StoredPart | undefined {
     return this.#parts(id, [part])[0];
+  }
+
+  #listedParts(id: string, ids?: Iterable<string>): StoredPart[] {
+    const parts = this.#parts(id, ids);
+    const starts = this.#starting.get(id);
+    const gone = parts.filter((part) => lostConversation(part) && !starts?.has(part.id));
+    if (!gone.length) return parts;
+    const deleted = threadsDeletedWithFolder(
+      this.#options.db,
+      id,
+      gone.map((part) => part.id),
+    );
+    for (const part of gone) if (deleted.has(part.id)) part.deletedWithFolder = true;
+    return parts;
   }
 
   /** The parts that left the plan and work all the same, as after a message for which it was full. */
@@ -3266,17 +3280,13 @@ export class Missions {
     const mission = this.#read(id);
     const dismissed = this.#store.dismissed(id);
     const starts = this.#startsOf(id);
-    const deletedWithFolder = threadsDeletedWithFolder(this.#options.db, id);
     return {
       mission,
-      parts: withStarts(this.#parts(id), starts)
+      parts: withStarts(this.#listedParts(id), starts)
         .filter((part) => !dismissed.has(part.id))
         .slice(0, missionLimits.parts)
         .map((part) => ({
           ...asStarting(part, starts),
-          ...(lostConversation(part) &&
-            !starts.has(part.id) &&
-            deletedWithFolder.has(part.id) && { deletedWithFolder: true as const }),
           pullRequests: this.#members
             .ofPart(id, part.id)
             .flatMap(({ session }) => this.#options.sessions.links.pulls(session).map(partPull))

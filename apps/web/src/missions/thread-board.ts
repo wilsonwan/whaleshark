@@ -28,6 +28,10 @@ const none: readonly Thread[] = [];
 
 type Named = ReadonlyMap<string, NamedThread>;
 type Entities = ReturnType<Missions["snapshot"]>["threads"];
+interface HistoryRead {
+  connection: number;
+  updatedAt: number;
+}
 
 /**
  * What the server knows of working threads and those without a session. A thread is at work
@@ -71,7 +75,8 @@ function createBoard(source: SessionSource, machine: string, mission: string): T
   let byId: ReadonlyMap<string, Thread> = new Map();
   let threads = none;
   let history: Named = new Map();
-  let checked: number | undefined;
+  let checked: HistoryRead | undefined;
+  let pending: HistoryRead | undefined;
 
   function read() {
     const detail = store?.known(mission);
@@ -122,12 +127,16 @@ function createBoard(source: SessionSource, machine: string, mission: string): T
   }
 
   const isRead = () => !!store?.known(mission) && !store.isOutdated(mission);
-  let pending: { connection: number } | undefined;
+  const isCurrent = (request: HistoryRead | undefined) =>
+    request !== undefined &&
+    store?.missions().connection === request.connection &&
+    store.known(mission)?.mission.updatedAt === request.updatedAt &&
+    !store.isOutdated(mission);
+  const missing = (id: string) => !byId.has(id) && !from.entities?.has(id);
   let shown = none;
   let ready = false;
 
-  async function readHistory(connection: number) {
-    const request = { connection };
+  async function readHistory(request: HistoryRead) {
     pending = request;
     const earlier = new Map<string, NamedThread>();
     let before: number | undefined;
@@ -151,26 +160,32 @@ function createBoard(source: SessionSource, machine: string, mission: string): T
     }
     if (pending !== request) return;
     pending = undefined;
-    checked = connection;
+    checked = request;
     look();
+  }
+
+  function needsHistory() {
+    for (const id of listeners.values()) if (id && missing(id)) return true;
+    for (const [id, older] of history) if (from.named?.get(id) === older) return true;
+    return false;
   }
 
   function checkHistory() {
     if (!store) return;
     const { connection, rows } = store.missions();
-    if (pending?.connection !== connection) pending = undefined;
+    if (pending && !isCurrent(pending)) pending = undefined;
     if (connection === undefined) {
       checked = undefined;
       return;
     }
-    if (pending || checked === connection || !isRead()) return;
-    const size = store.known(mission)!.parts.length;
+    if (pending || isCurrent(checked) || !isRead()) return;
+    const { parts, mission: project } = store.known(mission)!;
     if (
-      size >= missionLimits.threads ||
-      size < (rows.get(mission)?.data.total ?? 0) ||
-      [...listeners.values()].some((id) => id && !byId.has(id))
+      parts.length >= missionLimits.threads ||
+      parts.length < (rows.get(mission)?.data.total ?? 0) ||
+      needsHistory()
     )
-      void readHistory(connection);
+      void readHistory({ connection, updatedAt: project.updatedAt });
   }
 
   function look() {
@@ -187,9 +202,9 @@ function createBoard(source: SessionSource, machine: string, mission: string): T
     threads: read,
     thread(id) {
       read();
-      return (
-        byId.get(id) ?? (isRead() && checked === store?.snapshot().connection ? null : undefined)
-      );
+      const found = byId.get(id);
+      if (found) return found;
+      return isCurrent(checked) || (isRead() && from.entities?.has(id)) ? null : undefined;
     },
     isRead,
     subscribe(listener, id) {
@@ -198,7 +213,7 @@ function createBoard(source: SessionSource, machine: string, mission: string): T
         stops = [source.subscribe(look), ...(store ? [store.subscribe(look)] : [])];
       }
       listeners.set(listener, id);
-      if (listeners.size === 1 || (id && !byId.has(id))) checkHistory();
+      if (listeners.size === 1 || (id && missing(id))) checkHistory();
       ready = isRead() && !pending;
       return () => {
         listeners.delete(listener);
