@@ -16,6 +16,7 @@ import type { TerminalPort } from "./source";
 import { getLayout, layoutStorageKey } from "../layout/layout";
 import { commandById, runCommand } from "../commands/registry";
 import { getOverlays } from "../shell/overlays";
+import { showToolsTab } from "../shell";
 import { restoreRealTimers } from "../test/timers";
 import { useFastClock } from "../test/fast-clock";
 
@@ -288,6 +289,52 @@ describe("closing a terminal by its key", () => {
       await pass(300);
       expect(screen.queryByRole("tablist", { name: "Terminals" })).toBeNull();
       expect(document.activeElement).toBe(message());
+    },
+  );
+
+  test.each([
+    { layout: "narrow", asks: true, tab: "changes" },
+    { layout: "narrow", asks: false, tab: null },
+    { layout: "full width", asks: true, tab: null },
+    { layout: "full width", asks: false, tab: "changes" },
+  ])(
+    "while the tools pane covers the conversation, it gets the focus: $layout, $asks, $tab",
+    async ({ layout, asks, tab }) => {
+      // jsdom does not implement inert.
+      const { value: focus } = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "focus") as {
+        value: (this: HTMLElement, options?: FocusOptions) => void;
+      };
+      vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (
+        this: HTMLElement,
+        options,
+      ) {
+        if (!this.closest("[inert]")) focus.call(this, options);
+      });
+      const { user } = await opened(2);
+      writeSavedSetting("ask.closeTerminal", asks);
+      await user.click(button("Tools pane"));
+      if (tab === "changes") act(() => showToolsTab(tab));
+      if (layout === "narrow") await act(async () => setWindowSize(900));
+      else await user.click(button("Make wide"));
+      const main = screen.getByRole("main", { hidden: true });
+      expect(main.hasAttribute("inert")).toBe(true);
+      await user.click(input());
+      closeByKey();
+      if (asks) await answer("Close");
+      await pass(300);
+      expect(input().getAttribute("aria-label")).toBe("Terminal 1");
+      expect(document.activeElement).toBe(input());
+      closeByKey();
+      if (asks) await answer("Close");
+      await pass(300);
+      expect(screen.queryByRole("tablist", { name: "Terminals" })).toBeNull();
+      const tools = screen.getByRole("complementary", { name: "Tools" });
+      expect(document.activeElement).toBe(
+        tab
+          ? within(tools).getByRole("tab", { selected: true })
+          : tools.querySelector("[data-tab-list] button"),
+      );
+      expect(main.hasAttribute("tabindex")).toBe(false);
     },
   );
 

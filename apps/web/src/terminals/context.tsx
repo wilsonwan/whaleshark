@@ -13,6 +13,7 @@ import { getLayout, toggleBottom } from "../layout/layout";
 import { openedSession } from "../sessions/current";
 import { useSource } from "../sessions";
 import { overlayOpen } from "../shell/overlays";
+import { focusPage } from "../ui/focus-page";
 import { sameTerminal, type Selection, type TerminalList } from "./list";
 import { createMockTerminalSource } from "./mock-source";
 import type { TerminalSource } from "./source";
@@ -88,7 +89,8 @@ export function closeTerminal() {
 }
 /**
   Closes a terminal, or asks first. When the shown one is gone and the focus was in it, the message
-  box gets the focus, and then the terminal that is shown next, as soon as it can be typed in.
+  box gets the focus, or what covers it, and then the terminal that is shown next, as soon as it can
+  be typed in.
 */
 export async function closeAndMoveFocus(list: TerminalList, terminal: Terminal, confirmed = false) {
   const wasShown = list.state.selected?.id === terminal.id;
@@ -102,7 +104,7 @@ export async function closeAndMoveFocus(list: TerminalList, terminal: Terminal, 
   const next = terminalInput();
   if (next && next !== input) return next.focus();
   const opened = openedSession();
-  if (opened) composerOf(opened.session.id)?.focus();
+  focusPage(opened && composerOf(opened.session.id));
   if (selected && selected.state !== "lost") requestFocus();
 }
 export function requestFocus() {
