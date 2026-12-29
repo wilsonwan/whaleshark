@@ -563,6 +563,12 @@ class ConversationRulesTest {
             listOf("i2", "i5"),
             importedPage.shown(true, false).filter { it.isAnswer }.map { it.key },
         )
+        val short = snapshot(command, reply, imported, reply).copy(older = true)
+        val shortPage = ConversationPage(short, mode = ReaderMode.MINIMAL, created = 600L)
+        assertEquals(
+            listOf("i1", "i3"),
+            shortPage.shown(true, false).filter { it.isAnswer }.map { it.key },
+        )
         val tail = history.copy(items = history.items.drop(7), older = true, pageBoundary = 7)
         val live = ConversationPage(tail, mode = ReaderMode.MINIMAL, created = 600L)
         assertEquals("text", live.update)
@@ -602,6 +608,46 @@ class ConversationRulesTest {
             assertEquals(commands, complete.opened(key, rows)?.steps)
             assertEquals(listOf(source.items[7]), complete.opened(rows[5].key, rows)?.steps)
         }
+    }
+
+    @Test
+    fun anUnmarkedCorrectionOnTheLastPageKeepsItsWorkWhenEarlierHistoryLoads() {
+        val source =
+            snapshot(
+                ItemContent.User("Count the rows"),
+                read,
+                command,
+                reply.copy(text = "Checking the total"),
+                ItemContent.User("Skip the header"),
+                run(Tool.Command("count data", none, 0)),
+                reply.copy(text = "Twelve rows"),
+            )
+        val tail = source.copy(items = source.items.drop(2), older = true, pageBoundary = 2)
+        val partial = ConversationPage(tail, mode = ReaderMode.MINIMAL, created = 900L)
+        val visible = partial.shown(true, false)
+        assertEquals(listOf("i4", "i2", "i6"), visible.map { it.item.id })
+        val key = visible[1].key
+        assertEquals(listOf("i2", "i5"), partial.opened(key, visible)?.steps?.map { it.id })
+        val complete =
+            ConversationPage(
+                source,
+                partial.keys,
+                ReaderMode.MINIMAL,
+                created = 900L,
+                previousMarkedFrom = partial.markedFrom,
+            )
+        val rows = complete.shown(true, false)
+        assertEquals(listOf("i0", "i4", "i2", "i6"), rows.map { it.item.id })
+        assertEquals(listOf("i1", "i2", "i5"), complete.opened(key, rows)?.steps?.map { it.id })
+        val balanced = ConversationPage(source, previousMarkedFrom = complete.markedFrom)
+        val again =
+            ConversationPage(
+                source,
+                mode = ReaderMode.MINIMAL,
+                created = 900L,
+                previousMarkedFrom = balanced.markedFrom,
+            )
+        assertEquals(listOf("i6"), again.shown(true, false).filter { it.isAnswer }.map { it.key })
     }
 
     @Test

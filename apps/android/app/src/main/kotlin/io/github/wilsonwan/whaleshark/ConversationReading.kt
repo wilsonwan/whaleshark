@@ -67,18 +67,34 @@ private class MinimalTurn(private val rows: List<ConversationRow>, previousKeys:
     }
 }
 
-private fun TimelineSnapshot.markedTurnsFrom(created: Long?): Long {
+private fun TimelineSnapshot.markedTurnsFrom(created: Long?, previous: Long): Long {
     fun marked(item: TimelineItem) =
         item.content.opensTurn ||
             (older || detached) &&
                 created != null &&
                 item.content is ItemContent.User &&
                 item.time >= created
-    val first =
-        items.firstOrNull(::marked) ?: liveTurn?.firstOrNull(::marked) ?: return Long.MAX_VALUE
-    val user = first.content as? ItemContent.User
-    if (created != null && first.time < created && user?.startsTurn == true) return 0L
-    return first.seq
+    val first = items.firstOrNull(::marked) ?: liveTurn?.firstOrNull(::marked)
+    if (
+        created != null &&
+            first != null &&
+            first.time < created &&
+            (first.content as? ItemContent.User)?.startsTurn == true
+    )
+        return 0L
+    val from = first?.seq ?: Long.MAX_VALUE
+    if (!older && previous >= from) return from
+    val user = items.lastOrNull { it.content is ItemContent.User && it.seq < from } ?: return from
+    if (user.seq == previous) return user.seq
+    val start = pageBoundary ?: 0L
+    if (
+        older &&
+            items.firstOrNull { it.content is ItemContent.User || it.content.endsTurn } === user &&
+            items.any { it.seq >= start && it.seq < user.seq && it.content.isStep } &&
+            items.any { it.seq > user.seq && it.seq < from && it.content.isStep }
+    )
+        return user.seq
+    return from
 }
 
 internal fun TimelineItem.splitsMinimalTurn(markedFrom: Long) =
@@ -131,11 +147,13 @@ internal class ConversationPage(
     coordinator: Boolean = false,
     side: Boolean = false,
     created: Long? = null,
+    previousMarkedFrom: Long = Long.MAX_VALUE,
 ) {
     private val boundary = snapshot.pageBoundary.takeIf { mode == ReaderMode.MINIMAL }
-    private val markedFrom =
-        if (mode == ReaderMode.MINIMAL && !side) snapshot.markedTurnsFrom(created)
-        else Long.MAX_VALUE
+    val markedFrom =
+        if (mode == ReaderMode.MINIMAL && !side)
+            snapshot.markedTurnsFrom(created, previousMarkedFrom)
+        else previousMarkedFrom
     private val base = conversationRows(snapshot.items, previousKeys, mode, boundary)
     private val turns =
         if (mode == ReaderMode.MINIMAL) base.minimalTurns(previousKeys, boundary, markedFrom)

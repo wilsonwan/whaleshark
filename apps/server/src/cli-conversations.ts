@@ -89,7 +89,6 @@ export function transcript(clean: TextCleaner) {
   const entries = new Map<string, CliItem>();
   let time = 0;
   let omitted = false;
-  let startsTurn = false;
   function save(key: string, item: ItemContent, images?: Picture[]) {
     entries.set(key, {
       ...item,
@@ -121,18 +120,11 @@ export function transcript(clean: TextCleaner) {
             : 0;
       time = Number.isSafeInteger(ms) && ms > 0 && Number.isFinite(new Date(ms).getTime()) ? ms : 0;
     },
-    startTurn() {
-      startsTurn = true;
-    },
     user(value: unknown, files: unknown[] = []) {
       const { text, images } = prompt(
         Array.isArray(value) ? value : [{ type: "text", text: value }, ...files],
       );
-      if (!text.trim()) return;
-      const item: ItemContent = { kind: "user", text };
-      if (startsTurn) item.turn = { model: null, effort: null };
-      save(randomUUID(), item, images);
-      startsTurn = false;
+      if (text.trim()) save(randomUUID(), { kind: "user", text }, images);
     },
     report(event: AdapterEvent) {
       if (event.type === "text-appended") {

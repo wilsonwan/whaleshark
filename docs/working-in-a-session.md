@@ -187,7 +187,8 @@ You can change it offline. The conversation you have open and earlier messages u
 In **Minimal**, press **Show steps** beside an answer to see all the work for that turn, including
 successful calls and reasoning. If you correct the agent while it works, the steps before and after
 your correction open together. If the agent stops without answering, look for **Show steps** at the
-end of the turn.
+end of the turn. Some imported conversations lack turn boundaries, so a correction can look like
+a new question.
 
 On the phone you can also tap the activity line while the agent works. Close the sheet on the phone
 or press **Hide steps** on the desktop to return to the shorter view.

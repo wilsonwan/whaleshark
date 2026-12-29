@@ -158,7 +158,6 @@ export function codexCli(
               mapping.threadOpened(id, thread.model);
               mapping.turnStarting();
               mapping.turnStarted(turn.id);
-              sink.startTurn();
               for (const item of items) {
                 if (typeof item.startedAtMs === "number") sink.at(item.startedAtMs);
                 else sink.at(item.createdAt ?? item.timestamp, 1000);

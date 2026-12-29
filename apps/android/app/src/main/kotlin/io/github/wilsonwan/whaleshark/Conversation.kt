@@ -163,12 +163,11 @@ internal fun Conversation(
     val keyboard = WindowInsets.ime
     val threshold = with(density) { 48.dp.roundToPx() }
     val chat = session.chat
-    val hidesSteps = chat == ChatKind.COORDINATOR && !LocalPhoneSettings.current.projectSteps
-    val readerMode = LocalReading.current.mode
-    val mode =
-        if (chat == ChatKind.COORDINATOR && !hidesSteps && readerMode == ReaderMode.MINIMAL)
-            ReaderMode.BALANCED
-        else readerMode
+    val mode = LocalReading.current.mode
+    val hidesSteps =
+        chat == ChatKind.COORDINATOR &&
+            mode != ReaderMode.MINIMAL &&
+            !LocalPhoneSettings.current.projectSteps
     var page by remember(store) { mutableStateOf(ConversationPage(TimelineSnapshot())) }
     var opened by rememberSaveable { mutableStateOf<String?>(null) }
     var lastRevealed by remember(store) { mutableStateOf<String?>(null) }
@@ -240,15 +239,9 @@ internal fun Conversation(
             val rows =
                 when (chat) {
                     null -> all
-                    ChatKind.COORDINATOR -> {
-                        val chatRows =
-                            if (hidesSteps && next.mode == ReaderMode.MINIMAL)
-                                all.filterNot { it.part == RowPart.STEPS }
-                            else all
-                        chatRows
-                            .asChat(view, next.keys, newer = next.snapshot.detached)
+                    ChatKind.COORDINATOR ->
+                        all.asChat(view, next.keys, newer = next.snapshot.detached)
                             .withMade(madeFiles.read(next.snapshot, runs), view.opened)
-                    }
                     ChatKind.THREAD -> all.asThread(view, coordinator)
                 }
             MadeRows(rows, all, view)
@@ -322,6 +315,7 @@ internal fun Conversation(
                     mode,
                     coordinator = chat == ChatKind.COORDINATOR,
                     created = session.created,
+                    previousMarkedFrom = previous.markedFrom,
                 )
             }
             .drop(1)

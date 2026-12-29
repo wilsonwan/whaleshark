@@ -159,14 +159,16 @@ function entryAt(column: HTMLElement | null, seq: number) {
 
 /** The entry that shows the item at `seq`: its own, or else the last one that starts before it. */
 function seqShown(column: HTMLElement | null, seq: number) {
-  let shown: number | undefined;
+  let first: number | undefined;
+  let before: number | undefined;
   for (const child of rowsOf(column)) {
     if (!isEntry(child)) continue;
     const own = Number(child.dataset.seq);
-    if (own > seq) return shown ?? own;
-    shown = own;
+    if (own === seq) return seq;
+    if (first === undefined || own < first) first = own;
+    if (own < seq && (before === undefined || own > before)) before = own;
   }
-  return shown;
+  return before ?? first;
 }
 
 export interface TimelineHandle {
@@ -212,10 +214,12 @@ export function Timeline({
   const [messagesOpen, setMessagesOpen] = useState(false);
   const folder = useSessionFolder(session);
   const chatThreads = useChatThreads(session);
+  const [mode] = useSavedSetting("reader.mode");
+  const hidesSteps = useHidesSteps(chatThreads) && mode !== "Minimal";
   const { view, feed, said, loadOlder, loadTo, agent } = useConversationFeed(
     session,
     undefined,
-    useHidesSteps(chatThreads),
+    hidesSteps,
   );
   const stop = useSubagentStop(session, feed, view.reloads);
   const { items: all, loaded, gap, versions } = view.timeline;
@@ -248,14 +252,14 @@ export function Timeline({
     [foldsEarlier, earlierShown, loaded, gap, all, now, view.timeline.hasOlder],
   );
   const items = useMemo(() => (fold ? all.slice(fold.from) : all), [all, fold]);
-  const [readerMode] = useSavedSetting("reader.mode");
   const scroller = useRef<HTMLElement>(null);
   const content = useRef<HTMLDivElement>(null);
-  const {
-    isHidden: areStepsHidden,
-    mode,
-    restore: restoreSteps,
-  } = useStepsInPlace(chatThreads, readerMode, items, scroller, content);
+  const { isHidden: areStepsHidden, restore: restoreSteps } = useStepsInPlace(
+    hidesSteps,
+    items,
+    scroller,
+    content,
+  );
   const [reasoning] = useSavedSetting("reader.expandReasoning");
   const source = useSource();
   const citations = useMemo(
@@ -443,13 +447,22 @@ export function Timeline({
   const { seen, clear: clearNew } = useNewLine(session, { visible, isAtEnd: atLatest, newest });
   const isInProject = !!session.mission;
   const hasOlder = view.timeline.hasOlder;
+  const previousMarkedFrom = useRef<number>(Infinity);
+  const markedFrom = useMemo(
+    () =>
+      mode === "Minimal"
+        ? markedTurnsFrom(all, session.created, hasOlder, previousMarkedFrom.current)
+        : undefined,
+    [mode, all, session.created, hasOlder],
+  );
+  useLayoutEffect(() => {
+    if (markedFrom !== undefined) previousMarkedFrom.current = markedFrom;
+  }, [markedFrom]);
   const moments = useMemo(
     () => (isInProject ? { earlier: fold ? all.slice(0, fold.from) : [], hasOlder, seen } : null),
     [isInProject, all, fold, hasOlder, seen],
   );
   const shown = useMemo(() => {
-    const markedFrom =
-      mode === "Minimal" ? markedTurnsFrom(all, session.created, hasOlder) : undefined;
     const rows = conversationRows({
       items:
         mode !== "Minimal" && running.size ? items.filter((item) => !running.has(item)) : items,
@@ -465,16 +478,11 @@ export function Timeline({
       made,
       moments,
     });
-    return keepRows(
-      mode === "Minimal" && !areStepsHidden
-        ? withTurnWork(rows, all, fold?.from, markedFrom)
-        : rows,
-    );
+    return keepRows(mode === "Minimal" ? withTurnWork(rows, all, fold?.from, markedFrom) : rows);
   }, [
     keepRows,
     all,
-    hasOlder,
-    session.created,
+    markedFrom,
     fold,
     items,
     running,

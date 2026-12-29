@@ -16,7 +16,7 @@ vi.mock("./codex-models.ts", () => ({
   },
 }));
 
-test("import keeps the start of each turn and leaves corrections inside it", async ({ signal }) => {
+test("import keeps the original messages and adds no turn settings", async ({ signal }) => {
   const user = (id: string, text: string) => ({
     id,
     type: "userMessage",
@@ -56,16 +56,15 @@ test("import keeps the start of each turn and leaves corrections inside it", asy
     systemSessionClock,
     thread.id,
   );
-  const turn = { model: null, effort: null };
   expect(imported?.items).toMatchObject([
-    { kind: "user", text: "Count the rows", turn },
+    { kind: "user", text: "Count the rows" },
     { kind: "tool", tool: { command: "count rows" } },
     { kind: "agent", text: "Checking the total" },
     { kind: "user", text: "Skip the header" },
     { kind: "tool", tool: { command: "count data" } },
     { kind: "agent", text: "Twelve" },
-    { kind: "user", text: "How many columns?", turn },
+    { kind: "user", text: "How many columns?" },
     { kind: "agent", text: "Three" },
   ]);
-  expect(imported?.items?.[3]).not.toHaveProperty("turn");
+  for (const item of imported!.items!) expect(item).not.toHaveProperty("turn");
 });

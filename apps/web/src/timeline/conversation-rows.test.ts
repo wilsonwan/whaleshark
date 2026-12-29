@@ -2,7 +2,7 @@ import { expect, test } from "vite-plus/test";
 import { agentItem, toolItem, turnEndItem, userItem } from "../test/timeline";
 import { conversationRows, type ConversationParts, withTurnWork } from "./conversation-rows";
 import type { ThreadsItem, TimelineItem } from "./model";
-import type { Mode } from "./reader";
+import { markedTurnsFrom, type Mode } from "./reader";
 import type { TimelineRow } from "./work";
 
 const modes = ["Minimal", "Balanced", "Full"] as const;
@@ -287,6 +287,19 @@ test("Minimal keeps imported questions separate before a marked turn with a foll
   const from = 5;
   const folded = conversationRows({ items: items.slice(from), mode: "Minimal", active: false });
   expect(withTurnWork(folded, items, from)[0]).toMatchObject({ steps: [{ item: items[4] }] });
+});
+
+test("Minimal keeps an earlier answer when a question on a partial page needs no work", () => {
+  const question: Make = (seq) => userItem(seq, "Next", { time: 0 });
+  const items = itemsOf([works, says("First."), question, says("Second.")]);
+  const markedFrom = markedTurnsFrom(items, 1000, true);
+  const rows = conversationRows({ items, mode: "Minimal", active: false, markedFrom });
+  expect(withTurnWork(rows, items, 0, markedFrom).map(words)).toEqual([
+    "work",
+    "First.",
+    "Next",
+    "Second.",
+  ]);
 });
 
 test("Minimal keeps a message sent during work in the turn it steers", () => {

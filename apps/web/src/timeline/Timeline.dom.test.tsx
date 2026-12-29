@@ -3101,24 +3101,47 @@ describe("the timeline in the app", () => {
       expect(controls[0]!.getAttribute("aria-expanded")).toBe("false");
     });
 
+    test("Minimal finds a correction even when an earlier failed command appears below it", async () => {
+      const { source } = setUp({
+        items: [
+          firstQuestion("Count the rows"),
+          toolDraft("c1", command("count rows", "Missing file", 2)),
+          userDraft("correction", "Use the second file"),
+          agentDraft("a1", "Twelve rows"),
+        ],
+      });
+      act(() => writeSavedSetting("reader.mode", "Minimal"));
+      const region = await open();
+      expect(
+        within(region).getByRole("button", { name: "Ran count rows, failed, Exit 2" }),
+      ).toBeTruthy();
+      act(() => openSessionAt(source, session("a"), 3));
+      expect(region.querySelector("[data-target]")?.textContent).toContain("Use the second file");
+    });
+
     test.each([
+      ["unmarked question", "Count the rows"],
       ["opening question", "Count the rows"],
       ["omission notice", "Earlier messages were left out."],
     ])(
       "Minimal keeps an imported correction with both commands as the %s loads",
       async (start, text) => {
-        setUp({
-          sessions: [session("a", { created: T0 })],
-          items: [
-            start === "opening question"
+        const later = start !== "unmarked question";
+        const items: ItemDraft[] = [
+          start === "omission notice"
+            ? { id: "omitted", kind: "notice", text, time: 0 }
+            : later
               ? firstQuestion(text)
-              : { id: "omitted", kind: "notice", text, time: 0 },
-            ...Array.from({ length: 50 }, (_, i) => toolDraft(`p${i}`, command(`read ${i}`))),
-            toolDraft("c1", command("count rows")),
-            agentDraft("progress", "Checking the total"),
-            userDraft("correction", "Skip the header", 0),
-            toolDraft("c2", command("count data")),
-            agentDraft("a1", "Twelve rows"),
+              : userDraft("u1", text, 0),
+          ...Array.from({ length: 50 }, (_, i) => toolDraft(`p${i}`, command(`read ${i}`))),
+          toolDraft("c1", command("count rows")),
+          agentDraft("progress", "Checking the total"),
+          userDraft("correction", "Skip the header", 0),
+          toolDraft("c2", command("count data")),
+          agentDraft("a1", "Twelve rows"),
+        ];
+        if (later)
+          items.push(
             {
               id: "u2",
               kind: "user",
@@ -3128,8 +3151,8 @@ describe("the timeline in the app", () => {
             },
             toolDraft("c3", command("count columns")),
             agentDraft("a2", "Three columns"),
-          ],
-        });
+          );
+        setUp({ sessions: [session("a", { created: T0 })], items });
         act(() => writeSavedSetting("reader.mode", "Minimal"));
         const region = await open();
         const chat = within(region);
@@ -3138,9 +3161,9 @@ describe("the timeline in the app", () => {
         expect(chat.getByText("Skip the header")).toBeTruthy();
         expect(chat.queryByText("Checking the total")).toBeNull();
         expect(chat.getByText("Twelve rows")).toBeTruthy();
-        expect(chat.getByText("Three columns")).toBeTruthy();
+        expect(chat.queryByText("Three columns") !== null).toBe(later);
         const controls = chat.getAllByRole("button", { name: "Show steps" });
-        expect(controls).toHaveLength(2);
+        expect(controls).toHaveLength(later ? 2 : 1);
         fireEvent.click(controls[0]!);
         expect(chat.getByRole("button", { name: "Ran count rows, done" })).toBeTruthy();
         expect(chat.getByRole("button", { name: "Ran count data, done" })).toBeTruthy();
@@ -3153,7 +3176,7 @@ describe("the timeline in the app", () => {
         expect(chat.getByText("Ran 52 commands")).toBeTruthy();
         expect(chat.queryByRole("button", { name: "Ran count columns, done" })).toBeNull();
         fireEvent.click(chat.getByRole("button", { name: "Hide steps" }));
-        expect(chat.getAllByRole("button", { name: "Show steps" })).toHaveLength(2);
+        expect(chat.getAllByRole("button", { name: "Show steps" })).toHaveLength(later ? 2 : 1);
       },
     );
 

@@ -1,9 +1,8 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { type ChatThreads, modeWithSteps, useProjectChat } from "../missions";
+import { type ChatThreads, useProjectChat } from "../missions";
 import type { PlacedRow } from "./card-places";
 import type { TimelineItem } from "./model";
 import { type FailureFacts, placesOfSteps, withFailures } from "./project-steps";
-import type { Mode } from "./reader";
 import { nextRow, rowBelow, rowsOf } from "./rows-on-page";
 
 /** Whether the person wants a conversation without its steps, which only the chat of a project can be. */
@@ -56,13 +55,11 @@ function rowAtOrAfter(column: Element | null, seq: number) {
  * next row that stays.
  */
 export function useStepsInPlace(
-  chat: ChatThreads | null,
-  given: Mode,
+  wanted: boolean,
   items: readonly TimelineItem[],
   view: RefObject<HTMLElement | null>,
   column: RefObject<HTMLElement | null>,
 ) {
-  const wanted = useHidesSteps(chat);
   const [isHidden, setHidden] = useState(wanted);
   const pin = useRef<Pin | null>(null);
   useLayoutEffect(() => {
@@ -86,7 +83,7 @@ export function useStepsInPlace(
     if (Math.abs(top - wantedTop) >= 0.5) view.current.scrollTop += top - wantedTop;
     return true;
   }, [isHidden, view, column]);
-  return { isHidden, mode: chat === null || isHidden ? given : modeWithSteps(given), restore };
+  return { isHidden, restore };
 }
 
 function pinTop(

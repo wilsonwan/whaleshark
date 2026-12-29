@@ -68,15 +68,33 @@ function divider(before: UserMessage["turn"], after: UserMessage["turn"], names:
 }
 
 /**
- * The first sequence that uses turn markers, or Infinity for unmarked history. A marker
- * before session creation covers the whole import, even when its first question is missing.
+ * From this sequence on, only marked questions start turns. On a partial page a lone
+ * unmarked message between steps can continue a turn. Pass the previous result to keep
+ * that grouping as the opening question loads.
  */
-export function markedTurnsFrom(items: readonly TimelineItem[], created = 0, hasOlder = false) {
+export function markedTurnsFrom(
+  items: readonly TimelineItem[],
+  created = 0,
+  hasOlder = false,
+  previous = Infinity,
+) {
   const first = items.find(
     (item) => beginsTurn(item) || (hasOlder && item.kind === "user" && item.time >= created),
   );
   if (first?.kind === "user" && first.turn && first.time < created) return 0;
-  return first?.seq ?? Infinity;
+  const marked = first?.seq ?? Infinity;
+  if (!hasOlder && previous >= marked) return marked;
+  const user = items.findLast((item) => item.kind === "user" && item.seq < marked);
+  if (!user) return marked;
+  if (user.seq === previous) return user.seq;
+  if (
+    hasOlder &&
+    items.find((item) => item.kind === "user" || endsTurn(item)) === user &&
+    items.some((item) => item.seq < user.seq && isWorkItem(item)) &&
+    items.some((item) => item.seq > user.seq && item.seq < marked && isWorkItem(item))
+  )
+    return user.seq;
+  return marked;
 }
 
 export function opensMinimalTurn(item: TimelineItem | undefined, markedFrom: number) {
