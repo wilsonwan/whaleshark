@@ -243,7 +243,7 @@ internal fun ItemContent.User.watchAuthor(): String? {
     else "From watching a pull request"
 }
 
-private class Sender(val name: String, val open: (() -> Unit)?)
+internal class Sender(val name: String, val open: (() -> Unit)?)
 
 @Composable
 private fun senderOf(from: String, sessions: SubagentLinks): Sender {
@@ -253,12 +253,17 @@ private fun senderOf(from: String, sessions: SubagentLinks): Sender {
             sessions.sessionTitle(from) ?: "another session",
             sessions.openSession?.let { { it(from) } },
         )
-    val known = knownComputer(SubagentPlace(away.computer, "", away.session))
+    return away.sender("a session on another computer")
+}
+
+@Composable
+internal fun AwaySession.sender(unknown: String): Sender {
+    val known = knownComputer(SubagentPlace(computer, "", session))
     val doors = LocalProjectDoors.current
     return Sender(
-        known?.sessionTitle ?: "a session on another computer",
+        known?.sessionTitle ?: unknown,
         if (known?.hasSession != true || doors == null) null
-        else ({ doors.session(known.connection, away.session) }),
+        else ({ doors.session(known.connection, session) }),
     )
 }
 

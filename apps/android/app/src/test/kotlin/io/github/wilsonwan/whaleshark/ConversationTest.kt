@@ -36,6 +36,15 @@ internal val exampleItems by lazy {
 internal fun example(seq: Int) =
     exampleItems.first { it.jsonObject.getValue("seq").jsonPrimitive.int == seq }.jsonObject
 
+internal fun questionRecord(sample: Int, seq: Int, session: String?) =
+    JsonObject(example(sample) - "answeredBy").changed {
+        put("id", "question-$seq")
+        put("request", "request-$seq")
+        put("seq", seq)
+        put("rev", seq)
+        if (session != null) putJsonObject("answeredBy") { put("session", session) }
+    }
+
 class ConversationTest : ConversationFixture() {
     private fun show(content: @Composable () -> Unit) {
         val activity = compose.activity
@@ -357,15 +366,6 @@ class ConversationTest : ConversationFixture() {
             "Dismissed by an agent",
         )
     }
-
-    private fun questionRecord(sample: Int, seq: Int, session: String?) =
-        JsonObject(example(sample) - "answeredBy").changed {
-            put("id", "question-$seq")
-            put("request", "request-$seq")
-            put("seq", seq)
-            put("rev", seq)
-            if (session != null) putJsonObject("answeredBy") { put("session", session) }
-        }
 
     private suspend fun FakeMachine.projectThread() {
         change(missions.add("shop", session = "chat-id"))

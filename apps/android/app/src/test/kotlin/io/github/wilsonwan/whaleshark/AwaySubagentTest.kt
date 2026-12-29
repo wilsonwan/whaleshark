@@ -153,6 +153,52 @@ class AwaySubagentTest : ConversationFixture() {
     }
 
     @Test
+    fun questionRecordsFollowTheOtherComputerEvenWhenSessionIdsMatch() = runTest {
+        val lamp =
+            openBeside(
+                count = 2,
+                rowAt = { seq ->
+                    if (seq == 1) questionRecord(45, seq, "away-from:$LAMP:s")
+                    else questionRecord(47, seq, "away-for:$LAMP:s")
+                },
+            )
+        fun record(who: String): SemanticsNodeInteraction {
+            val line = hasContentDescription("$who · Which test runner should the package use?")
+            await(line)
+            return compose.onNode(line)
+        }
+        record("Answered by an agent").performClick()
+        text("Answered by an agent").assertHasNoClickAction()
+        val there = FakeMachine.session("s")
+        lamp.change(there.sessionData { put("title", "s") })
+        settle()
+        text("Answered by an agent").assertHasClickAction()
+        lamp.change(there.sessionData { put("title", "Design review") })
+        settle()
+        record("Answered by Design review").assertExists()
+        val link = text("Answered by Design review").performScrollTo()
+        assertEquals(
+            "Open session",
+            link.fetchSemanticsNode().config[SemanticsActions.OnClick].label,
+        )
+        link.performClick()
+        tag("record-sheet").assertDoesNotExist()
+        assertEquals(listOf("l/s"), opened)
+
+        record("Dismissed by Design review").performClick()
+        lamp.removeSession("s")
+        settle()
+        record("Dismissed by an agent").assertExists()
+        text("Dismissed by an agent").assertHasNoClickAction()
+        lamp.change(there.sessionData { put("title", "Final review") })
+        settle()
+        text("Dismissed by Final review").performScrollTo().performClick()
+        tag("record-sheet").assertDoesNotExist()
+        assertEquals(listOf("l/s", "l/s"), opened)
+        assertTrue(openedSessions.isEmpty())
+    }
+
+    @Test
     fun theLineNamesTheComputerAndOpensTheSessionThere() = runTest {
         openBeside("there")
         tag("subagents").assertContentDescriptionEquals("Subagent: Try it on Lamp, Lamp, Running")
