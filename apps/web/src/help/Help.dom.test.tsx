@@ -137,3 +137,29 @@ test("the sheet shows both keys of a command, and either finds it", async () => 
     expect(git()).toBe("GitPullAltJAltK");
   }
 });
+
+test.each([
+  ["Show keyboard shortcuts", "Keyboard shortcuts", "searchbox"],
+  ["What's new", "What's new", "dialog"],
+  ["Report a problem", "Report a problem", "textbox"],
+])(
+  "“%s” in the search opens a dialog with the focus, which goes back",
+  async (words, title, role) => {
+    const { user } = renderApp();
+    const message = await screen.findByRole("textbox", { name: "Message" });
+    await user.click(message);
+    await user.keyboard("{Control>}k{/Control}");
+    const search = await screen.findByRole("combobox");
+    await waitFor(() => expect(document.activeElement).toBe(search));
+    await user.paste(words);
+    await user.keyboard("{Enter}");
+    const dialog = await screen.findByRole("dialog", { name: title });
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+    await waitFor(() => expect(screen.queryByRole("combobox")).toBeNull());
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement!.matches(`[role=${role}],input,textarea`)).toBe(true);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(message));
+  },
+);

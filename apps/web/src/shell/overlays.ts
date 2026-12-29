@@ -9,6 +9,7 @@ import {
   type View,
 } from "../history";
 import { closeSidebarOver } from "../layout";
+import { layerVisible } from "../ui/dialog-open";
 import { noteReturnedFocus } from "../ui/returned-focus";
 import type { CleanupTarget } from "../worktrees/cleanup";
 import type { FirstTalk } from "../first-talk";
@@ -201,6 +202,9 @@ export function paletteInvoker() {
   return current.palette ? returnFocus : focused();
 }
 
+/** Where the focus goes when a dialog closes: to what had it before, else where it goes by itself. */
+export const focusBackTo = (invoker: HTMLElement | null) => (invoker?.isConnected ? invoker : true);
+
 export function openPalette() {
   if (overlayOpen()) return;
   returnFocus = focused();
@@ -221,6 +225,7 @@ export function closePalette({ focus }: { focus?: () => HTMLElement | null } = {
 }
 
 let settingsInvoker: HTMLElement | null = null;
+let leftSettings: { invoker: HTMLElement; view: View } | null = null;
 /** A page that opened by itself, and the page that Settings returns to the next time. */
 let passing: {
   page: SettingsPage;
@@ -317,10 +322,19 @@ export function closeSettings() {
   if (!inSettings()) return;
   if (canGoBack()) goBack();
   else replaceView({ kind: "new" });
-  if (!inSettings() && settingsInvoker?.isConnected) {
+  if (inSettings() || !settingsInvoker) return;
+  leftSettings = { invoker: settingsInvoker, view: currentView(getHistory()) };
+  if (settingsInvoker.isConnected && layerVisible(settingsInvoker)) {
     noteReturnedFocus(settingsInvoker);
     settingsInvoker.focus();
   }
+}
+
+/** Once after the settings closed: what had the focus before them, while no other view was opened. */
+export function takeSettingsInvoker() {
+  const left = leftSettings;
+  leftSettings = null;
+  return left?.view === currentView(getHistory()) ? left.invoker : null;
 }
 
 /**
@@ -390,6 +404,7 @@ export function focusAfterClose(): HTMLElement | boolean {
 export function resetOverlays() {
   current = closed;
   settingsInvoker = null;
+  leftSettings = null;
   returnFocus = null;
   focusNext = null;
   publish(closed);

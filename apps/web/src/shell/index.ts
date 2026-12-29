@@ -16,6 +16,7 @@ export {
   closePalette,
   closeSettings,
   focusAfterClose,
+  focusBackTo,
   getOverlays,
   openAddProject,
   openComputerReady,
@@ -43,6 +44,7 @@ export { resetToolTabs } from "./tool-tabs";
 export {
   canStartProject,
   closeNewProject,
+  focusAfterNewProject,
   openNewProject,
   setCanStartProject,
   useNewProjectOpen,

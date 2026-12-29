@@ -2,6 +2,7 @@ import { releaseKind } from "../../../../scripts/release-manifest";
 import { MoveDialogs } from "../session-move";
 import { AwayBar, composerOf, focusComposer, useAsk } from "../composer";
 import { UsageWorkspace } from "../usage";
+import { useFocusAfterSettings } from "./focus-after-settings";
 import { overlayOpen } from "./overlays";
 import { arrangementFor, setToolsWidthFor } from "./tool-tabs";
 import {
@@ -808,6 +809,7 @@ export function Shell({
       focusComposer(view.id);
     focusComposerOnReturn.current = null;
   }, [view]);
+  useFocusAfterSettings(view);
   useEffect(() => {
     const width = sessionKey ? arrangementFor(sessionKey).width : undefined;
     if (width !== undefined && width !== getLayout().state.toolsWidth)

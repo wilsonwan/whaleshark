@@ -487,6 +487,7 @@ function useWanted(
           : undefined,
       () => wantedCard() === mine,
       finish,
+      { focusVisible: true },
     );
   }, [mine, visible, isPlaced, state, threads, cards, slots]);
   useEffect(

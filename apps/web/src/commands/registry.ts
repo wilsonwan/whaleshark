@@ -281,6 +281,7 @@ const definitions: readonly Command[] = [
     shortcut: "Ctrl+/",
     available: always,
     run: () => openHelp("shortcuts"),
+    focusAfter: () => null,
   },
   {
     id: "help.notes",
@@ -288,6 +289,7 @@ const definitions: readonly Command[] = [
     words: ["help", "release notes", "changelog", "version"],
     available: always,
     run: () => openHelp("notes"),
+    focusAfter: () => null,
   },
   {
     id: "help.report",
@@ -295,6 +297,7 @@ const definitions: readonly Command[] = [
     words: ["help", "bug", "issue", "feedback"],
     available: always,
     run: () => openHelp("report"),
+    focusAfter: () => null,
   },
   {
     id: "update.check",
@@ -334,6 +337,7 @@ const definitions: readonly Command[] = [
     words: ["create", "start", "coordinator", "goal"],
     available: canStartProject,
     run: () => openNewProject(),
+    focusAfter: () => null,
   },
   {
     id: "missions.open",
