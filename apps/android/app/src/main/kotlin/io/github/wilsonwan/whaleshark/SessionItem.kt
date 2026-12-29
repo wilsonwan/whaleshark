@@ -32,6 +32,8 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -151,6 +153,7 @@ internal class RowMenu(
     val section: Section,
     val target: RowTarget?,
     val start: MenuStep,
+    val selection: SessionSelection? = null,
 ) {
     val computer = source.id
     val machine = source.sessions
@@ -203,6 +206,10 @@ internal fun rowMenu(
         active.step,
         { active.step = it },
         start = active.start,
+        select =
+            active.selection?.let { selection ->
+                { selection.toggle(SessionAt(source.id, row.id), target) }
+            },
     ) {
         menu.value = null
     }
@@ -227,12 +234,15 @@ internal fun SessionItem(
     /** The number of the key that opens it, shown in place of the time. */
     number: Int? = null,
     leading: (@Composable () -> Unit)? = null,
+    selection: SessionSelection? = null,
     open: (String) -> Unit,
 ) {
     val machine = source.sessions
     val draft = source.hasDraft(row.id)
     val connection = source.connected.takeUnless { source.last }
-    val epoch = source.directory.cursor?.epoch
+    val at = SessionAt(source.id, row.id)
+    val selecting = selection?.selecting == true
+    val checked = selection?.contains(at) == true
     val away = source.away
     val stale = source.last || away
     val colors = MaterialTheme.colorScheme
@@ -240,15 +250,15 @@ internal fun SessionItem(
     val agent = row.agentName(machine?.agents)
     val background by
         animateColorAsState(
-            if (selected) colors.surfaceBright else colors.surfaceBright.copy(alpha = 0f),
+            when {
+                checked -> colors.secondaryContainer
+                selected && !selecting -> colors.surfaceBright
+                else -> colors.surfaceBright.copy(alpha = 0f)
+            },
             tween(150),
         )
-    val busy = machine?.rowActions?.busy(row.id) == true
-    val target = {
-        if (machine != null && connection != null && epoch != null)
-            RowTarget(machine, connection, epoch, row, section, fromArchive)
-        else null
-    }
+    val busy = machine?.rowActions?.busy(row.id) == true || selection?.busy == true
+    val target = { source.target(row, now, fromArchive) }
     val sides =
         remember(row.session, row.run, section) {
             swipeSides(row.choices(section), row.session.running)
@@ -279,9 +289,9 @@ internal fun SessionItem(
             val focus = remember { FocusRequester() }
             var opened by remember { mutableStateOf(false) }
             fun more() {
-                if (!busy) {
+                if (!busy && !selecting) {
                     opened = true
-                    menu.value = RowMenu(source, row, section, target(), MenuStep.MAIN)
+                    menu.value = RowMenu(source, row, section, target(), MenuStep.MAIN, selection)
                 }
             }
             LaunchedEffect(opened && menu.value == null) {
@@ -290,7 +300,7 @@ internal fun SessionItem(
                     opened = false
                 }
             }
-            val watched = isWatched(SessionAt(source.id, row.id))
+            val watched = isWatched(at)
             val until = row.session.snoozedUntil.takeIf { section == Section.SNOOZED }
             val wake = "Until you wake it".takeIf { until == UNTIL_WOKEN }
             val wakeDescription = wake ?: until?.let { "Until ${rememberTimeWords().day(it, now)}" }
@@ -323,14 +333,23 @@ internal fun SessionItem(
                     .testTag(if (found == null) "session-${row.id}" else "inside-${row.id}")
                     .focusRequester(focus)
                     .combinedClickable(
-                        onLongClickLabel = "More actions",
-                        onLongClick = ::more,
-                        onClick = { openedOr { open(row.id) } },
+                        role = if (selecting) Role.Checkbox else null,
+                        onClickLabel =
+                            if (!selecting) null else if (checked) "Deselect" else "Select",
+                        onLongClickLabel = if (selecting) null else "More actions",
+                        onLongClick = if (selecting) null else ::more,
+                        onClick = {
+                            if (selecting) selection?.toggle(at, target())
+                            else openedOr { open(row.id) }
+                        },
                     )
-                    .semantics { this.selected = selected }
+                    .semantics {
+                        if (selecting) toggleableState = ToggleableState(checked)
+                        else this.selected = selected
+                    }
                     .clearAndSetSemantics {
                         contentDescription = label
-                        if (!busy)
+                        if (!busy && !selecting)
                             customActions = buildList {
                                 if (swipes != null && connection != null)
                                     for (action in listOfNotNull(sides.start) + sides.end) add(
@@ -351,7 +370,14 @@ internal fun SessionItem(
                 Arrangement.spacedBy(16.dp),
                 Alignment.CenterVertically,
             ) {
-                leading?.invoke()
+                if (selecting)
+                    Icon(
+                        if (checked) LineIcons.circleCheck else LineIcons.circle,
+                        contentDescription = null,
+                        Modifier.size(24.dp),
+                        tint = if (checked) colors.primary else colors.onSurfaceVariant,
+                    )
+                else leading?.invoke()
                 Column(Modifier.weight(1f)) {
                     if (move != null) Text(move, style = MaterialTheme.typography.bodyMedium)
                     if (missing)
@@ -360,7 +386,14 @@ internal fun SessionItem(
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodyMedium,
                         )
-                    Headline(row, wake ?: ago(found?.time ?: row.at, now), stale, watched, number)
+                    Headline(
+                        row,
+                        wake ?: ago(found?.time ?: row.at, now),
+                        stale,
+                        watched,
+                        number,
+                        selecting,
+                    )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Sentence(
                             row,
@@ -384,7 +417,7 @@ internal fun SessionItem(
             }
         }
     }
-    if (swipes == null || connection == null) item { it() }
+    if (selecting || selection?.busy == true || swipes == null || connection == null) item { it() }
     else
         SwipeRow(
             swipes,
@@ -402,11 +435,12 @@ private fun Headline(
     stale: Boolean,
     watched: Boolean,
     number: Int?,
+    selecting: Boolean,
 ) {
     val colors = MaterialTheme.colorScheme
     val calls = row.session.state == SessionState.NEEDS_YOU || row.session.unread
     Row(verticalAlignment = Alignment.CenterVertically) {
-        if (row.session.pinnedAt != null)
+        if (!selecting && row.session.pinnedAt != null)
             Icon(
                 LineIcons.pin,
                 contentDescription = null,
@@ -621,7 +655,7 @@ internal fun UndoLine(machine: MachineSessions) {
             done.action.icon,
             dismiss = actions::dismissDone,
             announced = true,
-            enabled = machine.connection != null,
+            enabled = done.connection != null && machine.connection === done.connection,
             above = 0.dp,
             onClick = actions::undo,
         )

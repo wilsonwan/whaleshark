@@ -36,6 +36,7 @@ import io.github.wilsonwan.whaleshark.protocol.SESSION_SEARCH
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.pageTitle
 import java.io.Serializable
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -65,6 +66,8 @@ internal data class HomeFilter(
 /** Kept above the list, which moves to another place in the window when the phone unfolds. */
 internal class HomeView(
     val listState: LazyListState,
+    val selection: SessionSelection,
+    val scope: CoroutineScope,
     earlier: MutableState<Boolean?>,
     snoozed: MutableState<Boolean>,
     search: MutableState<String?>,
@@ -98,6 +101,8 @@ internal class HomeView(
 @Composable
 internal fun rememberHomeView(): HomeView {
     val listState = rememberLazyListState()
+    val selection = retain { SessionSelection() }
+    val scope = rememberCoroutineScope()
     val earlier = rememberSaveable { mutableStateOf<Boolean?>(null) }
     val snoozed = rememberSaveable { mutableStateOf(false) }
     val search = rememberSaveable { mutableStateOf<String?>(null) }
@@ -105,7 +110,7 @@ internal fun rememberHomeView(): HomeView {
     val threads = rememberSaveable { mutableStateOf(false) }
     val places = retain { mutableStateOf(emptyList<SessionAt>()) }
     return remember(listState) {
-        HomeView(listState, earlier, snoozed, search, missions, threads, places)
+        HomeView(listState, selection, scope, earlier, snoozed, search, missions, threads, places)
     }
 }
 
@@ -198,7 +203,12 @@ internal fun HomePane(
     currentTime: () -> Long = System::currentTimeMillis,
 ) {
     val now = sessionClock(sources, currentTime)
-    val start = actions.start.takeIf { view.search == null || it?.opened == true || !typing() }
+    val selection = view.selection
+    val selecting = selection.selecting
+    val start =
+        actions.start.takeIf {
+            !selecting && (view.search == null || it?.opened == true || !typing())
+        }
     val composing = start?.opened == true
     val focus = LocalFocusManager.current
     val several = sources.size > 1
@@ -256,7 +266,7 @@ internal fun HomePane(
     val inside = index?.let { further.inside(shown, filter).map(it::placed) }.orEmpty()
     val nothing =
         if (index == null) list.all.isEmpty() && unsent.isEmpty()
-        else found.first == null && sessions.isEmpty() && inside.isEmpty()
+        else (selecting || found.first == null) && sessions.isEmpty() && inside.isEmpty()
     val byId = sources.associateBy { it.id }
     val onlyEarlier =
         list.waiting.isEmpty() &&
@@ -282,7 +292,7 @@ internal fun HomePane(
         }
     SideEffect { if (search == null) view.places = places }
     val numbers =
-        if (!numbered || search != null) emptyMap()
+        if (!numbered || search != null || selecting) emptyMap()
         else places.take(PLACES).withIndex().associate { (index, at) -> at to index + 1 }
     StayAtTop(
         view.listState,
@@ -290,6 +300,18 @@ internal fun HomePane(
     )
     val menu = actions.menu
     val swipes = rememberSwipes(view.listState)
+    val displayed =
+        when {
+            words.isNotEmpty() -> sessions + inside.map { it.home }
+            search != null -> list.all
+            else -> list.displayed(inProject, showsEarlier, view.snoozed)
+        }
+    LaunchedEffect(selecting) {
+        if (selecting) {
+            swipes.open = null
+            focus.clearFocus()
+        }
+    }
     var filtering by rememberSaveable { mutableStateOf(false) }
     if (filtering)
         ShownOnlySheet(sources, filter, { filtering = false }) {
@@ -299,16 +321,19 @@ internal fun HomePane(
     TabPage(
         frame,
         listOfNotNull(
-            actions.newSession?.let {
-                HeaderAction(LineIcons.plus, "New session", "new-session", onClick = it)
-            },
-            if (search == null)
+            if (!selecting && !composing) selection.headerAction() else null,
+            actions.newSession
+                ?.takeUnless { selecting }
+                ?.let {
+                    HeaderAction(LineIcons.plus, "New session", "new-session", onClick = it)
+                },
+            if (search == null && !selecting)
                 filtersAction(sources, filter) {
                     start?.toggle(false)
                     filtering = true
                 }
             else null,
-            if (search == null)
+            if (search == null && !selecting)
                 HeaderAction(LineIcons.search, "Search", "search") {
                     start?.toggle(false)
                     view.search("")
@@ -316,27 +341,35 @@ internal fun HomePane(
             else null,
         ),
         search =
-            search?.let {
-                HeaderSearch(
-                    it,
-                    "Search sessions",
-                    "session-search",
-                    { text ->
-                        view.search(text)
-                        view.listState.requestScrollToItem(0)
-                    },
-                    chips = {
-                        SearchChips(sources, filter) {
-                            actions.filter(it)
+            search
+                ?.takeUnless { selecting }
+                ?.let {
+                    HeaderSearch(
+                        it,
+                        "Search sessions",
+                        "session-search",
+                        { text ->
+                            view.search(text)
                             view.listState.requestScrollToItem(0)
-                        }
-                    },
-                ) {
-                    view.search(null)
-                }
-            },
+                        },
+                        chips = {
+                            selection.SearchAction()
+                            SearchChips(sources, filter) {
+                                actions.filter(it)
+                                view.listState.requestScrollToItem(0)
+                            }
+                        },
+                    ) {
+                        view.search(null)
+                    }
+                },
         refresh = actions.refresh,
-        bottom = start?.let { it.open },
+        bottom =
+            if (selecting)
+                ({
+                    SessionSelectionBar(selection, displayed, byId, now, view.scope)
+                })
+            else start?.let { it.open },
     ) {
         Box(Modifier.weight(1f)) {
             Column(if (composing) Modifier.clearAndSetSemantics {} else Modifier) {
@@ -372,6 +405,7 @@ internal fun HomePane(
                                         starter = row.starter,
                                         reason = row.reason,
                                         number = numbers[row.at].takeIf { row.starter == null },
+                                        selection = selection,
                                     ) {
                                         actions.open(source.id, it, null)
                                     }
@@ -395,12 +429,13 @@ internal fun HomePane(
                                 if (open) rows(rows)
                             }
                             if (words.isNotEmpty()) {
-                                missionResults(
-                                    found,
-                                    view,
-                                    MissionResults(byId, now, selected, several, menu, swipes),
-                                    actions,
-                                )
+                                if (!selecting)
+                                    missionResults(
+                                        found,
+                                        view,
+                                        MissionResults(byId, now, selected, several, menu, swipes),
+                                        actions,
+                                    )
                                 group("Sessions", sessions)
                                 if (inside.isNotEmpty())
                                     item(contentType = "section") {
@@ -417,6 +452,7 @@ internal fun HomePane(
                                         menu,
                                         found.place,
                                         swipes,
+                                        selection = selection,
                                     ) {
                                         actions.open(source.id, it, found.place)
                                     }

@@ -822,7 +822,7 @@ class SessionMenuTest : ShellFixture() {
     }
 
     @Test
-    fun theMenuIsTheSameInTheListAndInTheSession() = runTest {
+    fun onlyTheListOffersSelectAlongsideTheSessionMenuActions() = runTest {
         openList()
         fun rows() =
             compose
@@ -833,15 +833,23 @@ class SessionMenuTest : ShellFixture() {
         more("s1")
         val inTheList = rows()
         assertEquals(
-            listOf("Changes", "Files", "Terminal", "Browser", "Pin", "Rename", "Mark as unread") +
-                listOf("Snooze", "Archive", "Details"),
+            listOf(
+                "Changes",
+                "Files",
+                "Terminal",
+                "Browser",
+                "Select",
+                "Pin",
+                "Rename",
+                "Mark as unread",
+            ) + listOf("Snooze", "Archive", "Details"),
             inTheList,
         )
         dismissSheet()
         tap("session-s1")
         awaitTag("conversation")
         compose.onNodeWithContentDescription("Menu").performClick()
-        assertEquals(inTheList, rows())
+        assertEquals(inTheList - "Select", rows())
     }
 
     @Test

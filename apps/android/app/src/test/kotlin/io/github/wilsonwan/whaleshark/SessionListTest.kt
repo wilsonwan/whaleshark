@@ -13,6 +13,64 @@ internal fun DirectorySnapshot.home(now: Long = 0) =
 
 class SessionListTest {
     @Test
+    fun selectionKeepsMatchingIdsOnDifferentComputersSeparate() {
+        val selection = SessionSelection()
+        val row = SessionRow("same", session(DONE, 10), "Harbor")
+        val desk = HomeRow("desk", row)
+        val travel = HomeRow("travel", row)
+        val shown = listOf(desk, travel)
+        selection.toggle(desk.at, null)
+        assertTrue(selection.selecting)
+        assertTrue(selection.contains(desk.at))
+        assertFalse(selection.contains(travel.at))
+        selection.all(shown, emptyMap(), 10)
+        assertTrue(selection.contains(travel.at))
+        selection.toggle(desk.at, null)
+        assertFalse(selection.contains(desk.at))
+        val changed =
+            travel.copy(row = row.copy(session = row.session.copy(title = "Another name")))
+        val picked = selection.choices(listOf(changed, desk, changed), emptyMap(), 10)
+        assertEquals(1, picked.count)
+        assertEquals(0, picked.batch(RowAction.PIN).eligible)
+        selection.close()
+        assertFalse(selection.selecting)
+        assertFalse(selection.contains(travel.at))
+    }
+
+    @Test
+    fun selectAllUsesTheExpandedAndFilteredRowsIncludingThoseBelowTheScreen() {
+        val now = 100_000_000L
+        fun row(id: String, data: EntityData.Session) =
+            HomeRow("desk", SessionRow(id, data, "Harbor"))
+        val recent = (1..35).map { row("r$it", session(DONE, now - it, title = "Plan")) }
+        val earlier = row("early", session(DONE, 1))
+        val sleeping = row("later", session(DONE, now).copy(snoozedUntil = now + 1))
+        val local = row("local", session(DONE, now)).copy(withoutFolder = true)
+        val waiting = row("waiting", session(NEEDS_YOU, now))
+        val all = recent + listOf(earlier, sleeping, local, waiting)
+        val list = homeList(all, now)
+        val visible = list.displayed(false, false, false)
+        assertEquals(listOf(waiting) + recent + local, visible)
+        assertEquals(visible + earlier, list.displayed(false, true, false))
+        assertEquals(visible + sleeping, list.displayed(false, false, true))
+        assertEquals(list.all, list.displayed(false, true, true))
+        val filtered = homeList(all - local, now)
+        assertEquals(filtered.all, filtered.displayed(true, false, false))
+        val selection = SessionSelection()
+        selection.begin()
+        selection.all(visible, emptyMap(), now)
+        assertTrue(selection.contains(recent.last().at))
+        assertTrue(selection.contains(local.at))
+        assertFalse(selection.contains(earlier.at))
+        assertFalse(selection.contains(sleeping.at))
+        val matches = homeList(all, now, "Plan").all
+        selection.all(matches, emptyMap(), now)
+        assertEquals(35, selection.choices(all, emptyMap(), now).count)
+        assertFalse(selection.contains(local.at))
+        assertFalse(selection.contains(waiting.at))
+    }
+
+    @Test
     fun extendedSearchFindsTheDisplayedTitleOfAnUntitledSession() {
         val active = HomeRow("m", SessionRow("a", session(IDLE), "Harbor"))
         assertEquals(active, active.match("New session", true))

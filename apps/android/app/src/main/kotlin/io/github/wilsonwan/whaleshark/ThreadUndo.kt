@@ -17,13 +17,22 @@ import kotlinx.coroutines.delay
 
 /** Offers to take back what was done last on any of the [machines]. There is only one such line. */
 @Composable
-internal fun UndoLines(machines: List<MachineSessions>) {
-    val newest = machines.maxOfOrNull {
+internal fun UndoLines(machines: List<MachineSessions>, home: HomeView) {
+    val last = home.selection.result
+    val newest =
         maxOf(
-            it.rowActions.done?.order ?: 0,
-            it.missions.threads.done?.order ?: 0,
-            it.library.gone?.order ?: 0,
+            last?.order ?: 0,
+            machines.maxOfOrNull {
+                maxOf(
+                    it.rowActions.done?.order ?: 0,
+                    it.missions.threads.done?.order ?: 0,
+                    it.library.gone?.order ?: 0,
+                )
+            } ?: 0,
         )
+    if (last != null) {
+        if (last.order == newest) ListResultLine(home.selection, last, home.scope)
+        else LaunchedEffect(last) { home.selection.dismiss(last) }
     }
     for (machine in machines) key(machine) {
         val session = machine.rowActions

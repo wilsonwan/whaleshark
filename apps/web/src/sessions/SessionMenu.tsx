@@ -81,7 +81,8 @@ export function SessionMenu({ children }: { children?: ReactNode }) {
           busy={rows.busy.has(id)}
           invoker={() => button.current}
           run={(action, call) => {
-            if (action === "archive") actAsRow(id, "archive");
+            if (action === "archive" || action === "wake" || action === "unarchive")
+              actAsRow(id, action);
             else if (action === "pin" || action === "unpin") actAsRow(id, "pin");
             else void rows.run(session, action, showingFailure(call));
           }}

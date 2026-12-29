@@ -113,6 +113,15 @@ internal data class HomeList(
         get() = waiting + recent + withoutFolder + earlier + snoozed
 }
 
+internal fun HomeList.displayed(inProject: Boolean, earlierOpen: Boolean, snoozedOpen: Boolean) =
+    buildList {
+        addAll(waiting)
+        addAll(recent)
+        if (!inProject) addAll(withoutFolder)
+        if (inProject || earlierOpen) addAll(earlier)
+        if (inProject || snoozedOpen) addAll(snoozed)
+    }
+
 private const val EARLIER_AFTER = 24 * 60 * 60 * 1000L
 
 private fun EntityData.Session.earlier(now: Long) =
