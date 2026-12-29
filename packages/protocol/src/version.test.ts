@@ -160,6 +160,7 @@ describe("compatibility", () => {
       "mission-thread-items",
       "mission-thread-names",
       "mission-notices",
+      "mission-library",
       "mcp-apps",
       "mcp-edits",
       "start-anew",

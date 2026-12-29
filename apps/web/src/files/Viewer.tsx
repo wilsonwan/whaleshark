@@ -18,6 +18,7 @@ import { highlight, highlightedNow } from "../markdown";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { fileSize, lineHeight, type OpenFile } from "./document";
+import { useCopyContents } from "./copy-contents";
 import { Shown, useFileView } from "./Shown";
 import { FileText } from "./FileText";
 import type { FilesStore } from "./store";
@@ -152,6 +153,11 @@ export function Viewer({
 }) {
   const [copyFailed, setCopyFailed] = useState(false);
   const { control, shown } = useFileView(file, store);
+  const contents = useCopyContents(file, store);
+  const isOldPage = shown === "html" && file.changed;
+  useLayoutEffect(() => {
+    if (isOldPage) store.reload();
+  }, [isOldPage, store]);
   const hidden = file.kind === "text" ? null : <p className="px-2">{hiddenDiffText[file.kind]}</p>;
   const copy = async () => {
     try {
@@ -218,6 +224,7 @@ export function Viewer({
           icon={<Copy />}
           onClick={() => void copy()}
         />
+        {contents.button}
       </div>
       <div role="status" className="px-2">
         {file.loading ? <Clock aria-label="Loading" className="size-3.5 text-muted" /> : null}
@@ -229,11 +236,12 @@ export function Viewer({
             <Button onClick={() => store.retry()}>Try again</Button>
             <UpdateAfter failure={file.failure} updated={() => store.retry()} />
           </div>
-        ) : file.changed ? (
+        ) : file.changed && !isOldPage ? (
           <div>
             This file changed on disk. <Button onClick={() => store.reload()}>Reload</Button>
           </div>
         ) : null}
+        {contents.words}
         {file.beyond ? <p>This line is beyond what can be shown here.</p> : null}
       </div>
       {file.version !== undefined && mediaTypeFor(file.path) ? (

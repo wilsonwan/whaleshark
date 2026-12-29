@@ -54,6 +54,7 @@ export const lucideIcons = {
   circleSlash: "circle-slash",
   circleStop: "circle-stop",
   circleX: "circle-x",
+  clipboardCopy: "clipboard-copy",
   clipboardPaste: "clipboard-paste",
   clock: "clock",
   copy: "copy",

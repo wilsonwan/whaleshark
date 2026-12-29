@@ -16,6 +16,7 @@ import io.github.wilsonwan.whaleshark.saved.Settings
 
 internal enum class FileView(val raw: Setting<Boolean>) {
     Markdown(Settings.rawMarkdown),
+    Html(Settings.rawHtml),
     Csv(Settings.rawCsv),
     Tsv(Settings.rawTsv),
     Svg(Settings.rawSvg),
@@ -26,6 +27,8 @@ internal fun FileBook.view(): FileView? {
     return when (path.substringAfterLast('.', "").lowercase()) {
         "md",
         "markdown" -> FileView.Markdown.takeIf { fitsInMemory }
+        "html",
+        "htm" -> FileView.Html.takeIf { fitsInMemory }
         "csv" -> FileView.Csv
         "tsv" -> FileView.Tsv
         "svg" -> FileView.Svg.takeIf { size <= 1024 * 1024 }

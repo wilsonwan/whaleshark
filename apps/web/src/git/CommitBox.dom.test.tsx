@@ -23,7 +23,7 @@ afterEach(resetCommitDrafts);
 
 const tools = () => screen.getByRole("complementary", { name: "Tools" });
 const button = (name: string) => within(tools()).getByRole("button", { name });
-const findButton = (name: string) => within(tools()).findByRole("button", { name });
+const findButton = (name: string | RegExp) => within(tools()).findByRole("button", { name });
 const field = () =>
   within(tools()).getByRole<HTMLTextAreaElement>("textbox", { name: "Commit message" });
 const changed = [
@@ -177,6 +177,101 @@ test("the arrow has the other ways: only commit, all in one, and choose files", 
   ]);
   await within(tools()).findByRole("button", { name: /^#100 Update the project/ });
   expect(git.pending()).toEqual([]);
+});
+
+test("the entries that commit say why they are off, and one that can be used says nothing", async () => {
+  const { calls, user } = await start({}, { commitText: () => "" });
+  const reasons = async () => {
+    await user.click(button("Other ways to commit"));
+    const items = await screen.findAllByRole("menuitem");
+    const found = items.map((item) => ({
+      name: item.textContent,
+      off: item.getAttribute("aria-disabled") === "true",
+    }));
+    await user.click(items[0]!);
+    await user.keyboard("{Escape}");
+    return found;
+  };
+  const why = "Write a commit message";
+  expect(await reasons()).toEqual([
+    { name: `Commit only${why}Ctrl+Enter`, off: true },
+    { name: `Commit on a new branch${why}`, off: true },
+    { name: `Commit, push and open a PR${why}`, off: true },
+    { name: "Choose files", off: false },
+  ]);
+  expect(calls("commit", "publish")).toEqual([]);
+  await user.type(field(), "Mine");
+  await user.click(button("Other ways to commit"));
+  const only = await screen.findByRole("menuitem", { name: /^Commit only/ });
+  expect(only.textContent).toBe("Commit onlyCtrl+Enter");
+  expect(only.getAttribute("aria-disabled")).toBeNull();
+});
+
+test("one entry commits on a new branch, says how far it is and leaves the push to the next step", async () => {
+  const { calls, choose, git, user } = await start(
+    { branch: "main", upstream: { name: "origin/main" } },
+    { hold: ["startBranch", "commit"] },
+  );
+  await waitFor(() => expect(field().value).toBe("Add the discount code"));
+  await choose(/^Commit on a new branch$/);
+  await findButton("Starting a branch…");
+  await user.click(button("Starting a branch…"));
+  await act(async () => git.pending()[0]!.release());
+  await findButton("Committing…");
+  expect(await screen.findByRole("button", { name: /add-the-discount-code/ })).toBeTruthy();
+  await act(async () => git.pending()[0]!.release());
+  expect(
+    await screen.findByText(/^Committed [0-9a-f]{7} on add-the-discount-code\.$/),
+  ).toBeTruthy();
+  expect(calls("startBranch")).toMatchObject([{ params: { hint: "Add the discount code" } }]);
+  expect(calls("commit")).toHaveLength(1);
+  expect(calls("push", "publish")).toEqual([]);
+  await findButton(/^Push/);
+});
+
+test("a commit that fails on the new branch says both, keeps the message and goes on there", async () => {
+  const { calls, choose, git, user } = await start({ branch: null, upstream: null });
+  await user.clear(field());
+  await user.type(field(), "Mine");
+  git.fail({
+    action: "commit",
+    once: true,
+    code: errorCode.gitFailed,
+    message: "The hook refused it.",
+  });
+  await choose(/^Commit on a new branch$/);
+  expect(
+    await screen.findByText(
+      "The changes are now on mine, but were not committed. The hook refused it.",
+    ),
+  ).toBeTruthy();
+  expect(field().value).toBe("Mine");
+  await choose(/^Commit only/);
+  await waitFor(() => expect(calls("commit")).toHaveLength(2));
+  expect(calls("startBranch")).toHaveLength(1);
+});
+
+test("a server that cannot start a branch says so at the entry until the next connection", async () => {
+  const { calls, choose, git, user } = await start();
+  await waitFor(() => expect(field().value).toBe("Add the discount code"));
+  git.fail({
+    action: "startBranch",
+    once: true,
+    code: errorCode.unknownMethod,
+    message: "The server is too old to work with Git.",
+  });
+  await choose(/^Commit on a new branch$/);
+  expect(await screen.findByText("The server is too old to work with Git.")).toBeTruthy();
+  expect(calls("commit")).toEqual([]);
+  await user.click(button("Other ways to commit"));
+  const entry = await screen.findByRole("menuitem", { name: /^Commit on a new branch/ });
+  expect(entry.textContent).toBe("Commit on a new branchUpdate the server to do this");
+  expect(entry.getAttribute("aria-disabled")).toBe("true");
+  await act(async () => {
+    git.setConnected(false);
+    git.setConnected(true);
+  });
+  await waitFor(() => expect(entry.getAttribute("aria-disabled")).toBeNull());
 });
 
 test("a pull request of another branch is not shown as the one of this branch", async () => {

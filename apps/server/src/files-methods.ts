@@ -22,6 +22,7 @@ import {
   readFile,
   readHtmlFile,
   readPictureFile,
+  readUnchangedFile,
 } from "./files-read.ts";
 import { searchFolder, searchTimedOutMessage, searchTimeLimitMs } from "./files-search.ts";
 import { systemFiles, type FilesSystem } from "./files-system.ts";
@@ -53,6 +54,7 @@ type FilesMethod =
   | "files.locate"
   | "show_page"
   | "device_offer_build"
+  | "mission_file"
   | "show_proof";
 
 interface CallSettings {
@@ -235,6 +237,26 @@ export class Files {
         signal,
       },
       (call) => readBuildFile(call, path, keep),
+    );
+  }
+
+  /** Gives the bytes of any file in the session's folder to `keep`, and fails when it changes. */
+  readPieces<T>(
+    session: string,
+    path: string,
+    signal: AbortSignal,
+    keep: (size: number, pieces: AsyncIterable<Buffer>) => Promise<T>,
+  ): Promise<T> {
+    return this.#call(
+      "mission_file",
+      { session },
+      {
+        timeLimitMs: buildTimeLimitMs,
+        timedOutMessage: "The file took longer than a minute to read.",
+        unloggedCode: errorCode.notFound,
+        signal,
+      },
+      (call) => readUnchangedFile(call, path, keep),
     );
   }
 

@@ -566,11 +566,11 @@ export class ToolsEndpoint {
         }
         if ("error" in result)
           return { content: [{ type: "text", text: result.error }], isError: true };
-        const { text, picture } = result;
+        const { text, picture, pictureType: mimeType = "image/jpeg" } = result;
         return {
           content: [
             { type: "text", text },
-            ...(picture ? [{ type: "image" as const, data: picture, mimeType: "image/jpeg" }] : []),
+            ...(picture ? [{ type: "image" as const, data: picture, mimeType }] : []),
           ],
         };
       },

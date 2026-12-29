@@ -421,9 +421,15 @@ If you see **Not every file was searched**, some file names may be missing from 
 If Files cannot search file names, press **Try again** to search the names again. Matching lines
 stay on screen.
 
-For Markdown, CSV, TSV and SVG, choose **Shown** or **Raw** at the top of the file. Files remembers
-your choice for each kind, opens a line in **Raw** and shows up to 2,000 rows and 100 columns in a
-table, with the first row kept in sight.
+For Markdown, HTML, CSV, TSV and SVG, choose **Shown** or **Raw** at the top of the file. Files
+remembers your choice for each kind, opens a line in **Raw** and shows up to 2,000 rows and 100
+columns in a table, with the first row kept in sight.
+
+An HTML file is shown as a page of up to 4 MiB. The page runs no script and loads nothing, so
+pictures and styles from other files are missing, and a line above it says so. Its links lead only to
+places on the same page. When the file changes, the page is drawn again by itself.
+
+**Copy contents** copies the whole file, next to **Copy path**.
 
 ## Commit, push and open a pull request
 
@@ -448,9 +454,12 @@ Git shows what the remote took or where the pull left the folder, without undoin
 2. The button becomes **Open a PR**. The title and the description are written for you too.
 3. The pull request then stands there with its checks.
 
-The arrow beside the button has the other ways: only commit, do all of it in one go, or choose files. If
-the session works on the main branch, the button says so, and **Start a branch** moves the changes to a
-new branch first.
+The arrow beside the button has the other ways: only commit, commit on a new branch, do all of it in one
+go, or choose files. **Commit on a new branch** makes a branch that is named after the message and commits
+there. The branch you were on stays as it was, and nothing is pushed. If the session works on the main
+branch, the button says so, and **Start a branch** moves the changes to a new branch first.
+
+On either device, a grey entry in these menus says why it cannot be used.
 
 While **Conflicts** lists any files, **Stage all** and **Unstage all** are unavailable.
 Resolve each conflict and stage that file with its **+** button.
@@ -472,7 +481,8 @@ files, and is not read for the text. The page says so. Press **Include** to take
    changes to a new branch first.
 3. The button then offers **Open a PR**. After that the PR stands there with its checks.
 
-The arrow beside the button lets you commit, do it all in one go, or **Choose files**. If you staged
+The arrow beside the button lets you commit, use **Commit on a new branch**, which does not push, do it all
+in one go, or **Choose files**. If you staged
 changes, only those files are checked. Changing another file’s checkbox keeps the staged version. To use the
 version on disk, uncheck the file and check it again, or choose **Commit all files**.
 After you choose, newly changed files stay unchecked and say **New since you chose**.

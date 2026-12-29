@@ -164,6 +164,7 @@ test.each([
   "apps/desktop/src/update/signed-list.ts",
   "apps/server/src/phones/authorized-keys-cases.json",
   "apps/web/package.json",
+  "apps/web/src/files/left-out-cases.json",
   "apps/web/src/new-session/pi.svg",
   "apps/web/src/schedules/sentence-examples.json",
   "apps/web/src/schedules/template-list.ts",

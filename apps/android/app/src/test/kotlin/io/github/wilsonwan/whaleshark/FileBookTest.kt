@@ -54,6 +54,43 @@ class FileBookTest {
         }
     }
 
+    @Test
+    fun anHtmlFileIsAPageUpToTheReaderLimit() {
+        val limit = 4L * 1024 * 1024
+        for ((path, size, view) in
+            listOf(
+                Triple("a.html", limit, FileView.Html),
+                Triple("b/A.HTM", 1L, FileView.Html),
+                Triple("a.html", limit + 1, null),
+                Triple("a.html", 0L, null),
+                Triple("a.xhtml", 1L, null),
+            )) {
+            val book = FileBook(path)
+            book.accept(page("<p>").copy(size = size), 0, false)
+            assertEquals(path, view, book.view())
+        }
+    }
+
+    @Test
+    fun onlyAFileWithEveryPageIsWhole() {
+        val book = FileBook("a.html")
+        book.accept(page("one", next = 3), 0, false)
+        assertFalse(book.whole)
+        assertEquals(emptyList<String>(), book.fullLines(0))
+        book.accept(page("\r\ntwo\nthree", 3), 3, false)
+        assertTrue(book.whole)
+        assertEquals(listOf("two", "three"), book.fullLines(1))
+        val left = FileBook("a.html")
+        left.accept(page("one", next = 3), 0, false)
+        left.accept(page("two", 3, version = "new"), 3, false)
+        assertTrue(left.changed)
+        assertFalse(left.whole)
+        val held = 4 * 1024 * 1024
+        val clipped = FileBook("a.txt")
+        clipped.accept(page("a".repeat(held + 1)), 0, false)
+        assertFalse(clipped.whole)
+    }
+
     private fun page(text: String, start: Long = 0, next: Long? = null, version: String = "v") =
         FilePage(version, 5242880, start, next, FileContent(ContentKind.TEXT, text))
 

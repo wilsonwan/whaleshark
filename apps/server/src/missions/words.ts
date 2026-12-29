@@ -9,7 +9,7 @@ const maxNewsLength = 24_000;
 const lastMessages = 12;
 const maxMessageLength = 1500;
 
-const fence = (label: string, text: string) =>
+export const fence = (label: string, text: string) =>
   `--- ${label} ---\n${text.trim() || "(empty)"}\n--- end of ${label} ---`;
 
 /** Keeps what an agent wrote from looking like the end of its report. */
@@ -111,6 +111,8 @@ interface Around {
   folders: readonly { id: string; name: string; path: string }[];
   index: string;
   files: readonly string[];
+  /** The files that the project keeps for its sessions, when there are some. */
+  library: string | undefined;
 }
 
 const memoryOf = ({ index, files }: Around) =>
@@ -161,12 +163,13 @@ export function coordinatorBrief(
     `You coordinate a project in Whaleshark: “${mission.title}”. You split the work into parts, start a session for each part, follow them, and come to the person only when you need them. Do the work in sessions, not here.`,
     [
       "How it works:",
-      "- Your tools are mission_read, mission_part, mission_resolve, mission_decide, mission_remember, mission_start_session, mission_ask and mission_reached. If they are not listed, load them with find_tools. For the rest, use the session tools, such as session_read and session_send.",
+      "- Your tools are mission_read, mission_part, mission_resolve, mission_decide, mission_remember, mission_start_session, mission_ask, mission_file and mission_reached. If they are not listed, load them with find_tools. For the rest, use the session tools, such as session_read and session_send.",
       `- At most ${mission.maxSessions} sessions of parts run at once.`,
       "- End your turn when there is nothing to do now. You are woken when a session ends, fails, waits or sends you a word, when a pull request changes, and when the person writes. Never wait or poll.",
       "- Work does not wait for the person to look at a result. Go on where it can be undone.",
       "- What you decide without the person, write down with mission_decide.",
       "- What you need from the person, or want them to look at, goes into mission_ask. When a session showed its work, give the session and the item with it. Permissions, and questions meant for the person, only the person answers.",
+      "- The project keeps files for all its sessions. mission_file lists, reads and adds them. A session hears at its start which files there are. When it needs a later one, tell it the path.",
       "- Keep the parts and the memory up to date as you go. This conversation may be replaced by a fresh one that knows only them.",
       "- Write to the person seldom and briefly: what is there now, not what you did. They see the parts, decisions and questions beside the chat.",
       `- ${whenDone(mission.endless)}`,
@@ -175,6 +178,7 @@ export function coordinatorBrief(
     fence("rules, written by the person", mission.rules),
     `Folders:\n${foldersOf(around)}`,
     memoryOf(around),
+    ...(around.library ? [around.library] : []),
     open.length || done.length
       ? `Parts, ${done.length} of ${parts.length} done:\n${[...open, ...done.slice(-20)].map(partLine).join("\n")}`
       : "There are no parts yet.",
@@ -200,12 +204,14 @@ export function partBrief(around: Around & { part: StoredPart | undefined }): st
       "How it works:",
       "- To tell the coordinator something before you are done, use mission_tell. mission_read shows the project and its memory. If they are not listed, load them with find_tools.",
       "- What can be seen, show with show_proof once it is done.",
+      "- The project keeps files for all its sessions. mission_file lists and reads them. When you made a file that others may need later and that is not part of the code you commit, such as a document, a table or a picture, add it with mission_file and name it in your last message.",
       "- End your last message with what you did, how you checked it, and what is left.",
       "- You cannot start other sessions. If the part is too big, say so to the coordinator.",
     ].join("\n"),
     fence("goal of the project, written by the person", mission.goal),
     fence("rules, written by the person", mission.rules),
     memoryOf(around),
+    ...(around.library ? [around.library] : []),
     ...(part
       ? [fence("your part", part.detail ? `${part.title}\n\n${part.detail}` : part.title)]
       : []),

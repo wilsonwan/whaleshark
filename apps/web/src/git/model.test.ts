@@ -9,6 +9,7 @@ import {
   nothingToCommit,
   listCount,
   listLabel,
+  newBranchAvailability,
   noticeText,
   notices,
   pathsOf,
@@ -235,6 +236,26 @@ describe("what can be done", () => {
     expect(commit({}, "Fix it", { connected: false, running: false })).toBe("Not connected");
   });
 
+  test("a commit on a new branch needs what a commit needs, a commit before it and a server that knows it", () => {
+    const make = (
+      change: Partial<GitRepository>,
+      message = "Fix it",
+      known = true,
+      moment = idle,
+    ) =>
+      reason(
+        newBranchAvailability(repository({ counts: staged, ...change }), message, moment, known),
+      );
+    expect(make({})).toBe("enabled");
+    expect(make({ branch: null, upstream: null, noRemote: true })).toBe("enabled");
+    expect(make({ head: null })).toBe("Make a commit first");
+    expect(make({}, "Fix it", false)).toBe("Update the server to do this");
+    expect(make({ head: null }, "Fix it", false)).toBe("Make a commit first");
+    expect(make({ head: null }, " ", false)).toBe("Write a commit message");
+    expect(make({ operation: "merge", head: null })).toBe("A merge is in progress");
+    expect(make({}, "Fix it", true, { connected: false, running: false })).toBe("Not connected");
+  });
+
   test("pull needs a branch, no operation and an upstream", () => {
     const pull = (change: Partial<GitRepository>, moment: Moment = idle) =>
       reason(pullAvailability(repository(change), moment));
@@ -242,25 +263,35 @@ describe("what can be done", () => {
     expect(pull({ upstream: null })).toBe("This branch has no upstream");
     expect(pull({ branch: null, upstream: null })).toBe("HEAD is detached");
     expect(pull({ operation: "rebase" })).toBe("A rebase is in progress");
+    expect(pull({ upstream: null, noRemote: true })).toBe("This repository has no remote");
+    expect(pull({ branch: null, noRemote: true })).toBe("HEAD is detached");
     expect(pull({}, { connected: true, running: true })).toBe("Another Git action is running");
     expect(pull({}, { connected: false, running: false })).toBe("Not connected");
   });
 
-  test("push needs a branch and no operation, and not an upstream", () => {
-    const push = (change: Partial<GitRepository>, moment: Moment = idle) =>
-      reason(pushAvailability(repository(change), moment));
+  test("push needs a branch, no operation, a remote and a commit, and not an upstream", () => {
+    const push = (change: Partial<GitRepository>, moment: Moment = idle, creates = false) =>
+      reason(pushAvailability(repository(change), moment, creates));
     expect(push({ upstream: null })).toBe("enabled");
     expect(push({ branch: null })).toBe("HEAD is detached");
     expect(push({ operation: "merge" })).toBe("A merge is in progress");
+    expect(push({ head: null })).toBe("Make a commit first");
+    expect(push({ noRemote: true, head: null })).toBe("This repository has no remote");
+    expect(push({ noRemote: true }, idle, true)).toBe("enabled");
+    expect(push({ noRemote: true, head: null }, idle, true)).toBe("Make a commit first");
+    expect(push({ noRemote: true, operation: "merge" })).toBe("A merge is in progress");
     expect(push({}, { connected: true, running: true })).toBe("Another Git action is running");
   });
 
-  test("fetch is off only while an action runs or when not connected", () => {
-    expect(reason(fetchAvailability(idle))).toBe("enabled");
-    expect(reason(fetchAvailability({ connected: true, running: true }))).toBe(
+  test("fetch needs only a connection, no other action and a remote", () => {
+    const fetch = (change: Partial<GitRepository>, moment: Moment = idle) =>
+      reason(fetchAvailability(repository(change), moment));
+    expect(fetch({ branch: null, operation: "merge", upstream: null })).toBe("enabled");
+    expect(fetch({ noRemote: true })).toBe("This repository has no remote");
+    expect(fetch({ noRemote: true }, { connected: true, running: true })).toBe(
       "Another Git action is running",
     );
-    expect(reason(fetchAvailability({ connected: false, running: false }))).toBe("Not connected");
+    expect(fetch({ noRemote: true }, { connected: false, running: true })).toBe("Not connected");
   });
 });
 
@@ -275,6 +306,9 @@ describe("results", () => {
       "Pushed main to origin/main.",
     );
     expect(committedText(head)).toBe("Committed 0123456.");
+    expect(committedText(head, "add-\u202ethe-form")).toBe(
+      "Committed 0123456 on add-[U+202E]the-form.",
+    );
   });
 });
 

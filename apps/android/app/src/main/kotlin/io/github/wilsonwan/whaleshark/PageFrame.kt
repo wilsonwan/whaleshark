@@ -33,6 +33,17 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 
+/** For a page without scripts. Everything else is as for a page with them. */
+private val scriptless by lazy {
+    val policy = "Content-Security-Policy"
+    headers +
+        (policy to
+            headers
+                .getValue(policy)
+                .replace(" script-src 'unsafe-inline';", "")
+                .replace("sandbox allow-scripts", "sandbox"))
+}
+
 private val headers =
     mapOf(
         "Content-Security-Policy" to
@@ -313,6 +324,7 @@ internal class PageFrame(context: Context) : FrameLayout(context) {
         bytes: ByteArray,
         current: () -> Boolean,
         stopped: (PageStop) -> Unit,
+        scripts: Boolean = true,
         create: (Context) -> WebView = { WebView(it) },
     ) {
         check(isEmpty())
@@ -349,6 +361,7 @@ internal class PageFrame(context: Context) : FrameLayout(context) {
                 bytes,
                 current,
                 app?.policy,
+                scripts,
                 {
                     if (this.view === view) {
                         app?.start(view)
@@ -367,7 +380,7 @@ internal class PageFrame(context: Context) : FrameLayout(context) {
         view.setBackgroundColor(Color.TRANSPARENT)
         view.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, true)
         with(view.settings) {
-            javaScriptEnabled = true
+            javaScriptEnabled = scripts
             blockNetworkLoads = app?.policy?.network != true
             allowFileAccess = false
             allowContentAccess = false
@@ -433,6 +446,7 @@ private class PageClient(
     bytes: ByteArray,
     private val current: () -> Boolean,
     private val policy: McpPolicy?,
+    private val scripts: Boolean,
     private var finished: (() -> Unit)?,
     private var stopped: ((PageStop) -> Unit)?,
 ) : WebViewClient() {
@@ -467,7 +481,8 @@ private class PageClient(
                     "utf-8",
                     200,
                     "OK",
-                    if (policy == null) headers
+                    if (!scripts) scriptless
+                    else if (policy == null) headers
                     else
                         headers +
                             mapOf(
@@ -493,9 +508,12 @@ private class PageClient(
         view.afterDrawing { view.afterDrawing { finished?.invoke() } }
     }
 
-    /** A link that is touched does nothing. A page that leaves by itself is stopped. */
+    /**
+     * A link that is touched does nothing. A page that leaves by itself is stopped, but one without
+     * scripts only stays where it is.
+     */
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-        if (request.isForMainFrame && !request.hasGesture())
+        if (scripts && request.isForMainFrame && !request.hasGesture())
             main.post { stopped?.invoke(PageStop.BLOCKED) }
         return true
     }

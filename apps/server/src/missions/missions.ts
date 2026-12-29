@@ -52,6 +52,8 @@ import {
   type MissionLink,
   type NewsDelivery,
 } from "./link.ts";
+import { Library, type LibraryOptions } from "./library.ts";
+import { fileList, fileNews, type ToldFiles } from "./library-words.ts";
 import {
   MissionStore,
   newId,
@@ -119,6 +121,7 @@ interface Options {
   answered: (session: string, request: string) => void;
   /** Ends the notices about the sessions of a mission. */
   quieted: (mission: string) => void;
+  library: LibraryOptions;
 }
 
 export type MissionNotice =
@@ -149,12 +152,16 @@ const chosen = ({ agent, model, thinkingLevel }: Mission["coordinator"]) => ({
 });
 
 export class Missions {
+  readonly library: Library;
   #options: Options;
   #store: MissionStore;
   #threads: Threads;
   #untold: Untold;
   #members = new Map<string, Member>();
-  #briefs = new WeakMap<Member, Pick<StoredMission, "goal" | "rules" | "endless">>();
+  #briefs = new WeakMap<
+    Member,
+    Pick<StoredMission, "goal" | "rules" | "endless"> & { library: ToldFiles }
+  >();
   #timers = new Map<string, unknown>();
   #archiving = new Set<string>();
   #busy = new Set<string>();
@@ -179,6 +186,16 @@ export class Missions {
   constructor(options: Options) {
     this.#options = options;
     this.#store = new MissionStore(options.db);
+    this.library = new Library({
+      ...options.library,
+      db: options.db,
+      clock: options.clock,
+      log: options.log,
+      find: (id) => void this.#store.get(id),
+      active: (id) => void this.#activeMission(id),
+      titles: (id) => new Map(this.#store.parts(id).map(({ id, title }) => [id, title])),
+      changed: (id) => this.#publish(id),
+    });
     this.#untold = new Untold(this.#store);
     this.#threads = new Threads({
       store: this.#store,
@@ -225,6 +242,7 @@ export class Missions {
     }
     this.#started = true;
     this.#follow(missions);
+    this.library.start();
   }
 
   /** What stands so from before the server started, or before the mission was back, is no news. */
@@ -238,6 +256,7 @@ export class Missions {
 
   async close(): Promise<void> {
     this.#closed = true;
+    this.library.close();
     for (const timer of this.#timers.values()) this.#options.clock.clearTimeout(timer);
     this.#timers.clear();
     await Promise.all(this.#work);
@@ -791,11 +810,17 @@ export class Missions {
     return this.#store.get(member.mission);
   }
 
-  /** The mission that an agent works in. */
-  around(session: string) {
+  /** The session of a mission that an agent works in, or is a subagent of. */
+  memberOf(session: string): Pick<Member, "mission" | "part" | "session"> {
     const owner = this.#owner(session);
     if (!owner)
       throw new ActionError(errorCode.notAllowed, "This session does not belong to a project");
+    return owner;
+  }
+
+  /** The mission that an agent works in. */
+  around(session: string) {
+    const owner = this.memberOf(session);
     const mission = this.#store.get(owner.mission);
     return {
       mission,
@@ -1333,13 +1358,22 @@ export class Missions {
       previous.rules === rules &&
       (!coordinator || previous.endless === endless);
     const news = coordinator ? this.#threadNews(mission.id) : undefined;
+    const files = this.library.files(mission.id);
+    const newFiles =
+      coordinator && !isNew
+        ? previous
+          ? fileNews(previous.library, files)
+          : fileList(files)
+        : undefined;
     const texts = isNew
-      ? [this.#firstBrief(member, mission, news)]
+      ? [this.#firstBrief(member, mission, news, fileList(files))]
       : [
           ...(isSame ? [] : [projectUpdate(goal, rules, coordinator ? endless : undefined)]),
           ...(news === undefined ? [] : [news]),
+          ...(newFiles === undefined ? [] : [newFiles]),
         ];
-    this.#briefs.set(member, { goal, rules, endless });
+    const library = new Map(files.map(({ id, path, by }) => [path, { id, path, by }]));
+    this.#briefs.set(member, { goal, rules, endless, library });
     return texts.length ? this.#options.sessions.hideGiven(texts.join("\n\n")) : undefined;
   }
 
@@ -1367,7 +1401,12 @@ export class Missions {
     if (member) this.#briefs.delete(member);
   }
 
-  #firstBrief({ session, part }: Member, mission: StoredMission, news: string | undefined) {
+  #firstBrief(
+    { session, part }: Member,
+    mission: StoredMission,
+    news: string | undefined,
+    library: string | undefined,
+  ) {
     const parts = this.#markedParts(mission.id);
     const around = {
       mission,
@@ -1377,6 +1416,7 @@ export class Missions {
         .files(mission.id)
         .map(({ name }) => name)
         .filter((name) => name !== missionIndexFile),
+      library,
     };
     if (part !== null) return partBrief({ ...around, part: parts.find(({ id }) => id === part) });
     return coordinatorBrief({
@@ -1494,6 +1534,7 @@ export class Missions {
         createdAt,
         updatedAt,
         archivedAt,
+        library: this.library.state(id),
       },
     });
   }

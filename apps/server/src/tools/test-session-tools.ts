@@ -27,6 +27,9 @@ export function setup(
     devices?: DevicePlatform;
     linkedWork?: HandlerOptions["linkedWork"];
     runGit?: HandlerOptions["runGit"];
+    /** Where the project "API" is. A made-up path unless a test reads its files. */
+    folder?: string;
+    library?: HandlerOptions["library"];
   } = {},
 ) {
   const db = options.db ?? memoryDatabase();
@@ -46,7 +49,7 @@ export function setup(
   missing.adapter.check = async () => ({ state: "missing", version: null, message: "Install it" });
   if (!options.db) {
     const add = db.prepare("INSERT INTO projects (id, name, path, trust) VALUES (?, ?, ?, ?)");
-    add.run(project, "API", "/srv/api", "trusted");
+    add.run(project, "API", options.folder ?? "/srv/api", "trusted");
     add.run("other", "Another", "/srv/other", "ask");
     for (let index = 0; index < (options.projects ?? 0); index++) {
       add.run(String(index), "🐋".repeat(100), "/" + "🐋".repeat(201) + index, "trusted");
@@ -61,6 +64,7 @@ export function setup(
     devices: options.devices,
     ...(options.linkedWork && { linkedWork: options.linkedWork }),
     ...(options.runGit && { runGit: options.runGit }),
+    ...(options.library && { library: options.library }),
     maxQueued: options.maxQueued,
     log,
     adapters: [
