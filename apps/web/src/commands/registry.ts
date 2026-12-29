@@ -858,7 +858,6 @@ export const commands: readonly Command[] = definitions.map((command) => {
   if (!normalShortcut) return command;
   return {
     ...command,
-    // A copy would keep the words that the command had at first.
     get title() {
       return command.title;
     },

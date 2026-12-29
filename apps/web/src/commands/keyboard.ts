@@ -37,7 +37,6 @@ export function handleShortcut(event: KeyboardEvent) {
   const history = command.id === "history.back" || command.id === "history.forward";
   if (history && event.target instanceof HTMLElement && event.target.closest("[data-browser-pane]"))
     return;
-  // The message box sends with Enter whatever else is pressed with it.
   if (terminal || command.id === "thread.resolve") event.stopPropagation();
   if (
     !getOverlays().palette &&

@@ -348,7 +348,6 @@ export function ThreadList({
           const from = opener.current;
           if (!from) return false;
           const next = desk.leaving.get(from.id);
-          // A quick answer takes the row away before the menu has closed.
           if (!next || desk.read().busy.has(from.id)) return find(from.id, from.control) ?? true;
           desk.leaving.delete(from.id);
           return nearestTo(from.id, next) ?? true;
