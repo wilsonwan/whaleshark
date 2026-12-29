@@ -52,6 +52,8 @@ import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 
 internal val missionSide = Modifier.padding(horizontal = 20.dp)
 
+internal const val NOT_STARTED = "The coordinator has not started yet."
+
 internal enum class MissionTab(val label: String) {
     THREADS("Threads"),
     DECISIONS("Decisions"),
@@ -77,6 +79,7 @@ internal class MissionView(
     val desk: MissionDesk,
     val detail: MissionDetail,
     val row: EntityData.Mission,
+    val threads: ThreadsPlace,
     val doors: MissionDoors,
     val now: Long,
 ) {
@@ -100,7 +103,10 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
     val desk = sessions?.missions?.desk(id)
     val detail = desk?.detail
     val now = clock(60_000)
-    var tab by rememberSaveable { mutableStateOf(MissionTab.THREADS) }
+    var tab by
+        rememberSaveable(stateSaver = nameSaver(MissionTab.THREADS)) {
+            mutableStateOf(MissionTab.THREADS)
+        }
     if (sessions != null) DisposableEffect(sessions, id) { onDispose(sessions.missions.open(id)) }
     LaunchedEffect(tab, detail) { if (tab == MissionTab.DECISIONS) desk?.seen() }
     Page(
@@ -115,16 +121,17 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
             Unread(source, desk)
             return@Page
         }
-        val view = MissionView(source, sessions, desk, detail, row, doors, now)
+        val threads = remember(desk) { desk.threads }
+        val view = MissionView(source, sessions, desk, detail, row, threads, doors, now)
         val archived = row.archivedAt != null
-        val list = if (tab == MissionTab.THREADS) desk.threads.list else rememberLazyListState()
+        val list = if (tab == MissionTab.THREADS) threads.list else rememberLazyListState()
         val sections =
             remember(detail, source.directory) {
                 missionThreads(detail, source.directory).sections()
             }
-        val open = sections.filter { desk.threads.open(it, archived) }.mapTo(HashSet()) { it.group }
+        val open = sections.filter { threads.open(it, archived) }.mapTo(HashSet()) { it.group }
         val shown = remember(sections, open) { sections.shown(open) }
-        if (tab == MissionTab.THREADS) KeepPlace(desk.threads, shown)
+        if (tab == MissionTab.THREADS) KeepPlace(threads, shown)
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth().testTag("overview-list"),
             list,
@@ -135,9 +142,7 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
                 item("connection") { Box(missionSide) { ConnectionStatus(source.state) } }
             desk.problem?.let { item("problem") { Problem(it, desk::dismissProblem) } }
             if (row.session == null && !archived)
-                item("not-started") {
-                    Box(missionSide) { QuietWords("The coordinator has not started yet.") }
-                }
+                item("not-started") { Box(missionSide) { QuietWords(NOT_STARTED) } }
             item("tabs") { Tabs(row, tab) { tab = it } }
             when (tab) {
                 MissionTab.THREADS -> {
@@ -151,6 +156,15 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
     }
 }
 
+internal fun archiveEntry(archived: Boolean, able: Boolean, act: () -> Unit) =
+    MenuEntry(
+        if (archived) "Bring back" else "Archive the project",
+        LineIcons.archive,
+        enabled = able,
+        tag = "project-archive",
+        act = act,
+    )
+
 private fun missionMenu(
     row: EntityData.Mission,
     desk: MissionDesk,
@@ -158,15 +172,7 @@ private fun missionMenu(
     doors: MissionDoors,
 ): List<MenuEntry> {
     val archived = row.archivedAt != null
-    val archive =
-        MenuEntry(
-            if (archived) "Bring back" else "Archive the project",
-            LineIcons.archive,
-            enabled = able,
-            tag = "project-archive",
-        ) {
-            desk.act(Missions.archive(desk.id, !archived))
-        }
+    val archive = archiveEntry(archived, able) { desk.act(Missions.archive(desk.id, !archived)) }
     if (archived) return listOf(archive)
     return listOf(
         MenuEntry(

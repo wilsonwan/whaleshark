@@ -25,6 +25,45 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.robolectric.annotation.Config
 
+/** Leaves nothing of the app but what Android keeps, and shows the app again. */
+internal fun ShellFixture.endApp() {
+    val end =
+        object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityDestroyed(activity: Activity) {
+                appRun = "next to $appRun"
+                app.drafts.work.removeMachine("m")
+                app.shell.machines.value =
+                    app.shell.machines.value?.map {
+                        it.sessions?.cancel()
+                        val again =
+                            app.createSessions(
+                                checkNotNull(it.connection),
+                                MutableStateFlow(it.project.value),
+                            )
+                        again.made = checkNotNull(it.sessions).made
+                        it.copy(sessions = again)
+                    }
+            }
+
+            override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
+
+            override fun onActivityStarted(activity: Activity) = Unit
+
+            override fun onActivityResumed(activity: Activity) = Unit
+
+            override fun onActivityPaused(activity: Activity) = Unit
+
+            override fun onActivityStopped(activity: Activity) = Unit
+
+            override fun onActivitySaveInstanceState(activity: Activity, out: Bundle) = Unit
+        }
+    val before = appRun
+    app.registerActivityLifecycleCallbacks(end)
+    compose.activityRule.scenario.recreate()
+    app.unregisterActivityLifecycleCallbacks(end)
+    assertNotEquals(before, appRun)
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 @Config(shadows = [ConversationClock::class])
 class EndedByAndroidTest : ShellFixture(ConversationClock.rule()) {
@@ -58,43 +97,8 @@ class EndedByAndroidTest : ShellFixture(ConversationClock.rule()) {
         press(entry)
     }
 
-    /** Leaves nothing of the app but what Android keeps, and shows the app again. */
     private fun TestScope.endAndReturn() {
-        val end =
-            object : Application.ActivityLifecycleCallbacks {
-                override fun onActivityDestroyed(activity: Activity) {
-                    appRun = "next to $appRun"
-                    app.drafts.work.removeMachine("m")
-                    app.shell.machines.value =
-                        app.shell.machines.value?.map {
-                            it.sessions?.cancel()
-                            val again =
-                                app.createSessions(
-                                    checkNotNull(it.connection),
-                                    MutableStateFlow(it.project.value),
-                                )
-                            again.made = checkNotNull(it.sessions).made
-                            it.copy(sessions = again)
-                        }
-                }
-
-                override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
-
-                override fun onActivityStarted(activity: Activity) = Unit
-
-                override fun onActivityResumed(activity: Activity) = Unit
-
-                override fun onActivityPaused(activity: Activity) = Unit
-
-                override fun onActivityStopped(activity: Activity) = Unit
-
-                override fun onActivitySaveInstanceState(activity: Activity, out: Bundle) = Unit
-            }
-        val before = appRun
-        app.registerActivityLifecycleCallbacks(end)
-        compose.activityRule.scenario.recreate()
-        app.unregisterActivityLifecycleCallbacks(end)
-        assertNotEquals(before, appRun)
+        endApp()
         settle()
     }
 

@@ -13,7 +13,7 @@ enough.
 3. Write the goal: what is true when the work is done, such as "Three friends use it every day without
    help from me". The coordinator stops when it is reached.
 4. Choose one or more folders with your code.
-5. Press **Start**. The coordinator begins at once.
+5. Press **Start**. The coordinator begins at once. On your phone, the chat with it opens.
 
 **Models, limits and rules** holds the rest, which you can leave as it is:
 
@@ -46,6 +46,11 @@ your phone, press **Overview** above the chat. That button also shows how many t
   [threads by their state](#threads).
 - **Rules**: your rules, and what the coordinator remembers. You can change both. On a computer, the
   goal of a project without an end stands here.
+- **Scheduled**: the [automations](pull-requests-and-automations.md#automations) of the project, such
+  as a check of the dependencies each Monday: when each one runs next, and how it went last. To get
+  one, ask the coordinator in the chat. Press an automation to open it on the **Automations** page,
+  where you can change it or turn it off. The tab comes with the first automation. Before that, open
+  it with **+**. It is on a computer only: the phone has no such list yet.
 - **Decisions**: what the coordinator decided without you. Those that you may see differently come
   first, with how to undo them. **Change** starts a message about it to the coordinator. On a
   computer, this tab comes with the first decision. Before that, open it with **+**.
@@ -63,9 +68,10 @@ part with the session that works on it. The threads stand in groups, by what eac
 - **Suggested**: parts of the plan that nobody has started. The coordinator starts them.
 - **Resolved** and **Archived**: finished work, and work that was put away. Both are folded at first.
 
-Press a thread to open its session, and the name of a group to fold or open it. The goal and the
-progress stand at the top of **Rules**. Once the goal is reached, **Threads** begins with how that was
-checked and what could come next.
+Press a thread to open its session, and the name of a group to fold or open it. **Go back** from a
+session leads to where you opened it: the overview or the chat. The goal and the progress stand at the
+top of **Rules**. Once the goal is reached, **Threads** begins with how that was checked and what could
+come next.
 
 The sessions of a project stand only inside it, not among your own sessions. Search finds them.
 

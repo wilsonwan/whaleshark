@@ -76,6 +76,16 @@ test("a project on another computer shows with the sessions of that computer", a
   expect(view()).toEqual({ kind: "mission", machine: forgeId, id: missionId });
 });
 
+test("the scheduled work of a project on another computer opens on the page of that computer", async () => {
+  const { user, there } = await onForge([session("mine")]);
+  await user.click(await sidebar().findByRole("button", { name: title }));
+  await user.click(await screen.findByRole("tab", { name: "Scheduled" }));
+  const list = within(screen.getByRole("list", { name: "Scheduled work" }));
+  await user.click(list.getByRole("button", { name: /^Daily project check, Every 30 minutes, / }));
+  const [id] = there.schedules!.snapshot().rows.keys();
+  expect(view()).toEqual({ kind: "schedules", machine: forgeId, id });
+});
+
 test("what a session of a project started on another computer stays inside, and is answered there", async () => {
   const asked = approvalRequest("network");
   const startedBy = "away-from:22222222-0000-4000-8000-000000000000:laptop";

@@ -21,6 +21,18 @@ class PageMoveTest {
     }
 
     @Test
+    fun theChatOfANewProjectTakesThePlaceOfThePageThatWaits() {
+        assertEquals(Move.CUT, moveBetween("mission-starting/m1/a", "session/m1/s1"))
+        assertEquals(Move.SLIDE, moveBetween("mission-form", "mission-starting/m1/a"))
+        for (page in listOf("mission-starting/m1/a", "session/m1/s1")) assertEquals(
+            Move.CUT,
+            moveBetween("MISSIONS", page, wide = true),
+        )
+        assertEquals(Move.SLIDE, moveBetween("MISSIONS", "session/m1/s1"))
+        assertEquals(Move.SLIDE, moveBetween("mission-starting/m1/a", "overview"))
+    }
+
+    @Test
     fun otherPagesSlide() {
         assertEquals(Move.SLIDE, moveBetween("home", "page/settings"))
         assertEquals(Move.SLIDE, moveBetween("page/settings", "page/new-sessions"))

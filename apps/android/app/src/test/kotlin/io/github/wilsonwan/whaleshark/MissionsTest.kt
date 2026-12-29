@@ -987,7 +987,8 @@ class MissionsTest : ShellFixture() {
         assertEquals(JsonArray(listOf(JsonPrimitive("p"))), plan["folders"])
         assertEquals(JsonPrimitive(4), plan["maxSessions"])
         assertEquals(JsonPrimitive(false), plan["endless"])
-        tag("overview").assertExists()
+        tag("overview").assertDoesNotExist()
+        tag("project-starting").assertExists()
         compose.onNodeWithText("The coordinator has not started yet.").assertExists()
     }
 
