@@ -96,7 +96,7 @@ export function compare(pairs: readonly Pair[]): Difference[] {
   });
 }
 
-function lined(rows: readonly (readonly string[])[]): string[] {
+export function lined(rows: readonly (readonly string[])[]): string[] {
   const widths = rows[0]!.map((_, column) => Math.max(...rows.map((row) => row[column]!.length)));
   return rows.map((row) =>
     row
@@ -109,7 +109,7 @@ function lined(rows: readonly (readonly string[])[]): string[] {
 
 const precise = (ms: number) => (ms < 100 ? `${ms.toFixed(1)} ms` : took(ms));
 
-const runs = (count: number) => (count === 1 ? "1 run" : `${count} runs`);
+export const runs = (count: number) => (count === 1 ? "1 run" : `${count} runs`);
 
 const change = (ratio: number) => {
   const percent = Math.round((ratio - 1) * 100);

@@ -7,7 +7,7 @@ import {
   initRepository,
   testGitEnvironment,
 } from "../apps/server/src/git-test-support.ts";
-import { commitOf, UnknownVersion, writeCommit, writeCurrent } from "./speed-versions.ts";
+import { commitOf, hasFile, UnknownVersion, writeCommit, writeCurrent } from "./speed-versions.ts";
 
 test("puts a commit and the checkout as it is now into folders of their own", ({
   onTestFinished,
@@ -41,6 +41,11 @@ test("puts a commit and the checkout as it is now into folders of their own", ({
     false,
   ]);
   expect(existsSync(`${before}.tar`)).toBe(false);
+  expect(["src/one.ts", "new.ts", "src"].map((path) => hasFile(checkout, commit, path))).toEqual([
+    true,
+    false,
+    true,
+  ]);
   for (const unknown of ["no-such-branch", "--all"])
     expect(() => commitOf(checkout, unknown)).toThrow(UnknownVersion);
 });

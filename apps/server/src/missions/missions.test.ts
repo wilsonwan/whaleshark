@@ -2,7 +2,13 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
-import { missionLimits, weekdays, type ParsedParams, type Result } from "@whaleshark/protocol";
+import {
+  missionLimits,
+  weekdays,
+  type MissionThread,
+  type ParsedParams,
+  type Result,
+} from "@whaleshark/protocol";
 import type { AdapterEvent } from "../adapter.ts";
 import { AwayStore } from "../computer-links/away-store.ts";
 import { GitHub } from "../forge-github.ts";
@@ -11,12 +17,14 @@ import { goOnAfterMs } from "../cut-off.ts";
 import { readServerId } from "../machine.ts";
 import { migrations } from "../migrations.ts";
 import { PatientDatabase, refuseWhenFull } from "../full-disk.ts";
+import { stepIntervalMs } from "../session-line.ts";
 import { SessionStore } from "../session-store.ts";
 import { memoryDatabase } from "../test-connection.ts";
 import { tick } from "../tools/test-secrets.ts";
 import { project, setup as sessionSetup } from "../tools/test-session-tools.ts";
 import { fullContext, longestQuietMs, quietMs } from "./missions.ts";
-import { MissionStore } from "./store.ts";
+import { MissionStore, newId } from "./store.ts";
+import { maxRestingAtFirst, maxDirectoryThreads } from "./threads.ts";
 
 type MissionMethod = Extract<keyof typeof methodNames, string>;
 const methodNames = {
@@ -29,6 +37,7 @@ const methodNames = {
   "settings.update": 1,
   "missions.update": 1,
   "missions.get": 1,
+  "missions.threads": 1,
   "missions.archive": 1,
   "missions.answer": 1,
   "missions.keepDecision": 1,
@@ -39,6 +48,7 @@ const methodNames = {
   "sessions.archive": 1,
   "sessions.send": 1,
   "sessions.sendQueued": 1,
+  "sessions.answer": 1,
   "sessions.goBack": 1,
 } as const;
 
@@ -1636,6 +1646,9 @@ function watchedProject() {
     fill: () => {
       free = 0;
     },
+    empty: () => {
+      free = Infinity;
+    },
   };
 }
 
@@ -2038,4 +2051,445 @@ test("a full disk refuses to archive a project and its sessions", async () => {
     "storage_full",
   );
   expect(h.sessions.isArchived(chief)).toBe(false);
+});
+
+type Sent = MissionThread | { removed: true };
+
+async function watchThreads(h: Harness) {
+  h.peer.request(902, "directory.subscribe", {});
+  const { result } = await h.peer.reply(902);
+  const { entities } = result as { entities: { kind: string; id: string; data: Sent }[] };
+  const sent = () =>
+    h.peer.sent.flatMap((message) =>
+      message.type === "event" && message.name === "directory.changed"
+        ? (message.data as { entities: typeof entities }).entities.filter(
+            ({ kind }) => kind === "mission-thread",
+          )
+        : [],
+    );
+  const first = entities.filter(({ kind }) => kind === "mission-thread");
+  return {
+    first: new Map(first.map(({ id, data }) => [id, data])),
+    sent,
+    of: (id: string) => [...first, ...sent()].findLast((entity) => entity.id === id)?.data,
+  };
+}
+
+async function oneThread(h: Harness) {
+  const { id, chief } = await begin(h);
+  const [part] = await addParts(h, chief, "Shop");
+  const session = await launchPart(h, chief, part!);
+  return { id, chief, part: part!, session, threads: await watchThreads(h) };
+}
+
+const failed = { type: "turn-ended", outcome: "failed", error: "No connection" } as const;
+
+test("a part is a thread from the plan to the end", async () => {
+  const h = setup();
+  const { id, chief } = await begin(h);
+  const threads = await watchThreads(h);
+  const { parts } = await h.result<{ parts: { id: string }[] }>(
+    "mission_part",
+    { parts: [{ title: "Shop", detail: `${"a".repeat(499)}🛒` }] },
+    chief,
+  );
+  const part = parts[0]!.id;
+  const planned = h.clock.now();
+  expect(threads.of(part)).toEqual({
+    mission: id,
+    title: "Shop",
+    state: "suggested",
+    since: planned,
+    session: null,
+    about: "a".repeat(499),
+    origin: "coordinator",
+    resolvedAt: null,
+    resolvedBy: null,
+    createdAt: planned,
+  });
+  h.clock.advance(1000);
+  const session = await launchPart(h, chief, part);
+  const started = h.clock.now();
+  expect(threads.of(part)).toMatchObject({
+    state: "working",
+    since: started,
+    session,
+    about: "",
+    createdAt: started,
+  });
+  h.clock.advance(1000);
+  await h.result("mission_part", { parts: [{ part, state: "done" }] }, chief);
+  const done = h.clock.now();
+  const resolved = { resolvedAt: done, resolvedBy: "coordinator" };
+  expect(threads.of(part)).toMatchObject({ state: "working", ...resolved });
+  await h.end(session);
+  expect(threads.of(part)).toMatchObject({ state: "resolved", since: done, ...resolved });
+  await h.result("mission_part", { parts: [{ part, state: "next", title: "Shops" }] }, chief);
+  expect(threads.of(part)).toMatchObject({ state: "idle", title: "Shops", resolvedAt: null });
+  await h.result("mission_part", { parts: [{ part, state: "dropped" }] }, chief);
+  expect(threads.of(part)).toEqual({ removed: true });
+  expect(h.failed).toEqual([]);
+});
+
+test.each(["question", "approval"])(
+  "a thread waits for the person from the moment of a %s until the answer",
+  async (kind) => {
+    const h = setup();
+    const { part, session, threads } = await oneThread(h);
+    const { session: child } = await h.result<{ session: { id: string } }>(
+      "subagent_start",
+      { text: "Review" },
+      session,
+    );
+    await settle();
+    for (const asking of [session, child.id]) {
+      expect(threads.of(part)).toMatchObject({ state: "working" });
+      h.clock.advance(1000);
+      const asked = h.clock.now();
+      const details = kind === "question" ? question : approval;
+      h.report(asking, { type: "request", key: asking, details });
+      expect(threads.of(part)).toMatchObject({ state: "waiting", since: asked });
+      h.clock.advance(1000);
+      await h.ask("sessions.answer", {
+        session: asking,
+        request: h.data(asking).request!.id,
+        answer:
+          kind === "question"
+            ? { kind, answers: [{ chosen: [], written: "Blue" }] }
+            : { kind, choice: "allow" },
+      });
+      expect(threads.of(part)).toMatchObject({ state: "working" });
+    }
+  },
+);
+
+test.each([true, false])(
+  "a failure is the coordinator’s until it was told and rested, also after a restart (told: %s)",
+  async (told) => {
+    const h = setup();
+    const { chief, part, session, threads } = await oneThread(h);
+    for (const key of [chief, session]) h.report(key, { type: "reference", reference: key });
+    await h.end(chief);
+    h.clock.advance(1000);
+    h.report(session, failed);
+    await settle();
+    const at = h.data(session).lastActivity;
+    expect(threads.of(part)).toMatchObject({ state: "working", since: at });
+    if (told) {
+      await h.wake();
+      expect(h.agentOf(chief).turns.at(-1)).toContain("No connection");
+      expect(threads.of(part)).toMatchObject({ state: "working", since: at });
+      await h.end(chief);
+      expect(threads.of(part)).toMatchObject({ state: "waiting", since: at });
+    }
+    const before = threads.of(part);
+    const after = setup({ db: h.db });
+    expect((await watchThreads(after)).of(part)).toEqual(before);
+  },
+);
+
+test.each(["stopped", "failed", "gone"])(
+  "a failed thread waits for the person at once when the coordinator is %s",
+  async (how) => {
+    const h = setup();
+    const { chief, part, session, threads } = await oneThread(h);
+    h.report(session, failed);
+    await settle();
+    expect(threads.of(part)).toMatchObject({ state: "working" });
+    if (how === "stopped") {
+      const stopping = h.sessions.stop({ session: chief });
+      h.report(chief, { type: "turn-ended", outcome: "interrupted" });
+      await stopping;
+    } else if (how === "failed") {
+      h.report(chief, failed);
+      await settle();
+    } else {
+      await h.end(chief);
+      expect(threads.of(part)).toMatchObject({ state: "working" });
+      h.db.prepare("DELETE FROM mission_sessions WHERE session=?").run(chief);
+      const after = setup({ db: h.db });
+      expect((await watchThreads(after)).of(part)).toMatchObject({ state: "waiting" });
+      return;
+    }
+    const waiting = { state: "waiting", since: h.data(session).lastActivity };
+    expect(threads.of(part)).toMatchObject(waiting);
+    if (how === "failed") {
+      await h.ask("sessions.send", { session: chief, text: "Go on" });
+      expect(threads.of(part)).toMatchObject({ state: "working" });
+    }
+  },
+);
+
+test("a session that changes only its line sends no thread and reads no parts", async () => {
+  const h = setup();
+  const { session, threads } = await oneThread(h);
+  const before = threads.sent().length;
+  const parts = vi.spyOn(MissionStore.prototype, "parts");
+  onTestFinished(() => {
+    parts.mockRestore();
+  });
+  const lines = new Set<unknown>();
+  for (let i = 0; i < 50; i++) {
+    h.say(session, `Step ${i}`);
+    h.report(session, { type: "context", used: i, limit: 100 });
+    h.report(session, { type: "plan", steps: [{ text: `Step ${i}`, state: "doing" }] });
+    await h.wake(stepIntervalMs);
+    lines.add(JSON.stringify(h.data(session).line));
+  }
+  expect(lines.size).toBeGreaterThan(40);
+  expect(threads.sent()).toHaveLength(before);
+  expect(parts).not.toHaveBeenCalled();
+});
+
+test("asks and pull requests of a thread change where it stands", async () => {
+  const h = setup();
+  const { chief, id, part, session, threads } = await oneThread(h);
+  await h.end(session);
+  const rested = h.data(session).lastActivity;
+  expect(threads.of(part)).toMatchObject({ state: "idle", since: rested });
+  h.clock.advance(1000);
+  const look = await h.result<{ ask: string }>(
+    "mission_ask",
+    { text: "Look", kind: "look", session },
+    chief,
+  );
+  expect(threads.of(part)).toMatchObject({ state: "review", since: rested });
+  const asked = h.clock.now();
+  const { ask } = await h.result<{ ask: string }>(
+    "mission_ask",
+    { text: "Which name?", part },
+    chief,
+  );
+  expect(threads.of(part)).toMatchObject({ state: "waiting", since: asked });
+  await h.end(chief);
+  await h.ask("missions.answer", { id, ask, text: "Shop" });
+  expect(threads.of(part)).toMatchObject({ state: "review", since: rested });
+  await h.result("mission_ask", { close: look.ask }, chief);
+  expect(threads.of(part)).toMatchObject({ state: "idle", since: rested });
+  const pull = savePull(h, session);
+  pull("open");
+  expect(threads.of(part)).toMatchObject({ state: "review", since: rested });
+  const count = threads.sent().length;
+  pull("open", { passed: 1 });
+  expect(threads.sent()).toHaveLength(count);
+  pull("merged");
+  expect(threads.of(part)).toMatchObject({ state: "idle", since: rested });
+});
+
+test("a held queue does not count as work, one that goes out by itself does", async () => {
+  const h = setup();
+  const { part, session, threads } = await oneThread(h);
+  const queued = { session, text: "More", delivery: "queue" };
+  await h.ask("sessions.send", queued);
+  const delivered = vi.spyOn(h.sessions, "sendsQueue");
+  await h.end(session);
+  expect(delivered.mock.results.some(({ value }) => value === true)).toBe(true);
+  expect(h.agentOf(session).turns.at(-1)).toBe("More");
+  expect(threads.of(part)).toMatchObject({ state: "working" });
+  expect(
+    threads.sent().some(({ id, data }) => id === part && "state" in data && data.state === "idle"),
+  ).toBe(false);
+  await h.ask("sessions.send", queued);
+  const stopping = h.sessions.stop({ session });
+  h.report(session, { type: "turn-ended", outcome: "interrupted" });
+  await stopping;
+  expect(h.data(session).queue?.count).toBe(1);
+  expect(threads.of(part)).toMatchObject({ state: "idle" });
+});
+
+test("a stop of a queue that waits for disk space leaves its thread idle", async () => {
+  const { h, fill, empty } = watchedProject();
+  const { part, session, threads } = await oneThread(h);
+  await h.ask("sessions.send", { session, text: "More", delivery: "queue" });
+  fill();
+  await h.end(session);
+  expect(h.data(session)).toMatchObject({ state: "done", queue: { count: 1 } });
+  expect(threads.of(part)).toMatchObject({ state: "working" });
+  empty();
+  await h.sessions.stop({ session });
+  expect(threads.of(part)).toMatchObject({ state: "idle" });
+  await h.wake(2000);
+  expect(h.data(session).queue?.count).toBe(1);
+  expect(threads.of(part)).toMatchObject({ state: "idle" });
+});
+
+test("a thread that waits for a usage limit works", async () => {
+  const h = setup({ limitStop: true });
+  await h.ask("settings.update", { continueAfterLimit: true });
+  const { part, session, threads } = await oneThread(h);
+  h.report(session, { ...failed, limit: { resetsAt: h.clock.now() + 60_000 } });
+  await settle();
+  expect(h.data(session)).toMatchObject({ state: "error", limitWait: { action: "continue" } });
+  expect(threads.of(part)).toMatchObject({ state: "working" });
+});
+
+test("a subagent that starts is work, and leaves the project as it was", async () => {
+  const h = setup();
+  const { id, part, session, threads } = await oneThread(h);
+  await h.end(session);
+  const short = await watchProject(h, id);
+  const { updatedAt } = (await h.ask("missions.get", { id })).mission;
+  h.clock.advance(1000);
+  const ticket = h.sessions.conversation().reserveChild(session, new AbortController().signal);
+  expect(threads.of(part)).toMatchObject({ state: "working" });
+  ticket.release();
+  expect(threads.of(part)).toMatchObject({ state: "idle" });
+  expect((await h.ask("missions.get", { id })).mission.updatedAt).toBe(updatedAt);
+  expect(short()?.updatedAt ?? updatedAt).toBe(updatedAt);
+});
+
+test("a thread shows the session that runs, and its own archive but not that of the project", async () => {
+  const h = setup();
+  const { id, chief, part, session, threads } = await oneThread(h);
+  const [done, planned] = await addParts(h, chief, "Prices", "Pictures");
+  await h.result("mission_part", { parts: [{ part: done, state: "done" }] }, chief);
+  const [alone] = await addParts(h, chief, "Cart");
+  const own = await launchPart(h, chief, alone!);
+  await h.end(own);
+  h.clock.advance(1000);
+  await h.ask("sessions.archive", { session: own, archived: true });
+  const archived = { state: "archived", since: h.clock.now(), session: own };
+  expect(threads.of(alone!)).toMatchObject(archived);
+  await h.end(session);
+  await h.end(chief);
+  await h.ask("missions.archive", { id, archived: true });
+  for (const key of [part, done!, planned!, alone!])
+    expect(threads.of(key)).toEqual({ removed: true });
+  const count = threads.sent().length;
+  h.clock.advance(1000);
+  const words = async (server: Harness) =>
+    (await server.ask("missions.threads", { id })).threads.map(({ id, state }) => [id, state]);
+  const away = [
+    [alone, "archived"],
+    [planned, "suggested"],
+    [done, "resolved"],
+    [part, "idle"],
+  ];
+  expect(await words(h)).toEqual(away);
+  const after = setup({ db: h.db });
+  expect(await words(after)).toEqual(away);
+  expect((await watchThreads(after)).first.size).toBe(0);
+  expect(threads.sent()).toHaveLength(count);
+  await h.ask("missions.archive", { id, archived: false });
+  expect(threads.of(part)).toMatchObject({ state: "idle" });
+  expect(threads.of(alone!)).toMatchObject(archived);
+  const next = await launchPart(h, chief, alone!);
+  expect(threads.of(alone!)).toMatchObject({ state: "working", session: next });
+});
+
+test("the threads of a project are read in pages that stay right", async () => {
+  const h = setup();
+  const { id, chief } = await begin(h);
+  const [a, b, c, d] = await addParts(h, chief, "A", "B", "C", "D");
+  const page = async (params: object) => {
+    const { threads, next } = await h.ask("missions.threads", { id, ...params });
+    return { ids: threads.map((thread) => thread.id), next };
+  };
+  const first = await page({ limit: 2 });
+  expect(first).toEqual({ ids: [d, c], next: expect.any(Number) });
+  const [e] = await addParts(h, chief, "E");
+  expect(await page({ limit: 2, before: first.next })).toEqual({ ids: [b, a], next: null });
+  expect(await page({})).toEqual({ ids: [e, d, c, b, a], next: null });
+  expect((await h.request("missions.threads", { id: newId() })).error?.code).toBe("not_found");
+  expect((await h.request("missions.threads", { id, limit: 101 })).error?.code).toBe(
+    "invalid_params",
+  );
+});
+
+test("the directory begins with the live threads and the latest of the others", async () => {
+  const h = setup();
+  const { id, chief } = await begin(h);
+  await h.end(chief);
+  const store = new MissionStore(h.db);
+  const add = (mission: string, state: "next" | "done", updatedAt: number) => {
+    const part = newId();
+    store.savePart(mission, { id: part, title: "One", detail: "", note: "", state, updatedAt });
+    return part;
+  };
+  const resting = Array.from({ length: maxRestingAtFirst + 5 }, (_, i) => add(id, "done", i + 1));
+  const open = add(id, "next", 1);
+  const small = await watchThreads(setup({ db: h.db }));
+  expect(small.first.size).toBe(maxRestingAtFirst + 1);
+  expect(small.first.has(open)).toBe(true);
+  for (const [index, part] of resting.entries()) expect(small.first.has(part)).toBe(index >= 5);
+
+  const others = Array.from({ length: 10 }, () => newId());
+  for (const other of others) store.save({ ...store.get(id), id: other });
+  const live = others.flatMap((other, at) =>
+    Array.from({ length: 200 }, (_, i) => add(other, "next", 100 + at * 200 + i)),
+  );
+  const after = setup({ db: h.db });
+  const threads = await watchThreads(after);
+  expect(threads.first.size).toBe(maxDirectoryThreads);
+  expect(live.every((part) => threads.first.has(part))).toBe(true);
+  const [added] = await addParts(after, chief, "New");
+  expect(threads.of(added!)).toMatchObject({ state: "suggested" });
+  expect(threads.of(live[0]!)).toEqual({ removed: true });
+  expect(threads.sent()).toHaveLength(2);
+}, 30_000);
+
+test("what an older server did is right again, also when the disk is full at the start", async () => {
+  const h = setup();
+  const { db } = h;
+  const { chief } = await begin(h);
+  const [reopened, finished, started] = await addParts(h, chief, "One", "Two", "Three");
+  const session = await launchPart(h, chief, started!);
+  await h.end(session);
+  const mission = h.data(chief).mission!.id;
+  const row = db.prepare(
+    `INSERT INTO mission_threads (mission, part, origin, start, waits_since, problem, resolved_at,
+      resolved_by, created, updated) VALUES (?, ?, 'person', ?, ?, ?, ?, ?, 5, 5)`,
+  );
+  row.run(mission, reopened!, null, null, "The folder is gone", 7, "quiet");
+  row.run(mission, finished!, null, null, null, 8, "person");
+  row.run(mission, started!, "{}", 9, null, null, null);
+  row.run(mission, newId(), "{}", 9, null, 9, "person");
+  db.prepare("UPDATE mission_parts SET state='done' WHERE id=?").run(finished!);
+  const tidy = vi.spyOn(MissionStore.prototype, "tidyThreads").mockImplementation(() => {
+    throw new Error("database or disk is full");
+  });
+  onTestFinished(() => {
+    tidy.mockRestore();
+  });
+  const after = setup({ db });
+  expect(after.logs).toContain(
+    "Could not tidy up the threads of the projects: database or disk is full",
+  );
+  const threads = await watchThreads(after);
+  expect(threads.of(reopened!)).toMatchObject({
+    state: "suggested",
+    since: 5,
+    about: "The folder is gone",
+    origin: "person",
+    resolvedAt: null,
+    resolvedBy: null,
+  });
+  expect(threads.of(finished!)).toMatchObject({
+    state: "resolved",
+    since: 8,
+    resolvedBy: "person",
+  });
+  expect(threads.of(started!)).toMatchObject({ state: "idle", session, createdAt: 5 });
+  expect(threads.first.size).toBe(3);
+});
+
+test("reopening a part forgets when it was resolved", async () => {
+  const h = setup();
+  const { chief } = await begin(h);
+  const [part] = await addParts(h, chief, "One");
+  await h.result("mission_part", { parts: [{ part, state: "done" }] }, chief);
+  h.db
+    .prepare(
+      `INSERT INTO mission_threads (mission, part, origin, resolved_at, resolved_by, created, updated)
+      VALUES (?, ?, 'coordinator', 7, 'person', 5, 5)`,
+    )
+    .run(h.data(chief).mission!.id, part!);
+  await h.result("mission_part", { parts: [{ part, note: "Checked" }] }, chief);
+  const threads = await watchThreads(h);
+  expect(threads.of(part!)).toMatchObject({ state: "resolved", since: 7, resolvedBy: "person" });
+  await h.result("mission_part", { parts: [{ part, state: "next" }] }, chief);
+  expect(threads.of(part!)).toMatchObject({ state: "suggested", since: 5, resolvedAt: null });
+  const { updated, ...row } = h.db.prepare("SELECT * FROM mission_threads").get()!;
+  expect(row).toMatchObject({ resolved_at: null, resolved_by: null });
+  expect(updated).toBe(h.clock.now());
 });

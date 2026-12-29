@@ -153,6 +153,7 @@ describe("compatibility", () => {
       "delete-session-files",
       "missions",
       "mission-edits",
+      "mission-threads",
       "mcp-apps",
       "mcp-edits",
       "start-anew",

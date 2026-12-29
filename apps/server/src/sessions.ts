@@ -560,8 +560,9 @@ export class Sessions implements ToolSessions {
     };
     check();
     this.#starting.add(start);
+    this.onStandingChanged?.(parent);
     const release = () => {
-      this.#starting.delete(start);
+      this.#endStart(start);
       signal.removeEventListener("abort", release);
     };
     signal.addEventListener("abort", release, { once: true });
@@ -2413,6 +2414,35 @@ export class Sessions implements ToolSessions {
     return false;
   }
 
+  /** When the oldest open request of a session or of a subagent of it arrived. */
+  oldestRequest(id: string): number | undefined {
+    const times: number[] = [];
+    for (const key of this.#tree(id)) {
+      const request = this.#options.directory.get("session", key)?.data.request;
+      if (request) times.push(request.at);
+    }
+    return times.length ? Math.min(...times) : undefined;
+  }
+
+  /** Whether a queued message goes out by itself. A stop and a failure hold the queue. */
+  sendsQueue(id: string): boolean {
+    const live = this.#sessions.get(id);
+    if (live?.record.state !== "done" || !live.queue.some(({ kind }) => kind === "follow-up"))
+      return false;
+    const { worktree } = this.#owner(id).record;
+    return (worktree === null || worktree.state === "ready") && this.#store.isDelayed(id);
+  }
+
+  /**
+   * Called when a session starts or stops having something to go on with that its entity does not
+   * show: a queue that goes out by itself, or a subagent that is not a session on this computer.
+   */
+  onStandingChanged?: (id: string) => void;
+
+  #endStart(start: ChildStart): void {
+    if (this.#starting.delete(start)) this.onStandingChanged?.(start.parent);
+  }
+
   *#tree(id: string) {
     yield id;
     yield* this.#store.descendants(id);
@@ -2621,7 +2651,7 @@ export class Sessions implements ToolSessions {
     for (const start of this.#starting) {
       if (this.#stopping.has(start.parent) || (start.child && this.#stopping.has(start.child))) {
         start.stopped = true;
-        this.#starting.delete(start);
+        this.#endStart(start);
       }
     }
     const titles: string[] = [];
@@ -2666,7 +2696,8 @@ export class Sessions implements ToolSessions {
 
   #markStopping(ids: readonly string[], root?: string) {
     const { db } = this.#options;
-    return inTransaction(db, () => {
+    const heldQueues: string[] = [];
+    const saved = inTransaction(db, () => {
       const stopping = new Set<string>();
       for (const id of ids) {
         const live = this.#find(id);
@@ -2676,12 +2707,15 @@ export class Sessions implements ToolSessions {
         if (!turn && this.#cutOff.left(id)?.turn) this.#cutOff.staysCut(id);
         else if (!turn?.compact) this.#cutOff.setTurn(id, "stopping");
         const delayed = this.#store.clearDelay(id);
+        if (delayed) heldQueues.push(id);
         if (!live || (!delayed && !worksOrRuns(live))) continue;
         stopping.add(id);
         if (live.record.parent) stopping.add(root ?? live.record.parent);
       }
       return !(db instanceof PatientDatabase) || db.saveStops([...stopping]);
     });
+    for (const id of heldQueues) this.onStandingChanged?.(id);
+    return saved;
   }
 
   #finishStopping(ids: readonly string[]) {
@@ -2752,7 +2786,7 @@ export class Sessions implements ToolSessions {
       for (const start of this.#starting) {
         if (ids.includes(start.parent) || (start.child && ids.includes(start.child))) {
           start.stopped = true;
-          this.#starting.delete(start);
+          this.#endStart(start);
         }
       }
       const saved = this.#markStopping(ids);
@@ -7054,6 +7088,7 @@ export class Sessions implements ToolSessions {
         undefined,
         () => this.#store.clearDelay(live.record.id),
       );
+      this.onStandingChanged?.(live.record.id);
       return;
     }
     this.#startTurn(

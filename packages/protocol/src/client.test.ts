@@ -213,6 +213,7 @@ describe("client connection", () => {
           "session-move-settings",
           "missions",
           "mission-edits",
+          "mission-threads",
           "mcp-apps",
           "mcp-edits",
           "start-anew",

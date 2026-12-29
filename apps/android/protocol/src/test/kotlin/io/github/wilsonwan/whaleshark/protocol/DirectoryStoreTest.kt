@@ -665,6 +665,35 @@ class DirectoryStoreTest {
         assertTrue(server.connection.state.value is ConnectionState.Open)
     }
 
+    private fun thread(seq: Long, state: String) =
+        """{"kind":"mission-thread","id":"t","seq":$seq,"data":{"mission":"${"m".repeat(22)}","title":"Shop","state":"$state","since":1,"session":"s","about":"","origin":"person","resolvedAt":null,"resolvedBy":null,"createdAt":1}}"""
+
+    @Test
+    fun aThreadIsKeptUntilTheServerRemovesIt() = runTest {
+        val store = store()
+        subscribedAt(store, 1)
+        server.send(changed(1, 2, thread(2, "working")))
+        testScheduler.runCurrent()
+        assertEquals(MissionThreadState.WORKING, store.snapshot.value.missionThread("t")?.state)
+        server.send(changed(2, 3, """{"kind":"mission-thread","id":"t","seq":3,"data":{}}"""))
+        testScheduler.runCurrent()
+        assertEquals(MissionThreadState.WORKING, store.snapshot.value.missionThread("t")?.state)
+        assertEquals(Cursor("e", 3), store.snapshot.value.cursor)
+        assertTrue(server.connection.state.value is ConnectionState.Open)
+        server.send(
+            changed(
+                3,
+                4,
+                """{"kind":"mission-thread","id":"t","seq":4,"data":{"removed":true}}""",
+            )
+        )
+        testScheduler.runCurrent()
+        assertEquals(null, store.snapshot.value.missionThread("t"))
+        assertEquals(setOf(EntityKey("machine", "m")), store.snapshot.value.entities.keys)
+        subscribedAt(store, 4)
+        assertEquals(1, store.snapshot.value.entities.size)
+    }
+
     private fun sessionIn(project: String, id: String, seq: Long, state: String) =
         """{"kind":"session","id":"$id","seq":$seq,"data":{"project":"$project","agent":"a","title":"s","state":"$state","created":1,"lastActivity":1,"unread":true}}"""
 

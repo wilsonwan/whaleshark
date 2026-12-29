@@ -26,6 +26,7 @@ class ExamplesTest {
             "session",
             "schedule",
             "mission",
+            "mission-thread",
             "settings",
             "favorites",
             "mcp",

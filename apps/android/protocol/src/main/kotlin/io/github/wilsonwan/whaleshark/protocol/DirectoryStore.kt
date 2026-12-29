@@ -10,7 +10,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-/** The server holds at most 1 machine, 1 settings, 1,000 projects and 2,000 sessions. */
+/**
+ * The server holds at most 1 machine, 1 settings, 1,000 projects, 2,000 sessions and 2,000 threads.
+ */
 const val MAX_ENTITIES = 10_000
 
 const val MAX_ARCHIVED_SESSIONS = 500
@@ -39,6 +41,9 @@ data class DirectorySnapshot(
     fun schedule(id: String) = entities[EntityKey("schedule", id)]?.data as? EntityData.Schedule
 
     fun mission(id: String) = entities[EntityKey("mission", id)]?.data as? EntityData.Mission
+
+    fun missionThread(id: String) =
+        entities[EntityKey("mission-thread", id)]?.data as? EntityData.MissionThread
 }
 
 /** [revision] changes even when a busy or unknown interval ends before the next collection. */
@@ -519,7 +524,10 @@ class DirectoryStore(private val scope: CoroutineScope) {
                 deletionRevision++
                 if (!reset) archiveRevision++
             }
-            if (entity.data is EntityData.RemovedSchedule) {
+            if (
+                entity.data is EntityData.RemovedSchedule ||
+                    entity.data is EntityData.RemovedMissionThread
+            ) {
                 next.remove(entity.key)
                 continue
             }
