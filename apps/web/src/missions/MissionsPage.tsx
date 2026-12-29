@@ -108,7 +108,7 @@ function MissionLine({
   const { data, id } = mission;
   return (
     <Row
-      icon={<MissionIcon icon={data.icon} />}
+      icon={<MissionIcon icon={data.icon} color={data.color} />}
       title={data.title}
       detail={[stateOf(mission) ?? progressWords(data), machine].filter(Boolean).join(" · ")}
       end={

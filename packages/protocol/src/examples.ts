@@ -2000,6 +2000,7 @@ const missionWorker = { agent: "claudecode", model: null, thinkingLevel: null };
 const missionDefinition = {
   title: "The new shop",
   icon: "🛒",
+  color: "blue",
   goal: "People can order in the new shop, and the old one is off.",
   endless: false,
   folders: [apiId, webId],
@@ -2187,9 +2188,14 @@ const missionExamples = {
     params: [
       { ...missionKey, rules: "- Decide by yourself." },
       { ...missionKey, title: "Shop", icon: "", folders: [apiId], maxSessions: 2 },
+      { ...missionKey, color: "light-green", ifUnchanged: { color: "" } },
+      { ...missionKey, icon: "", color: "" },
       { ...missionKey, goal: "The shop is quick.", endless: true, worker: missionWorker },
     ],
-    result: [{ mission: { ...mission, title: "Shop", maxSessions: 2 } }],
+    result: [
+      { mission: { ...mission, title: "Shop", maxSessions: 2 } },
+      { mission: { ...mission, color: undefined } },
+    ],
   },
   "missions.get": {
     params: [missionKey],
@@ -2341,6 +2347,7 @@ const missionDirectory = [
         data: {
           title: mission.title,
           icon: mission.icon,
+          color: mission.color,
           state: "working",
           session: sessionId,
           done: 3,

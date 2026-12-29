@@ -153,6 +153,7 @@ describe("compatibility", () => {
       "delete-session-files",
       "missions",
       "mission-edits",
+      "mission-looks",
       "mission-threads",
       "mission-usage",
       "mission-thread-items",

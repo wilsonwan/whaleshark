@@ -22,6 +22,7 @@ type Row = Record<string, SQLOutputValue>;
 export interface Definition {
   title: string;
   icon: string;
+  color?: string;
   goal: string;
   endless: boolean;
   folders: string[];

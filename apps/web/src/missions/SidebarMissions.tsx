@@ -44,7 +44,7 @@ export function SidebarMissions({ view }: { view: View }) {
           says={data.needsYou ? "Needs you" : undefined}
           onOpen={() => showView({ kind: "mission", machine, id })}
         >
-          <MissionIcon icon={data.icon} />
+          <MissionIcon icon={data.icon} color={data.color} />
           <span className="min-w-0 truncate">{data.title}</span>
           {data.needsYou > 0 && (
             <span aria-hidden className="ml-auto flex">

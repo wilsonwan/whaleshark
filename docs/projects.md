@@ -28,6 +28,15 @@ enough.
 
 Every session of a project uses your account with the agent, like a session you start yourself.
 
+### Icon and colour
+
+Press the icon beside the name of an open project to choose an emoji and one of nine colours. Each
+choice is saved at once, and **Reset** takes away both. The colour shows on the icon in the list, in
+the sidebar and above the chat, and behind your own messages in the chat of the project. An emoji
+keeps its own colours. A colour never means anything: it only helps you to tell projects apart.
+
+A computer with an older version of the server offers no colours. The phone shows none yet.
+
 ## Follow it
 
 A project opens as a chat with its coordinator. You can write to it at any time. Reports of its

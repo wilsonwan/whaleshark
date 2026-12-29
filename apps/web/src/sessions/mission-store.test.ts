@@ -122,6 +122,43 @@ test.each([true, false])(
   },
 );
 
+test.each([
+  { kept: undefined, before: "", sent: true },
+  { kept: "", before: "", sent: true },
+  { kept: "red", before: "red", sent: true },
+  { kept: "red", before: "", sent: false },
+  { kept: undefined, before: "red", sent: false },
+])("the colour $kept against $before is sent: $sent", async ({ kept, before, sent }) => {
+  const { store, request, replies } = setup();
+  store.sync(live(1, [missionsFeature, "mission-edits", "mission-looks"]));
+  store.apply([row(1, 10)]);
+  store.follow(missionId);
+  const { mission } = friends(1000).mission;
+  const read = { ...mission, updatedAt: 10, ...(kept !== undefined && { color: kept }) };
+  replies.shift()!({ outcome: "result", connection: 1, result: { mission: read } } as never);
+  await flush();
+  request.mockClear();
+  const saving = store.call("missions.update", {
+    id: missionId,
+    color: "blue",
+    ifUnchanged: { color: before },
+  });
+  if (!sent) await expect(saving).rejects.toMatchObject({ code: "conflict" });
+  expect(request).toHaveBeenCalledTimes(sent ? 1 : 0);
+});
+
+test("colours are offered while the server announces them", () => {
+  const { store } = setup();
+  const heard = vi.fn();
+  store.subscribe(heard);
+  store.sync(live(1));
+  expect(store.snapshot().hasLooks).toBe(false);
+  heard.mockClear();
+  store.sync(live(1, [missionsFeature, "mission-looks"]));
+  expect(store.snapshot().hasLooks).toBe(true);
+  expect(heard).toHaveBeenCalledOnce();
+});
+
 test("only a server that announces threads is asked for them", async () => {
   const { store, request, replies } = setup();
   store.sync(live(1));
