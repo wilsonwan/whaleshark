@@ -17,6 +17,7 @@ export {
   withoutKeys,
   withUsualKeys,
 } from "./chosen-keys";
+export { settleFocus } from "./settle-focus";
 export { registerSendNext } from "./send-next";
 export { giveThreadActs } from "./thread-acts";
 export {

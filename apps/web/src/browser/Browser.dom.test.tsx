@@ -788,6 +788,27 @@ test("a web page of the desktop app gives up the keys that go to a session, and 
   expect(open()).not.toBe(own);
 });
 
+test("F6 in a web page asks for the keyboard back and goes on from the side pane, and so does the key for a closed tab", async () => {
+  const { user, emit, bindings } = await startView(startInApp);
+  emit(shown);
+  const at = (keys: string) =>
+    bindings().findIndex(
+      (k) =>
+        [k.ctrl && "ctrl", k.shift && "shift", k.key].filter(Boolean).join("+") === keys && !k.alt,
+    );
+  for (const keys of ["f6", "shift+f6", "ctrl+shift+t"])
+    expect(bindings()[at(keys)]?.release, keys).toBe(true);
+  const box = screen.getByRole("textbox", { name: "Message" });
+  const tab = screen.getByRole("tab", { name: "Browser" });
+  const inSidebar = () => document.activeElement?.closest('[data-region="sidebar"]') ?? null;
+  emit({ ...shown, shortcut: at("f6") });
+  expect(inSidebar()).toBeTruthy();
+  await user.keyboard("{Shift>}{F6}{/Shift}");
+  expect(document.activeElement).toBe(tab);
+  emit({ ...shown, shortcut: at("shift+f6") });
+  expect(document.activeElement).toBe(box);
+});
+
 const findField = () => screen.queryByRole<HTMLInputElement>("textbox", { name: "Find on page" });
 const searchable = { ...shown, find: true };
 

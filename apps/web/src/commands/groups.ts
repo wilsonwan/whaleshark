@@ -34,6 +34,9 @@ const groups: readonly { name: string; names: Readonly<Record<string, string>> }
     names: {
       "layout.sidebar": "Sidebar",
       "layout.tools": "Side panel",
+      "tools.reopen": "Bring back the closed tab",
+      "focus.next": "Next part of the window",
+      "focus.previous": "Previous part of the window",
       "layout.thread": "Chat or thread",
       "thread.previous": "Previous thread",
       "thread.next": "Next thread",

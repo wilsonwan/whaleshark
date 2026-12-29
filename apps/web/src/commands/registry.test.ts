@@ -158,13 +158,19 @@ describe("chosen keys", () => {
       normalShortcut ? [`${id} ${normalShortcut}`] : [],
     );
 
-  test("the next and the previous session have usual keys only in the desktop app, where no browser takes them", () => {
+  test("the next session, a closed tab and the parts of the window have usual keys only in the desktop app, where no browser takes them", () => {
     const inBrowser = usualKeys();
     setInDesktopApp({ platform: "linux" });
     expect(usualKeys().filter((one) => !inBrowser.includes(one))).toEqual([
       "session.next Ctrl+Tab",
       "session.previous Ctrl+Shift+Tab",
+      "tools.reopen Ctrl+Shift+T",
+      "focus.next F6",
+      "focus.previous Shift+F6",
     ]);
+    const all = commands.flatMap(({ shortcuts }) => shortcuts.map(shortcutId));
+    for (const id of ["tools.reopen", "focus.next", "focus.previous"])
+      expect(all.filter((keys) => keys === shortcutId(keysOf(id)[0]!))).toHaveLength(1);
     expect(keysOf("session.next")).toEqual(["Ctrl+Tab"]);
     setInDesktopApp({});
     expect(usualKeys()).toEqual(inBrowser);

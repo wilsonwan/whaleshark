@@ -931,6 +931,12 @@ then **Keyboard shortcuts**. Press Ctrl+E for the session you visited last, or k
 choose from a list with E and open one by letting go. Ctrl and a number also work on your phone when
 a keyboard is connected to it.
 
+In the desktop app, Ctrl+Shift+T brings back the tab you closed last in the side pane, and pressed
+again the one before it. Right-click a tab, or press Shift+F10 on it, to close the others, those to
+the right or all of them. F6 goes from the sidebar to the conversation, the message box and the side
+pane, and Shift+F6 goes the other way. A browser keeps these keys for itself, so there you can choose
+others in **Settings**, then **Keyboard shortcuts**.
+
 On your phone, tap a computer below the search box to search only that computer. Tap **All**
 to search every computer again.
 

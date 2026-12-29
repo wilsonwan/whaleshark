@@ -151,7 +151,7 @@ export function Pane({
       else if (event.shortcut >= app.length) runShortcut(event.shortcut - app.length, event);
       else {
         const combo = registered[event.shortcut];
-        if (combo) nativeCommand(combo);
+        if (combo) nativeCommand(combo, body.current);
       }
     });
     return () => {

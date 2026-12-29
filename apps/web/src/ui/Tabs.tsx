@@ -35,6 +35,8 @@ export interface TabItem<Value extends string> {
     HTMLAttributes<HTMLElement>,
     "draggable" | "onDragStart" | "onDragOver" | "onDrop" | "onDragEnd"
   >;
+  /** Handlers that open a menu of the tab. */
+  menu?: Pick<HTMLAttributes<HTMLElement>, "onContextMenu" | "onKeyDown">;
 }
 
 export interface TabsProps<Value extends string> {
@@ -135,6 +137,7 @@ export function Tabs<Value extends string>({
               aria-label={tab.name}
               title={tab.title}
               {...tab.drag}
+              {...tab.menu}
               value={tab.value}
               disabled={tab.disabled}
               onClick={() => {

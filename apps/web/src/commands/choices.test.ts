@@ -95,8 +95,8 @@ test("a sign typed with Shift still belongs to the same action unless Shift has 
   expect(recordedKeys(event, ["Ctrl+/", "Ctrl+Shift+/"])).toBe("Ctrl+Shift+/");
 });
 
-test("Close terminal and the ways through the sessions work in and outside the terminal, which keeps the other keys without a usual one", () => {
-  const inBoth = ["terminal.close", "session.next", "session.previous"];
+test("Close terminal, the closed tab and the ways through the sessions work in and outside the terminal, which keeps the other keys without a usual one", () => {
+  const inBoth = ["terminal.close", "tools.reopen", "session.next", "session.previous"];
   for (const { id, normalShortcut } of commands) {
     if (normalShortcut) continue;
     expect(acceptsFocus(id, false), id).toBe(true);

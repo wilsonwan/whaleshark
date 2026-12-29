@@ -6,7 +6,9 @@ export {
   subscribeLayout,
   threadBarIsShort,
   toolsOverlay,
+  updateLayout,
   useLayout,
+  withTools,
 } from "./layout";
 export {
   areThreadsShown,
