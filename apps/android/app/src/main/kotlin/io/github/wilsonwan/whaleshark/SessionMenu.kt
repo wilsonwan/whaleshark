@@ -98,6 +98,8 @@ internal class OpenSessionMenu(
     val subagents: (() -> Unit)?,
     /** Null where the agent or the server cannot have one. */
     val sideChat: (() -> Unit)?,
+    /** Whether it belongs to a project that is archived, so that nothing can be sent to it. */
+    val archivedProject: Boolean = false,
 )
 
 internal val menuRow = 54.dp
@@ -139,6 +141,7 @@ internal fun SessionMenu(
     val controls = inside?.controls
     val canStart =
         controls != null &&
+            !inside.archivedProject &&
             target != null &&
             !row.session.move.blocksWriting &&
             START_ANEW in target.connection.features &&

@@ -796,4 +796,5 @@ automations that they made stop. Nothing is deleted. Under **Projects**, open th
 to read everything in it, such as its rules and memory under **Rules**, which is behind **+** on a
 computer. There, a bar stands in the place of the message box. Press **Bring back** to write, change
 the rules or answer questions again. That also turns on the automations that were on before. Times
-that passed in the meantime are not made up for.
+that passed in the meantime are not made up for. On your phone, the bar also stands in the chat of the
+project and in its threads.
