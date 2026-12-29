@@ -83,6 +83,7 @@ export function MessageField({
   offline,
   fieldRef,
   threads,
+  addsAlso,
 }: {
   agent?: string;
   focusKey: string;
@@ -111,6 +112,8 @@ export function MessageField({
   fieldRef?: RefObject<HTMLTextAreaElement | null>;
   /** The threads that the message can name, in the chat of a project. */
   threads?: ThreadsToName | undefined;
+  /** More entries of the plus menu, after those for files. */
+  addsAlso?: ReactNode;
 }) {
   const own = useRef<HTMLTextAreaElement | null>(null);
   const field = fieldRef ?? own;
@@ -473,7 +476,9 @@ export function MessageField({
           )}
           <Menu
             trigger={<IconButton label="Add to the message" icon={<Plus />} disabled={readOnly} />}
-            finalFocus={() => (writes.current ? field.current! : true)}
+            finalFocus={() =>
+              writes.current ? field.current! : !document.activeElement?.closest('[role="dialog"]')
+            }
             onOpenChange={(open) => {
               if (open) writes.current = false;
             }}
@@ -493,6 +498,7 @@ export function MessageField({
               </MenuItem>
             )}
             {folders.item}
+            {addsAlso}
             {target && skilled && (
               <MenuItem icon={<WandSparkles />} disabled={!!offline} onClick={() => write("/")}>
                 Skills

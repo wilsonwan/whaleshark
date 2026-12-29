@@ -211,6 +211,7 @@ describe("a step", () => {
     ["whaleshark.find_tools", "Getting ready"],
     ["whaleshark__mission_part", "Planning"],
     ["whaleshark_mission_ask", "Asking you something"],
+    ["mcp__whaleshark__mission_folder", "Asking to use a folder for one thread"],
     ["whalesharkb0ff39dc47de5a914493-show_page", "Making a visual"],
     ["mcp__whaleshark__device_install_tools", "Installing the Android tools"],
     ["mcp__whaleshark-notes__show_page", "Using whaleshark-notes"],

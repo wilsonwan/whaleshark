@@ -16,6 +16,7 @@ import { newId } from "../missions/store.ts";
 import { maxReportLength, type MarkedPart } from "../missions/words.ts";
 import { ActionError } from "../sessions.ts";
 import { textInput } from "./catalogue.ts";
+import { folderTool } from "./folder-tool.ts";
 import { missionFile } from "./mission-file.ts";
 import { rulesTool } from "./rules-tool.ts";
 import { messageTool } from "./message-tool.ts";
@@ -293,6 +294,7 @@ export const missionTools = [
   }),
   suggestTool,
   messageTool,
+  folderTool,
   ...threadTools,
   rulesTool,
   tool({

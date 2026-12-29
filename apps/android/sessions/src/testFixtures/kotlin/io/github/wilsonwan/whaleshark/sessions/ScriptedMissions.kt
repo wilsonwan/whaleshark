@@ -69,9 +69,11 @@ class ScriptedMissions {
             item: String? = null,
             at: Long = 1,
             blocks: Boolean = !look,
+            folder: JsonObject? = null,
         ) = buildJsonObject {
             put("id", id(id))
-            put("kind", if (look) "look" else "question")
+            put("kind", if (folder != null) "folder" else if (look) "look" else "question")
+            folder?.let { put("folder", it) }
             put("text", text)
             putJsonArray("choices") { choices.forEach(::add) }
             put("blocks", blocks)
@@ -79,6 +81,24 @@ class ScriptedMissions {
             put("session", session)
             put("item", item)
             put("at", at)
+        }
+
+        /** What an ask for one of the [places] is about, by path and whether it has Git. */
+        fun folder(
+            title: String,
+            vararg places: Pair<String, Boolean>,
+            starts: Boolean = true,
+            worktree: Boolean = starts,
+        ) = buildJsonObject {
+            put("title", title)
+            put("starts", starts)
+            putJsonArray("places") {
+                for ((path, git) in places) addJsonObject {
+                    put("path", path)
+                    put("git", git)
+                }
+            }
+            put("worktree", worktree)
         }
 
         /** A thread as the directory lists it. Its [id] is the one of its part. */

@@ -259,6 +259,8 @@ internal fun Composer(
     }
     val asking = ask != null && !collapsed
     val focus = remember { FocusRequester() }
+    val projectFolder = rememberProjectFolder(controls, session)
+    if (projectFolder != null) ProjectFolderSheets(projectFolder, controls.machine)
     MakeWay(controls, asking, focus)
     if (controls.wantsFocus && !reserved)
         LaunchedEffect(controls, asking) {
@@ -292,6 +294,8 @@ internal fun Composer(
         if (!asking) HeldMessages(controls, queue, room)
         if (connection == null) WaitingForConnection()
         controls.conversation?.let { ConversationBar(it) }
+        if (!asking)
+            controls.machine.cards.chat?.takeIf { it.chat == controls.id }?.let { FolderAsks(it) }
         val growth =
             rememberGrowth(ask?.request to asking, if (asking) PANEL_TIME else COLLAPSE_TIME)
         Box(Modifier.grows(growth)) {
@@ -323,6 +327,7 @@ internal fun Composer(
                         speech?.takeIf { controls.dictating || !session.running || unwritten },
                     busy = sending || reserved,
                     prediction = prediction,
+                    projectFolder = projectFolder,
                     onReturn =
                         end?.takeIf {
                                 action?.delivery != null && it.look == EndLook.SEND && it.enabled

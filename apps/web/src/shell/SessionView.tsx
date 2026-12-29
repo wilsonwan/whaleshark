@@ -10,7 +10,7 @@ import { WorktreeNotice } from "../worktrees/SessionWorktree";
 import { CopyNotice } from "../worktrees/CopyNotice";
 import { Composer, composerColumn } from "../composer";
 import { DevicesSession } from "../devices";
-import { PausedBar, SessionPauseLock, ThreadBar } from "../missions";
+import { FolderAsks, PausedBar, SessionPauseLock, ThreadBar, useProjectFolder } from "../missions";
 import { useReadAloud, PlayerBar } from "../read-aloud";
 import { useConversationSession } from "../conversation";
 import { useListAgentsWhenShown } from "../new-session/agents";
@@ -158,6 +158,7 @@ function Conversation({
   useEffect(() => () => readAloud?.player.leave(session.id), [readAloud, session.id]);
   const threads = useThreadsToName(session);
   const answer = useBoxAnswer(session);
+  const folder = useProjectFolder(session);
   const isChat = as === "chat";
   const Page = isChat ? ChatPage : SummaryPage;
   return (
@@ -175,7 +176,7 @@ function Conversation({
         />
         <div
           data-message-box=""
-          className="flex max-h-(--composer-height) [--composer-height:45cqh] shrink-0 flex-col-reverse overflow-y-auto [scrollbar-gutter:stable_both-edges]"
+          className="flex max-h-(--composer-height) [--composer-height:45cqh] has-[[data-folder-card]]:max-h-[80cqh] shrink-0 flex-col-reverse overflow-y-auto [scrollbar-gutter:stable_both-edges]"
         >
           <div data-column className={`${composerColumn} flex flex-col pb-2`}>
             <NextPill session={session} sight={sight} />
@@ -183,6 +184,7 @@ function Conversation({
               <>
                 {conversing ? null : <PlayerBar session={session.id} />}
                 <DropRefusal />
+                {isLocked && <FolderAsks session={session} visible={visible} />}
                 {inPlaceOfComposer}
               </>
             ) : (
@@ -196,6 +198,7 @@ function Conversation({
                       answer={answer}
                       timeline={timeline}
                       FolderDialog={FolderDialog}
+                      addsAlso={folder.item}
                       onSent={() => {
                         dismiss();
                         timeline.current?.followEnd();
@@ -205,6 +208,8 @@ function Conversation({
                       <CopyNotice session={session.id} />
                       {conversing ? null : <PlayerBar session={session.id} />}
                       <ThreadBar session={session} as={as} />
+                      <FolderAsks session={session} visible={visible} />
+                      {folder.layers}
                     </Composer>
                   )}
                 </MoveStatus>

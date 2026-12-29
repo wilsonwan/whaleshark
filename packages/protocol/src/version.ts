@@ -36,6 +36,7 @@ import {
   missionThreadItemsFeature,
   missionThreadNamesFeature,
   missionSuggestionsFeature,
+  missionFolderAsksFeature,
   missionThreadsFeature,
   missionUsageFeature,
 } from "./missions.ts";
@@ -307,6 +308,7 @@ export const supportedFeatures: readonly string[] = [
   missionThreadItemsFeature,
   missionThreadNamesFeature,
   missionSuggestionsFeature,
+  missionFolderAsksFeature,
   missionNoticesFeature,
   missionLibraryFeature,
   missionPauseFeature,
@@ -508,6 +510,8 @@ export const androidAppName = "whaleshark-android";
  * `mission-suggestions`: a person starts threads that the coordinator suggested, with
  * `missions.startThreads`, and changes the task of one before that, with `missions.changeTask`. The
  * chat of a mission holds `threads` items with the act `suggested`.
+ * `mission-folder-asks`: the coordinator can ask for a folder outside of the mission for one thread,
+ * as an ask with `folder`, and `missions.answer` takes the answer in `folder`.
  * `mission-library`: a mission keeps files for all its sessions, with the methods
  * `missions.library*`, the field `library` of the entity `mission`, the source of a mission's file in
  * `media.read`, and `asFile` in `attachments.upload`. No client has to announce it.
@@ -698,6 +702,7 @@ export const serverFeatures: readonly string[] = [
   missionThreadItemsFeature,
   missionThreadNamesFeature,
   missionSuggestionsFeature,
+  missionFolderAsksFeature,
   missionNoticesFeature,
   missionLibraryFeature,
   missionNamesFeature,

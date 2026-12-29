@@ -1356,6 +1356,10 @@ function serverHandlers(
     fail: parts.fail,
     project: (id) => projects.get(id),
     goneProject: (id) => projects.removed(id),
+    folders: {
+      check: (path) => folders.checkNamedFolder(path),
+      add: (path) => projects.at(path) ?? projects.add(path),
+    },
     check: checkStart,
     start,
     send,

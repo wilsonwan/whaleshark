@@ -24,6 +24,7 @@ import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.protocol.MissionAsk
+import io.github.wilsonwan.whaleshark.protocol.Missions
 import io.github.wilsonwan.whaleshark.protocol.RequestDetails
 import io.github.wilsonwan.whaleshark.protocol.RequestOutcome
 import io.github.wilsonwan.whaleshark.protocol.SessionRequest
@@ -94,6 +95,11 @@ internal class CardBook(private val machine: MachineSessions, val kept: KeptCard
 
     /** The cards of the chat that is open. */
     var chat by mutableStateOf<ChatCards?>(null)
+
+    /**
+     * The chat that a notice led to, where what asks for a folder is shown even if it was put away.
+     */
+    var unfolds by mutableStateOf<String?>(null)
 
     fun learn(key: String, details: RequestDetails) {
         if (details !is RequestDetails.Secret) known[key] = details
@@ -169,6 +175,10 @@ internal class ChatCards(
     var places by mutableStateOf(emptyList<CardPlace>())
         private set
 
+    /** What asks for a folder, which stands above the message box. The longest waiting is first. */
+    var folders by mutableStateOf(emptyList<CardFace>())
+        private set
+
     var connection by mutableStateOf(machine.connection)
         private set
 
@@ -210,10 +220,13 @@ internal class ChatCards(
 
     fun rest(key: String) = rests.getOrPut(key) { CardRest() }
 
-    /** Whether a screen reader should hear of the card, which is asked once for each. */
-    fun announces(key: String): Boolean {
+    /**
+     * Whether a screen reader should hear of the card, which is asked once for each. One [inChat]
+     * has to be on the screen for that.
+     */
+    fun announces(key: String, inChat: Boolean = true): Boolean {
         val known = before ?: return false
-        if (key in known || !atEnd()) return false
+        if (key in known || inChat && !atEnd()) return false
         before = known + key
         return true
     }
@@ -273,6 +286,14 @@ internal class ChatCards(
         val waiting = directory.waitingIn(mission)
         val active = row != null && row.archivedAt == null
         countsAsks = row != null && active && row.needsYou > waiting.size
+        val detail = desk.detail
+        val asks = detail?.asks.orEmpty()
+        if (book.unfolds == chat && detail != null && readsAsks) {
+            book.unfolds = null
+            val wanted = asks.filter { it.folder != null }.map { cardKey(null, it.id) }
+            val rest = book.kept.on(machine.machineId, chat).filter { it.key !in wanted }
+            book.kept.keep(machine.machineId, chat, rest)
+        }
         val kept = book.kept.on(machine.machineId, chat)
         val away = kept.filter { it.away }.mapTo(HashSet()) { it.key }
         val next = LinkedHashMap<String, CardFace>()
@@ -294,8 +315,6 @@ internal class ChatCards(
                     request,
                 )
         }
-        val detail = desk.detail
-        val asks = detail?.asks.orEmpty()
         if (detail != null && active && readsAsks) {
             val parts = if (asks.isEmpty()) emptyMap() else detail.partsAsked(directory)
             for (ask in asks) {
@@ -412,7 +431,9 @@ internal class ChatCards(
             if (face.stage == CardStage.LEAVING) book.known.remove(key)
         }
         for (key in held.keys - next.keys) letGo(key)
-        places = next.values.map { it.place }
+        val (above, among) = next.values.partition { it.ask?.folder != null }
+        places = among.map { it.place }
+        folders = above.filter { it.waits }.sortedBy { it.place.at }
     }
 
     /** Puts the card away on this phone, or takes it out again. Nothing is sent. */
@@ -444,6 +465,19 @@ internal class ChatCards(
         val key = cardKey(null, ask.id)
         answers[key] = AskAnswer(pressed ?: "", null)
         desk.answer(ask.id, text, { answers[key] = AskAnswer(null, it) }) {
+            answered += ask.id
+            observe()
+        }
+    }
+
+    /** Allows the folder at [path] for the thread of the [ask], or says no with null. */
+    fun answerFolder(ask: MissionAsk, path: String?, worktree: Boolean?) {
+        val desk = desk
+        if (machine.connection == null || desk.busy || ask.id in answered) return
+        val key = cardKey(null, ask.id)
+        answers[key] = AskAnswer(path.orEmpty(), null)
+        val call = Missions.answerFolder(mission, ask.id, path, worktree)
+        desk.act(call, { answers[key] = AskAnswer(null, it) }) {
             answered += ask.id
             observe()
         }
@@ -495,7 +529,14 @@ internal fun rememberChatCards(
         combine(
                 machine.link.directory.snapshot,
                 machine.link.state,
-                snapshotFlow { Triple(cards.desk.detail, cards.readsAsks, cards.book.kept.ready) },
+                snapshotFlow {
+                    listOf(
+                        cards.desk.detail,
+                        cards.readsAsks,
+                        cards.book.kept.ready,
+                        cards.book.unfolds,
+                    )
+                },
             ) { _, _, _ ->
             }
             .collect { cards.observe() }

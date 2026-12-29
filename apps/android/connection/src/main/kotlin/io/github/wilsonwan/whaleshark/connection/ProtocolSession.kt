@@ -85,6 +85,7 @@ import io.github.wilsonwan.whaleshark.protocol.MEDIA
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.MISSIONS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_EDITS
+import io.github.wilsonwan.whaleshark.protocol.MISSION_FOLDER_ASKS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_MESSAGES
 import io.github.wilsonwan.whaleshark.protocol.MISSION_NAMES
 import io.github.wilsonwan.whaleshark.protocol.MISSION_NOTICES
@@ -248,6 +249,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         MISSION_MESSAGES,
         MISSION_SUGGESTIONS,
         MISSION_NAMES,
+        MISSION_FOLDER_ASKS,
         MCP_EDITS,
         START_ANEW,
         COMPUTER_USE,

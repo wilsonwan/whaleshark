@@ -27,7 +27,7 @@ export {
   requestTitle,
 } from "./model";
 export { namedInputs } from "./inputs";
-export { ownRequestCard, requestCard, showCard } from "./navigation";
+export { openNextRequest, ownRequestCard, requestCard, showCard } from "./navigation";
 export { chatCardFocus, type InChat, RequestCard } from "./RequestCard";
 export { settleTime } from "./settle";
 export { ChoiceRows, choiceWords, markChoice, TakenChoices } from "./ChoiceRows";

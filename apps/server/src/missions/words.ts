@@ -205,7 +205,7 @@ const resolvedWords = {
   quiet: "resolved after a quiet week",
 };
 
-interface Folder {
+export interface Folder {
   id: string;
   name: string;
   path: string;
@@ -333,9 +333,14 @@ export function coordinatorBrief(
 
 /** What a thread reads first. `isMovedIn` is for a session of the person that became one. */
 export function partBrief(
-  around: Around & { part: StoredPart | undefined; isMovedIn?: boolean },
+  around: Around & {
+    part: StoredPart | undefined;
+    isMovedIn?: boolean;
+    /** Those that the person gave only this thread. */
+    ownFolders: readonly Folder[];
+  },
 ): string {
-  const { mission, part, isMovedIn } = around;
+  const { mission, part, isMovedIn, ownFolders } = around;
   return [
     isMovedIn
       ? `This comes from Whaleshark, not from the person. The person moved this session into a project in Whaleshark: “${mission.title}”. It is a thread of the project now. The conversation so far and what the person said in it still count. From now on the goal, rules and memory below hold too. A coordinator, which is another agent, reads what you write last and may send follow-ups.`
@@ -344,6 +349,7 @@ export function partBrief(
       "How it works:",
       "- To tell the coordinator something before you are done, use mission_tell. Use it too when the person asks to remember something for the project. mission_read shows the project and its memory. If they are not listed, load them with find_tools.",
       "- Other sessions may work in this folder now. Change only the files that belong to your task, and tell the coordinator if you need one that belongs to another.",
+      "- If you need a folder beyond your own, tell the coordinator its full path and why, and end your turn. The person decides.",
       "- What can be seen, show with show_proof once it is done.",
       "- The project keeps files for all its sessions. mission_file lists and reads them. When you made a file that others may need later and that is not part of the code you commit, such as a document, a table or a picture, add it with mission_file and name it in your last message.",
       "- Write your last message for a person: what is there now, how you checked it, what you assumed and what is left. Use no ids and no names of tools.",
@@ -352,6 +358,9 @@ export function partBrief(
       "- When a small task is finished, you made and changed no file, and there is nothing else to look at, call mission_close, and then write your last message. A file is something to look at, also when it is committed or merged.",
       "- You cannot start other sessions. If the subject is too big, say so to the coordinator.",
     ].join("\n"),
+    ...(ownFolders.length
+      ? [`The person lets this thread work here too. ${foldersOf(ownFolders)}`]
+      : []),
     goalOf("goal of the project", givenGoal(mission)),
     fence("rules, written by the person", mission.rules),
     memoryOf(around),

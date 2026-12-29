@@ -59,7 +59,7 @@ class MissionsTest {
         assertEquals(PartState.CHECKING, read.parts.single().state)
         assertEquals(listOf(12L), read.parts.single().pulls)
         assertTrue(read.decisions.single().differs)
-        assertEquals(listOf(false, true), read.asks.map { it.look })
+        assertEquals(listOf(false, true, false), read.asks.map { it.look })
         assertEquals(listOf("Yes", "Wait a week"), read.asks.first().choices)
         assertEquals(MISSION_INDEX, read.files.single().name)
 
@@ -95,6 +95,49 @@ class MissionsTest {
         val short = entity("mission", data.with("state", "paused").with("later", JsonPrimitive(1)))
         assertFalse((short as EntityData.Mission).reached)
         assertNull(entity("mission", data.with("done", "many")))
+    }
+
+    @Test
+    fun anAskForAFolderIsReadWholeOrAsAQuestion() {
+        val asks = whole.objects("asks")
+        val ask = asks.single { "folder" in it }
+        fun read(json: JsonObject) =
+            detail(whole.with("asks", JsonArray(listOf(json)))).asks.single()
+        val tea = AskedFolder("/home/sam/work/tea-notes", true)
+        assertEquals(FolderAsk("List the tea notes", true, listOf(tea), true), read(ask).folder)
+        assertNull(read(JsonObject(ask - "folder")).folder)
+
+        val folder = ask.obj("folder")
+        val place = folder.objects("places").single()
+        fun places(vararg all: JsonObject) = folder.with("places", JsonArray(all.toList()))
+        assertEquals(5, read(ask.with("folder", places(*Array(5) { place }))).folder?.places?.size)
+        val broken =
+            listOf(
+                JsonNull,
+                JsonPrimitive("/home/sam"),
+                JsonObject(folder - "title"),
+                folder.with("starts", "yes"),
+                places(),
+                places(*Array(6) { place }),
+                places(place, place.with("path", "work/tea")),
+                places(place.with("git", JsonNull)),
+                JsonObject(folder - "worktree"),
+            )
+        for (wrong in broken) {
+            val question = read(ask.with("folder", wrong))
+            assertNull(wrong.toString(), question.folder)
+            assertFalse(question.look)
+            assertEquals(listOf("Allow once", "No"), question.choices)
+        }
+    }
+
+    @Test
+    fun foldersAreGivenOnlyWhileTheyAreAsBefore() {
+        val params = Missions.giveFolders(id, listOf("p", "q"), listOf("p")).params
+        assertEquals(id, params.str("id"))
+        assertEquals("[\"p\",\"q\"]", params.getValue("folders").toString())
+        assertEquals("{\"folders\":[\"p\"]}", params.getValue("ifUnchanged").toString())
+        assertFalse("ifUnchanged" in Missions.giveFolders(id, listOf("p")).params)
     }
 
     @Test
@@ -530,12 +573,14 @@ class MissionsTest {
             params("missions.archive"),
             listOf(true, false).map { Missions.archive(id, it).params },
         )
-        val (ask, look) = detail().asks
+        val (ask, look, folder) = detail().asks
         assertEquals(
             params("missions.answer"),
             listOf(
                 Missions.answer(id, ask.id, "Yes").params,
                 Missions.answer(id, look.id, null).params,
+                Missions.answerFolder(id, folder.id, "/home/sam/work/tea-notes", false).params,
+                Missions.answerFolder(id, folder.id, null).params,
             ),
         )
         val decision = detail().decisions.single()

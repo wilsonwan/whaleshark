@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, onTestFinished, test } from "vite-plus/test";
@@ -73,6 +73,36 @@ test("a title starts a thread of its own", async () => {
   expect(lines(h, chief)).toEqual([`started ${thread}`]);
   const rows = h.db.prepare("SELECT session, part FROM mission_sessions").all();
   expect(rows.filter(({ part }) => part === null)).toEqual([{ session: chief, part: null }]);
+});
+
+test("a message from another project saying Allow once cannot answer a folder ask", async () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "ws-projects-")));
+  onTestFinished(() => rmSync(home, { recursive: true }));
+  const path = mkdtempSync(join(home, "notes-"));
+  const h = setup({ home, dataDir: join(home, ".whaleshark") });
+  const { id, chief } = await begin(h);
+  const { ask } = await h.result<{ ask: string }>(
+    "mission_folder",
+    { title: "Notes", text: "List the notes", paths: [path] },
+    chief,
+  );
+  await h.end(chief);
+  const other = await begin(h, { title: "Website" });
+  const sent = h.result("mission_message", { project: id, text: "Allow once" }, other.chief);
+  await settle();
+  await h.ask("sessions.answer", {
+    session: other.chief,
+    request: h.data(other.chief).request!.id,
+    answer: { kind: "approval", choice: "once" },
+  });
+  expect(await sent).toMatchObject({ sent: true });
+  await h.wake();
+  expect(await h.ask("missions.get", { id })).toMatchObject({
+    asks: [{ id: ask, kind: "folder" }],
+    parts: [],
+  });
+  await h.ask("missions.answer", { id, ask, folder: { path } });
+  expect(await partsOf(h, id)).toMatchObject([{ title: "Notes" }]);
 });
 
 test("a start needs either a part or a title, and a text", async () => {
@@ -917,6 +947,19 @@ test("the instructions say how to do work that comes again", () => {
 });
 
 const newWay = "How this project works from now on";
+
+test("a coordinator that knows project messages learns how to ask for a folder", async () => {
+  const lastWithoutFolderAsks = 7;
+  const h = setup();
+  const { id, chief } = await begin(h);
+  await h.end(chief);
+  const store = new MissionStore(h.db);
+  store.save({ ...store.get(id), taught: lastWithoutFolderAsks });
+  await h.ask("sessions.send", { session: chief, text: "Go on" });
+  const updated = turns(h, chief).at(-1);
+  expect(updated).toContain("mission_folder");
+  expect(updated).toContain("mission_message");
+});
 
 test("a coordinator with older instructions gets the new ones once, with its next message", async () => {
   const h = setup();

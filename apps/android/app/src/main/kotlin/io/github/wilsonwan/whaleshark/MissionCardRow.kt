@@ -366,13 +366,14 @@ private fun ProvideRequestTitle(text: String) =
 
 /**
  * The box of an open card. When the window has room, its middle scrolls and the [buttons] and the
- * [foot] stay in view. In a low window all of it scrolls with the chat.
+ * [foot] stay in view. In a low window all of it scrolls with the chat. The [top] never scrolls.
  */
 @Composable
-private fun OpenCard(
+internal fun OpenCard(
     room: Dp,
     known: Boolean,
     writing: Boolean,
+    top: (@Composable () -> Unit)? = null,
     title: Pair<ImageVector, String>?,
     foot: @Composable () -> Unit,
     buttons: (@Composable () -> Unit)?,
@@ -391,7 +392,8 @@ private fun OpenCard(
         border = BorderStroke(requestEdge, requestEdgeColor),
     ) {
         OnBox {
-            Column(Modifier.padding(top = 8.dp)) {
+            Column(if (top == null) Modifier.padding(top = 8.dp) else Modifier) {
+                top?.invoke()
                 if (title != null)
                     Row(
                         Modifier.padding(horizontal = cardSide, vertical = 8.dp),
@@ -436,7 +438,7 @@ private fun CardButtons(words: String, open: (() -> Unit)?, later: (() -> Unit)?
     }
 
 @Composable
-private fun QuietButton(words: String, tag: String, press: () -> Unit) =
+internal fun QuietButton(words: String, tag: String, press: () -> Unit) =
     TextButton(press, Modifier.heightIn(min = touchTarget).testTag(tag)) { Text(words) }
 
 /** One question, which a press on a choice answers. Without [live] nothing can be pressed. */
@@ -493,7 +495,7 @@ private fun Modifier.whileWriting(cards: ChatCards, key: String): Modifier {
 }
 
 @Composable
-private fun LaterLine(words: String, open: () -> Unit) {
+internal fun LaterLine(words: String, open: () -> Unit) {
     val name = remember(words) { revealHidden(words) }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Row(

@@ -57,6 +57,8 @@ describe("the catalogue check", () => {
     expect(catalogueProblem([...catalogue.entries.values()])).toBeUndefined();
     expect(catalogue.entries.has("browser_act")).toBe(true);
     expect(catalogue.entries.has("browser_read")).toBe(true);
+    expect(catalogue.entries.has("mission_folder")).toBe(true);
+    expect(catalogue.entries.has("mission_message")).toBe(true);
     expect(catalogue.entries.has("pull_request_watch")).toBe(true);
     expect(catalogue.core.map((each) => each.name)).toEqual([
       "find_tools",
@@ -79,7 +81,7 @@ describe("the catalogue check", () => {
       "show_proof",
     ]);
     expect(catalogue.entries.size).toBe(
-      process.platform === "linux" && ["x64", "arm64"].includes(process.arch) ? 102 : 95,
+      process.platform === "linux" && ["x64", "arm64"].includes(process.arch) ? 103 : 96,
     );
   });
 

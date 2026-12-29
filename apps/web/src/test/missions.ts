@@ -1,5 +1,6 @@
 import {
   defaultMissionNotices,
+  type MissionAsk,
   type MissionDecision,
   type MissionPart,
 } from "@whaleshark/protocol";
@@ -384,6 +385,29 @@ export function friendsAsked(request: Request = colourQuestion, now = Date.now()
       parts: [...mission.parts!, partsOf(at)("colours", title, "working", { session: "colours" })],
       needsYou: 3,
     },
+  };
+}
+
+/** An ask of the coordinator for a folder for one thread. */
+export function folderAsk(
+  id: string,
+  folder: Partial<NonNullable<MissionAsk["folder"]>> = {},
+  fields: Partial<MissionAsk> = {},
+): MissionAsk {
+  const places = folder.places ?? [{ path: "/home/sam/work/tea-notes", git: true }];
+  const title = folder.title ?? "List the tea notes";
+  return {
+    id: idOf(id),
+    kind: "folder",
+    text: `May the thread “${title}” work in this folder? ${places[0]!.path}`,
+    choices: ["Allow once", "No"],
+    blocks: true,
+    part: null,
+    session: null,
+    item: null,
+    at: Date.now() - minute,
+    folder: { title, starts: true, places, worktree: true, ...folder },
+    ...fields,
   };
 }
 
