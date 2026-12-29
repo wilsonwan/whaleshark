@@ -115,27 +115,52 @@ export function windowName(agent: string, w: LimitWindow) {
   return w.scope + " · " + period;
 }
 
-export function chartData(parts: { report?: Report; dates?: number[] }[]) {
-  const dated = parts.flatMap(({ report, dates }) => (report && dates ? [{ report, dates }] : []));
-  const dates = dated.reduce<number[]>(
-    (latest, part) => (!latest.length || part.dates[0]! > latest[0]! ? part.dates : latest),
+/** Returns the number of leading buckets to skip, or undefined if that could change the totals or rows. */
+export function reportOffset(report: Report, from: number[], dates: number[]) {
+  const offset =
+    dates.length === 24 ? Math.round((dates[0]! - from[0]!) / hour) : from.indexOf(dates[0]!);
+  if (offset === 0) return 0;
+  if (offset < 0 || offset >= dates.length || !report.trend?.length) return;
+  for (const { values } of report.trend) {
+    if (values.length !== from.length) return;
+    if (values.slice(0, offset).some(([tokens, cost]) => Number(tokens) > 0 || Number(cost) > 0))
+      return;
+  }
+  return offset;
+}
+
+interface DatedReport {
+  report?: Report;
+  dates?: number[];
+}
+
+export function chartData(parts: DatedReport[]) {
+  const dates = parts.reduce<number[]>(
+    (latest, part) =>
+      part.report && part.dates && (!latest.length || part.dates[0]! > latest[0]!)
+        ? part.dates
+        : latest,
     [],
   );
-  const reports = dated.map(({ report, dates: from }): Report => {
-    if (!report.trend || from[0] === dates[0]) return report;
-    const offset =
-      dates.length === 24 ? Math.round((dates[0]! - from[0]!) / hour) : from.indexOf(dates[0]!);
+  const expired = new Set<DatedReport>();
+  const reports = parts.flatMap((part): Report | Report[] => {
+    const { report, dates: from } = part;
+    if (!report || !from) return [];
+    const offset = reportOffset(report, from, dates);
+    if (offset === undefined) {
+      expired.add(part);
+      return [];
+    }
     if (offset === 0) return report;
-    if (offset < 0 || offset >= dates.length) return { ...report, trend: [] };
     return {
       ...report,
-      trend: report.trend.map(({ agent, values }) => ({
+      trend: report.trend?.map(({ agent, values }) => ({
         agent,
         values: values.map((_, i) => values[i + offset] ?? [0, 0]),
       })),
     };
   });
-  return { reports, dates };
+  return { reports, dates, expired };
 }
 
 export function trends(reports: Report[], size: number, tokens: boolean) {

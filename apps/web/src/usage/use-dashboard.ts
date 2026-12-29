@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { failed, useSource } from "../sessions";
-import { limitRefreshDelay, type Reading } from "./dashboard";
+import { limitRefreshDelay, reportOffset, type Reading } from "./dashboard";
 import { readAhead, reportQuery } from "./read-ahead";
 import { readReport } from "./report-requests";
 import type { Report } from "./report";
 import {
   sameComputer,
+  samePrices,
   usageMemory,
   type Choices,
   type Machine,
@@ -17,6 +18,7 @@ interface Part {
   machine: Machine;
   pending?: boolean;
   report?: Report;
+  previousRows?: boolean;
   dates?: number[];
   readings?: Reading[];
   truncated?: boolean;
@@ -51,24 +53,38 @@ function watch(
     if (!prior.pending) publish({ ...prior, pending: true });
     if (period) {
       const query = reportQuery(period);
+      const previous = prior.report;
+      const reusable =
+        previous && reportOffset(previous, prior.dates!, query.buckets) !== undefined;
+      let summaryShown = false;
       cancel = readReport(
         machine.source,
         query,
         ({ report, error, unsupported, truncated }, more) => {
-          const rows = prior.report?.rows.length ?? 0;
-          if (more && rows > 0) return;
+          if (more && summaryShown) return;
           let dates = query.buckets;
-          if (report?.scanning && prior.report) {
-            const empty = !report.totals.turns && prior.report.totals.turns > 0;
-            const partial = rows > 0 && (report.next !== null || report.rows.length < rows);
-            if (empty || partial) {
-              report = { ...prior.report, scanning: true };
+          let previousRows: boolean | undefined;
+          if (report && reusable && samePrices(previous, report)) {
+            const rows = previous.rows;
+            if (report.scanning && !report.totals.turns && previous.totals.turns) {
+              report = { ...previous, scanning: true };
               dates = prior.dates!;
               truncated = prior.truncated;
+              previousRows = prior.previousRows;
+            } else if (
+              rows.length &&
+              (more ||
+                (report.scanning && (report.next !== null || report.rows.length < rows.length)))
+            ) {
+              report = { ...report, rows };
+              truncated = prior.truncated;
+              previousRows = true;
+              summaryShown = true;
             }
           }
-          if (report && !error) memory.keep(machine, period, { report, dates, truncated });
-          publish({ machine, report, dates, truncated, pending: more, error, unsupported });
+          const answer = report && { report, dates, truncated, previousRows };
+          if (answer && !error) memory.keep(machine, period, answer);
+          publish({ machine, ...answer, pending: more, error, unsupported });
           if (!more) timer = setTimeout(read, report?.scanning ? 1500 : 300_000);
         },
         valid,

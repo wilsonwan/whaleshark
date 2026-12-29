@@ -14,6 +14,12 @@ const answer = () => deferred<Outcome<Report>>();
 const click = (text: string) => fireEvent.click(screen.getByText(text));
 const refresh = () => fireEvent.click(screen.getByRole("button", { name: "Refresh usage" }));
 
+function reportAt(model: string, cost: number, size = 7, index = size - 1): Report {
+  const values = Array<[number, number]>(size).fill([0, 0]);
+  values[index] = [50, cost * 1_000_000];
+  return { ...summary(model, cost), trend: [{ agent: "codex", values }] };
+}
+
 test("a late answer for an abandoned period cannot replace a newer reading or fill the cache", async () => {
   const source = computer();
   const old = answer(),
@@ -50,11 +56,7 @@ test.each([
   "the %i chart buckets keep their dates when one computer refreshes %i ms later",
   async (size, elapsed) => {
     vi.useFakeTimers({ now: T0 });
-    const history = (cost: number): Report => {
-      const values = Array<[number, number]>(size).fill([0, 0]);
-      values[size - 1] = [50, cost * 1_000_000];
-      return { ...summary("Reef", cost), trend: [{ agent: "codex", values }] };
-    };
+    const history = (cost: number) => reportAt("Reef", cost, size);
     const coast = computer(),
       bay = computer();
     const slow = vi.spyOn(coast, "usageReport").mockResolvedValue(ok(history(2)));
@@ -90,6 +92,102 @@ test.each([
     expect(point()).toMatch(/Codex \$7$/);
   },
 );
+
+test.each([
+  ["the next day", day, reportAt("Expired", 2, 7, 0)],
+  ["a week later", 7 * day, reportAt("Expired", 2)],
+  ["without dated history", day, summary("Expired", 2)],
+] as const)(
+  "expired usage leaves the chart, totals and breakdown together %s",
+  async (_, elapsed, saved) => {
+    vi.useFakeTimers({ now: T0 });
+    const bay = computer(),
+      coast = computer();
+    const late = answer();
+    vi.spyOn(coast, "usageReport")
+      .mockResolvedValueOnce(ok(saved))
+      .mockReturnValueOnce(late.promise)
+      .mockResolvedValueOnce(ok(reportAt("Complete", 3)));
+    vi.spyOn(bay, "usageReport")
+      .mockResolvedValueOnce(ok(reportAt("Bay", 1)))
+      .mockResolvedValueOnce(ok(reportAt("Bay", 4)));
+    const { source } = together({ Coast: coast, Bay: bay });
+    const first = openUsage(source);
+    await pass(0);
+    first.unmount();
+    vi.setSystemTime(T0 + elapsed);
+    openUsage(source);
+    const cost = () => screen.getByText("Reported cost").nextElementSibling?.textContent;
+    expect(cost()).toBe("$3.00");
+    await pass(0);
+    expect(cost()).toBe("$4.00");
+    expect(screen.queryByText("Expired")).toBeNull();
+    expect(screen.getByText("1 session")).toBeTruthy();
+    expect(screen.getByText(/Reading usage on Coast/)).toBeTruthy();
+    click("Tokens");
+    expect(screen.getByText("Tokens processed").nextElementSibling?.textContent).toBe("50");
+    expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toMatch(/Codex 50$/);
+    await act(async () => late.resolve(ok({ ...reportAt("New", 3), scanning: true, next: 200 })));
+    expect(screen.queryByText("Expired")).toBeNull();
+    expect(screen.getByText("New")).toBeTruthy();
+    expect(screen.getByText("Tokens processed").nextElementSibling?.textContent).toBe("100");
+    await pass(1500);
+    expect(screen.getByText("Complete")).toBeTruthy();
+    expect(screen.getByRole("article", { name: "Totals" })).toBeTruthy();
+  },
+);
+
+test("a paginated scan updates the totals and chart while the previous rows stay in place", async () => {
+  vi.useFakeTimers();
+  const source = computer();
+  const last = answer();
+  vi.spyOn(source, "usageReport")
+    .mockResolvedValueOnce(ok(reportAt("Saved", 1)))
+    .mockResolvedValueOnce(
+      ok({ ...reportAt("Scanning", 4), sessions: 201, next: 200, scanning: true }),
+    )
+    .mockResolvedValueOnce(ok({ ...reportAt("New first page", 5), sessions: 202, next: 200 }))
+    .mockReturnValueOnce(last.promise);
+  const first = openUsage(source);
+  await pass(0);
+  first.unmount();
+  openUsage(source);
+  const row = screen.getByText("Saved");
+  const cost = () => screen.getByText("Reported cost").nextElementSibling?.textContent;
+  const point = () => screen.getByRole("slider").getAttribute("aria-valuetext");
+  await pass(0);
+  expect(cost()).toBe("$4.00");
+  expect(screen.getByText("201 sessions")).toBeTruthy();
+  expect(point()).toMatch(/Codex \$4$/);
+  expect(screen.getByText("Saved")).toBe(row);
+  expect(screen.getByText(/previous breakdown/)).toBeTruthy();
+  await pass(1500);
+  expect(cost()).toBe("$5.00");
+  expect(screen.getByText("202 sessions")).toBeTruthy();
+  expect(point()).toMatch(/Codex \$5$/);
+  expect(screen.getByText("Saved")).toBe(row);
+  await act(async () => last.resolve(ok(summary("Last page"))));
+  expect(screen.queryByText("Saved")).toBeNull();
+  expect(screen.queryByText(/previous breakdown/)).toBeNull();
+  expect(screen.getByText("New first page")).toBeTruthy();
+  expect(screen.getByText("Last page")).toBeTruthy();
+});
+
+test("a scan with new prices never brings back rows priced by the old table", async () => {
+  vi.useFakeTimers();
+  const source = computer();
+  vi.spyOn(source, "usageReport")
+    .mockResolvedValueOnce(ok({ ...summary("Old prices"), pricesAsOf: "2026-01-01" }))
+    .mockResolvedValueOnce(
+      ok({ ...summary("Repriced"), pricesAsOf: "2026-01-02", next: 200, scanning: true }),
+    );
+  openUsage(source);
+  await pass(0);
+  refresh();
+  await pass(0);
+  expect(screen.queryByText("Old prices")).toBeNull();
+  expect(screen.getByText("Repriced")).toBeTruthy();
+});
 
 test("a scanning computer contributes now, polls alone and leaves the other computer's error visible", async () => {
   vi.useFakeTimers();

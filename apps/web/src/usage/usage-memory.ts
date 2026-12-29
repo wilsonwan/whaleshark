@@ -64,7 +64,7 @@ export interface Period {
 }
 
 export type Answer =
-  | { report: Report; dates: number[]; truncated?: boolean }
+  | { report: Report; dates: number[]; truncated?: boolean; previousRows?: boolean }
   | { agents: AgentLimits[] };
 
 const keyOf = (id: string, period: Period | null) =>
@@ -80,6 +80,10 @@ export const usageBudget = { answers: 48, characters: 6_000_000 };
 
 export function sameComputer(before: Machine, now: Machine | undefined) {
   return now?.id === before.id && now.source === before.source && now.version === before.version;
+}
+
+export function samePrices(before: Report, now: Report) {
+  return before.pricesAsOf === now.pricesAsOf && before.overridden === now.overridden;
 }
 
 export class UsageMemory {
@@ -115,12 +119,9 @@ export class UsageMemory {
   keep(machine: Machine, period: Period | null, answer: Answer, ahead = false) {
     if (!this.current(machine)) return;
     if ("report" in answer) {
-      const { pricesAsOf, overridden } = answer.report;
       for (const saved of this.#answers.values()) {
         if (saved.machine.id !== machine.id || !("report" in saved.answer)) continue;
-        const before = saved.answer.report;
-        if (before.pricesAsOf !== pricesAsOf || before.overridden !== overridden)
-          this.forget(machine.id);
+        if (!samePrices(saved.answer.report, answer.report)) this.forget(machine.id);
         break;
       }
     } else {

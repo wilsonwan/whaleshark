@@ -57,7 +57,7 @@ export const UsagePanel = memo(function UsagePanel({
   const period = useMemo(() => (limits ? null : { days, agent, by }), [limits, days, agent, by]);
   const { parts, stale } = useDashboard(machines, period, refresh + spent, answers, idle);
   const nameOf = useAgentNames();
-  const { reports, dates } = useMemo(() => chartData(parts), [parts]);
+  const { reports, dates, expired } = useMemo(() => chartData(parts), [parts]);
   const readings = parts
     .flatMap((part) => part.readings ?? [])
     .filter((r) => !agent || r.entry.agent === agent);
@@ -69,6 +69,7 @@ export const UsagePanel = memo(function UsagePanel({
       stale ||
       part.pending ||
       part.report?.scanning ||
+      expired.has(part) ||
       readings.some((r) => r.machine === part.machine.id && r.entry.state === "waiting"),
   );
   const waiting = held || waitingFor.length > 0;
@@ -79,6 +80,7 @@ export const UsagePanel = memo(function UsagePanel({
   const loading = waitingFor.filter((part) => !scanning.includes(part));
   const where = (list: typeof parts) =>
     selected > 1 && !held ? " on " + listNames(list.map((p) => p.machine.name)) : "";
+  const previousRows = !stale && filled && parts.some((p) => p.previousRows && !expired.has(p));
   const activity =
     !held && scanning.length
       ? "Reading history" + where(scanning) + (loading.length ? " and usage" + where(loading) : "")
@@ -89,6 +91,7 @@ export const UsagePanel = memo(function UsagePanel({
         {waiting && (
           <p role="status" className="wrap-anywhere">
             {stale ? "Showing the previous figures. " : filled && !limits ? "Figures so far. " : ""}
+            {previousRows && "Showing the previous breakdown. "}
             {activity}…
           </p>
         )}
