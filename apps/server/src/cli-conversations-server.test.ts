@@ -236,7 +236,8 @@ test.each(["Chart a route", ""])(
         cwd: folder,
         source: "cli",
         status: { type: preview ? "idle" : "notLoaded" },
-        preview,
+        name: '::browser-complete{title="Checked the route"}',
+        preview: preview || '::note{id="a"}',
         model: "large",
         reasoningEffort: preview ? null : "low",
         oversized: !preview,
@@ -280,6 +281,14 @@ test.each(["Chart a route", ""])(
                 agentPath: "/root/chart",
                 startedAtMs: 1699999899123,
               },
+              {
+                type: "agentMessage",
+                id: "step",
+                phase: "commentary",
+                text: '::browser-complete{title="Checked the route"}',
+                startedAtMs: 1699999899500,
+              },
+              { type: "agentMessage", id: "internal", text: '::note{id="a"}' },
               { type: "agentMessage", id: "a", text: "Sail east", createdAt: 1699999900 },
             ],
           },
@@ -330,6 +339,12 @@ test.each(["Chart a route", ""])(
       },
       { kind: "tool", status: "done", tool: { name: "spawnAgent", output: "report" } },
       { kind: "subagent", time: 1699999899123 },
+      {
+        kind: "tool",
+        status: "done",
+        tool: { kind: "other", name: "Browser", summary: "Checked the route" },
+        time: 1699999899500,
+      },
       { kind: "agent", text: "Sail east", time: 1699999900000 },
     ]);
     if (preview) {

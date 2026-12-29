@@ -209,6 +209,32 @@ describe("Codex", () => {
       send(mapping);
     }, clean);
   const scope = { threadId: "thread", turnId: "turn" };
+  const browserStep = (text: string, clean: TextCleaner) =>
+    mapped(
+      (mapping) =>
+        mapping.notification("item/completed", {
+          ...scope,
+          item: {
+            id: "browser",
+            type: "agentMessage",
+            text: `::browser-complete{title=${JSON.stringify(text)}}`,
+          },
+        }),
+      clean,
+    );
+
+  test.each([" leading", "trailing\n"])("a browser title keeps %j whole for cleaning", (value) => {
+    const secrets = new GivenSecrets();
+    secrets.add(1, value);
+    const shown = browserStep(value, new TextCleaner(secrets));
+    expect(shown).toMatchObject([{ content: { tool: { summary: "[secret]" } } }]);
+  });
+
+  test("padding does not take up the space for a browser title", () => {
+    const shown = browserStep(" ".repeat(200) + "Read the map  ", new TextCleaner());
+    expect(shown).toMatchObject([{ content: { tool: { summary: "Read the map" } } }]);
+  });
+
   check([
     [
       "command description",
@@ -255,6 +281,7 @@ describe("Codex", () => {
           clean,
         ),
     ],
+    ["browser step title", 200, browserStep],
     [
       "turn error",
       maxOtherStringLength,

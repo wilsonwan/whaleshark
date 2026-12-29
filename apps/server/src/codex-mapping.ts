@@ -11,13 +11,12 @@ import {
   type ToolStatus,
 } from "@whaleshark/protocol";
 import { CodexUsage } from "./codex-usage.ts";
+import { codexAuthor, codexMarks } from "./codex-marks.ts";
 import type { AdapterEvent, AdapterOpenOptions, ReportedTurnEnd } from "./adapter.ts";
 import { maxItemLines, readFileChange, type LineBudget } from "./codex-file-change.ts";
 import { countCodexDrop, isFields, unknownErrorText, type Fields } from "./codex-rpc.ts";
 import type { TextCleaner } from "./clean-text.ts";
 import { codexPlan } from "./plan.ts";
-
-export const codexAuthor = "Codex";
 
 export { maxOpenItems, maxEarlyNotifications };
 /** For all of them together, as JSON, in UTF-16 code units. */
@@ -25,6 +24,7 @@ export const maxEarlyLength = 32 * 1024 * 1024;
 
 const maxIdLength = 256;
 const maxSummaryLength = 200;
+const maxMessagePrefix = 1024;
 
 const usageLimits = new Set<unknown>([
   "usageLimitExceeded",
@@ -72,6 +72,7 @@ interface OpenItem {
   model: string | null;
   type: string;
   hasText: boolean;
+  pendingMessage?: { content: Extract<ItemContent, { kind: "agent" }>; prefix: string | null };
   command?: ToolCall;
 }
 
@@ -644,12 +645,21 @@ export class CodexMapping {
     }
     const content = this.#fit(read.content);
     const command = content.kind === "tool" && content.tool.kind === "command";
-    this.#open.set(key, {
+    const open: OpenItem = {
       type,
       hasText: false,
       model: this.#model,
       ...(command && { command: content }),
-    });
+    };
+    this.#open.set(key, open);
+    if (content.kind === "agent") open.pendingMessage = { content, prefix: "" };
+    else this.#sink.report({ type: "item-added", key, content });
+  }
+
+  #showMessage(key: string, open: OpenItem): void {
+    if (!open.pendingMessage) return;
+    const { content } = open.pendingMessage;
+    delete open.pendingMessage;
     this.#sink.report({ type: "item-added", key, content });
   }
 
@@ -661,6 +671,28 @@ export class CodexMapping {
     const { content } = read;
     if (content.kind !== "tool" || content.status !== "running") this.#open.delete(key);
     else if (open === undefined) return this.#started(key, type, read);
+    if (content.kind === "agent") {
+      const titles = codexMarks(content.text);
+      if (titles) {
+        if (open?.hasText)
+          this.#sink.report({ type: "item-changed", key, content: { ...content, text: "" } });
+        for (const [index, title] of titles.entries()) {
+          const cleaned = this.#sink.clean.whole(title).trim();
+          const step = statuslessTool("completed", {
+            ...otherTool("Browser", null),
+            summary: this.#sink.clean.line(cleaned, maxSummaryLength),
+          });
+          this.#sink.report({
+            type: "item-added",
+            fromMark: true,
+            key: `${key}:${index}`,
+            content: this.#fit(step.content),
+          });
+        }
+        return;
+      }
+      if (open) this.#showMessage(key, open);
+    }
     const keepOutput =
       open !== undefined &&
       content.kind === "tool" &&
@@ -706,11 +738,28 @@ export class CodexMapping {
   #delta(method: string, params: unknown, type: DeltaTarget): void {
     const target = this.#deltaTarget(method, params, type);
     if (target === undefined) return;
-    const text = isFields(params) ? params.delta : undefined;
-    if (typeof text !== "string") {
+    const delta = isFields(params) ? params.delta : undefined;
+    if (typeof delta !== "string") {
       return this.#sink.drop("a delta from Codex that does not match its schema");
     }
-    if (text === "") return;
+    if (delta === "") return;
+    let text = delta;
+    const message = target.open.pendingMessage;
+    if (message) {
+      if (message.prefix === null) return;
+      text = message.prefix + text;
+      const start = text.trimStart();
+      // Codex sends the entire text again on item/completed.
+      if (start.startsWith("::")) {
+        message.prefix = null;
+        return;
+      }
+      if (start === "" || start === ":") {
+        message.prefix = text.length > maxMessagePrefix ? null : text;
+        return;
+      }
+      this.#showMessage(target.key, target.open);
+    }
     target.open.hasText = true;
     this.#sink.report({ type: "text-appended", key: target.key, text });
   }
@@ -968,7 +1017,13 @@ function readCollabCall(
   for (const [id, agent] of Object.entries(agents ?? {})) {
     const message = isFields(agent) ? nullable(agent.message, isString) : undefined;
     if (message === undefined) return undefined;
-    if (message !== null && isFields(agent) && agent.status === "completed" && ids.has(id))
+    if (
+      message !== null &&
+      isFields(agent) &&
+      agent.status === "completed" &&
+      ids.has(id) &&
+      !codexMarks(message)
+    )
       messages.push(scrub(message));
   }
   const input = prompt === null ? null : scrub(prompt);

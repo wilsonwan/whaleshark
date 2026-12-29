@@ -1,5 +1,4 @@
 import type { AdapterEvent, AgentAdapter } from "../adapter.ts";
-import { TextCleaner } from "../clean-text.ts";
 import type { GivenSecrets } from "../given-secrets.ts";
 import type { SideChatSource } from "../sessions.ts";
 import type { SessionTools } from "../tools/endpoint.ts";
@@ -64,7 +63,7 @@ export async function openCopy(
         options.log(`Dropped an event in side chat ${id}: ${secrets.scrub(reason)}`),
       rawLog: (line) => options.rawLog.write(id, secrets.scrub(line)),
       log: (line) => options.log(secrets.scrub(line)),
-      clean: new TextCleaner(secrets),
+      clean: source.cleanCopy(secrets),
       env: { ...inherited, ...variables.env, ...ofProject.env },
       processes: options.processesFor(session.id),
     });

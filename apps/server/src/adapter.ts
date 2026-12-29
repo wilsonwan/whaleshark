@@ -549,6 +549,8 @@ export type AdapterEvent =
       type: "item-added";
       key: string;
       content: ReportedContent;
+      /** A finished step drawn from an agent message, with no tool invocation. */
+      fromMark?: true;
       outputPending?: boolean;
       replacesSubagent?: string;
       omittedSubagents?: number;

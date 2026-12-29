@@ -112,10 +112,14 @@ export async function playWriter(args: string[]) {
           notify("error", { willRetry: false, error: { message: "private failure" } });
         else {
           notify("rawResponseItem/completed", { item: { type: "configuration_update" } });
-          notify("item/completed", {
-            turnId: turn.id,
-            item: { type: "agentMessage", phase: "final_answer", text: "Task " + message },
-          });
+          const answer = (text: string) =>
+            notify("item/completed", {
+              turnId: turn.id,
+              item: { type: "agentMessage", phase: "final_answer", text },
+            });
+          if (mode !== "mark") answer("Task " + message);
+          if (mode === "mark" || mode === "after-title")
+            answer('::browser-complete{title="Checked the timetable"}');
           notify("turn/completed", { turn });
         }
         break;

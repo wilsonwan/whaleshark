@@ -19,10 +19,16 @@ export const maxCleanedLength = 4 * 1024 * 1024;
  * shortens.
  */
 export class TextCleaner {
-  #secrets: GivenSecrets;
+  #own: GivenSecrets;
+  #original?: GivenSecrets;
 
-  constructor(secrets = new GivenSecrets()) {
-    this.#secrets = secrets;
+  constructor(secrets = new GivenSecrets(), original?: GivenSecrets) {
+    this.#own = secrets;
+    this.#original = original;
+  }
+
+  get #secrets() {
+    return this.#original ? this.#own.togetherWith(this.#original) : this.#own;
   }
 
   /** With `cut`, the text is only the start of what the agent wrote. */

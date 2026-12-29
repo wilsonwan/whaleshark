@@ -2,6 +2,7 @@ import { plainText } from "./clean-text.ts";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { describe, expect, test } from "vite-plus/test";
+import { sessionInstructions } from "./codex-input.ts";
 import {
   CodexAnswerError,
   CodexEndedError,
@@ -164,6 +165,24 @@ describe("a request of the adapter's", () => {
     ]);
     expect(raw).toEqual(written.map((line) => `sent: ${line.trimEnd()}`));
     expect(sent().every((message) => !("jsonrpc" in message))).toBe(true);
+  });
+
+  test("sends session instructions to Codex and keeps their contents out of the log", async () => {
+    const { rpc, raw, sent } = setup();
+    const advice = sessionInstructions(undefined);
+    const config = { developer_instructions: "Use the project glossary." };
+    const params = { threadId: "t", developerInstructions: sessionInstructions({ config }) };
+    expect(advice).toContain("check it once before promising to use it");
+    expect(advice).toContain("opening the ChatGPT app on that computer may help");
+    expect(params.developerInstructions).toBe("Use the project glossary.\n\n" + advice);
+    expect(config).toEqual({ developer_instructions: "Use the project glossary." });
+    const resumed = rpc.request("thread/resume", params, 1000);
+    expect(sent()).toEqual([{ id: 1, method: "thread/resume", params }]);
+    expect(raw).toEqual([
+      'sent: {"id":1,"method":"thread/resume","params":{"threadId":"t","developerInstructions":"[instructions]"}}',
+    ]);
+    rpc.push('{"id":1,"result":{}}\n');
+    await resumed;
   });
 
   test("resolves with the result of the response with its id, whatever order they come in", async () => {

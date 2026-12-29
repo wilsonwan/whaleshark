@@ -5,6 +5,7 @@ import {
   type Subagent,
 } from "@whaleshark/protocol";
 import type { BackgroundWork } from "./adapter.ts";
+import { codexMarks } from "./codex-marks.ts";
 import { maxEarlyNotifications, maxOpenItems } from "./codex-mapping-limits.ts";
 import type { MappingSink } from "./codex-mapping.ts";
 import { validId } from "./codex-prompts.ts";
@@ -247,7 +248,12 @@ export class CodexSubagents {
   #result(item: Fields, thread: string, scrub: (text: string) => string): Report | undefined {
     if (!isFields(item.agentsStates)) return;
     const state = item.agentsStates[thread];
-    if (!isFields(state) || state.status !== "completed" || typeof state.message !== "string")
+    if (
+      !isFields(state) ||
+      state.status !== "completed" ||
+      typeof state.message !== "string" ||
+      codexMarks(state.message)
+    )
       return;
     return this.#report(state.message, scrub);
   }
@@ -454,7 +460,8 @@ export class CodexSubagents {
         isFields(item) &&
         item.type === "agentMessage" &&
         item.phase === "final_answer" &&
-        typeof item.text === "string"
+        typeof item.text === "string" &&
+        !codexMarks(item.text)
       ) {
         return this.#report(item.text, this.#scrubber({ senderThreadId: thread }));
       }

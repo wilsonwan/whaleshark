@@ -1,6 +1,7 @@
 import type { AgentAdapter, TitleOptions } from "./adapter.ts";
 import { startAgentProcess, type AgentProcess } from "./agent-process.ts";
 import type { CodexOptions, CodexProgram } from "./codex.ts";
+import { codexMarks } from "./codex-marks.ts";
 import { initialise, lowestCodexEffort, readModels, requestTimeoutMs } from "./codex-models.ts";
 import { CodexRpc, isFields, type Fields } from "./codex-rpc.ts";
 import {
@@ -156,6 +157,7 @@ async function shortText(
             item.type === "agentMessage" &&
             item.phase !== "commentary" &&
             typeof item.text === "string" &&
+            !codexMarks(item.text) &&
             typeof params.turnId === "string"
           ) {
             answer = item.text;

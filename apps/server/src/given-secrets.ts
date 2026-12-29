@@ -136,6 +136,17 @@ export class GivenSecrets {
     return (text: string) => copy.scrub(text);
   }
 
+  /** The patterns currently held by either session, for cleaning a copy's text. */
+  togetherWith(other: GivenSecrets): Pick<GivenSecrets, "scrub" | "scrubContent" | "heldTail"> {
+    if (!other.hasValues) return this;
+    if (!this.hasValues) return other;
+    const both = new GivenSecrets();
+    both.#forms = [...this.#forms, ...other.#forms];
+    both.#failures = [...this.#failures, ...other.#failures];
+    both.#multiline = this.#multiline || other.#multiline;
+    return both;
+  }
+
   forget(adapter: number): void {
     if (!this.#values.has(adapter) && !this.#variables.has(adapter)) return;
     if (this.#deferred) {
