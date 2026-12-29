@@ -819,6 +819,7 @@ export const entityKinds = {
       worktreeSweep: z.boolean().optional(),
       worktreeIdleDays: z.int().min(1).max(365).optional(),
       allowPortForwardStreams: z.boolean().optional(),
+      discoverSessionPorts: z.boolean().optional(),
       agentSettingsAccess: agentSettingsAccessSchema.optional(),
       agentAnswerScope: agentAnswerScopeSchema.optional(),
       quickReplies: quickRepliesSchema.optional(),

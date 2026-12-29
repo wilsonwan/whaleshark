@@ -22,6 +22,7 @@ import { createMeasuring, endingOf } from "./measuring";
 import { noMachine } from "../desktop/server";
 import { reserveTransfer } from "../desktop";
 import { serverClones } from "./server-clones";
+import { terminalActivity } from "./terminal-activity";
 import type {
   Cursor,
   DirectoryChanged,
@@ -64,6 +65,7 @@ import {
   goingBackFeature,
   startAnewFeature,
   sessionMoveFeature,
+  sessionServersFeature,
   sessionMoveMethods,
   maxBranchHintCharacters,
   maxDataBytes,
@@ -549,6 +551,18 @@ export function createServerSource(
     };
   }
 
+  const terminals = terminalActivity(server, (ids) => {
+    const changed: Session[] = [];
+    for (const id of ids) {
+      const before = sessions.get(id);
+      if (!before) continue;
+      const next = { ...before, terminals: terminals.forSession(id) };
+      sessions.set(id, next);
+      changed.push(next);
+    }
+    if (changed.length) report({ ...noChange, sessions: changed });
+  });
+
   function notifyConnection() {
     const next = currentStatus();
     schedules.sync(next);
@@ -557,6 +571,7 @@ export function createServerSource(
     favorites.sync(next);
     if (JSON.stringify(next) === JSON.stringify(status)) return;
     status = next;
+    terminals.sync(next);
     for (const listener of connectionListeners) listener();
   }
 
@@ -607,6 +622,8 @@ export function createServerSource(
     touch(entity.id);
     awaited = awaited.filter((id) => id !== entity.id);
     const session = withAutomation(sessionOf(entity, nameOf(entity.data.agent), state));
+    const records = terminals.forSession(session.id);
+    if (records) session.terminals = records;
     const before = sessions.get(session.id);
     if (JSON.stringify(before) === JSON.stringify(session)) return undefined;
     sessions.set(session.id, session);
@@ -709,6 +726,7 @@ export function createServerSource(
           displayIcon,
           worktreeIdleDays,
           allowPortForwardStreams,
+          discoverSessionPorts,
           agentSettingsAccess,
           agentAnswerScope,
           subagentDepth,
@@ -751,6 +769,8 @@ export function createServerSource(
           ...(displayIcon !== undefined && { displayIcon }),
           ...(worktreeIdleDays !== undefined && { worktreeIdleDays }),
           ...(allowPortForwardStreams !== undefined && { allowPortForwardStreams }),
+          ...(discoverSessionPorts !== undefined &&
+            lastFeatures?.includes(sessionServersFeature) && { discoverSessionPorts }),
           ...(agentSettingsAccess !== undefined && { agentSettingsAccess }),
           ...(agentAnswerScope !== undefined && { agentAnswerScope }),
           ...(subagentDepth !== undefined && { subagentDepth }),
@@ -1500,6 +1520,7 @@ export function createServerSource(
   function judge(event: ServerEventMessage) {
     if (connection === undefined) return;
     if (event.kind === "event" && event.connection !== connection) return;
+    terminals.event(event);
     if (event.kind === "event" && event.name === "clones.changed")
       return clones.changed(event.data.clones);
     if (
@@ -1976,6 +1997,7 @@ export function createServerSource(
       connection = undefined;
       live = false;
       status = currentStatus();
+      terminals.sync(status);
       schedules.sync(status);
       missions.sync(status);
       icons.close();
@@ -2322,7 +2344,29 @@ export function createServerSource(
       return connectionCall("sessions.stopSubagent", params.data, done);
     },
     stopBackground: (session, id) => call("sessions.stopBackground", { session, id }, done),
-    listPorts: (session) => call("ports.list", { session }, ({ ports }) => ports),
+    async listPorts(session) {
+      if (settings?.discoverSessionPorts === false) return ok([]);
+      const on = connection;
+      if (!live || on === undefined) return failed(appFailures.not_connected);
+      const reply = await ask("ports.list", { session }, { connection: on });
+      if (!live || connection !== on || (reply.outcome === "result" && reply.connection !== on))
+        return failed(appFailures.connection_lost);
+      if (reply.outcome === "error") return failed(reply.message, reply.code);
+      return reply.outcome === "result"
+        ? ok(reply.result.ports)
+        : failed(appFailures[reply.reason]);
+    },
+    async stopPort(session, stopToken, on) {
+      if (!live || on !== connection) return failed(appFailures.connection_lost);
+      if (!announces(sessionServersFeature))
+        return failed("This server cannot stop listeners.", errorCode.unsupported);
+      if (settings?.discoverSessionPorts === false) return failed("Find local servers is off.");
+      const reply = await ask("ports.stop", { session, stopToken }, { connection: on });
+      if (!live || connection !== on || (reply.outcome === "result" && reply.connection !== on))
+        return failed(appFailures.connection_lost);
+      if (reply.outcome === "error") return failed(reply.message, reply.code);
+      return reply.outcome === "result" ? ok(undefined) : failed(appFailures[reply.reason]);
+    },
     sessionPoints: (session) =>
       announces(goingBackFeature)
         ? call("sessions.points", { session }, ({ points }) => points)
@@ -2489,6 +2533,11 @@ export function createServerSource(
         (!live || settings?.allowPortForwardStreams === undefined)
       )
         return failed("The port forwarding setting is unavailable.");
+      if (
+        "discoverSessionPorts" in change &&
+        (!live || !announces(sessionServersFeature) || settings?.discoverSessionPorts === undefined)
+      )
+        return failed("The local server setting is unavailable.");
       const error = machineSettingsError(change);
       const { changed, ...values } = change;
       if ("usageSources" in change && !announces(usageChoiceFeature))

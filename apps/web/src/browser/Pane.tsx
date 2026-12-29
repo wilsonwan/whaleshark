@@ -21,6 +21,7 @@ import { Revealed } from "../ui/Revealed";
 import { endCommandPage } from "./command-pages";
 import { selectPage, useSelectedPage } from "./AgentPage";
 import { useFollowedCommand } from "./useFollowedCommand";
+import { ServerList, useDiscovery } from "./ServerList";
 import { forwardingNotice, messages, type DesktopBrowser, type View, type Target } from "./desktop";
 
 const browserBindings = browserKeys.map(({ keys, action }) => {
@@ -236,6 +237,8 @@ export function Pane({
           : messages[view?.state ?? "empty"];
   const command = useFollowedCommand(current, target, connection, focus);
   const followed = onAgent ? undefined : command;
+  const servers =
+    useDiscovery().supported && !problem && !!pane && !onAgent && !followed && !active;
   const says =
     followed?.words ?? (note || (view?.preview && view.state === "loaded") ? null : status);
   const stopAgent = agentPage && (
@@ -511,6 +514,19 @@ export function Pane({
           </p>
         )}
       </div>
+      {servers && (
+        <div className="mx-3 max-h-1/2 shrink-0 overflow-y-auto">
+          <ServerList
+            session={current}
+            onOpened={() => {
+              invalidateAttempt();
+              setEdit(undefined);
+              setInvalid(false);
+              focus();
+            }}
+          />
+        </div>
+      )}
       {(active || note) && forwarded ? (
         <details className="max-h-1/2 overflow-auto">
           <summary className="cursor-pointer px-3">Forwarded ports</summary>

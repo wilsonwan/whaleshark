@@ -2,14 +2,17 @@ package io.github.wilsonwan.whaleshark
 
 import android.content.Intent
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.PageOrigin
 import io.github.wilsonwan.whaleshark.connection.PageProblem
 import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_PORTS
+import io.github.wilsonwan.whaleshark.protocol.SESSION_SERVERS
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -23,6 +26,8 @@ import org.robolectric.Shadows.shadowOf
 class BrowserScreenTest : ShellFixture() {
     private lateinit var fake: FakeMachine
     private var ports = listOf(5173 to "vite")
+    private val servers = listOf(PORT_STREAMS, SESSION_PORTS, SESSION_SERVERS)
+    private var token = "listener-a"
 
     private suspend fun TestScope.enter(
         features: List<String> = listOf(PORT_STREAMS, SESSION_PORTS),
@@ -38,6 +43,11 @@ class BrowserScreenTest : ShellFixture() {
                 ),
             )
         fake.features = features
+        if (SESSION_SERVERS in features) {
+            fake.terminals.offer()
+            fake.terminals.add("t1", "Terminal 2")
+            fake.answers("ports.stop") { JsonObject(emptyMap()) }
+        }
         fake.capabilities("images")
         fake.answers("ports.list") {
             buildJsonObject {
@@ -45,6 +55,11 @@ class BrowserScreenTest : ShellFixture() {
                     for ((port, program) in ports) addJsonObject {
                         put("port", port)
                         put("program", program)
+                        if (SESSION_SERVERS in features && port == 5173) {
+                            put("source", "terminal")
+                            put("terminal", "t1")
+                            put("stopToken", token)
+                        }
                     }
                 }
             }
@@ -72,6 +87,125 @@ class BrowserScreenTest : ShellFixture() {
 
     private val page
         get() = pages.made.last()
+
+    @Test
+    fun pagesAndTheirStopTargetsAreSeparateAndOnlyVerifiedProgramsCanStop() = runTest {
+        ports = listOf(4321 to "shop", 5173 to "site")
+        enter(servers)
+        tag("browser-port-4321").assertTextContains("In the session folder · shop")
+        tag("stop-server-4321").assertDoesNotExist()
+        tag("browser-port-5173").assertTextContains("Terminal 2 · site")
+        tag("stop-server-5173").assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        tap("browser-port-5173")
+        settle()
+        assertEquals(PageOrigin("localhost", 5173), page.origin)
+        assertTrue(fake.params("ports.stop").isEmpty())
+        val before = fake.params("ports.list").size
+        fake.change(FakeMachine.settings("discoverSessionPorts" to JsonPrimitive(false)))
+        testScheduler.advanceTimeBy(10000)
+        settle()
+        assertEquals(before, fake.params("ports.list").size)
+        tag("browser-page").assertExists()
+    }
+
+    @Test
+    fun discoveryAndStopStillWorkWhenForwardingIsOff() = runTest {
+        ports = emptyList()
+        enter(servers, allowed = false)
+        tag("server-status").assertTextContains("Pages will appear", substring = true)
+        ports = listOf(5173 to "site")
+        testScheduler.advanceTimeBy(3100)
+        settle()
+        tag("browser-port-5173").assertIsNotEnabled()
+        val held = fake.hold("ports.stop")
+        tap("stop-server-5173")
+        settle()
+        tag("stop-server-5173").assertIsNotEnabled().assertTextContains("Stopping…")
+        ports = emptyList()
+        held.complete(Unit)
+        settle()
+        tag("browser-port-5173").assertDoesNotExist()
+        assertTrue(pages.made.isEmpty())
+        assertEquals(JsonPrimitive("listener-a"), fake.params("ports.stop").single()["stopToken"])
+        tag("browser-allow").assertIsEnabled()
+    }
+
+    @Test
+    fun aStaleResultGetsANewLookupBeforeTheNextStop() = runTest {
+        enter(servers)
+        val held = fake.hold("ports.list")
+        fake.failNext("ports.stop", "changed", "Changed")
+        token = "listener-b"
+        tap("stop-server-5173")
+        settle()
+        tag("stop-server-5173").assertIsNotEnabled()
+        held.complete(Unit)
+        settle()
+        compose.onNodeWithText("The listener changed.", substring = true).assertExists()
+        fake.failNext("ports.stop", "busy", "The program is still running.")
+        tap("stop-server-5173")
+        settle()
+        compose.onNodeWithText("The program is still running.").assertExists()
+        tag("stop-server-5173").assertIsEnabled()
+        assertEquals(JsonPrimitive("listener-b"), fake.params("ports.stop").last()["stopToken"])
+        assertTrue(pages.made.isEmpty())
+    }
+
+    @Test
+    fun turningDiscoveryOffDropsLateRowsAndLeavesManualEntry() = runTest {
+        enter(servers)
+        val held = fake.hold("ports.list")
+        testScheduler.advanceTimeBy(3100)
+        settle()
+        val before = fake.params("ports.list").size
+        testScheduler.advanceTimeBy(10000)
+        settle()
+        assertEquals(before, fake.params("ports.list").size)
+        fake.change(FakeMachine.settings("discoverSessionPorts" to JsonPrimitive(false)))
+        held.complete(Unit)
+        testScheduler.advanceTimeBy(5000)
+        settle()
+        tag("server-status").assertTextContains("Find local servers is off.")
+        tag("browser-port-5173").assertDoesNotExist()
+        assertEquals(before, fake.params("ports.list").size)
+        go("3000")
+        assertEquals(PageOrigin("localhost", 3000), page.origin)
+    }
+
+    @Test
+    fun aPreviousConnectionsReplyCannotRestoreAPortOrAStopTarget() = runTest {
+        enter(servers)
+        val held = fake.hold("ports.list")
+        val before = fake.params("ports.list").size
+        testScheduler.advanceTimeBy(3100)
+        settle()
+        assertEquals(before + 1, fake.params("ports.list").size)
+        ports = listOf(4321 to "docs")
+        fake.restart()
+        settle()
+        held.complete(Unit)
+        settle()
+        tag("browser-port-4321").assertTextContains("In the session folder · docs")
+        tag("browser-port-5173").assertDoesNotExist()
+        tag("stop-server-5173").assertDoesNotExist()
+        assertTrue(fake.params("ports.stop").isEmpty())
+    }
+
+    @Test
+    fun anUnsupportedHostAndAnUnsuccessfulLookupHaveDifferentMessages() = runTest {
+        enter(servers)
+        fake.failNext("ports.list", "unsupported", "Host")
+        testScheduler.advanceTimeBy(3100)
+        settle()
+        compose.onNodeWithText("Finding local servers requires a Linux host.").assertExists()
+        fake.failNext("ports.list", "internal", "Failed")
+        tap("retry-servers")
+        settle()
+        compose.onNodeWithText("Could not look up local servers. Try again.").assertExists()
+        tap("retry-servers")
+        settle()
+        tag("browser-port-5173").assertExists()
+    }
 
     @Test
     fun aShortWindowKeepsThePageMenu() = runTest {

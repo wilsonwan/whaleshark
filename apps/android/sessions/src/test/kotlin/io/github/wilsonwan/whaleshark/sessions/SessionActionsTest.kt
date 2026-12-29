@@ -18,6 +18,7 @@ import io.github.wilsonwan.whaleshark.protocol.Question
 import io.github.wilsonwan.whaleshark.protocol.QuestionAnswer
 import io.github.wilsonwan.whaleshark.protocol.QuestionOption
 import io.github.wilsonwan.whaleshark.protocol.RequestDetails
+import io.github.wilsonwan.whaleshark.protocol.SESSION_SERVERS
 import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.protocol.matches
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Failure
@@ -74,6 +75,31 @@ class SessionActionsTest {
             actions.signOutOthers(here),
         )
         assertEquals(listOf(JsonObject(emptyMap())), machine.calls("phones.signOutOthers"))
+    }
+
+    @Test
+    fun aListenerStopUsesOnlyTheConnectionThatGaveItsToken() = runTest {
+        val machine = fake()
+        val actions = testActions(machine)
+        val old = machine.state.value as MachineState.Connected
+        assertTrue(actions.stopPort(old, "s", "listener") is Failure)
+        machine.features += SESSION_SERVERS
+        machine.restart()
+        val current = machine.state.value as MachineState.Connected
+        machine.answers("ports.stop") { JsonObject(emptyMap()) }
+        assertTrue(actions.stopPort(current.copy(), "s", "listener") is Failure)
+        assertTrue(machine.calls("ports.stop").isEmpty())
+        assertTrue(actions.stopPort(current, "s", "listener") is SessionResult.Success)
+        assertEquals(
+            buildJsonObject {
+                put("session", "s")
+                put("stopToken", "listener")
+            },
+            machine.calls("ports.stop").single(),
+        )
+        machine.restart()
+        assertTrue(actions.stopPort(current, "s", "listener") is Failure)
+        assertEquals(1, machine.calls("ports.stop").size)
     }
 
     @Test

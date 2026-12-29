@@ -466,9 +466,24 @@ internal fun NewSessionsPage(
                     targets.save(SettingsChange(keepAwake = on))
                 }
             }
-        if (!all)
+        if (!all) {
+            val discovery =
+                settings.discoverSessionPorts?.takeIf {
+                    sessions.connection?.features?.contains(SESSION_SERVERS) == true
+                }
+            if (discovery != null || settings.allowPortForwardStreams != null) Group("Browser")
+            discovery?.let {
+                SwitchRow(
+                    "Find local servers",
+                    "find-local-servers",
+                    it,
+                    "Looks for programs serving pages on ${sessions.name.marked()}. Turning this off leaves running programs and open pages alone.",
+                    enabled = enabled,
+                ) { on ->
+                    targets.save(SettingsChange(discoverSessionPorts = on))
+                }
+            }
             settings.allowPortForwardStreams?.let {
-                Group("Browser")
                 SwitchRow(
                     "Allow port forwarding",
                     "port-forwarding",
@@ -479,6 +494,7 @@ internal fun NewSessionsPage(
                     targets.save(SettingsChange(allowPortForwardStreams = on))
                 }
             }
+        }
         settings.updateByItself?.let {
             Group("Updates")
             UpdateByItself(it, targets.enabled(FollowedSetting.UPDATE_BY_ITSELF)) { on ->

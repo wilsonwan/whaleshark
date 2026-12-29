@@ -23,6 +23,7 @@ import {
   HostReader,
   parseServerMessage,
   preamble,
+  terminalLaunchVariable,
   terminalVariable,
   terminalsLogName,
   terminalsSocketName,
@@ -305,8 +306,10 @@ export class TerminalHost {
     }
     const number = this.#nextNumber++;
     const id = `${this.#token}-${number}`;
+    const launchMark = randomBytes(24).toString("base64url");
     const record: HostTerminal = {
       id,
+      launchMark,
       number,
       target: request.target,
       name: request.name,
@@ -332,6 +335,7 @@ export class TerminalHost {
           TERM: "xterm-256color",
           COLORTERM: "truecolor",
           [terminalVariable]: id,
+          [terminalLaunchVariable]: launchMark,
         },
         clock: this.#clock,
         onOutput: () => this.#scheduleFlush(),

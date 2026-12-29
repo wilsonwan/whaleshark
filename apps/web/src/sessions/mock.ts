@@ -327,6 +327,7 @@ export const sampleSettings: MachineSettings = {
   subagentsRunning: 4,
   subagentDepth: 4,
   allowPortForwardStreams: true,
+  discoverSessionPorts: true,
   updateAgents: false,
   defaultPermissionMode: "full-access",
   projectsFolder: null,
@@ -1982,7 +1983,9 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   }: SettingsChange): Promise<Outcome<void>> {
     if (
       !state.settings ||
-      ("allowPortForwardStreams" in change && state.settings.allowPortForwardStreams === undefined)
+      ("allowPortForwardStreams" in change &&
+        state.settings.allowPortForwardStreams === undefined) ||
+      ("discoverSessionPorts" in change && state.settings.discoverSessionPorts === undefined)
     ) {
       return Promise.resolve(failed("The server does not keep settings, so they cannot change"));
     }
@@ -2249,6 +2252,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       return change(entry, { background });
     },
     listPorts: async () => ok([]),
+    stopPort: async () => failed("There is no server running here."),
     async stopSubagent(session, item) {
       if (!sessionsStopSubagentParamsSchema.safeParse({ session, item }).success)
         return failed("Invalid session or subagent item.", errorCode.invalidParams);

@@ -15,7 +15,7 @@ import {
   useSource,
   splitId,
 } from "../sessions";
-import { useTerminals, terminalList } from "../terminals";
+import { showTerminal, useTerminals, terminalList } from "../terminals";
 import { Revealed } from "../ui/Revealed";
 import { formatDuration, longStepMs } from "./tools";
 
@@ -45,7 +45,7 @@ export function Elapsed({ start, step }: { start?: number; step?: number }) {
   return <span className="shrink-0 tabular-nums">{formatDuration(now - from)}</span>;
 }
 
-export function useJobs(session: string) {
+export function useJobs(session: string, leave: () => void) {
   const context = useTerminals();
   const status = useConnection();
   const connection = connectionId(status);
@@ -59,17 +59,34 @@ export function useJobs(session: string) {
   }, [context, connection, list, machine, raw]);
   const { records, notice, port } = list.state;
   const jobs = records.filter((t) => t.job && t.state === "running");
-  if (!port || !jobs.length) return null;
+  if (!port || !records.length) return null;
   return {
+    records,
     count: jobs.length,
-    list: (
+    list: !!jobs.length && (
       <div className="text-meta text-muted">
         {jobs.map((t) => (
           <div key={t.id} className="flex min-h-7 items-center gap-2">
             <TerminalIcon className="size-3.5 shrink-0" />
-            <code className="min-w-0 flex-1 truncate" title={t.job}>
-              <Revealed text={t.job!} />
-            </code>
+            <button
+              type="button"
+              className="min-w-0 flex-1 truncate rounded-row text-left hover:bg-hover"
+              onClick={() => {
+                leave();
+                showTerminal(t.id);
+              }}
+            >
+              <Revealed text={t.name} /> ·{" "}
+              <code title={t.job}>
+                <Revealed text={t.job!} />
+              </code>
+              {t.foreground && (
+                <>
+                  {" "}
+                  · <Revealed text={t.foreground} />
+                </>
+              )}
+            </button>
             <ClockAhead value={clockAhead(status)}>
               <Elapsed start={t.createdAt} />
             </ClockAhead>

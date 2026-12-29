@@ -39,6 +39,18 @@ internal val TerminalRecord.end: String?
                     ?: "exited with code ${exit?.code}"
         }
 
+internal val TerminalRecord.activity: String
+    get() {
+        val word =
+            when {
+                state != TerminalState.RUNNING -> "Ended"
+                foreground != null || commandLine != null -> "Running"
+                else -> "Ready"
+            }
+        val program = (foreground ?: commandLine ?: title)?.oneLine()?.ifBlank { null }
+        return listOfNotNull(word, program).joinToString(" · ")
+    }
+
 /** The page at [address] of the saved command that runs in terminal [terminal]. */
 internal data class CommandPage(val terminal: String, val address: WebAddress.Here)
 
@@ -296,8 +308,9 @@ internal class SessionTerminals(
 
     /** Runs while [page] stands above its terminal, until a program of the session has the port. */
     suspend fun await(connection: Connected, page: CommandPage) {
-        while (answered != page) {
-            val ports = machine.actions.ports(connection, session)
+        val servers = machine.browser(session).servers
+        while (answered != page && servers.canLook(connection)) {
+            val ports = servers.lookup(connection)
             if (ports is Success && ports.value.any { it.port == page.address.origin.port })
                 answered = page
             else delay(portsLookEvery)

@@ -263,6 +263,7 @@ object SessionMethods {
     val readImage = SessionMethod("images.read", ::readImagePage)
     val readMedia = SessionMethod("media.read", ::readMediaPage)
     val listPorts = SessionMethod("ports.list", ::readPorts)
+    val stopPort = SessionMethod("ports.stop") { Unit }
     val usageReport = SessionMethod("usage.report", ::readUsageReport)
     val spendReset = SessionMethod("usage.spendReset", ::readAgentLimits)
     val usageLimits = SessionMethod("usage.limits", ::readUsageLimits)
@@ -584,6 +585,7 @@ object SessionMethods {
                 readImage,
                 readMedia,
                 listPorts,
+                stopPort,
                 usageReport,
                 usageLimits,
                 usageSources,

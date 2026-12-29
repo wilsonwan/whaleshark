@@ -1,5 +1,6 @@
 export { ConversationProject, OriginLine, useOrigin } from "./Origin";
 export { connectionId } from "./connection-id";
+export { terminalWorking } from "./terminal-activity";
 export {
   ConversationSession,
   conversationOf,

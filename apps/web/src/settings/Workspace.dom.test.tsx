@@ -1032,11 +1032,57 @@ describe("Windows page", () => {
       }) as const;
     const toggle = () => screen.getByRole("switch", { name: "Allow port forwarding" });
 
+    test("a Linux desktop shows both computer switches when the server offers streams and discovery", async () => {
+      const published = {
+        ...setting(true),
+        data: { ...setting(true).data, discoverSessionPorts: false },
+      };
+      const { source } = await liveSource({
+        entities: [published],
+        state: connectedState(1, "1", ["session-servers", "portForwardStreams"]),
+      });
+      renderApp({ source, desktop: { platform: "linux" } });
+      act(() => openSettings("sessions"));
+      const discovery = await screen.findByRole("switch", { name: "Find local servers" });
+      expect(discovery.getAttribute("aria-checked")).toBe("false");
+      expect(toggle().getAttribute("aria-checked")).toBe("true");
+    });
+
+    test("Find local servers requires the feature and follows its own computer setting", async () => {
+      const published = {
+        ...setting(false),
+        data: { ...setting(false).data, discoverSessionPorts: true },
+      };
+      const { source, fake } = await liveSource({
+        entities: [published],
+        state: connectedState(1, "1", ["session-servers"]),
+      });
+      const { user } = renderApp({ source, desktop: { platform: "windows" } });
+      act(() => openSettings("windows"));
+      const discovery = await screen.findByRole("switch", { name: "Find local servers" });
+      expect(discovery.getAttribute("aria-checked")).toBe("true");
+      expect(toggle().getAttribute("aria-checked")).toBe("false");
+      await user.click(discovery);
+      expect(fake.requests.find((r) => r.method === "settings.update")?.params).toEqual({
+        discoverSessionPorts: false,
+      });
+      await act(async () => fake.replyTo("settings.update", result({})));
+      await act(async () =>
+        fake.changed(1, "e1", 1, 2, [
+          { ...published, seq: 2, data: { ...published.data, discoverSessionPorts: false } },
+        ]),
+      );
+      expect(discovery.getAttribute("aria-checked")).toBe("false");
+      expect(toggle().getAttribute("aria-checked")).toBe("false");
+    });
+
     test("the named machine accepts Space only when its directory publishes a policy, and remains authoritative", async () => {
       const { source, fake } = await liveSource({ entities: [setting()] });
       const { user } = renderApp({ source, desktop: { platform: "windows" } });
       act(() => openSettings("windows"));
       await screen.findByRole("group", { name: "Windows" });
+      expect(screen.queryByRole("switch", { name: "Find local servers" })).toBeNull();
+      expect((await source.updateSettings({ discoverSessionPorts: true })).ok).toBe(false);
       expect(toggle().hasAttribute("data-disabled")).toBe(true);
       await user.click(toggle());
       expect((await source.updateSettings({ allowPortForwardStreams: true })).ok).toBe(false);

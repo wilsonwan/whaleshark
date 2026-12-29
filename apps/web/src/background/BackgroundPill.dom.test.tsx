@@ -1,10 +1,13 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
-import type { SessionBackground } from "@whaleshark/protocol";
+import type { SessionBackground, SessionPort, Terminal } from "@whaleshark/protocol";
 import { currentView, getHistory, showView } from "../history";
 import { failed, ok } from "../sessions";
 import { renderApp } from "../test/app";
 import { createMockSource, type ItemDraft, project, session, T0 } from "../test/sessions";
+import { createMockTerminalSource } from "../terminals/mock-source";
+import { record } from "../terminals/test-data";
+import { connectedState, liveSource, result, sessionEntity } from "../test/server";
 
 const dev: SessionBackground = {
   id: "dev",
@@ -114,4 +117,170 @@ test("a subagent opens its report", async () => {
   );
   await screen.findByRole("tab", { name: "Subagents", selected: true });
   expect(screen.queryByRole("dialog", { name: "Running in the background" })).toBeNull();
+});
+
+const local = { port: 4321, program: "http.server", stopToken: "first", source: "agent" } as const;
+const newFeatures = ["session-ports", "session-servers"];
+
+async function activity({
+  features = newFeatures,
+  terminals = [] as Terminal[],
+  background = [] as SessionBackground[],
+  discover = true,
+} = {}) {
+  const { fake, source } = await liveSource({
+    state: connectedState(1, "1", features),
+    entities: [
+      { kind: "project", id: "p1", seq: 1, data: { path: "/code/shop", name: "Shop" } },
+      sessionEntity("s1", 1, { background }),
+      {
+        kind: "settings",
+        id: "machine",
+        seq: 1,
+        data: {
+          defaultPermissionMode: "ask",
+          defaultProjectTrust: "ask",
+          allowPortForwardStreams: false,
+          discoverSessionPorts: discover,
+        },
+      },
+    ],
+  });
+  if (fake.waiting().includes("terminals.list")) {
+    await act(async () => fake.replyTo("terminals.list", result({ terminals })));
+  }
+  const shell = createMockTerminalSource(source, terminals);
+  const app = renderApp({ source, terminals: shell });
+  await act(async () => showView({ kind: "session", id: "s1" }));
+  await screen.findByRole("region", { name: "Conversation" });
+  const answer = (...ports: SessionPort[]) =>
+    act(async () => fake.replyTo("ports.list", result({ ports })));
+  return { ...app, fake, source, shell, answer };
+}
+
+test("a terminal alone opens the list and only a foreground command marks the session as working", async () => {
+  const idle = record({ name: "Terminal 2", title: "Shop" });
+  const { user, fake, shell, answer } = await activity({ terminals: [idle] });
+  expect(screen.queryByTitle("Terminal command running")).toBeNull();
+  await user.click(await pill("Terminals and servers"));
+  expect(list().getByRole("button", { name: /Terminal 2 Ready · Shop/ })).toBeTruthy();
+  await answer({ port: 4321, source: "terminal", program: "http.server", terminal: idle.id });
+  expect(list().getByText("Terminal 2 · http.server")).toBeTruthy();
+  const change = (terminal: Terminal) =>
+    act(() => {
+      shell.change(terminal.id, terminal);
+      fake.emit({ kind: "event", connection: 1, name: "terminals.changed", data: { terminal } });
+    });
+  change({ ...idle, foreground: "runner" });
+  expect(list().getByRole("button", { name: /Terminal 2 Running · runner/ })).toBeTruthy();
+  expect((await screen.findAllByTitle("Terminal command running"))[0]!.className).toContain(
+    "text-working",
+  );
+  change({ ...idle, foreground: undefined });
+  expect(screen.queryByTitle("Terminal command running")).toBeNull();
+  expect(list().getByText(/Ready · Shop/)).toBeTruthy();
+});
+
+test("unmatched servers have their own section and a keyboard stop cannot open a page or repeat", async () => {
+  const { user, fake, answer } = await activity();
+  expect(fake.waiting()).not.toContain("ports.list");
+  await user.click(await pill("Servers"));
+  await answer(local, { port: 5555, program: "shop" });
+  expect(list().getByText("Agent · http.server")).toBeTruthy();
+  expect(list().getByText("In the session folder · shop")).toBeTruthy();
+  expect(list().getByText("Port forwarding is off.")).toBeTruthy();
+  expect(list().queryByRole("button", { name: "Stop localhost:5555" })).toBeNull();
+  const stop = list().getByRole("button", { name: "Stop localhost:4321" });
+  stop.focus();
+  await user.keyboard("{Enter}");
+  expect(list().getByText("Stopping…")).toBeTruthy();
+  const pending = list().getByRole("button", { name: "Stopping… localhost:4321" });
+  expect(pending.hasAttribute("disabled")).toBe(true);
+  await user.click(pending);
+  expect(fake.requests.filter(({ method }) => method === "ports.stop")).toMatchObject([
+    { params: { session: "s1", stopToken: "first" }, options: { connection: 1 } },
+  ]);
+  await act(async () => fake.replyTo("ports.stop", result({})));
+  await answer();
+  expect(list().queryByText("localhost:4321")).toBeNull();
+  expect(list().getByText(/Pages will appear/)).toBeTruthy();
+});
+
+test("a failed stop refreshes the target before retry while the command keeps its own Stop", async () => {
+  const { user, fake, answer } = await activity({ background: [dev] });
+  await user.click(await pill("1 running"));
+  await answer({ ...local, background: "dev" });
+  expect(list().getAllByText("localhost:4321")).toHaveLength(1);
+  expect(list().queryByText("Port 4321")).toBeNull();
+  const stop = () => list().getByRole("button", { name: "Stop localhost:4321" });
+  stop().focus();
+  await user.keyboard(" ");
+  await act(async () =>
+    fake.replyTo("ports.stop", { outcome: "error", code: "changed", message: "Changed." }),
+  );
+  expect(list().queryByRole("button", { name: "Stop localhost:4321" })).toBeNull();
+  expect(list().getByRole("button", { name: "Stop pnpm dev" }).hasAttribute("disabled")).toBe(
+    false,
+  );
+  await answer({ ...local, stopToken: "fresh" });
+  expect(list().getByRole("alert").textContent).toContain("listener changed");
+  await user.click(stop());
+  expect(fake.requests.find(({ method }) => method === "ports.stop")?.params).toEqual({
+    session: "s1",
+    stopToken: "fresh",
+  });
+  await act(async () =>
+    fake.replyTo("ports.stop", {
+      outcome: "error",
+      code: "busy",
+      message: "The program is still running.",
+    }),
+  );
+  await answer({ ...local, stopToken: "fresh" });
+  expect(list().getByRole("alert").textContent).toContain("still running");
+  expect(stop().hasAttribute("disabled")).toBe(false);
+});
+
+test("discovery off preserves command controls without a listener lookup", async () => {
+  const { user, fake } = await activity({ background: [dev], discover: false });
+  await user.click(await pill("1 running"));
+  list().getByText("Find local servers is off.");
+  expect(fake.waiting()).not.toContain("ports.list");
+  list().getByRole("button", { name: "Stop pnpm dev" });
+});
+
+test("the activity list distinguishes an unsupported host, a failed lookup and no servers", async () => {
+  const { user, fake, answer } = await activity();
+  await user.click(await pill("Servers"));
+  await act(async () =>
+    fake.replyTo("ports.list", {
+      outcome: "error",
+      code: "unsupported",
+      message: "No host facility",
+    }),
+  );
+  expect(list().getByRole("alert").textContent).toContain("Linux host");
+  await user.click(list().getByRole("button", { name: "Retry" }));
+  await act(async () =>
+    fake.replyTo("ports.list", { outcome: "error", code: "internal", message: "Lookup failed" }),
+  );
+  expect(list().getByRole("alert").textContent).toContain("Could not look up local servers");
+  await user.click(list().getByRole("button", { name: "Retry" }));
+  await answer();
+  expect(list().queryByRole("alert")).toBeNull();
+  list().getByText(/Pages will appear/);
+});
+
+test("on an older server only the matching command gets its port and control", async () => {
+  const { user, source, fake, answer } = await activity({
+    features: ["session-ports"],
+    background: [dev],
+  });
+  await user.click(await pill("1 running"));
+  await answer({ ...local, background: "dev" });
+  expect(within(rowOf("pnpm dev")).getByText("Port 4321")).toBeTruthy();
+  list().getByRole("button", { name: "Stop pnpm dev" });
+  expect(list().queryByRole("button", { name: /Stop localhost/ })).toBeNull();
+  expect((await source.stopPort("s1", "first", 1)).ok).toBe(false);
+  expect(fake.waiting()).not.toContain("ports.stop");
 });

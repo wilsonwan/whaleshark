@@ -1,4 +1,4 @@
-import { savedSettingsFeature } from "@whaleshark/protocol";
+import { savedSettingsFeature, sessionServersFeature } from "@whaleshark/protocol";
 import { useSyncExternalStore } from "react";
 import { localMachine } from "../desktop/server";
 import { inSentence, useMachineName } from "../machines/name";
@@ -117,4 +117,20 @@ export function useDeliveryChoice() {
 
 export function useMergeArchive() {
   return useTargets(false).some(({ settings }) => settings?.archiveAfterMerge !== undefined);
+}
+
+export function useServerDiscovery() {
+  const supported = useTargets(false).filter(
+    ({ settings, connection }) =>
+      settings?.discoverSessionPorts !== undefined && hasFeature(connection, sessionServersFeature),
+  );
+  return {
+    discovery: supported.length > 0,
+    forwarding: supported.some(
+      ({ connection, settings }) =>
+        connection.source === "server" &&
+        hasFeature(connection, "portForwardStreams") &&
+        settings?.allowPortForwardStreams !== undefined,
+    ),
+  };
 }

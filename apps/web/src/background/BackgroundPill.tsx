@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { SessionPort } from "@whaleshark/protocol";
-import { useOpenAddress } from "../browser";
+import type { SessionPort, Terminal } from "@whaleshark/protocol";
+import { Terminal as TerminalIcon } from "lucide-react";
+import { ServerList, useDiscovery, useOpenAddress } from "../browser";
+import { showTerminal } from "../terminals";
 import {
   openSession,
   ready,
   sessionOn,
+  terminalWorking,
   useConnection,
   useSource,
   type Outcome,
@@ -39,8 +42,9 @@ function useNow() {
 }
 
 /** The ports of what runs, asked for when the list opens and when something else runs. */
-function usePorts(session: Session, rows: readonly BackgroundRow[]) {
+function useCommandPorts(session: Session, rows: readonly BackgroundRow[]) {
   const source = useSource();
+  const { supported, enabled, connection } = useDiscovery();
   const [ports, setPorts] = useState<readonly SessionPort[]>([]);
   const commands = rows
     .flatMap((row) =>
@@ -48,7 +52,8 @@ function usePorts(session: Session, rows: readonly BackgroundRow[]) {
     )
     .join(" ");
   useEffect(() => {
-    if (!commands) return;
+    setPorts([]);
+    if (!commands || supported || !enabled || connection === null) return;
     let current = true;
     void source.listPorts(session.id).then((found) => {
       if (current && found.ok) setPorts(found.value);
@@ -56,8 +61,8 @@ function usePorts(session: Session, rows: readonly BackgroundRow[]) {
     return () => {
       current = false;
     };
-  }, [source, session.id, commands]);
-  return ports;
+  }, [source, session.id, commands, connection, supported, enabled]);
+  return supported || !enabled ? [] : ports;
 }
 
 function Row({
@@ -137,21 +142,73 @@ function Row({
   );
 }
 
+function TerminalRows({
+  terminals,
+  onLeave,
+}: {
+  terminals: readonly Terminal[];
+  onLeave: () => void;
+}) {
+  if (!terminals.length) return null;
+  return (
+    <section aria-label="Terminals" className="flex min-w-0 flex-col gap-1 py-1">
+      <h3 className="text-small font-medium text-muted">Terminals</h3>
+      {terminals.map((terminal) => {
+        const working = terminalWorking(terminal);
+        const command = terminal.foreground ?? terminal.command?.line ?? terminal.title;
+        const state = terminal.state !== "running" ? "Ended" : working ? "Running" : "Ready";
+        return (
+          <button
+            type="button"
+            key={terminal.id}
+            className="flex min-w-0 items-center gap-2 rounded-row px-1.5 py-1 text-left hover:bg-hover"
+            onClick={() => {
+              onLeave();
+              showTerminal(terminal.id);
+            }}
+          >
+            <TerminalIcon
+              aria-hidden
+              className={cx("size-3.5 shrink-0", working ? "text-working" : "text-muted")}
+            />
+            <span className="min-w-0">
+              <span className="block truncate text-ui">
+                <Revealed text={terminal.name} />
+              </span>{" "}
+              <span className="block truncate text-small text-muted">
+                {state}
+                {command && (
+                  <>
+                    {" "}
+                    · <Revealed text={command} />
+                  </>
+                )}
+              </span>
+            </span>
+          </button>
+        );
+      })}
+    </section>
+  );
+}
+
 function BackgroundList({
   session,
   rows,
+  terminals,
   stopTask,
   onLeave,
 }: {
   session: Session;
   rows: readonly BackgroundRow[];
+  terminals: readonly Terminal[];
   stopTask: ReturnType<typeof useSubagentStop>;
   onLeave: () => void;
 }) {
   const source = useSource();
   const connection = useConnection();
   const now = useNow();
-  const ports = usePorts(session, rows);
+  const ports = useCommandPorts(session, rows);
   const browse = useOpenAddress(session);
   const beside = useToolsPaneBeside();
   const opening = useRef<AbortController | null>(null);
@@ -198,24 +255,32 @@ function BackgroundList({
   }
 
   return (
-    <ul className="flex min-w-0 flex-col gap-1">
-      {rows.map((row) => (
-        <Row
-          key={row.key}
-          row={row}
-          now={now}
-          ports={ports.flatMap(({ port, background }) => (background === row.key ? [port] : []))}
-          open={openOf(row)}
-          openPort={openPort}
-          stop={stopOf(row)}
-        />
-      ))}
-      {failed && (
-        <li role="alert" className="text-small text-error">
-          Could not open the page.
-        </li>
+    <>
+      <TerminalRows terminals={terminals} onLeave={onLeave} />
+      {!!rows.length && (
+        <ul className="flex min-w-0 flex-col gap-1">
+          {rows.map((row) => (
+            <Row
+              key={row.key}
+              row={row}
+              now={now}
+              ports={ports.flatMap(({ port, background }) =>
+                background === row.key ? [port] : [],
+              )}
+              open={openOf(row)}
+              openPort={openPort}
+              stop={stopOf(row)}
+            />
+          ))}
+          {failed && (
+            <li role="alert" className="text-small text-error">
+              Could not open the page.
+            </li>
+          )}
+        </ul>
       )}
-    </ul>
+      <ServerList session={session} terminals={session.terminals ?? terminals} onOpened={onLeave} />
+    </>
   );
 }
 
@@ -225,7 +290,10 @@ export function useBackground(
   stopTask: ReturnType<typeof useSubagentStop>,
   open: boolean,
   onLeave: () => void,
+  records: readonly Terminal[] = session.terminals ?? [],
 ) {
+  const { supported } = useDiscovery();
+  const terminals = records.filter((record) => !record.job || record.state !== "running");
   const [kept, setKept] = useState<readonly BackgroundRow[]>([]);
   const children = useDescendants(session);
   const tasks = useMemo(
@@ -240,9 +308,25 @@ export function useBackground(
   useEffect(() => {
     setKept((before) => (open ? shownRows(before, rows) : []));
   }, [open, rows]);
-  if (session.archivedAt !== null || !shown.length) return null;
+  if (session.archivedAt !== null || (!shown.length && !terminals.length && !supported))
+    return null;
   return {
-    running: shown.filter(isRunning).length,
-    list: <BackgroundList session={session} rows={shown} stopTask={stopTask} onLeave={onLeave} />,
+    running: shown.filter(isRunning).length + terminals.filter(terminalWorking).length,
+    label: terminals.length
+      ? supported
+        ? "Terminals and servers"
+        : "Terminals"
+      : supported
+        ? "Servers"
+        : undefined,
+    list: open && (
+      <BackgroundList
+        session={session}
+        terminals={terminals}
+        rows={shown}
+        stopTask={stopTask}
+        onLeave={onLeave}
+      />
+    ),
   };
 }

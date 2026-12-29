@@ -197,6 +197,7 @@ export function routed(
       }),
     stopBackground: (id, ...args) => entity(id, (s, key) => s.stopBackground(key, ...args)),
     listPorts: (id) => entity(id, (s, key) => s.listPorts(key)),
+    stopPort: (id, ...args) => entity(id, (s, key) => s.stopPort(key, ...args)),
     openSideChat: (id, replace, check) =>
       entity(id, async (s, key, { translate }) => {
         const target = replace && splitId(replace);

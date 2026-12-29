@@ -1,4 +1,4 @@
-import { Bot, CloudOff } from "lucide-react";
+import { Bot, CloudOff, Terminal as TerminalIcon } from "lucide-react";
 import { useId, type KeyboardEvent, type ReactNode } from "react";
 import { AgentMark } from "../agent-line";
 import { directorySummary, machineDescription } from "../connection";
@@ -20,6 +20,7 @@ import type { SelectKey } from "./selection";
 import type { SessionFacts } from "./session-facts";
 import { requestText, rowTime, StateMark, type Waiting, waitingText } from "./StateMark";
 import { newSessionTitle } from "./title";
+import { terminalWorking } from "./terminal-activity";
 
 export function rowName(session: Session, project: string): string {
   return [
@@ -154,6 +155,16 @@ function TitleLine(props: RowLookProps & { children: ReactNode }) {
       {!props.sidebar && session.pinnedAt !== null && <PinMark />}
       {computer !== undefined && <Computer name={computer} away={away !== null} />}
       <span className="row-marks flex shrink-0 items-center gap-1.5 empty:hidden">
+        {!away && session.terminals?.some(terminalWorking) && (
+          <span
+            title="Terminal command running"
+            role="img"
+            aria-label="Terminal command running"
+            className="text-working"
+          >
+            <TerminalIcon aria-hidden className="size-3.5" />
+          </span>
+        )}
         {!props.sidebar && <WatchedMark session={session.id} />}
         <PullRequests session={session} sidebar={!!props.sidebar} />
       </span>

@@ -99,6 +99,7 @@ export interface MachineSettings {
   continueAfterLimit?: boolean;
   snoozeUntilLimit?: boolean;
   allowPortForwardStreams?: boolean;
+  discoverSessionPorts?: boolean;
   agentPreferences?: AgentPreferences;
   /** Absent from a server that cannot limit an agent to some models. */
   onlyModels?: OnlyModels;
@@ -151,6 +152,7 @@ export type SettingsChange = {
   | { keepAwake: boolean }
   | { keepRecord: boolean }
   | { allowPortForwardStreams: boolean }
+  | { discoverSessionPorts: boolean }
   | { worktreeIdleDays: number }
   | { worktreeSweep: boolean }
   | { updateByItself: boolean }
@@ -765,6 +767,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   stopBackground: (session: string, id: string) => Promise<Outcome<void>>;
   /** The ports that the programs of the session's folder listen on. */
   listPorts: (session: string) => Promise<Outcome<readonly SessionPort[]>>;
+  stopPort: (session: string, stopToken: string, connection: number) => Promise<Outcome<void>>;
   /**
     The session's side chat, made when there is none, with its agent readied for the next
     question. Replacement succeeds only if `replace` matches the current chat's id. Use the

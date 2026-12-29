@@ -43,7 +43,7 @@ import {
   missionUsageFeature,
 } from "./missions.ts";
 import { faviconFeature, imageReadFeature } from "./images.ts";
-import { sessionPortsFeature } from "./ports.ts";
+import { sessionPortsFeature, sessionServersFeature } from "./ports.ts";
 import type { Hello } from "./messages.ts";
 import { scheduleDeliveryFeature } from "./schedules.ts";
 import { skillsFeature, skillTextFeature } from "./commands.ts";
@@ -236,6 +236,7 @@ export const supportedFeatures: readonly string[] = [
   hubMcpMovesFeature,
   hubDevicesFeature,
   computerLinksFeature,
+  sessionServersFeature,
   recordFeature,
   diagnosticsFeature,
   recordReceiverFeature,
@@ -422,6 +423,7 @@ export const androidAppName = "whaleshark-android";
  * `image-read`: it gives images of messages, files and changes with `images.read`.
  * `session-ports`: it lists the ports of a session's programs with `ports.list`, and a stream reaches
  * programs that listen on `::1` only.
+ * `session-servers`: it identifies session listeners and takes `ports.stop` for verified ones.
  * `record`: it takes what an app measured with `record.add`, and gives its record with
  * `record.export`.
  * `diagnostics`: it says what was slow or failed with `record.report`.
@@ -652,6 +654,7 @@ export const serverFeatures: readonly string[] = [
   hubReachFeature,
   imageReadFeature,
   sessionPortsFeature,
+  sessionServersFeature,
   recordFeature,
   diagnosticsFeature,
   queueEditsFeature,

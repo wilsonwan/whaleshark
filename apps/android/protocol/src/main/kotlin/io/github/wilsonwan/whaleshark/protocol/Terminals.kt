@@ -39,6 +39,7 @@ data class TerminalRecord(
     val exit: TerminalExit?,
     val createdAt: Long,
     val commandLine: String? = null,
+    val foreground: String? = null,
 ) {
     fun sameAs(other: TerminalRecord) = id == other.id && createdAt == other.createdAt
 }
@@ -78,7 +79,7 @@ private const val MAX_READ_LENGTH = 64 * 1024
 private const val MAX_SNAPSHOT_BYTES = 4 * 1024 * 1024
 private val terminalId = Regex("[A-Za-z0-9-]{1,64}")
 
-private fun Fields.terminalId(key: String) = match(key, terminalId)
+internal fun Fields.terminalId(key: String) = match(key, terminalId)
 
 private fun Fields.within(key: String, range: IntRange): Int {
     val count = count(key)
@@ -133,6 +134,9 @@ private fun readTerminal(f: Fields): TerminalRecord {
         exit,
         f.count("createdAt"),
         f.optional("command") { _, _ -> f.fields("command").text("line", 1024) },
+        f.optional("foreground") { value, path ->
+            readText(value, path, ProtocolLimits.MAX_PORT_PROGRAM_LENGTH)
+        },
     )
 }
 

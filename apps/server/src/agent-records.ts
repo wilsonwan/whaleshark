@@ -24,6 +24,8 @@ const maxRecordBytes = 4096;
 export interface AgentProcessRecorder {
   /** Throws, with a message for people, when it cannot record. */
   add(pid: number, mark?: string): void;
+  /** The agent's own interface, which may listen in a child of the recorded process. */
+  controlPort?(pid: number, port: number): void;
   /** Never throws: logs what it cannot do. */
   remove(pid: number): void;
 }

@@ -973,6 +973,7 @@ class SessionExamplesTest {
                 }
             }
             "ports.list" -> listPorts(session())
+            "ports.stop" -> stopPort(session(), p.str("stopToken"))
             "media.read" -> {
                 val source = p.obj("source")
                 readMedia(
@@ -1432,6 +1433,7 @@ class SessionExamplesTest {
                 "images.read",
                 "media.read",
                 "ports.list",
+                "ports.stop",
                 "agents.models",
                 "projects.setTrust",
                 "projects.setSecret",
@@ -2416,6 +2418,7 @@ private val changeKeys =
         "worktreeIdleDays",
         "updateByItself",
         "allowPortForwardStreams",
+        "discoverSessionPorts",
         "usageSources",
         "agentDetails",
         "changed",
@@ -2473,6 +2476,7 @@ private fun settingsChange(p: JsonObject): SettingsChange? {
         worktreeIdleDays = p["worktreeIdleDays"]?.jsonPrimitive?.int,
         updateByItself = flag("updateByItself"),
         allowPortForwardStreams = flag("allowPortForwardStreams"),
+        discoverSessionPorts = flag("discoverSessionPorts"),
         usageSources = p["usageSources"]?.jsonObject?.mapValues { it.value.jsonPrimitive.boolean },
         agentDetails = p["agentDetails"]?.let(::readAgentDetails),
         changed =

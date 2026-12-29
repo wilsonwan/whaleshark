@@ -12,6 +12,7 @@ import type {
   PullRequestSummary,
   SessionHold,
   SessionLine,
+  Terminal,
   WorktreeState,
 } from "@whaleshark/protocol";
 import type { ProjectTrust } from "../permissions";
@@ -144,6 +145,7 @@ interface SessionFields {
   hold: SessionHold | null;
   /** What its agent runs beside the conversation, and what ended last. Absent while there is none. */
   background?: readonly SessionBackground[];
+  terminals?: readonly Terminal[];
   /** What it does, asks or said last. Absent while there is nothing to say, and from older servers. */
   line?: SessionLine;
   /** The agents that ran it before, the latest first. Absent while there are none. */

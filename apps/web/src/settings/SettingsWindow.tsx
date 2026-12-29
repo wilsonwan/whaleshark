@@ -1,4 +1,4 @@
-import { useDeliveryChoice, useMergeArchive } from "./scope";
+import { useDeliveryChoice, useMergeArchive, useServerDiscovery } from "./scope";
 import { useSavedSetting } from "../saved-settings";
 import { ArrowLeft, ChevronDown, Search, X } from "lucide-react";
 import { useHubNow } from "../hub";
@@ -253,10 +253,11 @@ function SettingsSidebar({
   const { platform } = useDesktop();
   const deliveryChoice = useDeliveryChoice();
   const mergeArchive = useMergeArchive();
+  const serverDiscovery = useServerDiscovery();
   const update = useWaitingUpdate();
   const terms = query.trim().toLowerCase().split(/\s+/);
   const items = [
-    ...findSettings(query, platform, deliveryChoice, mergeArchive),
+    ...findSettings(query, platform, deliveryChoice, mergeArchive, serverDiscovery),
     ...findShortcuts(query),
   ];
   const categories = categoriesOn(platform)

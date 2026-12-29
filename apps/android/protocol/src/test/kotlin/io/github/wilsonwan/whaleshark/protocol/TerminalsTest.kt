@@ -27,6 +27,7 @@ internal fun compareTerminal(raw: JsonObject, read: TerminalRecord) {
     assertEquals(text("name"), read.name)
     assertEquals(raw["command"]?.jsonObject?.get("line")?.jsonPrimitive?.content, read.commandLine)
     assertEquals(text("title"), read.title)
+    assertEquals(text("foreground"), read.foreground)
     assertEquals(text("job"), read.job)
     assertEquals(text("startedBy") == "agent", read.byAgent)
     assertEquals(number("cols"), read.size.cols.toLong())

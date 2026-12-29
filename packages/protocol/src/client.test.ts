@@ -152,6 +152,7 @@ describe("client connection", () => {
           "hub-mcp-moves",
           "hub-devices",
           "computer-links",
+          "session-servers",
           "record",
           "diagnostics",
           "record-receiver",

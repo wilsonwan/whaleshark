@@ -14,6 +14,7 @@ import {
   type Entity,
 } from "@whaleshark/protocol";
 import { requestClosedText } from "../requests/model";
+import { record as terminalRecord } from "../terminals/test-data";
 import type { RequestOutcome } from "../desktop/server";
 import {
   connectedState,
@@ -799,6 +800,58 @@ const settingsEntity = (seq: number, mode = "full-access", trust = "ask"): Entit
     seq,
     data: { defaultPermissionMode: mode, defaultProjectTrust: trust, titleWriter: null },
   }) as Entity;
+
+test("a terminal change during listing, a missed event and a disconnect update just the right session rows", async () => {
+  const { fake, source } = await liveSource({
+    state: connectedState(1, "1", ["session-servers"]),
+    entities: [sessionEntity("s1", 1), sessionEntity("s2", 1)],
+  });
+  const records = (id: string) =>
+    source.getState()?.sessions.find((session) => session.id === id)?.terminals;
+  const idle = terminalRecord();
+  const busy = terminalRecord({ foreground: "runner" });
+  const other = terminalRecord({ id: "other", target: { session: "s2" } });
+  fake.emit({ kind: "event", connection: 1, name: "terminals.changed", data: { terminal: busy } });
+  fake.emit({
+    kind: "event",
+    connection: 1,
+    name: "terminals.removed",
+    data: { terminal: "other" },
+  });
+  fake.replyTo("terminals.list", resultOf({ terminals: [idle, other] }));
+  await flush();
+  expect(records("s1")).toEqual([busy]);
+  expect(records("s2")).toBeUndefined();
+  fake.changed(1, "e1", 1, 2, [sessionEntity("s1", 2, { title: "Changed" })]);
+  expect(records("s1")).toEqual([busy]);
+  fake.emit({ kind: "invalid" });
+  fake.subscribed(1, { epoch: "e1", seq: 2, reset: false, entities: [] });
+  await flush();
+  fake.replyTo("terminals.list", resultOf({ terminals: [other] }));
+  await flush();
+  expect(records("s1")).toBeUndefined();
+  expect(records("s2")).toEqual([other]);
+  fake.setState({ state: "connecting", ...onLocal });
+  expect(records("s2")).toBeUndefined();
+  fake.emit({ kind: "event", connection: 1, name: "terminals.changed", data: { terminal: busy } });
+  expect(records("s1")).toBeUndefined();
+});
+
+test("an earlier connection and an older server cannot receive a listener stop", async () => {
+  const { fake, source } = await liveSource({ state: connectedState(1, "1", ["session-servers"]) });
+  expect((await source.stopPort("s1", "old", 2)).ok).toBe(false);
+  const pending = source.stopPort("s1", "issued", 1);
+  expect(fake.requests.find(({ method }) => method === "ports.stop")).toMatchObject({
+    params: { session: "s1", stopToken: "issued" },
+    options: { connection: 1 },
+  });
+  fake.setState({ state: "connecting", ...onLocal });
+  fake.replyTo("ports.stop", resultOf({}));
+  expect((await pending).ok).toBe(false);
+  const prior = await liveSource({ state: connectedState(1, "1", ["session-ports"]) });
+  expect((await prior.source.stopPort("s1", "issued", 1)).ok).toBe(false);
+  expect(prior.fake.waiting()).not.toContain("ports.stop");
+});
 
 describe("approvals through the directory", () => {
   const summary = (kind: string) => ({ id: "r1", kind, at: 5, seq: 7 });

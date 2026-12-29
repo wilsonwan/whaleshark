@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
-import { runsProgram } from "./foreground.ts";
+import { foregroundProgram, runsProgram } from "./foreground.ts";
 import {
   addProject,
   attach,
@@ -43,6 +43,19 @@ test("a shell of the host with another group in front runs a program", async () 
 
 test("without /proc it cannot tell", async () => {
   expect(await runsProgram(10, join(proc, "missing"))).toBeUndefined();
+});
+
+test("only a different foreground group in the same terminal session supplies a program name", async () => {
+  process(20, 10, 20, "shell ) with spaces");
+  process(21, 20, 21);
+  writeFileSync(join(proc, "21", "cmdline"), "python3\0-m\0http.server\0--secret\0");
+  expect(await foregroundProgram(20, proc)).toBeUndefined();
+  writeFileSync(join(proc, "20", "stat"), "20 (a ) b) S 10 20 20 34816 21 0");
+  expect(await foregroundProgram(20, proc)).toBeUndefined();
+  writeFileSync(join(proc, "21", "stat"), "21 (python3) S 20 21 20 34816 21 0");
+  expect(await foregroundProgram(20, proc)).toBe("http.server");
+  rmSync(join(proc, "21", "cmdline"));
+  expect(await foregroundProgram(20, proc)).toBeUndefined();
 });
 
 test("the server is busy while a program runs in a terminal, and not at its prompt", async () => {

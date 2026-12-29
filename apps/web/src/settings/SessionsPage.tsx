@@ -1,7 +1,9 @@
 import { useSavedSetting } from "../saved-settings";
 import { Select } from "../ui/Select";
 import { Switch } from "../ui/Switch";
-import { useDeliveryChoice, useScope } from "./scope";
+import { useDeliveryChoice, useScope, useServerDiscovery } from "./scope";
+import { useDesktop } from "../connection";
+import { ForwardSetting } from "./ForwardSetting";
 import { useModifiedReturn } from "../composer";
 import {
   archiveAfterMerge,
@@ -31,6 +33,8 @@ export function SessionsPage() {
   const [wait, setWait] = useSavedSetting("sessions.waitForEnd");
   const archive = useSetting(archiveAfterMerge);
   const supported = useDeliveryChoice();
+  const { discovery, forwarding } = useServerDiscovery();
+  const platform = useDesktop().platform;
   const { chosen } = useScope();
   const [returnKey, setReturnKey] = useSavedSetting("composer.returnKey");
   const [showSkills, setShowSkills] = useSavedSetting("composer.showSkillsInSlash");
@@ -133,6 +137,11 @@ export function SessionsPage() {
           description={updatesByItself}
         />
       </SettingsGroup>
+      {platform !== "windows" && discovery && (
+        <SettingsGroup title={forwarding ? "Local servers" : undefined} label="Local servers">
+          <ForwardSetting discoveryOnly={!forwarding} />
+        </SettingsGroup>
+      )}
       <SettingsGroup title="Power">
         <SwitchSetting
           setting={keepAwake}

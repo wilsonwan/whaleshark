@@ -287,6 +287,7 @@ private fun ConversationBody(
                 row.session.background.orEmpty(),
                 subagents,
                 connection,
+                { openPage?.invoke(TERMINAL) },
             ) {
                 openPage?.invoke(BROWSER)
             }

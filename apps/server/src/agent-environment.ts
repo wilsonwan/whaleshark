@@ -4,6 +4,8 @@ import { delimiter } from "node:path";
 import { homedir, userInfo } from "node:os";
 import { describeExit, killProcessGroup } from "./agent-process.ts";
 import { phoneVariable } from "./attach.ts";
+import { agentVariable } from "./agent-programs.ts";
+import { terminalLaunchVariable, terminalVariable } from "./terminals/host-protocol.ts";
 import { osReason } from "./exit.ts";
 import { isWithin, systemSessionClock, type SessionClock } from "./timeline.ts";
 
@@ -32,7 +34,13 @@ export const inheritedAgentVariables: readonly string[] = [
   "CLAUDE_ENV_FILE",
 ];
 
-const notForAgents = new Set([...inheritedAgentVariables, phoneVariable]);
+const notForAgents = new Set([
+  ...inheritedAgentVariables,
+  phoneVariable,
+  agentVariable,
+  terminalVariable,
+  terminalLaunchVariable,
+]);
 
 const readLimitMs = 10_000;
 const retryAfterMs = 60_000;

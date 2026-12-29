@@ -9,6 +9,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.protocol.SESSION_SERVERS
 import io.github.wilsonwan.whaleshark.protocol.SUGGEST_NAME
 import io.github.wilsonwan.whaleshark.protocol.SessionMethods
 import io.github.wilsonwan.whaleshark.saved.Setting
@@ -290,12 +291,36 @@ class SettingsScreenTest : ShellFixture() {
         val fake = connected(FakeMachine.settings("allowPortForwardStreams" to JsonPrimitive(true)))
         openSettings("new-sessions")
         settle()
+        tag("find-local-servers").assertDoesNotExist()
         tag("port-forwarding").performScrollTo().assertIsOn().performClick()
         settle()
         assertEquals(
             JsonObject(mapOf("allowPortForwardStreams" to JsonPrimitive(false))),
             fake.lastChange(),
         )
+    }
+
+    @Test
+    fun findingLocalServersChangesOnlyThisComputerSetting() = runTest {
+        val fake =
+            connected(
+                FakeMachine.settings(
+                    "allowPortForwardStreams" to JsonPrimitive(false),
+                    "discoverSessionPorts" to JsonPrimitive(true),
+                )
+            ) {
+                features += SESSION_SERVERS
+            }
+        openSettings("new-sessions")
+        settle()
+        tag("find-local-servers").performScrollTo().assertIsOn().performClick()
+        settle()
+        assertEquals(
+            JsonObject(mapOf("discoverSessionPorts" to JsonPrimitive(false))),
+            fake.lastChange(),
+        )
+        tag("find-local-servers").assertIsOff()
+        tag("port-forwarding").performScrollTo().assertIsOff()
     }
 
     @Test

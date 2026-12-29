@@ -135,6 +135,7 @@ describe("on the real server", () => {
           worktreeSweep: false,
           worktreeIdleDays: 14,
           allowPortForwardStreams: true,
+          discoverSessionPorts: true,
           agentSettingsAccess: "default",
           agentAnswerScope: "started",
           agentPreferences: {},

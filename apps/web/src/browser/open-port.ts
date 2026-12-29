@@ -3,7 +3,7 @@ import { forwardAddress } from "./forward-address";
 import { selectPage } from "./AgentPage";
 import { useDesktop } from "../connection";
 import { useMachines, useMachinesStore } from "../machines";
-import { splitId, useConnection, type Session } from "../sessions";
+import { splitId, useConnection, useFromSource, type Session } from "../sessions";
 import { showToolsTab, useToolsPaneBeside } from "../shell";
 
 export function useOpenAddress(session: Session) {
@@ -33,6 +33,7 @@ export function useOpenAddress(session: Session) {
 function useSessionBrowser(session: Session) {
   const desktop = useDesktop();
   const status = useConnection();
+  const forwarding = useFromSource((state) => state?.settings?.allowPortForwardStreams !== false);
   const machine = useMachines().machines.find((one) => one.id === session.machine);
   const sample = useMachinesStore()?.sampleBrowser;
   const source = desktop.browser ?? sample;
@@ -46,6 +47,7 @@ function useSessionBrowser(session: Session) {
   if (status.state.machine !== session.machine) return;
   const windows =
     desktop.platform === "windows" || desktop.sshMultiplexing === false || !!desktop.linux;
+  if (!forwarding && (session.machine !== "local" || windows)) return;
   if (
     (windows || status.state.forwardByServer) &&
     !status.state.features.includes("portForwardStreams")
