@@ -19,11 +19,12 @@ import {
 } from "@whaleshark/protocol";
 import type { AgentEnvironment } from "../agent-environment.ts";
 import { killGraceMs, killProcessGroup } from "../agent-process.ts";
-import { programsOf, signalPrograms } from "../agent-programs.ts";
+import { programsOf, signalPrograms, type Program } from "../agent-programs.ts";
 import type { Transfers } from "../connection.ts";
 import { quote } from "../log.ts";
 import { MethodError } from "../method-error.ts";
 import { maxSocketPathBytes } from "../paths.ts";
+import { readProcess } from "../process-stat.ts";
 import type { SessionClock } from "../timeline.ts";
 import {
   HostConnection,
@@ -125,12 +126,17 @@ type HostState =
   | { kind: "unavailable"; reason: string }
   | { kind: "stopped" };
 
-export async function closeSetupTerminal(terminals: Pick<Terminals, "close">, id: string) {
-  await terminals.close(id);
+export async function closeSetupTerminal(
+  terminals: Pick<Terminals, "close" | "setupShell">,
+  id: string,
+) {
   const marks = new Set([id]);
+  const shell = terminals.setupShell(id);
+  let programs = programsOf(marks, terminalVariable, shell ? [shell] : []);
+  await terminals.close(id);
   const checkMs = 50;
   for (let waited = 0; ; waited += checkMs) {
-    const programs = programsOf(marks, terminalVariable);
+    programs = programsOf(marks, terminalVariable, programs);
     if (!programs.length) return;
     if (waited >= 2 * killGraceMs)
       throw new MethodError(errorCode.timedOut, "Some setup processes are still running.");
@@ -151,6 +157,14 @@ export class Terminals {
 
   exitedAt(id: string) {
     return this.#entries.get(id)?.exitedAt;
+  }
+
+  setupShell(id: string): Program | undefined {
+    const entry = this.#entries.get(id);
+    const pid = entry?.shellPid;
+    if (!pid || entry.terminal.state !== "running" || this.#host.kind !== "connected") return;
+    const shell = readProcess(pid);
+    if (shell?.parent === this.#host.pid && shell.group === pid) return { pid, ...shell };
   }
 
   #options: TerminalsOptions;

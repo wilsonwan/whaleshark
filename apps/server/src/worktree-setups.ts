@@ -31,7 +31,10 @@ interface Options {
     Sessions,
     "worktreeOf" | "inWorktree" | "canRunWorktreeSetup" | "checkTerminalCreation"
   >;
-  terminals: Pick<Terminals, "watch" | "list" | "create" | "close" | "settled" | "exitedAt">;
+  terminals: Pick<
+    Terminals,
+    "watch" | "list" | "create" | "close" | "settled" | "exitedAt" | "setupShell"
+  >;
 }
 
 interface Attempt {

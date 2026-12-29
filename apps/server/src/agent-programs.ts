@@ -14,20 +14,52 @@ export interface Program {
   group: number;
 }
 
-/** Programs with one of these inherited marks, excluding this server. */
-export function programsOf(marks: ReadonlySet<string>, variable = agentVariable): Program[] {
+/**
+ * Programs with one of these inherited marks, excluding this server. With a previous tree,
+ * also follow its surviving processes and descendants, even if they cleared their environment.
+ */
+export function programsOf(
+  marks: ReadonlySet<string>,
+  variable = agentVariable,
+  previous?: readonly Program[],
+): Program[] {
   if (marks.size === 0) return [];
-  return readdirSync("/proc").flatMap((name) => {
+  const known = previous && new Map(previous.map(({ pid, start }) => [pid, start]));
+  const children = new Map<number, Program[]>();
+  const programs: Program[] = [];
+  for (const name of readdirSync("/proc")) {
     const pid = Number(name);
-    if (!Number.isSafeInteger(pid) || pid === process.pid) return [];
+    if (!Number.isSafeInteger(pid) || pid === process.pid) continue;
     try {
       const found = readProcess(pid);
-      const mark = markIn(readFileSync(`/proc/${pid}/environ`, "latin1"), variable);
-      return found && mark !== undefined && marks.has(mark) ? [{ pid, ...found }] : [];
+      if (!found || found.state === "Z") continue;
+      const { group, start, parent } = found;
+      const program = { pid, group, start };
+      if (known?.get(pid) === start || marked(pid, variable, marks)) programs.push(program);
+      else if (known) {
+        const siblings = children.get(parent) ?? [];
+        siblings.push(program);
+        children.set(parent, siblings);
+      }
     } catch {
-      return [];
+      continue;
     }
-  });
+  }
+  for (const { pid, start } of programs) {
+    for (const child of children.get(pid) ?? []) {
+      if (Number(child.start) >= Number(start)) programs.push(child);
+    }
+  }
+  return programs;
+}
+
+function marked(pid: number, variable: string, marks: ReadonlySet<string>) {
+  try {
+    const mark = markIn(readFileSync(`/proc/${pid}/environ`, "latin1"), variable);
+    return mark !== undefined && marks.has(mark);
+  } catch {
+    return false;
+  }
 }
 
 function markIn(environment: string, variable: string): string | undefined {

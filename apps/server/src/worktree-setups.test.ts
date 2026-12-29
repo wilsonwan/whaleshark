@@ -1,13 +1,17 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { errorCode, type FolderCommand, type Terminal } from "@whaleshark/protocol";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { MethodError } from "./method-error.ts";
+import { readProcess } from "./process-stat.ts";
 import { terminalVariable } from "./terminals/host-protocol.ts";
 import { isAlive } from "./terminals/test-terminals.ts";
 import { TestClock } from "./test-sessions.ts";
+import { temporaryFolder } from "./test-support.ts";
 import type { EventSender, Terminals } from "./terminals/terminals.ts";
 import { WorktreeSetups } from "./worktree-setups.ts";
 
@@ -39,6 +43,7 @@ function scene(prefix = "term-") {
     launch: Promise.resolve(),
   };
   const all = new Map<string, Terminal>();
+  const setupShell = vi.fn<Terminals["setupShell"]>();
   let send: EventSender;
   let count = 0;
   const create = vi.fn<Terminals["create"]>(
@@ -92,6 +97,7 @@ function scene(prefix = "term-") {
         },
         list: () => [...all.values()],
         exitedAt: () => clock.now() - 10,
+        setupShell,
         create,
         close,
       },
@@ -107,6 +113,7 @@ function scene(prefix = "term-") {
     conditions,
     create,
     close,
+    setupShell,
     session,
     agent: (state: "running" | "succeeded" | "failed") => manager.agent(session, state),
     restart() {
@@ -241,6 +248,51 @@ test("cancel stops a detached setup child before retry and leaves other terminal
   expect(isAlive(other)).toBe(true);
   expect((await s.read()).state).toBe("running");
 });
+
+test.each(["terminal marker", "shell PID"])(
+  "cancel tracks a detached service with an empty environment by its parent's %s",
+  async (root) => {
+    const s = scene(randomUUID());
+    s.start();
+    const running = await s.read();
+    const folder = await temporaryFolder();
+    const marked = root === "terminal marker";
+    const trap = marked ? "" : 'trap "" TERM; ';
+    const shell = spawn(
+      "sh",
+      ["-c", `setsid env -i sh -c '${trap}echo $$ > service; exec sleep 30' & wait`],
+      {
+        cwd: folder.path,
+        detached: true,
+        stdio: "ignore",
+        env: marked ? { [terminalVariable]: running.terminal! } : {},
+      },
+    );
+    const exited = once(shell, "exit");
+    let service: number | undefined;
+    onTestFinished(async () => {
+      if (service && isAlive(service)) process.kill(service, "SIGKILL");
+      if (shell.exitCode === null && shell.signalCode === null) shell.kill("SIGKILL");
+      await exited;
+      await folder.remove();
+    });
+    service = await vi.waitFor(() => {
+      const pid = Number(readFileSync(join(folder.path, "service"), "utf8"));
+      expect(readProcess(pid)?.group).toBe(pid);
+      return pid;
+    });
+    if (!marked) s.setupShell.mockReturnValue({ pid: shell.pid!, ...readProcess(shell.pid!)! });
+    s.close.mockImplementationOnce(async (id) => {
+      s.all.delete(id);
+      shell.kill("SIGHUP");
+      await exited;
+    });
+    expect((await s.cancel(running.attempt)).setup?.state).toBe("cancelled");
+    expect(isAlive(service)).toBe(false);
+    await s.retry(running.attempt);
+    expect((await s.read()).state).toBe("running");
+  },
+);
 
 test("a restricted agent cannot run setup and a revoked role cannot slip through during launch", async () => {
   const blocked = scene();

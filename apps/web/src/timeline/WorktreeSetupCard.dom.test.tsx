@@ -64,8 +64,8 @@ async function show(initial: WorktreeSetup | null, older = false) {
     state.setup = attempt("running", "two");
     return ok(state.setup);
   });
-  const cancel = vi.spyOn(source, "cancelWorktreeSetup").mockImplementation(async () => {
-    state.setup = { ...attempt("cancelled"), reason: "Setup was cancelled.", terminal: undefined };
+  const cancel = vi.spyOn(source, "cancelWorktreeSetup").mockImplementation(async (_, id) => {
+    state.setup = { ...attempt("cancelled", id), reason: "Setup was cancelled." };
     return ok(state.setup);
   });
   const connection = (id: number, supported: boolean): ConnectionStatus => ({
@@ -200,6 +200,44 @@ test.each(["failed", "cancelled"] as const)(
     const count = read.mock.calls.length;
     await act(() => vi.advanceTimersByTimeAsync(3000));
     expect(read).toHaveBeenCalledTimes(count);
+  },
+);
+
+test.each(["succeeded", "failed", "cancelled"] as const)(
+  "command edits survive a retry from another window (%s)",
+  async (result) => {
+    const { user, state, save, retry, cancel } = await show(attempt("failed"));
+    await user.click(button("Edit commands"));
+    await user.click(button("Edit Install"));
+    const field = within(card()!).getByLabelText("Command");
+    await user.type(field, " all");
+    await user.click(within(card()!).getByRole("switch", { name: "Run when creating a worktree" }));
+    state.setup = attempt("running", "two");
+    state.output = ["new output"];
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(screen.getByLabelText("Setup output").textContent).toBe("new output");
+    expect(field.isConnected).toBe(true);
+    if (result === "cancelled") {
+      await user.click(button("Cancel setup"));
+      expect(cancel).toHaveBeenCalledWith("a", "two");
+    } else {
+      state.setup = attempt(result, "two");
+      await tick();
+    }
+    expect(within(card()!).getByDisplayValue("make install all")).toBe(field);
+    if (result === "succeeded") expect(card()?.textContent).toContain("Worktree setup complete");
+    else expect(button("Retry").hasAttribute("disabled")).toBe(true);
+    expect(save).not.toHaveBeenCalled();
+    await user.click(button("Save"));
+    expect(save).toHaveBeenCalledWith("p1", {
+      expectedCommands: [{ ...command, setup: true }],
+      commands: [{ ...command, line: "make install all", setup: true }],
+    });
+    if (result === "succeeded") expect(card()).toBeNull();
+    else {
+      await user.click(button("Retry"));
+      expect(retry).toHaveBeenCalledWith("a", "two");
+    }
   },
 );
 

@@ -5,24 +5,25 @@ import { isSystemError } from "./exit.ts";
 export type ProcessReader = (pid: number) => { start: string; group: number } | undefined;
 
 /**
- * Fields 5 and 22 of a `/proc/<pid>/stat` text. The command name, field 2, may hold spaces and
+ * Fields 3–5 and 22 of a `/proc/<pid>/stat` text. The command name, field 2, may hold spaces and
  * parentheses, so the fields are counted from after the last closing parenthesis.
  */
-export function parseProcessStat(stat: string): { start: string; group: number } | undefined {
+export function parseProcessStat(stat: string) {
   const end = stat.lastIndexOf(")");
   if (end === -1) return undefined;
   const fields = stat
     .slice(end + 1)
     .trim()
     .split(/\s+/);
-  const group = fields[2];
+  const [state, parent, group] = fields;
   const start = fields[19];
+  if (!state || parent === undefined || !/^\d+$/.test(parent)) return undefined;
   if (group === undefined || !/^-?\d+$/.test(group)) return undefined;
   if (start === undefined || !/^\d+$/.test(start)) return undefined;
-  return { start, group: Number(group) };
+  return { start, group: Number(group), parent: Number(parent), state };
 }
 
-export const readProcess: ProcessReader = (pid) => {
+export function readProcess(pid: number) {
   try {
     return parseProcessStat(readFileSync(`/proc/${pid}/stat`, "utf8"));
   } catch (error) {
@@ -31,4 +32,4 @@ export const readProcess: ProcessReader = (pid) => {
     }
     throw error;
   }
-};
+}

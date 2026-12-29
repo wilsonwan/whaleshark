@@ -216,7 +216,6 @@ function LiveSetup({ session, ahead }: { session: string; ahead: number }) {
     setSetup(next);
     fail("");
     expand(false);
-    edit(false);
   }, []);
   const row = useFromSource((state) => state?.sessions.find((s) => s.id === session));
   const project = useFromSource((state) => state?.projects.find((p) => p.id === row?.project));
@@ -251,11 +250,13 @@ function LiveSetup({ session, ahead }: { session: string; ahead: number }) {
   const agentFailed = agentState(setup) === "failed";
   const running = state === "running";
   const preparing = running || state === "succeeded";
-  if (state === "succeeded" && !agentFailed && !preparingWorktree(setup)) return null;
+  const startingAgent = state === "succeeded" && preparingWorktree(setup);
+  const complete = state === "succeeded" && !agentFailed && !startingAgent;
+  if (complete && !(editing && project)) return null;
   const title =
     state === "succeeded" && agentFailed ? "Setup complete. Agent did not start." : titles[state];
   const now = Date.now() + ahead;
-  const total = state === "succeeded" && !agentFailed ? now - started : (ended ?? now) - started;
+  const total = (startingAgent ? now : (ended ?? now)) - started;
   const canRetry = retryable(state);
   const problem =
     reason ??
@@ -290,7 +291,7 @@ function LiveSetup({ session, ahead }: { session: string; ahead: number }) {
           )}
         >
           {state === "failed" && <CircleX aria-hidden className="size-4" />}
-          {title}
+          {complete ? "Worktree setup complete" : title}
         </h3>
         <span className="text-meta text-muted tabular-nums">{duration(total)}</span>
       </div>
@@ -300,7 +301,7 @@ function LiveSetup({ session, ahead }: { session: string; ahead: number }) {
           <Revealed text={problem} />
         </p>
       )}
-      {(preparing || details) && (
+      {((preparing && !complete) || details) && (
         <div className="flex flex-col gap-1">
           {steps.map((step) => (
             <div key={step.kind}>
@@ -336,7 +337,7 @@ function LiveSetup({ session, ahead }: { session: string; ahead: number }) {
             Open terminal
           </Button>
         )}
-        {canRetry && project && (
+        {(canRetry || editing) && project && (
           <Button
             size="small"
             variant="quiet"
@@ -351,10 +352,10 @@ function LiveSetup({ session, ahead }: { session: string; ahead: number }) {
           <Button
             className="ml-auto"
             size="small"
-            disabled={busy || editing}
+            disabled={busy || (canRetry && editing)}
             onClick={() => void change()}
           >
-            {running ? "Cancel" : "Retry"}
+            {running ? (editing ? "Cancel setup" : "Cancel") : "Retry"}
           </Button>
         )}
       </div>
