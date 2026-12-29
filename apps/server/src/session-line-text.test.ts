@@ -207,6 +207,7 @@ describe("a step", () => {
 
   test.each([
     ["mcp__whaleshark__mission_close", "Finishing up"],
+    ["mcp__whaleshark__mission_message", "Writing to another project"],
     ["whaleshark.find_tools", "Getting ready"],
     ["whaleshark__mission_part", "Planning"],
     ["whaleshark_mission_ask", "Asking you something"],

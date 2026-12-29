@@ -199,7 +199,7 @@ private fun ThreadHeading(group: ThreadItem.Heading, toggle: (() -> Unit)?) {
 private val signGap = 12.dp
 
 /** Marks the row of the thread that is open beside the list, as the open project is in its list. */
-private fun openThread(color: Color) = Modifier.drawBehind {
+private fun Modifier.openThread(color: Color) = drawBehind {
     val side = 8.dp.toPx()
     drawRoundRect(
         color,
@@ -216,7 +216,7 @@ private fun ThreadLine(thread: ThreadFacts, acts: ThreadRowActs) =
         val colors = LocalWhalesharkColors.current
         Row(
             Modifier.fillMaxWidth()
-                .then(if (thread.isOpen) openThread(fillColor()) else Modifier)
+                .then(if (thread.isOpen) Modifier.openThread(fillColor()) else Modifier)
                 .then(presses)
                 .heightIn(min = touchTarget)
                 .then(missionSide)

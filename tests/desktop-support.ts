@@ -9,9 +9,48 @@ import type { MachineServers, Machines } from "../apps/desktop/src/ssh/machines"
 import { socketCarrier } from "../apps/desktop/src/socket-carrier";
 import { readDesktop } from "../apps/web/src/desktop/desktop";
 import type { RequestOutcome } from "../apps/web/src/desktop/server";
+import type { MachineSettings } from "../apps/web/src/sessions/data";
 import { createServerSource } from "../apps/web/src/sessions/server-source";
 
 export { fastBackoff } from "../apps/desktop/src/ssh/test-support";
+
+export const initialSettings: MachineSettings = {
+  defaultPermissionMode: "full-access",
+  defaultProjectTrust: "ask",
+  newSessionAgent: null,
+  titleWriter: null,
+  worktreeFolder: null,
+  projectsFolder: null,
+  branchPrefix: "whaleshark/",
+  branchNaming: "prefix",
+  branchInstructions: "",
+  gitTextStyle: "repository",
+  gitTextRules: "",
+  pullRequestTemplate: true,
+  dropAgentCredit: false,
+  worktreeIdleDays: 14,
+  worktreeSweep: false,
+  updateAgents: false,
+  updateByItself: true,
+  continueAfterLimit: false,
+  snoozeUntilLimit: false,
+  allowPortForwardStreams: true,
+  archiveAfterMerge: "off",
+  subagentDepth: 4,
+  subagentsRunning: 4,
+  subagentFailures: 3,
+  agentSettingsAccess: "default",
+  agentAnswerScope: "started",
+  agentPreferences: {},
+  onlyModels: {},
+  agentDetails: {},
+  onlyHere: [],
+  promptSuggestions: true,
+  keepAwake: true,
+  keepRecord: true,
+  quickReplies: {},
+  usageSources: {},
+};
 
 const plain = <T>(value: T): T => structuredClone(value);
 
