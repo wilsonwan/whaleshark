@@ -1099,7 +1099,11 @@ can also press Ctrl+Z or Command+Z with the focus in the list. Read and unread m
 
 Archiving a parent takes its unarchived subagents with it. Undo brings the group back with its
 pins and any snoozes that haven't expired. It leaves separately archived subagents alone. It cannot bring
-back pull request watches. Undo after **Wake now** restores each previous snooze that still
+back pull request watches. Undo after **Unarchive** includes subagents that came back with their
+parent, even from other archive pages. It can skip a parent if it cannot tell whether archiving
+it would also put away a subagent you restored separately.
+
+Undo after **Wake now** restores each previous snooze that still
 applies, including one without a timer. Older servers may place a restored pin at the top. If a
 computer disconnects, a snooze changes or a new subagent would be archived, Undo can skip that
 session and tell you what it couldn't restore.

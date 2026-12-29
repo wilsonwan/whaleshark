@@ -570,6 +570,65 @@ describe("the Archived drawer", () => {
     await waitFor(() => expect(archivedTitles()).toEqual(["Away plan", "Local plan"]));
   });
 
+  test("Undo includes a subagent restored with its parent from an unloaded archive page", async () => {
+    const source = drawerOnly([
+      session("z"),
+      session("a", { parent: "z" }),
+      ...archivedSessions(mockArchivedPageSize - 1).map((row) => ({ ...row, archivedAt: T0 })),
+    ]);
+    await source.archive("z");
+    const { user } = renderApp({ source });
+    await user.click(drawer()!);
+    await waitFor(() => expect(archivedTitles()).toHaveLength(mockArchivedPageSize));
+    expect(source.getState()?.archived.sessions.some((row) => row.id === "a")).toBe(false);
+    expect(source.getState()?.sessions).toEqual([]);
+    fireEvent.keyDown(row("Session z"), { key: "Enter", ctrlKey: true });
+    const bar = within(screen.getByRole("toolbar", { name: "Selected sessions" }));
+    await user.click(bar.getByRole("button", { name: "Unarchive" }));
+    await screen.findByText("Session unarchived");
+    expect(source.getState()?.sessions.map((row) => row.id)).toEqual(["z", "a"]);
+    const archive = vi.spyOn(source, "archive");
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByText(/Known unarchived subagents: 1/)).toBeTruthy();
+    await user.click(dialog.getByRole("button", { name: "Archive" }));
+    await waitFor(() => expect(archive).toHaveBeenCalledExactlyOnceWith("z"));
+    expect(source.getState()?.sessions).toEqual([]);
+  });
+
+  test("Undo skips a parent when a separately restored grandchild has an unloaded parent", async () => {
+    writeSavedSetting("ask.archive", false);
+    const source = drawerOnly([
+      session("root", { archivedAt: T0 }),
+      ...archivedSessions(mockArchivedPageSize),
+      session("middle", { parent: "root", archivedAt: T0 - day }),
+      session("leaf", { parent: "middle", archivedAt: T0 - day }),
+    ]);
+    const { user } = renderApp({ source });
+    const archive = vi.spyOn(source, "archive");
+    await user.click(drawer()!);
+    await waitFor(() => expect(archivedTitles()).toHaveLength(mockArchivedPageSize));
+    fireEvent.keyDown(row("Session root"), { key: "Enter", ctrlKey: true });
+    const bar = within(screen.getByRole("toolbar", { name: "Selected sessions" }));
+    await user.click(bar.getByRole("button", { name: "Unarchive" }));
+    const undo = await screen.findByRole("button", { name: "Undo" });
+    await act(async () => {
+      await source.unarchive("leaf");
+      await source.snooze("leaf", T0 + hour);
+    });
+    expect(source.getState()?.archived.sessions.some((row) => row.id === "middle")).toBe(false);
+    await user.click(undo);
+    await waitFor(() =>
+      expect(document.querySelector("[data-notice]")?.textContent).toContain(
+        "Could not undo 1 session",
+      ),
+    );
+    expect(archive).not.toHaveBeenCalled();
+    expect(source.getState()?.sessions.find((row) => row.id === "leaf")?.snoozedUntil).toBe(
+      T0 + hour,
+    );
+  });
+
   test("selects a loaded second page even when those rows are absent from the active directory", async () => {
     const source = drawerOnly([session("a"), ...archivedSessions(23)]);
     const { user } = renderApp({ source });

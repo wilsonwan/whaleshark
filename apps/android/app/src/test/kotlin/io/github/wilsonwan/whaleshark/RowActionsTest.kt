@@ -388,7 +388,7 @@ class RowActionsTest {
         assertEquals(1, selection.result?.skipped)
     }
 
-    private fun archiveFamilyTogether() {
+    private fun archiveFamilyTogether(child: String = "b") {
         fake.sends("sessions.archive") { params ->
             val archived = params.getValue("archived").jsonPrimitive.boolean
             val stamp = 100L.takeIf { archived }
@@ -399,7 +399,7 @@ class RowActionsTest {
                 }
             )
             fake.change(
-                FakeMachine.session("b").sessionData {
+                FakeMachine.session(child).sessionData {
                     put("parent", "s")
                     put("archivedAt", stamp)
                 }
@@ -544,6 +544,51 @@ class RowActionsTest {
         assertEquals(1, selection.result?.skipped)
         assertEquals(Section.SESSIONS, target().section)
         assertEquals(Section.SESSIONS, target("new").section)
+    }
+
+    @Test
+    fun undoIncludesTheChildThatWasOutsideTheLoadedArchivePage() = runTest {
+        start()
+        fake.change(FakeMachine.session("s").sessionData { put("archivedAt", 100) })
+        archiveFamilyTogether("unloaded")
+        assertNull(directory.session("unloaded"))
+        val result = submit(pick("s").batch(RowAction.UNARCHIVE))
+        assertEquals("1 session unarchived", result.text)
+        assertEquals("This also archives 1 subagent.", result.warning)
+        assertNull(target("unloaded").row.session.archivedAt)
+        undo(result)
+        assertEquals(
+            listOf(archiveSession("s", false).params, archiveSession("s", true).params),
+            fake.params("sessions.archive"),
+        )
+        assertEquals(Section.ARCHIVED, target("unloaded").section)
+        assertNull(selection.result)
+    }
+
+    @Test
+    fun undoSkipsAParentWhenARestoredGrandchildHasAnUnloadedParent() = runTest {
+        start()
+        fake.archive("s")
+        fake.change(
+            FakeMachine.session("b").sessionData {
+                put("parent", "middle")
+                put("archivedAt", 10)
+            }
+        )
+        val result = submit(pick("s").batch(RowAction.UNARCHIVE))
+        val until = inAnHour(System.currentTimeMillis())
+        fake.change(
+            FakeMachine.session("b").sessionData {
+                put("parent", "middle")
+                put("snoozedUntil", until)
+            }
+        )
+        assertNull(directory.session("middle"))
+        undo(result)
+        assertEquals(archiveSession("s", false).params, fake.params("sessions.archive").single())
+        assertEquals(1, selection.result?.skipped)
+        assertEquals(Section.SESSIONS, target().section)
+        assertEquals(until, target("b").row.session.snoozedUntil)
     }
 
     @Test

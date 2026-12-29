@@ -82,7 +82,7 @@ internal class SessionSelection {
             )
                 return@mapNotNull null
             val tree = families.getOrPut(row.connection) { SessionBranches(source.directory) }
-            SelectedRow(row.at, target, tree.below(row.row.id), tree.missing)
+            SelectedRow(row.at, target, tree.below(row.row.id), tree.unresolved.isNotEmpty())
         }
         return SelectedSessions(selected.mapTo(mutableSetOf()) { it.at }, available)
     }
@@ -115,10 +115,9 @@ internal class SessionSelection {
     }
 }
 
-private class SessionBranches(directory: DirectorySnapshot) {
+internal class SessionBranches(directory: DirectorySnapshot) {
     private val children = mutableMapOf<String, MutableList<SessionRow>>()
-    var missing = false
-        private set
+    val unresolved = mutableSetOf<String>()
 
     init {
         for (entity in directory.entities.values) {
@@ -129,7 +128,7 @@ private class SessionBranches(directory: DirectorySnapshot) {
                 session.archivedAt == null &&
                     (above == null || directory.session(above.last()) == null)
             )
-                missing = true
+                unresolved += entity.id
             val row = directory.sessionRow(entity) ?: continue
             for (parent in above.orEmpty()) children.getOrPut(parent) { mutableListOf() }.add(row)
         }

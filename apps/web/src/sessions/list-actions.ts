@@ -152,9 +152,17 @@ export function planArchive(target: ListTarget, tree: Families): ListTarget {
   };
 }
 
-function sameActiveBranch(tree: Families, id: string, expected: readonly Session[]) {
+function sameActiveBranch(tree: Families, id: string, expected: readonly Session[], undo = false) {
   const active = branch(tree, id).filter((row) => row.archivedAt === null);
   const known = new Map(expected.map((row) => [row.id, row]));
+  const machine = tree.directory.get(id)!.machine;
+  if (undo && tree.unresolved.has(machine)) {
+    for (const [key, path] of tree.paths) {
+      if (!path.broken || known.has(key)) continue;
+      const row = tree.directory.get(key)!;
+      if (row.machine === machine && row.archivedAt === null) return false;
+    }
+  }
   return (
     active.length === known.size &&
     active.every((row) => {
@@ -162,6 +170,15 @@ function sameActiveBranch(tree: Families, id: string, expected: readonly Session
       return old && unchanged(old, row);
     })
   );
+}
+
+function restoredBranch(before: Families, latest: Families, root: Session) {
+  return branch(latest, root.id).filter((row) => {
+    if (row.archivedAt !== null || row.snoozedUntil !== null) return false;
+    const old = before.directory.get(row.id);
+    if (old) return old.archivedAt === root.archivedAt && sameRow(old, row);
+    return root.archivedAt !== null && row.created <= root.archivedAt;
+  });
 }
 
 export async function applyToList(
@@ -182,11 +199,7 @@ export async function applyToList(
     if (!tree || !stillEligible(target, action, until, tree, batch, single)) continue;
     const session = tree.directory.get(id)!;
     const before =
-      action === "archive" || action === "unarchive"
-        ? branch(tree, id).filter((row) =>
-            action === "archive" ? row.archivedAt === null : row.archivedAt !== null,
-          )
-        : [session];
+      action === "archive" ? branch(tree, id).filter((row) => row.archivedAt === null) : [session];
     const ok = await batch.run(
       session,
       action,
@@ -206,17 +219,16 @@ export async function applyToList(
     if (!ok) continue;
     const latest = liveFamily(directory, target);
     const stamp = latest?.directory.get(id)?.archivedAt;
-    const after = before.flatMap((old) => {
-      const row = latest?.directory.get(old.id);
-      if (!row || !sameRow(old, row)) return [];
-      if (
-        action === "unarchive" &&
-        (row.archivedAt !== null || old.archivedAt !== session.archivedAt)
-      )
-        return [];
-      if (action === "archive" && (row.archivedAt === null || row.archivedAt !== stamp)) return [];
-      return [row];
-    });
+    const after =
+      action === "unarchive" && latest
+        ? restoredBranch(tree, latest, session)
+        : before.flatMap((old) => {
+            const row = latest?.directory.get(old.id);
+            if (!row || !sameRow(old, row)) return [];
+            if (action === "archive" && (row.archivedAt === null || row.archivedAt !== stamp))
+              return [];
+            return [row];
+          });
     let count = 1;
     for (const row of after) {
       if (row.id !== id && selected.has(row.id) && !covered.has(row.id)) {
@@ -330,7 +342,7 @@ export async function undoList(
     }
     switch (action) {
       case "unarchive":
-        if (!sameActiveBranch(tree, change.id, change.after)) skipped += change.count;
+        if (!sameActiveBranch(tree, change.id, change.after, true)) skipped += change.count;
         else await batch.run(row, "archive", () => source.archive(id));
         break;
       case "snooze":

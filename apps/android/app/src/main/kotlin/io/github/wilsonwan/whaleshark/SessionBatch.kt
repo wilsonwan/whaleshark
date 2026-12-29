@@ -20,14 +20,23 @@ private fun DirectorySnapshot.sameBranch(
     root: SessionRow,
     expected: List<SessionRow>,
     machine: MachineSessions,
+    undo: Boolean = false,
 ): Boolean {
     if (root.session.running || root.session.hold != null) return false
-    val active = subagents(root.id).filter { it.session.archivedAt == null }
+    val branches = SessionBranches(this)
     val known = expected.associateBy { it.id }
+    if (undo && branches.unresolved.any { it != root.id && it !in known }) return false
+    val active = branches.below(root.id).filter { it.session.archivedAt == null }
     return active.size == known.size &&
         active.all {
             it.canArchive(machine) && known[it.id]?.unchanged(it) == true
         }
+}
+
+private fun SessionRow.restoredFrom(before: DirectorySnapshot, stamp: Long?): Boolean {
+    if (stamp == null || session.archivedAt != null || session.snoozedUntil != null) return false
+    val old = before.row(id) ?: return session.created <= stamp
+    return old.session.archivedAt == stamp && sameSession(old)
 }
 
 private fun SelectedRow.ready(
@@ -94,21 +103,11 @@ internal suspend fun SessionBatch.applyToRows(until: Long?): ListResult {
     for (chosen in targets) {
         if (chosen.at in covered) continue
         val target = chosen.target
-        var members = emptyList<SessionRow>()
+        lateinit var before: DirectorySnapshot
         val reply =
             target.machine.rowActions.changeSelected(target, action, until) { directory, row ->
-                if (!chosen.ready(action, directory, row)) return@changeSelected false
-                members =
-                    when (action) {
-                        RowAction.ARCHIVE -> chosen.active
-                        RowAction.UNARCHIVE ->
-                            chosen.below.filter {
-                                it.session.archivedAt == row.session.archivedAt &&
-                                    directory.row(it.id)?.unchanged(it) == true
-                            }
-                        else -> emptyList()
-                    }
-                true
+                before = directory
+                chosen.ready(action, directory, row)
             }
         if (!report.accepted(reply, action, target)) continue
         val directory = target.directory()
@@ -119,14 +118,23 @@ internal suspend fun SessionBatch.applyToRows(until: Long?): ListResult {
         covered += chosen.at
         val picked = mutableSetOf(id)
         if (directory != null && root != null && id in after) {
-            for (before in members) {
-                val row = directory.row(before.id) ?: continue
-                if (
-                    !row.sameSession(before) ||
-                        row.session.archivedAt != root.session.archivedAt ||
-                        row.session.archivedAt == before.session.archivedAt
-                )
-                    continue
+            val members =
+                when (action) {
+                    RowAction.ARCHIVE ->
+                        chosen.active.mapNotNull { old ->
+                            directory.row(old.id)?.takeIf {
+                                it.sameSession(old) &&
+                                    it.session.archivedAt != null &&
+                                    it.session.archivedAt == root.session.archivedAt
+                            }
+                        }
+                    RowAction.UNARCHIVE ->
+                        directory.subagents(id).filter {
+                            it.restoredFrom(before, target.row.session.archivedAt)
+                        }
+                    else -> emptyList()
+                }
+            for (row in members) {
                 after[row.id] = row
                 val at = SessionAt(chosen.at.connection, row.id)
                 if (at in selected && covered.add(at)) picked += row.id
@@ -232,6 +240,7 @@ internal class ListResult(
                                     live,
                                     change.after.values.filter { it.id != live.id },
                                     target.machine,
+                                    undo = true,
                                 )
                         RowAction.PIN ->
                             saved.session.pinnedAt != null &&
