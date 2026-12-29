@@ -80,6 +80,8 @@ function pastDeadline(schedule: Schedule, dueAt: number, now: number) {
 }
 
 const tooLate = "it did not run, its time was more than 12 hours ago";
+const passedInArchive = "its time passed while its session was archived";
+const noNextTime = "its next time cannot be worked out on this computer. Choose its times again";
 
 const changedMeanwhile = () =>
   new MethodError(errorCode.conflict, "The automation changed in the meantime");
@@ -185,13 +187,50 @@ export class Schedules {
     this.#options.log(`Schedule ${run.schedule} ${run.outcome} due at ${run.dueAt}${detail}`);
   }
 
+  /** Runs in the caller's transaction. What it returns publishes the change and is for after the commit. */
   archive(sessions: string[]) {
     const now = this.#clock.now();
     const changed = sessions.flatMap((id) => this.#store.archive(id, now));
+    return () => this.#announce(changed);
+  }
+
+  /** Runs in the caller's transaction. What it returns publishes the change and is for after the commit. */
+  unarchive(sessions: string[]) {
+    const now = this.#clock.now();
+    const lines: string[] = [];
+    const changed = sessions.flatMap((id) => this.#store.offByArchiving(id));
+    for (const schedule of changed) {
+      const { time } = schedule.trigger;
+      if (time.kind === "once" && time.at <= now) {
+        this.#turnOff(schedule, passedInArchive);
+        continue;
+      }
+      let nextDueAt: number | null;
+      try {
+        nextDueAt = nextTime(time, now);
+      } catch (error) {
+        this.#turnOff(schedule, noNextTime);
+        const problem = error instanceof Error ? error.message : String(error);
+        lines.push(`Schedule ${schedule.id} stays off after its session came back: ${problem}`);
+        continue;
+      }
+      this.#store.save({
+        ...schedule,
+        enabled: true,
+        nextDueAt,
+        updatedAt: Math.max(now, schedule.updatedAt + 1),
+        disabledReason: null,
+      });
+    }
     return () => {
-      for (const id of changed) this.#publish(id);
-      if (changed.length) this.#rearm();
+      for (const line of lines) this.#options.log(line);
+      this.#announce(changed.map(({ id }) => id));
     };
+  }
+
+  #announce(changed: string[]) {
+    for (const id of changed) this.#publish(id);
+    if (changed.length) this.#rearm();
   }
 
   #target(target: Schedule["target"], creator: Schedule["createdBy"]) {

@@ -14,6 +14,7 @@ import {
   type PermissionMode,
 } from "@whaleshark/protocol";
 import { clientHello } from "../test-support.ts";
+import { goOnAfterMs } from "../cut-off.ts";
 import { Directory } from "../directory.ts";
 import { PatientDatabase, fullBelow } from "../full-disk.ts";
 import { migrations } from "../migrations.ts";
@@ -627,8 +628,10 @@ test("limits of 5 per creator, 20 by agents and 100 total include disabled sched
   });
 });
 
-test("archiving disables the creator's schedules atomically, a person can re-enable them", async () => {
-  const { db, sessions, agent, start, create, read, run, schedules, clock, directory } = setup();
+const awayReason = "its session is archived. It turns on again when the session is brought back";
+
+test("archiving disables the creator's schedules atomically, bringing it back enables them", async () => {
+  const { db, sessions, agent, start, create, read, run, clock, directory } = setup();
   const session = start();
   const id = await create(self(session), session);
   const personal = await create(self(session));
@@ -648,7 +651,7 @@ test("archiving disables the creator's schedules atomically, a person can re-ena
   expect(read(id).updatedAt).toBeGreaterThan(beforeArchive);
   expect(read(id)).toMatchObject({
     enabled: false,
-    disabledReason: "the session that made it was archived",
+    disabledReason: awayReason,
     nextDueAt: null,
   });
   expect(directory.get("schedule", id)?.data).toMatchObject({ enabled: false, nextDueAt: null });
@@ -658,14 +661,259 @@ test("archiving disables the creator's schedules atomically, a person can re-ena
   });
   expect(read(personal).enabled).toBe(true);
   await expect(create(self(session), session)).rejects.toMatchObject({ code: "session_archived" });
+  const whileArchived = read(id).updatedAt;
+  const { seq } = directory;
+  db.exec("CREATE TRIGGER refuse BEFORE UPDATE ON schedules BEGIN SELECT RAISE(ABORT,'full'); END");
+  await expect(sessions.archive({ session, archived: false })).rejects.toThrow("full");
+  expect(sessions.isArchived(session)).toBe(true);
+  expect(read(id)).toMatchObject({ enabled: false, updatedAt: whileArchived });
+  expect(directory.seq).toBe(seq);
+  db.exec("DROP TRIGGER refuse");
   await sessions.archive({ session, archived: false });
-  expect(read(id).enabled).toBe(false);
-  await schedules.update({ id, enabled: true });
   expect(read(id)).toMatchObject({
     enabled: true,
     disabledReason: null,
     nextDueAt: clock.now() + 15 * minute,
   });
+  expect(read(id).updatedAt).toBeGreaterThan(whileArchived);
+});
+
+test.each([false, true])(
+  "each kind of time goes on from now when its session is back (restart %s)",
+  async (restart) => {
+    const first = setup();
+    const { clock, db, create, start } = first;
+    const session = start();
+    const make = (trigger: ParsedParams<"schedules.create">["trigger"]) =>
+      create({ ...self(session), trigger }, session);
+    const [repeated, eachDay, ahead, past] = [
+      await make(every()),
+      await make(daily),
+      await make(once(clock.now() + 60 * 24 * hour)),
+      await make(once(clock.now() + hour)),
+    ];
+    const ids = [repeated, eachDay, ahead, past];
+    const atOnce = first.read(ahead).nextDueAt;
+    await first.sessions.archive({ session, archived: true });
+    const off = ids.map(first.read);
+    for (const schedule of off)
+      expect(schedule).toMatchObject({
+        enabled: false,
+        nextDueAt: null,
+        disabledReason: awayReason,
+      });
+    clock.advance(30 * 24 * hour + 7 * minute);
+    await tick();
+    if (restart) await first.sessions.close();
+    const { sessions, directory, read, rows, items } = restart ? setup(db, clock) : first;
+    await sessions.archive({ session, archived: false });
+    await tick();
+    const now = clock.now();
+    expect(ids.map(read)).toMatchObject([
+      { enabled: true, disabledReason: null, nextDueAt: now + 15 * minute },
+      { enabled: true, disabledReason: null },
+      { enabled: true, disabledReason: null, nextDueAt: atOnce },
+      {
+        enabled: false,
+        nextDueAt: null,
+        disabledReason: "its time passed while its session was archived",
+      },
+    ]);
+    const nextDay = read(eachDay).nextDueAt!;
+    expect(nextDay).toBeGreaterThan(now);
+    expect(nextDay).toBeLessThanOrEqual(now + 24 * hour);
+    ids.forEach((id, index) => {
+      const { enabled, nextDueAt, updatedAt } = read(id);
+      expect(updatedAt).toBeGreaterThan(off[index]!.updatedAt);
+      expect(directory.get("schedule", id)?.data).toEqual({
+        enabled,
+        nextDueAt,
+        updatedAt,
+        lastRun: null,
+      });
+      expect(rows(id)).toEqual([]);
+    });
+    expect(items(session)).toEqual([]);
+    clock.advance(15 * minute);
+    await tick();
+    expect(rows(repeated)).toMatchObject([
+      { manual: false, outcome: "sent", dueAt: now + 15 * minute },
+    ]);
+  },
+);
+
+test("archiving and bringing back leave alone what would not have run", async () => {
+  const { clock, db, agent, create, start, read, rows, schedules, sessions } = setup();
+  const session = start();
+  const finished = await create(
+    { ...self(session), trigger: once(clock.now() + 2 * minute) },
+    session,
+  );
+  clock.advance(2 * minute);
+  await tick();
+  agent.report({ type: "turn-ended", outcome: "done" });
+  const byHand = await create(self(session), session);
+  await schedules.update({ id: byHand, enabled: false });
+  const other = await create(self(session), session);
+  const older = await create(self(session), session);
+  const turnOff = db.prepare(
+    "UPDATE schedules SET enabled=0,next_due_at=NULL,disabled_reason=? WHERE id=?",
+  );
+  turnOff.run("its session no longer exists", other);
+  turnOff.run("the session that made it was archived", older);
+  const ids = [finished, byHand, other, older];
+  const before = ids.map(read);
+  expect(before[0]).toMatchObject({ enabled: true, nextDueAt: null });
+  clock.advance(minute);
+  await sessions.archive({ session, archived: true });
+  expect(ids.map(read)).toEqual(before);
+  clock.advance(hour);
+  await sessions.archive({ session, archived: false });
+  clock.advance(hour);
+  await tick();
+  expect(ids.map(read)).toEqual(before);
+  expect(rows(finished)).toHaveLength(1);
+});
+
+test("what a person changes while the session is archived counts when it is back", async () => {
+  const { clock, create, start, read, schedules, sessions } = setup();
+  const session = start();
+  const [changed, on, off] = [
+    await create(self(session), session),
+    await create(self(session), session),
+    await create(self(session), session),
+  ];
+  await sessions.archive({ session, archived: true });
+  await schedules.update({ id: changed, trigger: every(45), prompt: "The new text" });
+  for (const id of [on, off]) await schedules.update({ id, enabled: true });
+  await schedules.update({ id: off, enabled: false });
+  const before = [on, off].map(read);
+  clock.advance(minute);
+  await sessions.archive({ session, archived: false });
+  expect(read(changed)).toMatchObject({
+    enabled: true,
+    prompt: "The new text",
+    nextDueAt: clock.now() + 45 * minute,
+  });
+  expect([on, off].map(read)).toEqual(before);
+  expect(before[1]).toMatchObject({ enabled: false, disabledReason: null });
+});
+
+test("a message that brings a session back turns its automations on", async () => {
+  const { clock, db, create, start, read, sessions, directory, agent, latest } = setup();
+  const session = start();
+  const id = await create(self(session), session);
+  await sessions.archive({ session, archived: true });
+  clock.advance(hour);
+  sessions.send({ session, text: "Go on" });
+  const nextDueAt = clock.now() + 15 * minute;
+  expect(sessions.isArchived(session)).toBe(false);
+  expect(read(id)).toMatchObject({ enabled: true, disabledReason: null, nextDueAt });
+  expect(directory.get("schedule", id)?.data).toMatchObject({ enabled: true, nextDueAt });
+  await tick();
+  agent.report({ type: "turn-ended", outcome: "done" });
+  clock.advance(15 * minute);
+  await tick();
+  expect(latest(id)).toMatchObject({ outcome: "sent", dueAt: nextDueAt });
+  expect(db.prepare("SELECT count(*) n FROM queue_entries").get()?.n).toBe(0);
+});
+
+test("a message that waits behind an earlier instruction also brings the automations back", async () => {
+  const first = setup();
+  const { clock, db, agent, sessions, directory } = first;
+  const session = first.start();
+  const id = await first.create(self(session), session);
+  sessions.send({ session, text: "Go" });
+  await tick();
+  agent.report({
+    type: "request",
+    key: "add",
+    denyStops: true,
+    details: {
+      kind: "approval",
+      title: "Run a command",
+      reason: null,
+      subject: { kind: "command", command: "make" },
+      choices: [
+        { id: "yes", label: "Allow", allows: true },
+        { id: "no", label: "Deny", allows: false },
+      ],
+    },
+  });
+  sessions.answer({
+    session,
+    request: directory.get("session", session)!.data.request!.id,
+    answer: { kind: "approval", choice: "no", instead: "Use the other one" },
+  });
+  await tick();
+  const next = setup(db, clock);
+  next.sessions.goOnAfterRestart();
+  next.sessions.setHold(session, undefined);
+  await next.sessions.archive({ session, archived: true });
+  expect(next.read(id)).toMatchObject({ enabled: false, disabledReason: awayReason });
+  next.sessions.send({ session, text: "Then test it" });
+  expect(next.sessions.queue({ session }).entries).toMatchObject([{ text: "Then test it" }]);
+  expect(next.sessions.isArchived(session)).toBe(false);
+  expect(next.sessions.size).toBe(1);
+  const nextDueAt = clock.now() + 15 * minute;
+  expect(next.read(id)).toMatchObject({ enabled: true, disabledReason: null, nextDueAt });
+  expect(next.directory.get("schedule", id)?.data).toMatchObject({ enabled: true, nextDueAt });
+  clock.advance(goOnAfterMs);
+  await tick();
+  expect(next.items(session)).toContainEqual(
+    expect.objectContaining({ kind: "user", text: "Use the other one" }),
+  );
+});
+
+test("a child brings its automations back with its parent, one archived before stays off", async () => {
+  const { db, create, start, read, sessions } = setup();
+  const [parent, child, earlier, other] = [start(), start(), start(), start()];
+  const make = (session: string) => create(self(session), session);
+  const [ofParent, ofChild, ofEarlier, ofOther] = [
+    await make(parent),
+    await make(child),
+    await make(earlier),
+    await make(other),
+  ];
+  await sessions.close();
+  const setParent = db.prepare("UPDATE sessions SET parent_id=? WHERE id=?");
+  for (const id of [child, earlier]) setParent.run(parent, id);
+  const next = setup(db);
+  const untouched = read(ofOther);
+  await next.sessions.archive({ session: earlier, archived: true });
+  await next.sessions.archive({ session: parent, archived: true });
+  for (const id of [ofParent, ofChild, ofEarlier])
+    expect(next.read(id)).toMatchObject({ enabled: false, disabledReason: awayReason });
+  await next.sessions.archive({ session: parent, archived: false });
+  for (const id of [ofParent, ofChild])
+    expect(next.read(id)).toMatchObject({ enabled: true, disabledReason: null });
+  expect(next.read(ofEarlier)).toMatchObject({ enabled: false, disabledReason: awayReason });
+  expect(next.read(ofOther)).toEqual(untouched);
+});
+
+test("an unknown time zone keeps the automation off and not the session", async () => {
+  const { db, create, start, read, sessions, logs } = setup();
+  const session = start();
+  const lost = await create({ ...self(session), trigger: daily }, session);
+  const known = await create(self(session), session);
+  await sessions.archive({ session, archived: true });
+  const { updatedAt } = read(lost);
+  db.prepare(
+    "UPDATE schedules SET definition=json_set(definition,'$.trigger.time.zone','Lost/Zone') WHERE id=?",
+  ).run(lost);
+  logs.length = 0;
+  await sessions.archive({ session, archived: false });
+  expect(sessions.isArchived(session)).toBe(false);
+  expect(read(known).enabled).toBe(true);
+  expect(read(lost)).toMatchObject({
+    enabled: false,
+    nextDueAt: null,
+    disabledReason: "its next time cannot be worked out on this computer. Choose its times again",
+  });
+  expect(read(lost).updatedAt).toBeGreaterThan(updatedAt);
+  expect(logs.filter((line) => line.startsWith("Schedule "))).toEqual([
+    `Schedule ${lost} stays off after its session came back: Unknown time zone`,
+  ]);
 });
 
 test.each([false, true])(

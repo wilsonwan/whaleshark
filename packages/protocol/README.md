@@ -3367,7 +3367,16 @@ An agent creator also appears as `startedBy` and limits the new session
 to the lower of its saved and current permission modes. A target with
 `kind: "self"` takes a top-level `session`. A running turn gets a queued
 follow-up. Archived sessions are skipped. A missing session disables the
-schedule. Archiving an agent creator disables its schedules.
+schedule.
+
+Archiving an agent creator disables those of its schedules that are
+enabled and have a `nextDueAt`, with a `disabledReason` that says they
+turn on again with the session. Every way to unarchive that session
+enables exactly those again, counted from that moment. A schedule that
+was disabled for another reason, or that a person switched on or off in
+the meantime, keeps its state. Missed times leave no runs. A
+`once` whose time has passed, or a schedule whose next time cannot be
+worked out, stays disabled with a reason that says so.
 
 An agent switch fails with `session_busy` while a scheduled delivery to
 that session waits for a slot or starts. If delivery reaches the session

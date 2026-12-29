@@ -158,4 +158,9 @@ The computer with the server must be on. A run that is more than 12 hours late i
 A one-time automation that a restart of the server cuts off runs once more after the restart. When it
 cannot run any more, it turns itself off and says why.
 
+When you archive a session, the automations that it made turn off. Bring the session back, or write to
+it, and those that were on turn on again. Times that passed in the meantime are not made up for. A
+one-time automation whose time has passed stays off and says why. One that you turned off yourself
+stays off.
+
 Each run uses your account with the agent, like a session you start yourself.
