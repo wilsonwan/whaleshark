@@ -1,6 +1,7 @@
 import type { ApprovalSubject, FileChange } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
-import { askWords } from "./request-words.ts";
+import { ownToolName } from "./own-tools.ts";
+import { askWords, ownApproval } from "./request-words.ts";
 
 const asks = (subject: ApprovalSubject, title = "Use a tool") => askWords({ subject, title });
 const change = (path: string, kind: FileChange["change"] = "modified", oldPath?: string) => ({
@@ -55,4 +56,124 @@ test("a tool says what it does, in its own question when it has a good one", () 
   expect(tool("deploy", null, "Deploy\u200b?")).toBe("Use deploy?");
   expect(tool("de\nploy")).toBe("Use this tool?");
   expect(tool("Read", { file_path: 1 })).toBe("Read this file?");
+});
+
+const titles: Record<string, string> = {
+  mission_start_session: "Start a thread",
+  mission_follow_up: "Go on in a thread",
+  schedule_create: "Create an automation",
+  session_send: "Send a message to another session",
+};
+const longName =
+  "The menu for every day of the week, with prices, pictures and what nobody can eat of it";
+const secret = "s3cret-".repeat(12);
+const threads: Record<string, string> = {
+  menu: "Write the menu",
+  long: longName,
+  key: `Use ${secret}`,
+  hidden: "Write\u202e the menu",
+  money: "Costs $& and $1 “now”",
+};
+const own = (name: string, input: object | string | null) =>
+  ownApproval(
+    {
+      kind: "tool",
+      name,
+      input: input === null || typeof input === "string" ? input : JSON.stringify(input),
+    },
+    {
+      toolTitle: (tool) => (Object.hasOwn(titles, tool) ? titles[tool] : undefined),
+      threadTitle: (id) => (Object.hasOwn(threads, id) ? threads[id] : undefined),
+      scrub: (text) => text.replaceAll(secret, "[secret]"),
+    },
+  );
+const ownAsks = (name: string, input: object | null = null) =>
+  own("mcp__whaleshark__" + name, input)?.asks;
+
+test.each([
+  ["mission_start_session", { part: "menu", text: "Go" }, "Start the thread “Write the menu”?"],
+  ["mission_start_session", { title: "Cups" }, "Start a new thread, “Cups”?"],
+  [
+    "mission_start_session",
+    { title: "After [Write the menu](thread:menu)" },
+    "Start a new thread, “After Write the menu”?",
+  ],
+  ["mission_start_session", { part: "gone", title: "Cups" }, "Start a thread?"],
+  ["mission_start_session", { part: 1, title: "Cups" }, "Start a thread?"],
+  ["mission_start_session", { title: "Cu\u200bps" }, "Start a thread?"],
+  ["mission_start_session", { title: "Cups\nMugs" }, "Start a thread?"],
+  ["mission_start_session", { part: "hidden" }, "Start a thread?"],
+  ["mission_start_session", null, "Start a thread?"],
+  ["mission_follow_up", { thread: "menu" }, "Write to the thread “Write the menu”?"],
+  ["mission_follow_up", { thread: "money" }, "Write to the thread “Costs $& and $1 “now””?"],
+  ["mission_follow_up", { thread: "gone" }, "Go on in a thread?"],
+  ["mission_follow_up", { title: "Cups" }, "Go on in a thread?"],
+  ["schedule_create", { title: "Cups", part: "menu" }, "Create an automation?"],
+  ["session_send", { session: "menu" }, "Send a message to another session?"],
+])("%s with %o is asked in plain words", (name, input, asked) => {
+  expect(ownAsks(name, input)).toBe(asked);
+});
+
+test("a long name is cut in the question, and whole in the input", () => {
+  const asked = own("whaleshark.mission_follow_up", { thread: "long", text: "Go" });
+  expect(asked?.asks).toBe(`Write to the thread “${longName.slice(0, 79)}…”?`);
+  expect(asked?.subject.input).toBe(JSON.stringify({ thread: longName, text: "Go" }));
+  const title = "🐋".repeat(81);
+  expect(ownAsks("mission_start_session", { title })).toBe(
+    `Start a new thread, “${"🐋".repeat(79)}…”?`,
+  );
+});
+
+test("a secret in a name is replaced before the name is cut", () => {
+  const asked = own("whaleshark.mission_follow_up", { thread: "key" });
+  expect(asked?.asks).toBe("Write to the thread “Use [secret]”?");
+  expect(asked?.subject.input).toBe('{"thread":"Use [secret]"}');
+  expect(ownAsks("mission_start_session", { title: `Use ${secret}` })).toBe(
+    "Start a new thread, “Use [secret]”?",
+  );
+});
+
+test("only the id gives way to the name in the input", () => {
+  const name = "whaleshark.mission_follow_up";
+  const written = String.raw`{"text":"menu \u200b \"thread\":\"menu\"","thread":"menu"}`;
+  const shown = String.raw`{"text":"menu \u200b \"thread\":\"menu\"","thread":"Write the menu"}`;
+  expect(own(name, written)?.subject).toEqual({ kind: "tool", name, input: shown });
+  expect(own(name, '{ "thread": "menu" }')?.subject.input).toBe('{"thread":"Write the menu"}');
+  for (const [tool, input] of [
+    [name, { thread: "gone", part: "menu" }],
+    ["whaleshark.mission_start_session", { title: "Cups", thread: "menu" }],
+    ["whaleshark.session_send", { part: "menu", thread: "menu" }],
+  ] as const)
+    expect(own(tool, input)?.subject.input).toBe(JSON.stringify(input));
+});
+
+test("our own tools are found in the names that agents give them, and no others", () => {
+  for (const before of [
+    "mcp__whaleshark__",
+    "whaleshark.",
+    "whaleshark__",
+    "whaleshark_",
+    "whaleshark0123456789abcdef0123-",
+  ]) {
+    expect(ownToolName(before + "mission_follow_up")).toBe("mission_follow_up");
+    expect(own(before + "mission_follow_up", { thread: "menu" })?.asks).toBe(
+      "Write to the thread “Write the menu”?",
+    );
+    expect(own(before + "create_issue", null)).toBeUndefined();
+    expect(own(before + "mission_follow_up_now", null)).toBeUndefined();
+  }
+  for (const name of [
+    "mission_follow_up",
+    "tracker.mission_follow_up",
+    "mcp__tracker__mission_follow_up",
+    "mcp__whaleshark-notes__mission_follow_up",
+    "whaleshark-notes.mission_follow_up",
+    "whaleshark-mission_follow_up",
+    "whaleshark0123-mission_follow_up",
+    "my_whaleshark.mission_follow_up",
+  ])
+    expect(own(name, { thread: "menu" }), name).toBeUndefined();
+  expect(tool("mcp__whaleshark-notes__create_issue")).toBe(
+    "Use create_issue from whaleshark-notes?",
+  );
 });

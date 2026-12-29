@@ -769,8 +769,9 @@ function serverHandlers(
     readSettings: (from, names) => settings.read(sessions.settingsScrub(from), names),
     updateSettings: (from, values) => settings.update(sessions.settingsCaller(from), values),
   });
+  const catalogue = catalogueOf(options.tools);
   const sessionTools = parts.tools.serve({
-    catalogue: catalogueOf(options.tools),
+    catalogue,
     browser: () => browser,
     visuals: () => visuals,
     forge: () => toolForge,
@@ -797,6 +798,8 @@ function serverHandlers(
     limitSettings: (session) => missions.limitSettings(session, settings.values),
     computerName: () => parts.machine.shown.name,
     linkedName: (id) => linkedWork.computers.nameOf?.(id),
+    toolTitle: (tool) => catalogue.entries.get(tool)?.title,
+    threadTitle: (session, thread) => missions.threadTitle(session, thread),
     titleWriter: () => settings.values.titleWriter,
     titleApi,
     writerChecks: checks,

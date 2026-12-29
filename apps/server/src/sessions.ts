@@ -173,7 +173,7 @@ import {
 } from "./timeline.ts";
 import { filesOnly } from "./files-only.ts";
 import { filesLine, requestFiles } from "./files-together.ts";
-import { askWords, startApproval, type RequestContext } from "./request-words.ts";
+import { askWords, ownApproval, startApproval, type RequestContext } from "./request-words.ts";
 import { placedBefore, RemovedEntries } from "./removed-entries.ts";
 import { LineFeed, RestingLines } from "./session-line.ts";
 import {
@@ -380,6 +380,10 @@ export interface SessionsOptions {
   /** The name of this computer that people see. */
   computerName?: () => string | undefined;
   linkedName?: (id: string) => string | undefined;
+  /** What a tool of our own server is called, when there is one of that name. */
+  toolTitle?: (tool: string) => string | undefined;
+  /** The name of a thread, by the id that an agent of the session gives for its project. */
+  threadTitle?: (session: string, thread: string) => string | undefined;
   titleWriter?: () => TitleWriter | null | undefined;
   writerChecks?: Pick<AgentChecks, "get">;
   /** Whether an agent can start a session now. Rejects for one that is turned off. */
@@ -6294,7 +6298,15 @@ export class Sessions implements ToolSessions {
           projectName: (id) => this.#options.projects.get(id)?.name,
           computerName: (id) => this.#options.linkedName?.(id),
         });
-    const asks = live.secrets.scrub(start?.asks ?? askWords(details, context));
+    const own = context?.more
+      ? undefined
+      : ownApproval(details.subject, {
+          toolTitle: (tool) => this.#options.toolTitle?.(tool),
+          threadTitle: (id) => this.#options.threadTitle?.(live.record.id, id),
+          scrub: (text) => live.secrets.scrub(text),
+        });
+    const shown = start ?? own;
+    const asks = live.secrets.scrub(start?.asks ?? own?.asks ?? askWords(details, context));
     const { kind, title, ...rest } = details;
     const files = filesOnly(details, this.#folder(live), context);
     const hidden = files.reads !== undefined && live.secrets.scrub(files.reads) !== files.reads;
@@ -6303,7 +6315,7 @@ export class Sessions implements ToolSessions {
       title,
       ...(context?.more && { more: context.more }),
       ...rest,
-      ...(start && { subject: start.subject }),
+      ...(shown && { subject: shown.subject }),
       asks,
       ...(!hidden && files),
     };
