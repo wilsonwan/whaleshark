@@ -1,0 +1,276 @@
+package io.github.wilsonwan.whaleshark
+
+import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
+import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.MissionAsk
+import io.github.wilsonwan.whaleshark.protocol.MissionDetail
+import io.github.wilsonwan.whaleshark.protocol.MissionPart
+import io.github.wilsonwan.whaleshark.protocol.PartState
+import io.github.wilsonwan.whaleshark.protocol.SessionState
+import io.github.wilsonwan.whaleshark.theme.ColorTokens
+
+/** The groups in the order of the page. */
+internal enum class ThreadGroup(val title: String, val folded: Boolean = false) {
+    PINNED("Pinned"),
+    WAITING("Waiting on you"),
+    REVIEW("Ready for review"),
+    WORKING("Working"),
+    IDLE("Idle"),
+    SUGGESTED("Suggested"),
+    RESOLVED("Resolved", folded = true),
+    ARCHIVED("Archived", folded = true),
+}
+
+internal enum class ThreadState(val group: ThreadGroup) {
+    WAITING(ThreadGroup.WAITING),
+    REVIEW(ThreadGroup.REVIEW),
+    WORKING(ThreadGroup.WORKING),
+    IDLE(ThreadGroup.IDLE),
+    SUGGESTED(ThreadGroup.SUGGESTED),
+    RESOLVED(ThreadGroup.RESOLVED),
+    ARCHIVED(ThreadGroup.ARCHIVED),
+}
+
+internal class ThreadSession(val id: String, val session: EntityData.Session) {
+    val asks
+        get() = session.state == SessionState.NEEDS_YOU && session.archivedAt == null
+
+    val at
+        get() = session.request?.at ?: session.lastActivity
+}
+
+private val oldestFirst = compareBy<ThreadSession>({ it.at }, { it.id })
+
+/** One part of a project with the sessions that work on it. */
+internal class MissionThread(
+    val part: MissionPart,
+    /** The id of its own session, also when the directory does not list it. */
+    val own: String?,
+    val session: EntityData.Session?,
+    sessions: List<ThreadSession>,
+    /** What the coordinator asks about it. */
+    val asks: List<MissionAsk>,
+) {
+    val id
+        get() = part.id
+
+    /** The sessions that wait for an answer, the longest waiting first. */
+    val requests = sessions.filter { it.asks }.sortedWith(oldestFirst)
+
+    private val live =
+        (sessions.map { it.session } + listOfNotNull(session)).filter { it.archivedAt == null }
+    private val asking = live.filter { it.state == SessionState.NEEDS_YOU }
+    private val works = live.any { it.state == SessionState.WORKING || it.hold != null }
+    private val stopsAtLimit = session?.state == SessionState.ERROR && session.limitAction != null
+    private val failed = session?.state == SessionState.ERROR && !stopsAtLimit
+    private val queues =
+        session != null && session.state != SessionState.STOPPED && (session.queue?.count ?: 0) > 0
+
+    val state =
+        when {
+            own != null && (session == null || session.archivedAt != null) -> ThreadState.ARCHIVED
+            part.state == PartState.DONE && !works && asking.isEmpty() -> ThreadState.RESOLVED
+            own == null -> ThreadState.SUGGESTED
+            failed || asking.isNotEmpty() || asks.any { !it.look } -> ThreadState.WAITING
+            works || stopsAtLimit || queues -> ThreadState.WORKING
+            session?.pullRequest?.state == "open" || asks.isNotEmpty() -> ThreadState.REVIEW
+            else -> ThreadState.IDLE
+        }
+
+    val group =
+        if (session?.pinnedAt != null && !state.group.folded) ThreadGroup.PINNED else state.group
+
+    /** When it was last active, in milliseconds since the epoch. */
+    val active = session?.lastActivity?.takeIf { state != ThreadState.RESOLVED } ?: part.updatedAt
+
+    /** Since when it waits for the person, or else when it was last active. */
+    val since =
+        if (state != ThreadState.WAITING) active
+        else (requests.map { it.at } + asks.filter { !it.look }.map { it.at }).minOrNull() ?: active
+
+    val unread
+        get() = session?.unread == true && state != ThreadState.RESOLVED
+
+    val linked = session?.linked()?.takeUnless { it.issuesOnly || state == ThreadState.RESOLVED }
+
+    /** What stands below its name, or null when there is nothing to say. */
+    fun line(): Status? {
+        if (state == ThreadState.RESOLVED) return null
+        val asks = requests.firstOrNull()?.session ?: asking.firstOrNull()
+        val words =
+            session?.line?.text?.oneLine()?.ifBlank { null }
+                ?: part.note.oneLine().ifBlank { null }
+                ?: part.pulls.joinToString { "#$it" }.ifEmpty { null }
+        return with(ColorTokens) {
+            when {
+                asks != null -> Status(asks.saying().orEmpty(), statusApprBadgeFg)
+                failed -> Status("Stopped with an error", statusError)
+                stopsAtLimit -> Status("Waits for the usage limit", textMuted)
+                session?.state == SessionState.STOPPED -> Status("Stopped", textMuted)
+                else -> words?.let { Status(it, textMuted) }
+            }
+        }
+    }
+
+    /** What a screen reader says for its row. */
+    fun label(now: Long): String {
+        val age = lasting(now - since).let { if (it == JUST_NOW) it else "$it ago" }
+        return listOfNotNull(
+                part.title.oneLine(),
+                state.group.title.lowercase(),
+                line()?.words,
+                "unread".takeIf { unread },
+                linked?.label,
+                age.takeIf { state != ThreadState.SUGGESTED },
+            )
+            .joinToString { revealHidden(it).text }
+    }
+}
+
+internal class MissionThreads(
+    /** In the order of the plan. */
+    val threads: List<MissionThread>,
+    /** The session of the coordinator while it asks for something. */
+    val coordinator: ThreadSession?,
+    /** The other sessions that wait for an answer and belong to no thread. */
+    val strays: List<ThreadSession>,
+    /** What the coordinator asks that names no thread. */
+    val asks: List<MissionAsk>,
+)
+
+/** The threads of a project, with one pass over the sessions of the [directory]. */
+internal fun missionThreads(detail: MissionDetail, directory: DirectorySnapshot): MissionThreads {
+    val mission = detail.mission.id
+    val byPart = HashMap<String?, MutableList<ThreadSession>>()
+    for (entity in directory.entities.values) {
+        val session = entity.data as? EntityData.Session ?: continue
+        val of = session.mission?.takeIf { it.id == mission } ?: continue
+        byPart.getOrPut(of.part) { mutableListOf() } += ThreadSession(entity.id, session)
+    }
+    val parts = detail.parts.mapTo(HashSet()) { it.id }
+    val partOf = HashMap<String, String>()
+    for (part in detail.parts) {
+        part.session?.let { partOf[it] = part.id }
+        for (one in byPart[part.id].orEmpty()) partOf[one.id] = part.id
+    }
+    val asks =
+        detail.asks.groupBy { ask -> ask.part?.takeIf { it in parts } ?: partOf[ask.session] }
+    val threads =
+        detail.parts.map { part ->
+            val sessions = byPart[part.id].orEmpty()
+            val newest =
+                sessions
+                    .filter { it.session.parent == null }
+                    .maxWithOrNull(compareBy({ it.session.created }, { it.id }))
+            val own = part.session ?: newest?.id
+            val session = own?.let(directory::session)?.data as? EntityData.Session
+            MissionThread(part, own, session, sessions, asks[part.id].orEmpty())
+        }
+    val others =
+        byPart
+            .filterKeys { it !in parts }
+            .flatMap { (_, sessions) -> sessions.filter { it.asks } }
+            .sortedWith(oldestFirst)
+    val coordinator = directory.mission(mission)?.session ?: detail.mission.session
+    return MissionThreads(
+        threads,
+        others.find { it.id == coordinator },
+        others.filter { it.id != coordinator },
+        asks[null].orEmpty(),
+    )
+}
+
+/** What the list draws by itself. The key stays while it moves to another group. */
+internal sealed interface ThreadItem {
+    val key: String
+
+    class Heading(val group: ThreadGroup, val count: Int, val open: Boolean) : ThreadItem {
+        override val key = "threads-$group"
+    }
+
+    class Thread(val thread: MissionThread) : ThreadItem {
+        override val key = "thread-${thread.id}"
+    }
+
+    /** A request of a session, which stands below its [thread] if it has one. */
+    class Request(val asking: ThreadSession, val thread: MissionThread?) : ThreadItem {
+        override val key = "request-${asking.id}"
+    }
+
+    /** An ask of the coordinator about [thread], which may stand [below] it. */
+    class Asked(val ask: MissionAsk, val thread: MissionThread?, val below: Boolean) : ThreadItem {
+        override val key = "ask-${ask.id}"
+    }
+
+    class Coordinator(val at: Long) : ThreadItem {
+        override val key = "coordinator-asks"
+    }
+}
+
+/** A row with what stands below it. */
+internal class ThreadRow(val at: Long, val id: String, val items: List<ThreadItem>)
+
+internal class ThreadSection(val group: ThreadGroup, val rows: List<ThreadRow>) {
+    /** Whether it is open until the person folds it. A request is never folded away by itself. */
+    fun opens(archived: Boolean) =
+        !group.folded ||
+            archived && group == ThreadGroup.ARCHIVED ||
+            rows.any { row -> row.items.any { it is ThreadItem.Request } }
+}
+
+private fun MissionThread.asksBelow() = state == ThreadState.WAITING || state == ThreadState.REVIEW
+
+private fun MissionThread.row(): ThreadRow {
+    val items = buildList {
+        add(ThreadItem.Thread(this@row))
+        for (asking in requests) add(ThreadItem.Request(asking, this@row))
+        if (asksBelow()) for (ask in asks) add(ThreadItem.Asked(ask, this@row, below = true))
+    }
+    return ThreadRow(if (group == ThreadGroup.WAITING) since else active, id, items)
+}
+
+private fun MissionAsk.row(thread: MissionThread?) =
+    ThreadRow(at, id, listOf(ThreadItem.Asked(this, thread, below = false)))
+
+/** The groups that have rows. */
+internal fun MissionThreads.sections(): List<ThreadSection> {
+    val rows = ThreadGroup.entries.associateWith { mutableListOf<ThreadRow>() }
+    fun add(group: ThreadGroup, row: ThreadRow) = rows.getValue(group).add(row)
+    fun add(ask: MissionAsk, thread: MissionThread?) =
+        add(if (ask.look) ThreadGroup.REVIEW else ThreadGroup.WAITING, ask.row(thread))
+    for (thread in threads) {
+        add(thread.group, thread.row())
+        if (!thread.asksBelow()) for (ask in thread.asks) add(ask, thread)
+    }
+    for (ask in asks) add(ask, null)
+    for (stray in strays) add(
+        ThreadGroup.WAITING,
+        ThreadRow(stray.at, stray.id, listOf(ThreadItem.Request(stray, null))),
+    )
+    coordinator?.let {
+        add(ThreadGroup.WAITING, ThreadRow(it.at, it.id, listOf(ThreadItem.Coordinator(it.at))))
+    }
+    val longestFirst = compareBy<ThreadRow>({ it.at }, { it.id })
+    val latestFirst = compareByDescending<ThreadRow> { it.at }.thenBy { it.id }
+    return rows.mapNotNull { (group, all) ->
+        val sorted =
+            when (group) {
+                ThreadGroup.SUGGESTED -> all
+                ThreadGroup.WAITING -> all.sortedWith(longestFirst)
+                else -> all.sortedWith(latestFirst)
+            }
+        if (all.isEmpty()) null else ThreadSection(group, sorted)
+    }
+}
+
+/** An item of the list, the group it stands in now and the time that orders its row there. */
+internal class ShownThread(val group: ThreadGroup, val at: Long, val item: ThreadItem)
+
+/** The [open] groups with their rows, and the others with only their heading. */
+internal fun List<ThreadSection>.shown(open: Set<ThreadGroup>) = flatMap { section ->
+    val opened = section.group in open
+    val heading = ThreadItem.Heading(section.group, section.rows.size, opened)
+    val rows = if (opened) section.rows else emptyList()
+    listOf(ShownThread(section.group, 0, heading)) +
+        rows.flatMap { row -> row.items.map { ShownThread(section.group, row.at, it) } }
+}
