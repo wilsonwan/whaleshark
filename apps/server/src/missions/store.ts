@@ -78,6 +78,27 @@ export interface News {
   at: number;
 }
 
+export interface ThreadRow {
+  origin: string;
+  waitsSince: number | null;
+  problem: string | null;
+  resolvedAt: number | null;
+  resolvedBy: string | null;
+  createdAt: number;
+}
+
+export interface PartSession {
+  session: string;
+  part: string;
+  state: string;
+  created: number;
+  lastActivity: number;
+  archivedAt: number | null;
+  /** Whether it was archived together with its mission. */
+  isPutAway: boolean;
+  hasOpenPullRequest: boolean;
+}
+
 const readMission = (row: Row): StoredMission => ({
   ...(JSON.parse(String(row.definition)) as Definition),
   id: String(row.id),
@@ -91,6 +112,7 @@ const readMission = (row: Row): StoredMission => ({
 });
 
 const text = (value: SQLOutputValue | undefined) => (value == null ? null : String(value));
+const time = (value: SQLOutputValue | undefined) => (value == null ? null : Number(value));
 
 const readDecision = (row: Row): MissionDecision => ({
   id: String(row.id),
@@ -119,6 +141,22 @@ export class MissionStore {
 
   constructor(db: DatabaseSync) {
     this.#db = db;
+    db.exec(`CREATE TABLE IF NOT EXISTS mission_threads (
+      mission TEXT NOT NULL REFERENCES missions (id) ON DELETE CASCADE,
+      part TEXT NOT NULL,
+      origin TEXT NOT NULL,
+      start TEXT,
+      waits_since INTEGER,
+      problem TEXT,
+      resolved_at INTEGER,
+      resolved_by TEXT,
+      dismissed_at INTEGER,
+      away TEXT,
+      untold TEXT,
+      created INTEGER NOT NULL,
+      updated INTEGER NOT NULL,
+      PRIMARY KEY (mission, part)
+    ) STRICT;`);
   }
 
   all(): StoredMission[] {
@@ -197,6 +235,85 @@ export class MissionStore {
 
   removePart(mission: string, part: string): void {
     this.#db.prepare("DELETE FROM mission_parts WHERE mission=? AND id=?").run(mission, part);
+  }
+
+  /** The parts before a position, the one made last first. */
+  lastParts(mission: string, before: number, limit: number): { id: string; position: number }[] {
+    return this.#db
+      .prepare(
+        `SELECT id, position FROM mission_parts WHERE mission=? AND position<?
+        ORDER BY position DESC LIMIT ?`,
+      )
+      .all(mission, before, limit)
+      .map((row) => ({ id: String(row.id), position: Number(row.position) }));
+  }
+
+  threads(mission: string): Map<string, ThreadRow> {
+    const rows = this.#db.prepare("SELECT * FROM mission_threads WHERE mission=?").all(mission);
+    return new Map(
+      rows.map((row) => [
+        String(row.part),
+        {
+          origin: String(row.origin),
+          waitsSince: time(row.waits_since),
+          problem: text(row.problem),
+          resolvedAt: time(row.resolved_at),
+          resolvedBy: text(row.resolved_by),
+          createdAt: Number(row.created),
+        },
+      ]),
+    );
+  }
+
+  reopenThread(mission: string, part: string, now: number): void {
+    this.#db
+      .prepare(
+        `UPDATE mission_threads SET resolved_at=NULL, resolved_by=NULL, updated=?
+        WHERE mission=? AND part=? AND (resolved_at IS NOT NULL OR resolved_by IS NOT NULL)`,
+      )
+      .run(now, mission, part);
+  }
+
+  /** Clears what the parts and their sessions contradict, as after an older server ran. */
+  tidyThreads(now: number): void {
+    this.#db
+      .prepare(
+        `UPDATE mission_threads AS t SET resolved_at=NULL, resolved_by=NULL, updated=?
+        WHERE (resolved_at IS NOT NULL OR resolved_by IS NOT NULL) AND EXISTS (
+          SELECT 1 FROM mission_parts p WHERE p.mission=t.mission AND p.id=t.part AND p.state<>'done')`,
+      )
+      .run(now);
+    this.#db
+      .prepare(
+        `UPDATE mission_threads AS t SET start=NULL, waits_since=NULL, updated=?
+        WHERE (start IS NOT NULL OR waits_since IS NOT NULL) AND EXISTS (
+          SELECT 1 FROM mission_parts p WHERE p.mission=t.mission AND p.id=t.part) AND EXISTS (
+          SELECT 1 FROM mission_sessions s WHERE s.mission=t.mission AND s.part=t.part)`,
+      )
+      .run(now);
+  }
+
+  /** In the order in which they joined. */
+  partSessions(mission: string): PartSession[] {
+    return this.#db
+      .prepare(
+        `SELECT m.session, m.part, m.put_away, s.state, s.created, s.last_activity, s.archived_at,
+          EXISTS (SELECT 1 FROM session_pull_requests p
+            WHERE p.session_id=m.session AND p.state='open') AS open_pull
+        FROM mission_sessions m JOIN sessions s ON s.id=m.session
+        WHERE m.mission=? AND m.part IS NOT NULL ORDER BY m.rowid`,
+      )
+      .all(mission)
+      .map((row) => ({
+        session: String(row.session),
+        part: String(row.part),
+        state: String(row.state),
+        created: Number(row.created),
+        lastActivity: Number(row.last_activity),
+        archivedAt: time(row.archived_at),
+        isPutAway: !!row.put_away,
+        hasOpenPullRequest: !!row.open_pull,
+      }));
   }
 
   members(): Member[] {

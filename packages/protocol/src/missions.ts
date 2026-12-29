@@ -3,6 +3,7 @@ import { agentIdSchema } from "./agent-identity.ts";
 import {
   entityIdSchema,
   missionIdSchema,
+  missionThreadSchema,
   modelIdSchema,
   pullRequestSummarySchema,
   thinkingLevelIdSchema,
@@ -17,6 +18,7 @@ import { itemIdSchema } from "./timeline.ts";
  */
 export const missionsFeature = "missions";
 export const missionEditsFeature = "mission-edits";
+export const missionThreadsFeature = "mission-threads";
 
 export const missionLimits = {
   title: 100,
@@ -26,6 +28,8 @@ export const missionLimits = {
   folders: 20,
   sessions: 16,
   parts: 200,
+  /** The most threads of one page. */
+  threads: 100,
   partTitle: 200,
   detail: 4000,
   note: 100,
@@ -208,6 +212,25 @@ export const missionMethods = {
       decisions: z.array(missionDecisionSchema).max(missionLimits.decisions),
       asks: z.array(missionAskSchema).max(missionLimits.asks),
       files: z.array(missionFileSchema).max(missionLimits.files),
+    }),
+  },
+  /**
+   * Every thread of the mission, the one made last first, also those that the directory does not
+   * hold and those of an archived mission.
+   */
+  "missions.threads": {
+    params: one.extend({
+      /** A `next` of an earlier page. */
+      before: safeCount().optional(),
+      /** `missionLimits.threads` when it is left out. */
+      limit: z.int().min(1).max(missionLimits.threads).optional(),
+    }),
+    result: z.object({
+      threads: z
+        .array(missionThreadSchema.extend({ id: missionIdSchema }))
+        .max(missionLimits.threads),
+      /** Null on the last page. */
+      next: safeCount().nullable(),
     }),
   },
   /** Stops its sessions and puts it away with them, or brings it back. Nothing is deleted. */

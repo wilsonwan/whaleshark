@@ -19,6 +19,7 @@ import {
   type TimelineItem,
 } from "@whaleshark/protocol";
 import type { Directory } from "../directory.ts";
+import { osReason } from "../exit.ts";
 import { requireDurableWrite } from "../full-disk.ts";
 import { cutString } from "../item-size.ts";
 import { isOpen } from "../link-state.ts";
@@ -28,6 +29,7 @@ import { ActionError, SessionLimitError, sender, type SentBy, type Sessions } fr
 import type { SessionClock } from "../timeline.ts";
 import { activeWatches, saveWatch } from "../watch-state.ts";
 import { startMode } from "../tools/session-tools.ts";
+import { canAct, standing, Threads } from "./threads.ts";
 import {
   missionAnswer,
   missionLink,
@@ -112,6 +114,7 @@ const chosen = ({ agent, model, thinkingLevel }: Mission["coordinator"]) => ({
 export class Missions {
   #options: Options;
   #store: MissionStore;
+  #threads: Threads;
   #members = new Map<string, Member>();
   #briefs = new WeakMap<Member, Pick<StoredMission, "goal" | "rules" | "endless">>();
   #timers = new Map<string, unknown>();
@@ -124,22 +127,40 @@ export class Missions {
   #retryAt = new Map<string, number>();
   #noticed = new Set<string>();
   #justReached = new Set<string>();
+  #newsTold = new Set<string>();
   #work = new Set<Promise<void>>();
+  #started = false;
   #closed = false;
 
   constructor(options: Options) {
     this.#options = options;
     this.#store = new MissionStore(options.db);
+    this.#threads = new Threads({
+      store: this.#store,
+      directory: options.directory,
+      sessions: options.sessions,
+      parts: (id) => this.#parts(id),
+      coordinator: (id) => this.#coordinator(id)?.session,
+    });
     for (const member of this.#store.members()) this.#members.set(member.session, member);
     options.directory.observeSessions({
       log: options.log,
-      changed: (previous, current) => this.#guard(() => this.#changed(previous, current)),
+      changed: (previous, current) => {
+        this.#guard(() => this.#changed(previous, current));
+        this.#guard(() => this.#threadChanged(previous, current));
+      },
       removed: (session) => this.#guard(() => this.#removed(session)),
     });
   }
 
   /** Runs once the sessions are there and those that a restart cut off go on. */
   start(): void {
+    const { db, clock, log } = this.#options;
+    try {
+      inTransaction(db, () => this.#store.tidyThreads(clock.now()));
+    } catch (error) {
+      log(`Could not tidy up the threads of the projects: ${osReason(error)}`);
+    }
     for (const member of this.#members.values()) {
       const data = this.#data(member.session);
       if (!data || data.state === member.state) continue;
@@ -147,11 +168,14 @@ export class Missions {
         this.#ended(member, data);
       this.#remember(member, data.state);
     }
-    for (const { id } of this.#store.all()) {
+    const missions = this.#store.all().map(({ id }) => id);
+    for (const id of missions) {
       for (const ask of this.#store.asks(id)) this.#noticed.add(ask.id);
       this.#publish(id);
       this.#arm(id);
     }
+    this.#started = true;
+    this.#threads.follow(missions);
   }
 
   async close(): Promise<void> {
@@ -225,7 +249,43 @@ export class Missions {
     this.finishNews(session, false);
     this.#members.delete(session);
     this.#touch(member.mission);
-    if (member.part === null) this.#arm(member.mission);
+    if (member.part === null) {
+      this.#refreshFailedThreads(member.mission);
+      this.#arm(member.mission);
+    } else this.#refreshThreads(member.mission, new Set([member.part]));
+  }
+
+  #threadChanged(previous: SessionEntity | undefined, current: SessionEntity): void {
+    if (!this.#started) return;
+    const owner = this.#owner(current.id);
+    if (!owner) return;
+    const { mission, part } = owner;
+    if (part !== null) {
+      if (!previous || !isDeepStrictEqual(standing(previous.data), standing(current.data)))
+        this.#refreshThreads(mission, new Set([part]));
+    } else if (
+      owner.session === current.id &&
+      (this.#newsTold.delete(mission) || canAct(previous?.data) !== canAct(current.data))
+    )
+      this.#refreshFailedThreads(mission);
+  }
+
+  standingChanged(session: string): void {
+    const owner = this.#owner(session);
+    if (owner?.part != null)
+      this.#guard(() => this.#refreshThreads(owner.mission, new Set([owner.part!])));
+  }
+
+  #refreshThreads(mission: string, parts: ReadonlySet<string>, added?: ReadonlySet<string>): void {
+    if (this.#started && !this.#archiving.has(mission))
+      this.#threads.refresh(mission, parts, added);
+  }
+
+  #refreshFailedThreads(mission: string): void {
+    const failed = this.#membersOf(mission).flatMap(({ session, part }) =>
+      part !== null && this.#data(session)?.state === "error" ? part : [],
+    );
+    this.#refreshThreads(mission, new Set(failed));
   }
 
   #changed(previous: SessionEntity | undefined, current: SessionEntity): void {
@@ -319,7 +379,9 @@ export class Missions {
 
   finishNews(session: string, done: boolean): void {
     const member = this.#members.get(session);
-    if (member?.part === null) this.#store.finishNews(session, member.mission, done);
+    if (member?.part !== null) return;
+    this.#store.finishNews(session, member.mission, done);
+    if (done) this.#newsTold.add(member.mission);
   }
 
   #rested({ session, mission }: Member, data: Session): void {
@@ -667,14 +729,18 @@ export class Missions {
           return member?.mission === id && member.part !== null && dropped.has(member.part);
         })
       : [];
+    const changed = new Set([...parts.keys()].filter((key) => before.get(key) !== parts.get(key)));
     this.#durable(() => {
       for (const { link } of ended) saveWatch(db, link);
       for (const key of dropped) this.#store.removePart(id, key);
       let reopen = false;
       for (const [key, part] of parts) {
-        if (before.get(key) === part) continue;
+        if (!changed.has(key)) continue;
         this.#store.savePart(id, part);
-        if (part.state !== "done") reopen = true;
+        if (part.state === "done") continue;
+        reopen = true;
+        if (before.get(key)?.state === "done")
+          this.#store.reopenThread(id, key, this.#options.clock.now());
       }
       this.#markChanged(
         reopen && mission.state === "reached"
@@ -687,6 +753,8 @@ export class Missions {
       sessions.publishLinks(session);
     }
     this.#publish(id);
+    const added = new Set([...changed].filter((key) => !before.has(key)));
+    this.#refreshThreads(id, new Set([...changed, ...dropped]), added);
     return result;
   }
 
@@ -710,6 +778,7 @@ export class Missions {
     const made = { ...ask, id: newId(), at: this.#options.clock.now() };
     this.#durable(() => this.#store.addAsk(id, made));
     this.#touch(id);
+    this.#refreshNamedThreads(id, made);
     return made.id;
   }
 
@@ -721,14 +790,20 @@ export class Missions {
   closeAsk(id: string, ask: string): MissionAsk {
     this.#checkAnswer(ask);
     const closed = this.#durable(() => this.#store.removeAsk(id, ask));
-    this.#answered(id, ask);
+    this.#answered(id, closed);
     return closed;
   }
 
-  #answered(id: string, ask: string) {
+  #answered(id: string, ask: MissionAsk) {
     const coordinator = this.#coordinator(id);
-    if (coordinator) this.#options.answered(coordinator.session, ask);
+    if (coordinator) this.#options.answered(coordinator.session, ask.id);
     this.#touch(id);
+    this.#refreshNamedThreads(id, ask);
+  }
+
+  #refreshNamedThreads(id: string, { part, session }: MissionAsk) {
+    const parts = [part, session === null ? null : this.#members.get(session)?.part];
+    this.#refreshThreads(id, new Set(parts.filter((key) => key != null)));
   }
 
   reach(id: string, how: string, next: string[]): void {
@@ -859,12 +934,15 @@ export class Missions {
   beforePullChange(session: string) {
     const member = this.#members.get(session);
     if (member?.part == null) return undefined;
+    const { part } = member;
     const { sessions } = this.#options;
     const before = sessions.links.pulls(session);
     return () => {
       const after = sessions.links.pulls(session);
-      if (!isDeepStrictEqual(before.map(partPull), after.map(partPull)))
+      if (!isDeepStrictEqual(before.map(partPull), after.map(partPull))) {
         this.#touch(member.mission);
+        this.#refreshThreads(member.mission, new Set([part]));
+      }
       if (
         sessions.isArchived(session) ||
         this.#archiving.has(member.mission) ||
@@ -1223,6 +1301,10 @@ export class Missions {
     };
   }
 
+  threads(params: ParsedParams<"missions.threads">): Result<"missions.threads"> {
+    return this.#threads.page(params);
+  }
+
   async archive({ id, archived }: ParsedParams<"missions.archive">) {
     const mission = this.#store.get(id);
     const { sessions, clock } = this.#options;
@@ -1266,6 +1348,7 @@ export class Missions {
     } finally {
       this.#archiving.delete(id);
       this.#touch(id);
+      this.#threads.follow([id]);
       this.#arm(id);
     }
     return { mission: this.#read(id) };
@@ -1305,7 +1388,7 @@ export class Missions {
       } finally {
         this.#answering.delete(ask);
       }
-      this.#answered(id, ask);
+      this.#answered(id, open);
     } else this.closeAsk(id, ask);
     return {};
   }

@@ -874,6 +874,10 @@ export class SessionStore {
     return this.db.prepare("DELETE FROM delayed_queues WHERE session_id=?").run(id).changes !== 0;
   }
 
+  isDelayed(id: string): boolean {
+    return !!this.db.prepare("SELECT 1 FROM delayed_queues WHERE session_id=?").get(id);
+  }
+
   delayedQueues() {
     return this.db
       .prepare("SELECT session_id FROM delayed_queues")

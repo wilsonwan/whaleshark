@@ -3270,6 +3270,7 @@ of projects; the coordinator works in the first), an agent and model for the
   and saves none of the changes. Older clients omit this check.
 - `missions.get` returns the mission with its `parts`, `decisions`, `asks` and
   the names of the `files` of its memory.
+- `missions.threads` returns every thread of the mission, see below.
 - `missions.archive` stops its sessions and archives them with it, or brings
   them back. Nothing is deleted.
 - `missions.answer` closes an ask. With a `text`, the coordinator gets the ask
@@ -3284,6 +3285,55 @@ of projects; the coordinator works in the first), an agent and model for the
 The entity `mission` says in short how it stands. `needsYou` counts the open
 asks and the open requests of all its sessions. A new `updatedAt` says that
 `missions.get` returns something else.
+
+A server that announces `mission-threads` also says where each **thread** of a
+mission stands. A thread is a part of the plan together with the session that
+works on it, and its id is that of the part. The coordinator is not a thread.
+The entity `mission-thread` has:
+
+- `mission`, and the `title` of the part.
+- `state`, an open word: read one you do not know as `idle`. `since` says when
+  it came to that state, from stored facts only.
+- `session`: the session that works on it or did last, or `null` before it has
+  started. The entity of that session has the rest, such as its line and its
+  request. A client joins the two.
+- `about`: before it has started, why it could not start, or else the start of
+  what the part says, at most 500 characters. Empty with a session.
+- `origin`: who made it, `coordinator`, `person`, `moved` or `schedule`.
+- `resolvedAt` and `resolvedBy` (`person`, `coordinator` or `quiet`) while the
+  part is done, whatever the state is. Both are `null` otherwise.
+- `createdAt`.
+
+The first of these states that fits is the one it has:
+
+| `state`     | When                                                                                                                                                                   | `since`                                                    |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `archived`  | Its session was archived alone, not with the mission.                                                                                                                  | When it was archived.                                      |
+| `resolved`  | The part is done and nothing runs.                                                                                                                                     | `resolvedAt`.                                              |
+| `queued`    | A person asked to start it, and there was no room.                                                                                                                     | When they asked.                                           |
+| `suggested` | It has no session.                                                                                                                                                     | `createdAt`.                                               |
+| `waiting`   | Its session or a subagent of it has an open request, an ask that is not a `look` names it, or its session failed and the coordinator does not deal with that any more. | The oldest of these.                                       |
+| `working`   | A turn or a subagent runs, a queued message will go out by itself, it waits for a usage limit, or the coordinator still deals with a failure.                          | `workingSince` of its session, or else its `lastActivity`. |
+| `review`    | It has an open pull request that is not a draft, or a `look` names it.                                                                                                 | `lastActivity` of its session.                             |
+| `idle`      | Anything else.                                                                                                                                                         | `lastActivity` of its session.                             |
+
+The coordinator deals with a failure from the moment it happens until a turn
+that was told of it ended well, as long as the coordinator is neither archived,
+stopped nor failed. In an archived mission nothing runs and nothing waits.
+
+The directory holds the threads of missions that are not archived. When a
+mission is put there, those are all that are neither `resolved` nor `archived`,
+and the 50 others with the latest `since`. It holds at most 2,000 in all, and
+leaves out resolved and archived ones first, then those with the oldest
+`since`. `{ removed: true }` comes when a part is dropped, when the mission is
+archived, or because of that limit. A thread that changes leaves `updatedAt` of
+its mission as it is.
+
+`missions.threads` takes `id`, and optionally `before` and `limit` (1 to 100,
+which is also the default). It returns `threads`, each with its `id` and the
+data above, the one made last first, and `next`: pass it as `before` for the
+page after it. It is `null` on the last page. The method also gives threads
+that the directory does not hold, and those of an archived mission.
 
 A session of a mission has `mission` in its data, with the `id` and, for all but
 the coordinator, the `part`; a subagent has that of its parent. A client shows

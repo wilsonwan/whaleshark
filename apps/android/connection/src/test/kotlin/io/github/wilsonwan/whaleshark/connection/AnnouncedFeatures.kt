@@ -34,6 +34,7 @@ internal val announcedFeatures =
         "automation-notifications",
         "missions",
         "mission-edits",
+        "mission-threads",
         "mcp-edits",
         "start-anew",
         "computer-use",
