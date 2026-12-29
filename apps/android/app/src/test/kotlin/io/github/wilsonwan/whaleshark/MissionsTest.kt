@@ -549,6 +549,46 @@ class MissionsTest : ShellFixture() {
         waits(ThreadGroup.IDLE, 1)
     }
 
+    private fun theFirstRowMoves(state: String, whileOpen: Boolean) = runTest {
+        val works = (1..15).map { "w%02d".format(it) }
+        val rests = (1..40).map { "r%02d".format(it) }
+        val names = works + rests
+        val fake = open {
+            missions(shopOf(names.map { part(it, "Part $it", "working", session = it) }))
+            for ((index, name) in names.withIndex()) change(
+                member(name, name, if (name in works) "working" else "idle").sessionData {
+                    put("lastActivity", now - index)
+                }
+            )
+        }
+        overview()
+        tag("overview-list").performScrollToKey("thread-${id("r14")}")
+        val next = "thread-${id("r15")}"
+        val top = tag(next).getBoundsInRoot().top
+        if (whileOpen) go("thread-${id("r14")}")
+        fake.change(member("r14", "r14", state).sessionData { put("lastActivity", now + 1) })
+        settle()
+        if (whileOpen) {
+            tag("overview").assertDoesNotExist()
+            systemBack()
+            settle()
+        }
+        assertEquals(top, tag(next).getBoundsInRoot().top)
+        tag("thread-${id("w01")}").assertDoesNotExist()
+        scrollTo("thread-${id("r14")}")
+        above("thread-${id("r14")}", "thread-${id(if (state == "working") "w01" else "r01")}")
+    }
+
+    @Test
+    fun thePlaceStaysWhenTheOpenThreadMovesToAnotherGroup() =
+        theFirstRowMoves("working", whileOpen = true)
+
+    @Test
+    fun thePlaceStaysWhenTheOpenThreadMovesInItsGroup() = theFirstRowMoves("idle", whileOpen = true)
+
+    @Test
+    fun thePlaceStaysWhenTheFirstRowMovesInItsGroup() = theFirstRowMoves("idle", whileOpen = false)
+
     @Test
     fun writtenWordsStayWhenTheRowMovesAndWhenItsGroupIsFolded() = runTest {
         val fake = open()

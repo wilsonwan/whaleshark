@@ -63,6 +63,9 @@ private const val ROOM_FOR_REQUEST = 0.7f
 internal class ThreadsPlace {
     val list = LazyListState()
 
+    /** What [list] showed last. */
+    var shown = emptyList<ShownThread>()
+
     /** The groups that the person folded or opened. */
     private val opened = mutableStateMapOf<ThreadGroup, Boolean>()
 
@@ -78,31 +81,40 @@ internal class ThreadsPlace {
 }
 
 /**
- * Keeps the place in the list when its first row moves to another group. The list would follow the
- * row there by its key.
+ * Keeps the place in the list when its first row moves, also while the list is not drawn. The list
+ * would follow the row by its key.
  */
 @Composable
-internal fun StayInGroup(state: LazyListState, shown: List<ShownThread>) {
-    val last = remember(state) { mutableStateOf(shown) }
-    SideEffect(state, shown) {
+internal fun KeepPlace(place: ThreadsPlace, shown: List<ShownThread>) {
+    SideEffect(place, shown) {
         Snapshot.withoutReadObservation {
-            val before = last.value.groups()
-            last.value = shown
-            val now = shown.groups()
+            val before = place.shown.byKey()
+            place.shown = shown
+            val now = shown.byKey()
+            val state = place.list
             val first = state.firstVisibleItemIndex
             val seen = state.layoutInfo.visibleItemsInfo.filter { it.index >= first }
-            val old = seen.firstOrNull()?.let { before[it.key] } ?: return@withoutReadObservation
-            val above = first - old.index
-            val stays = seen.find { now[it.key]?.value == before[it.key]?.value }
-            if (stays == null) state.requestScrollToItem(first)
-            else if (stays.index != first)
-                state.requestScrollToItem(above + now.getValue(stays.key).index, -stays.offset)
+            val top = seen.firstOrNull() ?: return@withoutReadObservation
+            val old = before[top.key] ?: return@withoutReadObservation
+            fun kept(what: (ShownThread) -> Any) = seen.find { one ->
+                val was = before[one.key]
+                val item = now[one.key]
+                was != null && item != null && what(was.value) == what(item.value)
+            }
+            val stays = kept { it.group to it.at } ?: kept { it.group }
+            if (stays == null) {
+                state.requestScrollToItem(first)
+                return@withoutReadObservation
+            }
+            val moved = now.getValue(stays.key).index - before.getValue(stays.key).index
+            if (now[top.key]?.index != old.index + moved)
+                state.requestScrollToItem(stays.index + moved, -stays.offset)
         }
     }
 }
 
-private fun List<ShownThread>.groups(): Map<Any, IndexedValue<ThreadGroup>> =
-    withIndex().associate { (index, one) -> one.item.key to IndexedValue(index, one.group) }
+private fun List<ShownThread>.byKey(): Map<Any, IndexedValue<ShownThread>> =
+    withIndex().associateBy { it.value.item.key }
 
 internal fun LazyListScope.threads(view: MissionView, shown: List<ShownThread>) {
     if (shown.isEmpty())

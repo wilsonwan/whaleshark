@@ -263,13 +263,14 @@ internal fun MissionThreads.sections(): List<ThreadSection> {
     }
 }
 
-/** An item of the list and the group it stands in now. */
-internal class ShownThread(val group: ThreadGroup, val item: ThreadItem)
+/** An item of the list, the group it stands in now and the time that orders its row there. */
+internal class ShownThread(val group: ThreadGroup, val at: Long, val item: ThreadItem)
 
 /** The [open] groups with their rows, and the others with only their heading. */
 internal fun List<ThreadSection>.shown(open: Set<ThreadGroup>) = flatMap { section ->
     val opened = section.group in open
     val heading = ThreadItem.Heading(section.group, section.rows.size, opened)
-    val rows = if (opened) section.rows.flatMap { it.items } else emptyList()
-    (listOf(heading) + rows).map { ShownThread(section.group, it) }
+    val rows = if (opened) section.rows else emptyList()
+    listOf(ShownThread(section.group, 0, heading)) +
+        rows.flatMap { row -> row.items.map { ShownThread(section.group, row.at, it) } }
 }

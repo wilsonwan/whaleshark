@@ -124,7 +124,7 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
             }
         val open = sections.filter { desk.threads.open(it, archived) }.mapTo(HashSet()) { it.group }
         val shown = remember(sections, open) { sections.shown(open) }
-        if (tab == MissionTab.THREADS) StayInGroup(list, shown)
+        if (tab == MissionTab.THREADS) KeepPlace(desk.threads, shown)
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth().testTag("overview-list"),
             list,
