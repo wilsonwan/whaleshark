@@ -24,6 +24,8 @@ export interface ThreadFacts {
   isPartDone: boolean;
   resolvedAt: number;
   createdAt: number;
+  /** When the person turned it down, which counts only before it has started. */
+  dismissedAt: number | null;
   /** When a person asked to start it and there was no room. */
   waitsSince: number | null;
   /** Null before it has started. */
@@ -46,6 +48,8 @@ export function threadState(facts: ThreadFacts): Standing {
     return { state: "archived", since: session.archivedAt };
   if (isPartDone && !(isLive && session && runs(session)))
     return { state: "resolved", since: resolvedAt };
+  if (!session && facts.dismissedAt !== null)
+    return { state: "archived", since: facts.dismissedAt };
   if (!session)
     return isLive && waitsSince !== null
       ? { state: "queued", since: waitsSince }
@@ -63,7 +67,7 @@ export function threadState(facts: ThreadFacts): Standing {
 
 const isLook = ({ kind }: { kind: string }) => kind === "look";
 
-function runs({ state, ...session }: ThreadSession): boolean {
+export function runs({ state, ...session }: ThreadSession): boolean {
   return (
     state === "working" ||
     state === "needs-you" ||

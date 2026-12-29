@@ -9,12 +9,11 @@ import {
   missionIndexFile,
   missionLimits,
   missionPartStates,
-  type MissionPart,
 } from "@whaleshark/protocol";
 import { z } from "zod";
 import { cutString } from "../item-size.ts";
 import { newId } from "../missions/store.ts";
-import { maxReportLength } from "../missions/words.ts";
+import { maxReportLength, type MarkedPart } from "../missions/words.ts";
 import { ActionError, maxForwardedMessageLength } from "../sessions.ts";
 import { textInput } from "./catalogue.ts";
 import { fitText, pageFrom } from "./session-results.ts";
@@ -51,12 +50,16 @@ const partRow = ({
   state,
   note,
   session,
-}: Omit<MissionPart, "pullRequests">) => ({
+  resolvedBy,
+  turnedDownAt,
+}: MarkedPart) => ({
   id,
   title,
   state,
   ...(note && { note }),
   ...(session && { session }),
+  ...(resolvedBy && { resolvedBy }),
+  ...(turnedDownAt !== undefined && { turnedDown: true }),
   ...(detail && { detail: cutString(detail, 1000) }),
 });
 
@@ -111,7 +114,8 @@ function read(
           parts: Object.fromEntries(
             missionPartStates.map((state) => [
               state,
-              parts.filter((part) => part.state === state).length,
+              parts.filter((part) => part.state === state && part.turnedDownAt === undefined)
+                .length,
             ]),
           ),
           decisions: decisions.length,
@@ -222,6 +226,20 @@ export const missionTools = [
     run: changeParts,
   }),
   tool({
+    name: "mission_resolve",
+    title: "Resolve threads or open them again",
+    description:
+      "For the coordinator of a project: resolve threads, which are parts with their session, when nothing is left to do in them, or with resolved false open them again. Give the ids of the parts. A turn that only waits for the answer to a question is stopped and its question closed. Nothing else is stopped, nothing is deleted, and a new message to a session opens its thread again. Refused for all of them when one still works, waits for a permission or never started. Open again what the person resolved, or bring back a suggestion that they turned down, only when they ask for it.",
+    input: z.strictObject({ threads: z.array(id).min(1).max(20), resolved: z.boolean() }),
+    async run(server, caller, { threads, resolved }) {
+      const mission = server.missions.coordinated(caller);
+      const changed = await server.missions.resolveThreads(mission.id, new Set(threads), resolved);
+      return {
+        threads: changed.map((thread) => ({ ...thread, title: cutString(thread.title, 60) })),
+      };
+    },
+  }),
+  tool({
     name: "mission_decide",
     title: "Write down a decision",
     description:
@@ -317,18 +335,20 @@ export const missionTools = [
     name: "mission_reached",
     title: "Say that the goal is reached",
     description:
-      "For the coordinator of a project whose parts are all done: say that its goal is reached, how you checked it, and up to three things that could come next. The person is notified. Then wait for the person.",
+      "For the coordinator of a project whose parts are all done: say that its goal is reached, how you checked it, and up to three things that could come next. When it is refused because the person resolved threads, look whether the goal is reached without anything missing there, and pass their part ids in checked. The person is notified. Then wait for the person.",
     input: z.strictObject({
       how: words(missionLimits.reached),
       next: z.array(words(missionLimits.ask)).max(missionLimits.choices).optional(),
+      checked: z.array(id).max(missionLimits.parts).optional(),
     }),
-    run(server, caller, { how, next = [] }) {
+    run(server, caller, { how, next = [], checked }) {
       const mission = server.missions.coordinated(caller);
       const clean = (value: string, max: number) => cutString(server.scrub(caller, value), max);
       server.missions.reach(
         mission.id,
         clean(how, missionLimits.reached),
         next.map((text) => clean(text, missionLimits.ask)),
+        checked,
       );
       return { reached: true };
     },

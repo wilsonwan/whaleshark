@@ -266,6 +266,83 @@ export class MissionStore {
     );
   }
 
+  /** The suggestions that the person turned down, with when. */
+  dismissed(mission: string): Map<string, number> {
+    const rows = this.#db
+      .prepare(
+        `SELECT t.part, t.dismissed_at FROM mission_threads t
+        JOIN mission_parts p ON p.mission=t.mission AND p.id=t.part
+        WHERE t.mission=? AND t.dismissed_at IS NOT NULL AND p.state<>'done' AND NOT EXISTS (
+          SELECT 1 FROM mission_sessions s WHERE s.mission=t.mission AND s.part=t.part)`,
+      )
+      .all(mission);
+    return new Map(rows.map((row) => [String(row.part), Number(row.dismissed_at)]));
+  }
+
+  /** Makes the row of a thread that has none, with the age that it showed without one. */
+  keepThread(mission: string, part: Pick<StoredPart, "id" | "updatedAt">, now: number): void {
+    this.#db
+      .prepare(
+        `INSERT INTO mission_threads (mission,part,origin,created,updated)
+        VALUES (?1,?2,'coordinator',coalesce((SELECT min(s.created) FROM mission_sessions m
+          JOIN sessions s ON s.id=m.session WHERE m.mission=?1 AND m.part=?2),?3),?4)
+        ON CONFLICT(mission,part) DO NOTHING`,
+      )
+      .run(mission, part.id, part.updatedAt, now);
+  }
+
+  resolveThread(mission: string, part: string, by: string, at: number, now: number): void {
+    this.#db
+      .prepare(
+        `UPDATE mission_threads SET resolved_at=?, resolved_by=?, dismissed_at=NULL, updated=?
+        WHERE mission=? AND part=?`,
+      )
+      .run(at, by, now, mission, part);
+  }
+
+  dismissThread(mission: string, part: string, now: number): void {
+    this.#db
+      .prepare(
+        `UPDATE mission_threads SET dismissed_at=?1, waits_since=NULL, updated=?1
+        WHERE mission=?2 AND part=?3`,
+      )
+      .run(now, mission, part);
+  }
+
+  restoreThread(mission: string, part: string, now: number): void {
+    this.#db
+      .prepare(
+        `UPDATE mission_threads SET dismissed_at=NULL, updated=?
+        WHERE mission=? AND part=? AND dismissed_at IS NOT NULL`,
+      )
+      .run(now, mission, part);
+  }
+
+  /** What the coordinator was not told yet, by the part. */
+  untold(mission: string): Map<string, string> {
+    const rows = this.#db
+      .prepare(
+        `SELECT t.part, t.untold FROM mission_threads t
+        JOIN mission_parts p ON p.mission=t.mission AND p.id=t.part
+        WHERE t.mission=? AND t.untold IS NOT NULL ORDER BY p.position`,
+      )
+      .all(mission);
+    return new Map(rows.map((row) => [String(row.part), String(row.untold)]));
+  }
+
+  setUntold(mission: string, part: string, act: string | null): void {
+    this.#db
+      .prepare("UPDATE mission_threads SET untold=? WHERE mission=? AND part=?")
+      .run(act, mission, part);
+  }
+
+  /** Forgets an act that was told, unless another one took its place. */
+  clearTold(mission: string, part: string, act: string): void {
+    this.#db
+      .prepare("UPDATE mission_threads SET untold=NULL WHERE mission=? AND part=? AND untold=?")
+      .run(mission, part, act);
+  }
+
   reopenThread(mission: string, part: string, now: number): void {
     this.#db
       .prepare(
@@ -290,6 +367,15 @@ export class MissionStore {
         WHERE (start IS NOT NULL OR waits_since IS NOT NULL) AND EXISTS (
           SELECT 1 FROM mission_parts p WHERE p.mission=t.mission AND p.id=t.part) AND EXISTS (
           SELECT 1 FROM mission_sessions s WHERE s.mission=t.mission AND s.part=t.part)`,
+      )
+      .run(now);
+    this.#db
+      .prepare(
+        `UPDATE mission_threads AS t SET dismissed_at=NULL, updated=?
+        WHERE dismissed_at IS NOT NULL AND EXISTS (
+          SELECT 1 FROM mission_parts p WHERE p.mission=t.mission AND p.id=t.part
+          AND (p.state='done' OR EXISTS (
+            SELECT 1 FROM mission_sessions s WHERE s.mission=t.mission AND s.part=t.part)))`,
       )
       .run(now);
   }

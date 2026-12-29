@@ -239,6 +239,7 @@ import {
   type WatchDelivery,
   cutting,
   type Cut,
+  onlyAsks,
   worksOrRuns,
   scopesOf,
   worked,
@@ -252,6 +253,7 @@ import {
   type RequestScope,
   worksOn,
   type TurnInput,
+  type Writer,
   causeOf,
 } from "./live-session.ts";
 import {
@@ -423,6 +425,11 @@ export interface SessionsOptions {
   forgetBrief?: (id: string) => void;
   cancelReopening?: (id: string) => void;
   finishNews?: (id: string, done: boolean) => void;
+  /**
+   * Told in the transaction that takes a message in which something new is asked of a session. What
+   * it returns is for after the commit.
+   */
+  asked?: (id: string, by: Writer) => (() => void) | undefined;
   archived?: (id: string) => void;
   agentChanged?: (id: string) => void;
   modeChanged?: (id: string) => void;
@@ -1738,6 +1745,14 @@ export class Sessions implements ToolSessions {
       params.again,
     );
     const now = this.#clock.now();
+    const goesOn = !!(told || job || watch || source?.push || params[deferredDenial]);
+    const asks: Writer | undefined = goesOn
+      ? undefined
+      : schedule
+        ? "schedule"
+        : source
+          ? { session: source.session }
+          : "person";
     const archived = live.record.archivedAt !== null;
     if (archived) {
       this.#checkCap();
@@ -1764,6 +1779,7 @@ export class Sessions implements ToolSessions {
           text,
           attachments,
           origin,
+          asks,
           report: source?.push?.id,
           key: params.key,
           replacingDenial: params[deferredDenial] && instead !== undefined,
@@ -1819,6 +1835,7 @@ export class Sessions implements ToolSessions {
       job: job?.id,
       watch: watch?.number,
     };
+    let publishAsked: (() => void) | undefined;
     const publishSchedules = inDurableTransaction(this.#options.db, () => {
       if (!source && !schedule && !job && !watch && !told)
         wroteAgain(this.#options.db, params.session, archived);
@@ -1833,6 +1850,7 @@ export class Sessions implements ToolSessions {
       if (!source && !schedule && !job && !watch) this.#resetWatch(live);
       this.#options.attachments.queue(ids(attachments), live.record.id, entry.id, now);
       this.#store.updateSession({ ...live.record, ...written });
+      if (asks) publishAsked = this.#options.asked?.(live.record.id, asks);
       return archived ? this.#schedules?.unarchive([live.record.id]) : undefined;
     });
     publishSchedules?.();
@@ -1840,6 +1858,7 @@ export class Sessions implements ToolSessions {
     this.#changeQueue(live, written);
     if (cancelled) this.#continues.schedule();
     this.#put(live);
+    publishAsked?.();
     if (archived) this.#unarchived(live);
     this.#options.log(
       `Queued the message ${entry.id} in session ${live.record.id} ${kind === "steer" ? "to steer the running turn" : "as a follow-up"}`,
@@ -1990,7 +2009,7 @@ export class Sessions implements ToolSessions {
     const { entry } = removed;
     const adapter = this.adapter(live.record.agent);
     const { attachments } = this.#options;
-    inDurableTransaction(this.#options.db, () => {
+    const publishAsked = inDurableTransaction(this.#options.db, () => {
       const kept = attachments.check(
         removed.attachments,
         adapter.id,
@@ -2002,10 +2021,12 @@ export class Sessions implements ToolSessions {
       if (removed.quotes) this.#store.saveQueueLinks(live.record.id, entry.id, removed.quotes);
       attachments.queue(ids(kept), live.record.id, entry.id, now);
       if (drain) this.#store.delayQueue(live.record.id);
+      return drain || live.turn ? this.#options.asked?.(live.record.id, "person") : undefined;
     });
     this.#removed.get(params.session)?.delete(entry.id);
     this.#changeQueue(live);
     this.#put(live);
+    publishAsked?.();
     this.#options.log(`Put the queued message ${entry.id} back in session ${live.record.id}`);
     if (drain) this.#drain(live);
     return {};
@@ -2048,7 +2069,7 @@ export class Sessions implements ToolSessions {
       this.#startTurn(
         live,
         adapter,
-        { kind: "message", text, attachments, ...automaticInput(entry) },
+        { kind: "message", text, attachments, asks: "person", ...automaticInput(entry) },
         written,
         entry,
       );
@@ -2061,13 +2082,15 @@ export class Sessions implements ToolSessions {
         `The agent ${quote(live.record.agent, 64)} cannot take a message during a turn`,
       );
     const cancelled = live.record.continueAt !== null;
-    inDurableTransaction(this.#options.db, () => {
+    const publishAsked = inDurableTransaction(this.#options.db, () => {
       this.#store.steerEntry(live.record.id, entry.id);
       this.#store.updateSession({ ...live.record, ...written });
+      return this.#options.asked?.(live.record.id, "person");
     });
     this.#changeQueue(live, written);
     if (cancelled) this.#continues.schedule();
     this.#put(live);
+    publishAsked?.();
     if (quick && !entry.origin) (turn.quickMessages ??= new Set()).add(entry.id);
     this.#handSteer(live, turn, entry.id, text, attachments);
     return {};
@@ -2415,6 +2438,21 @@ export class Sessions implements ToolSessions {
       if (child && turnRuns(child.data.state)) return true;
     }
     return false;
+  }
+
+  /** Whether all that runs in a session and its subagents is turns that wait for an answer. */
+  onlyAsks(id: string): boolean {
+    let asks = false;
+    for (const key of this.#tree(id)) {
+      if (this.#options.away?.running(key)) return false;
+      for (const start of this.#starting) if (start.parent === key) return false;
+      const state = this.#options.directory.get("session", key)?.data.state;
+      if (state === undefined || !turnRuns(state)) continue;
+      const live = this.#find(key);
+      if (!live || !onlyAsks(live)) return false;
+      asks = true;
+    }
+    return asks;
   }
 
   /** When the oldest open request of a session or of a subagent of it arrived. */
@@ -6734,6 +6772,7 @@ export class Sessions implements ToolSessions {
     let messageSeq: number | undefined;
     const broughtBack = live.record.archivedAt !== null && next.archivedAt === null;
     let publishSchedules: (() => void) | undefined;
+    let publishAsked: (() => void) | undefined;
     const timelines = parent ? [live.timeline, parent.timeline] : [live.timeline];
     const save = () => {
       this.#cancelIdle(live);
@@ -6806,6 +6845,7 @@ export class Sessions implements ToolSessions {
         this.#options.attachments.send(ids(input.attachments), now);
         next.continueAt = null;
         input.accepted?.();
+        if (input.asks) publishAsked = this.#options.asked?.(next.id, input.asks);
         next.continueCount = input.automatic === "limit-reset" ? live.record.continueCount + 1 : 0;
         if (input.automatic === "limit-reset") {
           live.timeline.addNow(
@@ -6943,6 +6983,7 @@ export class Sessions implements ToolSessions {
     if (cancelled && input.kind === "message" && input.automatic !== "limit-reset")
       this.#continues.schedule();
     this.#put(live);
+    publishAsked?.();
     this.#endGoOnHold(live.record.id);
     if (input.kind === "own") {
       turn.startedIn = live.adapter;
@@ -8165,6 +8206,9 @@ export const sender = Symbol("sending session");
 export class ActionError extends MethodError {}
 
 export class SessionLimitError extends ActionError {}
+
+/** Names many things, so an agent reads more of it than of another refusal. */
+export class ListingError extends ActionError {}
 
 type SentMessage = { delivery: "started" } | { delivery: "queued" | "steered"; entry: string };
 
