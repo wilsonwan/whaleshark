@@ -87,11 +87,11 @@ internal class TaskDraft(
     val changed
         get() = base?.let { it != text } == true
 
-    val length
+    val codePoints
         get() = field.text.let { Character.codePointCount(it, 0, it.length) }
 
     val valid
-        get() = field.text.isNotBlank() && length <= MissionLimits.DETAIL
+        get() = field.text.isNotBlank() && codePoints <= MissionLimits.DETAIL
 
     fun begin() {
         val task = known ?: return
@@ -442,8 +442,8 @@ private fun TaskField(draft: TaskDraft, readOnly: Boolean) {
         focus.requestFocus()
         keyboard?.show()
     }
-    val length = draft.length
-    val tooLong = length > MissionLimits.DETAIL
+    val codePoints = draft.codePoints
+    val tooLong = codePoints > MissionLimits.DETAIL
     Column {
         OutlinedTextField(
             draft.field,
@@ -463,12 +463,12 @@ private fun TaskField(draft: TaskDraft, readOnly: Boolean) {
             isError = tooLong,
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
         )
-        if (length >= COUNTS_FROM)
+        if (codePoints >= COUNTS_FROM)
             Text(
                 if (tooLong)
                     "The task is too long. It has %,d characters and may have %,d."
-                        .format(Locale.US, length, MissionLimits.DETAIL)
-                else "%,d of %,d characters".format(Locale.US, length, MissionLimits.DETAIL),
+                        .format(Locale.US, codePoints, MissionLimits.DETAIL)
+                else "%,d of %,d characters".format(Locale.US, codePoints, MissionLimits.DETAIL),
                 Modifier.padding(top = 4.dp).testTag("suggestion-length").semantics {
                     if (tooLong) liveRegion = LiveRegionMode.Polite
                 },

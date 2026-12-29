@@ -64,8 +64,9 @@ class SuggestionSheetTest : SuggestionFixture() {
         reads("Thehidden character U+200Bcart\n\nKeep the total.")
         press("change-task")
         tag("suggestion-field").assertTextContains(revealHidden(original).text)
-        val next = "The\u200bcart\n\nShow the total."
+        val next = "The\u200bcart\n\nShow the total. 🌱\u2060"
         write(next)
+        tag("suggestion-field").assertTextContains(revealHidden(next).text)
         press("save-task")
         val call = fake.sent("changeTask").single()
         assertEquals(JsonPrimitive(original), call["ifUnchanged"])
