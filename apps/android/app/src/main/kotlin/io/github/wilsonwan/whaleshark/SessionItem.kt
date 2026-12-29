@@ -339,7 +339,7 @@ internal fun SessionItem(
                         onLongClickLabel = if (selecting) null else "More actions",
                         onLongClick = if (selecting) null else ::more,
                         onClick = {
-                            if (selecting) selection?.toggle(at, target())
+                            if (selecting) selection.toggle(at, target())
                             else openedOr { open(row.id) }
                         },
                     )
