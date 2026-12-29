@@ -71,7 +71,8 @@ import { foldEarlier, groupNews } from "./news";
 import { groupWork, itemsOf, type StepRow } from "./work";
 import { useTarget, useQuoteAction, useArrival } from "./use-place";
 import { useFeed, useSubagentStop } from "./use-feed";
-import type { TimelineItem } from "./model";
+import { pageSize, type TimelineItem } from "./model";
+import { keepPlace, keptPlace, type KeptPlace } from "./kept-place";
 
 const intentWindow = 250;
 const targetMargin = 48;
@@ -134,12 +135,15 @@ export function Timeline({
   handle,
   visible = false,
   foldsEarlier = false,
+  keepsPlace = false,
 }: {
   session: Session;
   handle?: Ref<TimelineHandle>;
   visible?: boolean;
   /** Shows the days before today as one line that opens. */
   foldsEarlier?: boolean;
+  /** Shows the place where it was left, for as long as the window is open. */
+  keepsPlace?: boolean;
 }) {
   const [messagesOpen, setMessagesOpen] = useState(false);
   const folder = useSessionFolder(session);
@@ -352,6 +356,9 @@ export function Timeline({
   const lastTop = useRef(0);
   const intentUntil = useRef(0);
   const dragging = useRef(false);
+  /** The place to go back to, until the messages there were read. */
+  const returning = useRef<KeptPlace | null>(null);
+  const askedForPlace = useRef(false);
 
   const follow = useCallback(
     (input: FollowInput) => {
@@ -459,9 +466,50 @@ export function Timeline({
     [topOf],
   );
 
+  const foldedBefore = fold ? items[0]?.seq : undefined;
+  /** Goes back to where the conversation was left. Returns whether it still waits for messages. */
+  const goBack = useCallback(
+    (element: HTMLElement) => {
+      if (following.current || place) {
+        returning.current = null;
+        return false;
+      }
+      const { timeline, loadingOlder } = feed?.getView() ?? {};
+      if (!timeline?.loaded) {
+        returning.current ??= anchor.current && { ...anchor.current, newest: newestRef.current };
+        return true;
+      }
+      const kept = returning.current;
+      if (!kept) return false;
+      if (loadingOlder) return true;
+      if (kept.seq < timeline.from && timeline.hasOlder) {
+        const upTo = Math.min(kept.seq + pageSize / 2, timeline.from - 1);
+        const asks = !askedForPlace.current && loadTo(upTo);
+        askedForPlace.current = asks;
+        if (asks) return true;
+        returning.current = null;
+        follow({ kind: "jump" });
+        return false;
+      }
+      if (foldedBefore !== undefined && kept.seq < foldedBefore) {
+        setEarlierShown(true);
+        return true;
+      }
+      const seq = seqShown(content.current, kept.seq);
+      if (seq === undefined) return true;
+      returning.current = null;
+      askedForPlace.current = false;
+      anchor.current = { seq, offset: kept.offset };
+      restoreAnchor(element);
+      lastTop.current = element.scrollTop;
+      return false;
+    },
+    [feed, place, loadTo, foldedBefore, follow, restoreAnchor],
+  );
+
   const settle = useCallback(() => {
     const element = scroller.current;
-    if (!element) return;
+    if (!element || (keepsPlace && goBack(element))) return;
     if (following.current && !feed?.getView().timeline.gap) {
       element.scrollTop = element.scrollHeight;
     } else {
@@ -473,7 +521,7 @@ export function Timeline({
     noteView(element);
     recordAnchor();
     loadNearEdge();
-  }, [recordAnchor, restoreAnchor, loadNearEdge, noteView, feed]);
+  }, [recordAnchor, restoreAnchor, loadNearEdge, noteView, feed, keepsPlace, goBack]);
 
   const keepInPlace = useCallback(
     (change: () => void) => {
@@ -519,6 +567,26 @@ export function Timeline({
     if (view.reloads > 0) follow({ kind: "jump" });
   }, [view.reloads, follow]);
 
+  const leftKey = keepsPlace ? `${session.machine}/${session.id}` : null;
+  useLayoutEffect(() => {
+    if (leftKey === null) return;
+    const kept = keptPlace(leftKey);
+    if (kept) {
+      returning.current = kept;
+      askedForPlace.current = false;
+      following.current = false;
+      setFollowingShown(false);
+      setNewestAtStop(kept.newest);
+    }
+    return () => {
+      const left = returning.current ?? anchor.current;
+      keepPlace(
+        leftKey,
+        left && !following.current ? { newest: newestRef.current, ...left } : null,
+      );
+    };
+  }, [leftKey]);
+
   const sent = items.findLast((item) => item.kind === "user")?.seq;
   const sentBefore = useRef<number | null>(null);
   const wasSending = useRef(false);
@@ -563,6 +631,7 @@ export function Timeline({
     const element = scroller.current;
     if (!element) return;
     const intend = () => {
+      returning.current = null;
       intentUntil.current = performance.now() + intentWindow;
     };
     const towardEnd = () => {
@@ -629,6 +698,7 @@ export function Timeline({
     const element = scroller.current;
     const entry = entryAt(content.current, seq);
     if (!element || !entry) return;
+    returning.current = null;
     follow({ kind: "user-away" });
     element.scrollTop +=
       entry.getBoundingClientRect().top -

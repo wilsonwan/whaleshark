@@ -35,9 +35,9 @@ const settleMs = 1000;
 const quietMs = 10_000;
 
 const projectRow = 'nav[aria-label="Projects"] button';
-const threadRow = 'aside[aria-label="Overview"] button[data-thread]';
+const threadRow = 'aside[aria-label="Project pane"] button[data-thread]';
 const otherRow = "button";
-const field = 'section:has(> aside[aria-label="Overview"]) textarea[aria-label="Message"]';
+const field = 'body:has(aside[aria-label="Project pane"]) main textarea[aria-label="Message"]';
 
 /** What changed or was read in the seconds without a key, by its name. */
 export type Touched = Readonly<Record<string, number>>;
@@ -266,7 +266,7 @@ export async function playApp(checkout: string, project: LargeProject): Promise<
       },
       touched: {
         "messages changed in the chat": messages,
-        "rows changed in the overview": changed,
+        "rows changed in the project pane": changed,
         "times the project was read": readsIn(computer.dataDir, from, to),
       },
     };

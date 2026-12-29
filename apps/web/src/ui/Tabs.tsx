@@ -43,6 +43,8 @@ export interface TabsProps<Value extends string> {
     drags: boolean;
     /** What a tab shows takes the focus itself, also when it is chosen from the menu. */
     takesFocus?: boolean;
+    /** Shown in front of the tabs. */
+    start?: ReactNode;
     /** Shown right after the tabs. */
     beside?: ReactNode;
     /** Shown at the end of the bar. */
@@ -142,7 +144,8 @@ export function Tabs<Value extends string>({
           data-drag-region={bar.drags ? "" : undefined}
           className={cx("flex shrink-0 items-center gap-1", bar.className)}
         >
-          <div ref={fitting.bar} className="flex min-w-0 flex-1 items-center gap-1">
+          {bar.start}
+          <div ref={fitting.bar} data-tab-bar="" className="flex min-w-0 flex-1 items-center gap-1">
             {list}
             {rest.length > 0 && (
               <Menu
@@ -168,7 +171,7 @@ export function Tabs<Value extends string>({
                 ))}
               </Menu>
             )}
-            <div ref={fitting.beside} className="flex shrink-0">
+            <div ref={fitting.beside} className="flex shrink-0 empty:hidden">
               {bar.beside}
             </div>
           </div>

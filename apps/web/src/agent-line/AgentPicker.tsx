@@ -8,7 +8,7 @@ import { modeName, useSessionMode } from "../permissions";
 import { noSwitchMode, switchBlock, switchMode } from "../sessions/agent-switch";
 import {
   useConnection,
-  useSourceState,
+  useFromSource,
   useSource,
   type Agent,
   type ConnectionStatus,
@@ -114,7 +114,7 @@ export function AgentPicker({ session }: { session: Session }) {
     message: string;
   }>();
   const target = useKnownAgent(source, choice?.to.id ?? "");
-  const state = useSourceState();
+  const state = useFromSource((now) => (choice ? now : undefined));
   const picker = useId();
   const models = useModelList(source, session.agent, !!known?.capabilities.models);
   const permission = useSessionMode(session);

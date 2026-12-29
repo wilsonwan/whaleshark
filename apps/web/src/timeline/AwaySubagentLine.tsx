@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { openSession, ready, sessionOn, useSource, useSourceState } from "../sessions";
+import { openSession, ready, sessionOn, useSource, useFromSource } from "../sessions";
 import { Revealed } from "../ui/Revealed";
 import type { SubagentItem } from "./model";
 import { StepIcon } from "./Step";
@@ -15,7 +15,8 @@ export function AwaySubagentLine({
   on: NonNullable<SubagentItem["on"]>;
 }) {
   const source = useSource();
-  const { machine, session } = sessionOn(useSourceState(), on);
+  const machine = useFromSource((state) => sessionOn(state, on).machine);
+  const session = useFromSource((state) => sessionOn(state, on).session);
   const place = useRef<HTMLElement>(null);
   const name = item.name ?? "Subagent";
   const runs = item.status === "running";

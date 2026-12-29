@@ -36,7 +36,7 @@ import {
   unsetLevel,
 } from "../agent-line/choices";
 import { ModeIcon, modeName, PermissionRow, type PermissionMode } from "../permissions";
-import { useSource, useSourceState, type Agent, type Model } from "../sessions";
+import { useSource, useFromSource, type Agent, type Model } from "../sessions";
 import {
   agentChoices,
   agentSetup,
@@ -238,7 +238,7 @@ export function ComposerPicker({
   }, []);
   const headings = useId();
   const agentId = agent?.id;
-  const choices = agentChoices(useSourceState()?.settings);
+  const choices = agentChoices(useFromSource((state) => state?.settings));
   const writer = !!onUseSessionAgent;
   const pickerName = writer ? "Written by" : "Agent and model";
   const offered = writer ? list : offeredAgents(list, choices?.agentPreferences, agent?.id);

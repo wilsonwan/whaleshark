@@ -22,6 +22,7 @@ import { createMockSource } from "../sessions/mock";
 import { chooseScope } from "../settings/scope";
 import { resetOverlays } from "../shell/overlays";
 import { initAppearance } from "../theme";
+import { resetKeptPlaces } from "../timeline";
 import { setupUser } from "./fast-clock";
 
 export { createMockDictationSource, sampleDictation, createMockGitSource, createMockSource };
@@ -123,6 +124,7 @@ export function renderApp({
   resetHistory();
   resetNewSession();
   resetFollowedClones();
+  resetKeptPlaces();
   resetBringing();
   addedIsShown();
   if (!fresh) finishGettingStarted();

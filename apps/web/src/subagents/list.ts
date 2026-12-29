@@ -3,7 +3,8 @@ import { agentRunning } from "../sessions/current";
 import {
   ready,
   useSource,
-  useSourceState,
+  useFromSource,
+  sameEntries,
   type SessionSource,
   byLastActivity,
   type Session,
@@ -111,7 +112,16 @@ export function independentTasks(children: readonly Session[], tasks: readonly S
   return tasks.filter((task) => task.child === undefined || !ids.has(task.child));
 }
 
+const none: readonly Session[] = [];
 const emptyView: FeedView = { timeline: emptyTimeline, loadingOlder: false, reloads: 0 };
+
+/** The descendant sessions of a session. The list stays the same one until one of them changes. */
+export function useDescendants(session: Session) {
+  return useFromSource(
+    (state) => families(state?.sessions).descendants.get(session.id) ?? none,
+    sameEntries,
+  );
+}
 
 /**
   The subagents of a session: its descendant sessions and the subagent tasks found in its
@@ -120,7 +130,7 @@ const emptyView: FeedView = { timeline: emptyTimeline, loadingOlder: false, relo
 */
 export function useSubagents(session: Session) {
   const source = useSource();
-  const state = useSourceState();
+  const below = useDescendants(session);
   const [held, setHeld] = useState<{
     source: SessionSource;
     session: string;
@@ -141,10 +151,7 @@ export function useSubagents(session: Session) {
   const view = current?.search.view ?? emptyView;
   const { timeline } = view;
   const failed = current?.search.failed ?? false;
-  const children = runningFirst(
-    byLastActivity(families(state?.sessions).descendants.get(session.id) ?? []),
-    activeSubagent,
-  );
+  const children = runningFirst(byLastActivity(below), activeSubagent);
   const tasks = runningFirst(
     independentTasks(
       children,

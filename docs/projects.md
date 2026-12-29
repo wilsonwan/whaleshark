@@ -36,17 +36,52 @@ sessions are one grey line, such as "3 sessions reported · 2 parts merged". Pre
 When a refresh shows that pending or failed checks have passed on a part’s pull request, the
 coordinator gets the news automatically.
 
-Beside the chat you see the goal and how many parts are done. In a small window and on your phone,
-press **Overview** above the chat. On the phone the button also shows how many things need you.
+On a computer, the [project pane](#the-project-pane) beside the chat shows how the work stands. On
+your phone, press **Overview** above the chat. That button also shows how many things need you.
 
-- **Threads**: the work of the project. Each thread is one subject with its own session. You can
-  answer the permissions and questions of all its sessions at the top. Below them stand the
+- **Threads**: the work of the project. Each thread is one subject with its own session. On a
+  computer, the goal and how many parts are done stand at the top. Below them you can answer the
+  permissions and questions of all its sessions, and then come the
   [threads by their state](#threads).
+- **Rules**: your rules, and what the coordinator remembers. You can change both. On a computer, the
+  goal of a project without an end stands here.
 - **Decisions**: what the coordinator decided without you. Those that you may see differently come
-  first, with how to undo them. **Change** starts a message about it to the coordinator.
-- **Rules**: your rules, and what the coordinator remembers. You can change both.
+  first, with how to undo them. **Change** starts a message about it to the coordinator. On a
+  computer, this tab comes with the first decision. Before that, open it with **+**.
+
+On your phone, the permissions and questions stand in the list of **Threads** itself. A thread is one
+part with the session that works on it. The threads stand in groups, by what each one needs:
+
+- **Pinned**: the threads whose session you pinned, until they are done.
+- **Waiting on you**: a session asks for something or stopped with an error, or the coordinator has a
+  question. Answer right below the row.
+- **Ready for review**: the pull request is open, or the coordinator has a result to show you.
+- **Working**: an agent works, or goes on by itself when a usage limit ends or with a message that
+  waits.
+- **Idle**: nothing goes on, and nothing waits for you.
+- **Suggested**: parts of the plan that nobody has started. The coordinator starts them.
+- **Resolved** and **Archived**: finished work, and work that was put away. Both are folded at first.
+
+Press a thread to open its session, and the name of a group to fold or open it. The goal and the
+progress stand at the top of **Rules**. Once the goal is reached, **Threads** begins with how that was
+checked and what could come next.
 
 The sessions of a project stand only inside it, not among your own sessions. Search finds them.
+
+### The project pane
+
+Press **Project pane** at the top right, or Ctrl+Alt+B, to close the pane and to open it again. While
+it is closed, an amber dot on the button means that something waits for you. A blue dot means that
+there is something new.
+
+Drag the line between the chat and the pane to change their widths. Double-click it to make both
+equally wide. **Make wide** gives the pane the place of the chat until you press **Show the chat** or
+Escape.
+
+A narrow window shows either the chat or the pane. The same button changes between them.
+
+The pane is equally wide in every project. Each project keeps for itself whether its pane is open and
+which tab you used. All of this stays on this device.
 
 ### Threads
 
@@ -94,7 +129,8 @@ next. Press a suggestion to go on with it. You can also choose **Change the proj
 goal or turn on **Has no end**. The coordinator starts again without a message from you.
 
 To put a project away, choose **Archive the project** in its menu. Its sessions go with it, and the
-automations that they made stop. Nothing is deleted. Under **Projects**, open the archived project and
-choose **Rules** to read its rules and memory. Press **Bring back** to change them or answer questions
-again. That also turns on the automations that were on before. Times that passed in the meantime are not
-made up for.
+automations that they made stop. Nothing is deleted. Under **Projects**, open the archived project to
+read everything in it, such as its rules and memory under **Rules**. On a computer, a bar stands in the
+place of the message box. Press **Bring back** to write, change the rules or answer questions again.
+That also turns on the automations that were on before. Times that passed in the meantime are not made
+up for.

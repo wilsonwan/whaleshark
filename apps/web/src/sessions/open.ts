@@ -59,18 +59,22 @@ export function readMark(
   return unreadRevision === undefined ? source.markRead(id) : source.markRead(id, unreadRevision);
 }
 
-let deferredRead: { visit: number; session: Session } | undefined;
+const deferredReads = new Map<string, { visit: number; session: Session }>();
+
+function takeOpeningRead(id: string) {
+  const opening = deferredReads.get(id);
+  deferredReads.delete(id);
+  return opening?.visit === viewVisit() ? opening : undefined;
+}
 
 export function clearOpeningRead(id: string) {
-  if (deferredRead?.visit !== viewVisit() || deferredRead.session.id !== id) return false;
-  deferredRead = undefined;
-  return true;
+  deferredReads.delete(id);
 }
 
 function markVisible(source: SessionSource, id: string) {
   if (!document.hasFocus()) return;
-  const opening = deferredRead;
-  if (opening && clearOpeningRead(id)) {
+  const opening = takeOpeningRead(id);
+  if (opening) {
     const current = source.getState()?.sessions.find((row) => row.id === id);
     if (current?.unread && sameUnreadMark(opening.session, current))
       void readMark(source, opening.session);
@@ -79,17 +83,17 @@ function markVisible(source: SessionSource, id: string) {
   }
 }
 
-let latestVisible: ((id: string) => boolean) | undefined;
+const latestVisible = new Map<string, () => boolean>();
 
 export function watchVisible(source: SessionSource, id: string, atLatest: () => boolean) {
-  latestVisible = (session) => session === id && atLatest();
+  latestVisible.set(id, atLatest);
   const see = () => {
     if (atLatest()) markVisible(source, id);
   };
   see();
   window.addEventListener("focus", see);
   return () => {
-    latestVisible = undefined;
+    if (latestVisible.get(id) === atLatest) latestVisible.delete(id);
     window.removeEventListener("focus", see);
   };
 }
@@ -110,8 +114,8 @@ export function openSession(source: SessionSource, session: Session, onShown?: (
     onShown?.();
     if (!session.unread || !sameView(currentView(getHistory()), view)) return;
     const covered = behindSidebar || sessionCovered();
-    if (alreadyShown && !covered && !latestVisible?.(session.id)) return;
-    deferredRead = { visit: viewVisit(), session };
+    if (alreadyShown && !covered && !latestVisible.get(session.id)?.()) return;
+    deferredReads.set(session.id, { visit: viewVisit(), session });
     if (!covered) markVisible(source, session.id);
   });
 }

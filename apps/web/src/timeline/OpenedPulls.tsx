@@ -2,6 +2,7 @@ import type { SessionLinks } from "@whaleshark/protocol";
 import { useEffect } from "react";
 import { linkKey, openPull, pullState, tones, useLinks } from "../links";
 import { linkedPullColor, pullRequestIcons, useSource, type Session } from "../sessions";
+import { useToolsPaneBeside } from "../shell";
 import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
 import { pullKey, type OpenedPullsRow } from "./opened-pulls";
@@ -30,6 +31,7 @@ export function OpenedPulls({
   links: SessionLinks | null;
 }) {
   const source = useSource();
+  const beside = useToolsPaneBeside();
   const shown = row.pulls.flatMap(
     (opened) =>
       links?.pulls.find(
@@ -45,25 +47,35 @@ export function OpenedPulls({
       {shown.map((pull) => {
         const Icon = pullRequestIcons[pull.state];
         const { text, tone } = pullState(pull);
+        const words = (
+          <>
+            <Icon
+              aria-hidden
+              data-icon={pull.state}
+              className={cx("size-4 shrink-0 stroke-[1.75]", linkedPullColor(pull))}
+            />
+            <span className="min-w-0 truncate" title={pull.title}>
+              <Revealed controls text={pull.title} />
+            </span>
+            <span className="shrink-0 text-muted">#{pull.number}</span>
+            <span className={cx("ml-auto shrink-0 text-small", tones[tone])}>{text}</span>
+          </>
+        );
+        const line = "flex min-h-10 w-full min-w-0 items-center gap-2.5 px-3.5 py-2 text-left";
         return (
           <li key={linkKey("pullRequest", pull)} className="border-line not-first:border-t">
-            <button
-              type="button"
-              aria-label={`#${pull.number} ${pull.title}, ${text}`}
-              onClick={() => openPull(source, session, pull)}
-              className="flex min-h-10 w-full min-w-0 items-center gap-2.5 px-3.5 py-2 text-left outline-offset-[-2px] transition-colors hover:bg-hover"
-            >
-              <Icon
-                aria-hidden
-                data-icon={pull.state}
-                className={cx("size-4 shrink-0 stroke-[1.75]", linkedPullColor(pull))}
-              />
-              <span className="min-w-0 truncate" title={pull.title}>
-                <Revealed controls text={pull.title} />
-              </span>
-              <span className="shrink-0 text-muted">#{pull.number}</span>
-              <span className={cx("ml-auto shrink-0 text-small", tones[tone])}>{text}</span>
-            </button>
+            {beside ? (
+              <button
+                type="button"
+                aria-label={`#${pull.number} ${pull.title}, ${text}`}
+                onClick={() => openPull(source, session, pull)}
+                className={cx(line, "outline-offset-[-2px] transition-colors hover:bg-hover")}
+              >
+                {words}
+              </button>
+            ) : (
+              <div className={line}>{words}</div>
+            )}
           </li>
         );
       })}

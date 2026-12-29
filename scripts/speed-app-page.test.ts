@@ -12,13 +12,13 @@ const thread = (id: string) =>
   `<li><button data-thread="${id}"><span><span></span></span><span>Water it</span></button></li>`;
 
 let chat: Element;
-let overview: Element;
+let pane: Element;
 
 beforeEach(() => {
   document.body.innerHTML = `
     <div aria-label="Conversation">${messages(1, 2)}${messages(3)}</div>
-    <aside aria-label="Overview">${rows("Paint the fence", "Oil the gate")}</aside>`;
-  [chat, overview] = document.body.children as unknown as [Element, Element];
+    <aside aria-label="Project pane">${rows("Paint the fence", "Oil the gate")}</aside>`;
+  [chat, pane] = document.body.children as unknown as [Element, Element];
   watchChanges();
 });
 
@@ -34,7 +34,7 @@ async function counted() {
 test("counts a message and a row whose text changes, once each", async () => {
   for (const text of ["2 min", "3 min"]) {
     chat.querySelector("[data-seq] p")!.firstChild!.nodeValue = text;
-    overview.querySelector("li span span:last-child")!.textContent = text;
+    pane.querySelector("li span span:last-child")!.textContent = text;
   }
   expect(await counted()).toEqual({ messages: 1, rows: 1 });
 });
@@ -50,17 +50,17 @@ test("counts each message of a group that a copy replaces", async () => {
   expect(await counted()).toEqual({ messages: 2, rows: 0 });
 });
 
-test("counts each row of an overview that is drawn anew", async () => {
-  overview.innerHTML = rows("Paint the fence", "Oil the gate");
+test("counts each row of a project pane that is drawn anew", async () => {
+  pane.innerHTML = rows("Paint the fence", "Oil the gate");
   expect(await counted()).toEqual({ messages: 0, rows: 2 });
 });
 
 test("counts each thread by itself, also when two have the same words", async () => {
-  overview.insertAdjacentHTML("beforeend", `<ul>${thread("a")}${thread("b")}</ul>`);
+  pane.insertAdjacentHTML("beforeend", `<ul>${thread("a")}${thread("b")}</ul>`);
   expect(await counted()).toEqual({ messages: 0, rows: 2 });
 });
 
-test("counts no message or row for what is drawn anew outside the chat and the overview", async () => {
+test("counts no message or row for what is drawn anew outside the chat and the pane", async () => {
   document.body.insertAdjacentHTML("beforeend", `${messages(6)}<ul>${row("Elsewhere")}</ul>`);
   expect(await counted()).toEqual({ messages: 0, rows: 0 });
 });

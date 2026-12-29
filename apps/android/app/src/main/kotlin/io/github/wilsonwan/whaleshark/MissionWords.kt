@@ -3,14 +3,12 @@ package io.github.wilsonwan.whaleshark
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.MISSION_INDEX
 import io.github.wilsonwan.whaleshark.protocol.MissionNews
-import io.github.wilsonwan.whaleshark.protocol.MissionPart
-import io.github.wilsonwan.whaleshark.protocol.PartState
-import io.github.wilsonwan.whaleshark.protocol.SessionState
 
 private const val MINUTE = 60_000L
 private const val HOUR = 60 * MINUTE
 private const val DAY = 24 * HOUR
 private const val SEPARATOR = " · "
+internal const val JUST_NOW = "just now"
 
 private fun counted(count: Long, one: String) = if (count == 1L) "1 $one" else "$count ${one}s"
 
@@ -20,7 +18,7 @@ private fun joined(vararg words: String?) =
 /** How long something lasts, such as "24 min". */
 internal fun lasting(ms: Long) =
     when {
-        ms < MINUTE -> "just now"
+        ms < MINUTE -> JUST_NOW
         ms < HOUR -> "${ms / MINUTE} min"
         ms < DAY -> "${ms / HOUR} h"
         else -> counted(ms / DAY, "day")
@@ -44,42 +42,6 @@ internal val EntityData.Mission.end
 /** The title with the picture that the person gave the project. */
 internal val EntityData.Mission.name
     get() = "$icon ${title.oneLine()}".trim()
-
-internal enum class PartTone {
-    WORKING,
-    FAILED,
-    DONE,
-    NEXT,
-}
-
-/** The [session] is the one that works on the part, as far as the directory lists it. */
-internal fun MissionPart.tone(session: EntityData.Session?) =
-    when (state) {
-        PartState.DONE -> PartTone.DONE
-        PartState.NEXT -> PartTone.NEXT
-        PartState.WORKING,
-        PartState.CHECKING ->
-            if (session?.state == SessionState.ERROR && session.limitAction == null) PartTone.FAILED
-            else PartTone.WORKING
-    }
-
-internal fun MissionPart.words(session: EntityData.Session?, now: Long): String {
-    val numbers = pulls.joinToString { "#$it" }
-    return when (tone(session)) {
-        PartTone.DONE -> joined(note, numbers)
-        PartTone.NEXT -> note
-        PartTone.FAILED -> joined("Stopped with an error", numbers)
-        PartTone.WORKING ->
-            joined(
-                note.ifEmpty { "Being checked".takeIf { state == PartState.CHECKING } },
-                session
-                    ?.takeIf { it.state == SessionState.WORKING }
-                    ?.workingSince
-                    ?.let { lasting(now - it) },
-                numbers,
-            )
-    }
-}
 
 internal fun MissionNews.words() =
     joined(

@@ -2084,6 +2084,89 @@ const resolvedThread = {
 };
 const suggestedThreadId = "Tn5Gb6Hy7Uj8Ik9Ol0Pz1A";
 const resolvedThreadId = "Qa2Ws3Ed4Rf5Tg6Yh7Uj8K";
+const coordinatorUsage = {
+  input: 1200,
+  output: 800,
+  cacheRead: 90000,
+  cacheWrite: 8000,
+  turns: 6,
+  reportedCostMicros: 0,
+  estimatedCostMicros: 118600,
+  unpricedTokens: 0,
+  cacheSavingsMicros: 405000,
+  cacheHitRate: 0.9868421052631579,
+  priced: "estimated",
+};
+const basketUsage = {
+  input: 2000,
+  output: 1000,
+  cacheRead: 46000,
+  cacheWrite: 3000,
+  turns: 3,
+  reportedCostMicros: 52000,
+  estimatedCostMicros: 0,
+  unpricedTokens: 0,
+  cacheSavingsMicros: 124200,
+  cacheHitRate: 0.9583333333333334,
+  priced: "reported",
+};
+const pricesUsage = {
+  input: 700,
+  output: 300,
+  cacheRead: 0,
+  cacheWrite: 0,
+  turns: 1,
+  reportedCostMicros: 0,
+  estimatedCostMicros: 0,
+  unpricedTokens: 1000,
+  cacheSavingsMicros: 0,
+  cacheHitRate: 0,
+  priced: "unpriced",
+};
+const missionTotals = {
+  input: 3900,
+  output: 2100,
+  cacheRead: 136000,
+  cacheWrite: 11000,
+  turns: 10,
+  reportedCostMicros: 52000,
+  estimatedCostMicros: 118600,
+  unpricedTokens: 1000,
+  cacheSavingsMicros: 529200,
+  cacheHitRate: 0.9721229449606863,
+  priced: "mixed",
+};
+const coordinatorShare = {
+  ...coordinatorUsage,
+  models: [{ agent: "claudecode", model: "opus" }],
+};
+const pricesShare = { ...pricesUsage, models: [{ agent: "codex", model: null }] };
+const largeUsage = {
+  input: "9007199254740992",
+  output: 4,
+  cacheRead: 0,
+  cacheWrite: 0,
+  turns: 2,
+  reportedCostMicros: 0,
+  estimatedCostMicros: "27021597764223036",
+  unpricedTokens: 0,
+  cacheSavingsMicros: 0,
+  cacheHitRate: 0,
+  priced: "estimated",
+};
+const noUsage = {
+  input: 0,
+  output: 0,
+  cacheRead: 0,
+  cacheWrite: 0,
+  turns: 0,
+  reportedCostMicros: 0,
+  estimatedCostMicros: 0,
+  unpricedTokens: 0,
+  cacheSavingsMicros: 0,
+  cacheHitRate: null,
+  priced: "unpriced",
+};
 const missionExamples = {
   "missions.create": {
     params: [
@@ -2159,6 +2242,59 @@ const missionExamples = {
         next: 2,
       },
       { threads: [{ id: resolvedThreadId, ...resolvedThread }], next: null },
+    ],
+  },
+  "missions.usage": {
+    params: [
+      missionKey,
+      { ...missionKey, thread: resolvedThreadId },
+      { ...missionKey, since: 1766048400000, until: 1766134800000 },
+    ],
+    result: [
+      {
+        totals: missionTotals,
+        coordinator: coordinatorShare,
+        threads: [
+          {
+            ...basketUsage,
+            id: missionPartId,
+            title: "Basket",
+            session: otherSessionId,
+            models: [
+              { agent: "claudecode", model: "sonnet" },
+              { agent: "claudecode", model: "haiku" },
+            ],
+          },
+          { ...pricesShare, id: resolvedThreadId, title: "Prices", session: sessionId },
+        ],
+        others: null,
+        pricesAsOf: "2026-07-01",
+        overridden: 1,
+      },
+      {
+        totals: missionTotals,
+        coordinator: coordinatorShare,
+        threads: [{ ...pricesShare, id: resolvedThreadId, title: "Prices", session: sessionId }],
+        others: basketUsage,
+        pricesAsOf: "2026-07-01",
+        overridden: 1,
+      },
+      {
+        totals: largeUsage,
+        coordinator: { ...noUsage, models: [] },
+        threads: [
+          {
+            ...largeUsage,
+            id: suggestedThreadId,
+            title: "Pictures",
+            session: null,
+            models: [{ agent: "claudecode", model: "sonnet" }],
+          },
+        ],
+        others: null,
+        pricesAsOf: null,
+        overridden: 0,
+      },
     ],
   },
   "missions.archive": {

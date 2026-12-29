@@ -1,6 +1,6 @@
 import type { NoticeMachine } from "../connection";
 import { localMachine, type ServerState } from "../desktop/server";
-import { useConnection, useSource, useSourceState } from "../sessions";
+import { useConnection, useSource, useFromSource } from "../sessions";
 import { useMachines, useMachinesStore } from "./context";
 
 const unnamedInApp = "This computer";
@@ -19,16 +19,16 @@ export function useMachineName(id?: string): string | null;
 export function useMachineName(id?: string): string | null {
   const connection = useConnection();
   const source = useSource();
-  const state = useSourceState();
   const store = useMachinesStore();
   const { machines } = useMachines();
   const connected = connection.source === "server" ? connection.state.machine : localMachine;
   const machine = id ?? source.machineId ?? connected;
+  const listed = useFromSource(
+    (state) => state?.machines.find((entry) => entry.id === machine)?.name,
+  );
   if (machine === null) return null;
-  const row =
-    state?.machines.find((entry) => entry.id === machine) ??
-    machines.find((entry) => entry.id === machine);
-  if (row) return row.name;
+  const name = listed ?? machines.find((entry) => entry.id === machine)?.name;
+  if (name !== undefined) return name;
   if (id === undefined && connected === null) return null;
   if (connection.source === "server" && connected === machine && connection.machine)
     return connection.machine;

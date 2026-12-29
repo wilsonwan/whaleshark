@@ -1,0 +1,411 @@
+package io.github.wilsonwan.whaleshark
+
+import io.github.wilsonwan.whaleshark.ThreadGroup.ARCHIVED
+import io.github.wilsonwan.whaleshark.ThreadGroup.IDLE
+import io.github.wilsonwan.whaleshark.ThreadGroup.PINNED
+import io.github.wilsonwan.whaleshark.ThreadGroup.RESOLVED
+import io.github.wilsonwan.whaleshark.ThreadGroup.REVIEW
+import io.github.wilsonwan.whaleshark.ThreadGroup.SUGGESTED
+import io.github.wilsonwan.whaleshark.ThreadGroup.WAITING
+import io.github.wilsonwan.whaleshark.ThreadGroup.WORKING
+import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.theme.ColorTokens
+import org.junit.Assert.*
+import org.junit.Test
+
+private const val SHOP = "shop"
+private const val OWN = "own"
+private const val MINUTE = 60_000L
+
+class MissionThreadsTest {
+    private val now = 1_000 * MINUTE
+
+    private fun part(
+        id: String = "pay",
+        state: PartState = PartState.WORKING,
+        session: String? = OWN,
+        note: String = "",
+        pulls: List<Long> = emptyList(),
+        updatedAt: Long = 1,
+    ) = MissionPart(id, "Part $id", state, note, session, pulls, updatedAt)
+
+    private fun ask(
+        id: String = "ask",
+        look: Boolean = false,
+        part: String? = null,
+        session: String? = null,
+        at: Long = 1,
+    ) = MissionAsk(id, look, !look, "Text of $id", emptyList(), part, session, null, at)
+
+    private fun detail(
+        parts: List<MissionPart>,
+        asks: List<MissionAsk> = emptyList(),
+    ): MissionDetail {
+        val agent = MissionAgent("fake")
+        val plan = MissionPlan("Shop", "", "Sell kites", listOf("p"), agent, agent)
+        val mission = Mission(SHOP, plan, null, "chat", 0, 1, 1, null)
+        return MissionDetail(mission, parts, emptyList(), asks, emptyList())
+    }
+
+    private fun works(
+        state: SessionState = SessionState.IDLE,
+        part: String? = "pay",
+        at: Long = 1,
+        kind: String? = null,
+        parent: String? = null,
+    ) = session(state, at, kind).copy(mission = SessionMission(SHOP, part), parent = parent)
+
+    private fun pull(state: String) =
+        SessionPull(12, state, "none", 0, 0, null, supportsWatch = false)
+
+    private fun sections(
+        parts: List<MissionPart>,
+        asks: List<MissionAsk> = emptyList(),
+        vararg sessions: Pair<String, EntityData>,
+    ) = missionThreads(detail(parts, asks), snapshot(*sessions)).sections()
+
+    private fun List<ThreadSection>.names() = associate { section ->
+        section.group to section.rows.map { row -> row.items.map { it.key } }
+    }
+
+    private fun thread(
+        part: MissionPart,
+        vararg sessions: Pair<String, EntityData>,
+        asks: List<MissionAsk> = emptyList(),
+    ) = missionThreads(detail(listOf(part), asks), snapshot(*sessions)).threads.single()
+
+    private fun own(session: EntityData.Session) = OWN to session
+
+    private val background =
+        SessionBackground("b", BackgroundKind.entries.first(), "Dev server", 1, null, true, null)
+
+    @Test
+    fun everyThreadStandsInTheGroupOfWhatItNeeds() {
+        val asks = works(SessionState.NEEDS_YOU, kind = "approval")
+        val done = works(SessionState.DONE)
+        val goes = works(SessionState.WORKING)
+        val open = done.copy(pullRequest = pull("open"))
+        val failed = works(SessionState.ERROR)
+        val queue = SessionQueue(1, 1)
+        val finished = part(state = PartState.DONE)
+        val question = ask(part = "pay")
+        fun below(state: SessionState) = "below" to works(state, parent = OWN)
+        class Case(
+            val name: String,
+            val group: ThreadGroup,
+            val part: MissionPart,
+            vararg val sessions: Pair<String, EntityData>,
+            val asks: List<MissionAsk> = emptyList(),
+        )
+        val cases =
+            listOf(
+                Case("archived session", ARCHIVED, part(), own(goes.copy(archivedAt = 5))),
+                Case("session not listed", ARCHIVED, part()),
+                Case("done part of an archived session", ARCHIVED, finished),
+                Case("done", RESOLVED, finished, own(done)),
+                Case(
+                    "done without a session",
+                    RESOLVED,
+                    part(state = PartState.DONE, session = null),
+                ),
+                Case("done, works again", WORKING, finished, own(goes)),
+                Case(
+                    "done, held by a tool",
+                    WORKING,
+                    finished,
+                    own(done.copy(hold = SessionHold("Build", 9))),
+                ),
+                Case("done, asks", WAITING, finished, own(asks)),
+                Case("next", SUGGESTED, part(state = PartState.NEXT, session = null)),
+                Case("the directory knows its session", WORKING, part(session = null), own(goes)),
+                Case(
+                    "a subagent is not its own session",
+                    SUGGESTED,
+                    part(state = PartState.NEXT, session = null),
+                    below(SessionState.WORKING),
+                ),
+                Case(
+                    "question",
+                    WAITING,
+                    part(),
+                    own(works(SessionState.NEEDS_YOU, kind = "question")),
+                ),
+                Case("permission", WAITING, part(), own(asks)),
+                Case("subagent asks", WAITING, part(), own(goes), below(SessionState.NEEDS_YOU)),
+                Case("coordinator asks", WAITING, part(), own(goes), asks = listOf(question)),
+                Case(
+                    "coordinator asks about the session",
+                    WAITING,
+                    part(),
+                    own(goes),
+                    asks = listOf(ask(session = OWN)),
+                ),
+                Case("failed", WAITING, part(), own(failed)),
+                Case(
+                    "usage limit",
+                    WORKING,
+                    part(),
+                    own(failed.copy(limitAction = LimitAction.NONE)),
+                ),
+                Case(
+                    "works with an open pull request",
+                    WORKING,
+                    part(),
+                    own(goes.copy(pullRequest = pull("open"))),
+                ),
+                Case("subagent works", WORKING, part(), own(done), below(SessionState.WORKING)),
+                Case(
+                    "archived subagent",
+                    IDLE,
+                    part(),
+                    own(done),
+                    "below" to asks.copy(parent = OWN, archivedAt = 5),
+                ),
+                Case(
+                    "held by a tool",
+                    WORKING,
+                    part(),
+                    own(done.copy(hold = SessionHold("Build", 9))),
+                ),
+                Case("queued message", WORKING, part(), own(done.copy(queue = queue))),
+                Case(
+                    "stopped with a queued message",
+                    IDLE,
+                    part(),
+                    own(works(SessionState.STOPPED).copy(queue = queue)),
+                ),
+                Case("empty queue", IDLE, part(), own(done.copy(queue = SessionQueue(0, 4)))),
+                Case("open pull request", REVIEW, part(), own(open)),
+                Case("draft", IDLE, part(), own(done.copy(pullRequest = pull("draft")))),
+                Case("merged", IDLE, part(), own(done.copy(pullRequest = pull("merged")))),
+                Case("closed", IDLE, part(), own(done.copy(pullRequest = pull("closed")))),
+                Case(
+                    "a result to look at",
+                    REVIEW,
+                    part(),
+                    own(done),
+                    asks = listOf(ask(look = true, part = "pay")),
+                ),
+                Case("rests", IDLE, part(), own(done)),
+                Case("stopped", IDLE, part(), own(works(SessionState.STOPPED))),
+                Case(
+                    "background work",
+                    IDLE,
+                    part(),
+                    own(done.copy(background = listOf(background))),
+                ),
+                Case("pinned", PINNED, part(), own(done.copy(pinnedAt = 3))),
+                Case("pinned, asks", PINNED, part(), own(asks.copy(pinnedAt = 3))),
+                Case("pinned, done", RESOLVED, finished, own(done.copy(pinnedAt = 3))),
+            )
+        for (case in cases) {
+            val found =
+                missionThreads(detail(listOf(case.part), case.asks), snapshot(*case.sessions))
+            assertEquals(case.name, case.group, found.threads.single().group)
+        }
+        assertEquals(ThreadState.WAITING, thread(part(), own(asks.copy(pinnedAt = 3))).state)
+    }
+
+    @Test
+    fun theNewestSessionWithoutAParentIsItsOwn() {
+        val goes = works(SessionState.WORKING)
+        val found =
+            thread(
+                part(session = null),
+                "old" to works(SessionState.DONE).copy(created = 1),
+                "new" to goes.copy(created = 2),
+                "below" to goes.copy(created = 3, parent = "new"),
+            )
+        assertEquals("new", found.own)
+    }
+
+    @Test
+    fun aRequestOfASessionThatTwoPartsNameStandsBelowOne() {
+        val asks = works(SessionState.NEEDS_YOU, kind = "approval")
+        val sections = sections(listOf(part(), part("cart")), emptyList(), own(asks))
+        assertEquals(
+            mapOf(WAITING to listOf(listOf("thread-cart"), listOf("thread-pay", "request-own"))),
+            sections.names(),
+        )
+    }
+
+    @Test
+    fun whatWaitedLongestIsFirstAndElseWhatWasActiveLast() {
+        fun at(part: String, state: SessionState, at: Long, asked: Long? = null) =
+            "s-$part" to
+                works(state, part, at)
+                    .copy(request = asked?.let { SessionRequest("r", "question", it, 1) })
+        fun of(vararg ids: String) = ids.map { part(it, session = "s-$it") }
+        val parts =
+            of("late", "early", "equal", "b", "a", "new") +
+                listOf("two", "one").map { part(it, PartState.NEXT, null) } +
+                part("older", PartState.DONE, null, updatedAt = 5) +
+                part("newer", PartState.DONE, null, updatedAt = 6)
+        val sections =
+            sections(
+                parts,
+                listOf(ask("lost", at = 25), ask("seen", look = true, at = 9)),
+                at("late", SessionState.NEEDS_YOU, 1, asked = 30),
+                at("early", SessionState.NEEDS_YOU, 90, asked = 20),
+                at("equal", SessionState.NEEDS_YOU, 50, asked = 20),
+                at("b", SessionState.DONE, 7),
+                at("a", SessionState.DONE, 7),
+                at("new", SessionState.DONE, 8),
+            )
+        assertEquals(
+            mapOf(
+                WAITING to
+                    listOf(
+                        listOf("thread-early", "request-s-early"),
+                        listOf("thread-equal", "request-s-equal"),
+                        listOf("ask-lost"),
+                        listOf("thread-late", "request-s-late"),
+                    ),
+                REVIEW to listOf(listOf("ask-seen")),
+                IDLE to listOf(listOf("thread-new"), listOf("thread-a"), listOf("thread-b")),
+                SUGGESTED to listOf(listOf("thread-two"), listOf("thread-one")),
+                RESOLVED to listOf(listOf("thread-newer"), listOf("thread-older")),
+            ),
+            sections.names(),
+        )
+    }
+
+    @Test
+    fun requestsStandBelowTheirThread() {
+        fun asks(at: Long, parent: String? = null, part: String? = "pay") =
+            works(SessionState.NEEDS_YOU, part, parent = parent)
+                .copy(request = SessionRequest("r", "approval", at, 1))
+        val sections =
+            sections(
+                listOf(part()),
+                listOf(ask("why", part = "pay"), ask("shown", look = true, session = OWN)),
+                own(asks(9).copy(pinnedAt = 3)),
+                "below" to asks(4, OWN),
+                "gone" to asks(5, part = "unknown"),
+                "chat" to asks(7, part = null),
+                "helper" to asks(6, "chat", part = null),
+                "other" to asks(1).copy(mission = SessionMission("another", "pay")),
+            )
+        assertEquals(
+            mapOf(
+                PINNED to
+                    listOf(
+                        listOf("thread-pay", "request-below", "request-own", "ask-why", "ask-shown")
+                    ),
+                WAITING to
+                    listOf(
+                        listOf("request-gone"),
+                        listOf("request-helper"),
+                        listOf("coordinator-asks"),
+                    ),
+            ),
+            sections.names(),
+        )
+    }
+
+    @Test
+    fun anAskAboutAThreadThatNeedsNothingIsARowOfItsOwn() {
+        val asks =
+            listOf(
+                ask("question", part = "pay"),
+                ask("result", look = true, part = "pay"),
+                ask("lost", part = "unknown"),
+            )
+        val sections =
+            sections(
+                listOf(part(state = PartState.DONE)),
+                asks,
+                own(works(SessionState.DONE)),
+            )
+        assertEquals(
+            mapOf(
+                WAITING to listOf(listOf("ask-lost"), listOf("ask-question")),
+                REVIEW to listOf(listOf("ask-result")),
+                RESOLVED to listOf(listOf("thread-pay")),
+            ),
+            sections.names(),
+        )
+        val item = sections.first().rows.last().items.single() as ThreadItem.Asked
+        assertEquals("pay", item.thread?.id)
+        assertFalse(item.below)
+    }
+
+    @Test
+    fun aRowSaysTheFirstThingThereIsToSay() {
+        val done = works(SessionState.DONE)
+        val says = SessionLine(SessionLineKind.STEP, "Runs the\ntests")
+        val noted = part(note = "Waits for the texts", pulls = listOf(12, 13))
+        fun line(part: MissionPart, session: EntityData.Session) = thread(part, own(session)).line()
+        with(ColorTokens) {
+            assertEquals(
+                Status("Asks for an approval", statusApprBadgeFg),
+                line(noted, works(SessionState.NEEDS_YOU, kind = "approval")),
+            )
+            assertEquals(
+                Status("Runs the tests", statusApprBadgeFg),
+                line(noted, works(SessionState.NEEDS_YOU, kind = "approval").copy(line = says)),
+            )
+            val failed = works(SessionState.ERROR).copy(line = says)
+            assertEquals(Status("Stopped with an error", statusError), line(noted, failed))
+            assertEquals(
+                Status("Waits for the usage limit", textMuted),
+                line(noted, failed.copy(limitAction = LimitAction.CONTINUE)),
+            )
+            assertEquals(
+                Status("Stopped", textMuted),
+                line(noted, works(SessionState.STOPPED).copy(line = says)),
+            )
+            assertEquals(Status("Runs the tests", textMuted), line(noted, done.copy(line = says)))
+            assertEquals(Status("Waits for the texts", textMuted), line(noted, done))
+            assertEquals(Status("#12, #13", textMuted), line(noted.copy(note = ""), done))
+        }
+        assertNull(line(part(), done))
+        assertNull(line(noted.copy(state = PartState.DONE), done.copy(line = says)))
+        val asking = works(SessionState.NEEDS_YOU, kind = "question", parent = OWN)
+        assertEquals(
+            "Has a question for you",
+            thread(noted, own(works(SessionState.WORKING).copy(line = says)), "below" to asking)
+                .line()
+                ?.words,
+        )
+    }
+
+    @Test
+    fun aRowIsHeardAsOneSentence() {
+        val session =
+            works(SessionState.DONE, at = now - 4 * MINUTE)
+                .copy(
+                    unread = true,
+                    pinnedAt = 3,
+                    line = SessionLine(SessionLineKind.ANSWER, "All\u202e done"),
+                    pullRequest = pull("open"),
+                )
+        assertEquals(
+            "Part pay, ready for review, All${hiddenMark('\u202e')} done, unread, 1 pull request, open, " +
+                "4 min ago",
+            thread(part(), own(session)).label(now),
+        )
+        val finished = part(state = PartState.DONE, note = "Merged", updatedAt = now)
+        assertEquals("Part pay, resolved, just now", thread(finished, own(session)).label(now))
+        val next = part(state = PartState.NEXT, session = null, note = "After the cart")
+        assertEquals("Part pay, suggested, After the cart", thread(next).label(now))
+    }
+
+    @Test
+    fun finishedWorkIsFoldedUnlessTheProjectIsArchivedOrItAsks() {
+        fun section(group: ThreadGroup, vararg items: ThreadItem) =
+            ThreadSection(group, listOf(ThreadRow(1, "id", items.toList())))
+        assertTrue(section(WAITING).opens(archived = false))
+        assertFalse(section(RESOLVED).opens(archived = true))
+        assertFalse(section(ARCHIVED).opens(archived = false))
+        assertTrue(section(ARCHIVED).opens(archived = true))
+        val asks = ThreadSession("below", works(SessionState.NEEDS_YOU, parent = OWN))
+        assertTrue(section(ARCHIVED, ThreadItem.Request(asks, null)).opens(archived = false))
+        val shown =
+            listOf(section(IDLE, ThreadItem.Coordinator(1)), section(RESOLVED)).shown(setOf(IDLE))
+        assertEquals(
+            listOf("threads-IDLE", "coordinator-asks", "threads-RESOLVED"),
+            shown.map { it.item.key },
+        )
+    }
+}

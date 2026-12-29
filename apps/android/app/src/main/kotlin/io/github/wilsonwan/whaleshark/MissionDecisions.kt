@@ -18,7 +18,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.MissionDecision
 import io.github.wilsonwan.whaleshark.protocol.Missions
-import io.github.wilsonwan.whaleshark.protocol.PartState
 
 internal fun LazyListScope.decisions(view: MissionView) {
     val (differing, small) = view.detail.decisions.partition { it.differs }
@@ -57,18 +56,3 @@ private fun DecisionRow(view: MissionView, decision: MissionDecision) =
                     }
             }
     }
-
-internal fun LazyListScope.done(view: MissionView) {
-    val parts =
-        view.detail.parts.filter { it.state == PartState.DONE }.sortedByDescending { it.updatedAt }
-    if (parts.isEmpty()) return nothing("No part is done yet.")
-    items(parts, { "part-${it.id}" }, { "part" }) { part ->
-        ItemRow(
-            part.title,
-            "part-${part.id}",
-            PartTone.DONE,
-            part.words(null, view.now),
-            view.opens(part.session),
-        )
-    }
-}

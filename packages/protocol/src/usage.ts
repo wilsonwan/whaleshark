@@ -25,7 +25,7 @@ export const usageReportParamsSchema = z
   );
 
 const amount = z.union([safeCount(), z.string().regex(/^[1-9][0-9]*$/)]);
-const figures = z.object({
+export const usageFiguresSchema = z.object({
   input: amount,
   output: amount,
   cacheRead: amount,
@@ -44,7 +44,7 @@ const figures = z.object({
 });
 
 export const usageReportResultSchema = z.object({
-  totals: figures,
+  totals: usageFiguresSchema,
   /** How many sessions the totals cover. Missing from older servers. */
   sessions: safeCount().optional(),
   scanning: z.boolean().optional(),
@@ -55,14 +55,14 @@ export const usageReportResultSchema = z.object({
   rows: z
     .array(
       z.union([
-        figures.extend({ agent: agentIdSchema, model: modelIdSchema.nullable() }),
-        figures.extend({
+        usageFiguresSchema.extend({ agent: agentIdSchema, model: modelIdSchema.nullable() }),
+        usageFiguresSchema.extend({
           project: entityIdSchema,
           name: boundedText(maxProjectNameLength),
           /** True for a project that was removed. Absent otherwise, and from older servers. */
           removed: z.literal(true).optional(),
         }),
-        figures.extend({
+        usageFiguresSchema.extend({
           session: entityIdSchema,
           title: z.union([z.literal(""), boundedText(maxTitleLength)]),
           agent: agentIdSchema,

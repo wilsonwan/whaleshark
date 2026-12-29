@@ -2,7 +2,8 @@ import { useCallback } from "react";
 import { showSession, type Session, useConnection, useSource } from "../sessions";
 import { sessionDraft } from "./drafts";
 import { type Excerpt, joinExcerpts } from "./excerpts";
-import { getLayout, toolsOverlay } from "../layout";
+import { getLayout, toolsOverlay, uncoverChat } from "../layout";
+import { currentView, getHistory } from "../history";
 import { hideToolsPane, setToolsWide } from "../shell";
 import { composerOf, focusComposer } from "./focus";
 
@@ -24,8 +25,11 @@ export function useAsk(session: Session | null): ((excerpt: Excerpt) => void) | 
       draft.update({ excerpts: joinExcerpts(draft.read().excerpts, [excerpt]), failure: null });
       document.getSelection()?.removeAllRanges();
       if (!field) showSession(source, id);
-      setToolsWide(false);
-      if (toolsOverlay(getLayout().window)) hideToolsPane();
+      if (currentView(getHistory()).kind === "mission") uncoverChat();
+      else {
+        setToolsWide(false);
+        if (toolsOverlay(getLayout().window)) hideToolsPane();
+      }
       if (field && !field.closest("[inert]")) field.focus();
       else requestAnimationFrame(() => focusComposer(id));
     },

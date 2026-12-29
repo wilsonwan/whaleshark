@@ -4,6 +4,8 @@ import {
   paneSizes,
   sidebarShown,
   parsePanes,
+  projectPaneSize,
+  projectSide,
   withSidebar,
   withTools,
   type LayoutState,
@@ -140,5 +142,67 @@ describe("parsing the stored layout", () => {
       ...noPanes,
       tools: true,
     });
+  });
+});
+
+describe("the pane of a project", () => {
+  /** The widths of the sidebar, the chat and the pane as they are drawn. */
+  function drawn(width: number, share = 0.4, change: Partial<LayoutState> = {}) {
+    const window = { width, height: 900 };
+    const state = layout(change);
+    const isBeside = width >= 640 && sidebarShown(state, window, true, projectSide);
+    const sidebar = isBeside ? paneSizes(state, window, true, projectSide).sidebarWidth : 0;
+    const { room, width: pane } = projectPaneSize(state, window, share);
+    return [sidebar, room - pane, pane];
+  }
+
+  test.each([
+    [2560, 376, 1301, 867],
+    [1920, 296, 965, 643],
+    [1400, 296, 653, 435],
+    [1100, 296, 473, 315],
+    [925, 296, 333, 280],
+    [920, 296, 328, 280],
+    [919, 0, 537, 358],
+    [800, 0, 466, 310],
+    [640, 0, 336, 280],
+  ])("in a window of %i px sidebar, chat and pane are %i, %i and %i px wide", (...widths) => {
+    const [width, ...expected] = widths;
+    expect(drawn(width)).toEqual(expected);
+  });
+
+  test.each([600, 420])("in a window of %i px the sidebar lies over the page", (width) => {
+    const window = { width, height: 900 };
+    expect(sidebarShown(layout({}), window, true, projectSide)).toBe(false);
+    expect(sidebarShown(layout({ sidebarOver: true }), window, true, projectSide)).toBe(true);
+  });
+
+  test("chat and pane keep their smallest widths, whatever share is kept", () => {
+    expect(drawn(1400, 0.01)).toEqual([296, 808, 280]);
+    expect(drawn(1400, 0.99)).toEqual([296, 320, 768]);
+    expect(drawn(640, 0.99)).toEqual([0, 320, 296]);
+  });
+
+  test("a kept share follows the window and comes back when that grows again", () => {
+    expect(drawn(1920, 0.6)).toEqual([296, 643, 965]);
+    expect(drawn(925, 0.6)).toEqual([296, 320, 293]);
+    expect(drawn(1920, 0.6)).toEqual([296, 643, 965]);
+  });
+
+  test.each([1920, 1400, 1100, 800])("half of the room gives equal widths at %i px", (width) => {
+    const [, chat, pane] = drawn(width, 0.5);
+    expect(Math.abs(chat! - pane!)).toBeLessThanOrEqual(1);
+  });
+
+  test("a wider sidebar first shrinks to its usual width", () => {
+    const change = { sidebarWidth: 420 };
+    expect(drawn(1100, 0.4, change)).toEqual([420, 384, 280]);
+    expect(drawn(925, 0.4, change)[0]).toBe(301);
+    expect(drawn(920, 0.4, change)[0]).toBe(296);
+    expect(drawn(919, 0.4, change)[0]).toBe(0);
+  });
+
+  test("the sidebar stays where only the chat stands beside it", () => {
+    expect(sidebarShown(layout({}), { width: 800, height: 900 }, false, projectSide)).toBe(true);
   });
 });

@@ -22,9 +22,8 @@ import { allSummary, directorySummary } from "../connection";
 import { getMemory, newMachine, remember, resetNewSession } from "../new-session/memory";
 import { chooseTarget, startNewSession } from "../new-session/start";
 import { keepTried } from "../composer";
-import { openPlaceKey } from "../history";
 import { currentView, getHistory, showView } from "../history/history";
-import { appFailures, ok, failed, missingMachine } from "../sessions";
+import { appFailures, ok, failed, missingMachine, openPlaceKey } from "../sessions";
 import { renderApp } from "../test/app";
 import { machinesConnected } from "../test/connections";
 import {

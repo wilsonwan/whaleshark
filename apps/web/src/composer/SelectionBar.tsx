@@ -5,6 +5,7 @@ import { useAsk } from "./ask";
 import { askInSideChat } from "./side-chat";
 import { useSource, type Session } from "../sessions";
 import { canHaveSideChat } from "../side-chat";
+import { useToolsPaneBeside } from "../shell";
 import { useCapabilities } from "../new-session";
 import { WordsBar } from "../ui/WordsBar";
 import { selectedWords, type SelectedWords } from "./selection";
@@ -13,10 +14,11 @@ export function useWordActions(session: Session) {
   const source = useSource();
   const ask = useAsk(session);
   const capabilities = useCapabilities(source, session.agent);
+  const beside = useToolsPaneBeside();
   return {
     ask,
     askAside:
-      ask && canHaveSideChat(session, capabilities)
+      ask && beside && canHaveSideChat(session, capabilities)
         ? (excerpt: Excerpt) => askInSideChat(source, session, excerpt)
         : undefined,
   };

@@ -1,0 +1,115 @@
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { setWindowSize } from "../test/app";
+import { initLayout } from "./layout";
+import {
+  changeProjectPane,
+  changeProjectPaneShare,
+  keptProjectPanes,
+  projectPaneOf,
+  projectPaneShare,
+  projectPaneShareKey,
+  projectPanesKey,
+  resetProjectPanes,
+} from "./project-panes";
+
+const project = "local/friends";
+const initial = { open: true, tab: "threads", added: [] };
+const stored = () => JSON.parse(localStorage.getItem(projectPanesKey)!) as Record<string, unknown>;
+const store = (entries: unknown) => localStorage.setItem(projectPanesKey, JSON.stringify(entries));
+
+beforeEach(() => {
+  setWindowSize(1400, 900, false);
+  initLayout();
+});
+afterEach(() => vi.restoreAllMocks());
+
+test.each(["{", "[]", "7", "null", '{"local/friends":3}'])(
+  "text that cannot be read counts as nothing: %s",
+  (text) => {
+    localStorage.setItem(projectPanesKey, text);
+    expect(projectPaneOf(project)).toEqual(initial);
+    changeProjectPane(project, { open: false });
+    expect(stored()[project]).toEqual({ open: false });
+  },
+);
+
+test("each field that cannot be read counts as missing for itself", () => {
+  store({
+    [project]: { open: "no", tab: "rules", added: ["decisions", 7] },
+    other: { open: false, tab: 4, added: {} },
+  });
+  expect(projectPaneOf(project)).toEqual({ ...initial, tab: "rules", added: ["decisions"] });
+  expect(projectPaneOf("other")).toEqual({ ...initial, open: false });
+});
+
+test("only what was chosen is stored, beside what a later version keeps", () => {
+  store({ [project]: { tab: "rules", side: "left" } });
+  changeProjectPane(project, { open: false });
+  expect(stored()).toEqual({ [project]: { tab: "rules", side: "left", open: false } });
+});
+
+test("the projects that were changed last are kept", () => {
+  store(
+    Object.fromEntries(
+      Array.from({ length: keptProjectPanes }, (_, index) => [`local/${index}`, { open: false }]),
+    ),
+  );
+  changeProjectPane("local/0", { tab: "rules" });
+  changeProjectPane(project, { open: false });
+  const names = Object.keys(stored());
+  expect(names).toHaveLength(keptProjectPanes);
+  expect(names).not.toContain("local/1");
+  expect(names.slice(-2)).toEqual(["local/0", project]);
+});
+
+test("two windows with different projects do not undo each other, and do not follow each other", () => {
+  changeProjectPane(project, { open: false });
+  store({ ...stored(), "local/other": { tab: "rules" }, [project]: { open: true, tab: "rules" } });
+  changeProjectPane(project, { added: ["decisions"] });
+  expect(stored()).toEqual({
+    "local/other": { tab: "rules" },
+    [project]: { open: true, tab: "rules", added: ["decisions"] },
+  });
+  expect(projectPaneOf(project)).toEqual({ ...initial, open: false, added: ["decisions"] });
+});
+
+test("while storage refuses, a choice holds for as long as the window is open", () => {
+  const refuses = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("Full", "QuotaExceededError");
+  });
+  changeProjectPane(project, { open: false });
+  changeProjectPane("local/other", { tab: "rules" });
+  changeProjectPaneShare(0.7);
+  expect(projectPaneOf(project).open).toBe(false);
+  expect(projectPaneShare()).toBe(0.7);
+  expect(localStorage.getItem(projectPanesKey)).toBeNull();
+  refuses.mockRestore();
+  changeProjectPane(project, { tab: "rules" });
+  expect(stored()).toEqual({
+    "local/other": { tab: "rules" },
+    [project]: { open: false, tab: "rules" },
+  });
+});
+
+test("a width that is still dragged is shown and not stored", () => {
+  changeProjectPaneShare(0.7, false);
+  expect(projectPaneShare()).toBe(0.7);
+  expect(localStorage.getItem(projectPaneShareKey)).toBeNull();
+  resetProjectPanes();
+  expect(projectPaneShare()).toBe(0.4);
+});
+
+test("a chosen width is stored once for the device, and not with a project", () => {
+  changeProjectPaneShare(0.7);
+  expect(localStorage.getItem(projectPanesKey)).toBeNull();
+  resetProjectPanes();
+  expect(projectPaneShare()).toBe(0.7);
+});
+
+test.each(["{", "null", '"0.5"', "0", "1", "1.5", "[0.5]"])(
+  "a width that cannot be read counts as missing: %s",
+  (text) => {
+    localStorage.setItem(projectPaneShareKey, text);
+    expect(projectPaneShare()).toBe(0.4);
+  },
+);

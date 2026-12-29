@@ -2,11 +2,12 @@ import { forwardAddress } from "./forward-address";
 import { useDesktop } from "../connection";
 import { useMachines, useMachinesStore } from "../machines";
 import { splitId, useConnection, type Session } from "../sessions";
-import { showToolsTab } from "../shell";
+import { showToolsTab, useToolsPaneBeside } from "../shell";
 
 export function useOpenAddress(session: Session) {
   const browser = useSessionBrowser(session);
-  if (!browser || session.archivedAt !== null) return;
+  const beside = useToolsPaneBeside();
+  if (!browser || !beside || session.archivedAt !== null) return;
   const { target, connection, pane, forwarded } = browser;
   return async (destination: URL | number, signal: AbortSignal) => {
     showToolsTab("browser");

@@ -103,9 +103,9 @@ test("a large project shows its open parts, and a line of one session leaves the
   const { user } = renderApp({ source });
   await user.click(sidebar().getByRole("button", { name: /A garden for the whole street/ }));
   expect(await screen.findByText("170 of 200 done")).toBeTruthy();
-  const overview = within(screen.getByRole("complementary", { name: "Overview" }));
+  const pane = within(screen.getByRole("complementary", { name: "Project pane" }));
   const rowsOf = async (state: string, name: string) =>
-    within(await overview.findByRole("region", { name })).getAllByText(
+    within(await pane.findByRole("region", { name })).getAllByText(
       new RegExp(`^Bed \\d+, ${state}$`),
     );
   expect(await rowsOf("working", "Working")).toHaveLength(16);
@@ -173,6 +173,18 @@ test("the chat holds what was said, and folds reports and the days before", asyn
   expect(screen.queryByText(/200 computers joined/)).toBeNull();
   await user.click(button("3 sessions reported · 2 parts merged · 1 decision"));
   expect(await screen.findByText(/200 computers joined/)).toBeTruthy();
+});
+
+test("Stop in the chat stops the coordinator", async () => {
+  const { user, source } = await open();
+  const row = source.getState()!.sessions.find(({ id }) => id === "chat")!;
+  act(() =>
+    source.put({ sessions: [{ ...row, state: "working", workingSince: 1 } as typeof row] }),
+  );
+  const stop = vi.spyOn(source, "stop");
+  await user.click(await screen.findByRole("button", { name: "Stop" }));
+  expect(stop.mock.calls).toEqual([["chat"]]);
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Stop" })).toBeNull());
 });
 
 test("a permission of any session is answered beside the chat", async () => {
@@ -389,24 +401,24 @@ test("a project is archived without a question, and comes back", async () => {
   await waitFor(() => expect(sidebar().getByRole("button", { name: title })).toBeTruthy());
 });
 
-test("on a narrow window the overview is behind a button that counts what needs the person", async () => {
-  const { user } = await open({ width: 760 });
-  await user.click(await screen.findByRole("button", { name: /^Overview.*2/ }));
+test("on a narrow window the pane is behind a button that counts what needs the person", async () => {
+  const { user } = await open({ width: 600 });
+  await user.click(await screen.findByRole("button", { name: "Project pane, 2 for you" }));
   expect(await screen.findByText("14 of 19 done")).toBeTruthy();
-  await user.click(button("Chat"));
+  await user.click(button("Show the chat"));
   expect(screen.getByText(/^Joining works now/)).toBeTruthy();
 });
 
-test("a reply behind the project overview stays unread until Chat is shown", async () => {
-  const { user, source } = await open({ width: 760 });
-  await user.click(await screen.findByRole("button", { name: /^Overview.*2/ }));
+test("a reply behind the project pane stays unread until the chat is shown", async () => {
+  const { user, source } = await open({ width: 600 });
+  await user.click(await screen.findByRole("button", { name: "Project pane, 2 for you" }));
   const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
   onTestFinished(() => focus.mockRestore());
   const seen = vi.spyOn(source, "markSeen");
   const chat = source.getState()!.sessions.find((entry) => entry.id === "chat")!;
   act(() => source.put({ sessions: [{ ...chat, unread: true }] }));
   expect(seen).not.toHaveBeenCalled();
-  await user.click(button("Chat"));
+  await user.click(button("Show the chat"));
   expect(seen).toHaveBeenCalledWith("chat");
 });
 
@@ -920,6 +932,6 @@ test("a project without threads says where they will be", async () => {
   const source = friendsSource({ missions: [{ ...mission, parts: [], asks: [], needsYou: 0 }] });
   await open({ source });
   expect(await screen.findByText(/^Work runs in threads beside the chat/)).toBeTruthy();
-  expect(screen.getByText("No threads yet")).toBeTruthy();
+  expect(screen.queryByText("No threads yet")).toBeNull();
   expect(screen.queryByRole("searchbox", { name: "Search threads" })).toBeNull();
 });

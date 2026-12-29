@@ -1,6 +1,6 @@
 import { X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { visibleSession } from "./visible";
+import { isSessionVisible } from "./visible";
 import { updateLayout, withSidebar } from "../layout/layout";
 import type { MachinesStore } from "../machines/store";
 import { openGuest, useGuestLinks } from "../guests";
@@ -23,7 +23,7 @@ export function Notifications({
       updateLayout((state, window) => withSidebar({ ...state, drawer: null }, true, window));
       setMissing(true);
     };
-    return watchNotifications(desktop, [source], machines, visibleSession, showMissing, (guest) =>
+    return watchNotifications(desktop, [source], machines, isSessionVisible, showMissing, (guest) =>
       openGuest(source, guests, guest),
     );
   }, [desktop, source, machines, guests]);

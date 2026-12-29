@@ -1,6 +1,6 @@
 import { trustWhyText } from "@whaleshark/protocol";
 import { useState } from "react";
-import { useSource, useSourceState } from "../sessions";
+import { useSource, useFromSource } from "../sessions";
 import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
 import { useSendAgain, type SendAgain } from "./send-again";
@@ -13,7 +13,7 @@ export function UntrustedEnd({ id }: { id: string }) {
 
 function Actions({ again }: { again: SendAgain }) {
   const source = useSource();
-  const project = useSourceState()?.projects.find((row) => row.id === again.project);
+  const project = useFromSource((state) => state?.projects.find((row) => row.id === again.project));
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   if (!project) return null;

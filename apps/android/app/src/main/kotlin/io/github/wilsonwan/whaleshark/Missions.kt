@@ -45,6 +45,8 @@ internal class MissionDesk(private val machine: MachineSessions, val id: String)
     var busy by mutableStateOf(false)
         private set
 
+    val threads = ThreadsPlace()
+
     private val texts = mutableStateMapOf<String, MissionText>()
     private var source: Pair<Connected, Long>? = null
     private var reading = false
@@ -67,7 +69,10 @@ internal class MissionDesk(private val machine: MachineSessions, val id: String)
         failure = null
         machine.scope.launch {
             when (val result = machine.actions.missions(connection, Missions.get(id))) {
-                is SessionResult.Success -> detail = result.value
+                is SessionResult.Success -> {
+                    detail = result.value
+                    threads.words.keys.retainAll(result.value.asks.mapTo(HashSet()) { it.id })
+                }
                 is SessionResult.Failure ->
                     if (machine.connection === connection) failure = result.missionMessage()
             }

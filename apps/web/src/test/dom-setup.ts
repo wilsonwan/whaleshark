@@ -9,7 +9,7 @@ import { forgetAllProjectsAnswers } from "../forge/AllList";
 import { resetShowOnly } from "../sidebar-filter";
 import { leaveAllComputers, resetSavedSettings } from "../saved-settings";
 import { resetToolTabs } from "../shell/tool-tabs";
-import { setToolsWide } from "../layout";
+import { resetProjectPanes, setToolsWide } from "../layout";
 import { restoreRealTimers } from "./timers";
 
 afterEach(() => {
@@ -29,5 +29,6 @@ afterEach(() => {
   forgetAllProjectsAnswers();
   forgetConversation();
   setToolsWide(false);
+  resetProjectPanes();
   for (const name of ["mode", "font", "scale"]) delete document.documentElement.dataset[name];
 });

@@ -3,6 +3,7 @@ import { Ellipsis, History, Images, PanelRight, RotateCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { plainText } from "../git/paths";
 import { useSource, type Outcome } from "../sessions";
+import { useToolsPaneBeside } from "../shell";
 import { IconButton } from "../ui/IconButton";
 import { Menu, MenuItem, MenuSubmenu } from "../ui/Menu";
 import { Revealed } from "../ui/Revealed";
@@ -44,9 +45,10 @@ function OtherVisuals({ visuals, visual }: { visuals: Visuals; visual: Visual })
 }
 
 export function VisualMenu({ visuals, visual }: { visuals: Visuals; visual: Visual }) {
+  const canBeBeside = useToolsPaneBeside();
   return (
     <Menu align="end" trigger={<IconButton label="More about this visual" icon={<Ellipsis />} />}>
-      {!visual.beside && (
+      {canBeBeside && !visual.beside && (
         <MenuItem icon={<PanelRight />} onClick={() => visuals.openBeside(visual)}>
           Open beside
         </MenuItem>
@@ -59,9 +61,11 @@ export function VisualMenu({ visuals, visual }: { visuals: Visuals; visual: Visu
       <MenuItem icon={<RotateCw />} onClick={() => visuals.load(visual)}>
         Reload
       </MenuItem>
-      <MenuSubmenu label="Other visuals" icon={<Images />}>
-        <OtherVisuals visuals={visuals} visual={visual} />
-      </MenuSubmenu>
+      {canBeBeside && (
+        <MenuSubmenu label="Other visuals" icon={<Images />}>
+          <OtherVisuals visuals={visuals} visual={visual} />
+        </MenuSubmenu>
+      )}
     </Menu>
   );
 }

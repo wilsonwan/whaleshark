@@ -1,4 +1,4 @@
-let mounted: { session: string; element: HTMLTextAreaElement } | null = null;
+const mounted = new Map<string, HTMLTextAreaElement>();
 let pending: { session: string; from: Element | null; caret?: "end" } | null = null;
 
 function focusUnmoved(from: Element | null) {
@@ -13,20 +13,19 @@ function focusAt(element: HTMLTextAreaElement, caret?: "end") {
 
 export function registerComposer(session: string, element: HTMLTextAreaElement | null) {
   if (element) {
-    mounted = { session, element };
+    mounted.set(session, element);
     if (pending?.session === session) {
       const { from, caret } = pending;
       pending = null;
       if (focusUnmoved(from)) focusAt(element, caret);
     }
-  } else if (mounted?.session === session) {
-    mounted = null;
-  }
+  } else mounted.delete(session);
 }
 
 /** The composer of a session, while it is drawn. */
 export function composerOf(session: string): HTMLTextAreaElement | null {
-  return mounted?.session === session && mounted.element.isConnected ? mounted.element : null;
+  const element = mounted.get(session);
+  return element?.isConnected ? element : null;
 }
 
 /**
@@ -45,8 +44,8 @@ export function focusComposer(session: string, caret?: "end") {
     };
 }
 
-/** For tests: forgets the composer and any focus asked for. */
+/** For tests: forgets every composer and any focus asked for. */
 export function resetComposerFocus() {
-  mounted = null;
+  mounted.clear();
   pending = null;
 }

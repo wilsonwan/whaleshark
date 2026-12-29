@@ -35,6 +35,7 @@ internal val announcedFeatures =
         "missions",
         "mission-edits",
         "mission-threads",
+        "mission-usage",
         "mcp-edits",
         "start-anew",
         "computer-use",

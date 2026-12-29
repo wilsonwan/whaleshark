@@ -34,7 +34,7 @@ import {
   useLinkedItems,
   useOrigin,
   useSource,
-  useSourceState,
+  useFromSource,
 } from "../sessions";
 import { PageHeader, showToolsTab } from "../shell";
 import {
@@ -62,7 +62,7 @@ const rowsShown = 3;
 
 function Where({ session }: { session: Session }) {
   const machine = useMachineName(session.machine);
-  const project = projectName(useSourceState(), session.project);
+  const project = useFromSource((state) => projectName(state, session.project));
   return (
     <Line
       icon={<ConnectionIcon machine={session.machine} />}
@@ -278,7 +278,7 @@ function Content({
   close: () => void;
 }) {
   const { plan, totals, whole, subagents, links, limit } = facts;
-  const withoutFolder = isWithoutFolder(useSourceState(), session.project);
+  const withoutFolder = useFromSource((state) => isWithoutFolder(state, session.project));
   const working = openSteps(plan);
   const desktop = useSessionDesktop(session);
   return (
