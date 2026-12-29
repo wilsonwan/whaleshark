@@ -93,8 +93,12 @@ const keepWorking = defineTool({
           error: "session_busy: Work is moving into a worktree",
           code: errorCode.sessionBusy,
         };
-      if (!(error instanceof MethodError) || error.code !== errorCode.limitReached) throw error;
-      return { error: `${error.code}: ${error.message}`, code: errorCode.limitReached };
+      if (
+        !(error instanceof MethodError) ||
+        (error.code !== errorCode.limitReached && error.code !== errorCode.projectPaused)
+      )
+        throw error;
+      return { error: `${error.code}: ${error.message}`, code: error.code };
     }
     return { text: `The session is held working until ${localTime(until)}, local time.` };
   },

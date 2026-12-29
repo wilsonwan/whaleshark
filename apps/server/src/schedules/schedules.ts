@@ -50,6 +50,8 @@ interface Options extends DeliverySessions {
   shell: () => string;
   environment: EnvironmentReader;
   folder: GitTargets["workingFolder"];
+  /** Throws while the project that a session belongs to is paused. */
+  refusePaused?: (session: string) => void;
   /** What gives a check script a scope of its own. Without it the script runs as a plain child. */
   scope?: () => ScopeStarter | undefined;
   db: DatabaseSync;
@@ -63,6 +65,7 @@ interface Options extends DeliverySessions {
 
 function failureReason(error: MethodError) {
   if (error.code === errorCode.sessionArchived) return "the session is archived";
+  if (error.code === errorCode.projectPaused) return pausedReason;
   if (error.code === errorCode.queueFull) return "the session's queue is full";
   if (error.message === noScheduleMode || error.message === defaultModeNotOffered)
     return error.message;
@@ -80,6 +83,8 @@ function pastDeadline(schedule: Schedule, dueAt: number, now: number) {
 }
 
 const tooLate = "it did not run, its time was more than 12 hours ago";
+const pausedReason = "the project is paused";
+const passedInPause = "its time passed while the project was paused";
 const passedInArchive = "its time passed while its session was archived";
 const noNextTime = "its next time cannot be worked out on this computer. Choose its times again";
 
@@ -159,6 +164,22 @@ export class Schedules {
       nextDueAt: null,
       disabledReason,
     });
+  }
+
+  /** Refuses a schedule that continues a session of a paused project, or that one made. */
+  #refusePaused({ target, createdBy }: Schedule) {
+    if (target.kind === "self") this.#options.refusePaused?.(target.session);
+    if (createdBy.kind === "agent") this.#options.refusePaused?.(createdBy.session);
+  }
+
+  #isPaused(schedule: Schedule): boolean {
+    try {
+      this.#refusePaused(schedule);
+      return false;
+    } catch (error) {
+      if (error instanceof MethodError && error.code === errorCode.projectPaused) return true;
+      throw error;
+    }
   }
 
   /** Whether a check runs or a prompt is being delivered. */
@@ -410,6 +431,7 @@ export class Schedules {
 
   runNow(id: string, source: "manual" | "tool" = "manual") {
     const schedule = this.#store.get(id);
+    this.#refusePaused(schedule);
     if (this.#store.busy(id)) {
       if (
         this.#active.size === runPlaces &&
@@ -494,31 +516,34 @@ export class Schedules {
 
   #claim(schedule: Schedule, dueAt: number, now: number, source: "timed" | "manual" | "tool") {
     const manual = source !== "timed";
-    const missed = !manual && pastDeadline(schedule, dueAt, now);
+    const isPaused = !manual && this.#isPaused(schedule);
+    const missed = !manual && !isPaused && pastDeadline(schedule, dueAt, now);
+    const isOver = missed || isPaused;
     const run: ScheduleRun = {
       id: newId(),
       schedule: schedule.id,
       dueAt,
       startedAt: now,
-      endedAt: missed ? now : null,
-      outcome: missed ? "missed" : "starting",
+      endedAt: isOver ? now : null,
+      outcome: missed ? "missed" : isPaused ? "skipped" : "starting",
       session: null,
-      reason: missed ? "more than 12 hours late" : null,
+      reason: missed ? "more than 12 hours late" : isPaused ? pausedReason : null,
       manual,
     };
-    const held = !missed && this.#options.sessions.moveBlocksDelivery(schedule.target);
+    const held = !isOver && this.#options.sessions.moveBlocksDelivery(schedule.target);
     const inserted = inTransaction(this.#options.db, () => {
       requireDurableWrite(this.#options.db);
       if (source === "tool" && this.#store.recentManual(schedule.id, now))
         throw new MethodError(errorCode.busy, "Wait 60 seconds between manual runs");
       if (!manual) this.#store.advance(schedule.id, nextTime(schedule.trigger.time, now, dueAt));
       if (!this.#store.insert(run)) return false;
-      if (missed && schedule.trigger.time.kind === "once") this.#turnOff(schedule, tooLate);
+      if (isOver && schedule.trigger.time.kind === "once")
+        this.#turnOff(schedule, isPaused ? passedInPause : tooLate);
       if (held) this.#store.holdForMove(run.id, schedule);
       return true;
     });
     if (inserted) {
-      if (missed) this.#log(run);
+      if (isOver) this.#log(run);
       else this.#waiting.push({ schedule, run, held });
     }
     this.#publish(schedule.id);
@@ -569,6 +594,7 @@ export class Schedules {
           : undefined,
       ]);
     }
+    this.#refusePaused(schedule);
     const owner = checkSession(schedule);
     const record = owner ? this.#options.sessions.scheduleTarget(owner) : undefined;
     if (record && record.archivedAt !== null)
@@ -669,6 +695,7 @@ export class Schedules {
     let detail = "";
     let retainOutput: ((scrub: (value: string) => string) => string) | undefined;
     try {
+      this.#refusePaused(schedule);
       if (schedule.check) {
         if (this.#options.sessions.moveBlocksDelivery(target)) return true;
         const result = job.report ?? (await this.#check(schedule, run, schedule.check.script));
@@ -746,15 +773,16 @@ export class Schedules {
           job.report = { kind: "work", checkMs: run.checkMs!, output, outputCut: run.outputCut! };
         return true;
       }
-      const archived = error.code === errorCode.sessionArchived;
+      const isPaused = error.code === errorCode.projectPaused;
+      const skipped = isPaused || error.code === errorCode.sessionArchived;
       const gone =
         target.kind === "self" &&
         error.code === errorCode.notFound &&
         !this.#store.hasSession(target.session);
       run.endedAt = this.#clock.now();
-      run.outcome = archived ? "skipped" : "failed";
+      run.outcome = skipped ? "skipped" : "failed";
       run.reason = gone ? "its session no longer exists" : failureReason(error);
-      if (schedule.check && run.output === undefined && !archived) run.stage = "check";
+      if (schedule.check && run.output === undefined && !skipped) run.stage = "check";
       if (
         schedule.check &&
         error.code === errorCode.notFound &&
@@ -763,10 +791,12 @@ export class Schedules {
         run.reason = "its folder does not exist";
       inTransaction(this.#options.db, () => {
         this.#store.finish(run);
-        if (!gone) return;
+        const isLost = isPaused && !run.manual && schedule.trigger.time.kind === "once";
+        if (!gone && !isLost) return;
         const current = this.#store.find(schedule.id);
-        if (current && isDeepStrictEqual(current.target, target))
+        if (gone && current && isDeepStrictEqual(current.target, target))
           this.#turnOff(current, run.reason);
+        if (isLost && current?.nextDueAt === null) this.#turnOff(current, passedInPause);
       });
     }
     this.#log(run, detail);

@@ -9,7 +9,7 @@ import {
 import type { RequestOutcome } from "../desktop";
 import { flush, connectedState } from "../test/server";
 import { friends, missionId } from "../test/missions";
-import { createMissions, type MissionDetail, type MissionMethod } from "./mission-store";
+import { createMissions, tooOld, type MissionDetail, type MissionMethod } from "./mission-store";
 import { mockMissions } from "./mock-missions";
 
 const live = (connection: number, features: string[] = [missionsFeature]) =>
@@ -231,6 +231,60 @@ test("only a server that announces usage by thread is asked for it", async () =>
   store.sync(live(2, [missionsFeature, "mission-usage"]));
   void store.call("missions.usage", params);
   expect(request).toHaveBeenCalledWith("missions.usage", params);
+});
+
+test.each([
+  ["missions.pause", { id: missionId, paused: true }, "mission-pause"],
+  ["missions.goOn", { id: missionId, sessions: ["s"] }, "mission-pause"],
+  ["missions.tellNews", { id: missionId }, "mission-pause"],
+  ["missions.update", { id: missionId, continueAfterLimit: false }, "mission-limits"],
+] as const)("%s is only sent to a server that announces it", async (method, params, feature) => {
+  const { store, request } = setup();
+  store.sync(live(1, [missionsFeature, "mission-threads"]));
+  await expect(store.call(method, params)).rejects.toMatchObject({
+    message: tooOld,
+    code: "unknown_method",
+  });
+  expect(request).not.toHaveBeenCalled();
+  store.sync(live(2, [missionsFeature, feature]));
+  void store.call(method, params);
+  expect(request).toHaveBeenCalledWith(method, params);
+});
+
+test("what a pause cut off and the news that waits come with the row, without a new reading", async () => {
+  const { store, request, reply } = setup();
+  store.sync(live(1));
+  store.apply([row(1, 10)]);
+  store.follow(missionId);
+  await reply(10);
+  const before = store.snapshot().rows.get(missionId)!;
+  expect(before.data.cutOff).toBeUndefined();
+  const data = { ...before.data, pausedAt: 5, cutOff: ["s"], newsWaiting: 2 };
+  store.apply([{ kind: "mission", id: missionId, seq: 2, data }]);
+  expect(store.snapshot().rows.get(missionId)?.data).toEqual(data);
+  expect(request).toHaveBeenCalledOnce();
+});
+
+test("a sample project is paused, and what it cut off goes on after that", async () => {
+  const { mission } = friends(1000);
+  const cutOff = ["laptop", "invite"];
+  const store = mockMissions([{ ...mission, cutOff, newsWaiting: 2 }]);
+  const data = () => store.snapshot().rows.get(missionId)!.data;
+  const pause = (paused: boolean) => store.call("missions.pause", { id: missionId, paused });
+  expect(data()).toMatchObject({ pausedAt: null, cutOff, newsWaiting: 2 });
+  const { mission: paused } = await pause(true);
+  expect(data().pausedAt).toBe(paused.pausedAt);
+  expect(await pause(true)).toEqual({ mission: paused });
+  for (const method of ["missions.goOn", "missions.tellNews"] as const)
+    await expect(store.call(method, { id: missionId })).rejects.toMatchObject({
+      code: "project_paused",
+    });
+  await pause(false);
+  await store.call("missions.goOn", { id: missionId, sessions: ["invite"] });
+  await store.call("missions.tellNews", { id: missionId });
+  expect(data()).toMatchObject({ pausedAt: null, cutOff: ["laptop"], newsWaiting: 0 });
+  await store.call("missions.goOn", { id: missionId });
+  expect(data().cutOff).toEqual([]);
 });
 
 test("a sample project says what its threads used, and the sums agree", async () => {

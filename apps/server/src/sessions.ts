@@ -358,7 +358,7 @@ export interface SessionsOptions {
     ): Promise<Result<"sessions.moveToWorktree">>;
   };
   limits?: Pick<PlanLimits, "latest" | "merge">;
-  limitSettings?: () => LimitSettings;
+  limitSettings?: (session: string) => LimitSettings;
   /** The name of this computer that people see. */
   computerName?: () => string | undefined;
   linkedName?: (id: string) => string | undefined;
@@ -442,6 +442,7 @@ export interface SessionsOptions {
    * commit.
    */
   named?: (id: string, title: string) => (() => void) | undefined;
+  pause?: PauseHook;
   archived?: (id: string) => void;
   agentChanged?: (id: string) => void;
   modeChanged?: (id: string) => void;
@@ -455,6 +456,17 @@ export interface SessionsOptions {
   closeTerminals?: (sessionId: string, removal?: boolean) => Promise<void>;
   presence?: Pick<WorktreePresence, "present">;
 }
+
+/** What the pause of a project means for a session of it, and for a subagent below one. */
+export interface PauseHook {
+  /** Whether its project is paused, or a pause cut it off and it did not go on since. */
+  of: (id: string) => "paused" | "cut-off" | undefined;
+  /** Throws while its project is paused. */
+  refuse: (id: string) => void;
+}
+
+/** What a pause ended in a session. */
+export type CutByPause = "turn" | "background" | "queue" | "limit";
 
 /** A session on another computer, as this server lets it act here. */
 export interface AwayCaller {
@@ -519,6 +531,10 @@ export class Sessions implements ToolSessions {
   #failures = new Map<string, number>();
   #starting = new Set<ChildStart>();
   #stopping = new Set<string>();
+  /** Those of them that the pause of their project stops. */
+  #pausing = new Set<string>();
+  /** The sessions whose turn the last restart ended. */
+  #interrupted = new Set<string>();
   #removing = new Set<string>();
 
   #depth(record: SessionRecord) {
@@ -930,6 +946,7 @@ export class Sessions implements ToolSessions {
         const canGoOn = record.reference !== undefined || !!this.#lastTurn(record.id).message;
         const stopping = stops.has(record.id) || this.#cutOff.isStopping(record.id);
         const compacted = this.#cutOff.endCompaction(record.id);
+        if (!stopping) this.#interrupted.add(record.id);
         if (canGoOn && !compacted && !compactions.includes("manual"))
           this.#cutOff.setTurn(record.id, stopping ? "told" : "goes-on");
         const starter =
@@ -1604,6 +1621,7 @@ export class Sessions implements ToolSessions {
   compact(params: ParsedParams<"sessions.compact">): TurnStart {
     this.#refuseClaim(params.session);
     const live = this.#get(params.session);
+    this.#options.pause?.refuse(params.session);
     this.#refuseSource(live);
     this.#refuseWorktree(live);
     const adapter = this.adapter(live.record.agent);
@@ -1688,13 +1706,16 @@ export class Sessions implements ToolSessions {
     if (params.key !== undefined && this.#hasMessage(live, params.key)) return {};
     this.#refuseSource(live);
     const source = activeSender(params);
+    const isReport = source?.push !== undefined || job !== undefined;
+    if (!isReport) this.#options.pause?.refuse(params.session);
+    const held = isReport ? this.#options.pause?.of(params.session) : undefined;
     const cut = params[cutting]?.();
     if (params.replaces !== undefined && !cut)
       return { pending: this.#replaceOnce(live, params.replaces, params) };
     if (cut && live.turn) throw changeInProgress();
     const instead = this.#cutOff.instead(params.session);
     const behindDenial = !live.turn && !cut && !params[deferredDenial] && instead !== undefined;
-    if (behindDenial && !this.#goOnHolds.has(params.session)) {
+    if (behindDenial && !held && !this.#goOnHolds.has(params.session)) {
       const { pending } = this.send({
         session: params.session,
         text: instead,
@@ -1707,6 +1728,7 @@ export class Sessions implements ToolSessions {
     }
     const waiting =
       behindDenial ||
+      held !== undefined ||
       (source?.push?.followUp &&
         (live.record.state === "error" || live.record.state === "stopped"));
     if (!live.turn && !waiting && this.#stopping.has(params.session))
@@ -1856,6 +1878,8 @@ export class Sessions implements ToolSessions {
       if (!source && !schedule && !job && !watch && !told)
         wroteAgain(this.#options.db, params.session, archived);
       this.#store.appendEntry(live.record.id, { ...entry, text });
+      if (held === "paused" && !live.turn && live.record.state === "done")
+        this.#store.delayQueue(live.record.id);
       if (params.quotes?.length)
         this.#store.saveQueueLinks(live.record.id, entry.id, params.quotes);
       this.#store.finishReport(source?.push?.id);
@@ -2087,6 +2111,7 @@ export class Sessions implements ToolSessions {
     const live = this.#get(params.session);
     this.#refuseSource(live);
     const entry = this.#queued(live, params.entry);
+    this.#options.pause?.refuse(params.session);
     this.#refuseHanded(entry, "sent again");
     this.#checkRevision(entry, params.revision);
     this.#refuseArchivedQueue(live);
@@ -2307,6 +2332,7 @@ export class Sessions implements ToolSessions {
   goOn(params: ParsedParams<"sessions.goOn">): Result<"sessions.goOn"> {
     this.checkComputerMove(params.session);
     const live = this.#get(params.session);
+    if (params.on) this.#options.pause?.refuse(params.session);
     const { record } = live;
     const resetsAt = record.limit?.resetsAt ?? null;
     const continueAt = params.on && resetsAt !== null ? continueTime(resetsAt) : null;
@@ -2538,7 +2564,11 @@ export class Sessions implements ToolSessions {
     if (live?.record.state !== "done" || !live.queue.some(({ kind }) => kind === "follow-up"))
       return false;
     const { worktree } = this.#owner(id).record;
-    return (worktree === null || worktree.state === "ready") && this.#store.isDelayed(id);
+    return (
+      (worktree === null || worktree.state === "ready") &&
+      this.#store.isDelayed(id) &&
+      this.#options.pause?.of(id) === undefined
+    );
   }
 
   /**
@@ -2802,7 +2832,7 @@ export class Sessions implements ToolSessions {
     this.#ceiling(caller, this.#mode(live));
   }
 
-  #markStopping(ids: readonly string[], root?: string) {
+  #markStopping(ids: readonly string[], root?: string, by?: "pause") {
     const { db } = this.#options;
     const heldQueues: string[] = [];
     const saved = inTransaction(db, () => {
@@ -2810,7 +2840,7 @@ export class Sessions implements ToolSessions {
       for (const id of ids) {
         const live = this.#find(id);
         const turn = live?.turn;
-        if (turn || live?.hold) this.#options.cancelReopening?.(id);
+        if (!by && (turn || live?.hold)) this.#options.cancelReopening?.(id);
         this.#cutOff.clearInstead(id);
         if (!turn && this.#cutOff.left(id)?.turn) this.#cutOff.staysCut(id);
         else if (!turn?.compact) this.#cutOff.setTurn(id, "stopping");
@@ -2836,7 +2866,7 @@ export class Sessions implements ToolSessions {
     });
   }
 
-  async #stopOne(live: Live) {
+  async #stopOne(live: Live, by?: "pause") {
     const turn = live.turn;
     if (turn === undefined && live.hold !== undefined) {
       this.#stopHeld(live);
@@ -2857,7 +2887,7 @@ export class Sessions implements ToolSessions {
       let resolve = () => {};
       const done = new Promise<void>((settled) => (resolve = settled));
       const timer = this.#clock.setTimeout(() => this.#stopTimedOut(live, turn), stopTimeoutMs);
-      turn.stop = { done, resolve, timer };
+      turn.stop = { done, resolve, timer, by };
       this.#options.quickReplies?.()?.end(live.record.id);
       try {
         live.adapter?.interrupt();
@@ -2869,6 +2899,124 @@ export class Sessions implements ToolSessions {
     }
     await turn.stop.done;
     return {};
+  }
+
+  /** Those of a tree that wait for the person, and what is above them. */
+  #waitingIn(tree: readonly string[]): Set<string> {
+    const waiting = new Set<string>();
+    for (const id of tree) {
+      const live = this.#find(id);
+      if (!live || openRequests(live).every(({ kind }) => kind === "trust")) continue;
+      let at: string | null | undefined = id;
+      while (at && !waiting.has(at)) {
+        waiting.add(at);
+        at = this.#find(at)?.record.parent;
+      }
+    }
+    return waiting;
+  }
+
+  /**
+   * What a pause of its project would end in a session and its subagents. Nothing when it rests,
+   * waits for the person or is being stopped. With `afterRestart`, what the restart ended counts.
+   */
+  cutByPause(id: string, afterRestart = false): CutByPause | undefined {
+    const root = this.#find(id);
+    if (!root || root.record.archivedAt !== null || this.#stopping.has(id)) return undefined;
+    const tree = [...this.#tree(id)];
+    if (this.#waitingIn(tree).has(id)) return undefined;
+    const works = tree.flatMap((one) => {
+      const live = this.#stopping.has(one) ? undefined : this.#find(one);
+      return live && worksOrRuns(live) ? [live] : [];
+    });
+    const goesOn = afterRestart || this.#goesOn(root.record);
+    const left = goesOn ? this.#cutOff.left(id) : undefined;
+    if (
+      works.some(({ turn, hold }) => turn || hold) ||
+      (afterRestart ? tree.some((one) => this.#interrupted.has(one)) : left?.turn)
+    )
+      return "turn";
+    if (works.length || left?.works.length) return "background";
+    if (this.sendsQueue(id)) return "queue";
+    return root.record.continueAt === null ? undefined : "limit";
+  }
+
+  /**
+   * Ends what a session and its subagents do because their project was paused: all at once, and
+   * begun when this returns. What waits for the person stays, with what is above it. Gives whether
+   * any of it was cut off, and did not end by itself just before.
+   */
+  async stopByPause(id: string, what: CutByPause | undefined): Promise<boolean> {
+    const root = this.#find(id);
+    if (!root) return false;
+    const tree = [...this.#tree(id)];
+    const waiting = this.#waitingIn(tree);
+    const stopsAlready = tree.filter((one) => this.#stopping.has(one));
+    const free = tree.filter((one) => !waiting.has(one) && !this.#stopping.has(one));
+    const running = free.flatMap((one) => {
+      const live = this.#find(one);
+      return live && worksOrRuns(live) ? [{ live, turn: live.turn }] : [];
+    });
+    const isWhole = !waiting.has(id) && (running.length > 0 || what !== undefined);
+    const ids = isWhole ? free : running.map(({ live }) => live.record.id);
+    for (const one of ids) this.#refuseClaim(one);
+    for (const one of ids) {
+      this.#stopping.add(one);
+      this.#pausing.add(one);
+      this.#find(one)?.turn?.browserActions?.abort();
+    }
+    try {
+      for (const start of this.#starting) {
+        if (!ids.includes(start.parent) && !(start.child && ids.includes(start.child))) continue;
+        start.stopped = true;
+        this.#endStart(start);
+      }
+      const saved = this.#markStopping(ids, id, "pause");
+      if (what && root.record.continueAt !== null) {
+        this.#change(root, { continueAt: null });
+        this.#continues.schedule();
+      }
+      running.sort((a, b) => this.#depth(b.live.record) - this.#depth(a.live.record));
+      const stops = await Promise.allSettled([
+        ...running.map(({ live }) => this.#stopOne(live, "pause")),
+        ...stopsAlready.map((one) => this.#find(one)?.turn?.stop?.done ?? this.#closing.get(one)),
+      ]);
+      this.#finishStopping(ids);
+      const failed = stops.find((stop) => stop.status === "rejected");
+      if (failed) throw failed.reason;
+      if (!saved) throw stopNotSaved();
+      return (
+        running.some(({ turn }) => !turn || turn.stop?.isCut) ||
+        (!running.length && what !== undefined)
+      );
+    } finally {
+      for (const one of ids) {
+        this.#stopping.delete(one);
+        this.#pausing.delete(one);
+      }
+      if (!this.#closed) this.resumeQueues(id);
+    }
+  }
+
+  /** Sends what waits in the queues of a session and its subagents, where it goes out by itself. */
+  resumeQueues(id: string): void {
+    for (const one of this.#tree(id)) if (this.#store.isDelayed(one)) this.resumeQueue(one);
+  }
+
+  /** Sends the next message of the queue on the word of the person. */
+  async sendNext(id: string): Promise<void> {
+    await this.inWorktree(id, () => {
+      const live = this.#get(id);
+      this.#options.pause?.refuse(id);
+      if (live.turn) return;
+      if (this.#stopping.has(id))
+        throw new ActionError(errorCode.sessionBusy, "The session is being stopped");
+      const pending = this.#prepareTurnMode(live, () => {
+        if (!live.turn) this.#deliverNext(live);
+      });
+      if (pending) return pending;
+      this.#deliverNext(live);
+    });
   }
 
   /** How many of the project's sessions run a turn or are held working now. */
@@ -3072,6 +3220,7 @@ export class Sessions implements ToolSessions {
         `The session has no request with the id ${quote(params.request, 64)}`,
       );
     }
+    this.#options.pause?.refuse(params.session);
     if (source) {
       if (request.kind !== "question")
         throw new ActionError(
@@ -4033,6 +4182,7 @@ export class Sessions implements ToolSessions {
   #goesOn(record: SessionRecord | undefined): boolean {
     if (!record || record.archivedAt !== null) return false;
     const { id } = record;
+    if (this.#options.pause?.of(id)) return false;
     const left = this.#cutOff.left(id);
     const deferred = this.#cutOff.instead(id) !== undefined;
     return (
@@ -4152,9 +4302,11 @@ export class Sessions implements ToolSessions {
     });
   }
 
+  /** Forgets each wait for a usage limit that is no longer in the database. */
   cancelContinues() {
+    const waiting = this.#store.continuing();
     for (const live of [...this.#sessions.values(), ...this.#heldArchived.values()]) {
-      if (live.record.continueAt === null) continue;
+      if (live.record.continueAt === null || waiting.has(live.record.id)) continue;
       live.record.continueAt = null;
       this.#put(live);
     }
@@ -4174,6 +4326,8 @@ export class Sessions implements ToolSessions {
         const live = this.#get(id);
         const now = this.#clock.now();
         if (live.record.continueAt !== at || now < at) return;
+        if (this.#options.pause?.of(id) === "paused")
+          return this.#change(live, { continueAt: null });
         const adapter = this.#findAdapter(live.record.agent);
         let reason: string | undefined =
           dropReason(live.record, now) ??
@@ -5547,7 +5701,8 @@ export class Sessions implements ToolSessions {
           return;
         }
         if (event.usagePending) live.pendingResult = live.usageTurn;
-        if (turn.stop) return this.#settle(live, { kind: "stopped" });
+        if (turn.stop && (turn.stop.by !== "pause" || event.outcome === "interrupted"))
+          return this.#settle(live, { kind: "stopped" });
         if (event.outcome === "failed") {
           const error =
             typeof event.error === "string" && /\S/u.test(event.error) ? event.error : noErrorGiven;
@@ -6366,8 +6521,13 @@ export class Sessions implements ToolSessions {
             ),
           }
         : undefined;
+    if (turn.stop) turn.stop.isCut = outcome.kind === "stopped";
     const { turnEnd, state } = settlement(
-      outcome.kind === "failed" ? { ...outcome, limit } : outcome,
+      outcome.kind === "failed"
+        ? { ...outcome, limit }
+        : outcome.kind === "stopped"
+          ? { ...outcome, by: turn.stop?.by }
+          : outcome,
     );
     const next: SessionRecord = {
       ...live.record,
@@ -6423,7 +6583,8 @@ export class Sessions implements ToolSessions {
           next.id,
           this.#hasStarterAway(live) ? this.#endedTurn(live, state, outcome, said) : undefined,
         );
-      if (hearer && !(parent && this.#stopping.has(parent.record.id))) {
+      const isKept = this.#pausing.has(next.id) && outcome.kind !== "stopped";
+      if (hearer && (isKept || !(parent && this.#stopping.has(parent.record.id)))) {
         const report = said === null ? null : this.#cleanPair(live, hearer, said);
         delivery = this.#endReport(live, hearer, outcome, report);
         this.#store.saveReport(delivery.id, hearer.record.id, delivery.notice);
@@ -6463,7 +6624,7 @@ export class Sessions implements ToolSessions {
       }
       next.snoozedUntil = null;
       if (limit) {
-        const settings = this.#options.limitSettings?.() ?? {};
+        const settings = this.#options.limitSettings?.(next.id) ?? {};
         if (settings.snoozeUntilLimit && limit.resetsAt !== null)
           Object.assign(next, this.#snooze(live, limit.resetsAt, now));
         const text = planContinue(next, settings);
@@ -6484,7 +6645,7 @@ export class Sessions implements ToolSessions {
         outcome.kind === "done" &&
         live.queue.length &&
         !turn.move &&
-        !this.#stopping.has(next.id) &&
+        (!this.#stopping.has(next.id) || this.#pausing.has(next.id)) &&
         this.#cutOff.instead(next.id) === undefined
       )
         this.#store.delayQueue(next.id);
@@ -6743,7 +6904,7 @@ export class Sessions implements ToolSessions {
       const hearer = this.#lookup(session);
       if (hearer) this.#notice(hearer, cutString(notice, maxNoticeLength), id);
     };
-    if (this.#stopping.has(session)) {
+    if (this.#stopping.has(session) && !this.#pausing.has(session)) {
       if (!isSubagent) fallBack();
       return;
     }
@@ -6865,6 +7026,7 @@ export class Sessions implements ToolSessions {
       live.timeline.beginTurn();
       this.#beginOwnedTurn(live, input);
       this.#store.clearDelay(next.id);
+      this.#interrupted.delete(next.id);
       if (cut) {
         const result = this.#cut(
           live,
@@ -7085,6 +7247,8 @@ export class Sessions implements ToolSessions {
   #startOwnTurn(live: Live, after: BackgroundWork | undefined): void {
     if (live.turn) return;
     try {
+      if (this.#options.pause?.of(live.record.id))
+        throw new MethodError(errorCode.projectPaused, "A pause ended the work of this session");
       this.#startTurn(
         live,
         this.adapter(live.record.agent),
@@ -7176,7 +7340,8 @@ export class Sessions implements ToolSessions {
     if (
       !live.queue.some((entry) => entry.kind === "follow-up") ||
       this.#cutOff.instead(live.record.id) !== undefined ||
-      this.#stopping.has(live.record.id)
+      this.#stopping.has(live.record.id) ||
+      this.#options.pause?.of(live.record.id)
     )
       return;
     const deferred = (error: unknown) => {
@@ -7630,7 +7795,8 @@ export class Sessions implements ToolSessions {
       !this.#claims.get(id)?.computer &&
       !live.hold &&
       live.record.archivedAt === null &&
-      !this.#closed
+      !this.#closed &&
+      this.#options.pause?.of(id) === undefined
     );
   }
   async reportWatch(session: string, text: string, delivery: WatchDelivery) {
@@ -8098,6 +8264,7 @@ export class Sessions implements ToolSessions {
     const live = this.#get(sessionId);
     if (hold === undefined) return this.#endHold(live);
     if (this.#claims.get(sessionId)?.move) throw changeInProgress();
+    this.#options.pause?.refuse(sessionId);
     this.#refuseSource(live);
     if (
       live.record.archivedAt !== null ||

@@ -248,6 +248,18 @@ sealed interface EntityData {
          */
         val notify: String? = null,
         val color: MissionColor? = null,
+        /** Since when it is paused, or null, also from an older server. */
+        val pausedAt: Long? = null,
+        /**
+         * The sessions whose work a pause ended and that did nothing since: the coordinator first,
+         * then in the order of the plan. A change of it leaves [updatedAt] as it is.
+         */
+        val cutOff: List<String> = emptyList(),
+        /**
+         * How much news waits that the coordinator will not be told by itself. A change of it
+         * leaves [updatedAt] as it is.
+         */
+        val newsWaiting: Long = 0,
     ) : EntityData {
         override val kind: String
             get() = "mission"

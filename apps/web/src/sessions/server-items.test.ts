@@ -223,4 +223,15 @@ describe("the UI's items for the server's", () => {
       },
     });
   });
+
+  test.each([
+    [{ outcome: "stopped", stoppedBy: "pause" }, "pause"],
+    [{ outcome: "stopped", stoppedBy: "something-new" }, undefined],
+    [{ outcome: "stopped" }, undefined],
+    [{ outcome: "interrupted" }, undefined],
+  ])("a turn that ended with %o was stopped by %s", (end, by) => {
+    const item = timelineItem(read({ id: "t", seq: 1, rev: 1, time: 0, kind: "turn-end", ...end }));
+    expect(item).toMatchObject({ kind: "turn-end", outcome: end.outcome });
+    expect("stoppedBy" in item ? item.stoppedBy : undefined).toBe(by);
+  });
 });

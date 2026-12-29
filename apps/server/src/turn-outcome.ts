@@ -22,8 +22,8 @@ export type TurnOutcome =
       /** What failed, for the record. */
       code?: FailureCode;
     }
-  /** The user stopped it. */
-  | { kind: "stopped" }
+  /** The user stopped it, unless `by` says what did. */
+  | { kind: "stopped"; by?: "pause" }
   /** The agent ended it after an interrupt the user did not ask for. */
   | { kind: "interrupted" };
 
@@ -45,7 +45,14 @@ export function settlement(outcome: TurnOutcome): { turnEnd?: ItemContent; state
         state: "error",
       };
     case "stopped":
-      return { turnEnd: { kind: "turn-end", outcome: "stopped" }, state: "stopped" };
+      return {
+        turnEnd: {
+          kind: "turn-end",
+          outcome: "stopped",
+          ...(outcome.by && { stoppedBy: outcome.by }),
+        },
+        state: "stopped",
+      };
     case "interrupted":
       return { turnEnd: { kind: "turn-end", outcome: "interrupted" }, state: "stopped" };
   }

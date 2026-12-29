@@ -60,6 +60,18 @@ describe("unknown items", () => {
     expect(read({ ...end, outcome: "stopped" })).toEqual({ ...envelope, kind: "unknown" });
   });
 
+  test("a stopped turn end can say what stopped it, with any word", () => {
+    const end = { ...envelope, kind: "turn-end", outcome: "stopped" };
+    expect(read({ ...end, stoppedBy: "pause" })).toEqual({ ...end, stoppedBy: "pause" });
+    expect(read({ ...end, stoppedBy: "night-rest" })).toEqual({ ...end, stoppedBy: "night-rest" });
+    for (const other of [
+      { ...end, stoppedBy: "Not a word" },
+      { ...end, outcome: "interrupted", stoppedBy: "pause" },
+      { ...end, outcome: "failed", error: "Broke", stoppedBy: "pause" },
+    ])
+      expect(read(other)).toEqual({ ...envelope, kind: "unknown" });
+  });
+
   test("an item whose id, seq, rev or time is wrong fails", () => {
     for (const broken of [
       { ...envelope, id: "", kind: "user", text: "a" },

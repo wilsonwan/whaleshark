@@ -772,7 +772,7 @@ function serverHandlers(
       run: (params) => sessionWorktrees.move(params, "after-turn"),
     },
     limits,
-    limitSettings: () => settings.values,
+    limitSettings: (session) => missions.limitSettings(session, settings.values),
     computerName: () => parts.machine.shown.name,
     linkedName: (id) => linkedWork.computers.nameOf?.(id),
     titleWriter: () => settings.values.titleWriter,
@@ -839,6 +839,10 @@ function serverHandlers(
     leaving: (id, from, returns) => missions.leaving(id, from, returns),
     asked: (id, by) => missions.asked(id, by),
     named: (id, title) => missions.named(id, title),
+    pause: {
+      of: (id) => missions.pauseHook.of(id),
+      refuse: (id) => missions.pauseHook.refuse(id),
+    },
     archived: (id) => {
       browser.withdraw(id);
       forwards.cancel(id);
@@ -1352,6 +1356,7 @@ function serverHandlers(
     shell,
     environment: () => environments.get(),
     folder: (target) => gitTargets.workingFolder(target),
+    refusePaused: (session) => missions.pauseHook.refuse(session),
     scope: () => {
       const systemdRun = unitStarter({
         serviceManager: options.serviceManager ?? false,
@@ -2282,6 +2287,9 @@ function serverHandlers(
     "missions.archive": (params) => missions.archive(params),
     "missions.answer": (params) => missions.answer(params),
     "missions.keepDecision": (params) => missions.keepDecision(params),
+    "missions.pause": (params) => missions.pause(params),
+    "missions.goOn": (params) => missions.goOn(params),
+    "missions.tellNews": (params) => missions.tellNews(params),
     "missions.seen": (params) => missions.seen(params),
     "missions.readFile": (params) => missions.readFile(params),
     "missions.writeFile": (params) => missions.changeFile(params),

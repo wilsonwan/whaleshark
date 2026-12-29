@@ -99,7 +99,15 @@ export interface Turn {
   briefed?: true;
   firstChildTurn: boolean;
   firstTitle?: { title: string; message?: string };
-  stop?: { done: Promise<void>; resolve: () => void; timer: unknown };
+  stop?: {
+    done: Promise<void>;
+    resolve: () => void;
+    timer: unknown;
+    /** What stopped it, when it was not the person. */
+    by?: "pause";
+    /** Whether it ended as stopped, and not by itself just before. */
+    isCut?: boolean;
+  };
   requests: Map<string, OpenRequest>;
   requestKeys: Set<string>;
   /** When it started, moved on by the time it waited for the person. */

@@ -1628,6 +1628,14 @@ describe("the timeline in the app", () => {
       expect(second.getByText(thinking.text)).toBeTruthy();
     });
 
+    test("a turn that a pause stopped says so, also to a screen reader", async () => {
+      const paused = { kind: "turn-end", outcome: "stopped", stoppedBy: "pause" } as const;
+      setUp({ items: [userDraft("u1", "Go"), { id: "t1", ...paused, time: T0 - 8 * minute }] });
+      const end = within(await open()).getByRole("article", { name: "Stopped by the pause" });
+      expect(end.textContent).toBe("Stopped by the pause");
+      expect(end.querySelector("svg")).not.toBeNull();
+    });
+
     test("is a region named Conversation that is a tab stop, with an article per item, messages in Markdown, a mark for a change of model, and each turn end outcome", async () => {
       const { source } = setUp({
         items: [

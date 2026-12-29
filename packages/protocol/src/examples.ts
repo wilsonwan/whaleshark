@@ -2021,6 +2021,8 @@ const mission = {
   createdAt: 1766048400000,
   updatedAt: 1766048460000,
   archivedAt: null,
+  pausedAt: null,
+  continueAfterLimit: true,
 };
 const { notify: _, ...olderMission } = mission;
 const namedMission = {
@@ -2284,6 +2286,7 @@ export const missionExamples = {
       { ...missionKey, title: "Shop", icon: "", folders: [apiId], maxSessions: 2 },
       { ...missionKey, color: "light-green", ifUnchanged: { color: "" } },
       { ...missionKey, icon: "", color: "" },
+      { ...missionKey, continueAfterLimit: false, ifUnchanged: { continueAfterLimit: true } },
       { ...missionKey, goal: "The shop is quick.", endless: true, worker: missionWorker },
       { ...missionKey, notify: "nothing" },
       { ...missionKey, notify: "all", ifUnchanged: { notify: "coordinator-and-needs-you" } },
@@ -2294,6 +2297,7 @@ export const missionExamples = {
       { mission: { ...mission, notify: "at-night" } },
       { mission: { ...mission, color: undefined } },
       { mission: olderMission },
+      { mission: { ...mission, continueAfterLimit: false } },
     ],
   },
   "missions.get": {
@@ -2418,6 +2422,18 @@ export const missionExamples = {
     ],
     result: [{ mission: { ...mission, archivedAt: 1766048470000 } }, { mission }],
   },
+  "missions.pause": {
+    params: [
+      { ...missionKey, paused: true },
+      { ...missionKey, paused: false },
+    ],
+    result: [{ mission: { ...mission, pausedAt: 1766048470000 } }, { mission }],
+  },
+  "missions.goOn": {
+    params: [missionKey, { ...missionKey, sessions: [sessionId, otherSessionId] }],
+    result: [{}],
+  },
+  "missions.tellNews": { params: [missionKey], result: [{}] },
   "missions.answer": {
     params: [
       { ...missionKey, ask: missionAsk.id, text: "Yes" },
@@ -2523,6 +2539,9 @@ const missionDirectory = [
           createdAt: mission.createdAt,
           updatedAt: mission.updatedAt,
           archivedAt: null,
+          pausedAt: 1766048470000,
+          cutOff: [sessionId, otherSessionId],
+          newsWaiting: 3,
         },
       },
     ],
@@ -4797,6 +4816,7 @@ export const itemExamples: readonly unknown[] = [
   },
   { ...envelope(28), kind: "turn-end", outcome: "stopped" },
   { ...envelope(29), kind: "turn-end", outcome: "interrupted" },
+  { ...envelope(377), kind: "turn-end", outcome: "stopped", stoppedBy: "pause" },
   {
     ...envelope(31),
     kind: "turn-end",
@@ -5530,6 +5550,7 @@ const sessionRefusals = [
     "session_busy",
     "The session is working on a turn, so it cannot be archived until the turn ends",
   ),
+  refusal(1106, "project_paused", "This project is paused. Resume it to go on."),
 ];
 
 const gitRefusals = [
