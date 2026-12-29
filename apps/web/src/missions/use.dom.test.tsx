@@ -3,6 +3,8 @@ import type { ReactNode } from "react";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { SourceProvider } from "../sessions";
 import { friendsSource, missionId } from "../test/missions";
+import { group, idOf, openProject, row } from "../test/project-threads";
+import { minute, needing, session, T0, useFakeClock } from "../test/sessions";
 import { threadBoard } from "./thread-board";
 import { useMission, useMissions } from "./use";
 
@@ -57,4 +59,42 @@ test("a thread is at work from its start until its session begins", async () => 
   expect(board.thread(id)).toMatchObject({ state: "working", session });
   says("suggested", null);
   expect(board.thread(id)).toMatchObject({ state: "suggested", session: null });
+});
+
+test("a restarting thread waits while a linked session asks and goes back to work", async () => {
+  useFakeClock();
+  const { source, put } = await openProject({ source: friendsSource() });
+  const label = () => row("laptop").getAttribute("aria-label");
+  put("laptop", {
+    state: "error",
+    line: { kind: "answer", text: "No room left" },
+    lastActivity: T0 - 12 * minute,
+  });
+  expect(label()).toBe("Laptop between two networks, Failed, waiting on you, No room left, 12m");
+  const store = source.missions!;
+  const id = idOf("laptop");
+  const data = {
+    mission: missionId,
+    title: "Network checks",
+    state: "working",
+    session: "laptop",
+    since: T0 - 8 * minute,
+    about: "",
+    createdAt: T0 - 30 * minute,
+    origin: "coordinator",
+    resolvedAt: null,
+    resolvedBy: null,
+  };
+  act(() => store.apply([{ kind: "mission-thread", id, seq: 1000, data }]));
+  expect(label()).toBe("Network checks, Working, Getting started, 8m");
+  const away = { machine: "far", startedOn: "local", startedBy: "laptop" };
+  const request = needing("run", "approval", T0 - 2 * minute, away);
+  act(() => source.put({ sessions: [request] }));
+  expect(group("Waiting on you")).toContain("laptop");
+  expect(label()).toBe("Network checks, Waiting on you, Approval, 2m");
+  act(() => source.put({ sessions: [session("run", away)] }));
+  expect(group("Working")).toContain("laptop");
+  expect(label()).toBe("Network checks, Working, Getting started, 8m");
+  put("laptop", { state: "working", line: { kind: "step", text: "Testing" } });
+  expect(label()).toBe("Network checks, Working, Testing, 8m");
 });

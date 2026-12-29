@@ -163,7 +163,9 @@ class ScriptedServer {
     }
 
     inner class Link(private val out: (ByteArray) -> Unit, private val hangUp: () -> Unit = {}) {
-        private val decoder = FrameDecoder(ProtocolLimits.MAX_FRAME_LENGTH)
+        private val decoder =
+            FrameDecoder(ProtocolLimits.MAX_FRAME_LENGTH).apply { readsStreams = true }
+        val streams = Channel<DecodeResult.Stream>(Channel.UNLIMITED)
 
         fun greet() {
             out(PREAMBLE + encodeMessage(greeting))
@@ -173,7 +175,12 @@ class ScriptedServer {
         fun receive(bytes: ByteArray) {
             decoder.push(bytes)
             while (true) {
-                val decoded = decoder.next() as? DecodeResult.Message ?: return
+                val decoded = decoder.next()
+                if (decoded is DecodeResult.Stream) {
+                    streams.trySend(decoded)
+                    continue
+                }
+                if (decoded !is DecodeResult.Message) return
                 val message = (parseMessage(decoded.body) as ParsedMessage.Known).message
                 received.add(message)
                 if (message is Request) answer(message)?.let { send(it) }
@@ -184,6 +191,8 @@ class ScriptedServer {
         fun send(vararg messages: Message) {
             out(messages.map(::encodeMessage).reduce(ByteArray::plus))
         }
+
+        @Synchronized fun sendStream(kind: Int, body: ByteArray) = out(encodeFrame(kind, body))
 
         /** Sends output of the terminal that is attached as [transfer], a number below 128. */
         @Synchronized

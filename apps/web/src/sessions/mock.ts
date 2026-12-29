@@ -506,12 +506,13 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       const own = details?.[usual.id]?.name;
       return own === undefined ? usual : { ...usual, name: own, usualName: usual.name };
     });
-  const nameOf = (id: string) =>
-    listedAgents().find((candidate) => candidate.id === id)?.name ?? id;
-  const named = (session: Session): Session =>
-    session.agentName === nameOf(session.agent)
-      ? session
-      : { ...session, agentName: nameOf(session.agent) };
+  const named = (session: Session): Session => {
+    const name = listedAgents().find((candidate) => candidate.id === session.agent)?.name;
+    const agentName = name ?? session.agent;
+    const namedById = name === session.agent || undefined;
+    if (agentName === session.agentName && namedById === session.namedById) return session;
+    return { ...session, agentName, namedById };
+  };
   const repositories = new Map<string, string>();
   const forges = new Map<string, ReturnType<typeof createMockForgeSource>>();
   const hidden = new Map<string, Session>();

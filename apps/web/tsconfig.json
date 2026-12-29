@@ -5,5 +5,5 @@
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "types": ["vite-plus/client", "node"]
   },
-  "include": ["src", "vite.config.ts"]
+  "include": ["src", "font-ranges.ts", "font-styles.ts", "vite.config.ts"]
 }

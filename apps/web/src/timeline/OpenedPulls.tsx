@@ -41,6 +41,7 @@ export function OpenedPulls({
   if (shown.length === 0) return null;
   return (
     <ul
+      data-pulls-at={row.seq}
       aria-label={shown.length === 1 ? "Pull request opened" : "Pull requests opened"}
       className="min-w-0 overflow-hidden rounded-card border border-line"
     >

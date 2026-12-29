@@ -454,6 +454,7 @@ private fun ColumnScope.Main(
                     target.apiReady = it
                     target.machine.missions.threads.apiReady = it
                 }
+            if (inside != null && row.session.coordinates) ProjectStepsRow()
             for (action in original.choices(section, target)) {
                 if (action == RowAction.ARCHIVE && row.session.running) continue
                 if (thread != null && !thread.keeps(action)) continue

@@ -1,9 +1,11 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { normalizePath } from "vite-plus";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import type { Licence } from "../../apps/web/src/licences/list.ts";
 import { modelList } from "../../apps/server/src/dictation/models.ts";
+import { grammarsEntry } from "./desktop.ts";
 import { downloadEntries } from "./downloads.ts";
 import { finishEntries } from "./entries.ts";
 import { checkNoticesUsed, packageEntry, repositoryAddress } from "./npm.ts";
@@ -54,6 +56,18 @@ test("a notice written by hand fails once its package changes, has a licence of 
   );
   const own = put("odd", { version: "1.0.0" }, { LICENSE: "text" });
   expect(() => packageEntry(own, [], notices)).toThrow("not needed");
+});
+
+test("matching the start of a grammar version range does not replace a licence review", () => {
+  const langs = put("node_modules/@shikijs/langs", {
+    version: "5.0.0",
+    devDependencies: { "tm-grammars": "^2.0.0" },
+  });
+  put("apps/web/node_modules/tm-grammars", { version: "2.0.0" });
+  const file = normalizePath(join(langs, "dist/example.mjs"));
+  expect(() => grammarsEntry(root, [file])).toThrow(
+    "Review the notices of tm-grammars 2.0.0 for @shikijs/langs 5.0.0",
+  );
 });
 
 test("entries are joined by name and version, and sorted without regard to case", () => {

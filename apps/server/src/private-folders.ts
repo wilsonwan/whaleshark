@@ -83,7 +83,9 @@ export function restorePrivateFolder(project: StoredProject | undefined) {
   if (project?.withoutFolder) mkdirSync(project.path, { recursive: true, mode: 0o700 });
 }
 
-export function privateProject(dataDir: string, project: StoredProject | undefined) {
+export type ProjectFolder = Pick<StoredProject, "id" | "path" | "withoutFolder">;
+
+export function privateProject<T extends ProjectFolder>(dataDir: string, project: T | undefined) {
   if (
     !project?.withoutFolder ||
     !/^[a-f0-9-]{36}$/.test(project.id) ||

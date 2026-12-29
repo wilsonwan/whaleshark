@@ -188,7 +188,7 @@ export {
 } from "./project-actions";
 export { rowsBetween } from "./selection";
 export { linkedPullColor, pullRequestIcons, pullRequestLook } from "./pull-request-look";
-export { connected, connectedForCleanup, hasFeature, ready } from "./ready";
+export { connected, connectedForCleanup, hasFeature, hasSentList, ready } from "./ready";
 export { newKey, ReviewReply } from "./message-key";
 export { sessionOn, connectionTo, type Reached } from "./across";
 export { ownerOf, ownSessions } from "./owner";

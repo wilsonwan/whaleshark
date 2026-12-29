@@ -35,14 +35,14 @@ function namedByServer(
   before: Named | undefined,
 ): Named {
   const started = new Set(parts.flatMap(({ id, session }) => (session === null ? [] : [id])));
-  const named = new Map(
-    [...threads].filter(
-      ([id, { mission: of, session, state }]) =>
-        of === mission.id &&
-        (state === "working" ||
-          (session === null && (state === "suggested" || state === "queued") && !started.has(id))),
-    ),
-  );
+  const named = new Map<string, NamedThread>();
+  for (const [id, thread] of threads) {
+    if (thread.mission !== mission.id) continue;
+    const { state, session } = thread;
+    const notStarted =
+      session === null && (state === "suggested" || state === "queued") && !started.has(id);
+    if (state === "working" || notStarted) named.set(id, thread);
+  }
   const isSame =
     before?.size === named.size && [...named].every(([id, thread]) => before.get(id) === thread);
   return isSame ? before : named;

@@ -1,7 +1,8 @@
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { errorCode } from "@whaleshark/protocol";
 import { beforeAll, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { privateFileServer } from "./files-private-test-support.ts";
 import {
   commitAll,
   initRepository,
@@ -109,6 +110,36 @@ function alive(pid: number): boolean {
 async function gone(pid: number): Promise<void> {
   await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 20_000 });
 }
+
+describe("files.search in a private folder", () => {
+  useSessionServers();
+
+  test("searches only the project's own files for both targets", async () => {
+    const server = await privateFileServer();
+    const { project, session, path } = await server.start();
+    const other = await server.start();
+    write(path, "docs/plan.md", "needle here\n");
+    write(other.path, "other.md", "needle next door\n");
+    symlinkSync(other.path, join(path, "linked"));
+    for (const target of [{ project }, { session }]) {
+      const params = { target, query: "needle" };
+      expect(await server.call("files.search", params)).toEqual({
+        files: [
+          {
+            path: "docs/plan.md",
+            lines: [{ line: 1, text: "needle here", cut: "none", column: 0, length: 6 }],
+            more: 0,
+          },
+        ],
+        complete: true,
+        skipped: 0,
+      });
+      await expect(
+        server.call("files.search", { ...params, path: "linked" }),
+      ).rejects.toMatchObject({ code: errorCode.outsideFolder });
+    }
+  });
+});
 
 describe("files.search on the server", () => {
   useSessionServers("all");

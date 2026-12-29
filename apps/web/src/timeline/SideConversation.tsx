@@ -11,7 +11,7 @@ import { useTarget, useQuoteAction, useArrival } from "./use-place";
 import { AskContext, QuoteAction } from "./selection";
 import { SessionAgentProvider } from "./session-agent";
 import { SessionFolderProvider, useSessionFolder } from "./session-folder";
-import { useFeed } from "./use-feed";
+import { useConversationFeed } from "./use-feed";
 import { groupWork, itemsOf, type StepRow } from "./work";
 import { PageError } from "./MessageList";
 import { Button } from "../ui/Button";
@@ -22,12 +22,14 @@ const look = { mode: "Balanced", reasoning: false } as const;
 /** The conversation of a side chat, small enough to stand beside its session. */
 export function SideConversation({
   chat,
+  empty,
   working,
   session,
   ask,
   children,
 }: {
   chat: string;
+  empty: boolean;
   /** Whether the agent is answering. */
   working: boolean;
   session: Session;
@@ -35,13 +37,15 @@ export function SideConversation({
   /** What shows in place of the messages while there are none. */
   children?: ReactNode;
 }) {
-  const { view, feed, said, loadOlder, loadTo } = useFeed(chat);
+  const [writer, setWriter] = useState(empty ? session.agent : undefined);
+  const current = empty || writer === session.agent ? session.agent : undefined;
+  if (writer !== current) setWriter(current);
+  const { view, feed, said, loadOlder, loadTo, agent } = useConversationFeed(session, {
+    id: chat,
+    agent: current,
+  });
   const { items, hasOlder } = view.timeline;
   const folder = useSessionFolder(session);
-  const agent = useMemo(
-    () => ({ id: session.agent, name: session.agentName }),
-    [session.agent, session.agentName],
-  );
   const [today] = useState(() => new Date().setHours(0, 0, 0, 0));
   const [scroller, setScroller] = useState<HTMLElement | null>(null);
   const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(new Map());
@@ -92,7 +96,7 @@ export function SideConversation({
   }, [scroller, asked, newest, view.timeline, feed, place]);
   const [target, setTarget] = useTarget();
   const { quoteAction } = useQuoteAction(chat, view);
-  const retryArrival = useArrival(chat, view, loadTo, false, (seq) => {
+  const retryArrival = useArrival(chat, view, loadTo, {}, (seq) => {
     const row = scroller?.querySelector<HTMLElement>(`[data-seq="${seq}"]`);
     if (!row || !scroller) return;
     scroller.scrollTop +=

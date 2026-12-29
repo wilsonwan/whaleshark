@@ -5,6 +5,7 @@ import { CardSlot, MadeFiles } from "../missions";
 import { arrivalWords, requestTitle } from "../requests";
 import type { Session } from "../sessions";
 import { EditCards } from "./EditCards";
+import { FailureLine } from "./FailureLine";
 import { rowKey } from "./keep-rows";
 import { RequestButton } from "./RequestButton";
 import { RowMarks } from "./RowMarks";
@@ -125,6 +126,8 @@ export const RowGroupView = memo(function RowGroupView({
         return <MadeFiles key={rowKey(row)} files={row.files} more={row.more} />;
       case "card":
         return <CardSlot key={rowKey(row)} card={row.card.key} />;
+      case "failures":
+        return <FailureLine key={rowKey(row)} row={row} now={look.now} />;
       case "files":
         return <StepView key={rowKey(row)} row={row} {...look} />;
       case "entry":

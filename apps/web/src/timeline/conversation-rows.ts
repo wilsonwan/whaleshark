@@ -4,6 +4,7 @@ import { lastTime, markRows } from "./marks";
 import type { TimelineItem } from "./model";
 import { groupNews } from "./news";
 import { type OpenedPullsRow, withPulls } from "./opened-pulls";
+import { withoutSteps } from "./project-steps";
 import { type Mode, readerRows, type TurnNames, withRequest } from "./reader";
 import { hangNotes, leadNews, placeNotes } from "./thread-notes";
 import { groupWork, type TimelineRow } from "./work";
@@ -15,6 +16,8 @@ export interface ConversationParts {
   active: boolean;
   /** The `seq` up to which the turns have ended, also while the agent works again. */
   rested?: number;
+  /** Whether the steps of the agent are among the rows, which they are unless it says no. */
+  steps?: boolean;
   names?: TurnNames | undefined;
   /** The place of the open request. */
   requestSeq?: number | undefined;
@@ -42,6 +45,7 @@ export function conversationRows({
   mode,
   active,
   rested = -1,
+  steps = true,
   names,
   requestSeq,
   revealed,
@@ -54,7 +58,8 @@ export function conversationRows({
     withRequest(readerRows(joinRequests(given), mode, active, names, revealed, rested), requestSeq);
   const first = read(items);
   const places = placeNotes(first, isJoined);
-  const rows = places.size ? read(items.filter(({ id }) => !places.has(id))) : first;
+  const unplaced = places.size ? read(items.filter(({ id }) => !places.has(id))) : first;
+  const rows = steps ? unplaced : withoutSteps(unplaced);
   const grouped = groupNews(isJoined ? groupWork(rows) : rows, isJoined);
   const all = withPulls(grouped, pulls);
   const marked = moments

@@ -425,6 +425,8 @@ internal class Drafts(
             .mapNotNull { it.session?.removePrefix(SIDE_CHAT_PREFIX) }
             .distinct()
 
+    fun unsentText(key: DraftKey) = ordinary(key).text.takeIf { it.isNotBlank() }
+
     fun origin(key: DraftKey) = origins[key]
 
     /** Whether [key] has what the phone kept, which no one has looked at since the app started. */

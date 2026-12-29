@@ -4,6 +4,7 @@ import tailwind from "@tailwindcss/vite";
 import { defineConfig } from "vite-plus";
 import { licenceList } from "../../scripts/licences/vite-plugin.ts";
 import { withheldGrammars } from "../../scripts/licences/withheld-grammars.ts";
+import { fontStyles, loadFontRanges } from "./font-styles.ts";
 
 const productionPolicy =
   "default-src 'none'; frame-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src blob: 'self'; worker-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'";
@@ -19,6 +20,7 @@ export default defineConfig({
   },
   plugins: [
     react(),
+    { name: "variable-fonts", enforce: "pre", load: loadFontRanges, transform: fontStyles },
     tailwind(),
     withheldGrammars(),
     licenceList(),

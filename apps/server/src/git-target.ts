@@ -6,6 +6,7 @@ import { isSystemError } from "./exit.ts";
 import { gitMessage, type GitCommand, type GitOutput } from "./git-run.ts";
 import { folderOwner } from "./session-store.ts";
 import { MethodError } from "./method-error.ts";
+import type { ProjectFolder } from "./private-folders.ts";
 import { worktreeMissing, worktreeRemoved } from "./worktree-presence.ts";
 
 export const maxSmallOutputBytes = 1024 * 1024;
@@ -22,7 +23,7 @@ export interface Repository {
 
 export interface GitTargetsOptions {
   db: DatabaseSync;
-  projects: { get(id: string): { path: string } | undefined };
+  projects: { get(id: string): { path: string; id?: string; withoutFolder?: true } | undefined };
   removal?: (session: string) => Promise<void>;
 }
 
@@ -82,7 +83,11 @@ export class GitTargets {
       }
       throw new MethodError(errorCode.notFound, "The working folder no longer exists.");
     }
-    return { path, worktree: worktree !== undefined, project: projectId };
+    const privateFolder: ProjectFolder | undefined =
+      worktree === undefined && project.withoutFolder && project.id === projectId
+        ? { id: project.id, path, withoutFolder: project.withoutFolder }
+        : undefined;
+    return { path, worktree: worktree !== undefined, project: projectId, privateFolder };
   }
 
   /** The repository a folder is in, or null when the folder is not inside a working tree. */

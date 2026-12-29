@@ -1,5 +1,5 @@
 import { quickReplyDefault } from "@whaleshark/protocol";
-import { SwitchSetting } from "../settings";
+import { SettingsGroup, SharedOrOnlyHere, SwitchSetting } from "../settings";
 import { connectionId, SourcesSwitch, useUsageSources } from "../usage";
 import { ChevronRight } from "lucide-react";
 import { useMemo } from "react";
@@ -18,7 +18,6 @@ import {
   type AgentChoices,
   type AgentSetup,
 } from "./preferences";
-import { SharedOrOnlyHere } from "../settings";
 import { EnvironmentVariables } from "../settings/EnvironmentVariables";
 
 type Preferences = SettingState<AgentChoices>;
@@ -73,7 +72,12 @@ export function AgentDetail({
   const source = useSource();
   const settings = preferences.targets[0]?.settings;
   const sources = useUsageSources(source, connectionId(useConnection()), settings)?.sources;
+  const quickReplies =
+    agent.capabilities.sideChat && agent.capabilities.steer && settings?.quickReplies;
   const usage = sources?.find((entry) => entry.agent === agent.id);
+  const usageSwitch = usage && settings?.usageSources && (
+    <SourcesSwitch of={usage} answers={settings.usageSources} computer={computer} />
+  );
   function recheck() {
     for (const each of new Set([source, ...preferences.targets.map((target) => target.source)])) {
       listAgents(each, true, true);
@@ -109,29 +113,31 @@ export function AgentDetail({
           disabled={locked}
         />
       )}
-      {agent.capabilities.sideChat && agent.capabilities.steer && settings?.quickReplies && (
-        <SwitchSetting
-          own
-          computer={computer}
-          name={
-            computer
-              ? "Quick replies while it works on " + computer
-              : "Quick replies while it works"
-          }
-          description="Codex and Pi read the whole conversation again for each quick reply, which can cost much more."
-          setting={{
-            id: "quickReplies",
-            read: ({ quickReplies }) =>
-              quickReplies && (quickReplies[agent.id] ?? quickReplyDefault(agent.id)),
-            change: (enabled) => ({
-              quickReplies: { ...settings.quickReplies, [agent.id]: enabled },
-              changed: { quickReplies: [agent.id] },
-            }),
-          }}
-        />
-      )}
-      {usage && settings?.usageSources && (
-        <SourcesSwitch of={usage} answers={settings.usageSources} computer={computer} />
+      {(quickReplies || usageSwitch) && (
+        <SettingsGroup>
+          {quickReplies && (
+            <SwitchSetting
+              own
+              computer={computer}
+              name={
+                computer
+                  ? "Quick replies while it works on " + computer
+                  : "Quick replies while it works"
+              }
+              description="Codex and Pi read the whole conversation again for each quick reply, which can cost much more."
+              setting={{
+                id: "quickReplies",
+                read: ({ quickReplies }) =>
+                  quickReplies && (quickReplies[agent.id] ?? quickReplyDefault(agent.id)),
+                change: (enabled) => ({
+                  quickReplies: { ...quickReplies, [agent.id]: enabled },
+                  changed: { quickReplies: [agent.id] },
+                }),
+              }}
+            />
+          )}
+          {usageSwitch}
+        </SettingsGroup>
       )}
       {!showModels ? null : agent.capabilities.models ? (
         <AgentModels agent={agent} setup={setup} locked={locked} change={change} />

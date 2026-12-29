@@ -127,6 +127,7 @@ export function SideChatView({ session }: { session: Session }) {
         <SideConversation
           key={chat.id}
           chat={chat.id}
+          empty={chat.empty}
           working={chat.working}
           session={session}
           ask={addExcerpt}

@@ -23,6 +23,7 @@ import org.junit.Test
 
 class WordSearchTest : ConversationFixture() {
     private val opened = mutableListOf<Triple<String, String, FoundPlace?>>()
+    private val drafts = Drafts()
 
     private fun said(seq: Int, text: String) = buildJsonObject {
         put("kind", "user")
@@ -232,6 +233,7 @@ class WordSearchTest : ConversationFixture() {
                     backgroundScope,
                     MutableStateFlow(null),
                     StandardTestDispatcher(testScheduler),
+                    drafts = drafts,
                 )
         }
         testScheduler.runCurrent()
@@ -306,6 +308,23 @@ class WordSearchTest : ConversationFixture() {
         assertEquals(listOf("open", "old"), opened.map { it.second })
         assertEquals(1L, opened.first().third?.seq)
         assertNull(opened.last().third)
+    }
+
+    @Test
+    fun matchesInConversationsAndArchivedTitlesAlsoShowDrafts() = runTest {
+        show("office" to fake())
+        type("upload")
+        for (id in listOf("open", "old")) drafts[DraftKey("office", id)] = Draft("A private note")
+        for (tag in listOf("inside-open", "session-old")) compose
+            .onNodeWithTag(tag)
+            .assertContentDescriptionContains("Draft", substring = true)
+        compose
+            .onNodeWithText(
+                "Draft · Demo · Why does the upload stop halfway?",
+                useUnmergedTree = true,
+            )
+            .assertIsDisplayed()
+        compose.onNodeWithText("A private note", useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test

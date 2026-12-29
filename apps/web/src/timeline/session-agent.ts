@@ -1,6 +1,11 @@
 import { createContext, useContext } from "react";
+import type { AgentMessage } from "./model";
 
-const AgentContext = createContext<{ id: string; name: string } | null>(null);
+const AgentContext = createContext<{
+  id: string;
+  name: string;
+  replyName?: (item: AgentMessage) => string;
+} | null>(null);
 
 export const SessionAgentProvider = AgentContext.Provider;
 

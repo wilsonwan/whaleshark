@@ -38,9 +38,19 @@ test("a language whose grammar is withheld stays plain text, by each of its name
     }
   }
   expect(await highlight(languageForPath("notes/todo.org")!, "* Heading")).toBeNull();
+  expect(await highlight(languageForPath("src/main.v")!, "fn main() {}")).toBeNull();
 });
 
 test("another language loads its grammar when its code is shown, by its alias too", async () => {
   const code = await highlight("rb", "def greet = 'hi'");
   expect(code?.flat().some(({ className }) => className === "text-syn-kw")).toBe(true);
+});
+
+test("TSX with tags colours the HTML inside a tagged template", async () => {
+  const text = "const title = html`<h1>Welcome</h1>`;";
+  const tokens = (await highlight("tsx-tags", text))?.flat();
+  expect(languageName("tsx-tags")).toBe("TSX with Tags");
+  expect(tokens?.map(({ content }) => content).join("")).toBe(text);
+  expect(tokens).toContainEqual({ content: "const", className: "text-syn-kw" });
+  expect(tokens).toContainEqual({ content: "h1", className: "text-syn-kw" });
 });

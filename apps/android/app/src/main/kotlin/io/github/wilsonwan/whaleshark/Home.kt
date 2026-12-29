@@ -116,6 +116,7 @@ internal class HomeActions(
     val addProject: (String) -> Unit,
     val openConnection: (String) -> Unit,
     val start: Starter?,
+    val openDraft: (connection: String) -> Unit = {},
     val newSession: (() -> Unit)? = null,
     val refresh: Refresh? = null,
     /** Opens a project, at a page of it when that is given. */
@@ -224,6 +225,12 @@ internal fun HomePane(
         }
     }
     val search = view.search
+    val unsent =
+        if (search != null) emptyList()
+        else
+            shown.filter { source ->
+                key(source.id) { source.hasDraft(null, filter.project?.places?.get(source.id)) }
+            }
     val across = sources.across()
     val extended =
         sources.filter { SESSION_SEARCH in it.connected?.features.orEmpty() }.map { it.id }.toSet()
@@ -248,7 +255,7 @@ internal fun HomePane(
         }
     val inside = index?.let { further.inside(shown, filter).map(it::placed) }.orEmpty()
     val nothing =
-        if (index == null) list.all.isEmpty()
+        if (index == null) list.all.isEmpty() && unsent.isEmpty()
         else found.first == null && sessions.isEmpty() && inside.isEmpty()
     val byId = sources.associateBy { it.id }
     val onlyEarlier =
@@ -277,15 +284,30 @@ internal fun HomePane(
     val numbers =
         if (!numbered || search != null) emptyMap()
         else places.take(PLACES).withIndex().associate { (index, at) -> at to index + 1 }
-    StayAtTop(view.listState, found.first?.key ?: list.all.firstOrNull()?.key)
+    StayAtTop(
+        view.listState,
+        unsent.firstOrNull()?.draftRowKey ?: found.first?.key ?: list.all.firstOrNull()?.key,
+    )
     val menu = actions.menu
     val swipes = rememberSwipes(view.listState)
+    var filtering by rememberSaveable { mutableStateOf(false) }
+    if (filtering)
+        ShownOnlySheet(sources, filter, { filtering = false }) {
+            actions.filter(it)
+            view.toTop()
+        }
     TabPage(
         frame,
         listOfNotNull(
             actions.newSession?.let {
                 HeaderAction(LineIcons.plus, "New session", "new-session", onClick = it)
             },
+            if (search == null)
+                filtersAction(sources, filter) {
+                    start?.toggle(false)
+                    filtering = true
+                }
+            else null,
             if (search == null)
                 HeaderAction(LineIcons.search, "Search", "search") {
                     start?.toggle(false)
@@ -404,6 +426,14 @@ internal fun HomePane(
                                 }
                             } else if (search != null) rows(list.all)
                             else {
+                                if (unsent.isNotEmpty()) {
+                                    item("unsent", "section") { SectionHeading("Unsent") }
+                                    items(unsent, { it.draftRowKey }, { "draft" }) { source ->
+                                        StartDraftItem(source, several) {
+                                            actions.openDraft(source.id)
+                                        }
+                                    }
+                                }
                                 group("Needs you", list.waiting)
                                 if (filter.project != null) {
                                     group("Recent", list.recent + list.earlier)

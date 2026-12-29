@@ -42,6 +42,7 @@ import { FirstThreads, RulesLine, SuggestedPlace, type ThreadNote } from "../mis
 import { MoveLine } from "../session-move";
 import { AgentSwitchLine } from "./AgentSwitchLine";
 import { AskContext, QuoteAction } from "./selection";
+import { useSessionAgent } from "./session-agent";
 import { SignedOutEnd } from "./SignedOutEnd";
 import { UntrustedEnd } from "./UntrustedEnd";
 import { NewsLine, NewsText } from "./NewsLine";
@@ -271,9 +272,10 @@ function AgentMessageView({
   closing,
   children,
 }: MessageProps<AgentMessage> & { closing: boolean; children?: ReactNode }) {
+  const agent = useSessionAgent();
   return (
     <article
-      aria-label={item.author}
+      aria-label={agent?.replyName?.(item) ?? item.author}
       data-item={item.id}
       data-answer={item.seq}
       className="group/message flex min-w-0 flex-col gap-1"

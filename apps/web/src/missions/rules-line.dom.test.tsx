@@ -230,6 +230,7 @@ test("outside the chat of a project only the words stand there, with what change
 });
 
 test("it stays outside folded steps, and no time stands above it", async () => {
+  localStorage.setItem("whaleshark.project-chat", JSON.stringify({ steps: true }));
   const { sample, mission } = friends();
   const step = (id: string): ItemDraft => ({
     id,

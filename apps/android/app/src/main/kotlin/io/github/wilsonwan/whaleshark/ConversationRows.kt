@@ -21,16 +21,18 @@ internal enum class RowPart {
     EARLIER,
     CARD,
     MADE,
+    FAILED,
 }
 
 /**
  * One line of the conversation. An unchanged row equals the one built from the snapshot before, so
  * that a new word redraws only the row it belongs to. The [steps] are those of a run of steps, the
  * edits that changed files, the requests that were asked as one, the subagents started one after
- * the other, or the news a coordinator got. Those in [waiting] wait for an answer. The [pulls] are
- * those the agent linked in one turn. The [words] are those of the folded days, or of the line that
- * stands for what the coordinator told a thread. The threads of [lines] hang below a sentence, or
- * are those that a line above one names. The ones [above] a sentence have no row yet.
+ * the other, the news a coordinator got, or the calls that failed for good. Those in [waiting] wait
+ * for an answer. The [pulls] are those the agent linked in one turn. The [words] are those of the
+ * folded days, or of the line that stands for what the coordinator told a thread, or of the one
+ * about what failed. The threads of [lines] hang below a sentence, or are those that a line above
+ * one names. The ones [above] a sentence have no row yet.
  */
 @Immutable
 internal data class ConversationRow(
@@ -74,7 +76,7 @@ internal fun List<ConversationRow>.indexOf(id: String, seq: Long): Int {
 }
 
 /** What is no part of the conversation itself. */
-private val addedParts = setOf(RowPart.CARD, RowPart.MADE)
+private val addedParts = setOf(RowPart.CARD, RowPart.MADE, RowPart.FAILED)
 
 internal val writtenParts = setOf(RowPart.ITEM, RowPart.STEPS, RowPart.TOGETHER)
 

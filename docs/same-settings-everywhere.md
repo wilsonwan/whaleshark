@@ -77,6 +77,7 @@ change colours a program sets by RGB value or by number from 16 to 255.
 - Whether **Changes** ignores whitespace.
 - Which computers a folder is still to be added to.
 - Which computers it is connected to, and which of the others it hides.
+- What the [list of sessions is limited to](working-in-a-session.md#keep-order).
 
 If the desktop or web app can’t save your settings on this device, it warns you and keeps trying.
 Leave the window open until the warning disappears. If storage is full, free up some space.

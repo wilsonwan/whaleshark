@@ -23,10 +23,12 @@ import io.github.wilsonwan.whaleshark.connection.Way
 import io.github.wilsonwan.whaleshark.machines.Machines
 import io.github.wilsonwan.whaleshark.machines.costly
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
+import io.github.wilsonwan.whaleshark.protocol.FollowedSetting
 import io.github.wilsonwan.whaleshark.protocol.Hub
 import io.github.wilsonwan.whaleshark.protocol.ListedComputer
 import io.github.wilsonwan.whaleshark.protocol.MachineIcon
 import io.github.wilsonwan.whaleshark.protocol.Phones
+import io.github.wilsonwan.whaleshark.protocol.ServerSettingName
 import io.github.wilsonwan.whaleshark.saved.SharedSettings
 import io.github.wilsonwan.whaleshark.sessions.ConnectionLink
 import io.github.wilsonwan.whaleshark.setup.MachineSetup
@@ -207,6 +209,7 @@ open class WhalesharkApp : Application() {
     private val seen = KeptSeen(scope, this)
     private val places = KeptPlaces(scope, this)
     private val folds = KeptFolds(scope, this)
+    internal val shownOnly = KeptShownOnly(scope, this)
     private val chatCards = KeptCards(scope, this)
     private val overviews = KeptOverviews(scope, this)
     private val adding = KeptAdding(scope, this)
@@ -329,6 +332,7 @@ open class WhalesharkApp : Application() {
                     seen.forget(machine)
                     places.forget(machine)
                     folds.forget(machine)
+                    shownOnly.forget(machine)
                     chatCards.forget(machine)
                     overviews.forget(machine)
                     adding.forget(machine)
@@ -342,6 +346,10 @@ open class WhalesharkApp : Application() {
                     checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) ==
                         PackageManager.PERMISSION_GRANTED
             }
+        shared.onChange { name ->
+            if (ServerSettingName.of(name)?.followed == FollowedSetting.PRICE_OVERRIDES)
+                scope.launch { shell.usage.pricesChanged() }
+        }
         others =
             OtherComputers(
                 shared.computers,
@@ -366,6 +374,7 @@ open class WhalesharkApp : Application() {
             launch { drafts.automations.keep() }
             forgeForms.load(drafts.forge)
             launch { forgeForms.keep(drafts.forge) }
+            shownOnly.load()
             shell.load()
             start.load { !shell.machines.value.isNullOrEmpty() }
         }
@@ -482,6 +491,7 @@ internal class Shell(
     var reviewing: ListedComputer? = null
     val pendingPermission = MutableStateFlow<String?>(null)
     val machines = MutableStateFlow<List<Machine>?>(null)
+    val usage = UsageState()
     val message = MutableStateFlow<String?>(null)
     private val changes = Mutex()
     private val hubRoutes = mutableMapOf<String, List<Address>>()
@@ -576,6 +586,7 @@ internal class Shell(
 
     private fun show(all: List<Machine>) {
         val names = shownNames(all.map { it.entry }, seen)
+        usage.keepOnly(all.mapNotNull { m -> m.sessions?.let { m.entry.id to it } }.toMap())
         machines.value =
             all.map { machine ->
                     val name = names.getValue(machine.entry.id)

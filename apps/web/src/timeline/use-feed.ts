@@ -1,14 +1,25 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { useAgentLooks } from "../agent-line";
 import { capabilitiesOf, useCapabilities } from "../new-session/agents";
 import { useConnection, useSource, type SessionSource, type Session } from "../sessions";
-import { openFeed, type Feed, type FeedView } from "./feed";
+import { commandFailed, openFeed, type Feed, type FeedView } from "./feed";
 import { emptyTimeline, type HeldTimeline } from "./merge";
 import type { SubagentItem } from "./model";
+import { replyNameFor, type AgentNames } from "./reply-name";
 
 const announcementsKept = 3;
 
-export function useFeed(session: string) {
+export function useFeed(session: string, hidesSteps = false, names?: AgentNames) {
   const source = useSource();
+  const agentNames = useEffectEvent(() => names);
   const [held, setHeld] = useState<{
     source: SessionSource;
     session: string;
@@ -17,11 +28,20 @@ export function useFeed(session: string) {
   } | null>(null);
   const [said, setSaid] = useState<ReadonlyArray<{ key: number; text: string }>>([]);
 
+  const isSilent = useRef(hidesSteps);
+  useLayoutEffect(() => {
+    if (hidesSteps && !isSilent.current)
+      setSaid((list) => list.filter(({ text }) => text !== commandFailed));
+    isSilent.current = hidesSteps;
+  }, [hidesSteps]);
+
   useEffect(() => {
     let key = 0;
     const opened = openFeed(source, session, {
+      agentNames: () => agentNames(),
       announce: (text) =>
         setSaid((list) => [...list, { key: ++key, text }].slice(-announcementsKept)),
+      hidesSteps: () => isSilent.current,
     });
     const update = () => setHeld({ source, session, feed: opened, view: opened.getView() });
     const unsubscribe = opened.subscribe(update);
@@ -38,6 +58,28 @@ export function useFeed(session: string) {
   const loadAll = useCallback(() => feed?.loadAll(), [feed]);
   const loadTo = useCallback((seq: number) => feed?.loadTo(seq) ?? false, [feed]);
   return { view, feed, said, loadOlder, loadAll, loadTo };
+}
+
+export function useConversationFeed(
+  session: Session,
+  side?: { id: string; agent: string | undefined },
+  hidesSteps = false,
+) {
+  const { agent: id, agentName: name } = session;
+  const { id: chat, agent: current } = side ?? session;
+  const look = useAgentLooks();
+  const feed = useFeed(chat, hidesSteps, { current, look });
+  const { catchingUp } = feed.view;
+  const { switches, ranges } = feed.view.timeline;
+  const agent = useMemo(
+    () => ({
+      id,
+      name,
+      replyName: replyNameFor({ switches, ranges, catchingUp }, { current, look }),
+    }),
+    [id, name, switches, ranges, catchingUp, current, look],
+  );
+  return { ...feed, agent };
 }
 
 export function useSubagentStop({ id, agent }: Session, feed: Feed | undefined, reloads: number) {

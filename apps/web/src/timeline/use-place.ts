@@ -44,7 +44,14 @@ export function useArrival(
   session: string,
   view: FeedView,
   loadTo: (seq: number) => boolean,
-  isPlaceFolded: boolean,
+  {
+    isFolded = false,
+    isHidden,
+  }: {
+    isFolded?: boolean;
+    /** Whether nothing that shows is loaded up to a place. */
+    isHidden?: (seq: number) => boolean;
+  },
   go: (seq: number, answer: boolean) => void,
 ) {
   const place = useShownPlace(session);
@@ -52,22 +59,27 @@ export function useArrival(
   const { loaded, versions, from, hasOlder, gap } = view.timeline;
   const [attempt, setAttempt] = useState<{
     place: typeof place;
+    seq: number;
     connected: number;
     reloads: number;
   }>();
-  const ready = place && loaded && !view.loadingOlder && !isPlaceFolded;
-  const earlier = place && ((hasOlder && from > place.seq) || (gap && place.seq >= gap.before));
+  const ready = place && loaded && !view.loadingOlder && !isFolded;
+  const isAway = place && ((hasOlder && from > place.seq) || (gap && place.seq >= gap.before));
+  const isBefore = place && !isAway && hasOlder && isHidden?.(place.seq);
+  const earlier = isAway || isBefore;
+  const wanted = isBefore ? from - 1 : place?.seq;
   const failed =
     ready &&
     earlier &&
     attempt?.place === place &&
+    attempt.seq === wanted &&
     attempt.connected === connected &&
     attempt.reloads === view.reloads;
   useLayoutEffect(() => {
     if (!ready) return;
     if (earlier) {
-      if (connected !== null && !failed && loadTo(place.seq)) {
-        setAttempt({ place, connected, reloads: view.reloads });
+      if (connected !== null && !failed && loadTo(wanted!)) {
+        setAttempt({ place, seq: wanted!, connected, reloads: view.reloads });
       }
       return;
     }
@@ -77,6 +89,6 @@ export function useArrival(
       if (answer?.kind !== "agent" || answer.seq !== place.seq) return;
     }
     go(place.seq, !!place.answer);
-  }, [ready, earlier, connected, failed, place, view.reloads, loadTo, versions, go]);
+  }, [ready, earlier, connected, failed, place, wanted, view.reloads, loadTo, versions, go]);
   return failed ? () => setAttempt(undefined) : null;
 }

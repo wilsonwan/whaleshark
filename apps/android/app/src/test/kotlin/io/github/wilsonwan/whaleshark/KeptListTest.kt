@@ -56,6 +56,26 @@ private fun list(vararg entities: Pair<String, EntityData>) =
             .associateBy { it.key },
     )
 
+class KeptListTest {
+    @Test
+    fun pathsAreKeptOnlyWhileTwoFolderNamesLookTheSameOnOneLine() {
+        fun preview(oldName: String) =
+            list(
+                    "work" to EntityData.Project("Field notes", "/work/notes", null),
+                    "old" to EntityData.Project(oldName, "/old/notes", null),
+                )
+                .forTheList()
+
+        val same = preview("Field\nnotes")
+        assertEquals("/work/notes", same.project("work")?.path)
+        assertEquals("/old/notes", same.project("old")?.path)
+
+        val renamed = preview("Early notes")
+        assertEquals("", renamed.project("work")?.path)
+        assertEquals("", renamed.project("old")?.path)
+    }
+}
+
 class KeptListsTest {
     @get:Rule val folder = TemporaryFolder()
     private val lists by lazy { KeptLists { folder.root } }
@@ -74,6 +94,22 @@ class KeptListsTest {
         lists.write("m", kept)
         assertEquals(kept, lists.read("m"))
         assertNull(lists.read("other"))
+    }
+
+    @Test
+    fun onlyFoldersWithRepeatedNamesKeepTheirPathsAndKeysStayMasked() {
+        val kept =
+            list(
+                    "work" to EntityData.Project("notes", "/work/notes", null),
+                    "old" to EntityData.Project("notes", "/$KEY/notes", null),
+                )
+                .forTheList()
+        lists.write("m", kept)
+        val read = checkNotNull(lists.read("m"))
+        assertEquals("", read.project("p")?.path)
+        assertEquals("/work/notes", read.project("work")?.path)
+        assertEquals(hideKeys("/$KEY/notes"), read.project("old")?.path)
+        assertFalse(KEY in files().single().readBytes().decodeToString())
     }
 
     @Test

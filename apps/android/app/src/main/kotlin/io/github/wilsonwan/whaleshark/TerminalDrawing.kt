@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import android.graphics.Typeface
+import android.view.KeyEvent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -12,14 +13,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEvent
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.isAltPressed
-import androidx.compose.ui.input.key.isCtrlPressed
-import androidx.compose.ui.input.key.isShiftPressed
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.TextUnit
 import io.github.wilsonwan.whaleshark.protocol.TerminalSize
 import io.github.wilsonwan.whaleshark.theme.RGB_BITS
@@ -129,6 +122,20 @@ internal fun interface TerminalDrawings {
 
 internal val connectBotDrawings = TerminalDrawings(::ConnectBotDrawing)
 
+internal fun terminalShortcut(event: KeyEvent, paste: () -> Unit, copy: () -> Unit): Boolean {
+    if (!event.isShiftPressed || event.isAltPressed) return false
+    val act =
+        when {
+            event.keyCode == KeyEvent.KEYCODE_INSERT -> paste
+            !event.isCtrlPressed -> return false
+            event.keyCode == KeyEvent.KEYCODE_V -> paste
+            event.keyCode == KeyEvent.KEYCODE_C -> copy
+            else -> return false
+        }
+    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) act()
+    return true
+}
+
 private const val CTRL = 4
 private const val ALT = 2
 
@@ -147,7 +154,6 @@ private class ConnectBotDrawing(
             onResize = { sized(TerminalSize(it.columns, it.rows)) },
         )
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
-    private var selection: SelectionController? = null
 
     override suspend fun write(bytes: ByteArray) {
         withContext(worker) { emulator.writeInput(bytes) }
@@ -169,17 +175,6 @@ private class ConnectBotDrawing(
 
     override fun paste(text: String) = emulator.pasteText(text)
 
-    private fun shortcut(event: KeyEvent, paste: () -> Unit): Boolean {
-        val shift = event.isShiftPressed && !event.isAltPressed
-        val pastes = event.key == Key.V && event.isCtrlPressed || event.key == Key.Insert
-        val copies = event.key == Key.C && event.isCtrlPressed
-        if (!shift || !pastes && !copies) return false
-        if (event.type == KeyEventType.KeyDown) {
-            if (pastes) paste() else selection?.takeIf { it.isSelectionActive }?.copySelection()
-        }
-        return true
-    }
-
     @Composable
     override fun Show(
         look: TerminalLook,
@@ -197,6 +192,7 @@ private class ConnectBotDrawing(
             )
         }
         val focus = remember { FocusRequester() }
+        var selection by remember { mutableStateOf<SelectionController?>(null) }
         LaunchedEffect(typing) { if (typing) focus.requestFocus() }
         Terminal(
             emulator,
@@ -217,7 +213,11 @@ private class ConnectBotDrawing(
             onSelectionControllerAvailable = { selection = it },
             onHyperlinkClick = acts.openLink,
             onPasteRequest = acts.paste,
-            onInterceptKey = { shortcut(it, acts.paste) },
+            onInterceptKey = { event ->
+                terminalShortcut(event.nativeKeyEvent, acts.paste) {
+                    selection?.takeIf { it.isSelectionActive }?.copySelection()
+                }
+            },
         )
     }
 

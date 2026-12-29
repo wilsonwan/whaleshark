@@ -200,7 +200,7 @@ function planStep(step: { text: string; state: string }): PlanStep {
 
 function sessionOf(
   { id, data }: Pick<SessionEntity, "id" | "data">,
-  agentName: string,
+  name: Pick<Session, "agentName" | "namedById">,
   server: ServerState,
 ): Session {
   const fields = {
@@ -216,7 +216,7 @@ function sessionOf(
     ...(data.mission && { mission: data.mission }),
     ...(data.startedBy !== undefined && { startedBy: data.startedBy }),
     agent: data.agent,
-    agentName,
+    ...name,
     mode: data.mode ?? null,
     title: data.title,
     unread: data.unread ?? false,
@@ -557,7 +557,10 @@ export function createServerSource(
   const sideChats = new Map<string, Set<(chat: EventData<"sideChats.changed">) => void>>();
   const kept = new KeptTimelines();
 
-  const nameOf = (agent: string) => names.get(agent)?.name ?? removed.get(agent) ?? agent;
+  function nameOf(agent: string) {
+    const name = names.get(agent)?.name ?? removed.get(agent);
+    return { agentName: name ?? agent, namedById: name === agent || undefined } as const;
+  }
 
   function touch(id: string) {
     used.delete(id);
@@ -955,6 +958,8 @@ export function createServerSource(
           judgeTimeline(session, follow, change);
           if (generation !== follow.generation) break;
         }
+        if (!page && generation === follow.generation)
+          for (const listener of follow.listeners) listener.caughtUp?.();
         void sendSeen(session, follow);
       } else if (outcome.outcome !== "error" && !connectionGone(outcome)) {
         follow.retryTimer = setTimeout(() => followTimeline(session, follow), subscribeRetryMs);
@@ -1475,9 +1480,9 @@ export function createServerSource(
     names = new Map(agents.map((agent) => [agent.id, agent]));
     const renamed: Session[] = [];
     for (const session of sessions.values()) {
-      const agentName = nameOf(session.agent);
-      if (agentName === session.agentName) continue;
-      const next = { ...session, agentName };
+      const name = nameOf(session.agent);
+      if (name.agentName === session.agentName && name.namedById === session.namedById) continue;
+      const next = { ...session, ...name };
       sessions.set(session.id, next);
       renamed.push(next);
     }
@@ -2541,6 +2546,7 @@ export function createServerSource(
       if (listener.quickReply)
         for (const reply of follow.replies.values()) listener.quickReply(reply);
       if (followed.cursor) listener.held?.(followed.items.page());
+      if (followed.state === "current") listener.caughtUp?.();
       return () => {
         if (!followed.listeners.delete(entry) || followed.listeners.size > 0) return;
         follows.delete(session);

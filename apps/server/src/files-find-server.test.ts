@@ -2,10 +2,13 @@ import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { errorCode } from "@whaleshark/protocol";
 import { beforeAll, describe, expect, test, vi } from "vite-plus/test";
+import { privateFileServer } from "./files-private-test-support.ts";
 import { commitAll, initRepository, testGitEnvironment, write } from "./git-test-support.ts";
+import { privateRoot } from "./private-folders.ts";
 import {
   addProject,
   connect,
+  dataDir,
   folder,
   refusal,
   root,
@@ -21,6 +24,37 @@ type Target = { project: string } | { session: string };
 
 const find = (client: ProtocolClient, target: Target, query = "") =>
   client.client.call("files.find", { target, query });
+
+describe("files.find in a private folder", () => {
+  useSessionServers();
+
+  test("finds files in a project made with just a name, starting empty", async () => {
+    const server = await privateFileServer();
+    const agent = { agent: "test", model: null, thinkingLevel: null };
+    const { mission } = await server.call("missions.create", {
+      title: "The garden",
+      icon: "",
+      coordinator: agent,
+      worker: agent,
+    });
+    const project = mission.folders[0]!;
+    const targets = [{ project }, { session: mission.session! }];
+    for (const target of targets) {
+      expect((await server.call("files.list", { target })).entries).toEqual([]);
+      expect(await server.call("files.find", { target, query: "plan" })).toEqual({
+        paths: [],
+        complete: true,
+      });
+    }
+    write(join(privateRoot(dataDir), project), "docs/plan.md", "Friday");
+    for (const target of targets) {
+      expect(await server.call("files.find", { target, query: "plan", refresh: true })).toEqual({
+        paths: ["docs/plan.md"],
+        complete: true,
+      });
+    }
+  });
+});
 
 describe("files.find on the server", () => {
   useSessionServers("all");

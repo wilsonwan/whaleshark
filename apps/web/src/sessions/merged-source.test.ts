@@ -655,6 +655,12 @@ test("translate timeline references but keep the server's item ids and unknown i
   ]);
   await tick();
   expect(listener.reload).toHaveBeenCalledWith(page);
+  const held = vi.fn();
+  const caughtUp = vi.fn();
+  const leaveAgain = source.subscribeTimeline(key, { ...listener, held, caughtUp });
+  expect(held).toHaveBeenCalledWith(page);
+  expect(caughtUp).toHaveBeenCalledOnce();
+  leaveAgain();
   leave();
   expect(b.requests[0]?.params).toEqual({ session: raw });
   expect(a.requests).toEqual([]);
