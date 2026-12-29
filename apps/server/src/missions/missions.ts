@@ -1136,6 +1136,25 @@ export class Missions {
     }
   }
 
+  /**
+   * Gives a thread the name that the person gave to its session. Runs in the transaction that names
+   * the session, and what it returns is for after the commit.
+   */
+  named(session: string, title: string): (() => void) | undefined {
+    const member = this.#members.get(session);
+    if (!member || member.part === null) return undefined;
+    const { mission: id, part: key } = member;
+    const part = this.#parts(id).find((part) => part.id === key);
+    if (part?.session !== session || part.title === title) return undefined;
+    this.#store.savePart(id, { ...part, title });
+    this.#markChanged(this.#store.get(id));
+    return () =>
+      this.#guard(() => {
+        this.#publish(id);
+        this.#refreshThreads(id, new Set([key]));
+      });
+  }
+
   changeParts<T>(id: string, change: (parts: Map<string, SavedPart>) => T): T {
     const mission = this.#store.get(id);
     const before = new Map(this.#store.parts(id).map((part) => [part.id, part]));

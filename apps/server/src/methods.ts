@@ -363,7 +363,6 @@ type ConversationHandlers = {
   "agents.models": ConversationMethods["models"];
   "sessions.start": ConversationMethods["start"];
   "sessions.send": ConversationMethods["send"];
-  "sessions.rename": ConversationMethods["rename"];
   "sessions.pin": ConversationMethods["pin"];
   "sessions.snooze": ConversationMethods["snooze"];
   "sessions.archive": ConversationMethods["archive"];
@@ -721,7 +720,7 @@ function serverHandlers(
     start: conversation()["sessions.start"],
     send: conversation()["sessions.send"],
     attachments,
-    rename: conversation()["sessions.rename"],
+    rename: (params) => sessions.rename(params),
     pin: conversation()["sessions.pin"],
     snooze: conversation()["sessions.snooze"],
     archive: conversation()["sessions.archive"],
@@ -820,6 +819,7 @@ function serverHandlers(
     cancelReopening: (id) => missions.cancelReopening(id),
     finishNews: (id, done) => missions.finishNews(id, done),
     asked: (id, by) => missions.asked(id, by),
+    named: (id, title) => missions.named(id, title),
     archived: (id) => {
       browser.withdraw(id);
       forwards.cancel(id);
@@ -1913,7 +1913,7 @@ function serverHandlers(
       ),
     "sessions.restoreQueued": (params) => sessions.restoreQueued(params),
     "sessions.suggestName": (params) => sessions.suggestName(params),
-    "sessions.rename": (params) => sessions.rename(params),
+    "sessions.rename": (params) => sessions.rename(params, "person"),
     "sessions.unsent": (params) => mergeArchive.unsent(params),
     "sessions.pin": (params) => sessions.pin(params),
     "sessions.keep": (params) => sessions.keep(params),

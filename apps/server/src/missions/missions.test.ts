@@ -60,6 +60,8 @@ const methodNames = {
   "sessions.answer": 1,
   "sessions.goBack": 1,
   "sessions.compact": 1,
+  "sessions.rename": 1,
+  "sessions.suggestName": 1,
 } as const;
 
 const settle = async () => {
@@ -2758,6 +2760,89 @@ test("a thread keeps its age when it is resolved and opened without a row of its
   expect((await h.ask("missions.get", { id })).parts[0]).toMatchObject({ state: "next" });
   await changeThread(h, id, started!, { resolved: true });
   expect(threads.of(started!)).toMatchObject({ state: "resolved", createdAt: begun });
+});
+
+const named = async (h: Harness, id: string, part: string) => {
+  const { parts, mission } = await h.ask("missions.get", { id });
+  return { ...parts.find((one) => one.id === part)!, mission };
+};
+
+test("a name that a person gives to the session of a thread is that of its part", async () => {
+  const h = setup();
+  const { id, chief, part, session, threads } = await restingThread(h);
+  const short = await watchProject(h, id);
+  const before = await named(h, id, part);
+  const turns = h.agentOf(chief).turns.length;
+  h.clock.advance(1000);
+  await h.ask("sessions.rename", { session, title: "The new shop window", expected: "Shop" });
+  const after = await named(h, id, part);
+  expect(after).toMatchObject({ title: "The new shop window", updatedAt: before.updatedAt });
+  expect(after.mission.updatedAt).toBeGreaterThan(before.mission.updatedAt);
+  expect(short()).toMatchObject({ updatedAt: after.mission.updatedAt });
+  expect(threads.of(part)).toMatchObject({ title: "The new shop window", state: "idle" });
+  expect(h.data(session).title).toBe("The new shop window");
+
+  h.clock.advance(1000);
+  await changeThread(h, id, part, { resolved: true });
+  const resolved = threads.of(part) as MissionThread;
+  h.clock.advance(1000);
+  await h.ask("sessions.rename", { session, title: "Window" });
+  expect(threads.of(part)).toEqual({ ...resolved, title: "Window" });
+  await h.wake(longestQuietMs);
+  expect(h.agentOf(chief).turns).toHaveLength(turns);
+
+  const restarted = setup({ db: h.db });
+  expect((await watchThreads(restarted)).of(part)).toEqual(threads.of(part));
+  expect(await named(restarted, id, part)).toMatchObject({ title: "Window", state: "done" });
+  expect(h.failed).toEqual([]);
+});
+
+test("a thread gets a suggested name, and the name that its session has already", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "names-"));
+  onTestFinished(() => rmSync(dataDir, { recursive: true }));
+  const h = setup({ dataDir });
+  const { id, chief, part, session, threads } = await restingThread(h);
+  Object.assign(h.agent.adapter, { title: async () => "Build the shop" });
+  const suggested = await h.ask("sessions.suggestName", { session, title: "Shop" });
+  expect(suggested.title).toBe("Build the shop");
+  expect(threads.of(part)).toMatchObject({ title: "Build the shop" });
+
+  await h.result("mission_part", { parts: [{ part, title: "Shop, first half" }] }, chief);
+  expect(await named(h, id, part)).toMatchObject({ title: "Shop, first half" });
+  expect(h.data(session).title).toBe("Build the shop");
+  await h.ask("sessions.rename", { session, title: "Build the shop" });
+  expect(threads.of(part)).toMatchObject({ title: "Build the shop" });
+
+  const same = kept(h);
+  h.clock.advance(1000);
+  await h.ask("sessions.rename", { session, title: "Build the shop" });
+  expect(kept(h)).toEqual(same);
+});
+
+test("other sessions of a project, an agent and a refused name change no part", async () => {
+  const h = setup();
+  const { id, chief, part, session, threads } = await oneThread(h);
+  const { session: child } = await h.result<{ session: { id: string } }>(
+    "subagent_start",
+    { text: "Review" },
+    session,
+  );
+  await h.end(child.id);
+  while (h.data(session).state === "working") await h.end(session);
+  const later = await launchPart(h, chief, part);
+  await h.end(later);
+  const before = kept(h);
+  for (const other of [session, child.id, chief]) {
+    await h.ask("sessions.rename", { session: other, title: "Another name" });
+    expect(h.data(other).title).toBe("Another name");
+  }
+  const refused = { session: later, title: "Too late", expected: "Not its name" };
+  expect((await h.request("sessions.rename", refused)).error?.code).toBe("session_busy");
+  await h.result("session_update", { session: later, title: "Named by an agent" }, chief);
+  expect(h.data(later).title).toBe("Named by an agent");
+  expect(kept(h)).toEqual(before);
+  expect(threads.of(part)).toMatchObject({ title: "Shop", session: later });
+  expect(await named(h, id, part)).toMatchObject({ title: "Shop" });
 });
 
 test("every refusal leaves the project as it was", async () => {

@@ -26,6 +26,7 @@ export const missionThreadsFeature = "mission-threads";
 export const missionUsageFeature = "mission-usage";
 export const missionThreadEditsFeature = "mission-thread-edits";
 export const missionThreadItemsFeature = "mission-thread-items";
+export const missionThreadNamesFeature = "mission-thread-names";
 /** A server that announces it takes, sends and applies `notify`. An app shows and changes it. */
 export const missionNoticesFeature = "mission-notices";
 

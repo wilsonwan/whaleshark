@@ -217,6 +217,7 @@ describe("client connection", () => {
           "mission-usage",
           "mission-thread-edits",
           "mission-thread-items",
+          "mission-thread-names",
           "mission-notices",
           "mcp-apps",
           "mcp-edits",
