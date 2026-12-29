@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
+import type { MissionIcon } from "../packages/protocol/src/mission-icons.ts";
 
 export type Shape = [tag: string, attributes: Record<string, string>];
 
@@ -87,6 +88,7 @@ export const lucideIcons = {
   keyRound: "key-round",
   lightbulb: "lightbulb",
   link: "link",
+  listChecks: "list-checks",
   lockKeyhole: "lock-keyhole",
   logIn: "log-in",
   maximize2: "maximize-2",
@@ -187,6 +189,9 @@ function numbers(attributes: Record<string, string>, names: string[]) {
   });
 }
 
+const ellipse = (cx: number, cy: number, rx: number, ry: number) =>
+  `M${cx - rx} ${cy}a${rx} ${ry} 0 1 0 ${2 * rx} 0a${rx} ${ry} 0 1 0 ${-2 * rx} 0Z`;
+
 /** Writes an SVG shape as the data of a path. */
 export function pathData([tag, attributes]: Shape): string {
   if (tag === "path") {
@@ -200,7 +205,21 @@ export function pathData([tag, attributes]: Shape): string {
   }
   if (tag === "circle") {
     const [cx, cy, r] = numbers(attributes, ["cx", "cy", "r"]) as [number, number, number];
-    return `M${cx - r} ${cy}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0Z`;
+    return ellipse(cx, cy, r, r);
+  }
+  if (tag === "ellipse") {
+    const [cx, cy, rx, ry] = numbers(attributes, ["cx", "cy", "rx", "ry"]) as [
+      number,
+      number,
+      number,
+      number,
+    ];
+    return ellipse(cx, cy, rx, ry);
+  }
+  if (tag === "polyline") {
+    const { points } = attributes;
+    if (!points || !/^[\d\s.,-]+$/.test(points)) throw new Error("a polyline has no points");
+    return `M${points}`;
   }
   if (tag === "rect") {
     const [x, y, width, height, r] = numbers(attributes, ["x", "y", "width", "height", "rx"]) as [
@@ -240,8 +259,12 @@ export function iconsKotlin(icons: Record<string, Shape[]>): string {
 
 async function lucideShapes(name: string): Promise<Shape[]> {
   const web = createRequire(new URL("../apps/web/package.json", import.meta.url));
-  const file = pathToFileURL(web.resolve(`lucide-react/icons/${name}`));
-  const { __iconData } = (await import(file.href)) as {
+  const file = web.resolve(`lucide-react/icons/${name}`);
+  const renamed = /^export \{ default \} from ["']\.\/([\w-]+)\.mjs["']/.exec(
+    readFileSync(file, "utf8"),
+  )?.[1];
+  if (renamed && renamed !== name) return lucideShapes(renamed);
+  const { __iconData } = (await import(pathToFileURL(file).href)) as {
     __iconData?: { size: number; node: Shape[] };
   };
   if (__iconData?.size !== 24) throw new Error(`Lucide's ${name} is not an icon of 24 by 24`);
@@ -254,6 +277,36 @@ export async function writeIcons(outPath: string) {
     icons[name] = await lucideShapes(lucide);
   mkdirSync(dirname(outPath), { recursive: true });
   writeFileSync(outPath, iconsKotlin({ ...icons, ...ownIcons, needsYou, menu }));
+}
+
+const text = (value: string) => JSON.stringify(value).replaceAll("$", "\\$");
+
+/** The line icons of projects as Kotlin source, with the shapes of each by its name in Lucide. */
+export function missionIconsKotlin(
+  icons: readonly MissionIcon[],
+  shapes: Record<string, Shape[]>,
+): string {
+  return [
+    "package io.github.wilsonwan.whaleshark.theme",
+    "",
+    "import io.github.wilsonwan.whaleshark.protocol.MissionColor",
+    "",
+    "val missionPictures = listOf(",
+    ...icons.map(({ emoji, icon, label, color, words }) => {
+      const values = [emoji, icon, label].map(text);
+      const paths = shapes[icon]!.map((shape) => text(pathData(shape)));
+      return `  MissionPicture(${[...values, `MissionColor.${color.toUpperCase()}`, text(words.join(" ")), ...paths].join(", ")}),`;
+    }),
+    ")",
+    "",
+  ].join("\n");
+}
+
+export async function writeMissionIcons(icons: readonly MissionIcon[], outPath: string) {
+  const shapes: Record<string, Shape[]> = {};
+  for (const { icon } of icons) shapes[icon] = await lucideShapes(icon);
+  mkdirSync(dirname(outPath), { recursive: true });
+  writeFileSync(outPath, missionIconsKotlin(icons, shapes));
 }
 
 export interface MarkLayer {

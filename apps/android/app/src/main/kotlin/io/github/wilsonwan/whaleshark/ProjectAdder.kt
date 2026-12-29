@@ -10,8 +10,11 @@ internal class ProjectAdder(
     /** Whether a new session opens in the project that was added. */
     val opensSession: Boolean,
     typed: String = "",
+    /** Gets the folder where it is for something else than a new session. */
+    val taken: ((String) -> Unit)? = null,
 ) {
-    val finder = ProjectFinder(machine).apply { text.setTextAndPlaceCursorAtEnd(typed) }
+    val finder =
+        ProjectFinder(machine, taken == null).apply { text.setTextAndPlaceCursorAtEnd(typed) }
     val folders = FolderBrowser(machine)
 
     /** Whether the person goes through all folders of the computer. */

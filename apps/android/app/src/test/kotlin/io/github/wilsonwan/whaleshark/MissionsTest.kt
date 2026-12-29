@@ -1155,8 +1155,8 @@ class MissionsTest : ShellFixture() {
     @Test
     fun aNewProjectNeedsLittleAndStartsAtOnce() = runTest {
         val fake = open()
-        go("place-MISSIONS", "project-new", "project-send")
-        tag("project-form-problem").assert(hasAnyDescendant(hasText("Give it a title.")))
+        go("place-MISSIONS", "project-new")
+        tag("project-send").assertIsNotEnabled()
         tag("project-title").performTextInput("Kite school")
         tag("project-goal").performTextInput("People can book a lesson.")
         go("project-send")

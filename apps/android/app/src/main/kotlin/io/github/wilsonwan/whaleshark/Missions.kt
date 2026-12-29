@@ -9,6 +9,7 @@ import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.MISSIONS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_EDITS
+import io.github.wilsonwan.whaleshark.protocol.MISSION_NAMES
 import io.github.wilsonwan.whaleshark.protocol.MISSION_SUGGESTIONS
 import io.github.wilsonwan.whaleshark.protocol.Mission
 import io.github.wilsonwan.whaleshark.protocol.MissionDetail
@@ -35,6 +36,23 @@ internal fun SessionResult.Failure.missionMessage() =
 internal class MissionDesk(private val machine: MachineSessions, val id: String) {
     var detail by mutableStateOf<MissionDetail?>(null)
         private set
+
+    /** The project as the server gave it last, also with an answer that has no parts. */
+    var mission by mutableStateOf<Mission?>(null)
+        private set
+
+    /** Whether the project was made here and nothing of its chat was read yet. */
+    var fresh by mutableStateOf(false)
+        private set
+
+    fun made(mission: Mission) {
+        this.mission = mission
+        fresh = true
+    }
+
+    fun chatRead() {
+        fresh = false
+    }
 
     /** Why the project could not be read. */
     var failure by mutableStateOf<String?>(null)
@@ -83,6 +101,7 @@ internal class MissionDesk(private val machine: MachineSessions, val id: String)
                 is SessionResult.Success -> {
                     detail = result.value
                     drop(result.value.asks.mapTo(HashSet()) { it.id })
+                    mission = result.value.mission
                 }
                 is SessionResult.Failure ->
                     if (machine.connection === connection) failure = result.missionMessage()
@@ -102,7 +121,10 @@ internal class MissionDesk(private val machine: MachineSessions, val id: String)
             problem = TEXT_CONFLICT
             return
         }
-        act(edit) { saved() }
+        act(edit) {
+            mission = it
+            saved()
+        }
     }
 
     private val said = mutableMapOf<String, String>()
@@ -211,6 +233,14 @@ internal class MissionBook(private val machine: MachineSessions) {
     var old by mutableStateOf(false)
         private set
 
+    /** Whether the server makes a project from only a name, as far as it said so last. */
+    var names by mutableStateOf(true)
+        private set
+
+    /** Whether the server keeps a colour, as far as it said so last. */
+    var looks by mutableStateOf(true)
+        private set
+
     private var asks by mutableStateOf(false)
 
     /** The project that was made last, until it is [taken]. */
@@ -225,6 +255,9 @@ internal class MissionBook(private val machine: MachineSessions) {
         private set
 
     val changes = MissionChanges(machine)
+
+    /** The chat that is about to open because its project was just made. */
+    var chatStart by mutableStateOf<ChatStart?>(null)
 
     fun desk(id: String) = desks.getOrPut(id) { MissionDesk(machine, id) }
 
@@ -241,6 +274,8 @@ internal class MissionBook(private val machine: MachineSessions) {
         val snapshot = machine.link.directory.snapshot.value
         val connection = machine.connection ?: return
         old = MISSIONS !in connection.features
+        names = MISSION_NAMES in connection.features
+        looks = connection.missionLooks
         if (!old)
             for (id in viewers.keys.toList()) desk(id).observe(snapshot.sequence(id), connection)
     }
@@ -254,7 +289,10 @@ internal class MissionBook(private val machine: MachineSessions) {
         startProblem = null
         machine.scope.launch {
             when (val result = machine.actions.missions(connection, Missions.create(plan))) {
-                is SessionResult.Success -> made = result.value
+                is SessionResult.Success -> {
+                    desk(result.value.id).made(result.value)
+                    made = result.value
+                }
                 is SessionResult.Failure -> startProblem = result.missionMessage()
             }
             asks = false

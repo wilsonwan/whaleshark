@@ -299,6 +299,7 @@ val connectionWords =
         from(rootDir.resolve("../web/src/diff/changed-words-cases.json"))
         from(rootDir.resolve("../web/src/proofs/notes-cases.json"))
         from(rootDir.resolve("../web/src/files/left-out-cases.json"))
+        from(rootDir.resolve("../../packages/protocol/src/mission-icon-cases.json"))
         into(layout.buildDirectory.dir("generated/testResources/connectionWords"))
     }
 
@@ -583,6 +584,11 @@ androidComponents.onVariants { variant ->
                 listOf("apps/web/src/theme/tokens.css", "apps/web/src/theme/colours.ts"),
             ),
             Triple("LineIcons", "android-icons.ts", listOf("apps/web/package.json")),
+            Triple(
+                "MissionPictures",
+                "android-mission-icons.ts",
+                listOf("apps/web/package.json", "packages/protocol/src/mission-icons.ts"),
+            ),
             Triple(
                 "AgentMarks",
                 "android-marks.ts",

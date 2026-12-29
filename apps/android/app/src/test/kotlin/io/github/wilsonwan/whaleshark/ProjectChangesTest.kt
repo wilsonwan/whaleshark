@@ -217,27 +217,33 @@ class ProjectChangesTest : ProjectListFixture() {
             it.getValue("icon").jsonPrimitive.content
         }
 
-    private fun TestScope.emoji(text: String) {
-        tag("look-icon").performTextReplacement(text)
+    private fun TestScope.find(text: String) {
+        tag("look-search").performTextReplacement(text)
         settle()
     }
 
+    private fun TestScope.emoji(text: String) {
+        find(text)
+        press("icon-$text")
+    }
+
     @Test
-    fun theIconIsSavedWithTheKeyboardAndWhenTheSheetCloses() = runTest {
+    fun anIconIsSavedAtOnceAndTheSheetStays() = runTest {
         val fake = open()
         fromSelection("garden", "ICON")
+        tag("icon-none").assertIsSelected()
         emoji("\uD83C\uDF3B")
-        assertTrue(icons(fake).isEmpty())
-        tag("look-icon").performImeAction()
-        settle()
         assertEquals(listOf("\uD83C\uDF3B"), icons(fake))
-        emoji("\uD83C\uDF33")
+        find("rocket")
+        press("icon-rocket")
+        assertEquals(listOf("\uD83C\uDF3B", "\uD83D\uDE80\uFE0E"), icons(fake))
+        tag("icon-rocket").assertIsSelected()
         dismissSheet("Icon")
         settle()
-        assertEquals(listOf("\uD83C\uDF3B", "\uD83C\uDF33"), icons(fake))
         tag("selection-end").assertDoesNotExist()
         fromSelection("garden", "ICON")
         press("look-reset")
+        tag("icon-none").assertIsSelected()
         dismissSheet("Icon")
         settle()
         assertEquals("", icons(fake).last())
@@ -249,11 +255,7 @@ class ProjectChangesTest : ProjectListFixture() {
         val fake = open()
         fromSelection("garden", "ICON")
         val gate = fake.hold("missions.update")
-        for (icon in listOf("\uD83C\uDF3B", "\uD83C\uDF33", "\uD83C\uDF35")) {
-            emoji(icon)
-            tag("look-icon").performImeAction()
-            settle()
-        }
+        for (icon in listOf("\uD83C\uDF3B", "\uD83C\uDF33", "\uD83C\uDF35")) emoji(icon)
         gate.complete(Unit)
         settle()
         assertEquals(listOf("\uD83C\uDF3B", "\uD83C\uDF35"), icons(fake))
@@ -263,17 +265,14 @@ class ProjectChangesTest : ProjectListFixture() {
     fun anIconThatCannotBeSavedShowsTheOldOneAgain() = runTest {
         val fake = open()
         fromSelection("garden", "ICON")
-        emoji("a".repeat(MissionLimits.ICON + 1))
-        tag("look-icon").performImeAction()
-        settle()
-        compose.onNodeWithText("Take one emoji.").assertExists()
+        find("a".repeat(MissionLimits.ICON + 1))
+        tag("look-nothing").assertExists()
         assertTrue(icons(fake).isEmpty())
         fake.failNext("missions.update", "internal", "The disk is full.")
         emoji("\uD83C\uDF3B")
-        tag("look-icon").performImeAction()
-        settle()
         compose.onNodeWithText("The disk is full.").assertExists()
-        tag("look-icon").assertTextEquals("\uD83C\uDF31", includeEditableText = false)
+        find("")
+        tag("icon-none").assertIsSelected()
     }
 
     private fun looks(fake: FakeMachine) =
@@ -330,8 +329,6 @@ class ProjectChangesTest : ProjectListFixture() {
         fromSelection("garden", "ICON")
         val gate = fake.hold("missions.update")
         emoji("\uD83C\uDF35")
-        tag("look-icon").performImeAction()
-        settle()
         for (color in listOf("red", "teal", "blue")) press("look-$color")
         tag("look-blue").assertIsSelected()
         gate.complete(Unit)
@@ -353,7 +350,8 @@ class ProjectChangesTest : ProjectListFixture() {
             press("look-red")
             compose.onNodeWithText("The disk is full.").assertExists()
             tag("look-green").assertIsSelected()
-            tag("look-icon").assertTextEquals("\uD83C\uDF35")
+            find("")
+            tag("icon-\uD83C\uDF35").assertIsSelected()
         }
         press("look-red")
         tag("look-red").assertIsSelected()
@@ -367,8 +365,6 @@ class ProjectChangesTest : ProjectListFixture() {
         val gate = fake.hold("missions.update")
         fake.failNext("missions.update", "internal", "The disk is full.")
         emoji("\uD83C\uDF35")
-        tag("look-icon").performImeAction()
-        settle()
         press("look-blue")
         gate.complete(Unit)
         settle()

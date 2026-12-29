@@ -1,4 +1,5 @@
 import { expect, test } from "vite-plus/test";
+import cases from "./mission-icon-cases.json" with { type: "json" };
 import {
   missionIconOf,
   missionIcons,
@@ -88,4 +89,23 @@ test.each([
 test("an empty search has every icon", () => {
   expect(searchMissionIcons("")).toEqual(missionIcons);
   expect(searchMissionIcons("  ")).toEqual(missionIcons);
+});
+
+/** The phone has the two rules in Kotlin and reads the same file. */
+const {
+  names,
+  searches,
+}: {
+  names: { name: string; label?: string; color?: string }[];
+  searches: { query: string; labels: string[] }[];
+} = cases;
+
+test.each(names)("the phone's case of the name “$name”", ({ name, label, color }) => {
+  const { icon, color: given } = missionLookFor(name);
+  expect(missionIconOf(icon)?.label).toBe(label);
+  expect(given).toBe(color ?? "");
+});
+
+test.each(searches)("the phone's case of the search “$query”", ({ query, labels }) => {
+  expect(searchMissionIcons(query).map(({ label }) => label)).toEqual(labels);
 });

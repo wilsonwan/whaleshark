@@ -206,6 +206,13 @@ internal class MachineProjects(private val machine: MachineSessions) {
 
     /** Leaves the page that adds a project for [project], chosen for the next session. */
     fun goTo(project: String) {
+        val view = adder
+        if (view?.taken != null) {
+            if (directory.project(project)?.withoutFolder == true)
+                return view.finder.refused("Only one session or project can use this folder.")
+            closeAdder()
+            return view.taken(project)
+        }
         startsSession = adder?.opensSession == true
         closeAdder()
         if (startsSession || machine.newSession.draft.empty) machine.newSession.startIn(project)
@@ -250,7 +257,7 @@ internal class MachineProjects(private val machine: MachineSessions) {
 
     fun openFolder(path: String, epoch: String) {
         val id = directory.projectAt(path) ?: return
-        open(id, epoch)
+        if (adder?.taken != null) goTo(id) else open(id, epoch)
     }
 
     fun askRemoval(id: String, sheet: ProjectEditor? = editor) {
@@ -365,10 +372,14 @@ internal class MachineProjects(private val machine: MachineSessions) {
     var startsSession by mutableStateOf(false)
 
     /** Opens the page that adds a project. New session follows it with [opensSession]. */
-    fun add(opensSession: Boolean = true, typed: String = "") {
+    fun add(
+        opensSession: Boolean = true,
+        typed: String = "",
+        taken: ((String) -> Unit)? = null,
+    ) {
         if (adder != null || machine.connection == null || directory.cursor == null) return
         editor = null
-        adder = ProjectAdder(machine, opensSession, typed).also { it.folders.observe() }
+        adder = ProjectAdder(machine, opensSession, typed, taken).also { it.folders.observe() }
     }
 
     /** Renames the project here, and in the [others] where it is on another computer too. */
@@ -573,8 +584,8 @@ internal class MachineProjects(private val machine: MachineSessions) {
                 when (val result = machine.actions.changeProject(connection, call, ::current)) {
                     is SessionResult.Success -> {
                         val id = result.value.project.id
-                        if (view.opensSession || machine.newSession.draft.empty)
-                            machine.newSession.startIn(id)
+                        val forSession = view.opensSession || machine.newSession.draft.empty
+                        if (view.taken == null && forSession) machine.newSession.startIn(id)
                         alsoOn[id] = others
                         bringAdded()
                         if (view !== adder) return@launch

@@ -380,7 +380,7 @@ class MissionsTest {
     fun aColourIsReadAndAnyOtherValueIsNone() {
         val data = directory.first { it.str("kind") == "mission" }.obj("data")
         fun listed(value: JsonObject) = (entity("mission", value) as EntityData.Mission).color
-        fun read(value: JsonObject) = detail(whole.with("mission", value)).mission.color
+        fun read(value: JsonObject) = detail(whole.with("mission", value)).mission.plan.color
         val raw = whole.obj("mission")
         for (color in MissionColor.entries) {
             assertEquals(color, listed(data.with("color", color.wire)))
@@ -472,8 +472,26 @@ class MissionsTest {
     }
 
     @Test
-    fun theCallsAreThoseOfTheDesktopWithoutColours() {
-        val sent = JsonObject(params("missions.create").first() - "color")
+    fun aColourGoesWithANewProjectAndWithAChange() {
+        val plain = detail().mission.plan.copy(color = null)
+        val red = plain.copy(color = MissionColor.RED)
+        assertFalse("color" in Missions.create(plain).params)
+        assertEquals(JsonPrimitive("red"), Missions.create(red).params["color"])
+
+        fun change(from: MissionPlan, to: MissionPlan) =
+            Missions.change(id, from, to, checkOriginal = true)!!.params
+        val chosen = change(plain, red)
+        assertEquals(JsonPrimitive("red"), chosen["color"])
+        assertEquals(JsonObject(emptyMap()), chosen["ifUnchanged"])
+        val gone = change(red, plain)
+        assertEquals(JsonPrimitive(""), gone["color"])
+        assertEquals(buildJsonObject { put("color", "red") }, gone["ifUnchanged"])
+        assertFalse("color" in change(red, red.copy(title = "Kites")))
+    }
+
+    @Test
+    fun theCallsAreThoseOfTheDesktop() {
+        val sent = params("missions.create").first()
         val mission = detail().mission
         assertEquals(sent, Missions.create(mission.plan.copy(mode = PermissionMode.AUTO)).params)
 

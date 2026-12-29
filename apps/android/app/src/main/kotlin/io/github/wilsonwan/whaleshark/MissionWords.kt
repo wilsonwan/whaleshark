@@ -40,11 +40,14 @@ internal val EntityData.Mission.end
             else -> null
         }
 
-/** The title with the picture that the person gave the project. */
+/** The title with the emoji that the person gave the project. A line icon is no part of a text. */
 internal val EntityData.Mission.name
     get() = projectName(icon, title)
 
-internal fun projectName(icon: String, title: String) = "$icon ${title.oneLine()}".trim()
+internal fun projectName(icon: String, title: String): String {
+    val name = title.oneLine()
+    return if (missionPicture(icon) == null) "$icon $name".trim() else name
+}
 
 /** How far it is. Null is a project that the list does not have yet. */
 internal val EntityData.Mission?.line
