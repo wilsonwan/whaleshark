@@ -392,10 +392,11 @@ export class ClientConnection {
    */
   upload(
     file:
-      | { name: string; audio?: boolean; bytes: Uint8Array }
+      | { name: string; audio?: boolean; asFile?: boolean; bytes: Uint8Array }
       | {
           name: string;
           audio?: boolean;
+          asFile?: boolean;
           size: number;
           read: (offset: number, length: number) => Promise<Uint8Array>;
         },
@@ -416,6 +417,7 @@ export class ClientConnection {
       size,
       transfer,
       ...(file.audio && this.#features.includes("audio-attachments") && { audio: true }),
+      ...(file.asFile && { asFile: true }),
     };
     if (!this.#opened || this.#end || options.signal?.aborted) {
       return this.call("attachments.upload", params, options);

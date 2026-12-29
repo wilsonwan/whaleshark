@@ -16,6 +16,7 @@ import { newId } from "../missions/store.ts";
 import { maxReportLength, type MarkedPart } from "../missions/words.ts";
 import { ActionError, maxForwardedMessageLength } from "../sessions.ts";
 import { textInput } from "./catalogue.ts";
+import { missionFile } from "./mission-file.ts";
 import { fitText, pageFrom } from "./session-results.ts";
 import {
   branchName,
@@ -364,4 +365,5 @@ export const missionTools = [
       return { told: true };
     },
   }),
+  missionFile,
 ];

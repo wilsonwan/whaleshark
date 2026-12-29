@@ -828,6 +828,12 @@ export const entityKinds = {
       createdAt: safeCount(),
       updatedAt: safeCount(),
       archivedAt: safeCount().nullable(),
+      /**
+       * How many files the library shows, and when it last changed: 0 before the first change, and
+       * always more after the next. A new value says that `missions.library` returns something else.
+       * It leaves `updatedAt` as it is. Absent from a server without `mission-library`.
+       */
+      library: z.object({ files: safeCount(), changedAt: safeCount() }).optional(),
     }),
   },
   /**

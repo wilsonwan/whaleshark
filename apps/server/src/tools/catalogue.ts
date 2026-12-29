@@ -1,4 +1,11 @@
-import type { errorCode, Page, RequestDetails, Result, SessionHold } from "@whaleshark/protocol";
+import type {
+  errorCode,
+  ImageMediaType,
+  Page,
+  RequestDetails,
+  Result,
+  SessionHold,
+} from "@whaleshark/protocol";
 import { z } from "zod";
 import { ExitError, exitCode } from "../exit.ts";
 import { cutString } from "../item-size.ts";
@@ -91,11 +98,11 @@ export interface ToolCall<Input> {
 export type ToolErrorCode = (typeof errorCode)[keyof typeof errorCode];
 
 /**
- * A handler's answer: a text of at most 8 KiB in UTF-8, with a JPEG in base64 if there is one, or a
- * tool error for the agent.
+ * A handler's answer: a text of at most 8 KiB in UTF-8, with a picture in base64 if there is one, or
+ * a tool error for the agent. The picture is a JPEG unless `pictureType` says otherwise.
  */
 export type ToolOutcome =
-  | { text: string; picture?: string }
+  | { text: string; picture?: string; pictureType?: ImageMediaType }
   | { error: string; code?: ToolErrorCode };
 
 export interface ToolEntry<Input = unknown> {

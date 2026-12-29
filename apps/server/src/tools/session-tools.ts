@@ -30,6 +30,7 @@ import {
   thinkingLevelIdSchema,
   worktreeBaseSchema,
   errorCode,
+  type ImageMediaType,
   type ParsedParams,
   type Result,
   maxArchivedPageSessions,
@@ -44,6 +45,7 @@ import { cutString } from "../item-size.ts";
 import { ScheduleLimitError } from "../schedules/limits.ts";
 import { MethodError } from "../method-error.ts";
 import { missionLink } from "../missions/link.ts";
+import type { Files } from "../files-methods.ts";
 import type { Missions } from "../missions/missions.ts";
 import type { Projects } from "../projects.ts";
 import { CopyError, type Attachments } from "../attachments/attachments.ts";
@@ -84,6 +86,7 @@ export interface ConversationMethods {
   >;
   attachments: Pick<Attachments, "copy" | "check" | "discard">;
   missions: Missions;
+  readPieces: Files["readPieces"];
   pin(params: ParsedParams<"sessions.pin"> & SentBy): Result<"sessions.pin">;
   snooze(params: ParsedParams<"sessions.snooze"> & SentBy): Result<"sessions.snooze">;
   archive(params: ParsedParams<"sessions.archive"> & SentBy): Promise<Result<"sessions.archive">>;
@@ -213,6 +216,15 @@ function toolMessage(name: string, error: MethodError): string {
   }
 }
 
+/** The key of a picture that the agent gets beside a result. */
+export const picture = Symbol("picture");
+
+export interface ShownPicture {
+  /** In base64. */
+  data: string;
+  mediaType: ImageMediaType;
+}
+
 export function tool<Input, Output>(entry: {
   name: string;
   title: string;
@@ -309,7 +321,8 @@ export function tool<Input, Output>(entry: {
           sessions,
         );
         const text = JSON.stringify(atHome ? { ...result, computer: "this one" } : result);
-        return { text };
+        const shown = (result as { [picture]?: ShownPicture } | undefined)?.[picture];
+        return { text, ...(shown && { picture: shown.data, pictureType: shown.mediaType }) };
       } catch (error) {
         if (!(error instanceof MethodError)) {
           server.fail(error);

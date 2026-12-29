@@ -1132,6 +1132,13 @@ class SessionExamplesTest {
         assertThrows(IllegalArgumentException::class.java) { uploadAttachment(name, 0, 0) }
     }
 
+    private fun isOfAProjectsFiles(method: String, params: JsonObject) =
+        when (method) {
+            "attachments.upload" -> "asFile" in params
+            "media.read" -> "mission" in params.obj("source")
+            else -> false
+        }
+
     @Test
     fun allMethodExamples() {
         val expected =
@@ -1391,6 +1398,7 @@ class SessionExamplesTest {
             val table = ExportedExamples.table("methods").obj(name)
             val calls =
                 table.objects("params").mapNotNull { raw ->
+                    if (isOfAProjectsFiles(name, raw)) return@mapNotNull null
                     params(name, raw)?.also {
                         assertEquals(method, it.method)
                         assertEquals(raw, it.params)

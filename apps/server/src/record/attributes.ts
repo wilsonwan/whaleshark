@@ -287,6 +287,7 @@ export const attributes = {
     "mission_asks",
     "mission_decisions",
     "mission_files",
+    "mission_library",
     "mission_news",
     "mission_parts",
     "mission_sessions",

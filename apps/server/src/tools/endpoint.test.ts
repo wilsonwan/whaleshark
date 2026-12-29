@@ -4,7 +4,7 @@ import { watchTool } from "./watch-tool.ts";
 import type { Conversation } from "./session-tools.ts";
 import type { ForgeTools } from "./forge-tools.ts";
 import { FakeTools } from "../fake-tool-scripts.ts";
-import { encodedBytes, listed } from "./catalogue.ts";
+import { defineTool, encodedBytes, listed, type ToolSessions } from "./catalogue.ts";
 import { catalogueOf, searchOnlyDescription } from "./find-tools.ts";
 import { firstTools } from "./first-tools.ts";
 import { testOnlyTools, lookupResult } from "./test-catalogue.ts";
@@ -19,6 +19,7 @@ import { McpList } from "../mcp/list.ts";
 import { GivenSecrets } from "../given-secrets.ts";
 import { Readable } from "node:stream";
 import { describe, expect, test, vi } from "vite-plus/test";
+import { z } from "zod";
 import { ExitError } from "../exit.ts";
 import { TestClock } from "../test-sessions.ts";
 import { bodyMs, maxBodyBytes, readBody, ToolsEndpoint } from "./endpoint.ts";
@@ -409,6 +410,41 @@ test("a full listing fits at the byte limit and one more tool refuses only a lis
       await client.close();
     }
   } finally {
+    await endpoint.stop();
+  }
+});
+
+test("a picture has the type that its tool gives, and is a JPEG when the tool gives none", async () => {
+  const endpoint = await ToolsEndpoint.open({ version: "1", log: () => {} });
+  const picturing = (name: string, pictureType?: "image/webp") =>
+    defineTool({
+      name,
+      title: "Picture",
+      description: "Gives a picture.",
+      area: "tests",
+      input: z.strictObject({}),
+      core: true,
+      askFirst: false,
+      needsTurn: false,
+      run: () => ({ text: "Here", picture: "AAAA", ...(pictureType && { pictureType }) }),
+    });
+  const server = endpoint.serve({
+    catalogue: catalogueOf([picturing("plain"), picturing("typed", "image/webp")]),
+    clock: new TestClock(),
+    sessions: () => ({}) as ToolSessions,
+  });
+  const client = await new FakeTools(server.grant("one").tools).client();
+  try {
+    for (const [name, mimeType] of [
+      ["plain", "image/jpeg"],
+      ["typed", "image/webp"],
+    ] as const)
+      expect((await client.callTool({ name })).content).toEqual([
+        { type: "text", text: "Here" },
+        { type: "image", data: "AAAA", mimeType },
+      ]);
+  } finally {
+    await client.close();
     await endpoint.stop();
   }
 });

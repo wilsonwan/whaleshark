@@ -98,6 +98,12 @@ export const attachmentsUploadParamsSchema = z.object({
    * a WAV file is a `file`.
    */
   audio: z.boolean().optional(),
+  /**
+   * Stores the bytes as a `file` with no media type, whatever they are, so that a picture may be as
+   * large as a file. For the library of a mission. Only to a server with `mission-library`, and
+   * never together with `audio`, else `invalid_params`.
+   */
+  asFile: z.boolean().optional(),
 });
 
 export const attachmentsUploadResultSchema = z.object({

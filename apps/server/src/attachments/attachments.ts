@@ -335,6 +335,21 @@ export class Attachments implements SessionAttachments {
     this.#remove(unused);
   }
 
+  stored(id: string): StoredAttachment | undefined {
+    return this.#store.get(id);
+  }
+
+  /**
+   * Forgets an upload that is on no message and that nobody but `owner` holds, and says whether it
+   * did. Run it in the caller's transaction, and give its id to `removeFiles` afterwards.
+   */
+  takeOver(id: string, owner: object): boolean {
+    const isHeld = [...this.#heldBy].some(([other, ids]) => other !== owner && ids.includes(id));
+    if (isHeld || this.#store.get(id)?.state !== "pending") return false;
+    this.#store.delete(id);
+    return true;
+  }
+
   /**
    * Starts an upload: it registers the transfer before it returns, and resolves once all `size`
    * bytes are stored. It fails at once when a limit does not hold or the transfer is open, and
@@ -375,6 +390,7 @@ export class Attachments implements SessionAttachments {
       fd: undefined,
       written: 0,
       head: new Uint8Array(0),
+      ...(params.asFile && { kind: { kind: "file" as const, mediaType: null } }),
       timer: undefined,
       done: false,
       ...settle,

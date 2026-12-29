@@ -117,6 +117,7 @@ import { SideChats } from "./side-chats/side-chats.ts";
 import { SideChatStore } from "./side-chats/store.ts";
 import { sideChatTools } from "./side-chats/tools.ts";
 import { MethodError } from "./method-error.ts";
+import type { LibraryOptions } from "./missions/library.ts";
 import { Missions } from "./missions/missions.ts";
 import { notificationHandlers } from "./notifications/handlers.ts";
 import { ProjectBringer } from "./bring-project.ts";
@@ -302,6 +303,7 @@ export interface HandlerOptions {
   /** Excludes `find_tools`. An entry that breaks a catalogue rule fails the start. */
   tools: readonly ToolEntry[];
   attachments?: { limits?: AttachmentLimits; write?: WriteBytes };
+  library?: Pick<LibraryOptions, "limits" | "write" | "free">;
   presenceFiles?: PresenceFiles;
   /** The server leaves the computer's sleep alone when absent. */
   sleepBlock?: (clock: SessionClock) => SleepBlock;
@@ -721,6 +723,7 @@ function serverHandlers(
     start: conversation()["sessions.start"],
     send: conversation()["sessions.send"],
     attachments,
+    readPieces: (session, path, signal, keep) => files.readPieces(session, path, signal, keep),
     rename: conversation()["sessions.rename"],
     pin: conversation()["sessions.pin"],
     snooze: conversation()["sessions.snooze"],
@@ -1278,6 +1281,7 @@ function serverHandlers(
     standing: (session) => notifications.standing(session)?.request?.id,
     answered: (session, request) => notifications.answered(session, request),
     quieted: (mission) => notifications.quiet(mission),
+    library: { dataDir: parts.dataDir, uid: parts.uid, attachments, ...options.library },
   });
   sessions.onStandingChanged = (id) => missions.standingChanged(id);
   const screenshots = new Screenshots({
@@ -2150,6 +2154,7 @@ function serverHandlers(
     "media.read": async ({ source, offset, length, version }) => {
       if ("session" in source)
         return files.media(source.session, source.path, offset, length, version);
+      if ("mission" in source) return missions.library.media(source, offset, length, version);
       if (version !== undefined && version !== source.attachment)
         throw new MethodError(errorCode.changed, "This attachment changed.");
       const { size, bytes } = await attachments.readPart(source.attachment, offset, length);
@@ -2234,6 +2239,12 @@ function serverHandlers(
     "missions.seen": (params) => missions.seen(params),
     "missions.readFile": (params) => missions.readFile(params),
     "missions.writeFile": (params) => missions.changeFile(params),
+    "missions.library": (params) => missions.library.list(params),
+    "missions.libraryRemoved": (params) => missions.library.removed(params),
+    "missions.libraryAdd": (params) => missions.library.add(params),
+    "missions.libraryFolder": (params) => missions.library.addFolder(params),
+    "missions.libraryPin": (params) => missions.library.pin(params),
+    "missions.libraryRemove": (params) => missions.library.remove(params),
     "schedules.create": (params) => schedules.create(params),
     "schedules.update": (params) => schedules.update(params),
     "schedules.get": ({ id }) => schedules.get(id),

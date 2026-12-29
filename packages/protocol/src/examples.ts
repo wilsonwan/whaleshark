@@ -2177,6 +2177,77 @@ const noUsage = {
   priced: "unpriced",
 };
 const turnedDownThreadId = "Wd4Rt7Yk1Mn8Bv5Cx2Zq9L";
+const libraryFolderId = "Fo7Ld2Er9Dr3In5Ks1Ab8C";
+const libraryFileId = "Mn4Uf6Il8Eh2Jk1Lm3No5P";
+const earlierLibraryFileId = "Ea2Rl4Ie6Rm8En1Uf3Il5E";
+const libraryFolder = {
+  id: libraryFolderId,
+  kind: "folder",
+  path: "Drinks",
+  size: 0,
+  version: null,
+  mediaType: null,
+  firstLine: "",
+  pinned: true,
+  origin: "person",
+  thread: null,
+  session: null,
+  createdAt: 1766048450000,
+  removedAt: null,
+  replacedBy: null,
+};
+const libraryPdf = {
+  id: libraryFileId,
+  kind: "file",
+  path: "Drinks/menu.pdf",
+  size: 48213,
+  version: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+  mediaType: "application/pdf",
+  firstLine: "",
+  pinned: false,
+  origin: "person",
+  thread: null,
+  session: null,
+  createdAt: 1766048450000,
+  removedAt: null,
+  replacedBy: null,
+};
+const libraryTable = {
+  ...libraryPdf,
+  id: "Pr5Ic7Es9Cs1Vt3Ab5Le7X",
+  path: "prices.csv",
+  size: 21,
+  version: "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+  mediaType: "text/csv",
+  firstLine: "drink,price",
+  origin: "agent",
+  thread: { id: missionPartId, title: "Basket" },
+  session: otherSessionId,
+};
+const libraryNotes = {
+  ...libraryTable,
+  id: "No3Te5Sm7Dx9Yz1Ab3Cd5E",
+  path: "Notes.md",
+  mediaType: "text/markdown",
+  firstLine: "# Notes",
+  thread: null,
+  session: sessionId,
+};
+const earlierLibraryPdf = {
+  ...libraryPdf,
+  id: earlierLibraryFileId,
+  size: 47100,
+  version: "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+  removedAt: 1766048460000,
+  replacedBy: libraryFileId,
+};
+const removedLibraryFolder = {
+  ...libraryFolder,
+  id: "Ol1Df3Ol5De7Rx9Ab1Cd3E",
+  path: "Old",
+  pinned: false,
+  removedAt: 1766048455000,
+};
 export const missionExamples = {
   "missions.create": {
     params: [
@@ -2356,6 +2427,63 @@ export const missionExamples = {
     ],
     result: [{}],
   },
+  "missions.library": {
+    params: [missionKey],
+    result: [
+      {
+        entries: [libraryFolder, libraryPdf, libraryTable, libraryNotes],
+        bytes: 48255,
+        limits: { files: 500, folders: 200, bytes: 1073741824, fileBytes: 20971520 },
+      },
+      {
+        entries: [],
+        bytes: 0,
+        limits: { files: 500, folders: 200, bytes: 1073741824, fileBytes: 20971520 },
+      },
+    ],
+  },
+  "missions.libraryRemoved": {
+    params: [missionKey, { ...missionKey, before: 1766048455000, limit: 2 }],
+    result: [
+      {
+        entries: [
+          { ...earlierLibraryPdf, files: 0 },
+          { ...removedLibraryFolder, files: 3 },
+        ],
+        next: 1766048455000,
+      },
+      { entries: [], next: null },
+    ],
+  },
+  "missions.libraryAdd": {
+    params: [
+      { ...missionKey, attachment: "a1", path: "Drinks/menu.pdf" },
+      { ...missionKey, attachment: "a1", path: "Drinks/menu.pdf", replace: true },
+      { ...missionKey, attachment: "a1", path: "site/.git/config", fromFolder: true },
+    ],
+    result: [{ entry: libraryPdf }, { entry: null }],
+  },
+  "missions.libraryFolder": {
+    params: [{ ...missionKey, path: "Drinks" }],
+    result: [{ entry: { ...libraryFolder, pinned: false } }],
+  },
+  "missions.libraryPin": {
+    params: [
+      { ...missionKey, entry: libraryFolderId, pinned: true },
+      { ...missionKey, entry: libraryFolderId, pinned: false },
+    ],
+    result: [{ entry: libraryFolder }],
+  },
+  "missions.libraryRemove": {
+    params: [
+      { ...missionKey, entry: earlierLibraryFileId, removed: true },
+      { ...missionKey, entry: earlierLibraryFileId, removed: false, replace: true },
+    ],
+    result: [
+      { entry: earlierLibraryPdf },
+      { entry: { ...earlierLibraryPdf, removedAt: null, replacedBy: null } },
+    ],
+  },
 };
 const missionDirectory = [
   {
@@ -2414,6 +2542,32 @@ const missionDirectory = [
     seq: 41 + index,
     entities: [{ kind: "mission-thread", id, seq: 41 + index, data }],
   })),
+  {
+    epoch,
+    previous: 45,
+    seq: 46,
+    entities: [
+      {
+        kind: "mission",
+        id: missionId,
+        seq: 46,
+        data: {
+          title: mission.title,
+          icon: mission.icon,
+          state: "working",
+          session: sessionId,
+          done: 3,
+          total: 7,
+          needsYou: 0,
+          newDecisions: 0,
+          createdAt: mission.createdAt,
+          updatedAt: mission.updatedAt,
+          archivedAt: null,
+          library: { files: 3, changedAt: 1766048460000 },
+        },
+      },
+    ],
+  },
 ];
 const scheduleDirectory = [
   {
@@ -5096,6 +5250,7 @@ const attachmentsUpload = {
     { name: "build.log", size: 20971520, transfer: 2147483647 },
     { name: "empty.txt", size: 0, transfer: 7 },
     { name: "Recording.wav", size: 128044, transfer: 8, audio: true },
+    { name: "Lake.jpg", size: 8388608, transfer: 9, asFile: true },
   ],
   result: [
     { attachment: screenshot },
@@ -6722,6 +6877,12 @@ const imageExamples = {
     params: [
       { source: { session: sessionId, path: "song.wav" }, offset: 0, length: 262144 },
       { source: { attachment: "a1" }, version: "a1", offset: 7, length: 2 },
+      {
+        source: { mission: missionId, file: libraryFileId },
+        version: libraryPdf.version,
+        offset: 0,
+        length: 262144,
+      },
     ],
     result: [{ version: "a1", size: 9, data: "AQI=" }],
   },
