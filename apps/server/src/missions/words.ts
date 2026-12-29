@@ -1,7 +1,12 @@
-import { missionIndexFile, type MissionAsk, type TimelineItem } from "@whaleshark/protocol";
+import {
+  missionIndexFile,
+  readAwaySession,
+  type MissionAsk,
+  type TimelineItem,
+} from "@whaleshark/protocol";
 import { cutString } from "../item-size.ts";
 import { isEnd } from "./hold.ts";
-import { instructions, whenDone } from "./instructions.ts";
+import { instructions, linkedThreadRule, whenDone } from "./instructions.ts";
 import { givenGoal, noGoal } from "./opening.ts";
 import { quietWords } from "./quiet-words.ts";
 import type { News, NewsKind, StoredMission, StoredPart } from "./store.ts";
@@ -86,12 +91,15 @@ export function newsBatch(news: readonly News[], about: (session: string) => Tel
   };
   for (const { kind, session, text } of news) {
     const teller = session === null ? undefined : about(session);
-    const line = session === null ? "Project update." : lineOf(kind, session);
+    const stoppedAway = kind === "stopped" && session !== null && readAwaySession(session);
+    const line =
+      (session === null ? "Project update." : lineOf(kind, session)) +
+      (stoppedAway ? " Go on with it only if that is right." : "");
     const full = teller?.isProject
       ? messageOf(teller, text)
       : !text
         ? line
-        : session !== null && bySession.includes(kind)
+        : session !== null && (bySession.includes(kind) || stoppedAway)
           ? `${line}\n${fence("report of an agent", unfenced(text))}`
           : `${line} ${text}`;
     length += 2 + full.length;
@@ -278,6 +286,7 @@ function speaker(item: TimelineItem) {
 
 /** What a coordinator has to know of the folders and files that its threads share. */
 const foldersAndFiles = [
+  linkedThreadRule,
   "- Threads that work in the same folder without worktrees share its files. Never let two of them write the same files: start the second one after the first, or say in both tasks which files are whose. A folder without Git has no worktrees.",
   "- The project keeps files for all its threads. mission_file lists, reads and adds them. A thread hears at its start which files there are. When it needs a later one, tell it the path.",
 ].join("\n");

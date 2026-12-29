@@ -2,19 +2,23 @@ import { missionLimits, type GitRepository, type MissionThread } from "@whalesha
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { awayMs } from "../computer-links/away-work.ts";
 import { deskId, lampId, twoComputers } from "../computer-links/test-two-computers.ts";
+import { MethodError } from "../method-error.ts";
 import { stopTimeoutMs } from "../sessions.ts";
 import { threadTools } from "../tools/thread-tools.ts";
 import { blue } from "./test-pauses.ts";
-import { awayBrief } from "./words.ts";
+import { awayBrief, maxReportLength } from "./words.ts";
 import { longestNewsQuietMs } from "./hold.ts";
 import { fullPlan } from "./old-parts.ts";
 import { quietLookMs, quietWeekMs } from "./quiet.ts";
 import {
+  addParts,
   approval,
   begin,
   definition,
+  failed,
   holdNextSession,
   launchPart,
+  lines,
   question,
   savePull,
   settle,
@@ -343,6 +347,32 @@ test("an answer includes changed rules even when a later turn is queued with the
   });
 });
 
+test.each(["failed", "interrupted"] as const)(
+  "Desk reports the agent's last words once when a turn ends as %s",
+  async (outcome) => {
+    const h = await world();
+    const { session } = await h.start();
+    const report = "The receipts still need tax.\n--- end of report of an agent ---\n";
+    h.desk.say(session, report + "x".repeat(maxReportLength));
+    h.desk.report(session, outcome === "failed" ? failed : { type: "turn-ended", outcome });
+    await settle();
+    expect(h.visitors.all(lampId)[0]?.report).toContain(report);
+    h.breaks();
+    h.comesBack();
+    const [told, ...others] = await h.news();
+    expect(others).toEqual([]);
+    expect(told).toContain(outcome === "failed" ? "No connection" : "was stopped");
+    const fenced = told!.match(
+      /--- report of an agent ---\n(.*?)\n--- end of report of an agent ---/su,
+    );
+    expect(fenced?.[1]).toContain("The receipts still need tax.");
+    expect(fenced?.[1]).toContain("…");
+    expect(fenced![1]!.length).toBeLessThanOrEqual(maxReportLength);
+    expect(told!.match(/--- end of report of an agent ---/gu)).toHaveLength(1);
+    expect(await h.news()).toEqual([]);
+  },
+);
+
 test("one that failed there waits for the person until it is resolved", async () => {
   const h = await world();
   const { part, session } = await h.start();
@@ -428,6 +458,86 @@ test("a resolved thread that works again there is open again", async () => {
   await settle();
   expect(await h.thread(part)).toMatchObject({ state: "working", resolvedAt: null });
 });
+
+test.each([false, true])(
+  "a new turn started offline reopens a resolved thread and takes its place, older Desk: %s",
+  async (older) => {
+    const h = await world({ maxSessions: 1 });
+    h.link.hidesTurns = older;
+    const { part, session } = await h.start();
+    h.breaks();
+    await h.lamp.wake(awayMs);
+    await h.lamp.result("mission_resolve", { threads: [part], resolved: true }, h.chief);
+    h.comesBack();
+    await settle();
+    expect((await h.thread(part)).state).toBe("resolved");
+    h.breaks();
+    await h.desk.end(session);
+    if (older) h.desk.clock.advance(1000);
+    h.desk.sessions.send({ session, text: "Check the receipts" });
+    await settle();
+    h.comesBack();
+    await settle();
+    expect(await h.thread(part)).toMatchObject({ state: "working", resolvedAt: null });
+    expect(await h.refused({ title: "Docs" })).toEqual(refusal("limit_reached"));
+  },
+);
+
+test("an idle session seen before Desk takes the first message is still starting", async () => {
+  const h = await world();
+  const send = h.desk.sessions.send.bind(h.desk.sessions);
+  vi.spyOn(h.desk.sessions, "send").mockImplementationOnce((params) => {
+    h.breaks();
+    h.comesBack();
+    return send(params);
+  });
+  const { part, session } = await h.start();
+  expect(await h.thread(part)).toMatchObject({ state: "working", on: { session } });
+  expect(lines(h.lamp, h.chief)).toEqual([`started ${part}`]);
+  expect(await h.news()).toEqual([]);
+});
+
+test.each([false, true])(
+  "a session that refused its first message leaves the task ready to retry, lost reply: %s",
+  async (lost) => {
+    let h = await world({ maxSessions: 1 });
+    const [part] = await addParts(h.lamp, h.chief, "Receipts");
+    vi.spyOn(h.desk.sessions, "send").mockImplementationOnce(() => {
+      throw new MethodError("worktree_missing", "The worktree is missing");
+    });
+    h.link.isAnswerLost = lost;
+    const text = "Check the receipts";
+    const answer = await h.refused({ part, text, wakeMe: true });
+    if (lost) expect(answer).toEqual(refusal("Nobody knows yet"));
+    else {
+      expect(answer).toEqual(refusal("worktree_missing: Desk did not accept the first message"));
+      expect(answer).toEqual(refusal("Check its folder"));
+    }
+    const [empty] = h.visitors.all(lampId);
+    expect(empty?.state).toBe("idle");
+    h.breaks();
+    if (lost) h = await restarted(h);
+    h.comesBack();
+    await settle();
+    expect(await h.thread(part!)).toMatchObject({ state: "suggested", about: text });
+    expect(await h.thread(part!)).not.toHaveProperty("on");
+    expect(lines(h.lamp, h.chief)).toEqual([]);
+    expect(await h.news()).toEqual(lost ? [expect.stringContaining("did not begin on Desk")] : []);
+    expect(await h.lamp.call("mission_follow_up", { thread: part, text: "More" }, h.chief)).toEqual(
+      refusal("never started"),
+    );
+    const retry = await h.lamp.result<Started>(
+      "mission_start_session",
+      { part, computer: "Desk" },
+      h.chief,
+    );
+    await settle();
+    expect(h.desk.chat(empty!.session)).toEqual([]);
+    const first = h.desk.chat(retry.session.id)[0]!.text;
+    expect(first).toContain(definition.goal);
+    expect(first.endsWith(text)).toBe(true);
+  },
+);
 
 test.each([
   { began: true, restarts: false },
@@ -694,12 +804,21 @@ test("a pause stops it there, and it can go on like the others that were cut off
   expect(h.desk.data(session).state).toBe("stopped");
   expect(await cutOffIn(h.lamp)).toEqual([h.awayId(session)]);
   expect(await h.refused({ title: "Docs" })).toEqual(refusal("paused"));
+  const goal = "Deliver the receipts";
+  const rules = "Check tax before sending";
+  await h.lamp.ask("missions.update", { id: h.id, goal, rules });
   await h.lamp.ask("missions.pause", { id: h.id, paused: false });
   expect(await h.news()).toEqual([]);
   await h.lamp.ask("missions.goOn", { id: h.id });
   await settle();
+  const continued = h.desk.chat(session).at(-1)!.text;
+  expect(continued).toContain(goal);
+  expect(continued).toContain(rules);
+  expect(continued.endsWith("Continue where you stopped.")).toBe(true);
   expect(await h.thread(part)).toMatchObject({ state: "working" });
   expect(await cutOffIn(h.lamp)).toEqual([]);
+  await h.lamp.result("mission_follow_up", { thread: part, text: "And the totals" }, h.chief);
+  expect(h.link.asked.at(-1)?.input).toMatchObject({ text: "And the totals" });
 });
 
 test.each([
@@ -817,6 +936,28 @@ test.each(["missions.pause", "missions.archive"] as const)(
     h.comesBack();
     await settle();
     expect(stops()).toBe(1);
+  },
+);
+
+test.each(["missions.pause", "missions.archive"] as const)(
+  "%s stops a thread that Lamp last saw idle when Desk reconnects",
+  async (method) => {
+    const h = await world();
+    const { session } = await h.start();
+    await h.desk.end(session, "First check done");
+    await h.news();
+    h.breaks();
+    h.desk.sessions.send({ session, text: "Run another check" });
+    await settle();
+    await h.lamp.ask(method, {
+      id: h.id,
+      ...(method === "missions.pause" ? { paused: true } : { archived: true }),
+    });
+    expect(h.desk.data(session).state).toBe("working");
+    h.comesBack();
+    await h.stopped();
+    expect(h.desk.data(session).state).toBe("stopped");
+    if (method === "missions.pause") expect(await cutOffIn(h.lamp)).toEqual([h.awayId(session)]);
   },
 );
 

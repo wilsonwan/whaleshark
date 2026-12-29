@@ -413,12 +413,10 @@ export class AwayWork implements ToolComputers {
         store.forgetStart(startId);
         threads?.neverBegan(startId, false);
       }
-      if (
-        !("text" in answer) ||
-        answer.text !== "false" ||
-        !store.findStart(startId, computer, session)
-      )
-        continue;
+      if (!("text" in answer) || !store.findStart(startId, computer, session)) continue;
+      const unsent =
+        answer.text === "true" && store.withStart(startId, computer)?.news.state === "idle";
+      if (answer.text !== "false" && !unsent) continue;
       store.forgetStart(startId);
       for (const row of store.working(computer))
         if (row.news.startId === startId && row.starter === session)
@@ -855,8 +853,16 @@ export class AwayWork implements ToolComputers {
       }
       const { session, sent, reportsBack } = started;
       delete result.reportsBack;
+      const id = awaySessionId({ role: "for", computer: computer.computer, session: session.id });
+      if (thread && !sent) {
+        store.forgetStart(startId);
+        this.#early.delete(id);
+        const code = typeof result.code === "string" ? result.code : "failed";
+        const why = typeof result.message === "string" ? " " + result.message : "";
+        throw new ActionError(code, `${computer.name} did not accept the first message.${why}`);
+      }
       const row: AwaySessionRow = {
-        id: awaySessionId({ role: "for", computer: computer.computer, session: session.id }),
+        id,
         computer: computer.computer,
         session: session.id,
         starter: caller,
@@ -938,7 +944,6 @@ export class AwayWork implements ToolComputers {
       run: undefined,
     };
     this.#record(row);
-    this.#options.threads?.began(startId, row);
     this.#releaseChild.get(startId)?.();
     this.#early.delete(id);
     return row;
@@ -947,16 +952,20 @@ export class AwayWork implements ToolComputers {
   #hear(computer: string, news: News): void {
     const { store } = this.#options;
     const id = awaySessionId({ role: "for", computer, session: news.session });
-    const row = store.get(id) ?? this.#recover(id, computer, news);
+    const previous = store.get(id);
+    const row = previous ?? this.#recover(id, computer, news);
     if (!row) {
       this.#early.delete(id);
       this.#early.set(id, news);
       if (this.#early.size > maxEarly) this.#early.delete(this.#early.keys().next().value!);
       return;
     }
-    if (!isWorking(news) && news.startId && news.startId === row.news.startId && this.#pending(row))
-      store.forgetStart(news.startId);
     const before = row.news;
+    if (news.state !== "idle" && news.startId && news.startId === before.startId) {
+      if (!previous || (before.state === "idle" && this.#pending(row)))
+        this.#options.threads?.began(news.startId, row);
+      if (!isWorking(news) && this.#pending(row)) store.forgetStart(news.startId);
+    }
     const isNew =
       news.state !== before.state ||
       news.at !== before.at ||

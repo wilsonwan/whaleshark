@@ -953,6 +953,21 @@ test("the instructions say how to do work that comes again", () => {
 
 const newWay = "How this project works from now on";
 
+test("the linked computer rule leaves the other coordinator instructions in place", async () => {
+  const h = setup();
+  const { chief } = await begin(h);
+  const brief = turns(h, chief)[0]!;
+  expect(brief.match(/computer_list/gu)).toHaveLength(1);
+  for (const words of [
+    "When the person asks only for proposals",
+    "For one subject, use personsWords even for a new thread.",
+    "Give all matches from project_list on this computer.",
+    "More wait in line and start by themselves, so start all in one turn.",
+    "Use mission_ask for what you need from the person or want them to review.",
+  ])
+    expect(brief).toContain(words);
+});
+
 test("a coordinator that knows project messages learns how to ask for a folder", async () => {
   const lastWithoutFolderAsks = 7;
   const h = setup();
