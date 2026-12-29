@@ -38,7 +38,7 @@ const storedButNoSetting = [
   "apps/web/src/hub/linked-notes.ts",
   "apps/web/src/layout/layout.ts",
   "apps/web/src/layout/project-panes.ts",
-  "apps/web/src/missions/thread-view.ts",
+  "apps/web/src/missions/kept.ts",
   "apps/web/src/new-session/favorites.ts",
   "apps/web/src/new-session/kept-choices.ts",
   "apps/web/src/notifications/changes.ts",
