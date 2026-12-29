@@ -28,6 +28,7 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -61,6 +62,60 @@ class SessionExamplesTest {
             val expected = if (size in 1..4000) ItemContent.Notice(text) else ItemContent.Unknown
             assertEquals(expected, notice.with("text", text).item().content)
         }
+    }
+
+    @Test
+    fun onlyAnsweredAndDismissedQuestionsKeepTheAnsweringSession() {
+        val answered = itemExamples.first { it.str("id") == "item-45" }
+        val dismissed = itemExamples.first { it.str("id") == "item-47" }
+        val by = answered.obj("answeredBy")
+        fun read(item: JsonObject) = item.item().content as ItemContent.Request
+        assertEquals(AnsweredBy(by.str("session")), read(answered).answeredBy)
+        assertNull(read(dismissed).answeredBy)
+        for (item in listOf(answered, dismissed)) {
+            val personal = read(JsonObject(item - "answeredBy"))
+            assertNull(personal.answeredBy)
+            for (id in listOf("unknown-session", "🐋".repeat(200))) {
+                val attributed = item.with("answeredBy", by.with("session", id))
+                assertEquals(personal.copy(answeredBy = AnsweredBy(id)), read(attributed))
+            }
+        }
+        for (seq in listOf(33, 44, 49, 55)) {
+            val item = itemExamples.first { it.str("id") == "item-$seq" }
+            assertEquals(read(item), read(item.with("answeredBy", by)))
+        }
+    }
+
+    @Test
+    fun anUnreadableAnsweringSessionLeavesTheConversationIntact() {
+        val answered = itemExamples.first { it.str("id") == "item-45" }
+        val dismissed = itemExamples.first { it.str("id") == "item-47" }
+        val next = itemExamples.first { it.str("id") == "item-61" }
+        val by = answered.obj("answeredBy")
+        val change = ExportedExamples.table("events").objects("timeline.changed").first()
+        fun unidentified(item: JsonObject) =
+            (item.item().content as ItemContent.Request).copy(answeredBy = AnsweredBy(null))
+        val expected = listOf(unidentified(answered), unidentified(dismissed), next.item().content)
+        for (bad in
+            listOf(
+                JsonNull,
+                JsonPrimitive("agent"),
+                JsonObject(emptyMap()),
+                by.with("session", JsonNull),
+                by.with("session", JsonPrimitive(42)),
+                by.with("session", ""),
+                by.with("session", "🐋".repeat(201)),
+            )) {
+            val items = buildJsonArray {
+                add(answered.with("answeredBy", bad))
+                add(dismissed.with("answeredBy", bad))
+                add(next)
+            }
+            val read = readTimelineChange(change.with("items", items))
+            assertEquals(expected, read.items.map { it.content })
+        }
+        val broken = answered.with("answeredBy", JsonNull).with("answers", JsonArray(emptyList()))
+        assertEquals(ItemContent.Unknown, broken.item().content)
     }
 
     @Test

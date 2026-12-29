@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
@@ -23,6 +24,7 @@ import androidx.compose.ui.unit.coerceAtMost
 import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.Attachment
+import io.github.wilsonwan.whaleshark.protocol.AttachmentKind
 import io.github.wilsonwan.whaleshark.protocol.ChangeEnd
 import io.github.wilsonwan.whaleshark.protocol.GitSide
 import io.github.wilsonwan.whaleshark.protocol.ImageSource
@@ -140,6 +142,42 @@ internal fun SentPictures(
                 Modifier.size(tile)
             }
         }
+}
+
+@Composable
+internal fun AnswerAttachments(files: List<Attachment>, item: String?, pictures: SessionPictures?) {
+    if (files.isEmpty()) return
+    val images =
+        remember(files, item, pictures) {
+            if (item == null || pictures == null) emptyMap()
+            else
+                files
+                    .filter { it.kind == AttachmentKind.IMAGE }
+                    .associateWith {
+                        pictures.sent(item, it)
+                    }
+        }
+    val room = with(LocalDensity.current) { room(tile, tile, true) }
+    for (file in files) {
+        val description = file.description()
+        val picture = images[file]
+        if (pictures == null || picture == null) {
+            Revealed(description)
+            continue
+        }
+        val drawing = pictures.store.drawing(picture, room)
+        if (drawing is Drawing.Missing) Revealed(description)
+        else
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PictureBox(drawing, description, ContentScale.Crop, Modifier.size(tile)) {
+                    pictures.store.view(images.values.toList(), picture)
+                }
+                Box(Modifier.clearAndSetSemantics {}) { Revealed(description) }
+            }
+    }
 }
 
 /**
