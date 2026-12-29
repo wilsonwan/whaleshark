@@ -46,7 +46,7 @@ press **Overview** above the chat. On the phone the button also shows how many t
   first, with how to undo them. **Change** starts a message about it to the coordinator.
 - **Rules**: your rules, and what the coordinator remembers. You can change both.
 
-On your phone, **Overview** opens with **Threads** in place of **Now** and **Done**. A thread is one
+On your phone, the permissions and questions stand in the list of **Threads** itself. A thread is one
 part with the session that works on it. The threads stand in groups, by what each one needs:
 
 - **Pinned**: the threads whose session you pinned, until they are done.
