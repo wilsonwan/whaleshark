@@ -1,7 +1,6 @@
 import { focusComposer } from "../composer";
-import { Button } from "../ui/Button";
 import { useCall } from "./act";
-import { Failure } from "./rows";
+import { StateBar } from "./StateBar";
 import { useMission, useSessionsOf } from "./use";
 
 /** What stands in the place of the message box while a project is archived. */
@@ -26,18 +25,13 @@ export function ArchivedBar({
     if (result && box !== undefined) focusComposer(box);
   }
   return (
-    <div
-      role="group"
-      aria-label="Archived project"
-      className="flex flex-col gap-1 rounded-sheet border border-line-strong bg-fill px-4 py-2.5"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-muted">
-        This project is archived.
-        <Button disabled={shown.offline || busy} onClick={() => void bringBack()}>
-          Bring back
-        </Button>
-      </div>
-      <Failure>{failure}</Failure>
-    </div>
+    <StateBar
+      label="Archived project"
+      words="This project is archived."
+      action="Bring back"
+      disabled={shown.offline || busy}
+      failure={failure}
+      onPress={() => void bringBack()}
+    />
   );
 }

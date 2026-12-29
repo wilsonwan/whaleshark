@@ -59,6 +59,7 @@ import {
   ConversationSession,
   type Session,
 } from "../sessions";
+import { LockedLine, useAnswerLock } from "../ui/AnswerLock";
 import { Button, type ButtonVariant } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
 import { count } from "../ui/count";
@@ -1368,12 +1369,13 @@ export function RequestCard({
   );
   const settled = () => haveSettled() && (chat?.settled() ?? true);
   const { open, chosen } = state;
+  const isLocked = useAnswerLock() !== null;
   const reply: Reply = {
-    busy: state.busy || !connected,
+    busy: state.busy || !connected || isLocked,
     sending: state.sending,
     settled,
     send(button, answer, leavesWords = false) {
-      if (!details || !settled()) return;
+      if (!details || isLocked || !settled()) return;
       if (answering.read().busy || !ready(source.getConnection())) return;
       answering.update({ busy: true, sending: button, failure: null });
       void source.answer(session.id, id, answer).then((outcome) => {
@@ -1385,7 +1387,7 @@ export function RequestCard({
       });
     },
     sendEach(button, answers, inOrder = false) {
-      if (!settled() || answering.read().busy || !ready(source.getConnection())) return;
+      if (isLocked || !settled() || answering.read().busy || !ready(source.getConnection())) return;
       answering.update({ busy: true, sending: button, failure: null });
       void answerEach(answers, inOrder, ({ request, answer }) =>
         source.answer(session.id, request, answer),
@@ -1454,6 +1456,7 @@ export function RequestCard({
         {body}
       </div>
       {foot}
+      <LockedLine />
       <p role="alert" className="text-small text-error wrap-anywhere empty:hidden">
         {state.failure?.message}
       </p>

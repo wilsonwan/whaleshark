@@ -21,6 +21,7 @@ import {
 } from "./ProjectRow";
 import { sidebarRows, signOf, signWords, withOrder } from "./sidebar-rows";
 import { useMissions, useProjects, type ListedProject } from "./use";
+import { isPaused } from "./words";
 import { useListActs } from "./use-list-acts";
 
 /** The project a view shows, or that the session in it belongs to. */
@@ -227,6 +228,7 @@ function Rows({
               asks={needsYou}
               isWorking={isCoordinating || working > 0}
               isUnread={unread}
+              isPaused={isPaused(data)}
               isOpen={key === open}
               isStop={key === stop}
               isMenuOpen={acts.menu === key}

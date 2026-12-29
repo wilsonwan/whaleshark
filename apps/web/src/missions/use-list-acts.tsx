@@ -9,7 +9,7 @@ import {
 } from "react";
 import { forwarding, openMission } from "../sessions";
 import { AnchoredMenu } from "../ui/Menu";
-import { archive, chooseNotices, markUnread, pin, rename } from "./acts";
+import { archive, chooseNotices, markUnread, pause, pin, rename } from "./acts";
 import { ProjectItems } from "./ProjectItems";
 import { ProjectLayer, type LayerKind } from "./ProjectLayer";
 import { openProjectSettings } from "./settings/open";
@@ -217,6 +217,7 @@ export function useListActs({
                 const { key, control } = menu!;
                 openProjectSettings(shown, {}, () => target(key, control));
               }),
+              pause: (isPaused) => run(shown.key, pause(shown, isPaused)),
               archive: begin("archive"),
               bringBack: () => run(shown.key, archive(shown, false)),
             }}

@@ -3,6 +3,7 @@ import { type ReactNode, useId, useState } from "react";
 import { proofKinds, ProofReview } from "../proofs";
 import { chatCardFocus, ChoiceRows } from "../requests";
 import { type Missions, type Session, useSource } from "../sessions";
+import { LockedLine, useAnswerLock } from "../ui/AnswerLock";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { Input } from "../ui/Input";
@@ -51,15 +52,20 @@ export function AskCard({
   const kept = work?.state === "ready" && session ? { item: work, session } : undefined;
   const state = work && (kept ? proofKinds[work.shows.kind] : "Not kept any more");
   const choices = ask.choices.length ? ask.choices : looks ? ["Looks good"] : [];
-  const cannot = isOff || busy || isAnswered;
+  const isLocked = useAnswerLock() !== null;
+  const isOver = isOff || busy || isAnswered;
+  const cannot = isOver || isLocked;
   const written = words.trim();
   const write = (text: string) => {
     setWords(text);
     cards.write(ask.id, text);
   };
-  /** `by` is the choice that was pressed, or null for what was said about the work itself. */
+  /**
+   * `by` is the choice that was pressed, or null for what was said about the work itself. That is
+   * sent from a locked card too, so that the server says why it does not count.
+   */
   async function answer(text: string | undefined, by: number | "words" | null) {
-    if (cannot) return;
+    if (isOver || (isLocked && by !== null)) return;
     setSending(by);
     // The ask can be gone before the reply comes. Only what was not sent stays then.
     if (by === "words") cards.write(ask.id, "");
@@ -132,6 +138,7 @@ export function AskCard({
           </Button>
         )}
       </form>
+      <LockedLine />
       <Failure>{failure}</Failure>
       <CardActions>
         <div className="flex min-w-0 flex-wrap gap-1">{beside}</div>

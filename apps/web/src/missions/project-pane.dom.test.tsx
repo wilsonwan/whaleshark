@@ -618,7 +618,7 @@ describe("an archived project", () => {
         tooOld: false,
       }),
     );
-    expect(toggle("Bring back").hasAttribute("disabled")).toBe(true);
+    expect(toggle("Bring back").getAttribute("aria-disabled")).toBe("true");
   });
 
   test("whose coordinator never started has the bar and the menu", async () => {

@@ -63,7 +63,7 @@ it is true:
 
 - **2 for you**, in amber: so many things wait for you.
 - **3 working**: so many threads work or are queued. Only **working** means that the coordinator does.
-- **Goal reached** or **Archived**.
+- **Goal reached**, **Paused** or **Archived**.
 - When something last happened in the project, and its computer when you have several.
 
 The name is bold and has a blue dot while there is something you have not read. Press the pin on a
@@ -83,6 +83,7 @@ the end of a row is the first of these that is true:
 - **An amber number**: so many things wait for you.
 - **A dot that moves softly**: the coordinator or a thread works.
 - **A blue dot**: there is something you have not read. Reading the chat clears it on every device.
+- **Two small bars**: the project is paused.
 
 To put the pinned projects in order, drag a row with the mouse. A project that you drop among them
 is pinned there. With the keyboard, press Alt+Up or Alt+Down on a row, or choose **Move** in its
@@ -107,6 +108,8 @@ at the end of an entry does the same as pressing it.
 - **Project settings** (S) opens everything that can be set, see
   [The settings of a project](#the-settings-of-a-project).
 - **Notifications** is described in [Choose how much it notifies](#choose-how-much-it-notifies).
+- **Pause** stops everything at once and **Resume** lets it go on, see
+  [Pause a project](#pause-a-project).
 - **Archive the project** (A) puts it away, see [When it is done](#when-it-is-done).
 
 ### Icon and colour
@@ -670,6 +673,31 @@ While the project is archived, or its computer is away, you can read everything 
 it. Only how much an archived project notifies can still be chosen.
 
 On your phone, **Change the project** in the menu holds the most important of these.
+
+## Pause a project
+
+**Pause** in the menu of a project, or under **Advanced** in its settings, stops all its sessions at
+once. It does not ask, as nothing is lost. Until you press **Resume**:
+
+- No thread starts or goes on, no automation of the project runs, and the coordinator does not
+  answer. Messages that wait for a thread keep waiting.
+- A bar stands in the place of the message box, in the chat and in each thread. What you had written
+  there is back when the project goes on.
+- What waits for you stays, with its number, and with what you typed or marked. It cannot be answered
+  until you press **Resume**, which is also on each card. You can still open the thread, look at
+  finished work and put a card off for later.
+- You can still read everything, change the settings and archive the project.
+
+After that, up to two lines stand above the message box of the chat:
+
+- **The pause stopped 2 threads** names those that were cut off in the middle of an answer. Press a
+  name to open the thread, or **Let them go on** for all of them. The cross puts the line away on this
+  device until the next pause. A thread that was stopped says so in the list until it goes on.
+- **3 reports wait for the coordinator** means that threads ended while it could not hear of it. Press
+  **Go on** to tell it now, or write to it, which takes the reports along. This line also comes when
+  you stopped the coordinator yourself.
+
+On your phone you cannot pause a project yet.
 
 ## When it is done
 

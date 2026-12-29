@@ -19,6 +19,8 @@ export { MissionsPage } from "./MissionsPage";
 export { NewProject } from "./NewProject";
 export { openProjectSettings, ProjectSettings } from "./settings";
 export { MissionView } from "./MissionView";
+export { PausedBar } from "./PausedBar";
+export { SessionPauseLock } from "./PauseLock";
 export { ProjectPane } from "./ProjectPane";
 export type { DrawThread } from "./ThreadPane";
 export { type ListedProject, useHasMission, useWaitsInMission } from "./use";

@@ -6,9 +6,11 @@ import {
   Mail,
   MailOpen,
   Palette,
+  Pause,
   Pencil,
   Pin,
   PinOff,
+  Play,
   Settings,
 } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
@@ -27,6 +29,7 @@ export interface ProjectDoing {
   settings: () => void;
   /** The menu stays open after it, until that fails. */
   notices: (level: MissionNoticeLevel) => void;
+  pause: (isPaused: boolean) => void;
   /** Asks first. */
   archive: () => void;
   bringBack: () => void;
@@ -40,6 +43,8 @@ interface Entry {
   run: () => void;
   /** Whether a line stands above it. */
   apart?: boolean;
+  /** Whether the entry for notifications stands above it, before the line. */
+  isAfterNotices?: boolean;
 }
 
 function entriesOf(project: Project, doing: ProjectDoing): Entry[] {
@@ -55,11 +60,27 @@ function entriesOf(project: Project, doing: ProjectDoing): Entry[] {
   if (data.archivedAt !== null)
     return [
       settings,
-      { name: "Bring back", icon: <ArchiveRestore />, letter: "A", off, run: doing.bringBack },
+      {
+        name: "Bring back",
+        icon: <ArchiveRestore />,
+        letter: "A",
+        off,
+        run: doing.bringBack,
+        isAfterNotices: true,
+      },
     ];
   const isPinned = project.pinnedAt !== null;
   const { unread } = project;
   const { move } = doing;
+  const isPaused = !!data.pausedAt;
+  const pause = {
+    name: isPaused ? "Resume" : "Pause",
+    icon: isPaused ? <Play /> : <Pause />,
+    off,
+    run: () => doing.pause(!isPaused),
+  };
+  const last = { apart: true, isAfterNotices: true };
+  const canPause = data.pausedAt !== undefined;
   return [
     {
       name: isPinned ? "Unpin" : "Pin",
@@ -79,13 +100,14 @@ function entriesOf(project: Project, doing: ProjectDoing): Entry[] {
     { name: "Icon and colour", icon: <Palette />, off, run: doing.look },
     ...(move ? [{ name: "Move", icon: <ArrowUpDown />, letter: "M", off: false, run: move }] : []),
     settings,
+    ...(canPause ? [{ ...pause, ...last }] : []),
     {
       name: "Archive the project",
       icon: <Archive />,
       letter: "A",
       off,
       run: doing.archive,
-      apart: true,
+      ...(!canPause && last),
     },
   ];
 }
@@ -93,9 +115,9 @@ function entriesOf(project: Project, doing: ProjectDoing): Entry[] {
 /** What a person can do with a project, wherever it is shown. */
 export function ProjectItems({ project, doing }: { project: Project; doing: ProjectDoing }) {
   const entries = entriesOf(project, doing);
-  return entries.map(({ name, icon, letter, off, run, apart }, index) => (
+  return entries.map(({ name, icon, letter, off, run, apart, isAfterNotices }) => (
     <Fragment key={name}>
-      {index === entries.length - 1 && <NoticeMenu project={project} onChange={doing.notices} />}
+      {isAfterNotices && <NoticeMenu project={project} onChange={doing.notices} />}
       {apart && <MenuSeparator />}
       <MenuItem icon={icon} letter={letter} disabled={off} onClick={run}>
         {name}

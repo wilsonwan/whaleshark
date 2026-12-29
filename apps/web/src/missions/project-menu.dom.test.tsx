@@ -51,6 +51,7 @@ test("the menu has the items of the chat first, and an archived project only two
     "Icon and colour",
     "Project settings",
     "Notifications",
+    "Pause",
     "Archive the project",
   ]);
   await user.keyboard("{Escape}");

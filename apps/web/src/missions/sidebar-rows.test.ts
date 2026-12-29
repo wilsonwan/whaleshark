@@ -70,5 +70,10 @@ test("of the signs the first that is true shows", () => {
   expect(signOf({ ...all, needsYou: 0 })).toEqual({ kind: "working" });
   expect(signOf({ needsYou: 0, unread: true })).toEqual({ kind: "unread" });
   expect(signOf({ needsYou: 0, unread: false })).toBeUndefined();
+  expect(signOf({ ...all, isPaused: true })).toEqual({ kind: "asks", count: 120 });
+  expect(signOf({ ...all, needsYou: 0, isPaused: true })).toEqual({ kind: "unread" });
+  expect(signOf({ needsYou: 0, isWorking: true, unread: false, isPaused: true })).toEqual({
+    kind: "paused",
+  });
   expect([99, 100].map(countText)).toEqual(["99", "99+"]);
 });

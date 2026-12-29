@@ -6,7 +6,7 @@ import { panesInMenu, projectOverlay, useLayout } from "../layout";
 import { IconButton } from "../ui/IconButton";
 import { Marked } from "../ui/Mark";
 import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
-import { archive, chooseNotices, markUnread, pin, type Project } from "./acts";
+import { archive, chooseNotices, markUnread, pause, pin, type Project } from "./acts";
 import { doInHeader } from "./in-header";
 import { ProjectItems } from "./ProjectItems";
 import { ProjectLayer, type LayerKind } from "./ProjectLayer";
@@ -100,6 +100,7 @@ function Items({ project, children }: { project: Project; children: ReactNode })
             look: () => leaveTo(() => doInHeader({ doing: "look", key })),
             notices: (level) => run(chooseNotices(project, level), () => setOpen(false)),
             settings: () => leaveTo(() => openProjectSettings(project, {}, () => opener.current)),
+            pause: (isPaused) => run(pause(project, isPaused)),
             archive: () => leaveTo(() => setLayer({ kind: "archive", from: opener })),
             bringBack: () => run(archive(project, false)),
           }}

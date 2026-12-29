@@ -48,17 +48,23 @@ export function withOrder(saved: readonly string[], pinned: readonly string[]): 
 }
 
 /** What the end of a row or of the folded list shows. The first that is true wins. */
-export type Sign = { kind: "asks"; count: number } | { kind: "working" } | { kind: "unread" };
+export type Sign =
+  | { kind: "asks"; count: number }
+  | { kind: "working" }
+  | { kind: "unread" }
+  | { kind: "paused" };
 
 export function signOf(project: {
   needsYou: number;
   /** Whether the coordinator or a thread works. */
   isWorking?: boolean;
   unread: boolean;
+  isPaused?: boolean;
 }): Sign | undefined {
   if (project.needsYou > 0) return { kind: "asks", count: project.needsYou };
-  if (project.isWorking) return { kind: "working" };
-  return project.unread ? { kind: "unread" } : undefined;
+  if (project.isWorking && !project.isPaused) return { kind: "working" };
+  if (project.unread) return { kind: "unread" };
+  return project.isPaused ? { kind: "paused" } : undefined;
 }
 
 export const countText = (count: number) => (count > 99 ? "99+" : String(count));
@@ -72,6 +78,8 @@ export function signWords(sign: Sign | undefined): string | undefined {
       return "Working";
     case "unread":
       return "Something new";
+    case "paused":
+      return "Paused";
     default:
       return undefined;
   }
