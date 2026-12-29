@@ -67,38 +67,44 @@ function divider(before: UserMessage["turn"], after: UserMessage["turn"], names:
   ].join(" · ");
 }
 
-/**
- * From this sequence on, only marked questions start turns. On a partial page a lone
- * unmarked message between steps can continue a turn. Pass the previous result to keep
- * that grouping as the opening question loads.
- */
-export function markedTurnsFrom(
+const noQuestions: ReadonlySet<number> = new Set();
+const progressLine = /^[a-z]+ing (?:an?|the|this|that|our|your) [^.!?\r\n]+$/iu;
+
+function followsProgress(items: readonly TimelineItem[], index: number, message: UserMessage) {
+  const before = items[index - 2];
+  const update = items[index - 1];
+  const after = items[index + 1];
+  return (
+    before !== undefined &&
+    isWorkItem(before) &&
+    update?.kind === "agent" &&
+    after !== undefined &&
+    isWorkItem(after) &&
+    progressLine.test(update.text.trim()) &&
+    !/[?？؟]$/u.test(message.text.trimEnd())
+  );
+}
+
+/** Sequences of questions in the part of the history that predates turn markers. */
+export function importedQuestions(
   items: readonly TimelineItem[],
   created = 0,
   hasOlder = false,
-  previous = Infinity,
-) {
+): ReadonlySet<number> {
   const first = items.find(
     (item) => beginsTurn(item) || (hasOlder && item.kind === "user" && item.time >= created),
   );
-  if (first?.kind === "user" && first.turn && first.time < created) return 0;
-  const marked = first?.seq ?? Infinity;
-  if (!hasOlder && previous >= marked) return marked;
-  const user = items.findLast((item) => item.kind === "user" && item.seq < marked);
-  if (!user) return marked;
-  if (user.seq === previous) return user.seq;
-  if (
-    hasOlder &&
-    items.find((item) => item.kind === "user" || endsTurn(item)) === user &&
-    items.some((item) => item.seq < user.seq && isWorkItem(item)) &&
-    items.some((item) => item.seq > user.seq && item.seq < marked && isWorkItem(item))
-  )
-    return user.seq;
-  return marked;
+  if (first?.kind === "user" && first.turn && first.time < created) return noQuestions;
+  const questions = new Set<number>();
+  for (const [index, item] of items.entries()) {
+    if (item === first) break;
+    if (item.kind === "user" && !followsProgress(items, index, item)) questions.add(item.seq);
+  }
+  return questions;
 }
 
-export function opensMinimalTurn(item: TimelineItem | undefined, markedFrom: number) {
-  return beginsTurn(item) || (item?.kind === "user" && item.seq < markedFrom);
+export function opensMinimalTurn(item: TimelineItem | undefined, questions: ReadonlySet<number>) {
+  return beginsTurn(item) || (item?.kind === "user" && questions.has(item.seq));
 }
 
 function closingAnswers(
@@ -106,13 +112,13 @@ function closingAnswers(
   mode: Mode,
   active: boolean,
   rested: number,
-  markedFrom: number,
+  questions: ReadonlySet<number>,
 ) {
   const minimal = mode === "Minimal";
   const closing = new Set<TimelineItem>();
   let answer: TimelineItem | undefined;
   for (const item of items) {
-    if (minimal ? opensMinimalTurn(item, markedFrom) || endsTurn(item) : item.kind === "user") {
+    if (minimal ? opensMinimalTurn(item, questions) || endsTurn(item) : item.kind === "user") {
       if (answer) closing.add(answer);
       answer = undefined;
     }
@@ -131,10 +137,10 @@ export function readerRows(
   names: TurnNames = noNames,
   revealed?: string,
   rested = -1,
-  markedFrom = mode === "Minimal" ? markedTurnsFrom(items) : 0,
+  questions = mode === "Minimal" ? importedQuestions(items) : noQuestions,
 ) {
   const rows: ReaderRow[] = [];
-  const closing = closingAnswers(items, mode, active, rested, markedFrom);
+  const closing = closingAnswers(items, mode, active, rested, questions);
   let previous: UserMessage["turn"];
   let lastModel: string | null = null;
   let tight = false;

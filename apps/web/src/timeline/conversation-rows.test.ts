@@ -2,7 +2,7 @@ import { expect, test } from "vite-plus/test";
 import { agentItem, toolItem, turnEndItem, userItem } from "../test/timeline";
 import { conversationRows, type ConversationParts, withTurnWork } from "./conversation-rows";
 import type { ThreadsItem, TimelineItem } from "./model";
-import { markedTurnsFrom, type Mode } from "./reader";
+import { importedQuestions, type Mode } from "./reader";
 import type { TimelineRow } from "./work";
 
 const modes = ["Minimal", "Balanced", "Full"] as const;
@@ -292,14 +292,46 @@ test("Minimal keeps imported questions separate before a marked turn with a foll
 test("Minimal keeps an earlier answer when a question on a partial page needs no work", () => {
   const question: Make = (seq) => userItem(seq, "Next", { time: 0 });
   const items = itemsOf([works, says("First."), question, says("Second.")]);
-  const markedFrom = markedTurnsFrom(items, 1000, true);
-  const rows = conversationRows({ items, mode: "Minimal", active: false, markedFrom });
-  expect(withTurnWork(rows, items, 0, markedFrom).map(words)).toEqual([
+  const questions = importedQuestions(items, 1000, true);
+  const rows = conversationRows({ items, mode: "Minimal", active: false, questions });
+  expect(withTurnWork(rows, items, 0, questions).map(words)).toEqual([
     "work",
     "First.",
     "Next",
     "Second.",
   ]);
+});
+
+test("an imported correction and the next question have independent boundaries", () => {
+  const imported =
+    (text: string): Make =>
+    (seq) =>
+      userItem(seq, text, { time: 0 });
+  const items = itemsOf([
+    works,
+    says("Reading the catalogue"),
+    imported("Exclude the preface"),
+    works,
+    says("Crossing the river"),
+    imported("Who wrote it?"),
+    works,
+    says("Robin"),
+  ]);
+  for (const older of [true, false]) {
+    const questions = importedQuestions(items, 1000, older);
+    const rows = conversationRows({ items, mode: "Minimal", active: false, questions });
+    const shown = withTurnWork(rows, items, 0, questions);
+    expect(shown.map(words)).toEqual([
+      "Exclude the preface",
+      "work",
+      "Crossing the river",
+      "Who wrote it?",
+      "work",
+      "Robin",
+    ]);
+    expect(shown[1]).toMatchObject({ steps: [{ item: items[0] }, { item: items[3] }] });
+    expect(shown[4]).toMatchObject({ steps: [{ item: items[6] }] });
+  }
 });
 
 test("Minimal keeps a message sent during work in the turn it steers", () => {

@@ -3077,20 +3077,24 @@ describe("the timeline in the app", () => {
     const toolLine = (region: HTMLElement, name: string) =>
       articles(region).find((item) => itemName(item) === name)!;
 
-    test("Minimal opens only the chosen answer's commands in imported history", async () => {
+    test.each([0, 50])("Minimal separates answers with %i earlier commands", async (earlier) => {
       setUp({
         sessions: [session("a", { created: T0 })],
         items: [
           userDraft("u1", "Count rows", 0),
+          ...Array.from({ length: earlier }, (_, i) => toolDraft(`p${i}`, command(`read ${i}`))),
           toolDraft("c1", command("count rows")),
           agentDraft("a1", "Twelve rows"),
-          userDraft("u2", "Count columns"),
+          userDraft("u2", "Count columns", 0),
           toolDraft("c2", command("count columns")),
           agentDraft("a2", "Three columns"),
         ],
       });
       act(() => writeSavedSetting("reader.mode", "Minimal"));
-      const chat = within(await open());
+      const region = await open();
+      const chat = within(region);
+      fakeScroll(region, { scrollHeight: 5000, clientHeight: 500 });
+      expect(chat.queryByText("Count rows") === null).toBe(earlier > 0);
       expect(chat.getByText("Twelve rows")).toBeTruthy();
       expect(chat.getByText("Three columns")).toBeTruthy();
       const controls = chat.getAllByRole("button", { name: "Show steps" });
@@ -3099,6 +3103,14 @@ describe("the timeline in the app", () => {
       expect(chat.getByRole("button", { name: "Ran count columns, done" })).toBeTruthy();
       expect(chat.queryByRole("button", { name: "Ran count rows, done" })).toBeNull();
       expect(controls[0]!.getAttribute("aria-expanded")).toBe("false");
+      fireEvent.wheel(region, { deltaY: -100 });
+      fireEvent.scroll(region);
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+      expect(chat.getByText("Count rows")).toBeTruthy();
+      expect(chat.getByText("Twelve rows")).toBeTruthy();
+      expect(chat.getByRole("button", { name: "Ran count columns, done" })).toBeTruthy();
+      expect(chat.queryByRole("button", { name: "Ran count rows, done" })).toBeNull();
+      expect(chat.getByRole("button", { name: "Show steps" })).toBeTruthy();
     });
 
     test("Minimal finds a correction even when an earlier failed command appears below it", async () => {
@@ -3121,12 +3133,14 @@ describe("the timeline in the app", () => {
 
     test.each([
       ["unmarked question", "Count the rows"],
+      ["first of two unmarked questions", "Count the rows"],
       ["opening question", "Count the rows"],
       ["omission notice", "Earlier messages were left out."],
     ])(
       "Minimal keeps an imported correction with both commands as the %s loads",
       async (start, text) => {
-        const later = start !== "unmarked question";
+        const later = start === "opening question" || start === "omission notice";
+        const unmarkedNext = start === "first of two unmarked questions";
         const items: ItemDraft[] = [
           start === "omission notice"
             ? { id: "omitted", kind: "notice", text, time: 0 }
@@ -3140,6 +3154,8 @@ describe("the timeline in the app", () => {
           toolDraft("c2", command("count data")),
           agentDraft("a1", "Twelve rows"),
         ];
+        if (unmarkedNext)
+          items.push(userDraft("u2", "How many columns?", 0), agentDraft("a2", "Three"));
         if (later)
           items.push(
             {
@@ -3161,6 +3177,7 @@ describe("the timeline in the app", () => {
         expect(chat.getByText("Skip the header")).toBeTruthy();
         expect(chat.queryByText("Checking the total")).toBeNull();
         expect(chat.getByText("Twelve rows")).toBeTruthy();
+        expect(chat.queryByText("Three") !== null).toBe(unmarkedNext);
         expect(chat.queryByText("Three columns") !== null).toBe(later);
         const controls = chat.getAllByRole("button", { name: "Show steps" });
         expect(controls).toHaveLength(later ? 2 : 1);
@@ -3173,6 +3190,8 @@ describe("the timeline in the app", () => {
         await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
         expect(chat.getByText(text)).toBeTruthy();
         expect(chat.queryByText("Checking the total")).toBeNull();
+        expect(chat.getByText("Twelve rows")).toBeTruthy();
+        expect(chat.queryByText("Three") !== null).toBe(unmarkedNext);
         expect(chat.getByText("Ran 52 commands")).toBeTruthy();
         expect(chat.queryByRole("button", { name: "Ran count columns, done" })).toBeNull();
         fireEvent.click(chat.getByRole("button", { name: "Hide steps" }));

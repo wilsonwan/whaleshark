@@ -315,7 +315,6 @@ internal fun Conversation(
                     mode,
                     coordinator = chat == ChatKind.COORDINATOR,
                     created = session.created,
-                    previousMarkedFrom = previous.markedFrom,
                 )
             }
             .drop(1)

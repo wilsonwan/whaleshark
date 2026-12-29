@@ -611,8 +611,33 @@ class ConversationRulesTest {
     }
 
     @Test
-    fun anUnmarkedCorrectionOnTheLastPageKeepsItsWorkWhenEarlierHistoryLoads() {
+    fun importedAnswersWithCommandsStaySeparateAsTheOpeningQuestionLoads() {
         val source =
+            snapshot(
+                ItemContent.User("Count rows"),
+                read,
+                command,
+                reply.copy(text = "Twelve rows"),
+                ItemContent.User("Count columns"),
+                run(Tool.Command("count columns", none, 0)),
+                reply.copy(text = "Three columns"),
+            )
+        val tail = source.copy(items = source.items.drop(2), older = true, pageBoundary = 2)
+        val partial = ConversationPage(tail, mode = ReaderMode.MINIMAL, created = 900L)
+        val shown = partial.shown(true, false)
+        assertEquals(listOf("i2", "i3", "i4", "i5", "i6"), shown.map { it.item.id })
+        val key = shown[3].key
+        assertEquals(listOf(source.items[5]), partial.opened(key, shown)?.steps)
+        val complete = ConversationPage(source, partial.keys, ReaderMode.MINIMAL, created = 900L)
+        val rows = complete.shown(true, false)
+        assertEquals(listOf("i0", "i2", "i3", "i4", "i5", "i6"), rows.map { it.item.id })
+        assertEquals(listOf(source.items[5]), complete.opened(key, rows)?.steps)
+        assertEquals(source.items.subList(1, 3), complete.opened(rows[1].key, rows)?.steps)
+    }
+
+    @Test
+    fun anImportedCorrectionKeepsItsStepsWithOrWithoutAnotherQuestion() {
+        val history =
             snapshot(
                 ItemContent.User("Count the rows"),
                 read,
@@ -621,33 +646,51 @@ class ConversationRulesTest {
                 ItemContent.User("Skip the header"),
                 run(Tool.Command("count data", none, 0)),
                 reply.copy(text = "Twelve rows"),
+                ItemContent.User("How many columns?"),
+                reply.copy(text = "Three"),
             )
-        val tail = source.copy(items = source.items.drop(2), older = true, pageBoundary = 2)
-        val partial = ConversationPage(tail, mode = ReaderMode.MINIMAL, created = 900L)
-        val visible = partial.shown(true, false)
-        assertEquals(listOf("i4", "i2", "i6"), visible.map { it.item.id })
-        val key = visible[1].key
-        assertEquals(listOf("i2", "i5"), partial.opened(key, visible)?.steps?.map { it.id })
-        val complete =
-            ConversationPage(
-                source,
-                partial.keys,
-                ReaderMode.MINIMAL,
-                created = 900L,
-                previousMarkedFrom = partial.markedFrom,
+        for (later in listOf(false, true)) {
+            val source = if (later) history else history.copy(items = history.items.take(7))
+            val tail = source.copy(items = source.items.drop(2), older = true, pageBoundary = 2)
+            val partial = ConversationPage(tail, mode = ReaderMode.MINIMAL, created = 900L)
+            val visible = partial.shown(true, false)
+            val expected = listOf("i4", "i2", "i6") + if (later) listOf("i7", "i8") else emptyList()
+            assertEquals(expected, visible.map { it.item.id })
+            val key = visible[1].key
+            assertEquals(listOf("i2", "i5"), partial.opened(key, visible)?.steps?.map { it.id })
+            val complete =
+                ConversationPage(source, partial.keys, ReaderMode.MINIMAL, created = 900L)
+            val rows = complete.shown(true, false)
+            assertEquals(listOf("i0") + expected, rows.map { it.item.id })
+            assertEquals(listOf("i1", "i2", "i5"), complete.opened(key, rows)?.steps?.map { it.id })
+            val balanced = ConversationPage(source)
+            val again = ConversationPage(source, balanced.keys, ReaderMode.MINIMAL, created = 900L)
+            assertEquals(
+                rows.filter { it.isAnswer }.map { it.key },
+                again.shown(true, false).filter { it.isAnswer }.map { it.key },
             )
-        val rows = complete.shown(true, false)
-        assertEquals(listOf("i0", "i4", "i2", "i6"), rows.map { it.item.id })
-        assertEquals(listOf("i1", "i2", "i5"), complete.opened(key, rows)?.steps?.map { it.id })
-        val balanced = ConversationPage(source, previousMarkedFrom = complete.markedFrom)
-        val again =
-            ConversationPage(
-                source,
-                mode = ReaderMode.MINIMAL,
-                created = 900L,
-                previousMarkedFrom = balanced.markedFrom,
-            )
-        assertEquals(listOf("i6"), again.shown(true, false).filter { it.isAnswer }.map { it.key })
+        }
+    }
+
+    @Test
+    fun aDirectQuestionKeepsAnImportedTitleThatLooksLikeProgress() {
+        val source =
+            snapshot(
+                    command,
+                    reply.copy(text = "Reading the catalogue"),
+                    ItemContent.User("Exclude the preface"),
+                    read,
+                    reply.copy(text = "Crossing the river"),
+                    ItemContent.User("Who wrote it?"),
+                    command,
+                    reply.copy(text = "Robin"),
+                )
+                .copy(older = true)
+        val page = ConversationPage(source, mode = ReaderMode.MINIMAL, created = 900L)
+        val rows = page.shown(true, false)
+        assertEquals(listOf("i2", "i0", "i4", "i5", "i6", "i7"), rows.map { it.item.id })
+        assertEquals(listOf("i0", "i3"), rows[1].steps.map { it.id })
+        assertEquals(listOf("i6"), rows[4].steps.map { it.id })
     }
 
     @Test

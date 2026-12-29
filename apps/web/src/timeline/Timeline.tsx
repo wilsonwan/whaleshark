@@ -9,7 +9,7 @@ import { GuestEye } from "../guests";
 import { MessageActionsContext, useMessageActions, WentBack } from "../going-back";
 import { composerColumn, machineOf, sessionDraft, SelectionBar, useWordActions } from "../composer";
 import { conversationRows, withTurnWork } from "./conversation-rows";
-import { markedTurnsFrom, readerRows, turnNames } from "./reader";
+import { importedQuestions, readerRows, turnNames } from "./reader";
 import { useSavedSetting } from "../saved-settings";
 import { DockedLimit, FailedEnd } from "./FailedEnd";
 import { FolderRecoveryCard } from "../projects";
@@ -447,29 +447,20 @@ export function Timeline({
   const { seen, clear: clearNew } = useNewLine(session, { visible, isAtEnd: atLatest, newest });
   const isInProject = !!session.mission;
   const hasOlder = view.timeline.hasOlder;
-  const previousMarkedFrom = useRef<number>(Infinity);
-  const markedFrom = useMemo(
-    () =>
-      mode === "Minimal"
-        ? markedTurnsFrom(all, session.created, hasOlder, previousMarkedFrom.current)
-        : undefined,
-    [mode, all, session.created, hasOlder],
-  );
-  useLayoutEffect(() => {
-    if (markedFrom !== undefined) previousMarkedFrom.current = markedFrom;
-  }, [markedFrom]);
   const moments = useMemo(
     () => (isInProject ? { earlier: fold ? all.slice(0, fold.from) : [], hasOlder, seen } : null),
     [isInProject, all, fold, hasOlder, seen],
   );
   const shown = useMemo(() => {
+    const questions =
+      mode === "Minimal" ? importedQuestions(all, session.created, hasOlder) : undefined;
     const rows = conversationRows({
       items:
         mode !== "Minimal" && running.size ? items.filter((item) => !running.has(item)) : items,
       mode,
       active,
       rested,
-      markedFrom,
+      questions,
       steps: !areStepsHidden,
       names,
       requestSeq,
@@ -478,11 +469,12 @@ export function Timeline({
       made,
       moments,
     });
-    return keepRows(mode === "Minimal" ? withTurnWork(rows, all, fold?.from, markedFrom) : rows);
+    return keepRows(mode === "Minimal" ? withTurnWork(rows, all, fold?.from, questions) : rows);
   }, [
     keepRows,
     all,
-    markedFrom,
+    session.created,
+    hasOlder,
     fold,
     items,
     running,
