@@ -92,6 +92,7 @@ export const lucideIcons = {
   listChecks: "list-checks",
   lockKeyhole: "lock-keyhole",
   logIn: "log-in",
+  logOut: "log-out",
   maximize2: "maximize-2",
   messageCircleQuestionMark: "message-circle-question-mark",
   messageSquare: "message-square",

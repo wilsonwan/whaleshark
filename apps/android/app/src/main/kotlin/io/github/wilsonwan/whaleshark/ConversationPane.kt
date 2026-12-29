@@ -361,6 +361,7 @@ private fun ConversationBody(
                             if (controls.answered && !asked && summary == null)
                                 NextPill(controls, nextRequest)
                             thread?.let { ThreadBar(sessions.missions.threads, it) }
+                            val ring = rememberUsageRing(sessions, row, openSession)
                             Composer(
                                 controls,
                                 session,
@@ -378,6 +379,7 @@ private fun ConversationBody(
                                         inProject = row.owner is MissionOf,
                                     )
                                 else null,
+                                ring,
                             ) {
                                 store?.snapshot?.value?.items?.lastOrNull()?.seq ?: 0
                             }
@@ -434,7 +436,8 @@ private fun ConversationBody(
                 stepsOpen = false
             }
         if (sessions != null) RowFailure(sessions.rowActions)
-        if (row?.session?.mission != null) ThreadFailure(sessions?.missions?.threads)
+        val acts = sessions?.missions?.threads
+        if (row?.session?.mission != null || acts?.failed == row?.id) ThreadFailure(acts)
         val step = menu
         if (step != null && row != null)
             SessionMenu(

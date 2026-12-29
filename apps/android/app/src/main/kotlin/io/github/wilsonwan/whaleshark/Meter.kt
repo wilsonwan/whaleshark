@@ -20,7 +20,7 @@ import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 import kotlinx.coroutines.delay
 
-private const val LOW_PERCENT = 15
+internal const val LOW_PERCENT = 15
 
 /** An amount with its name, a bar from 0 to 1 and a muted [note] under it. */
 @Composable

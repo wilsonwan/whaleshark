@@ -40,8 +40,21 @@ data class UsageFigures(
         get() = reportedCostMicros + estimatedCostMicros
 }
 
-/** [model] is null for the agent's default model. */
-data class UsedModel(val agent: String, val model: String?)
+data class ModelTokens(
+    val input: BigInteger,
+    val output: BigInteger,
+    val cacheRead: BigInteger,
+    val cacheWrite: BigInteger,
+) {
+    val tokens: BigInteger
+        get() = input + output + cacheRead + cacheWrite
+}
+
+/**
+ * [model] is null for the agent's default model, and [tokens] is null from servers that name only
+ * the models.
+ */
+data class UsedModel(val agent: String, val model: String?, val tokens: ModelTokens? = null)
 
 sealed interface UsageRow {
     val figures: UsageFigures
@@ -202,7 +215,19 @@ internal fun readFigures(f: Fields) =
     )
 
 internal fun readUsedModel(f: Fields) =
-    UsedModel(f.agent("agent"), f.orNull("model", ::readModelId))
+    UsedModel(
+        f.agent("agent"),
+        f.orNull("model", ::readModelId),
+        f.optional("tokens") { value, path -> readTokens(Fields(readObject(value, path), path)) },
+    )
+
+private fun readTokens(f: Fields) =
+    ModelTokens(
+        f.amount("input"),
+        f.amount("output"),
+        f.amount("cacheRead"),
+        f.amount("cacheWrite"),
+    )
 
 private fun readRow(f: Fields): UsageRow {
     val figures = readFigures(f)

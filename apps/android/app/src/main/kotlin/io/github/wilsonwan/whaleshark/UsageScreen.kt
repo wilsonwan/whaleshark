@@ -82,12 +82,12 @@ private fun usageNames(): (String) -> String {
     }
 }
 
-private class MixPart(
+internal class MixPart(
     val label: String,
     val color: ColorToken,
 )
 
-private val mix =
+internal val mix =
     listOf(
         MixPart("Input", ColorTokens.usageInput),
         MixPart("Output", ColorTokens.usageOutput),
@@ -543,7 +543,7 @@ private fun Headline(
     }
 }
 
-private val swatch = RoundedCornerShape(4.dp)
+internal val swatch = RoundedCornerShape(4.dp)
 
 @Composable
 private fun AgentAmount(agent: String, value: String) {

@@ -34,6 +34,7 @@ const val MISSION_MESSAGES = "mission-messages"
 const val MISSION_RESTART = "mission-restart"
 const val MISSION_SUGGESTIONS = "mission-suggestions"
 const val MISSION_FOLDER_ASKS = "mission-folder-asks"
+const val MISSION_MOVES = "mission-moves"
 
 /** How much a mission notifies. */
 enum class MissionNotices(val wire: String) {
@@ -684,6 +685,11 @@ object Missions {
             }
         }
     private val changingTask = SessionMethod("missions.changeTask") { Unit }
+    private val addingSession =
+        SessionMethod("missions.addSession") {
+            readMissionId(it.required("thread"), it.at("thread"))
+        }
+    private val takingOut = SessionMethod("missions.takeOut") { Unit }
     private val undoingRules =
         SessionMethod("missions.undoRules") { readMission(it.fields("mission")) }
     private val archiving = SessionMethod("missions.archive") { readMission(it.fields("mission")) }
@@ -714,6 +720,8 @@ object Missions {
             changingThread,
             startingThreads,
             changingTask,
+            addingSession,
+            takingOut,
             undoingRules,
             archiving,
             pausing,
@@ -912,6 +920,27 @@ object Missions {
                 put("task", task)
                 before?.let { put("ifUnchanged", it) }
             },
+        )
+
+    /**
+     * Makes the [session] a thread and gives the id of that thread, also when it is one already.
+     * Without [lowerMode] the server refuses with `mode_too_high` a session that may do more than
+     * the mission allows. Only for a server with [MISSION_MOVES], as the one below.
+     */
+    fun addSession(id: String, session: String, lowerMode: Boolean = false) =
+        SessionCall(
+            addingSession,
+            call(id) {
+                put("session", entityId(session))
+                if (lowerMode) put("lowerMode", true)
+            },
+        )
+
+    /** Takes a thread out that was moved in. */
+    fun takeOut(id: String, thread: String) =
+        SessionCall(
+            takingOut,
+            call(id) { put("thread", thread.also { require(isMissionId(it)) }) },
         )
 
     /**

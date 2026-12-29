@@ -141,6 +141,7 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
         }
     val wanted = desk?.wantedTab ?: chosen
     var choosing by rememberSaveable { mutableStateOf(false) }
+    var showsUsage by rememberSaveable { mutableStateOf(false) }
     val files = rememberLibraryTab(source, id, row, doors, now)
     val tab = if (files == null && wanted == MissionTab.FILES) MissionTab.THREADS else wanted
     val inFiles = tab == MissionTab.FILES
@@ -170,7 +171,14 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
         menu =
             if (row == null || desk == null || own == null) emptyList()
             else
-                missionMenu(row, desk, source.connected != null && !desk.busy, doors, own) {
+                missionMenu(
+                    row,
+                    desk,
+                    source.connected != null && !desk.busy,
+                    doors,
+                    own,
+                    { showsUsage = true },
+                ) {
                     choosing = true
                 },
         actions =
@@ -268,6 +276,8 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
         if (inFiles && files != null) LibraryPlus(files, doors.change)
     }
     if (files != null) LibrarySheets(files.host)
+    if (showsUsage && row != null && sessions != null)
+        MissionUsageSheet(sessions, id, { showsUsage = false }, doors.session)
     if (choosing && row != null && desk != null)
         NoticesSheet(
             row.notify,
@@ -312,10 +322,12 @@ private fun missionMenu(
     able: Boolean,
     doors: MissionDoors,
     own: OwnChoices,
+    usage: () -> Unit,
     notices: () -> Unit,
 ): List<MenuEntry> {
     val level = row.notify?.let { noticesEntry(it, able, "project-notices", notices) }
-    if (row.archivedAt != null) return listOfNotNull(level, own.restart, own.archive)
+    val used = MenuEntry(USAGE_LABEL, LineIcons.chartColumn, tag = "project-usage", act = usage)
+    if (row.archivedAt != null) return listOfNotNull(level, used, own.restart, own.archive)
     return own.entries +
         listOfNotNull(
             MenuEntry(
@@ -326,6 +338,7 @@ private fun missionMenu(
                 act = doors.change ?: {},
             ),
             level,
+            used,
             own.restart,
             own.archive,
         )

@@ -53,7 +53,11 @@ private fun ThreadUndoLine(machine: MachineSessions) {
             done.text,
             "Undo",
             "undo",
-            (if (isResolved) ThreadAct.RESOLVE else ThreadAct.RENAME).icon,
+            when (done) {
+                is ThreadDone.Resolved -> ThreadAct.RESOLVE
+                is ThreadDone.Named -> ThreadAct.RENAME
+                is ThreadDone.Left -> ThreadAct.TAKE_OUT
+            }.icon,
             dismiss = acts::dismissDone,
             announced = true,
             enabled = machine.connection != null,

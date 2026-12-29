@@ -224,6 +224,7 @@ private fun ColumnScope.Main(
         }
         SheetGroup {
             for (one in thread.offers) {
+                if (one == ThreadAct.TAKE_OUT) TakeOutRow(thread, act)
                 if (one != ThreadAct.SUGGEST && !(marksRead && one in marksThread)) continue
                 MenuRow(one.label, one.icon, "thread-${one.name}", thread.able(one)) { act(one) }
             }
@@ -299,10 +300,25 @@ internal fun ColumnScope.ThreadName(acts: ThreadActs, thread: ThreadShown, dismi
 internal fun ThreadShown.keeps(action: RowAction) =
     action != RowAction.RENAME && action != RowAction.SUGGEST || ThreadAct.RENAME in offers
 
+@Composable
+private fun TakeOutRow(thread: ThreadShown, act: (ThreadAct) -> Unit) {
+    val one = ThreadAct.TAKE_OUT
+    MenuRow(
+        one.label,
+        one.icon,
+        "thread-${one.name}",
+        thread.able(one),
+        detail = STAYS_IN_PROJECT.takeIf { thread.now.movedIn == false },
+    ) {
+        act(one)
+    }
+}
+
 /** What the menu of the thread's own session has at its top. */
 @Composable
 internal fun ThreadRows(thread: ThreadShown, act: (ThreadAct) -> Unit) {
     for (one in thread.offers) {
+        if (one == ThreadAct.TAKE_OUT) TakeOutRow(thread, act)
         if (one !in endsThread && one !in pinsThread) continue
         MenuRow(one.label, one.icon, "thread-${one.name}", thread.able(one)) { act(one) }
         if (one == ThreadAct.RESOLVE)

@@ -109,6 +109,7 @@ class ScriptedMissions {
             session: String? = null,
             mission: String = "shop",
             createdAt: Long = 1,
+            origin: String = "coordinator",
         ) = buildJsonObject {
             put("id", id(id))
             put("seq", 1)
@@ -120,7 +121,7 @@ class ScriptedMissions {
                 put("since", createdAt)
                 put("session", session)
                 put("about", "")
-                put("origin", "coordinator")
+                put("origin", origin)
                 put("resolvedAt", createdAt.takeIf { state == "resolved" })
                 put("resolvedBy", "coordinator".takeIf { state == "resolved" })
                 put("createdAt", createdAt)

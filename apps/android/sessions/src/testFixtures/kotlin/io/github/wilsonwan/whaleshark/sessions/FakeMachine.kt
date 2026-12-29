@@ -20,6 +20,7 @@ import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.MISSIONS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_LIBRARY
 import io.github.wilsonwan.whaleshark.protocol.MISSION_LOOKS
+import io.github.wilsonwan.whaleshark.protocol.MISSION_MOVES
 import io.github.wilsonwan.whaleshark.protocol.MISSION_NAMES
 import io.github.wilsonwan.whaleshark.protocol.MISSION_RESTART
 import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_NAMES
@@ -340,6 +341,7 @@ class FakeMachine(
     val usage = ScriptedUsage()
     val schedules = ScriptedSchedules()
     val missions = ScriptedMissions()
+    val moves = ScriptedMoves()
     val forge by lazy { ScriptedForge() }
     /** How many favourite models the server keeps. */
     var favoriteLimit = 50
@@ -1159,6 +1161,17 @@ class FakeMachine(
             if (!missions.changeThread(mission, thread, resolved)) return refused("not_found")
             resolveThread(thread, resolved)
             return ok()
+        }
+        if (call.method == "missions.addSession" || call.method == "missions.takeOut") {
+            if (MISSION_MOVES !in features) return refused("unknown_method")
+            val (result, changed) =
+                try {
+                    moves.respond(call.method, params, entries) ?: return refused("not_found")
+                } catch (e: ScriptedLibrary.Refused) {
+                    return Reply.Failure(call.id, ReplyError(e.code, e.message.orEmpty()))
+                }
+            changed.forEach { change(it) }
+            return ok(result)
         }
         if (call.method.startsWith("missions.")) {
             val (result, changed) =

@@ -440,7 +440,7 @@ private fun Stepper(
     }
 
 /** A null model is the default, which has no level of its own. */
-private fun ModelChoice.asMissionAgent(agent: String) =
+internal fun ModelChoice.asMissionAgent(agent: String) =
     MissionAgent(agent, model, level.takeIf { model != null })
 
 @Composable
