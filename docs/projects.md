@@ -261,10 +261,10 @@ line to read the words, and **Show the chat** to go to the coordinator.
 When you say that you want to agree before work starts, this holds for all later tasks too. Take it
 back with a message such as "from now on just start".
 
-When a message is meant for a thread, the coordinator passes it on in your own words, with your files.
-In the thread it looks like a message of yours, with **Passed on from the project chat** below it. If
-the coordinator added something, press **The coordinator added** to read that. Such a message never
-answers a permission for you.
+When your message has one subject, the coordinator passes it on to the thread in your own words, with
+your files. A new thread begins with them too. In the thread it looks like a message of yours, with
+**Passed on from the project chat** below it. If the coordinator added something, press **The
+coordinator added** to read that. Such a message never answers a permission for you.
 
 If you go back in the chat or change a message there, the threads that were started after it stay and
 work on. The coordinator hears of them and goes on in them.

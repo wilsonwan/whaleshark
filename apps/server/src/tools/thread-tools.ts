@@ -28,8 +28,18 @@ const id = missionIdSchema.length(22);
 
 /** What a message to a thread is made of. */
 const messageInput = {
-  text: textInput(maxForwardedMessageLength).regex(/\S/u).optional(),
-  personsWords: z.boolean().optional(),
+  personsWords: z
+    .boolean()
+    .optional()
+    .describe(
+      "Pass on the person's message with its files, word for word. Set it when their message has one subject.",
+    ),
+  text: textInput(maxForwardedMessageLength)
+    .regex(/\S/u)
+    .optional()
+    .describe(
+      "With personsWords, a note of what the thread cannot know, left out when there is nothing. Without, the whole message in your words.",
+    ),
   begins: z.string().min(3).max(100).regex(/\S/u).optional(),
   wakeMe: z.boolean().optional(),
 };
@@ -261,7 +271,7 @@ export const threadTools = [
   tool({
     name: "mission_start_session",
     title: "Start a thread",
-    description: `For the coordinator of a project: start a thread for a new subject with a title, or for work in the plan with its part. The task goes in text as the first message. For a suggestion that the person said yes to, its id as part is enough: text and all that you leave out comes from the suggestion. ${personsWordsHelp} The thread gets the goal, rules and memory by itself, and at most your permissions. It uses the agent and model that the person chose for the project; give others only when the person wants them for this task. folder takes the name or the id of a folder of the project. ${wakeMeHelp} Refused while as many threads work as the person allows: a task with a title is then kept in the plan. You are woken when there is news.`,
+    description: `For the coordinator of a project: start a thread for a new subject with a title, or for work in the plan with its part. When the person's message has one subject, begin the thread with personsWords, also when it says things like “in a new thread”: it gets their latest message with its files, word for word, or with begins, its first words, an earlier one. text is then a note of what else it has to know: what “the first of them” means, how to commit, which files belong to others. Write the task yourself only when the message has several subjects or the work does not come from one. For a suggestion that the person said yes to, its id as part is enough. The thread gets the goal, rules and memory by itself, and at most your permissions. Give another agent or model only when the person wants it for this task. folder takes the name or the id of a folder. ${wakeMeHelp} Refused without room: a task with a title is then kept in the plan. You are woken when there is news.`,
     input: startInput,
     askFirst: true,
     run: start,
