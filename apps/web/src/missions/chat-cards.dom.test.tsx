@@ -298,9 +298,10 @@ describe("the keyboard", () => {
       ["{ArrowUp}", "Green"],
       ["{Home}", "Blue"],
       ["{ArrowUp}", "Blue"],
+      // Ctrl and a number goes to a session of the list, which has no third one here.
+      ["{Control>}3{/Control}", "Blue"],
       ["{End}", "Orange"],
       ["{Escape}", "Orange"],
-      ["{Control>}1{/Control}", "Orange"],
       ["{Alt>}1{/Alt}", "Orange"],
     ] as const) {
       await user.keyboard(key);
