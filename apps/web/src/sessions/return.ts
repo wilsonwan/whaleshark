@@ -1,4 +1,3 @@
-import { showSession, splitId, type SessionSource, type SourceState } from "../sessions";
 import {
   currentView,
   getHistory,
@@ -6,7 +5,10 @@ import {
   showView,
   subscribeHistory,
   type View,
-} from "./history";
+} from "../history";
+import type { SessionSource, SourceState } from "./data";
+import { showSession } from "./open";
+import { splitId } from "./whole-id";
 
 export const openPlaceKey = "whaleshark.open-place";
 /** After this long the person has begun something else, and the place no longer opens. */

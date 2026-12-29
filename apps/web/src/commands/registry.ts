@@ -25,7 +25,17 @@ import {
 import { canCompact } from "../agent-line/compact";
 export { openAfterSend } from "../requests/navigation";
 import { focusRequestAfterPalette, hasNextRequest, openNextRequest } from "../requests/navigation";
-import { commandSource, entryNamed, families, runningBelow, hasFeature, ready } from "../sessions";
+import {
+  commandSource,
+  entryNamed,
+  families,
+  hasFeature,
+  displayTitle,
+  isCoordinatorChat,
+  ready,
+  runningBelow,
+} from "../sessions";
+import { plainText } from "../git";
 import { stopAgent } from "../composer/StopDialog";
 import { actOnOpenSession, canActOnOpenSession } from "../sessions/open-actions";
 import { sessionDraft } from "../composer/drafts";
@@ -74,7 +84,12 @@ import {
 import { showsDark, systemDark } from "../theme";
 import { projectOnPage, toggleProjectPane } from "../layout";
 import { toggleSidebar, toggleTools } from "../layout/layout";
-import { agentRunning, cleanupTarget, openedSession } from "../sessions/current";
+import {
+  agentRunning,
+  cleanupTarget,
+  currentConversation,
+  openedSession,
+} from "../sessions/current";
 import {
   getOverlays,
   openAddProject,
@@ -132,6 +147,23 @@ function cliTarget() {
     .getState()
     ?.projects.find((p) => p.id === project && p.machine === machine && !p.withoutFolder)?.path;
   return { source, folder };
+}
+
+const runningBelowCurrent = () => {
+  const current = currentConversation();
+  return (
+    !!current &&
+    runningBelow(families(current.source.getState()?.sessions), current.session.id).length > 0
+  );
+};
+
+/** Whom a command acts on. Undefined on the page of a session, where nobody else can be meant. */
+function namedTarget() {
+  const session = currentConversation()?.session;
+  if (!session || openedSession()) return;
+  return isCoordinatorChat(session.id)
+    ? { coordinator: true, name: "the coordinator" }
+    : { coordinator: false, name: `“${plainText(displayTitle(session.title))}”` };
 }
 
 const always = () => true;
@@ -462,20 +494,16 @@ const definitions: readonly Command[] = [
   {
     id: "session.stop",
     get title() {
-      const opened = openedSession();
-      return opened &&
-        runningBelow(families(opened.source.getState()?.sessions), opened.session.id).length
-        ? "Stop the agent and running subagents"
-        : "Stop the agent";
+      const stop = `Stop ${namedTarget()?.name ?? "the agent"}`;
+      return runningBelowCurrent() ? `${stop} and running subagents` : stop;
     },
-    words: ["session", "interrupt", "cancel", "halt", "reply"],
+    words: ["session", "agent", "interrupt", "cancel", "halt", "reply"],
     available: () => {
-      const opened = openedSession();
+      const current = currentConversation();
       return (
-        opened !== null &&
-        ready(opened.source.getConnection()) &&
-        (agentRunning(opened.session) ||
-          runningBelow(families(opened.source.getState()?.sessions), opened.session.id).length > 0)
+        current !== null &&
+        ready(current.source.getConnection()) &&
+        (agentRunning(current.session) || runningBelowCurrent())
       );
     },
     run: stopAgent,
@@ -491,21 +519,27 @@ const definitions: readonly Command[] = [
   },
   {
     id: "session.compact",
-    title: "Compact the conversation",
-    words: ["session", "summarise", "summarize", "context", "shrink", "reduce"],
+    get title() {
+      const target = namedTarget();
+      if (!target) return "Compact the conversation";
+      return target.coordinator
+        ? `Compact the conversation with ${target.name}`
+        : `Compact ${target.name}`;
+    },
+    words: ["session", "conversation", "summarise", "summarize", "context", "shrink", "reduce"],
     available: () => {
-      const opened = openedSession();
+      const current = currentConversation();
       return (
-        opened !== null &&
-        canCompact(opened.session, capabilitiesOf(opened.source, opened.session.agent))
+        current !== null &&
+        canCompact(current.session, capabilitiesOf(current.source, current.session.agent))
       );
     },
     run: () => {
-      const opened = openedSession();
-      if (!opened) return;
-      const { id } = opened.session;
-      const draft = sessionDraft(opened.source, id);
-      void opened.source.compact(id).then((outcome) => {
+      const current = currentConversation();
+      if (!current) return;
+      const { id } = current.session;
+      const draft = sessionDraft(current.source, id);
+      void current.source.compact(id).then((outcome) => {
         if (!outcome.ok) draft.update({ failure: outcome.failure.message });
       });
     },

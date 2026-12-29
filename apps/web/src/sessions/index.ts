@@ -1,6 +1,15 @@
 export { ConversationProject, OriginLine, useOrigin } from "./Origin";
 export { connectionId } from "./connection-id";
-export { commandSource } from "./current";
+export {
+  ConversationSession,
+  currentConversationId,
+  isConversationDrawn,
+  isCoordinatorChat,
+  noteConversationUsed,
+  subscribeCurrentConversation,
+  useDrawnConversation,
+} from "./conversations";
+export { commandSource, currentConversation, openedSession } from "./current";
 export { agentRunning } from "./running";
 export { checkClone, type Clone, type CloneInput, unknownClone } from "./clones";
 export {
@@ -41,6 +50,9 @@ export {
   type TimelineListener,
   useClones,
   useConnection,
+  useFromSource,
+  useMachineRows,
+  sameEntries,
   useSessionReference,
   useSource,
   useSourceState,
@@ -85,6 +97,7 @@ export {
   showSession,
   clearOpeningRead,
 } from "./open";
+export { openPlaceKey, returnToOpenPlace } from "./return";
 export { whenListed } from "./when-listed";
 export {
   appFailures,

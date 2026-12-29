@@ -12,7 +12,14 @@ import { useConversationSession } from "../conversation";
 import { useListAgentsWhenShown } from "../new-session/agents";
 import { visitedProject } from "../new-session/memory";
 import { arrivalWords, NextPill } from "../requests";
-import { useSource, ConversationProject, type Session } from "../sessions";
+import {
+  ConversationProject,
+  ConversationSession,
+  noteConversationUsed,
+  type Session,
+  useDrawnConversation,
+  useSource,
+} from "../sessions";
 import { Timeline, type TimelineHandle } from "../timeline/Timeline";
 import { SummaryPage } from "../session-summary";
 import { ToolsPaneBeside } from "./tools-tab";
@@ -42,6 +49,7 @@ interface SessionViewProps {
   inPlaceOfComposer?: ReactNode;
 }
 
+/** The conversation of a session. Several may be on one page, each of another session. */
 export const SessionView = memo(function SessionView({
   session,
   visible,
@@ -52,6 +60,8 @@ export const SessionView = memo(function SessionView({
   const { machine, id } = session;
   const key = source.forMachine ? id : machine + "/" + id;
   useVisibleSession(visible ? key : undefined);
+  useDrawnConversation({ session: id, visible, coordinates });
+  const use = () => noteConversationUsed(id);
   const devicesSession = useMemo(() => ({ machine, id }), [machine, id]);
   return (
     <ConversationProject.Provider value={session.project}>
@@ -60,14 +70,23 @@ export const SessionView = memo(function SessionView({
           value={{ machine: session.machine, store: source.schedules }}
         >
           <QuickReplies key={id} session={id}>
-            <ToolsPaneBeside.Provider value={!coordinates}>
-              <Conversation
-                session={session}
-                coordinates={coordinates}
-                visible={visible}
-                inPlaceOfComposer={inPlaceOfComposer}
-              />
-            </ToolsPaneBeside.Provider>
+            <ConversationSession.Provider value={id}>
+              <ToolsPaneBeside.Provider value={!coordinates}>
+                <div
+                  data-conversation={id}
+                  className="contents"
+                  onFocusCapture={use}
+                  onPointerDownCapture={use}
+                >
+                  <Conversation
+                    session={session}
+                    coordinates={coordinates}
+                    visible={visible}
+                    inPlaceOfComposer={inPlaceOfComposer}
+                  />
+                </div>
+              </ToolsPaneBeside.Provider>
+            </ConversationSession.Provider>
           </QuickReplies>
         </ConversationSchedules.Provider>
       </DevicesSession.Provider>

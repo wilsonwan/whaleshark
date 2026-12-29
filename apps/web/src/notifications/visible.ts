@@ -1,11 +1,9 @@
 import { useLayoutEffect } from "react";
 
-let visibleKey: string | undefined;
+const visible = new Map<string, number>();
 const listeners = new Set<() => void>();
 
-export function visibleSession() {
-  return visibleKey;
-}
+export const isSessionVisible = (key: string) => visible.has(key);
 
 export function onSessionVisible(listener: () => void) {
   listeners.add(listener);
@@ -17,10 +15,12 @@ export function onSessionVisible(listener: () => void) {
 export function useVisibleSession(key: string | undefined) {
   useLayoutEffect(() => {
     if (key === undefined) return;
-    visibleKey = key;
+    visible.set(key, (visible.get(key) ?? 0) + 1);
     for (const listener of listeners) listener();
     return () => {
-      visibleKey = undefined;
+      const left = visible.get(key)! - 1;
+      if (left) visible.set(key, left);
+      else visible.delete(key);
     };
   }, [key]);
 }

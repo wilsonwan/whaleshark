@@ -24,7 +24,7 @@ import {
   ready,
   useConnection,
   useSource,
-  useSourceState,
+  useFromSource,
   type AgentCapabilities,
   type Outcome,
   type QueueEntry,
@@ -95,7 +95,7 @@ export function WaitingMessages({
   const canAct = hasFeature(connection, queueActionsFeature);
   const { failure, expect, reread } = queue;
   const running = agentRunning(session);
-  const quick = useSourceState()?.settings?.quickReplies;
+  const quick = useFromSource((state) => state?.settings?.quickReplies);
   const enabled =
     capabilities.sideChat &&
     capabilities.steer &&

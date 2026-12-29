@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -138,12 +139,15 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
     },
     [desktop, run],
   );
-  const cancelInstall: Setup["cancelInstall"] = (id) => {
-    const token = pending.current.get(id);
-    void desktop.setup?.cancelInstall(id).then((result) => {
-      if (!result.ok && token && pending.current.get(id) === token) patch(id, { result });
-    });
-  };
+  const cancelInstall = useCallback<Setup["cancelInstall"]>(
+    (id) => {
+      const token = pending.current.get(id);
+      void desktop.setup?.cancelInstall(id).then((result) => {
+        if (!result.ok && token && pending.current.get(id) === token) patch(id, { result });
+      });
+    },
+    [desktop, patch],
+  );
   const states = useRef(new Map<string, string>());
   useLayoutEffect(() => {
     const next = new Map(machines.map((m) => [m.id, route(m)]));
@@ -206,24 +210,22 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
     const timer = setTimeout(() => setTurn((count) => count + 1), Math.min(...rests));
     return () => clearTimeout(timer);
   }, [machines, rows, turn]);
-  return (
-    <SetupContext.Provider
-      value={{
-        desktop,
-        rows,
-        run,
-        ready,
-        cancelInstall,
-        install,
-        dismiss: (id) => {
-          if (rows[id]?.installFailed === "replace") void desktop.setup?.dismissInstall?.(id);
-          patch(id, { result: undefined, installFailed: false });
-        },
-      }}
-    >
-      {children}
-    </SetupContext.Provider>
+  const setup = useMemo(
+    (): Setup => ({
+      desktop,
+      rows,
+      run,
+      ready,
+      cancelInstall,
+      install,
+      dismiss: (id) => {
+        if (rows[id]?.installFailed === "replace") void desktop.setup?.dismissInstall?.(id);
+        patch(id, { result: undefined, installFailed: false });
+      },
+    }),
+    [desktop, rows, run, ready, cancelInstall, install, patch],
   );
+  return <SetupContext.Provider value={setup}>{children}</SetupContext.Provider>;
 }
 export function useSetupRows() {
   return useContext(SetupContext).rows;

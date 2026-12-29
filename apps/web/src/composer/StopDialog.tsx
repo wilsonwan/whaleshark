@@ -8,13 +8,15 @@ import {
   type SessionSource,
 } from "../sessions";
 import { useLayoutEffect, useState } from "react";
-import { agentRunning, openedSession } from "../sessions/current";
+import { agentRunning, currentConversation, listedSession } from "../sessions/current";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { asksFirst } from "../settings/confirmations";
 import { machineOf, sessionDraft } from "./drafts";
 
-let ask: ((source: SessionSource, id: string, hold: string) => void) | null = null;
+type Ask = (source: SessionSource, id: string, hold: string) => void;
+
+const mounted = new Set<Ask>();
 
 function stop(source: SessionSource, id: string) {
   const draft = sessionDraft(source, id);
@@ -36,10 +38,10 @@ function heldWork(source: SessionSource, connection: ConnectionStatus, id: strin
 }
 
 export function captureStopTarget() {
-  const opened = openedSession();
+  const opened = currentConversation();
   const connection = opened?.source.getConnection();
   return () => {
-    const current = openedSession();
+    const current = currentConversation();
     return (
       !!current &&
       current.source === opened?.source &&
@@ -49,14 +51,17 @@ export function captureStopTarget() {
   };
 }
 
-export function stopAgent() {
-  const opened = openedSession();
-  if (!opened) return;
-  const { source, session } = opened;
-  const hold = heldWork(source, source.getConnection(), session.id);
+/** Stops the agent of a session, once the person agrees where that ends held work. */
+export function stopSession(source: SessionSource, id: string) {
+  const hold = heldWork(source, source.getConnection(), id);
   if (hold === undefined) return;
-  if (hold !== null && asksFirst("stopAgent")) ask?.(source, session.id, hold);
-  else stop(source, session.id);
+  if (hold !== null && asksFirst("stopAgent")) for (const ask of mounted) ask(source, id, hold);
+  else stop(source, id);
+}
+
+export function stopAgent() {
+  const current = currentConversation();
+  if (current) stopSession(current.source, current.session.id);
 }
 
 export function StopDialog({ session, machine }: { session: string; machine: string }) {
@@ -69,12 +74,13 @@ export function StopDialog({ session, machine }: { session: string; machine: str
     heldWork(source, connection, session) === asked.hold;
   const close = () => setAsked(null);
   useLayoutEffect(() => {
-    ask = (target, id, hold) => {
+    const ask: Ask = (target, id, hold) => {
       if (source === target && session === id && source.getConnection() === connection)
         setAsked({ connection, hold });
     };
+    mounted.add(ask);
     return () => {
-      ask = null;
+      mounted.delete(ask);
     };
   }, [source, session, connection]);
   useLayoutEffect(() => {
@@ -82,15 +88,13 @@ export function StopDialog({ session, machine }: { session: string; machine: str
   }, [asked, open]);
   const confirm = () => {
     close();
-    const current = openedSession();
     if (
       open &&
-      current?.session.id === session &&
-      machineOf(current.source.getConnection()) === machine &&
-      current.source === source &&
+      listedSession(session)?.source === source &&
+      machineOf(source.getConnection()) === machine &&
       heldWork(source, connection, session) === asked.hold
     )
-      stop(current.source, session);
+      stop(source, session);
   };
   return (
     <Dialog

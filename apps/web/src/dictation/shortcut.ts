@@ -1,37 +1,47 @@
 import { eventKey, type KeyEventLike } from "../commands/shortcuts";
 import { readSavedSetting } from "../saved-settings/store";
+import { currentConversationId } from "../sessions";
 
-/** Where the shortcut goes: to the field with the focus, else the one on the page, else what still listens. */
+/**
+  Where the shortcut goes: to the field with the focus, else the one on the page, else what still
+  listens. Of several on the page, that of the current conversation comes first.
+*/
 type Rank = "focused" | "page" | "away";
 
-interface Control {
+export interface DictationControl {
   start: () => void;
   listening: () => boolean;
   finish: () => void;
   rank: Rank;
+  /** The session whose message box it is. */
+  session?: string;
 }
 
-const mounted: Control[] = [];
+const mounted: DictationControl[] = [];
 const ranks: readonly Rank[] = ["focused", "page", "away"];
 
 function current() {
   for (const rank of ranks) {
-    const control = mounted.findLast((entry) => entry.rank === rank);
+    const ranked = mounted.filter((entry) => entry.rank === rank);
+    const session = rank === "page" ? currentConversationId() : null;
+    const own =
+      session === null ? undefined : ranked.findLast((entry) => entry.session === session);
+    const control = own ?? ranked.at(-1);
     if (control) return control;
   }
   return undefined;
 }
 
-function toggle(control: Control) {
+export function toggleControl(control: DictationControl) {
   if (control.listening()) control.finish();
   else control.start();
 }
 
 let stopHolding: (() => void) | undefined;
 
-function hold(control: Control, pressed: KeyEventLike) {
+function hold(control: DictationControl, pressed: KeyEventLike) {
   const mode = readSavedSetting("dictation.shortcut");
-  if (mode === "toggle") return toggle(control);
+  if (mode === "toggle") return toggleControl(control);
   stopHolding?.();
   const running = control.listening();
   const since = Date.now();
@@ -63,7 +73,7 @@ export const canDictate = () => mounted.length > 0;
 
 export function toggleDictation() {
   const control = current();
-  if (control) toggle(control);
+  if (control) toggleControl(control);
 }
 
 export function pressDictation(event: KeyEventLike) {
@@ -75,7 +85,7 @@ export function pressDictation(event: KeyEventLike) {
   Lets the shortcut reach a field, or a dictation whose field is away. A shortcut held down
   finishes what it started, also once the field is gone. Returns what ends it.
 */
-export function registerDictation(control: Control) {
+export function registerDictation(control: DictationControl) {
   mounted.push(control);
   return () => {
     const at = mounted.indexOf(control);

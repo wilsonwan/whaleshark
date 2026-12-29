@@ -234,7 +234,7 @@ function follow(focused = false, supported = true) {
   const machines = fakeMachines([local, remote]);
   const store = createMachinesStore(machines.part);
   const end = store.start();
-  const stop = watchNotifications(part, [source], store, () => undefined, vi.fn());
+  const stop = watchNotifications(part, [source], store, () => false, vi.fn());
   return {
     fake,
     source,
@@ -362,7 +362,13 @@ test("two sources keep matching ids separate through a disconnect", async () => 
   const machines = fakeMachines([local, remote]);
   const store = createMachinesStore(machines.part);
   const end = store.start();
-  const stop = watchNotifications(part, [a.source, b.source], store, () => key, vi.fn());
+  const stop = watchNotifications(
+    part,
+    [a.source, b.source],
+    store,
+    (other) => other === key,
+    vi.fn(),
+  );
   await settle();
   await directory(a.fake, [sessionEntity(id, 1, needs)]);
   await snapshot(a.fake, [waiting]);
@@ -530,7 +536,7 @@ test("the merged directory delivers events, clicks and badge counts outside the 
   const store = createMachinesStore(machines.part);
   const source = mergedSource(store, (row) => (row.id === "local" ? a.source : b.source));
   const end = store.start();
-  const stop = watchNotifications(part, [source.root], store, () => undefined, vi.fn());
+  const stop = watchNotifications(part, [source.root], store, () => false, vi.fn());
   await settle();
   for (const { fake } of [a, b]) {
     await directory(fake, [sessionEntity(id, 1, needs)]);
@@ -664,7 +670,7 @@ test("a saved disabled badge starts clear even with sessions already present and
   part.setBadge.mockResolvedValue(true);
   await settle();
   await directory(fake, [sessionEntity(id, 1, needs)]);
-  const stop = watchNotifications(part, [source], null, () => undefined, vi.fn());
+  const stop = watchNotifications(part, [source], null, () => false, vi.fn());
   await settle();
   await snapshot(fake, [waiting]);
   fake.changed(1, "e", 1, 2, [sessionEntity("other", 2, needs)]);
@@ -699,7 +705,7 @@ test("only the latest live badge write reports support, even when the count retu
     .mockResolvedValueOnce(true)
     .mockReturnValueOnce(last.promise);
   const support = notificationSupport(part);
-  const stop = watchNotifications(part, [source], null, () => undefined, vi.fn());
+  const stop = watchNotifications(part, [source], null, () => false, vi.fn());
   await settle();
   await directory(fake, [sessionEntity(id, 1, needs)]);
   writeSavedSetting("notify.badge", false);
@@ -1092,7 +1098,7 @@ test("two connected computers are named", async () => {
   const { part } = bridge();
   const store = createMachinesStore(fakeMachines([local, remote]).part);
   const end = store.start();
-  const stop = watchNotifications(part, [a.source, b.source], store, () => undefined, vi.fn());
+  const stop = watchNotifications(part, [a.source, b.source], store, () => false, vi.fn());
   await settle();
   for (const { fake } of [a, b]) {
     await directory(fake, [sessionEntity(id, 1, done)]);
@@ -1128,7 +1134,7 @@ async function twoComputers() {
     device: async () => ({ name: "Desk", key: ownDeviceKey }),
   });
   const end = store.start();
-  const stop = watchNotifications(part, [a.source, b.source], store, () => undefined, vi.fn());
+  const stop = watchNotifications(part, [a.source, b.source], store, () => false, vi.fn());
   await settle();
   for (const { fake } of [a, b]) {
     await directory(fake, []);

@@ -175,6 +175,18 @@ test("the chat holds what was said, and folds reports and the days before", asyn
   expect(await screen.findByText(/200 computers joined/)).toBeTruthy();
 });
 
+test("Stop in the chat stops the coordinator", async () => {
+  const { user, source } = await open();
+  const row = source.getState()!.sessions.find(({ id }) => id === "chat")!;
+  act(() =>
+    source.put({ sessions: [{ ...row, state: "working", workingSince: 1 } as typeof row] }),
+  );
+  const stop = vi.spyOn(source, "stop");
+  await user.click(await screen.findByRole("button", { name: "Stop" }));
+  expect(stop.mock.calls).toEqual([["chat"]]);
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Stop" })).toBeNull());
+});
+
 test("a permission of any session is answered beside the chat", async () => {
   const { user, source } = await open();
   await user.click(await screen.findByRole("button", { name: "Allow" }));

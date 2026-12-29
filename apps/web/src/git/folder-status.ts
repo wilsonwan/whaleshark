@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
-import { agentRunning, folderOwner, useSourceState, type Session } from "../sessions";
+import { agentRunning, folderOwner, useFromSource, type Session } from "../sessions";
 import { gitStoreFor } from "./holder";
 import { branchLine } from "./model";
 import { type GitStatus, useGitConnection, useGitSource } from "./source";
@@ -11,7 +11,7 @@ import { type GitStatus, useGitConnection, useGitSource } from "./source";
 export function useSessionGitStatus(session: Session): GitStatus | null {
   const source = useGitSource();
   const connection = useGitConnection();
-  const { worktree } = folderOwner(session, useSourceState()?.sessions);
+  const worktree = useFromSource((state) => folderOwner(session, state?.sessions).worktree);
   const store = gitStoreFor(source, session.id, worktree?.branch);
   const running = agentRunning(session);
   useEffect(() => {
@@ -33,7 +33,7 @@ export function useSessionGitStatus(session: Session): GitStatus | null {
 
 /** The folder a session works in and the branch it is on, each null while it is not known. */
 export function useSessionFolderStatus(session: Session) {
-  const { worktree } = folderOwner(session, useSourceState()?.sessions);
+  const worktree = useFromSource((state) => folderOwner(session, state?.sessions).worktree);
   const read = useSessionGitStatus(session);
   return {
     folder: read?.folder ?? null,
