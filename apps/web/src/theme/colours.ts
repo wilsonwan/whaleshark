@@ -1,7 +1,8 @@
-import type { ColourTheme as SavedTheme } from "@whaleshark/protocol";
+import type { ColourTheme as SavedTheme, SavedSettingValue } from "@whaleshark/protocol";
 import css from "./tokens.css?raw";
 
 export type ColourTheme = SavedTheme & { terminal?: (string | null)[] };
+export type ChangeColours = SavedSettingValue<"changes.colours">;
 type Scheme = ColourTheme["scheme"];
 type Themes = Record<Scheme, string> & { own: Map<string, ColourTheme> };
 export const fields = ["background", "surface", "text", "accent", "border"] as const;
@@ -126,9 +127,21 @@ export function terminalColours(theme: ColourTheme, background?: string) {
   );
 }
 
-export function derive(theme: ColourTheme) {
+/** What the tokens of added and removed lines are when they do not have their own values. */
+function changeTokens(scheme: Scheme, colours: ChangeColours): Tokens {
+  if (colours === "red-green") return {};
+  return Object.fromEntries(
+    ["bg", "fg", "word"].flatMap((part) => [
+      [`--diff-add-${part}`, originals[scheme][`--diff-blue-${part}`]!],
+      [`--diff-del-${part}`, originals[scheme][`--diff-orange-${part}`]!],
+    ]),
+  );
+}
+
+export function derive(theme: ColourTheme, colours: ChangeColours = "red-green") {
   const { scheme, border } = theme;
-  const base = originals[scheme];
+  const changes = changeTokens(scheme, colours);
+  const base = { ...originals[scheme], ...changes };
   const dark = scheme === "dark";
   const ink = dark ? white : black;
   const paper = dark ? black : white;
@@ -193,6 +206,7 @@ export function derive(theme: ColourTheme) {
   const secondary = (amount: number) => readable(mix(text, surface, amount), ink, textLimit);
   const muted = secondary(0.32);
   const tokens: Tokens = {
+    ...changes,
     "--accent-soft": tint(0.1),
     "--user-msg-bg": tint(0.15),
     ...fills,
@@ -209,7 +223,7 @@ export function derive(theme: ColourTheme) {
   };
   for (const [key, value] of Object.entries(base)) {
     if (
-      /^--(github-|ultracode-|syn-|status-(working|done|error|appr-badge-fg)|highlight-icon|diff-.*-fg)/.test(
+      /^--(github-|ultracode-|syn-|status-(working|done|error|appr-badge-fg)|highlight-icon|diff-(add|del|hunk)-fg)/.test(
         key,
       )
     )
@@ -222,10 +236,16 @@ export function derive(theme: ColourTheme) {
   return { tokens, adjusted, changed: fields.some((key) => adjusted[key] !== theme[key]) };
 }
 
-export function applyColours(root: HTMLElement, themes: Themes) {
+export function applyColours(
+  root: HTMLElement,
+  themes: Themes,
+  colours: ChangeColours = "red-green",
+) {
   const values = (scheme: Scheme) => {
     const theme = chosen(themes, scheme);
-    return theme === presets[scheme][0] ? {} : derive(theme).tokens;
+    return theme === presets[scheme][0]
+      ? changeTokens(scheme, colours)
+      : derive(theme, colours).tokens;
   };
   const light: Tokens = values("light"),
     dark: Tokens = values("dark");

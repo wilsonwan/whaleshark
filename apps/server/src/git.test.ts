@@ -2193,7 +2193,9 @@ describe("files with only whitespace changes", () => {
     mkdirSync(folder);
     const plain = askIn(folder);
     expect((await failure(plain.ask("staged"))).code).toBe(errorCode.notARepository);
-    expect(plain.logs).toEqual([expect.stringMatching(/^git\.whitespaceOnly on project .* failed/)]);
+    expect(plain.logs).toEqual([
+      expect.stringMatching(/^git\.whitespaceOnly on project .* failed/),
+    ]);
   });
 
   test("a merge is compared with its first parent", async () => {
@@ -2248,8 +2250,7 @@ describe("files with only whitespace changes", () => {
             args.includes("--ignore-all-space") === (which === "other changes");
       const maxStdout = which === "files" ? 190 : 45;
       const { ask } = askIn(work, {
-        wrap: (run) => (command) =>
-          run(cuts(command.args) ? { ...command, maxStdout } : command),
+        wrap: (run) => (command) => run(cuts(command.args) ? { ...command, maxStdout } : command),
       });
       const answer = await ask("unstaged");
       expect(answer.more).toBe(true);

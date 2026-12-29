@@ -53,6 +53,7 @@ type GitMethod =
   | "git.diff"
   | "git.commits"
   | "git.baseFiles"
+  | "git.whitespaceOnly"
   | "git.stage"
   | "git.unstage"
   | "git.commit"
@@ -190,6 +191,7 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
     commits: (session, offset) => call("git.commits", { target: { session }, offset }),
     baseFiles: (session, commit): Promise<Outcome<BaseFiles>> =>
       call("git.baseFiles", { target: { session }, ...(commit ? { commit } : {}) }),
+    whitespaceOnly: (session, of) => call("git.whitespaceOnly", { target: { session }, ...of }),
     stage: (session, change): Promise<Outcome<WriteResult>> =>
       call("git.stage", writeParams(session, change), gitWriteTimeoutsMs.stage),
     unstage: (session, change): Promise<Outcome<WriteResult>> =>

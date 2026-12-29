@@ -11,6 +11,7 @@ import {
   stage,
   statusOf,
   unstage,
+  whitespaceOnlyOf,
   type MockRepository,
   type MockRepositoryInit,
 } from "./mock-repository";
@@ -31,6 +32,7 @@ import type {
   PathsChange,
   PullResult,
   PushResult,
+  WhitespaceSide,
   WriteResult,
 } from "./source";
 
@@ -46,6 +48,7 @@ export type GitAction =
   | "diff"
   | "commits"
   | "baseFiles"
+  | "whitespaceOnly"
   | "stage"
   | "unstage"
   | "commit"
@@ -76,6 +79,7 @@ export type GitCall =
     }
   | { action: "commits"; session: string; params: { offset: number } }
   | { action: "baseFiles"; session: string; params: { commit?: string } }
+  | { action: "whitespaceOnly"; session: string; params: WhitespaceSide }
   | { action: "diff"; session: string; params: DiffRequest }
   | { action: "stage" | "unstage"; session: string; params: PathsChange }
   | { action: "commit"; session: string; params: { message: string; all?: boolean } }
@@ -319,6 +323,10 @@ export function createMockGitSource(options: MockGitOptions): MockGitSource {
               ? { base: commit, files: [{ path: "welcome.md", change: "added" }], more: false }
               : baseFilesOf(repository),
           ),
+      ),
+    whitespaceOnly: (session, of) =>
+      run({ action: "whitespaceOnly", session, params: of }, (repository) =>
+        ok({ paths: whitespaceOnlyOf(repository, of.side), more: false }),
       ),
     stage: (session, change) =>
       run<WriteResult>({ action: "stage", session, params: change }, (repository) => {

@@ -31,6 +31,17 @@ export const settingsItems: readonly SettingsItem[] = [
   { page: "general", name: "Code size", terms: "text px" },
   {
     page: "general",
+    name: "Added and removed lines",
+    terms:
+      "changes diff colours colors red green blue orange colour blind color blindness contrast",
+  },
+  {
+    page: "general",
+    name: "How files start",
+    terms: "changes diff files pull request automatic open unfolded folded collapsed expanded",
+  },
+  {
+    page: "general",
     name: "What to show",
     terms: "conversations session mode minimal balanced full progress tool calls",
   },

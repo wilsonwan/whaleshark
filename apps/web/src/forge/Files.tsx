@@ -1,22 +1,47 @@
 import { PullTools } from "./PullActions";
 import { failed } from "../sessions";
 import type { ForgeThread } from "@whaleshark/protocol";
-import { useEffectEvent, useContext, useLayoutEffect, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { ChevronRight } from "lucide-react";
 import { DiffView } from "../diff";
 import { PathText } from "../git/PathText";
 import { plainText } from "../git/paths";
 import { hiddenDiffText, lineCountsText } from "../git/model";
+import { createQueue, type Queue } from "../git/queue";
 import { Markdown } from "../markdown";
+import { useSavedSetting } from "../saved-settings";
 import { Button } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
 import { cx } from "../ui/classes";
+import { ScrollRootContext, useScrollRoot } from "../ui/keep-in-place";
 import { Revealed } from "../ui/Revealed";
+import { SteadyPlace } from "../ui/SteadyPlace";
+import { useNear } from "../ui/use-near";
 import { useRead } from "./reads";
 import type { Reply, Request } from "./source";
 
 type Comparison = NonNullable<Request<"changedFiles">["comparison"]>;
 type Page = Reply<"changedFiles">;
+
+/** How many files that start open are read at the same time. */
+export const filesReadAtOnce = 4;
+
+/** The element that scrolls `element`, or null when that is the window. */
+function scrollerOf(element: HTMLElement) {
+  for (let box = element.parentElement; box; box = box.parentElement)
+    if (/auto|scroll/.test(getComputedStyle(box).overflowY)) return box;
+  return null;
+}
+
 export function appendFiles(previous: Page | undefined, page: Page) {
   const before = previous?.items ?? [];
   const skipped = previous?.unreadable ?? 0;
@@ -54,15 +79,27 @@ export function Files({
     loaded.comparison.base === comparison.base
       ? loaded.page
       : undefined;
-  const [expanded, setExpanded] = useState(new Set<string>());
-  function expand(path: string, open: boolean) {
-    setExpanded((previous) => {
-      const next = new Set(previous);
-      if (open) next.add(path);
-      else next.delete(path);
+  const [start] = useSavedSetting("changes.start");
+  const startsOpen = start === "open";
+  const [queue] = useState(() => createQueue(filesReadAtOnce));
+  /** The files the person opened or folded. */
+  const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(new Map());
+  function fold(path: string, open: boolean | undefined) {
+    setFolds((previous) => {
+      const next = new Map(previous);
+      if (open === undefined) next.delete(path);
+      else next.set(path, open);
       return next;
     });
   }
+  const outer = useScrollRoot();
+  const [scroller, setScroller] = useState(outer);
+  const place = useCallback(
+    (list: HTMLUListElement | null) => {
+      if (list) setScroller(outer ?? scrollerOf(list));
+    },
+    [outer],
+  );
   function read(previous?: Page, restarted = false) {
     const cursor = previous?.next;
     load.read(
@@ -108,22 +145,26 @@ export function Files({
         </p>
       )}
       {page && page.items.length > 0 && (
-        <ul aria-label="Changed files" className="flex flex-col gap-1">
-          {page.items.map((f) => (
-            <File
-              key={f.path}
-              file={f}
-              open={expanded.has(f.path)}
-              setOpen={(open) => expand(f.path, open)}
-              number={number}
-              comparison={comparison}
-              revision={revision}
-              stale={load.stale}
-              threads={threads.filter((t) => !t.outdated && t.path === f.path && t.line !== null)}
-              renderThread={renderThread}
-            />
-          ))}
-        </ul>
+        <ScrollRootContext value={scroller}>
+          <ul ref={place} aria-label="Changed files" className="flex flex-col gap-1">
+            {page.items.map((f) => (
+              <File
+                key={f.path}
+                file={f}
+                chosen={folds.get(f.path)}
+                startsOpen={startsOpen}
+                setOpen={(open) => fold(f.path, open)}
+                queue={startsOpen ? queue : undefined}
+                number={number}
+                comparison={comparison}
+                revision={revision}
+                stale={load.stale}
+                threads={threads.filter((t) => !t.outdated && t.path === f.path && t.line !== null)}
+                renderThread={renderThread}
+              />
+            ))}
+          </ul>
+        </ScrollRootContext>
       )}
     </div>
   );
@@ -131,8 +172,10 @@ export function Files({
 
 function File({
   file: f,
-  open,
+  chosen,
+  startsOpen,
   setOpen,
+  queue,
   number,
   comparison,
   revision,
@@ -141,8 +184,11 @@ function File({
   renderThread,
 }: {
   file: Page["items"][number];
-  open: boolean;
-  setOpen: (open: boolean) => void;
+  /** Whether the person opened or folded the file, and otherwise nothing. */
+  chosen: boolean | undefined;
+  startsOpen: boolean;
+  setOpen: (open: boolean | undefined) => void;
+  queue: Queue | undefined;
   number: number;
   comparison: Comparison;
   revision: number;
@@ -154,6 +200,7 @@ function File({
   const tools = useContext(PullTools);
   const { path } = f;
   const { reviewed, since } = tools?.review(f) ?? { reviewed: false };
+  const open = chosen ?? (startsOpen && !reviewed);
   const [from, setFrom] = useState<string>();
   const onlyNew = since && from === since;
   const name = plainText(path);
@@ -202,7 +249,7 @@ function File({
             onCheckedChange={(next) => {
               setFrom(undefined);
               tools.setReviewed(f, next);
-              if (next) setOpen(false);
+              if (next) setOpen(undefined);
             }}
           />
         )}
@@ -226,6 +273,9 @@ function File({
           since={onlyNew ? since : undefined}
           showWhole={() => setFrom(undefined)}
           path={path}
+          lines={f.additions + f.deletions}
+          queue={queue}
+          unasked={!chosen}
           number={number}
           comparison={comparison}
           revision={revision}
@@ -251,6 +301,9 @@ function FileDiff({
   showWhole,
   since,
   path,
+  lines,
+  queue,
+  unasked,
   number,
   comparison,
   revision,
@@ -261,6 +314,12 @@ function FileDiff({
   showWhole: () => void;
   since?: string;
   path: string;
+  /** How many lines changed. */
+  lines: number;
+  /** Where the reads of files that start open wait for each other. */
+  queue: Queue | undefined;
+  /** Whether nobody opened the file, which is then read only while it is near the view. */
+  unasked: boolean;
   number: number;
   comparison: Comparison;
   revision: number;
@@ -271,28 +330,42 @@ function FileDiff({
   const tools = useContext(PullTools);
   const diff = useRead();
   const [file, setFile] = useState<Reply<"fileDiff">>();
-  const readDiff = useEffectEvent(() =>
-    diff.read(async (forge) => {
-      const response = await forge.fileDiff({
-        number,
-        comparison,
-        path,
-        ...(since && { since }),
-        refresh: true,
-      });
+  const { place, near } = useNear<HTMLDivElement>("continuous");
+  const wanted = near || !unasked;
+  const started = useRef(false);
+  const readDiff = useEffectEvent(() => {
+    started.current = false;
+    diff.read(async (forge, active) => {
+      const ask = async () => {
+        if (!active()) return failed<Reply<"fileDiff">>("");
+        started.current = true;
+        return forge.fileDiff({
+          number,
+          comparison,
+          path,
+          ...(since && { since }),
+          refresh: true,
+        });
+      };
+      const response = await (queue ? queue.run(ask, new AbortController().signal) : ask());
       return response.ok && response.value.diff.path !== path
         ? failed<Reply<"fileDiff">>("The returned diff is for a different file.")
         : response;
-    }, setFile),
-  );
+    }, setFile);
+  });
   const readMissing = useEffectEvent(() => {
-    if (!file) readDiff();
+    if (!file && wanted) readDiff();
   });
   const stopReading = useEffectEvent(() => diff.cancel());
   useLayoutEffect(() => {
     readMissing();
     return () => stopReading();
   }, [revision]);
+  const follow = useEffectEvent(() => {
+    if (!wanted && !started.current) diff.cancel();
+    else if (wanted && !file && !diff.stale && !diff.pending()) readDiff();
+  });
+  useEffect(() => follow(), [wanted]);
   const incremental = since !== undefined && !file?.fallback;
   const markViewed = useEffectEvent(() => tools?.viewed());
   useLayoutEffect(() => {
@@ -301,7 +374,8 @@ function FileDiff({
   const clearTools = useEffectEvent(() => tools?.clear(path));
   useLayoutEffect(() => () => clearTools(), []);
   const waiting = tools?.waiting.filter((comment) => comment.path === path) ?? [];
-  return (
+  const room = `${Math.min(24, 4 + lines * 1.25)}rem`;
+  const body = (
     <>
       {since && (
         <ChangedSince>
@@ -314,7 +388,16 @@ function FileDiff({
       )}
       <section
         aria-label={"Changes in " + plainText(path)}
-        className="@container mb-2 rounded-card border border-line"
+        className={cx(
+          "@container mb-2 rounded-card border border-line",
+          queue && "[content-visibility:auto]",
+        )}
+        style={
+          queue && {
+            containIntrinsicBlockSize: `auto ${room}`,
+            minBlockSize: file || (diff.stale && !diff.busy) ? undefined : room,
+          }
+        }
       >
         {file && lineCountsText(file.added, file.removed) && (
           <p className="sr-only">{lineCountsText(file.added, file.removed)}</p>
@@ -361,6 +444,21 @@ function FileDiff({
       </section>
     </>
   );
+  return (
+    <SteadyPlace change={file} find={nextFile}>
+      <div ref={place}>{body}</div>
+    </SteadyPlace>
+  );
+}
+
+/** The file after this one, when the start of this one is above the view. */
+function nextFile(box: HTMLElement) {
+  const item = box.closest("li");
+  const scroller = item && scrollerOf(item);
+  const next = item?.nextElementSibling;
+  if (!next || !scroller) return null;
+  const top = scroller.getBoundingClientRect().top;
+  return item.getBoundingClientRect().top < top ? { scroller, keep: [next] } : null;
 }
 
 function InView({ children }: { children: ReactNode }) {
