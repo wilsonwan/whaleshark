@@ -144,7 +144,7 @@ internal fun WaitingMessages(
                     if (acts) waiting.send(connection, entry) else act(entry, QueueAction.SEND_NOW)
                 }
                     .takeIf { !session.running || acts && agent?.steer == true },
-            canSend = free && (acts || controls.canRecover),
+            canSend = free && !controls.folderRecovery.blocked && (acts || controls.canRecover),
             remove = { name: String ->
                     if (acts) waiting.remove(connection, entry, time, name)
                     else act(entry, QueueAction.REMOVE)

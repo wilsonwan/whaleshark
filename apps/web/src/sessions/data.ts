@@ -857,13 +857,14 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   setProjectApart: (id: string, apart: boolean) => Promise<Outcome<void>>;
   renameProject: (id: string, name: string) => Promise<Outcome<void>>;
   setProjectArchived: (id: string, archived: boolean) => Promise<Outcome<void>>;
-  /** Whether the project's folder holds something that agents read by themselves. */
   projectMissing: (id: string) => Promise<Outcome<boolean>>;
+  continueWithoutFolder: (session: string, project: string) => Promise<Outcome<string>>;
   relocateProject: (
     id: string,
     path: string,
     confirm?: string,
   ) => Promise<Outcome<Result<"projects.relocate">>>;
+  /** Whether the project's folder holds something that agents read by themselves. */
   holdsSomethingToTrust: (id: string) => Promise<Outcome<boolean>>;
   /** Null lets the project follow its computer again. What is left out stays. */
   setProjectChoices: (id: string, change: ProjectChoices) => Promise<Outcome<void>>;

@@ -4,16 +4,18 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { encodeMessage, type Params } from "@whaleshark/protocol";
+import { encodeMessage, sessionFolderRecoveryFeature, type Params } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
 import { commitAll, git, testGitEnvironment, writeGitWrapper } from "./git-test-support.ts";
 import {
+  addProject,
   connect,
   dataDir,
   entityData,
@@ -24,6 +26,9 @@ import {
   refusal,
   root,
   start,
+  startSession,
+  timeline,
+  turn,
   useSessionServers,
 } from "./test-session-server.ts";
 import { RawClient, type ProtocolClient } from "./test-support.ts";
@@ -277,6 +282,48 @@ test("two requests for one name make one project, and a full server makes no fol
   for (const name of ["fourth", "same"])
     expect((await refused(client, { name })).code, name).toBe("too_many_projects");
   expect(readdirSync(join(home, "projects")).sort()).toEqual(["same", "second", "third"]);
+});
+
+test("a second client sees one session continue without its missing folder and the same binding survives restart", async () => {
+  const server = await start();
+  const before = await connect();
+  const project = await addProject(before);
+  const session = await startSession(before, "fake", project);
+  const other = await startSession(before, "fake", project);
+  const watching = await connect(undefined, sessionFolderRecoveryFeature);
+  expect(await turn(before, session, "first")).toBe("done");
+  renameSync(folder, folder + "-gone");
+  expect(await turn(before, session, "next")).toBe("error");
+  const failed = await timeline(before, session);
+  const { project: id } = await before.client.call("sessions.continueWithoutFolder", {
+    session,
+    project,
+  });
+  for (const peer of [before, watching]) {
+    await peer.waitForEvent(
+      (event) =>
+        event.name === "directory.changed" &&
+        event.data.entities.some(
+          (row) => row.kind === "session" && row.id === session && row.data.project === id,
+        ),
+    );
+    expect(await entityData(peer, "project", id)).toMatchObject({
+      withoutFolder: true,
+      trust: "ask",
+    });
+    expect((await entityData(peer, "session", other)).project).toBe(project);
+  }
+  watching.close();
+  before.close();
+  await stop(server);
+  await start();
+  const after = await connect();
+  expect(await timeline(after, session)).toEqual(failed);
+  expect((await entityData(after, "session", session)).project).toBe(id);
+  if ((await after.client.call("projects.toTrust", { project: id })).holds)
+    await after.client.call("projects.setTrust", { project: id, trust: "trusted" });
+  expect(await turn(after, session, "next")).toBe("done");
+  expect(await turn(after, other, "still missing")).toBe("error");
 });
 
 test("each session without a folder has its own empty place and can move into an empty folder", async () => {

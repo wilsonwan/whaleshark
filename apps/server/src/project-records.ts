@@ -15,6 +15,21 @@ export function rememberPreviousFolder(db: DatabaseSync, project: string, path: 
   );
 }
 
+export function inheritPreviousFolders(
+  db: DatabaseSync,
+  project: string,
+  previous: { id: string; path: string },
+) {
+  const prefix = previousFolderKey(previous.id, "");
+  db.prepare(`INSERT OR IGNORE INTO settings (name, value)
+    SELECT ? || substr(name, length(?) + 1), value FROM settings WHERE instr(name, ?) = 1`).run(
+    previousFolderKey(project, ""),
+    prefix,
+    prefix,
+  );
+  rememberPreviousFolder(db, project, previous.path);
+}
+
 export function saveProjectIdentity(db: DatabaseSync, id: string, value: string) {
   db.prepare(
     "INSERT INTO settings (name,value) VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value WHERE value<>excluded.value",

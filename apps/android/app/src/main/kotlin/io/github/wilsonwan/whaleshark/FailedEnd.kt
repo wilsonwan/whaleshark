@@ -176,9 +176,12 @@ internal fun FailedActions(
     val free =
         connection != null &&
             controls != null &&
+            !controls.folderRecovery.blocked &&
+            !data.worktreeBlocked &&
             !controls.busy(Operation.AGAIN) &&
             !controls.busy(Operation.GO_ON)
-    if (connected && end.limit == null) RelocateFolder(machine, data.project)
+    if (connection != null && end.limit == null && !data.canCheckFolder(connection))
+        RelocateFolder(machine, data.project)
     val resetsAt = end.limit?.resetsAt
     val canGoOn = data.parent == null && connection.knowsGoOn()
     val waits = canGoOn && resetsAt != null && !limitEnded(resetsAt)

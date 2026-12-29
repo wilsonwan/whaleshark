@@ -195,6 +195,7 @@ describe("client connection", () => {
           "sessions-go-on",
           "project-places",
           "project-relocation",
+          "session-folder-recovery",
           "skills",
           "skill-text",
           "project-choices",

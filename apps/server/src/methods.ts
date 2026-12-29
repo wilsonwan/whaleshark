@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { ComputerMoves, noMoves } from "./session-moves.ts";
 import type { MovePacking, MovePackingOptions } from "./session-move-pack.ts";
-import { folderMissing, relocate } from "./project-relocation.ts";
+import { directoryMissing, folderMissing, relocate } from "./project-relocation.ts";
 import type { ForwardSocketFactory } from "./forward-socket.ts";
 import { skillsHandlers } from "./skills/handlers.ts";
 import { PortForwards } from "./port-forwards.ts";
@@ -67,6 +67,7 @@ import { Clones } from "./clone.ts";
 import { Folders, type FolderReader } from "./folders.ts";
 import {
   cleanPrivateFolders,
+  continueWithoutFolder,
   movePrivateFolder,
   privateProject,
   privateFiles,
@@ -284,6 +285,7 @@ export interface HandlerOptions {
   maxProjects: number;
   /** Where a listing reads folders. The file system unless a test gives a fake. */
   reader?: FolderReader;
+  sessionFolderMissing?: (path: string) => boolean;
   /** The clock that times a listing. The system's unless a test gives a fake. */
   clock?: Clock;
   adapters: readonly AgentAdapter[];
@@ -793,6 +795,13 @@ function serverHandlers(
     removedAgent: (id) => custom.removedName(id),
     ownAgentName: ownName,
     restoreFolder: (id) => restorePrivateFolder(projects.get(id)),
+    projectMissing: (id) => {
+      const project = projects.get(id);
+      return (
+        !project ||
+        (!project.withoutFolder && (options.sessionFolderMissing ?? directoryMissing)(project.path))
+      );
+    },
     moves: {
       preflight: (project, signal, started) => moves.preflight(project, signal, started),
       run: (params) => sessionWorktrees.move(params, "after-turn"),
@@ -892,6 +901,7 @@ function serverHandlers(
     quickReplies: () => sideChats?.quick,
     quickEnabled: (agent) => settings.values.quickReplies?.[agent] ?? quickReplyDefault(agent),
     sideChatWorking: (id) => sideChats?.working(id) ?? false,
+    checkSideChatRecovery: (id) => sideChats?.checkRecovery(id),
     closeSideChats: (id) => sideChats?.closeSession(id),
     closeTerminals: async (id, removal) => {
       await Promise.all([
@@ -1835,7 +1845,11 @@ function serverHandlers(
       if (!found) throw new MethodError(errorCode.notFound, "There is no such folder.");
       return { holds: await holdsSomethingToTrust(found.path, parts.home) };
     },
-    "projects.missing": ({ project }) => ({ missing: folderMissing(projects, project) }),
+    "projects.missing": ({ project }) => {
+      const missing = folderMissing(projects, project);
+      projects.checkedFolder(project, missing);
+      return { missing };
+    },
     "projects.relocate": (params) =>
       relocate(
         {
@@ -1844,9 +1858,10 @@ function serverHandlers(
           db: parts.db,
           runGit,
           clock: sessionClock,
-          checkSessions: (id) => sessions.checkRelocation(id),
-          refresh: async (id, trustChanged) => {
-            reopenProjectSessions(id, "the folder of its project changed", !trustChanged);
+          checkSessions: (id, trustChanged) => sessions.checkRelocation(id, trustChanged),
+          reopen: (id, trustChanged) =>
+            reopenProjectSessions(id, "the folder of its project changed", !trustChanged),
+          refresh: async (id) => {
             await sessions.checkWorktrees(id);
             await shared.relocated(id);
           },
@@ -2012,6 +2027,8 @@ function serverHandlers(
     "sessions.compact": (params) =>
       sessions.inWorktree(params.session, () => sessions.compact(params).pending ?? {}),
     "sessions.commands": (params) => sessions.commands(params),
+    "sessions.continueWithoutFolder": (params) =>
+      continueWithoutFolder(parts.dataDir, projects, sessions, params),
     "sessions.send": send,
     "sessions.stop": (params) => sessions.stop(params),
     "sessions.points": (params) => sessions.sessionPoints(params),

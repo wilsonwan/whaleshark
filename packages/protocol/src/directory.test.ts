@@ -40,6 +40,15 @@ describe("entities", () => {
     ).toEqual([{ kind: "machine", id: "m1", seq: 1, data: { name: "w" } }]);
   });
 
+  test("a project can report a missing or restored folder and older servers can omit the check", () => {
+    const project = { kind: "project", id: "p", seq: 1 };
+    const data = { name: "One", path: "/one" };
+    for (const check of [{}, { folderMissing: true }, { folderMissing: false }]) {
+      const entity = { ...project, data: { ...data, ...check } };
+      expect(entityListSchema.parse([entity])).toEqual([entity]);
+    }
+  });
+
   test("a server's id is a lowercase UUID, and may be absent", () => {
     const withId = (serverId: unknown) => machine({ data: { name: "w", serverId } });
     const valid = withId("11111111-1111-4111-8111-111111111111");

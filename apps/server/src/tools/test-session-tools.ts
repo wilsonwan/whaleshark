@@ -68,6 +68,7 @@ export function setup(
   const failed: unknown[] = [];
   const stops: (() => Promise<void>)[] = [];
   const handlers = setupHandlers({
+    virtualFolders: ["/srv/api", "/srv/other"],
     db,
     onStop: (close) => stops.push(close),
     sessionClock: clock,

@@ -241,6 +241,14 @@ export function routed(
       flush();
       return result;
     },
+    continueWithoutFolder: (id, project) =>
+      entity(id, async (s, session, { translate }) => {
+        const folder = splitId(project);
+        if (!folder || translate.key(folder.id) !== project) return failed<string>(missingMachine);
+        const reply = await s.continueWithoutFolder(session, folder.id);
+        flush();
+        return reply.ok ? ok(translate.key(reply.value)) : reply;
+      }),
     projectMissing: (id) => entity(id, (s, key) => s.projectMissing(key)),
     relocateProject: (id, path, confirm) =>
       entity(id, (s, key) => s.relocateProject(key, path, confirm)),

@@ -248,6 +248,7 @@ internal class UnsentMessages(private val machine: MachineSessions) {
         }
         val connection = reachable() ?: return hold(place)
         val session = checkNotNull(place.session)
+        if (machine.recoveryFor(session)?.blocked == true) return hold(place)
         if (machine.heldFor(session)?.blocks(message) == true) return hold(place)
         if (machine.drafts.edits(place) == message.key) {
             if (machine.drafts.sending(place) || machine.selected.value == place.session)
@@ -497,6 +498,13 @@ internal class UnsentMessages(private val machine: MachineSessions) {
         val draft = message.content.draft()
         failure.markLost(draft)
         giveBack(place, message, failure.sendFailure(draft), draft = draft)
+        if (SESSION_FOLDER_RECOVERY in connection.features) {
+            val epoch = machine.link.directory.snapshot.value.cursor?.epoch
+            machine
+                .composerFor(checkNotNull(place.session), epoch)
+                .folderRecovery
+                .rejected(connection, message.content)
+        }
         val steer = message.delivery == Delivery.STEER && failure.code == ErrorCodes.UNSUPPORTED
         if (steer || failure.code == ErrorCodes.MODE_UNAVAILABLE) machine.agents.refresh(connection)
     }

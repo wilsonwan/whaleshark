@@ -190,6 +190,147 @@ class ComposerRulesTest {
         testScheduler.runCurrent()
     }
 
+    private val photo = Attachment("picture", AttachmentKind.IMAGE, "sea.png", 10, "image/png")
+    private val quote = Excerpt(ExcerptKind.QUOTE, "Agent", "before", AnswerPlace("a", 2))
+
+    @Test
+    fun aRejectedMessageKeepsItsPhotoAndQuoteAndOnlyLeavesOnResume() = runTest {
+        open(features = listOf(SESSION_FOLDER_RECOVERY, QUOTE_PLACES)) {
+            capabilities("images", "files")
+            answers("projects.missing") { buildJsonObject { put("missing", true) } }
+            failNext("sessions.send", "invalid", "No such folder.")
+            answers("sessions.send") { buildJsonObject {} }
+        }
+        val written = Draft("Explain", attachments = listOf(photo), excerpts = listOf(quote))
+        controls.draft = written
+        assertTrue(controls.send(connection, written, "fake", SendAction.SEND))
+        testScheduler.runCurrent()
+        val recovery = controls.folderRecovery
+        assertTrue(recovery.missing)
+        assertTrue(recovery.rejected)
+        val returned = controls.draft
+        assertEquals(written.message, returned.message)
+        assertEquals(listOf(photo), returned.attachments)
+        assertEquals(listOf(quote), returned.excerpts)
+        assertFalse(controls.send(connection, returned, "fake", SendAction.SEND))
+        assertFalse(controls.sendWritten(SendAction.SEND) { 0L })
+        controls.sendAgain(connection, ItemContent.User("overlap"))
+        testScheduler.runCurrent()
+        assertEquals(1, machine.params("sessions.send").size)
+        machine.answers("projects.missing") { buildJsonObject { put("missing", false) } }
+        recovery.check(connection)
+        testScheduler.runCurrent()
+        assertTrue(recovery.resumeDraft)
+        assertNull(recovery.repeat)
+        assertNull(controls.failure)
+        assertEquals(1, machine.params("sessions.send").size)
+        assertTrue(controls.send(connection, returned, "fake", SendAction.SEND))
+        assertFalse(controls.send(connection, returned, "fake", SendAction.SEND))
+        testScheduler.runCurrent()
+        val calls = machine.params("sessions.send")
+        assertEquals(2, calls.size)
+        assertEquals(calls.first(), calls.last())
+        assertEquals(
+            JsonPrimitive("picture"),
+            calls.last().getValue("attachments").jsonArray.single(),
+        )
+        assertEquals(
+            JsonPrimitive("a"),
+            calls.last().getValue("quotes").jsonArray.single().jsonObject["item"],
+        )
+        assertFalse(recovery.resumeDraft)
+    }
+
+    @Test
+    fun editingAReturnedMessageDoesNotSubmitAnOldCopy() = runTest {
+        open(features = listOf(SESSION_FOLDER_RECOVERY)) {
+            answers("projects.missing") { buildJsonObject { put("missing", true) } }
+            failNext("sessions.send", "invalid", "No such folder.")
+        }
+        send()
+        testScheduler.runCurrent()
+        val recovery = controls.folderRecovery
+        assertTrue(recovery.missing)
+        controls.draft = Draft("Changed my mind")
+        machine.change(FakeMachine.project(path = "/renamed"))
+        testScheduler.runCurrent()
+        assertFalse(recovery.blocked)
+        assertFalse(recovery.resumeDraft)
+        assertNull(recovery.repeat)
+        assertEquals("Changed my mind", controls.draft.text)
+        assertEquals(1, machine.params("sessions.send").size)
+    }
+
+    @Test
+    fun resumingARecordedTurnReusesItsLinksAndNeverWritesTheDraft() = runTest {
+        open(features = listOf(SESSION_FOLDER_RECOVERY, QUOTE_PLACES, MESSAGE_KEYS)) {
+            answers("projects.missing") { buildJsonObject { put("missing", true) } }
+            answers("sessions.send") { buildJsonObject {} }
+        }
+        val recovery = controls.folderRecovery
+        val message =
+            ItemContent.User(
+                "> Same\n\nWhy?",
+                listOf(photo),
+                quotes = listOf(QuoteLink("a", 2, 0, 6)),
+            )
+        val next = Draft("Later")
+        controls.draft = next
+        recovery.observe(connection, FailedEnd("end", message))
+        testScheduler.runCurrent()
+        assertTrue(recovery.missing)
+        machine.answers("projects.missing") { buildJsonObject { put("missing", false) } }
+        recovery.check(connection)
+        testScheduler.runCurrent()
+        assertSame(message, recovery.repeat)
+        assertFalse(controls.send(connection, next, "fake", SendAction.SEND))
+        repeat(2) { recovery.resume(connection) }
+        testScheduler.runCurrent()
+        recovery.resume(connection)
+        testScheduler.runCurrent()
+        val sent = machine.params("sessions.send").single()
+        assertEquals(JsonPrimitive(true), sent["again"])
+        assertEquals(JsonPrimitive(message.text), sent["text"])
+        assertEquals(JsonPrimitive("picture"), sent.getValue("attachments").jsonArray.single())
+        assertEquals(
+            JsonPrimitive("a"),
+            sent.getValue("quotes").jsonArray.single().jsonObject["item"],
+        )
+        assertNotNull(sent["key"])
+        assertSame(next, controls.draft)
+        assertNull(recovery.repeat)
+    }
+
+    @Test
+    fun aChangedWorktreeStillBlocksSendingAfterProjectRelocation() = runTest {
+        open(features = listOf(SESSION_FOLDER_RECOVERY)) {
+            answers("projects.missing") { buildJsonObject { put("missing", true) } }
+        }
+        val recovery = controls.folderRecovery
+        val message = ItemContent.User("before")
+        recovery.observe(connection, FailedEnd("end", message))
+        testScheduler.runCurrent()
+        assertTrue(recovery.missing)
+        for (worktree in listOf("missing", "removed")) {
+            machine.change(
+                FakeMachine.session("s").sessionData {
+                    putJsonObject("worktree") {
+                        put("branch", "ws/lamp")
+                        put("state", worktree)
+                    }
+                }
+            )
+            machine.change(FakeMachine.project(path = "/renamed"))
+            testScheduler.runCurrent()
+            assertFalse(recovery.missing)
+            controls.draft = Draft("new")
+            assertFalse(controls.send(connection, controls.draft, "fake", SendAction.SEND))
+            controls.sendAgain(connection, message)
+            testScheduler.runCurrent()
+            assertTrue(machine.params("sessions.send").isEmpty())
+        }
+    }
+
     @Test
     fun missingWorktreeBlocksCommentsAndExplainsHowToContinue() = runTest {
         open()

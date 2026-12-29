@@ -697,9 +697,11 @@ private fun Place(
     val owner = row.owner as? MissionOf
     val mission = owner?.let { directory.missionLine(it, row.id) }
     val folder =
-        if (owner == null || directory.project(row.session.project)?.withoutFolder != true)
-            row.project
-        else sessions?.missions?.desk(owner.mission)?.mission?.let(directory::folderOf)
+        when {
+            directory.project(row.session.project)?.withoutFolder != true -> row.project
+            owner == null || owner.part != null -> "No folder"
+            else -> sessions?.missions?.desk(owner.mission)?.mission?.let(directory::folderOf)
+        }
     val colors = MaterialTheme.colorScheme
     Row(
         Modifier.semantics(mergeDescendants = true) { stateDescription = row.status.words },

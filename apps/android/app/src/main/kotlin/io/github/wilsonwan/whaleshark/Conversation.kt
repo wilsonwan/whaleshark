@@ -601,7 +601,12 @@ internal fun Conversation(
     LaunchedEffect(near, state.cursor?.epoch, state.appended) {
         if (near) seen = state.appended
     }
-    val nothing = rows.isEmpty() && onTheirWay.isEmpty() && session.wentBack == null
+    val recovery = controls?.folderRecovery
+    val nothing =
+        rows.isEmpty() &&
+            onTheirWay.isEmpty() &&
+            session.wentBack == null &&
+            recovery?.missing != true
     val greets = beginning != null && (!beginning.known || beginning.shown != null)
     if (state.current && nothing && !works && !greets && !state.older)
         Quiet(LineIcons.messagesSquare, "No messages yet.")
@@ -624,6 +629,34 @@ internal fun Conversation(
     val canRetry = !archived && session.state != SessionState.NEEDS_YOU
     val mendable = remember(state, canRetry) { if (canRetry) state.mendableEnd() else null }
     val failedEnd = remember(state, canRetry) { if (canRetry) state.failedEnd() else null }
+    val failedTurn =
+        remember(state, canRetry) {
+            if (!canRetry) null
+            else
+                state.lastTurnItem()?.takeIf {
+                    val end = it.content as? ItemContent.TurnEnd
+                    end != null && end.canRepeat && end.limit == null
+                }
+        }
+    LaunchedEffect(
+        recovery,
+        source,
+        connected,
+        state.current,
+        state.detached,
+        session.project,
+        session.state,
+        failedTurn?.id,
+    ) {
+        if (
+            source != null &&
+                connected &&
+                state.current &&
+                !state.detached &&
+                session.canCheckFolder(source)
+        )
+            recovery?.observe(source, failedTurn?.let { failedEnd ?: FailedEnd(it.id, null) })
+    }
     fun keep(key: String, grown: Float) {
         val first = list.layoutInfo.visibleItemsInfo.firstOrNull()
         if (near && !page.snapshot.detached) list.requestScrollToItem(counted(page))
@@ -778,7 +811,8 @@ internal fun Conversation(
                                     },
                                     { end ->
                                         val last = failedEnd?.takeIf { it.id == row.item.id }
-                                        if (last == null) FailedTurn(end)
+                                        if (last == null || recovery?.replacesRetry == true)
+                                            FailedTurn(end)
                                         else
                                             FailedTurn(
                                                 end,
@@ -851,6 +885,8 @@ internal fun Conversation(
                         for (message in onTheirWay) key(message.key) {
                             SendingMessage(message, connected) { controls?.sent = null }
                         }
+                        if (recovery != null && recovery.missing && !state.detached)
+                            FolderRecoveryCard(machine, recovery, source.takeIf { connected })
                         if (session.wentBack != null)
                             WentBackLine(connected && !goingBack.busy, archived, goingBack::undo)
                         Spacer(Modifier.height(roomBelow))

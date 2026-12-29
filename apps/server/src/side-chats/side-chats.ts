@@ -119,6 +119,17 @@ export class SideChats {
     return false;
   }
 
+  checkRecovery(session: string) {
+    for (const { record, agent } of this.#live.values()) {
+      if (record.session !== session || !record.asked || !agent) continue;
+      if (!record.reference || agent.canResume === false)
+        throw new MethodError(
+          errorCode.notAllowed,
+          "The side chat cannot resume. Restore the original folder and check again.",
+        );
+    }
+  }
+
   /** The session a chat belongs to. */
   sessionOf(chat: string): string {
     return this.#kept(chat).record.session;

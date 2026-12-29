@@ -11,7 +11,8 @@ import { composerColumn, machineOf, sessionDraft, SelectionBar, useWordActions }
 import { conversationRows } from "./conversation-rows";
 import { readerRows, turnNames } from "./reader";
 import { useSavedSetting } from "../saved-settings";
-import { DockedLimit } from "./FailedEnd";
+import { DockedLimit, FailedEnd } from "./FailedEnd";
+import { FolderRecoveryCard } from "../projects";
 import { ActivityLine } from "./ActivityLine";
 import { ClockAhead, clockAhead } from "./Jobs";
 import { SendAgainProvider, sendAgain } from "./send-again";
@@ -49,6 +50,8 @@ import {
 import { recoverAnswers, separateApproval, waitingTogether } from "../requests";
 import {
   arrivedAt,
+  canRecover,
+  useFolderRecovery,
   clearOpeningRead,
   watchVisible,
   connectionId,
@@ -274,6 +277,34 @@ export function Timeline({
     session.state === "error" || session.limitWait
       ? live.findLast((item) => item.kind === "turn-end" || item.kind === "user")
       : null;
+  const { recovery, state: recovering } = useFolderRecovery(session);
+  const checkFolder = canRecover(source, session);
+  const failed =
+    lastTurn?.kind === "turn-end" &&
+    lastTurn.outcome === "failed" &&
+    !lastTurn.limit &&
+    !lastTurn.signedOut &&
+    !lastTurn.untrusted
+      ? lastTurn.id
+      : undefined;
+  useEffect(() => {
+    if (loaded && connected !== null)
+      recovery.observe(
+        source,
+        session,
+        failed,
+        again?.repeatsMessage && again.end === failed ? again.send : undefined,
+      );
+  }, [source, recovery, session, loaded, connected, failed, again]);
+  const retry =
+    !again || recovering
+      ? null
+      : {
+          ...again,
+          checkedFolder: checkFolder,
+          blocked: !!session.worktree && session.worktree.state !== "ready",
+        };
+  const missing = recovering?.phase === "missing";
   const stopped =
     lastTurn?.kind === "turn-end" && lastTurn.outcome === "failed" && lastTurn.limit
       ? lastTurn
@@ -445,6 +476,7 @@ export function Timeline({
   const empty =
     !isBeforeHidden &&
     loaded &&
+    !missing &&
     rows.length === 0 &&
     !view.loadingOlder &&
     sending.length === 0 &&
@@ -1116,7 +1148,7 @@ export function Timeline({
                                         : (stopped?.id ?? null)
                                     }
                                   >
-                                    <SendAgainProvider value={again}>
+                                    <SendAgainProvider value={retry}>
                                       <WaitingStepsProvider value={waiting}>
                                         <MessageActionsContext.Provider value={actions}>
                                           <CitationIcons.Provider value={citations}>
@@ -1171,6 +1203,22 @@ export function Timeline({
                 </SessionAgentProvider>
               </ClockAhead>
               <SendingMessages messages={sending} />
+              {missing && (
+                <>
+                  {recovering.attempt.kind === "draft" && (
+                    <FailedEnd
+                      id={recovering.key}
+                      error=""
+                      why="Your message could not start. It’s still in the message box."
+                    />
+                  )}
+                  <FolderRecoveryCard
+                    key={recovering.key}
+                    session={session.id}
+                    recovery={recovery}
+                  />
+                </>
+              )}
               <WentBack session={session} />
               {isInstallingTools && <AgentToolsProgress />}
             </div>

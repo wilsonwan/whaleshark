@@ -117,6 +117,7 @@ internal val announcedFeatures =
         "shared-projects",
         "project-places",
         "project-relocation",
+        "session-folder-recovery",
         "project-choices",
         "project-removal-count",
         "folder-commands",

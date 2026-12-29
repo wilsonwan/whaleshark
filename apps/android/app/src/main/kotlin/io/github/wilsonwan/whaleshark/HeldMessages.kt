@@ -263,7 +263,7 @@ private fun HeldRow(
                 Modifier.heightIn(min = touchTarget).testTag("again-${entry.id}").semantics {
                     contentDescription = "Send again, $name"
                 },
-                enabled = !removing,
+                enabled = !removing && !controls.folderRecovery.blocked,
             ) {
                 Text("Send again")
             }

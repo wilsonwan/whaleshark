@@ -7,11 +7,26 @@ import { bestEffort } from "./best-effort.ts";
 import type { Folders } from "./folders.ts";
 import { folderBytes, removeFolderTree } from "./folder-removal.ts";
 import { MethodError } from "./method-error.ts";
+import { folderMissing } from "./project-relocation.ts";
 import { projectSessionIds } from "./project-records.ts";
 import type { Projects, StoredProject } from "./projects.ts";
 import type { Sessions } from "./sessions.ts";
 
 export const privateRoot = (dataDir: string) => join(dataDir, "without-folder");
+
+function withPrivateFolder<T>(dataDir: string, use: (path: string, id: string) => T) {
+  const id = randomUUID();
+  const root = privateRoot(dataDir);
+  const path = join(root, id);
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  mkdirSync(path, { mode: 0o700 });
+  try {
+    return use(path, id);
+  } catch (error) {
+    bestEffort(() => rmdirSync(path));
+    throw error;
+  }
+}
 
 export function startWithoutFolder(
   dataDir: string,
@@ -19,20 +34,44 @@ export function startWithoutFolder(
   sessions: Sessions,
   params: ParsedParams<"sessions.start">,
 ) {
-  const id = randomUUID();
-  const root = privateRoot(dataDir);
-  const path = join(root, id);
   sessions.checkStart(params, true);
-  mkdirSync(root, { recursive: true, mode: 0o700 });
-  mkdirSync(path, { mode: 0o700 });
-  try {
+  return withPrivateFolder(dataDir, (path, id) => {
     const project = projects.add(path, "ask", id);
-    return sessions.start({ ...params, project: project.id });
-  } catch (error) {
-    bestEffort(() => projects.takeBack(id));
-    bestEffort(() => rmdirSync(path));
-    throw error;
-  }
+    try {
+      return sessions.start({ ...params, project: project.id });
+    } catch (error) {
+      bestEffort(() => projects.takeBack(id));
+      throw error;
+    }
+  });
+}
+
+export function continueWithoutFolder(
+  dataDir: string,
+  projects: Projects,
+  sessions: Sessions,
+  params: ParsedParams<"sessions.continueWithoutFolder">,
+) {
+  const { project } = params;
+  const original = projects.get(project);
+  const check = () => {
+    if (
+      !original ||
+      original.withoutFolder ||
+      projects.get(project)?.path !== original.path ||
+      !folderMissing(projects, project)
+    )
+      throw new MethodError(
+        errorCode.notAllowed,
+        "The original folder is no longer missing. Check it again.",
+      );
+  };
+  return sessions.recoverFolder(params, check, () =>
+    withPrivateFolder(dataDir, (path, id) => {
+      check();
+      return projects.add(path, "ask", id, params).id;
+    }),
+  );
 }
 
 export async function movePrivateFolder(

@@ -3063,6 +3063,10 @@ const forgeRepository = {
     },
   ],
 };
+const continueWithoutFolder = {
+  params: [{ session: sessionId, project: apiId }],
+  result: [{ project: "bed16b9a-f7fc-4014-883d-0cb59b6f8aae" }],
+};
 const projectsMissing = {
   params: [{ project: apiId }],
   result: [{ missing: true }, { missing: false }],
@@ -8088,6 +8092,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("projects.places", 8301, projectsPlaces.params),
     ...requests("forge.repository", 8311, forgeRepository.params),
     ...requests("projects.toTrust", 8321, projectsToTrust.params),
+    ...requests("sessions.continueWithoutFolder", 98221, continueWithoutFolder.params),
     ...requests("projects.missing", 98211, projectsMissing.params),
     ...requests("projects.relocate", 98201, projectsRelocate.params),
     ...requests("projects.setChoices", 8322, projectsSetChoices.params),
@@ -8322,6 +8327,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(8301, projectsPlaces.result),
     ...replies(8311, forgeRepository.result),
     ...replies(8321, projectsToTrust.result),
+    ...replies(98221, continueWithoutFolder.result),
     ...replies(98211, projectsMissing.result),
     ...replies(98201, projectsRelocate.result),
     ...replies(8322, projectsSetChoices.result),
@@ -9451,6 +9457,7 @@ export const methodExamples: Record<
   "projects.places": projectsPlaces,
   "forge.repository": forgeRepository,
   "projects.toTrust": projectsToTrust,
+  "sessions.continueWithoutFolder": continueWithoutFolder,
   "projects.missing": projectsMissing,
   "projects.relocate": projectsRelocate,
   "projects.setChoices": projectsSetChoices,

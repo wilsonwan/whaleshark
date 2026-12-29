@@ -737,6 +737,8 @@ class SessionExamplesTest {
             "clones.subscribe" -> subscribeClones()
             "clones.cancel" -> cancelClone(p.str("clone"))
             "projects.places" -> projectPlaces()
+            "sessions.continueWithoutFolder" ->
+                continueWithoutFolder(p.str("session"), p.str("project"))
             "projects.missing" -> projectMissing(p.str("project"))
             "projects.relocate" ->
                 relocateProject(
@@ -1334,6 +1336,7 @@ class SessionExamplesTest {
                 "projects.repositories",
                 "projects.places",
                 "projects.toTrust",
+                "sessions.continueWithoutFolder",
                 "projects.missing",
                 "projects.relocate",
                 "projects.bring",
@@ -1799,6 +1802,7 @@ class SessionExamplesTest {
                         assertEquals(
                             raw.str(
                                 when (name) {
+                                    "sessions.continueWithoutFolder" -> "project"
                                     "projects.clone" -> "clone"
                                     "projects.freeName" -> "name"
                                     "sessions.worktree" -> "sessionFolder"
@@ -2091,6 +2095,7 @@ class SessionExamplesTest {
                 "projects.repositories",
                 "projects.places",
                 "projects.toTrust",
+                "sessions.continueWithoutFolder",
                 "projects.missing",
                 "projects.relocate",
                 "forge.repositories",

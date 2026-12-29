@@ -51,6 +51,7 @@ function setup({
   ).run(project);
   const grants: { session: string; revoked: boolean }[] = [];
   const handlers = setupHandlers({
+    virtualFolders: ["/srv/api"],
     db,
     dataDir,
     log,

@@ -61,6 +61,7 @@ export function HeldMessages({
   draft,
   capabilities,
   onChange,
+  sendBlocked,
   onDone,
   folded,
   onBusy,
@@ -73,6 +74,7 @@ export function HeldMessages({
   capabilities: AgentCapabilities;
   /** Called when something may go out that could not before. */
   onChange: () => void;
+  sendBlocked?: string | undefined;
   onDone: () => void;
   folded: boolean;
   onBusy: (busy: boolean) => void;
@@ -246,6 +248,7 @@ export function HeldMessages({
                   variant="quiet"
                   size="small"
                   className="text-accent!"
+                  disabled={!!sendBlocked}
                   onClick={() => {
                     unsent.again(key);
                     onChange();

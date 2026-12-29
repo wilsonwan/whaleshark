@@ -1,5 +1,10 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
@@ -262,6 +267,285 @@ class FailedEndTest : ConversationFixture() {
         settle()
         compose.onNodeWithText("Worktrees not found: /lost").assertExists()
         tag("relocate").assertDoesNotExist()
+    }
+
+    private suspend fun FakeMachine.withRecovery() {
+        drop()
+        features = listOf(PROJECT_RELOCATION, SESSION_FOLDER_RECOVERY)
+        folders[null] = folderResult()
+        answers("projects.missing") { buildJsonObject { put("missing", true) } }
+        answers("sessions.continueWithoutFolder") { buildJsonObject { put("project", "private") } }
+        connect()
+    }
+
+    private fun twice(name: String) {
+        val press = tag(name).fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+        compose.runOnIdle { repeat(2) { assertTrue(press()) } }
+    }
+
+    private suspend fun TestScope.otherSession(fake: FakeMachine): FolderRecovery {
+        fake.change(FakeMachine.session("other"))
+        settle()
+        val other =
+            sessions.composerFor("other", checkNotNull(sessions.composer).epoch).folderRecovery
+        other.observe(
+            checkNotNull(sessions.connection),
+            FailedEnd("another", ItemContent.User("Later")),
+        )
+        settle()
+        assertTrue(other.missing)
+        return other
+    }
+
+    @Test
+    fun theRenamedFolderAppliesToBothSessionsOnlyAfterConfirmation() = runTest {
+        val fake = failed {
+            withRecovery()
+            answers("projects.relocate") { params ->
+                val yes = params["confirm"] == JsonPrimitive("match")
+                buildJsonObject {
+                    put("warning", if (yes) "" else "Different history")
+                    put("confirm", if (yes) "" else "match")
+                    putJsonArray("missing") {}
+                }
+            }
+        }
+        val other = otherSession(fake)
+        text("/demo").assertExists()
+        tag("try-again").assertDoesNotExist()
+        tag("relocate").performClick()
+        settle()
+        text("This choice applies to every session using this folder.").assertExists()
+        tag("place").assertTextContains("/home").performClick().performKeyInput {
+            pressKey(Key.Escape)
+        }
+        settle()
+        tag("relocate").assertIsFocused().performClick()
+        settle()
+        tag("place").performClick().performTextReplacement("/renamed")
+        tag("place").performKeyInput { pressKey(Key.Enter) }
+        settle()
+        compose.onNodeWithText("Different history", substring = true).assertExists()
+        assertEquals(
+            buildJsonObject {
+                put("project", "p")
+                put("path", "/renamed")
+            },
+            fake.params("projects.relocate").single(),
+        )
+        assertTrue(other.missing)
+        tag("confirm").performClick()
+        settle()
+        assertEquals(JsonPrimitive("match"), fake.params("projects.relocate").last()["confirm"])
+        fake.change(FakeMachine.project(path = "/renamed"))
+        settle()
+        assertFalse(other.missing)
+        assertEquals("Later", other.repeat?.text)
+        tag("folder-recovery").assertDoesNotExist()
+        tag("send").assertTextEquals("Resume")
+        assertTrue(fake.params("sessions.send").isEmpty())
+    }
+
+    @Test
+    fun aCheckOnAnotherClientRestoresBothSessionsWithoutSending() = runTest {
+        val fake = failed { withRecovery() }
+        val other = otherSession(fake)
+        fake.change(FakeMachine.project(folderMissing = true))
+        settle()
+        tag("folder-recovery").assertExists()
+        assertTrue(other.missing)
+        fake.change(FakeMachine.project(folderMissing = false))
+        settle()
+        tag("folder-recovery").assertDoesNotExist()
+        tag("send").assertTextEquals("Resume")
+        assertFalse(other.missing)
+        assertEquals("Later", other.repeat?.text)
+        assertTrue(fake.params("sessions.send").isEmpty())
+    }
+
+    @Test
+    fun anEmptyFolderChangesOnlyThisSessionAndADoubleTapResumesOnce() = runTest {
+        val fake = failed { withRecovery() }
+        val other = otherSession(fake)
+        val controls = checkNotNull(sessions.composer)
+        compose.runOnIdle { controls.draft = Draft("Afterwards") }
+        tag("send").assertIsNotEnabled()
+        tag("continue-without-folder").performClick()
+        text(
+                "Only this session will use a new empty folder. Its conversation will stay here. No files will move."
+            )
+            .assertExists()
+        tag("cancel").performClick()
+        settle()
+        assertTrue(fake.params("sessions.continueWithoutFolder").isEmpty())
+        tag("continue-without-folder").assertIsFocused().performClick()
+        fake.failNext("sessions.continueWithoutFolder", "invalid", "The folder is back.")
+        tag("confirm").performClick()
+        settle()
+        text("The folder is back.").assertExists()
+        assertEquals("Afterwards", controls.draft.text)
+        tag("continue-without-folder").performClick()
+        val gate = fake.hold("sessions.continueWithoutFolder")
+        twice("confirm")
+        settle()
+        tag("check-folder").assertIsNotEnabled()
+        tag("relocate").assertIsNotEnabled()
+        val calls = fake.params("sessions.continueWithoutFolder")
+        assertEquals(2, calls.size)
+        assertEquals(
+            buildJsonObject {
+                put("session", "s")
+                put("project", "p")
+            },
+            calls.last(),
+        )
+        gate.complete(Unit)
+        fake.change(FakeMachine.project("private", "Private", "/new", withoutFolder = true))
+        fake.change(FakeMachine.session("s", "private"))
+        settle()
+        compose.onNodeWithText("No folder", substring = true).assertExists()
+        assertTrue(other.missing)
+        assertTrue(fake.params("sessions.send").isEmpty())
+        tag("send").assertTextEquals("Resume")
+        twice("send")
+        settle()
+        assertEquals(JsonPrimitive("message 1"), fake.params("sessions.send").single()["text"])
+        assertEquals("Afterwards", controls.draft.text)
+    }
+
+    @Test
+    fun checkingAgainAnswersEveryPressAndUnblocksOnlyWhenTheFolderReturns() = runTest {
+        val fake = failed { withRecovery() }
+        val other = otherSession(fake)
+        val gate = fake.hold("projects.missing")
+        twice("check-folder")
+        settle()
+        text("Checking the folder…").assertExists()
+        tag("continue-without-folder").assertIsNotEnabled()
+        tag("check-folder").assertIsNotEnabled()
+        gate.complete(Unit)
+        settle()
+        text("The folder is still missing.").assertExists()
+        fake.failNext("projects.missing", "internal", "Cannot read the disk.")
+        tag("check-folder").performClick()
+        settle()
+        text("Could not check the folder. Cannot read the disk.").assertExists()
+        fake.answers("projects.missing") { buildJsonObject { put("missing", false) } }
+        tag("check-folder").performClick()
+        settle()
+        val calls = fake.params("projects.missing")
+        assertEquals(5, calls.size)
+        assertTrue(calls.all { it == buildJsonObject { put("project", "p") } })
+        assertFalse(other.missing)
+        assertEquals("Later", other.repeat?.text)
+        tag("folder-recovery").assertDoesNotExist()
+        tag("try-again").assertDoesNotExist()
+        tag("send").assertTextEquals("Resume")
+        assertTrue(fake.params("sessions.send").isEmpty())
+    }
+
+    @Test
+    fun theOpenSessionStillShowsTheFolderFailureInItsListRow() = runTest {
+        around = { content ->
+            val directory = sessions.shownDirectory()
+            val source =
+                HomeSource(
+                    "test",
+                    "Desk",
+                    MachineIcon.LAPTOP,
+                    sessions.connection,
+                    directory,
+                    sessions,
+                )
+            Column {
+                SessionItem(
+                    directory.sessions().single { it.id == "s" },
+                    source,
+                    now = 100,
+                    selected = true,
+                    showConnection = false,
+                    menu = remember { mutableStateOf<RowMenu?>(null) },
+                ) {}
+                content()
+            }
+        }
+        val fake = failed { withRecovery() }
+        tag("session-s").assertContentDescriptionContains("Folder missing", substring = true)
+        fake.answers("projects.missing") { buildJsonObject { put("missing", false) } }
+        tag("check-folder").performClick()
+        settle()
+        tag("session-s").assert(!hasContentDescription("Folder missing", substring = true))
+    }
+
+    @Test
+    fun aRejectedFirstMessageHasARecoveryCardEvenWithNoTimeline() = runTest {
+        val fake =
+            open(0) {
+                withRecovery()
+                failNext("sessions.send", "not_found", "Folder not found.")
+            }
+        settle()
+        tag("message").performClick().performTextInput("Draw the path")
+        tag("send").performClick()
+        settle()
+        tag("folder-recovery").assertExists()
+        tag("message").assertTextContains("Draw the path")
+        tag("send").assertIsNotEnabled()
+        tag("message").performClick().performKeyInput { pressKey(Key.Enter) }
+        settle()
+        assertEquals(1, fake.params("sessions.send").size)
+        tag("message").performTextReplacement("Draw the path")
+        compose.runOnIdle { focusManager.clearFocus() }
+        fake.answers("projects.missing") { buildJsonObject { put("missing", false) } }
+        tag("check-folder").performClick()
+        settle()
+        tag("folder-recovery").assertDoesNotExist()
+        tag("send").assertTextEquals("Resume")
+        assertEquals(1, fake.params("sessions.send").size)
+        twice("send")
+        settle()
+        val calls = fake.params("sessions.send")
+        assertEquals(2, calls.size)
+        assertEquals(JsonPrimitive("Draw the path"), calls.last()["text"])
+        assertFalse("again" in calls.last())
+    }
+
+    @Test
+    fun workAlreadyStartedIsNeverOfferedForReplay() = runTest {
+        val fake =
+            open(
+                3,
+                {
+                    when (it) {
+                        1 -> row(1)
+                        2 -> reply
+                        else -> end(3)
+                    }
+                },
+            ) {
+                withRecovery()
+            }
+        settle()
+        tag("try-again").assertDoesNotExist()
+        fake.answers("projects.missing") { buildJsonObject { put("missing", false) } }
+        tag("check-folder").performClick()
+        settle()
+        tag("send").assertContentDescriptionEquals("Send")
+        tag("try-again").performClick()
+        settle()
+        assertEquals(JsonPrimitive(GO_ON_TEXT), fake.params("sessions.send").single()["text"])
+    }
+
+    @Test
+    fun anUnrelatedFailureOnANewServerKeepsTheOrdinaryRetry() = runTest {
+        val fake = failed {
+            withRecovery()
+            answers("projects.missing") { buildJsonObject { put("missing", false) } }
+        }
+        tag("folder-recovery").assertDoesNotExist()
+        tag("try-again").assertIsEnabled().performClick()
+        settle()
+        assertEquals(JsonPrimitive("message 1"), fake.params("sessions.send").single()["text"])
     }
 
     @Test

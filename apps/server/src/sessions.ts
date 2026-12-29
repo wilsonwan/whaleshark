@@ -441,6 +441,7 @@ export interface SessionsOptions {
    */
   projectVariables?: (project: string) => AgentVariableValues;
   restoreFolder?: (id: string) => void;
+  projectMissing?: (id: string) => boolean;
   /**
    * Escalates an error that the server cannot go on from, such as a database that cannot be
    * written. The server's escalation logs it and exits with the code it calls for.
@@ -513,6 +514,7 @@ export interface SessionsOptions {
   quickReplies?: () => QuickReplies | undefined;
   quickEnabled?: (agent: string) => boolean;
   sideChatWorking?: (session: string) => boolean;
+  checkSideChatRecovery?: (session: string) => void;
   closeSideChats?: (session: string) => Promise<void> | undefined;
   /** Closes the terminals of a session. It never rejects. */
   closeTerminals?: (sessionId: string, removal?: boolean) => Promise<void>;
@@ -4799,8 +4801,27 @@ export class Sessions implements ToolSessions {
       if (chat) await this.#checkResume(String(chat.agent));
       const live = this.#find(id);
       const record = live?.record ?? this.#store.session(id);
-      if (record?.reference || record?.wentBack?.session.reference)
+      if (
+        record &&
+        (live?.adapter?.canResume === false ||
+          record.reference ||
+          record.copyOf ||
+          record.wentBack?.session.reference ||
+          record.wentBack?.session.copyOf)
+      )
         await this.#checkResume(record.agent, live?.adapter?.canResume);
+    }
+  }
+
+  #requireRecoverableAgents(id: string) {
+    this.#options.checkSideChatRecovery?.(id);
+    const live = this.#find(id);
+    if (live?.adapter && (!live.record.reference || live.adapter.canResume === false)) {
+      const agent = this.#findAdapter(live.record.agent)?.name ?? "This program";
+      throw new MethodError(
+        errorCode.notAllowed,
+        `${agent} cannot resume this conversation after it closes. Restore the original folder and check again.`,
+      );
     }
   }
 
@@ -4812,8 +4833,73 @@ export class Sessions implements ToolSessions {
     return projectSessionIds(this.#options.db, project).filter((id) => this.usesProjectFolder(id));
   }
 
-  checkRelocation(project: string) {
-    return this.#requireResume(this.#projectUsers(project));
+  async checkRelocation(project: string, trustChanged: boolean) {
+    const checkIdle = () => {
+      this.#refuseProjectRemoval(project);
+      const affected = trustChanged
+        ? projectSessionIds(this.#options.db, project)
+        : this.#projectUsers(project);
+      for (const id of affected) {
+        const live = this.#find(id);
+        this.#refusePendingChange(id);
+        if (
+          live?.turn ||
+          live?.hold ||
+          live?.replacing ||
+          live?.background.running.length ||
+          this.#options.sideChatWorking?.(id) ||
+          this.#closing.has(id) ||
+          live?.switching.size
+        )
+          throw changeInProgress();
+        this.#requireRecoverableAgents(id);
+      }
+    };
+    checkIdle();
+    await this.#requireResume(this.#projectUsers(project));
+    return checkIdle;
+  }
+
+  async recoverFolder(
+    { session, project }: ParsedParams<"sessions.continueWithoutFolder">,
+    checkFolder: () => void,
+    bind: () => string,
+  ) {
+    const release = this.claimMove(session);
+    try {
+      const check = () => {
+        const live = this.#moveOwner(session);
+        if (live.record.project !== project || live.record.parent || this.#owner(session) !== live)
+          throw new MethodError(errorCode.notAllowed, "This session does not own that folder.");
+        this.#refuseProjectRemoval(project);
+        this.#refuseSource(live);
+        this.#checkSwitch(session, "anew");
+        if (
+          this.#closed ||
+          live.replacing ||
+          live.background.running.length ||
+          openRequests(live).length ||
+          this.#options.sideChatWorking?.(session) ||
+          this.#schedules?.hasDelivery(session)
+        )
+          throw changeInProgress();
+        this.adapter(live.record.agent);
+        checkFolder();
+        this.#requireRecoverableAgents(session);
+        return live;
+      };
+      check();
+      await this.#closeForMove([session]);
+      const live = check();
+      const next = bind();
+      live.record = { ...live.record, project: next };
+      live.needsNoTrust = false;
+      this.#commands.clearWhere((id) => id === session);
+      this.#put(live);
+      return { project: next };
+    } finally {
+      release();
+    }
   }
 
   closeForPromotion(project: string) {
@@ -5725,6 +5811,18 @@ export class Sessions implements ToolSessions {
   }
 
   async #begin(live: Live, turn: Turn, adapter: AgentAdapter, input: GivenInput): Promise<void> {
+    if (this.#closed || live.turn !== turn) return;
+    if (input.kind === "message" && !this.#owner(live.record.id).record.worktree) {
+      try {
+        if (this.#options.projectMissing?.(live.record.project))
+          throw new Error("The agent could not start because this session's folder is missing.");
+      } catch (error) {
+        this.#guard(() =>
+          this.#settle(live, { kind: "failed", error: describe(error), code: "agent_not_started" }),
+        );
+        return;
+      }
+    }
     if (live.adapter && !live.adapter.closing && !(await this.#gather(live, turn))) return;
     if (live.opening) {
       const { opening } = live;

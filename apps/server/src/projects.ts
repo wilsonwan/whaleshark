@@ -1,4 +1,8 @@
-import { rememberPreviousFolder, saveProjectIdentity } from "./project-records.ts";
+import {
+  inheritPreviousFolders,
+  rememberPreviousFolder,
+  saveProjectIdentity,
+} from "./project-records.ts";
 import { bestEffort } from "./best-effort.ts";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
@@ -275,6 +279,7 @@ export class Projects {
     realPath: string,
     trust: ProjectTrust = this.#options.defaultTrust(),
     privateId?: string,
+    recovery?: ParsedParams<"sessions.continueWithoutFolder">,
   ): StoredProject {
     this.checkAdd(realPath, privateId !== undefined);
     const project = {
@@ -292,6 +297,20 @@ export class Projects {
         project.path,
         project.trust,
       );
+      if (recovery) {
+        const previous = this.get(recovery.project);
+        const changed = db
+          .prepare(`UPDATE sessions SET project_id = ?
+          WHERE id = ? AND project_id = ? AND archived_at IS NULL
+          AND worktree_id IS NULL AND parent_id IS NULL`)
+          .run(project.id, recovery.session, recovery.project);
+        if (!previous || changed.changes !== 1)
+          throw new MethodError(
+            errorCode.notAllowed,
+            "The session's folder changed. Check it again.",
+          );
+        inheritPreviousFolders(db, project.id, previous);
+      }
     });
     this.#remember(project);
     this.#put(project);
@@ -450,6 +469,13 @@ export class Projects {
     this.#options.log(`Removed the project ${id}`);
     this.#listChanged?.();
     return true;
+  }
+
+  checkedFolder(id: string, missing: boolean) {
+    const { directory } = this.#options;
+    const current = directory.get("project", id);
+    if (current && current.data.folderMissing !== missing)
+      directory.put({ kind: "project", id, data: { ...current.data, folderMissing: missing } });
   }
 
   relocate(id: string, path: string, identity: string, trust?: ProjectTrust): void {
