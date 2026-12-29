@@ -100,6 +100,7 @@ import {
   useMissionWithin,
   type MissionWithin,
 } from "../missions";
+import { linkedProject } from "../markdown";
 import { FoundName } from "../ui/FoundName";
 import { commandIcon } from "./icons";
 import { FoundLine, insideNotes, useInside, useSettled } from "./inside";
@@ -417,7 +418,10 @@ export function CommandPalette() {
   const isWithin = !fileMode && within !== null;
   const commandsOnly = !fileMode && !step && !isWithin && query.startsWith(">");
   const text = commandsOnly ? query.slice(1).trim() : query.trim();
-  const searching = palette && !fileMode && !step && !isWithin && !commandsOnly;
+  const isLooking = palette && !fileMode && !step && !isWithin && !commandsOnly;
+  /** A link to a project is that project, and no words to search for. */
+  const isLink = isLooking && linkedProject(text) !== null;
+  const searching = isLooking && !isLink;
   const settled = useSettled(searching || (palette && isWithin) ? text : "");
   const searchingArchive = useArchivedSearch(
     source,
@@ -433,7 +437,7 @@ export function CommandPalette() {
   const missionSearch = useMissionSearch(
     state,
     palette,
-    isWithin || step === "mission" || (searching && text !== ""),
+    isWithin || step === "mission" || (isLooking && text !== ""),
   );
   const project = useMissionWithin(missionSearch, within, palette);
   const automations = useAutomationNames(
@@ -584,6 +588,13 @@ export function CommandPalette() {
       const shown = choices.filter((choice) => choiceMatches(choice, text));
       if (shown.length) groups.push({ value, items: choiceItems(shown) });
     }
+  } else if (isLink) {
+    const { missions } = index ? findMissions(index, text) : { missions: [] };
+    if (missions.length)
+      groups.push({
+        value: projectsGroup,
+        items: missions.map((one) => ({ kind: "mission", ...one })),
+      });
   } else if (!text && !commandsOnly) {
     const listed = byLastActivity(
       ownSessions(state?.sessions).filter(
@@ -672,7 +683,7 @@ export function CommandPalette() {
     : searching && (settled !== text || searchingArchive || inside.waiting);
   const readingAutomations =
     automations.searching && (step === "automation" || (searching && text !== ""));
-  const notSearched = searching && text ? unreachable(state) : [];
+  const notSearched = (searching && text) || (isLink && !groups.length) ? unreachable(state) : [];
   const choose = (item: PaletteItem) => {
     if (item.kind === "file") {
       openFile(item.path);

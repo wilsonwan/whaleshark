@@ -20,7 +20,7 @@ import {
   BookBookmark,
 } from "lucide-react";
 import { memo, useContext, useState, useEffect, type ReactNode } from "react";
-import { Markdown } from "../markdown";
+import { Markdown, PlainText } from "../markdown";
 import { MessageMenu } from "../going-back";
 import { ReadAloudButton } from "../read-aloud";
 import { cx } from "../ui/classes";
@@ -139,7 +139,7 @@ function UserMessageView({ item, now, target }: MessageProps<UserMessage> & { ta
         onShowChat={coordinator.showChat}
       >
         <p data-quote-body="" className="max-w-full whitespace-pre-wrap text-primary wrap-anywhere">
-          <Revealed text={withThreadTitles(item.text)} controls />
+          <PlainText text={withThreadTitles(item.text)} />
         </p>
         {item.attachments && <SentFiles item={item.id} files={item.attachments} />}
         <QuickReply message={item.id} />
@@ -160,7 +160,7 @@ function UserMessageView({ item, now, target }: MessageProps<UserMessage> & { ta
         <div data-quote-body="">
           {sender ? (
             <p className="whitespace-pre-wrap wrap-anywhere">
-              <Revealed text={withThreadTitles(item.text)} controls />
+              <PlainText text={withThreadTitles(item.text)} />
             </p>
           ) : notes ? (
             <SentNotes sent={notes} />

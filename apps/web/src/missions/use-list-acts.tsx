@@ -177,6 +177,7 @@ export function useListActs({
 
   const shown = projectOf(menu?.key);
   const under = projectOf(layer?.key);
+  const closeMenuOf = (key: string) => () => setMenu((now) => (now?.key === key ? undefined : now));
   /** Does what takes the focus itself, so that the closing menu leaves it alone. */
   const leaveTo = (next: () => void) => () => {
     opener.current = undefined;
@@ -210,9 +211,8 @@ export function useListActs({
               look: begin("look"),
               move: begun && leaveTo(begun),
               notices: (level) =>
-                run(shown.key, chooseNotices(shown, level), () =>
-                  setMenu((now) => (now?.key === shown.key ? undefined : now)),
-                ),
+                run(shown.key, chooseNotices(shown, level), closeMenuOf(shown.key)),
+              copies: (work) => run(shown.key, work, closeMenuOf(shown.key)),
               settings: leaveTo(() => {
                 const { key, control } = menu!;
                 openProjectSettings(shown, {}, () => target(key, control));

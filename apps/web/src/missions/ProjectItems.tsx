@@ -16,6 +16,7 @@ import {
 import { Fragment, type ReactNode } from "react";
 import { MenuItem, MenuSeparator } from "../ui/Menu";
 import type { Project } from "./acts";
+import { CopyLink } from "./CopyLink";
 import { NoticeMenu } from "./NoticeMenu";
 
 /** What the entries do where the menu was opened. */
@@ -30,6 +31,8 @@ export interface ProjectDoing {
   /** The menu stays open after it, until that fails. */
   notices: (level: MissionNoticeLevel) => void;
   pause: (isPaused: boolean) => void;
+  /** The menu stays open while the link is copied and after it, until that fails. */
+  copies: (work: Promise<string>) => void;
   /** Asks first. */
   archive: () => void;
   bringBack: () => void;
@@ -47,7 +50,10 @@ interface Entry {
   isAfterNotices?: boolean;
 }
 
-function entriesOf(project: Project, doing: ProjectDoing): Entry[] {
+/** Where "Copy link" stands among the entries. */
+const link = "link";
+
+function entriesOf(project: Project, doing: ProjectDoing): (Entry | typeof link)[] {
   const { data, coordinator, isAway, isBusy } = project;
   const off = isAway || isBusy;
   const settings = {
@@ -59,6 +65,7 @@ function entriesOf(project: Project, doing: ProjectDoing): Entry[] {
   };
   if (data.archivedAt !== null)
     return [
+      link,
       settings,
       {
         name: "Bring back",
@@ -96,6 +103,7 @@ function entriesOf(project: Project, doing: ProjectDoing): Entry[] {
       off: off || !coordinator,
       run: () => doing.markUnread(!unread),
     },
+    link,
     { name: "Rename", icon: <Pencil />, letter: "R", off, run: doing.rename, apart: true },
     { name: "Icon and colour", icon: <Palette />, off, run: doing.look },
     ...(move ? [{ name: "Move", icon: <ArrowUpDown />, letter: "M", off: false, run: move }] : []),
@@ -115,13 +123,17 @@ function entriesOf(project: Project, doing: ProjectDoing): Entry[] {
 /** What a person can do with a project, wherever it is shown. */
 export function ProjectItems({ project, doing }: { project: Project; doing: ProjectDoing }) {
   const entries = entriesOf(project, doing);
-  return entries.map(({ name, icon, letter, off, run, apart, isAfterNotices }) => (
-    <Fragment key={name}>
-      {isAfterNotices && <NoticeMenu project={project} onChange={doing.notices} />}
-      {apart && <MenuSeparator />}
-      <MenuItem icon={icon} letter={letter} disabled={off} onClick={run}>
-        {name}
-      </MenuItem>
-    </Fragment>
-  ));
+  return entries.map((entry) => {
+    if (entry === link) return <CopyLink key={link} project={project} copies={doing.copies} />;
+    const { name, icon, letter, off, run, apart, isAfterNotices } = entry;
+    return (
+      <Fragment key={name}>
+        {isAfterNotices && <NoticeMenu project={project} onChange={doing.notices} />}
+        {apart && <MenuSeparator />}
+        <MenuItem icon={icon} letter={letter} disabled={off} onClick={run}>
+          {name}
+        </MenuItem>
+      </Fragment>
+    );
+  });
 }

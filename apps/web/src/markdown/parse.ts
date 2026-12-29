@@ -5,6 +5,7 @@ import { type FileName, linkedFile } from "./file-names";
 import { displayFormula, inlineFormula } from "./formulas";
 import { namedIn, namedThread, notePlaces } from "./named-threads";
 import { picturePath } from "./picture-path";
+import { lengthAfterScheme, linkedProject, projectAddress } from "./project-link";
 
 /*
   It follows CommonMark with the GitHub extensions for tables, strikethrough, task lists and
@@ -24,6 +25,8 @@ export type Inline =
   | { type: "file"; file: FileName; children: Inline[] }
   /** A link to a thread of the project that the text is about, or its name after "@". */
   | { type: "thread"; id: string; isNamed?: true; children: Inline[] }
+  /** A link to a project. `isBare` when the words are only its address. */
+  | { type: "project"; id: string; isBare: boolean; children: Inline[] }
   /** An image, which is never loaded. Its text is the alt text, or else its address. */
   | { type: "image"; href: string | null; text: string }
   /** A picture file by itself in a paragraph. Its `address` is as the source gives it. */
@@ -55,6 +58,7 @@ parser.core.ruler.before("inline", "named_places", notePlaces);
 parser.block.ruler.before("fence", "display_formula", displayFormula, { alt: ["paragraph"] });
 // GitHub links bare `www.` addresses.
 parser.linkify.set({ fuzzyLink: true, fuzzyEmail: true });
+parser.linkify.add("whaleshark:", { validate: lengthAfterScheme });
 parser.validateLink = () => true;
 const normalizeLink = parser.normalizeLink.bind(parser);
 // `images.read` takes the address of a picture as the source gives it.
@@ -80,10 +84,15 @@ function linkedThread(address: string): string | null {
   return success ? data : null;
 }
 
-/** Text that still arrives, without the start of a link to a thread at its end. */
-function withoutHalfThreadLink(text: string): string {
-  const half = /\]\((?:t|th|thr|thre|threa|thread|thread:[^()\n]*)$/.exec(text);
-  if (!half) return text;
+const innerAddresses = [threadScheme, projectAddress];
+
+/** Text that still arrives, without the start of a link to a thread or a project at its end. */
+function withoutHalfLink(text: string): string {
+  const half = /\]\(([^()\n]+)$/.exec(text);
+  const address = half?.[1];
+  if (!half || !address) return text;
+  if (!innerAddresses.some((start) => start.startsWith(address) || address.startsWith(start)))
+    return text;
   let depth = 0;
   for (let at = half.index; at >= 0 && text[at] !== "\n"; at--) {
     if (text[at] === "]") depth++;
@@ -91,6 +100,12 @@ function withoutHalfThreadLink(text: string): string {
       return text.slice(0, at) + text.slice(at + 1, half.index);
   }
   return text;
+}
+
+function projectNode(id: string, children: Inline[]): Inline {
+  const [words] = children;
+  const isBare = children.length === 1 && words?.type === "text" && !!linkedProject(words.value);
+  return { type: "project", id, isBare, children };
 }
 
 function plainText(children: readonly Token[] | null): string {
@@ -165,8 +180,10 @@ function inlines(tokens: readonly Token[], paragraph = false): Inline[] {
         const target = bare ? null : linkTarget(href);
         const file = bare || target ? null : linkedFile(attr(token, "href"));
         const thread = linkedThread(attr(token, "href"));
+        const project = linkedProject(attr(token, "href"));
         open((children) => {
           if (thread !== null) push({ type: "thread", id: thread, children });
+          else if (project !== null) push(projectNode(project, children));
           else if (target) push({ type: "link", href: target, children });
           else if (file) push({ type: "file", file, children });
           else children.forEach(push);
@@ -360,7 +377,7 @@ export function parseMarkdown(
   streaming = false,
   names?: NamedThreads,
 ): Block[] {
-  const shown = streaming ? withoutHalfThreadLink(text) : text;
+  const shown = streaming ? withoutHalfLink(text) : text;
   const named = names && namedIn(shown, names);
   const tokens = parser.parse(shown, { formulas, streaming, named });
   // The parser reads any line ending as a new line, and so do the fence checks.

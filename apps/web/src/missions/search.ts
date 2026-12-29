@@ -8,6 +8,7 @@ import {
   type Session,
   type SessionPlaces,
 } from "../sessions";
+import { linkedProject } from "../markdown";
 import { fold } from "../ui/FoundName";
 import { namedLook, type Thread } from "./threads";
 import { keyOf, waitingAway } from "./use";
@@ -270,13 +271,18 @@ export interface FoundThread {
 
 /**
  * The projects and threads with the words, in the order they are shown, at most 10 threads. With a
- * computer only those there.
+ * computer only those there. A link to a project finds that alone, on every computer.
  */
 export function findMissions(
   { missions, threads }: MissionIndex,
   query: string,
   machine?: string | null,
 ): { missions: FoundMission[]; threads: FoundThread[] } {
+  const linked = linkedProject(query);
+  if (linked !== null) {
+    const mission = [...missions.values()].find(({ id }) => id === linked);
+    return { missions: mission ? [{ mission }] : [], threads: [] };
+  }
   const raw = queryWords(query);
   if (!raw.length) return { missions: [], threads: [] };
   const folded = raw.map(fold);

@@ -1,5 +1,6 @@
 import { useVisibleSession } from "../notifications";
-import { useThreadsToName } from "../missions";
+import { ProjectLinkContext } from "../markdown";
+import { ProjectLink, useThreadsToName } from "../missions";
 import { QuickReplies } from "../sessions";
 import { MoveStatus } from "../session-move";
 import { FolderDialog } from "../projects";
@@ -70,12 +71,14 @@ export const SessionView = memo(function SessionView({
   const use = () => noteConversationUsed(id);
   const devicesSession = useMemo(() => ({ machine, id }), [machine, id]);
   const conversation = (
-    <Conversation
-      session={session}
-      as={as}
-      visible={visible}
-      inPlaceOfComposer={inPlaceOfComposer}
-    />
+    <ProjectLinkContext.Provider value={ProjectLink}>
+      <Conversation
+        session={session}
+        as={as}
+        visible={visible}
+        inPlaceOfComposer={inPlaceOfComposer}
+      />
+    </ProjectLinkContext.Provider>
   );
   return (
     <ConversationProject.Provider value={session.project}>

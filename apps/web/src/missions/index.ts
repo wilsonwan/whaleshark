@@ -14,6 +14,7 @@ export {
 export { MissionMenu } from "./MissionMenu";
 export { MissionOf } from "./MissionOf";
 export { MissionTitle } from "./MissionTitle";
+export { ProjectLink, ProjectLinks } from "./ProjectLink";
 export { SidebarMissions, useMissionsNeedPerson } from "./SidebarMissions";
 export { MissionsPage } from "./MissionsPage";
 export { NewProject } from "./NewProject";

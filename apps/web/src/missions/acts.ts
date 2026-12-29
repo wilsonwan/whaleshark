@@ -1,5 +1,6 @@
 import type { MissionNoticeLevel } from "@whaleshark/protocol";
 import { useSyncExternalStore } from "react";
+import { projectLink } from "../markdown";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings";
 import {
   families,
@@ -111,6 +112,16 @@ export function whenListed(source: SessionSource, isListed: () => boolean, proje
     const stops = [source.subscribe(look), ...(projects ? [projects.subscribe(look)] : [])];
     const timer = setTimeout(end, listedMs);
   });
+}
+
+/** Puts the link to a project on the clipboard. Gives what went wrong, or nothing. */
+export async function copyLink({ id }: Project): Promise<string> {
+  try {
+    await navigator.clipboard.writeText(projectLink(id));
+    return "";
+  } catch {
+    return "Could not copy the link.";
+  }
 }
 
 const words = (problem: unknown) =>

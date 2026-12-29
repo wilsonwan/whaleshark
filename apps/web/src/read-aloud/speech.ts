@@ -30,6 +30,8 @@ function inlineText(nodes: readonly Inline[], conversation = false): string {
           const words = inlineText(node.children, conversation);
           return words.trim() === node.href || isAddress.test(words) ? "a link" : words;
         }
+        case "project":
+          return node.isBare ? "a link" : inlineText(node.children, conversation);
         case "image":
           return node.text === node.href ? "" : node.text;
         case "picture":
