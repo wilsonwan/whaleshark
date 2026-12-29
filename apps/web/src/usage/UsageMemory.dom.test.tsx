@@ -9,6 +9,19 @@ import type { Report } from "./report";
 
 const week = (agent: string): Period => ({ days: 7, agent, by: "model" });
 
+test("a different order of the same agent choices keeps the remembered figures", () => {
+  const source = computer();
+  const memory = usageMemory(source);
+  const target = () => machineOf(source, "local", "Bay")!;
+  const answer = { report: summary("Reef"), dates: [0] };
+  source.put({ settings: { ...sampleSettings, usageSources: { pi: false, codex: true } } });
+  memory.keep(target(), week(""), answer);
+  source.put({ settings: { ...sampleSettings, usageSources: { codex: true, pi: false } } });
+  expect(memory.read(target(), week(""))).toBe(answer);
+  source.put({ settings: { ...sampleSettings, usageSources: { codex: false, pi: false } } });
+  expect(memory.read(target(), week(""))).toBeUndefined();
+});
+
 test("reports and plan limits share a bounded set of recently used answers", () => {
   const source = computer();
   const memory = usageMemory(source);

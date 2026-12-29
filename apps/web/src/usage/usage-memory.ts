@@ -25,7 +25,8 @@ function settingsKey(settings: MachineSettings | null) {
   let key = settingsKeys.get(settings);
   if (key === undefined) {
     key = JSON.stringify([
-      settings.usageSources && Object.entries(settings.usageSources).sort(),
+      settings.usageSources &&
+        Object.entries(settings.usageSources).sort(([a], [b]) => a.localeCompare(b)),
       settings.priceOverrides ?? [],
     ]);
     settingsKeys.set(settings, key);
