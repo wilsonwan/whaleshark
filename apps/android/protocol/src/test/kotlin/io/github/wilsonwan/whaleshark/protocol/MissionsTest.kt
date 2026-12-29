@@ -174,8 +174,11 @@ class MissionsTest {
         val mission = whole.obj("mission")
         assertNull(detail().mission.pausedAt)
         assertEquals(true, detail().mission.continueAfterLimit)
-        val before = JsonObject(mission - "pausedAt" - "continueAfterLimit")
-        assertNull(detail(whole.with("mission", before)).mission.continueAfterLimit)
+        assertEquals(true, detail().mission.projectMessages)
+        val before = JsonObject(mission - "pausedAt" - "continueAfterLimit" - "projectMessages")
+        val old = detail(whole.with("mission", before)).mission
+        assertNull(old.continueAfterLimit)
+        assertNull(old.projectMessages)
         assertNotNull(
             Missions.pause(id, true).method.result(results("missions.pause").first()).pausedAt
         )
@@ -499,7 +502,10 @@ class MissionsTest {
         assertNull(Missions.change(id, plan, plan.copy(coordinator = MissionAgent("other"))))
         assertEquals(
             params("missions.update").filterNot {
-                "color" in it || "notify" in it || "continueAfterLimit" in it
+                "color" in it ||
+                    "notify" in it ||
+                    "continueAfterLimit" in it ||
+                    "projectMessages" in it
             },
             listOf(
                     plan.copy(rules = "- Decide by yourself."),
@@ -515,6 +521,10 @@ class MissionsTest {
                     val from = if (index < 2) plan else plan.copy(worker = MissionAgent("other"))
                     Missions.change(id, from, next)?.params
                 },
+        )
+        assertEquals(
+            params("missions.update").single { "projectMessages" in it },
+            Missions.messages(id, false).params,
         )
         assertEquals(
             params("missions.archive"),

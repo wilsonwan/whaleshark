@@ -1877,10 +1877,10 @@ test("changes to one part build on earlier changes in the batch", async () => {
   });
 });
 
-test.each(["chat", "another project"])(
+test.each(["chat", "a session outside projects"])(
   "a busy part refuses a second worker from %s",
   async (from) => {
-    const h = setup();
+    const h = setup({ mode: "auto" });
     const { chief } = await begin(h);
     const [part] = await addParts(h, chief, "Shop");
     const first = await launchPart(h, chief, part!);
@@ -1890,7 +1890,7 @@ test.each(["chat", "another project"])(
     if (from === "chat")
       expect((await h.request("sessions.send", message)).error?.code).toBe("session_busy");
     else
-      expect(await h.call("session_send", message, (await begin(h)).chief)).toMatchObject({
+      expect(await h.call("session_send", message)).toMatchObject({
         error: expect.stringMatching(/^session_busy/),
       });
     expect(h.data(first).state).toBe("done");
@@ -4167,7 +4167,7 @@ test("only what the coordinator itself writes to its own threads leaves a line",
   await h.result("session_send", { session, text: "From a subagent" }, child);
   await h.result("session_send", { session: chief, text: "From a thread" }, session);
   await h.result("session_send", { session: h.caller, text: "To no project" }, chief);
-  await h.result("session_send", { session: foreign, text: "To another project" }, chief);
+  await h.call("session_send", { session: foreign, text: "To another project" }, chief);
   await h.result("subagent_send", { session: child, text: "To my subagent" }, chief);
   await h.call("session_send", { session: nested, text: "To its subagent" }, chief);
   await h.ask("sessions.send", { session, text: "From the person", delivery: "queue" });

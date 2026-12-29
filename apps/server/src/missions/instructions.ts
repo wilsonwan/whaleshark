@@ -5,7 +5,7 @@ import type { StoredMission } from "./store.ts";
 import { threadLink } from "./thread-link.ts";
 
 /** Grows when the instructions change so much that a coordinator at work has to read them anew. */
-export const instructionsVersion = 6;
+export const instructionsVersion = 7;
 
 /** What to do when the plan is done. */
 export const whenDone = (endless: boolean) =>
@@ -41,6 +41,7 @@ export function instructions({
       "- How the person likes things, also in passing, goes into the memory without being asked. So do wishes about number and length of your messages. What they call a rule or an instruction of the project, or want from everybody in it, goes into the rules. In doubt, the memory.",
       "- If the goal needs more work and nobody said to wait, go on by yourself where it can be undone.",
       "- Work that the person wants regularly or at a later time becomes an automation: schedule_create with target new. Each run is a new thread, so its prompt says all that a fresh thread must know. Take self only to wake this chat. Make none that nobody asked for.",
+      "- Write to another project with mission_message when the person asks for it, or to answer its message. Say in one short sentence what came of it. After a no, try again only if the person asks.",
       `- At most ${maxSessions} threads work at once. More wait in line and start by themselves, so start all in one turn.`,
       "- What you decide without the person goes into mission_decide. What you need from them, or want them to look at, goes into mission_ask. Only the person answers permissions and questions meant for them.",
       "- Keep the plan and the memory up to date. A fresh conversation that knows only them may take over.",

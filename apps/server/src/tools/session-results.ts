@@ -101,12 +101,14 @@ export function searchSessions(
   if (typeof place === "number") {
     const active = server
       .active()
-      .filter(({ id, data }) =>
-        server.matches(
-          server.scrub(id, data.title),
-          server.scrub(id, server.projects.get(data.project)!.name),
-          query,
-        ),
+      .filter(
+        ({ id, data }) =>
+          !server.missions.isElsewhere(caller, id) &&
+          server.matches(
+            server.scrub(id, data.title),
+            server.scrub(id, server.projects.get(data.project)!.name),
+            query,
+          ),
       );
     for (const row of active.slice(place)) {
       const found = { ...summary(server, caller, row), archivedAt: null };
@@ -121,7 +123,8 @@ export function searchSessions(
   const archived = server.archived(query, typeof place === "number" ? undefined : place);
   if (sessions.length === 20 && archived.sessions.length > 0)
     return { sessions, next: encode(place) };
-  for (const row of archived.sessions) {
+  const reachable = archived.sessions.filter(({ id }) => !server.missions.isElsewhere(caller, id));
+  for (const row of reachable) {
     const at = row.data.archivedAt!;
     const found = { ...summary(server, caller, row), archivedAt: at };
     const after = { at, id: row.id };

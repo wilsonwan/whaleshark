@@ -1,5 +1,5 @@
 import { missionLimits } from "@whaleshark/protocol";
-import { useRef, useState } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "../../ui/Button";
 import { Popover } from "../../ui/Popover";
 import { Stepper } from "../../ui/Stepper";
@@ -19,8 +19,9 @@ import { saveMission, useField } from "./saving";
 export function General() {
   const { project, detail, locked } = useSettings();
   const from = useStartingAgent("project-settings");
-  const { rules, continueAfterLimit } = detail.mission;
+  const { rules, continueAfterLimit, projectMessages } = detail.mission;
   const { icon, color } = project.data;
+  const { hasMessages } = useSyncExternalStore(project.store.subscribe, project.store.missions);
   const [isChoosing, setChoosing] = useState(false);
   return (
     <>
@@ -69,7 +70,20 @@ export function General() {
       <CoordinatorRow from={from} />
       <WorkerRow from={from} />
       <AtOnceRow />
-      {continueAfterLimit !== undefined && <LimitRow />}
+      {continueAfterLimit !== undefined && (
+        <SwitchRow
+          field="continueAfterLimit"
+          label="Go on after a usage limit"
+          hint="Threads that reach a limit of your plan wait, and go on by themselves when it ends."
+        />
+      )}
+      {hasMessages && projectMessages !== undefined && (
+        <SwitchRow
+          field="projectMessages"
+          label="Messages with other projects"
+          hint="You are asked before a message is sent. Turning this off also forgets what you always allowed."
+        />
+      )}
       {locked !== "archived" && <ArchiveRow />}
     </>
   );
@@ -94,15 +108,19 @@ function AtOnceRow() {
   );
 }
 
-function LimitRow() {
+function SwitchRow({
+  field,
+  label,
+  hint,
+}: {
+  field: "continueAfterLimit" | "projectMessages";
+  label: string;
+  hint: string;
+}) {
   const { locked } = useSettings();
-  const { value, failure, choose } = useField("continueAfterLimit");
+  const { value, failure, choose } = useField(field);
   return (
-    <Row
-      label="Go on after a usage limit"
-      hint="Threads that reach a limit of your plan wait, and go on by themselves when it ends."
-      failure={failure}
-    >
+    <Row label={label} hint={hint} failure={failure}>
       {(id, hint) => (
         <Switch
           aria-labelledby={id}

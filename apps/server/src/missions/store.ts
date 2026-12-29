@@ -51,6 +51,8 @@ export interface Definition {
   continueAfterLimit?: boolean;
   /** Since when a week without anything happening counts. */
   quietFrom?: number;
+  /** Whether it writes to other projects and they to it. On when absent. */
+  projectMessages?: boolean;
 }
 
 export interface StoredMission extends Definition {

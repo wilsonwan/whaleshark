@@ -137,6 +137,7 @@ class ScriptedMissions {
         color: String? = null,
         standIn: List<String> = emptyList(),
         opening: String? = null,
+        projectMessages: Boolean? = null,
     ): JsonObject {
         val id = id(name)
         val updatedAt = ++clock
@@ -163,6 +164,7 @@ class ScriptedMissions {
                 if (notify != null) put("notify", notify)
                 if (standIn.isNotEmpty()) putJsonArray("standIn") { standIn.forEach(::add) }
                 if (opening != null) put("opening", opening)
+                if (projectMessages != null) put("projectMessages", projectMessages)
             }
             put("parts", JsonArray(parts))
             put("decisions", JsonArray(decisions))

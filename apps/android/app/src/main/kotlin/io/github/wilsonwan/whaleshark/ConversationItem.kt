@@ -125,7 +125,9 @@ internal fun ConversationItem(
                 ) {
                     Column(Modifier.padding(16.dp), Arrangement.spacedBy(6.dp)) {
                         Mark(LineIcons.info, "Message from $agent")
-                        Selectable { Markdown(checkNotNull(row.markdown), cache, onParsed) }
+                        CompositionLocalProvider(LocalWrapsCode provides true) {
+                            Selectable { Markdown(checkNotNull(row.markdown), cache, onParsed) }
+                        }
                     }
                 }
             is ItemContent.Compaction -> CompactionRecord(content)
@@ -650,7 +652,10 @@ internal fun ItemContent.Request.words(): String {
                     is RequestDetails.Approval ->
                         if (details.installsTools) toolsAnswer(checkNotNull(choice).allows)
                         else
-                            instead?.let { "Denied: “$it”" }
+                            messageAnswer()?.let { answer ->
+                                instead?.let { "$answer: “$it”" } ?: answer
+                            }
+                                ?: instead?.let { "Denied: “$it”" }
                                 ?: checkNotNull(choice).let {
                                     (if (it.allows) "Allowed: " else "Denied: ") +
                                         withoutEcho(it.label, it.allows)
@@ -725,6 +730,7 @@ private fun RequestRecord(record: ItemContent.Request, open: () -> Unit) {
         remember(record) {
             val about = record.instead?.let { "“${it.oneLine()}”" } ?: record.details.brief()
             record.choice?.takeIf { record.details.installsTools }?.let { toolsAnswer(it.allows) }
+                ?: record.messageAnswer()
                 ?: "${record.result()} · $about"
         }
     QuietLine(
@@ -758,7 +764,8 @@ internal fun RecordSheet(
                 hidden = details !is RequestDetails.Questions,
             )
             if (details is RequestDetails.Approval) {
-                if (!details.installsTools) RequestSubject(details.subject)
+                if (details.message != null) MessageWords(details)
+                else if (!details.installsTools) RequestSubject(details.subject)
                 details.reason?.let { Revealed(it) }
             }
             actions()
@@ -773,7 +780,11 @@ internal fun requestIcon(details: RequestDetails) =
                 is ApprovalSubject.Command -> LineIcons.terminal
                 is Tool.Edit -> subject.icon
                 is ApprovalSubject.ToolCall ->
-                    if (details.installsTools) LineIcons.download else LineIcons.wrench
+                    when {
+                        details.installsTools -> LineIcons.download
+                        details.message != null -> LineIcons.messageSquare
+                        else -> LineIcons.wrench
+                    }
             }
         is RequestDetails.Questions -> LineIcons.circleHelp
         is RequestDetails.Secret -> LineIcons.keyRound

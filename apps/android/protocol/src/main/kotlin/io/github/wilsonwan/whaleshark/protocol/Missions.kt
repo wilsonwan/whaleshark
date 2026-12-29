@@ -30,6 +30,7 @@ const val MISSION_THREAD_NAMES = "mission-thread-names"
 const val MISSION_NOTICES = "mission-notices"
 const val MISSION_PAUSE = "mission-pause"
 const val MISSION_LIMITS = "mission-limits"
+const val MISSION_MESSAGES = "mission-messages"
 const val MISSION_SUGGESTIONS = "mission-suggestions"
 
 /** How much a mission notifies. */
@@ -225,6 +226,8 @@ data class Mission(
      * [MISSION_LIMITS].
      */
     val continueAfterLimit: Boolean? = null,
+    /** Whether it writes to other missions and they to it. Null without [MISSION_MESSAGES]. */
+    val projectMessages: Boolean? = null,
 )
 
 /** A state this version does not know is read as [NEXT]. */
@@ -524,6 +527,7 @@ private fun readMission(f: Fields) =
         f.missionColor(),
         f.nullable("pausedAt", ::readCount),
         f.optional("continueAfterLimit") { _, _ -> f.boolean("continueAfterLimit") },
+        f.optional("projectMessages") { _, _ -> f.boolean("projectMessages") },
     )
 
 private fun readPart(f: Fields): MissionPart {
@@ -711,6 +715,19 @@ object Missions {
     /** Only for a server with [MISSION_NOTICES]. */
     fun notify(id: String, notices: MissionNotices) =
         SessionCall(updating, call(id) { put("notify", notices.wire) })
+
+    /**
+     * Lets it write to other missions and they to it, or not. It fails with `conflict` when that
+     * already stands so. Only for a server with [MISSION_MESSAGES].
+     */
+    fun messages(id: String, allowed: Boolean) =
+        SessionCall(
+            updating,
+            call(id) {
+                put("projectMessages", allowed)
+                putJsonObject("ifUnchanged") { put("projectMessages", !allowed) }
+            },
+        )
 
     /**
      * Sends what differs from [before], but not the coordinator, or null without a difference. A

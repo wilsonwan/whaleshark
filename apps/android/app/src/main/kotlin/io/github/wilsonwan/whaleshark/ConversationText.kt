@@ -311,6 +311,9 @@ internal fun LinkDialog(url: String, open: (() -> Unit)? = null, dismiss: () -> 
     )
 }
 
+/** Whether the lines of code break at the edge, for what is to be read and not only looked at. */
+internal val LocalWrapsCode = staticCompositionLocalOf { false }
+
 @Composable
 internal fun CodeBlock(
     block: MarkdownBlock.Code,
@@ -349,8 +352,11 @@ internal fun CodeBlock(
             Box(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
                 if (wrap)
                     Text(
-                        block.words,
+                        remember(block, reveal) {
+                            if (reveal) markedText(block.words) else block.words
+                        },
                         Modifier.testTag(tag),
+                        inlineContent = marks,
                         style = codeStyle(MaterialTheme.typography.bodyMedium),
                     )
                 else Monospace(block.words, reveal = reveal)
@@ -402,7 +408,7 @@ internal fun MarkdownBlocks(
             }
         MarkdownBlock.Rule -> HorizontalDivider()
         is MarkdownBlock.Picture -> picture(block)
-        is MarkdownBlock.Code -> CodeBlock(block, reveal)
+        is MarkdownBlock.Code -> CodeBlock(block, reveal, LocalWrapsCode.current)
         is MarkdownBlock.Table ->
             Column(Modifier.testTag("markdown-table").horizontalScroll(rememberScrollState())) {
                 val folder = LocalSessionFolder.current

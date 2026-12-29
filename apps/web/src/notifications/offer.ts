@@ -32,7 +32,8 @@ const readable = (text: string, limit: number) =>
   shownAsIs(text) &&
   hideKeys(text) === text;
 
-function wholly({ subject }: ApprovalDetails): string | undefined {
+function wholly({ subject, message }: ApprovalDetails): string | undefined {
+  if (message) return;
   if (subject.kind === "command") return `Run: ${subject.command}`;
   if (subject.kind === "edit") return;
   if (subject.input === null) return subject.name;

@@ -461,7 +461,7 @@ export const TimelineEntry = memo(function TimelineEntry({
         <div
           role="note"
           aria-label="Session notice"
-          className="min-w-0 rounded-row border-l-2 border-line-strong bg-fill px-3 py-2"
+          className="min-w-0 rounded-row border-l-2 border-line-strong bg-fill px-3 py-2 [&_pre]:whitespace-pre-wrap [&_pre]:wrap-anywhere"
         >
           <ReplyText item={item.id} text={item.text} reveal />
         </div>

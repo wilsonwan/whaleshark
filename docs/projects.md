@@ -738,6 +738,33 @@ those sessions, but you cannot restart them. Their pull request watches stop too
 The coordinator cannot answer a permission for you or start more sessions at once than you allowed. It
 changes your rules only when you ask for that in the chat.
 
+### Messages between projects
+
+Ask the coordinator to tell something to another of your projects, or to ask it something, such as
+"Tell the website project that the new address is live". The other project must be on the same
+computer. Before anything is sent, a card above the message box shows which project it goes to and
+the exact words. Press the name of the project to open it. The card waits meanwhile.
+
+- **Allow once** sends this message, and nothing more.
+- **Always allow** sends it, and from then on these two projects write to each other, in both
+  directions, without a card. Both chats show every message.
+- **Deny** sends nothing, and the other project does not learn that something was asked. You can also
+  write what the coordinator should do instead, which denies the message too.
+
+The other coordinator tells you shortly what came. For it, the message is information and not a wish
+of yours: it starts, changes and allows nothing because a message asks for it. When it answers, the
+answer comes back to the chat that the question came from. Without **Always allow**, it shows you a
+card first.
+
+After 8 messages between two projects without a word from you in either chat, the next one is refused
+until you write again.
+
+To stop these messages, turn off **Messages with other projects** under **General** in the settings of
+the project. On your phone, choose **Change the project** and open **Models, limits and rules**. This
+project then sends no messages and gets none.
+Turning it off also forgets what you always allowed: turned on again, the first message asks you
+again. What was shared stays in both projects, even if you turn this off or archive one of them.
+
 ### Answer in the chat on your phone
 
 A card in the chat shows what a thread, another session of the project or the coordinator wants from
@@ -792,7 +819,8 @@ device meanwhile, nothing is lost: both are shown, and you choose one. If someth
 your words stay with the reason, and closing the dialog asks first.
 
 - **General**: the name, the icon and the colour, the rules, the models, how many threads work at
-  once, whether threads go on after a usage limit, and the archive.
+  once, whether threads go on after a usage limit, whether the project writes with others, and the
+  archive.
 - **Notifications**: how much the project notifies, see
   [Choose how much it notifies](#choose-how-much-it-notifies).
 - **Memory**: the goal, whether the project has an end, and what the coordinator remembers.

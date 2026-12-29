@@ -25,6 +25,7 @@ import {
   missionKeptFilesFeature,
   missionLimitsFeature,
   missionLooksFeature,
+  missionMessagesFeature,
   missionMovesFeature,
   missionNamesFeature,
   missionNoticesFeature,
@@ -310,6 +311,7 @@ export const supportedFeatures: readonly string[] = [
   missionPauseFeature,
   missionLimitsFeature,
   missionKeptFilesFeature,
+  missionMessagesFeature,
   missionNamesFeature,
   mcpAppsFeature,
   mcpEditsFeature,
@@ -518,6 +520,8 @@ export const androidAppName = "whaleshark-android";
  * takes it out again, with `missions.takeOut`. The chat of a mission holds `threads` items with the
  * acts `moved` and `left`.
  * `mission-kept-files`: a memory file that `missions.writeFile` removes is kept in the database.
+ * `mission-messages`: missions write to each other after a yes of the person, and each keeps whether
+ * it takes part, as `projectMessages`.
  * `usage-choice`: it reads usage outside Whaleshark only of the agents that `usageSources` allows,
  * takes `changed.usageSources`, and lists what can be read with `usage.sources`.
  * `schedule-delivery`: the `self` target of a schedule takes `delivery`, to join the running turn or to
@@ -698,6 +702,7 @@ export const serverFeatures: readonly string[] = [
   missionLimitsFeature,
   missionMovesFeature,
   missionKeptFilesFeature,
+  missionMessagesFeature,
   mcpAppsFeature,
   mcpEditsFeature,
   startAnewFeature,

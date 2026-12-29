@@ -231,6 +231,10 @@ class ConversationTest {
                 375 to "Edit 2 files?\nWaiting for you",
                 376 to "Install the Android tools on office?\nWaiting for you",
                 377 to "Stopped by the pause",
+                385 to "Allow messages between this project and “The website”?\nWaiting for you",
+                386 to
+                    "Allow messages between this project and “The website”?\n" +
+                        "You allowed messages with The website for good",
                 39 to "Use lookup_issue\nWaiting for you",
                 42 to "Use lookup_issue\nCancelled",
                 52 to "Declined rm -rf build",

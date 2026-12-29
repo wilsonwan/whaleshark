@@ -14,6 +14,7 @@ import {
   FilePen,
   FileText,
   KeyRound,
+  MessageSquare,
   MessageCircleQuestionMark,
   ShieldCheck,
   SquareTerminal,
@@ -79,6 +80,7 @@ import {
   type PlacedApproval,
 } from "./together";
 import { ChoiceRows, markChoice, WriteRow } from "./ChoiceRows";
+import { MessageAsked, MessageTitle } from "./MessageAsk";
 import { answeredAt } from "./answered";
 import { useAnswerCapabilities } from "./answer-files";
 import { useOfferToBox } from "./box-answer";
@@ -173,6 +175,7 @@ const filesIcons = { reads: <FileText />, edits: <FilePen /> };
 
 function iconOf(details: RequestDetails | null, kind: RequestSummary["kind"]) {
   if (details?.kind === "approval" && details.installs) return <Download />;
+  if (details?.kind === "approval" && details.message) return <MessageSquare />;
   return details?.kind === "approval" ? subjectIcons[details.subject.kind] : kindIcons[kind];
 }
 
@@ -348,7 +351,8 @@ function ApprovalAsk({
       <Revealed text={details.reason} />
     </p>
   ) : null;
-  const command = details.subject.kind === "command";
+  const { message } = details;
+  const reasonLast = details.subject.kind === "command" || !!message;
   const button = (variant: ButtonVariant, says?: string) => (choice: ApprovalChoice) => (
     <AnswerButton
       key={choice.id}
@@ -374,9 +378,9 @@ function ApprovalAsk({
           <Revealed text={words} />
         </p>
       ) : null}
-      {command ? null : reason}
-      <ApprovalAsked subject={details.subject} />
-      {command ? reason : null}
+      {reasonLast ? null : reason}
+      {message ? <MessageAsked details={details} /> : <ApprovalAsked subject={details.subject} />}
+      {reasonLast ? reason : null}
     </>,
     writing ? (
       <AnswerButton reply={reply} name="instead" variant="primary" onClick={refuse}>
@@ -1456,6 +1460,13 @@ export function RequestCard({
         ? sentenceOf(session).text
         : arrivalWords[kind];
 
+  const message = details?.kind === "approval" ? details.message : undefined;
+  const shownTitle = message ? (
+    <MessageTitle title={title} machine={session.machine} to={message} />
+  ) : (
+    <Revealed text={title} />
+  );
+
   const onRead = chat?.onRead;
   useEffect(() => {
     if (details) onRead?.(details);
@@ -1595,9 +1606,7 @@ export function RequestCard({
             <span className="flex h-5 shrink-0 items-center text-appr-badge-fg [&_svg]:size-4 [&_svg]:stroke-[1.75]">
               {icon}
             </span>
-            <span className="min-w-0 wrap-anywhere">
-              <Revealed text={title} />
-            </span>
+            <span className="min-w-0 wrap-anywhere">{shownTitle}</span>
           </h3>
         )}
         {content}
@@ -1615,14 +1624,15 @@ export function RequestCard({
         else if (open) markChoice(event, event.currentTarget);
       }}
       icon={icon}
-      title={<Revealed text={title} />}
+      title={shownTitle}
+      titleWords={message && title}
       summary={folded && !open ? <Revealed text={folded} /> : null}
       open={open}
       onOpenChange={(next) => keep(() => answering.update({ open: next }))}
       className={cx(
         "outline-offset-2",
         reveal !== undefined
-          ? "min-h-0 w-full overflow-y-auto overscroll-contain select-text [&>h2]:shrink-0 [&>div]:min-h-0 [&>div>:not([data-card-body])]:shrink-0"
+          ? "min-h-0 w-full overflow-y-auto overscroll-contain select-text [&>:first-child]:shrink-0 [&>div]:min-h-0 [&>div>:not([data-card-body])]:shrink-0"
           : wide
             ? "w-full max-w-160"
             : details?.kind === "approval"

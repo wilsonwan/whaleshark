@@ -288,7 +288,7 @@ private fun RequestTop(ask: Ask, color: Color, announce: Boolean, collapse: () -
         ) {
             Icon(ask.icon, contentDescription = null, Modifier.size(20.dp), tint = color)
             Text(
-                remember(ask.title) { revealHidden(ask.title) },
+                shownTitle(ask),
                 Modifier.weight(1f).semantics {
                     heading()
                     if (announce) liveRegion = LiveRegionMode.Polite
@@ -487,6 +487,7 @@ internal fun RequestBody(
             Explained("The agent gets the value. This app does not keep it.")
         }
         is RequestDetails.Approval if details.installsTools -> ToolsAsked(details, request)
+        is RequestDetails.Approval if details.message != null -> MessageAsked(details)
         is RequestDetails.Approval -> {
             details.agentWords()?.let { Explained(it) }
             Subject(details.subject)

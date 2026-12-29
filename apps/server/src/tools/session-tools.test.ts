@@ -3,6 +3,13 @@ import { itemExamples, timelineItemSchema } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { SessionStore } from "../session-store.ts";
 import { MethodError } from "../method-error.ts";
+import {
+  addParts,
+  begin,
+  launchPart,
+  settle,
+  setup as setupMissions,
+} from "../missions/test-missions.ts";
 import { everyMode } from "../test-sessions.ts";
 import { agentClosedText, cancelledText, endCalls, stoppingText } from "./calls.ts";
 import { encodedBytes, listed } from "./catalogue.ts";
@@ -1285,4 +1292,84 @@ test("a start explains a missing agent and points unknown projects to project_li
     expect(
       await call(tool, { project: "API", ...(tool === "session_start" && { text: "go" }) }),
     ).toEqual({ error: expect.stringMatching(/^not_found: .*project_list/) });
+});
+
+test("a session of a project reaches no session of another project", async () => {
+  const h = setupMissions();
+  const shop = await begin(h, { title: "Shop" });
+  const site = await begin(h, { title: "Website" });
+  const launch = async (chief: string, title: string) => {
+    const [part] = await addParts(h, chief, title);
+    return launchPart(h, chief, part!);
+  };
+  const thread = await launch(shop.chief, "Basket");
+  const sibling = await launch(shop.chief, "Till");
+  const other = await launch(site.chief, "Secret page");
+  const { session: child } = await h.result<{ session: { id: string } }>(
+    "subagent_start",
+    { text: "go" },
+    thread,
+  );
+  const { session: otherChild } = await h.result<{ session: { id: string } }>(
+    "subagent_start",
+    { text: "go" },
+    other,
+  );
+  await settle();
+  const outside = h.start();
+  const theirs = [site.chief, other, otherChild.id];
+
+  const seen = async (caller: string) => {
+    const listed: string[] = [];
+    for (let offset: number | null = 0; offset !== null;) {
+      const page: { sessions: { id: string }[]; next: number | null } = await h.result(
+        "session_list",
+        { offset },
+        caller,
+      );
+      listed.push(...page.sessions.map(({ id }) => id));
+      offset = page.next;
+    }
+    return listed;
+  };
+  const found = async (query: string, caller: string) =>
+    (await h.result<{ sessions: { id: string }[] }>("session_search", { query }, caller)).sessions;
+
+  for (const caller of [shop.chief, thread, child.id]) {
+    for (const session of theirs)
+      for (const [tool, input] of [
+        ["session_read", { session }],
+        ["session_send", { session, text: "Hello" }],
+        ["session_stop", { session }],
+        ["session_update", { session, title: "Mine" }],
+        ["session_set_model", { session, model: "small" }],
+        ["session_queue", { session }],
+        ["session_unqueue", { session, entry: randomUUID() }],
+        ["session_wait", { sessions: [outside, session], timeoutMs: 1000 }],
+      ] as const) {
+        const answer = await h.call(tool, input, caller);
+        expect(answer).toMatchObject({
+          error: expect.stringMatching(/^not_allowed: .*another project.*mission_message/),
+        });
+        expect(JSON.stringify(answer)).not.toMatch(/Website|Secret page/);
+      }
+    const all = await seen(caller);
+    expect(all).toEqual(expect.arrayContaining([shop.chief, thread, sibling, child.id, outside]));
+    expect(all.filter((id) => theirs.includes(id))).toEqual([]);
+    expect(await found("Secret page", caller)).toEqual([]);
+    expect(await found("Till", caller)).toMatchObject([{ id: sibling }]);
+    for (const session of [shop.chief, sibling, outside])
+      expect(await h.call("session_read", { session }, caller)).toHaveProperty("text");
+  }
+
+  expect(await seen(h.caller)).toEqual(expect.arrayContaining([shop.chief, thread, ...theirs]));
+  expect(await found("Secret page", h.caller)).toMatchObject([{ id: other }]);
+  expect(await h.call("session_read", { session: other }, h.caller)).toHaveProperty("text");
+
+  await h.end(otherChild.id);
+  await h.end(other);
+  await h.end(other);
+  await h.ask("sessions.archive", { session: other, archived: true });
+  expect(await found("Secret page", shop.chief)).toEqual([]);
+  expect(await found("Secret page", h.caller)).toMatchObject([{ id: other }]);
 });

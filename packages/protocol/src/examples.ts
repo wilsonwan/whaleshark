@@ -2039,6 +2039,7 @@ const mission = {
   archivedAt: null,
   pausedAt: null,
   continueAfterLimit: true,
+  projectMessages: true,
 };
 const { notify: _, ...olderMission } = mission;
 const namedMission = {
@@ -2320,6 +2321,7 @@ export const missionExamples = {
       { ...missionKey, color: "light-green", ifUnchanged: { color: "" } },
       { ...missionKey, icon: "", color: "" },
       { ...missionKey, continueAfterLimit: false, ifUnchanged: { continueAfterLimit: true } },
+      { ...missionKey, projectMessages: false, ifUnchanged: { projectMessages: true } },
       { ...missionKey, goal: "The shop is quick.", endless: true, worker: missionWorker },
       { ...missionKey, notify: "nothing" },
       { ...missionKey, notify: "all", ifUnchanged: { notify: "coordinator-and-needs-you" } },
@@ -2338,6 +2340,7 @@ export const missionExamples = {
           goneFolders: [{ id: webId, name: "Website", path: "/home/sam/website" }],
         },
       },
+      { mission: { ...mission, projectMessages: false } },
     ],
   },
   "missions.get": {
@@ -4373,6 +4376,23 @@ const toolsApproval = {
   ],
 };
 
+const messageApproval = {
+  kind: "approval",
+  title: "Allow messages between this project and “The website”?",
+  reason: "What is shared stays in both projects, even if you archive one of them.",
+  subject: {
+    kind: "tool",
+    name: "Message to “The website”",
+    input: "The new address is live.\nYou can link to it now.",
+  },
+  message: { mission: missionId, title: "The website" },
+  choices: [
+    { id: "once", label: "Allow once", allows: true },
+    { id: "always", label: "Always allow", allows: true },
+    deny,
+  ],
+};
+
 const editsApproval = { ...editApproval, asks: "Edit 2 files?", edits: true };
 
 const toolApproval = {
@@ -4902,6 +4922,21 @@ export const itemExamples: readonly unknown[] = [
     request: "d9e3f7a1-6b8d-4e0f-9a2b-7c9d1e3f5a6b",
     details: toolsApproval,
     outcome: "open",
+  },
+  {
+    ...envelope(385),
+    kind: "request",
+    request: "eaf4a8b2-7c9e-4f1a-8b3c-8d0e2f4a6b7c",
+    details: messageApproval,
+    outcome: "open",
+  },
+  {
+    ...envelope(386, 387),
+    kind: "request",
+    request: "fb05b9c3-8d0f-4a2b-9c4d-9e1f3a5b7c8d",
+    details: messageApproval,
+    outcome: "answered",
+    choice: { label: "Always allow", allows: true },
   },
   {
     ...envelope(39),
