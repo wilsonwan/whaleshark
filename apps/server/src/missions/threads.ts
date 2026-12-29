@@ -10,6 +10,7 @@ import {
 import type { Directory } from "../directory.ts";
 import type { Sessions } from "../sessions.ts";
 import type { MissionStore, PartSession, StoredMission, StoredPart, ThreadRow } from "./store.ts";
+import { goesOn } from "./hold.ts";
 import {
   isFailureLeft,
   runs,
@@ -146,6 +147,21 @@ export class Threads {
       const goesOn = facts.sendsQueue || facts.waitsForLimit;
       return { session, onlyAsks: !goesOn && this.#options.sessions.onlyAsks(session) };
     });
+  }
+
+  /** The parts that go on by themselves now, for the news that waits for them. */
+  goingOn(id: string): Set<string> {
+    return new Set(
+      this.#options.store
+        .partSessions(id)
+        .flatMap((stored) => (goesOn(this.#session(stored, new Set())) ? stored.part : [])),
+    );
+  }
+
+  /** The state word of each thread, by its id. */
+  states(id: string): Map<string, string> {
+    const mission = this.#options.store.get(id);
+    return new Map(this.#read(mission).map((thread) => [thread.id, thread.data.state]));
   }
 
   #send(threads: readonly Thread[]): void {

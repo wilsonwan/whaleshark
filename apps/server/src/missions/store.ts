@@ -38,6 +38,12 @@ export interface Definition {
   mode?: PermissionMode;
   /** How much it notifies, as it was stored: absent, or a word of any version. */
   notify?: string;
+  /** Present when the person wants to hear of each thread as soon as it is done. */
+  reports?: "each";
+  /** The version of the instructions that the coordinator has. */
+  taught?: number;
+  /** The message that brought them. */
+  taughtIn?: string | undefined;
 }
 
 export interface StoredMission extends Definition {
@@ -612,19 +618,13 @@ export class MissionStore {
     this.#db.prepare("DELETE FROM mission_news WHERE mission=? AND kind='reopened'").run(mission);
   }
 
-  deliverNews(session: string, last: number, at: number): void {
+  /** Forgets that a thread ended, as it works again. What a turn carries now is kept until it ends. */
+  forgetEnd(mission: string, session: string, carried: readonly number[]): void {
     this.#db
-      .prepare("INSERT OR REPLACE INTO settings (name,value) VALUES (?,?)")
-      .run("mission-news:" + session, JSON.stringify({ last, at }));
-  }
-
-  finishNews(session: string, mission: string, done: boolean): void {
-    const row = this.#db
-      .prepare("DELETE FROM settings WHERE name=? RETURNING value")
-      .get("mission-news:" + session);
-    if (!done || !row) return;
-    const { last, at } = JSON.parse(String(row.value)) as { last: number; at: number };
-    this.#db.prepare("DELETE FROM mission_news WHERE mission=? AND id<=?").run(mission, last);
-    this.#db.prepare("UPDATE missions SET told_at=? WHERE id=?").run(at, mission);
+      .prepare(
+        `DELETE FROM mission_news WHERE mission=? AND session=? AND kind IN ('done','stopped')
+        AND id NOT IN (SELECT value FROM json_each(?))`,
+      )
+      .run(mission, session, JSON.stringify(carried));
   }
 }

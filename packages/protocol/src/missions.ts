@@ -88,6 +88,13 @@ export const missionLimits = {
   libraryPage: 100,
 } as const;
 
+/** A text for a place that shows no Markdown: each link to a thread is only its title. */
+export const withThreadTitles = (text: string) =>
+  text.replace(
+    /\[((?:\\.|[^[\]\\]|\[(?:\\.|[^[\]\\])*\])+)\]\(thread:[^()\s]*\)/gsu,
+    (_link, title: string) => title.replace(/\\([[\]\\])/gu, "$1"),
+  );
+
 export const defaultMissionSessions = 4;
 /** The file of the memory that every session starts with. */
 export const missionIndexFile = "index.md";

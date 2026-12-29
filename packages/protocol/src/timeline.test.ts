@@ -592,6 +592,20 @@ describe("threads items", () => {
     expect(result.items.map(({ kind }) => kind)).toEqual(["user", "unknown"]);
   });
 
+  test("a message that was passed on may have a note, which is never empty", () => {
+    const passed = (forwarded?: unknown) => ({
+      ...envelope,
+      kind: "user",
+      text: "Go on",
+      from: { session: id },
+      ...(forwarded !== undefined && { forwarded }),
+    });
+    for (const forwarded of [undefined, {}, { note: "a".repeat(20_000) }])
+      expect(read(passed(forwarded))).toEqual(passed(forwarded));
+    for (const note of ["", "a".repeat(20_001), 1])
+      expect(read(passed({ note }))).toMatchObject({ kind: "unknown" });
+  });
+
   test("news may name its threads, and never an empty list of them", () => {
     const news = (threads?: unknown) => ({
       ...envelope,

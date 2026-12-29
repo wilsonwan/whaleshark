@@ -754,6 +754,7 @@ A later version adds a state by growth. A client that meets a `state` it does no
 - A session’s `startedBy` is the id of the session whose agent started it. It is `null` for a session a person started. Read a missing field from an older server as `null`. A top-level session started by an agent belongs to the user, and the turns that the agent starts there report to it (see [Sessions that an agent starts](#sessions-that-an-agent-starts)). A subagent has a `parent` equal to its `startedBy`. Treat an absent or null `parent` as top-level. A subagent inherits its parent’s working folder unless it owns a worktree. Its permission mode cannot exceed its parent’s current mode. Its turn result goes to the parent. It never continues automatically after a usage limit.
 - Three integer settings limit subagents. `subagentDepth` counts all launcher links (1 to 8, default 4), `subagentsRunning` limits running direct children including holds (1 to 16, default 4), and `subagentFailures` stops further starts after consecutive failures (1 to 10, default 3).
 - Each `user` item sent by an agent carries `from: { session: <id> }` with the sending session’s id, including the launcher’s first message. Messages from a person omit `from`.
+- `forwarded` stands on a `user` item with `from` that the coordinator of a [mission](#missions) passed on: `text` holds what the person wrote to the coordinator, to the letter, with only secrets removed, and `attachments` the same files. Its optional `note`, 1 to 20,000 characters, is what the coordinator added. A client shows such a message like one of the person, says that it was passed on, and offers the note. It is still a message of an agent: it never answers a permission.
 - `sessions.start` creates a session as `idle`, with no items. It starts no agent. It takes the optional `model` and `thinkingLevel`, see [Model and thinking level](#model-and-thinking-level). It fails with `not_found` for an unknown project, `unknown_agent` for an agent the server does not offer, `agent_unavailable` for an agent that is not `ready`, and `too_many_sessions` when the server already holds 2,000 sessions that are not archived.
 - `sessions.send` takes `text` of 1 to 100,000 characters, counted as Unicode code points, that is not only white space; other text fails with `invalid_params`. With at least one attachment, `text` may be empty or only white space, and the optional `attachments` holds 0 to 10 attachment ids, see [Attachments](#attachments). With no turn running, it adds a `user` item with the text, sets `lastActivity` to now and the state to `working`, and then starts the turn. A successful send unarchives the session in the same transaction as the message. If this would pass the cap, it fails with `too_many_sessions` and changes nothing. A person’s send also marks the session as read and wakes it. The agent tool `session_send` leaves the read mark and snooze alone. For the optional `delivery` field, see [The follow-up queue](#the-follow-up-queue). While a turn runs, `sessions.send` with `delivery` omitted or set to `start` fails with `session_busy`.
 - `sessions.stop` on a `working` or `needs-you` session asks the agent to end its turn. Stop includes running descendants, deepest first, even through idle sessions. Each turn has five seconds to end before the server closes its agent. The target receives one notice summarising the descendants stopped with it.
@@ -888,7 +889,7 @@ An entry has these fields:
 - The directory carries only a summary, the session's `queue` field with `count` and `version`, never the text. A client reads the entries with `sessions.queue` when the `version` changes.
 - `sessions.queue` takes `session`. It gives `entries`: the session's queue, oldest first, each with `id`, `kind`, `text` and `at`, and optionally `from` and `attachments`. The largest result, 20 entries of 100,000 characters at their largest encoded size, fits in one frame.
 - `sessions.unqueue` takes `session` and `entry`, an entry's id, and gives an empty object. It removes a `follow-up` entry. It fails with `not_found` when the session has no entry with the id, as when the entry was just sent, and with `already_sent` for a `steer` entry, which is already with the agent.
-- `sessions.editQueued` takes `session`, `entry`, `text` and optionally `attachments`, and gives an empty object. It is there when the server announces `queue-edits`. The entry keeps its `id`, its place and its `at`, and carries only the text and the attachments given: ids it has already, and pending ones. An attachment left out returns to its previous state, as on removal. It fails with `not_found` and `already_sent` as `sessions.unqueue` does, and with `not_allowed` for an entry with `from`, which only its sender may change. To another server, a user edits an entry by removing it and sending it again.
+- `sessions.editQueued` takes `session`, `entry`, `text` and optionally `attachments`, and gives an empty object. It is there when the server announces `queue-edits`. The entry keeps its `id`, its place and its `at`, and carries only the text and the attachments given: ids it has already, and pending ones. An attachment left out returns to its previous state, as on removal. It fails with `not_found` and `already_sent` as `sessions.unqueue` does, and with `not_allowed` for an entry with `from`, which only its sender may change. The one exception is an entry that a coordinator passed on (`forwarded`): a person may change it, and it is their own message then, without `from`. To another server, a user edits an entry by removing it and sending it again.
 
 With `queue-revisions`, each entry starts at revision zero. A missing `revision` means zero on both the entry and the edit request. Send the `revision` from when editing began. Each successful edit increases it by one. A mismatch returns `conflict` and leaves the message and its files alone.
 
@@ -3390,10 +3391,10 @@ The entity `mission-thread` has:
 - `about`: before it has started, why it could not start, or else the start of
   what the part says, at most 500 characters. Empty with a session.
 - `origin`: who made it, `coordinator`, `person`, `moved` or `schedule`.
-- `resolvedAt` and `resolvedBy` (`person`, `coordinator` or `quiet`) while the
-  part is done, whatever the state is. Both are `null` otherwise. They are of the
-  moment when the part became done, and a later change of its note leaves them as
-  they are.
+- `resolvedAt` and `resolvedBy` (`person`, `coordinator`, `thread` or `quiet`,
+  an open word) while the part is done, whatever the state is. Both are `null`
+  otherwise. They are of the moment when the part became done, and a later change
+  of its note leaves them as they are.
 - `createdAt`.
 
 The first of these states that fits is the one it has:
@@ -3512,6 +3513,20 @@ decisions were `decided` since the last one. A client shows it as one line.
 `threads`, when it is there, names the threads that the news is about, each once
 and at most 20, in the order in which the news names them first. The `session` of
 each is the one of its latest news.
+
+That a session of a part ended its turn is told when no part works any more. A
+part works while a session of it has a turn that waits for nobody, a subagent
+that runs, or a queued message that goes out by itself. An end is told without
+waiting for the others when the person asked the coordinator for each one, when
+the coordinator said that it goes on after this part, when the plan has a part
+that can begin, and when a start or a message of the coordinator was refused for
+lack of room since its last news. A question, a failure, a word to the
+coordinator and news of a pull request never wait for that. The coordinator is
+woken two seconds after the latest news that can be told, ten seconds after the
+first at most, and never during its turn.
+
+With `resolvedBy` `thread`, the session of the part said that nothing is left to
+do, and its turn ended well.
 
 When the coordinator starts a session for a thread, or writes to one, its
 timeline gets an item of the kind `threads`. Like the ones in `news`, its threads

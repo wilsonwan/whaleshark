@@ -4391,6 +4391,21 @@ export const itemExamples: readonly unknown[] = [
   { ...envelope(1), kind: "user", text: "", attachments: [emptyFile] },
   { ...envelope(1), kind: "user", text: "", attachments: [recording] },
   { ...envelope(1), kind: "user", text: "Run the tests", from: { session: otherSessionId } },
+  {
+    ...envelope(1),
+    kind: "user",
+    text: "Make the heading blue",
+    from: { session: otherSessionId },
+    forwarded: {},
+  },
+  {
+    ...envelope(1),
+    kind: "user",
+    text: " As in this picture:\n\n- blue\n- larger ",
+    from: { session: otherSessionId },
+    forwarded: { note: "The heading is in `src/header.ts`." },
+    attachments: [screenshot],
+  },
   { ...envelope(2, 4), kind: "thinking", text: "The browser lists folders.", streaming: false },
   {
     ...envelope(3, 9),

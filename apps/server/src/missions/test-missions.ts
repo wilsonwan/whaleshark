@@ -37,6 +37,7 @@ const methodNames = {
   "sessions.archive": 1,
   "sessions.send": 1,
   "sessions.sendQueued": 1,
+  "sessions.editQueued": 1,
   "sessions.answer": 1,
   "sessions.goBack": 1,
   "sessions.compact": 1,
@@ -134,3 +135,18 @@ export async function launchPart(h: Harness, chief: string, part: string, input:
   await settle();
   return session.id;
 }
+
+export const question = {
+  kind: "question",
+  questions: [{ text: "Which colour?", header: null, options: [], multiple: false, written: true }],
+};
+export const approval = {
+  kind: "approval",
+  title: "Run this command?",
+  reason: null,
+  subject: { kind: "command", command: "pnpm release" },
+  choices: [
+    { id: "allow", label: "Allow", allows: true },
+    { id: "deny", label: "Deny", allows: false },
+  ],
+};
