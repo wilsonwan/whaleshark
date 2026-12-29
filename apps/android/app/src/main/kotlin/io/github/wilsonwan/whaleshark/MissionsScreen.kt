@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -117,12 +118,15 @@ internal fun MissionsScreen(
     val chosen = view.selected.filter { it in listed }.mapNotNull(rows::get)
     val selecting = chosen.isNotEmpty()
     LeaveSelection(view, listed, sources)
+    val swiped = swipes.open in listed
+    LaunchedEffect(swipes, choice) { swipes.open = null }
+    LaunchedEffect(swipes, swiped) { if (!swiped) swipes.open = null }
     val sections =
         next.after(
             rest.shownFor(choice),
             when {
                 rest.busy -> Hold.ALL
-                selecting || swipes.open != null || view.question != null -> Hold.PLACES
+                selecting || swiped || view.question != null -> Hold.PLACES
                 else -> Hold.NONE
             },
             rows::containsKey,

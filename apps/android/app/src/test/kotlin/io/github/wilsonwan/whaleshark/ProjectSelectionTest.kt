@@ -213,6 +213,45 @@ class ProjectSelectionTest : ProjectListFixture() {
     }
 
     @Test
+    fun aSwipedRowThatLeftTheListHoldsNothing() = runTest {
+        val fake = open()
+        swipe("shop", -0.4f)
+        press("projects-filter")
+        press("projects-filter-ARCHIVED")
+        press("projects-filter")
+        press("projects-filter-ALL")
+        change(fake, chat("letters", now))
+        order("letters", "shop", "garden")
+        change(fake, fake.missions.add("bakery", "The bakery"))
+        tag(row("bakery")).assertExists()
+        press(row("shop"))
+        tag("project-overview").assertIsDisplayed()
+        systemBack()
+        settle()
+        swipe("garden", -0.4f)
+        press("projects-search-open")
+        tag("projects-search").performTextInput("shop")
+        settle()
+        systemBack()
+        settle()
+        change(fake, chat("garden", now + 1))
+        order("garden", "letters", "shop")
+        swipe("garden", -0.4f)
+        change(
+            fake,
+            fake.missions.add(
+                "garden",
+                "Garden for the street",
+                session = "chat-garden",
+                archivedAt = now,
+            ),
+        )
+        tag(row("garden")).assertDoesNotExist()
+        change(fake, chat("shop", now + 2))
+        order("shop", "letters")
+    }
+
+    @Test
     fun aScreenReaderHearsTheChoicesAndWhatIsSelected() = runTest {
         open()
         assertEquals(listOf("Pin", "Rename", "Archive", "Select"), choices("shop"))
