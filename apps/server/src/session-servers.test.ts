@@ -53,19 +53,22 @@ function fixture() {
   const terminate = vi.fn((pid: number) => rmSync(path(pid, ""), { recursive: true }));
   const lookup = vi.fn(async () => folder);
   const control = vi.fn((_id: string) => {});
-  const reserved = new Set<number>();
   const commands: { id: string; text: string }[] = [];
   let enabled = true;
-  const servers = new SessionServers({
+  const options = {
     proc,
     agents,
     folder: lookup,
     enabled: () => enabled,
     checkControl: control,
     terminate,
-    controlPort: (port) => reserved.has(port),
+    reserved: new Set<number>(),
+    controlPort(port: number) {
+      return this.reserved.has(port);
+    },
     background: () => (commands.length ? { agent: 10, commands } : undefined),
-  });
+  };
+  const servers = new SessionServers(options);
   servers.launches.agent(session, 10, "a-private-mark");
   servers.launches.terminal(terminal, 11, "other-private-mark");
   const list = async (id = session, call = current) =>
@@ -85,7 +88,7 @@ function fixture() {
     control,
     agents,
     proc,
-    reserved,
+    reserved: options.reserved,
     commands,
     enabled(value: boolean) {
       enabled = value;
@@ -224,6 +227,22 @@ test("a child serving the agent's private address is excluded on every port", as
   for (const at of [0, 2])
     await expect(f.stop(ports[at]!.stopToken!)).rejects.toMatchObject({ code: errorCode.changed });
   expect(f.terminate).not.toHaveBeenCalled();
+});
+
+test("a control port registered at the final permission check protects the other ports too", async () => {
+  const f = fixture();
+  f.tables([1, 4321], [2, 8080]);
+  f.listen(20, mark, 1);
+  symlinkSync("socket:[2]", f.path(20, "fd/6"));
+  const token = (await f.list())[0]!.stopToken!;
+  f.control
+    .mockImplementationOnce(() => {})
+    .mockImplementationOnce(() => {
+      f.reserved.add(8080);
+    });
+  await expect(f.stop(token)).rejects.toMatchObject({ code: errorCode.changed });
+  expect(f.terminate).not.toHaveBeenCalled();
+  expect(await f.list()).toEqual([]);
 });
 
 test("a definite background command stays with the same listener when its runner exits", async () => {

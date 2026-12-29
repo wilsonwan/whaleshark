@@ -3,11 +3,10 @@ import { expect, test, vi } from "vite-plus/test";
 import type { SessionBackground, SessionPort, Terminal } from "@whaleshark/protocol";
 import { currentView, getHistory, showView } from "../history";
 import { failed, ok } from "../sessions";
-import { renderApp } from "../test/app";
-import { createMockSource, type ItemDraft, project, session, T0 } from "../test/sessions";
-import { createMockTerminalSource } from "../terminals/mock-source";
-import { record } from "../terminals/test-data";
+import { createMockTerminalSource, renderApp } from "../test/app";
 import { connectedState, liveSource, result, sessionEntity } from "../test/server";
+import { createMockSource, type ItemDraft, project, session, T0 } from "../test/sessions";
+import { terminalRecord } from "../test/terminals";
 
 const dev: SessionBackground = {
   id: "dev",
@@ -159,7 +158,7 @@ async function activity({
 }
 
 test("a terminal alone opens the list and only a foreground command marks the session as working", async () => {
-  const idle = record({ name: "Terminal 2", title: "Shop" });
+  const idle = terminalRecord({ name: "Terminal 2", title: "Shop" });
   const { user, fake, shell, answer } = await activity({ terminals: [idle] });
   expect(screen.queryByTitle("Terminal command running")).toBeNull();
   await user.click(await pill("Terminals and servers"));

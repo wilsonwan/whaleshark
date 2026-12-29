@@ -14,7 +14,6 @@ import {
   type Entity,
 } from "@whaleshark/protocol";
 import { requestClosedText } from "../requests/model";
-import { record as terminalRecord } from "../terminals/test-data";
 import type { RequestOutcome } from "../desktop/server";
 import {
   connectedState,
@@ -25,6 +24,7 @@ import {
   result as resultOf,
   type FakeServer,
 } from "../test/server";
+import { terminalRecord } from "../test/terminals";
 import { chooseSource } from "./choose";
 import { noArchived, noCapabilities } from "./data";
 import { createMockSource } from "./mock";

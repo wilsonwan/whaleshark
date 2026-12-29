@@ -1,7 +1,7 @@
 import { Square } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { sessionServersFeature, type SessionPort, type Terminal } from "@whaleshark/protocol";
-import { plainText } from "../git/paths";
+import { plainText } from "../git";
 import {
   connectionId,
   hasFeature,

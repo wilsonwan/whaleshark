@@ -21,7 +21,7 @@ export function programName(command: string): string | undefined {
       (arg) => !/^(?:--inspect(?:-brk)?(?:=.*)?|--enable-source-maps|-u|-B|-O)$/.test(arg),
     );
     const script = rest[at];
-    if (script === "-m" && /^python/.test(name) && /^[\w.]+$/.test(rest[at + 1] ?? ""))
+    if (script === "-m" && name.startsWith("python") && /^[\w.]+$/.test(rest[at + 1] ?? ""))
       name = rest[at + 1]!;
     else if (script && !script.startsWith("-") && !/\s/.test(script))
       name = basename(script, extname(script)) || name;

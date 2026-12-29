@@ -333,19 +333,21 @@ export class SessionServers {
     this.#commands.clear();
   }
 
+  readonly #isControlPort = (port: number) => this.#options.controlPort?.(port) ?? false;
+
   async #lookup(session: string, key: Buffer, fresh: boolean) {
-    const { agents, enabled, folder, background, controlPort } = this.#options;
-    const active = () => enabled() && key === this.#key;
+    const options = this.#options;
+    const active = () => options.enabled() && key === this.#key;
     if (!active()) return [];
     if (process.platform !== "linux") throw unsupported();
-    const path = await folder(session);
+    const path = await options.folder(session);
     const resolved = await realpath(path).catch(() => path);
     if (this.#pending && (fresh || key !== this.#pending.key))
       await this.#pending.result.catch(() => []);
     if (!active()) return [];
     this.#pending ??= {
       key,
-      result: listeners(this.#proc, agents, this.launches, active).finally(() => {
+      result: listeners(this.#proc, options.agents, this.launches, active).finally(() => {
         this.#pending = undefined;
       }),
     };
@@ -353,12 +355,17 @@ export class SessionServers {
     if (!active()) return [];
     const found = await forSession(
       sockets,
-      { folder: resolved, agents, background: background(session), proc: this.#proc },
+      {
+        folder: resolved,
+        agents: options.agents,
+        background: options.background(session),
+        proc: this.#proc,
+      },
       session,
-      controlPort,
+      this.#isControlPort,
     );
     if (!active()) return [];
-    const current = background(session);
+    const current = options.background(session);
     const remembered = this.#commands.get(session);
     const definite = new Map<string, string>();
     for (const { row, target } of found) {
@@ -405,12 +412,9 @@ export class SessionServers {
         }
       }
       const ports = found
-        .filter(({ row, target }) => {
-          const { controlPort } = this.#options;
-          return (
-            !controlPort || !(target ? target.owner.ports.some(controlPort) : controlPort(row.port))
-          );
-        })
+        .filter(({ row, target }) =>
+          target ? !target.owner.ports.some(this.#isControlPort) : !this.#isControlPort(row.port),
+        )
         .map(({ row: { source, terminal, ...port }, target }) => ({
           ...port,
           ...(modern && source && { source }),
@@ -441,7 +445,7 @@ export class SessionServers {
         if (this.#stopping.has(identity))
           throw new MethodError(errorCode.busy, "This server is already stopping.");
         if (
-          (this.#options.controlPort && target.owner.ports.some(this.#options.controlPort)) ||
+          target.owner.ports.some(this.#isControlPort) ||
           !stillOwns(this.#proc, this.launches, target)
         )
           throw stale();

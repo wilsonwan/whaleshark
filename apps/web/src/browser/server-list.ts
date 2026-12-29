@@ -108,7 +108,7 @@ function createList(
       if (!looking && !state.stopping) void refresh();
     },
     snapshot: () => state,
-    subscribe(update: () => void) {
+    subscribe: (update: () => void) => {
       subscribers.add(update);
       if (!state.stopping) void refresh();
       return () => {

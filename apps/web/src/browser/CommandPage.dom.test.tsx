@@ -11,9 +11,9 @@ import { useFastClock } from "../test/fast-clock";
 import { fakeMachines, forgeId, localSummary, sshState, sshSummary } from "../test/machines";
 import { agent, connectedState, fakeServer, machine, result, sessionEntity } from "../test/server";
 import { deferred } from "../test/agents";
+import { terminalRecord } from "../test/terminals";
 import { restoreRealTimers } from "../test/timers";
 import type { View } from "./desktop";
-import { record } from "../terminals/test-data";
 
 beforeEach(useFastClock);
 beforeEach(() => {
@@ -745,7 +745,7 @@ test("a scan started before discovery was switched off cannot restore the old ro
 
 test("the empty browser lists a terminal server and an unrelated folder match and opens through the forward", async () => {
   const { user, there, loads, request, shown } = await start({ features: servers });
-  act(() => there.changed(record({ name: "Terminal 2", foreground: "runner" })));
+  act(() => there.changed(terminalRecord({ name: "Terminal 2", foreground: "runner" })));
   await browserTab();
   await pane().findByText(/Pages will appear/);
   expect(address()).toBeTruthy();
@@ -769,8 +769,8 @@ test("the empty browser lists a terminal server and an unrelated folder match an
 test("a session terminal is reachable from activity with its running command after switching sessions", async () => {
   const { user, there, open } = await start({ features: servers });
   act(() => {
-    there.changed(record({ id: "two", name: "Terminal 2", foreground: "runner" }));
-    there.changed(record({ title: "shop" }));
+    there.changed(terminalRecord({ id: "two", name: "Terminal 2", foreground: "runner" }));
+    there.changed(terminalRecord({ title: "shop" }));
   });
   await open("s2");
   await open("s1");

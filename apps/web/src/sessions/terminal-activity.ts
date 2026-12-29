@@ -1,5 +1,5 @@
 import { sessionServersFeature, type Terminal } from "@whaleshark/protocol";
-import type { DesktopServer, ServerEventMessage } from "../desktop/server";
+import type { DesktopServer, ServerEventMessage } from "../desktop";
 import { connectionId } from "./connection-id";
 import type { ConnectionStatus } from "./data";
 import { hasFeature } from "./ready";
