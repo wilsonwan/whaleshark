@@ -2,20 +2,51 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, test, vi } from "vite-plus/test";
 import {
+  allowUsage,
   connect,
   addProject,
   refusal,
   dataDir,
+  home,
   start,
   startSession,
   stop,
   turn,
   useSessionServers,
 } from "../test-session-server.ts";
+import { usageCacheName } from "./native-cache.ts";
+import { saveWork } from "./test-saved-work.ts";
 
 vi.setConfig({ testTimeout: 30_000 });
 
 useSessionServers();
+
+test("the server keeps allowed usage through startup and forgets it when the person says no", async () => {
+  const now = Date.now();
+  saveWork(home, now, ["claudecode"]);
+  const query = { since: now - 1000, until: now + 1000, by: "model", scope: "all" } as const;
+  const first = await start();
+  const client = await connect();
+  await allowUsage(client, "claudecode");
+  const report = await client.client.call("usage.report", query);
+  expect(report.totals).toMatchObject({ input: 7, output: 2, turns: 1 });
+  await stop(first);
+
+  const second = await start();
+  const db = new DatabaseSync(join(dataDir, usageCacheName), { readOnly: true });
+  try {
+    const saved = db.prepare("SELECT agent FROM files");
+    expect(saved.all()).toEqual([{ agent: "claudecode" }]);
+    const next = await connect();
+    expect(await next.client.call("usage.report", query)).toEqual(report);
+    await next.client.call("settings.update", { usageSources: { claudecode: false } });
+    expect(saved.all()).toEqual([]);
+    expect((await next.client.call("usage.report", query)).totals.turns).toBe(0);
+  } finally {
+    db.close();
+    await stop(second);
+  }
+});
 
 test("archived sessions keep reported costs, past estimates follow the current overrides, and a turn names at most 31 models", async () => {
   const server = await start();

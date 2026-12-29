@@ -916,17 +916,6 @@ function serverHandlers(
     }),
   });
   let guests: Guests | undefined;
-  const usageHistory = new NativeHistory(
-    parts.home,
-    process.env,
-    async (agent) => {
-      if (!options.adapters.some((a) => a.id === agent && a.cli !== undefined)) return [];
-      const env = { ...(await environments.get()), ...storeVariables(agent).env };
-      return stores(agent, env).locations.keys();
-    },
-    usageAnswer,
-  );
-  sessions.usage.native = usageHistory;
   const browser = new BrowserShares(sessions, sessionClock);
   const visuals = new VisualChecks(sessionClock);
   const forwards = new PortForwards({
@@ -1468,6 +1457,18 @@ function serverHandlers(
   });
   missions.onRoom = () => schedules.roomChanged();
   settings.load();
+  const usageHistory = new NativeHistory(
+    parts.home,
+    process.env,
+    async (agent) => {
+      if (!options.adapters.some((a) => a.id === agent && a.cli !== undefined)) return [];
+      const env = { ...(await environments.get()), ...storeVariables(agent).env };
+      return stores(agent, env).locations.keys();
+    },
+    usageAnswer,
+    { dataDir: parts.dataDir, uid: parts.uid },
+  );
+  sessions.usage.native = usageHistory;
   record.describe({ "whaleshark.server.id": readServerId(parts.db) });
   const receiver = new RecordReceiver({ record, dataDir: parts.dataDir, log: parts.log });
   receiver.start();
@@ -1575,6 +1576,7 @@ function serverHandlers(
     screenshots.stop();
     recordings.close();
     sessions.usage.stop();
+    usageHistory.close();
     jobs.stop();
     terminals.stop();
     await Promise.all([readers, sessions.close(), missions.close(), chats.close(), logs.close()]);
