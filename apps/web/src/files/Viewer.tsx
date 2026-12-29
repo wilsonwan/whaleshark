@@ -94,7 +94,7 @@ export function Lines({
     file.scroll = scroll + moved;
     file.placed = { scroll: file.scroll, top: top + moved };
     if (end >= file.lines) store.more();
-  }, [file, scroll, top, file.left, file.lines, end, store, file.loading]);
+  }, [file, scroll, top, file.left, file.lines, end, store, file.loading, file.rest]);
   useLayoutEffect(() => onEnd?.(isEndInSight), [onEnd, isEndInSight]);
   useEffect(() => () => clearTimeout(settling.current), []);
   const settle = () => {

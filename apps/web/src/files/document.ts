@@ -67,7 +67,7 @@ export class OpenFile {
   rest: Rest = "untouched";
   /** How many bytes of the file are here. */
   held = 0;
-  /** Whether the awaited line is shown as soon as it is here. */
+  /** Whether the loading shows the wanted line, because the person has not moved since. */
   follows = false;
   #pieces = new TextPieces();
   #beginning?: { length: number; held: number; crlf: boolean };
@@ -252,14 +252,19 @@ export class OpenFile {
     this.destination = line;
     this.awaited = undefined;
     this.beyond = false;
+    this.follows = true;
     this.left = 0;
     this.#locate();
   }
 
-  /** Shows a line that is here, and the last one for Infinity. */
+  /** Moves the person to a line that is here, or to the last one for Infinity, and lets them stay. */
   goTo(line: number) {
     this.destination = undefined;
     this.follows = false;
+    this.#show(line);
+  }
+
+  #show(line: number) {
     this.left = 0;
     this.scroll = (Math.min(line, this.lines) - 1) * lineHeight;
   }
@@ -280,15 +285,20 @@ export class OpenFile {
     const line = this.destination;
     if (line === undefined || (line > this.#pieces.breaks && this.next !== null)) return;
     this.destination = undefined;
-    if (line === Infinity || line <= this.lines) return this.goTo(line);
+    const stays = this.rest === "loading" && !this.follows;
+    if (line === Infinity || line <= this.lines) {
+      if (!stays) this.#show(line);
+      return;
+    }
     const isWanted = this.marked !== undefined;
     if (isWanted && this.truncated) {
       const canCome = this.rest !== "loaded" && this.rest !== "full" && this.rest !== "not-text";
       if (canCome) this.awaited = line;
       else this.beyond = this.rest !== "loaded";
     }
+    if (stays) return;
     if (this.hit) this.scroll = 0;
-    else this.goTo(line);
+    else this.#show(line);
   }
 
   /** Shows the awaited line if it is here now, or says that it will not come. */
@@ -297,7 +307,7 @@ export class OpenFile {
     if (line === undefined) return;
     if (line <= this.#pieces.breaks || (this.rest === "loaded" && line <= this.lines)) {
       this.awaited = undefined;
-      if (this.follows) this.goTo(line);
+      if (this.follows) this.#show(line);
     } else if (this.rest === "full" || this.rest === "not-text") {
       this.awaited = undefined;
       this.beyond = true;

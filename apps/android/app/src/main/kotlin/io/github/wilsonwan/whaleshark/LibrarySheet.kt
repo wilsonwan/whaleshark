@@ -381,7 +381,9 @@ private fun ColumnScope.TextFile(
         null ->
             FileText(reading, book, rememberLazyListState()) {
                 if (book.clipped)
-                    Text("The rest of this file (${fileSize(book.size)}) is not shown on the phone.")
+                    Text(
+                        "The rest of this file (${fileSize(book.size)}) is not shown on the phone."
+                    )
             }
         else -> {
             if (book.clipped && shown == FileView.Markdown)

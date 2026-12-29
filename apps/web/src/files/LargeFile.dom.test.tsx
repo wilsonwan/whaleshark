@@ -412,11 +412,7 @@ test("a line too long to draw is cut, also when it spans pages", async () => {
   expect(line(2)!.textContent).toBe("end");
 });
 
-test.each([
-  ["is shown", false],
-  ["does not move a person who scrolled", true],
-])("a match in the rest %s when the loading reaches it", async (_name, scrolls) => {
-  const { files } = await openLog();
+async function openMatch(files: Awaited<ReturnType<typeof start>>["files"]) {
   files.search.mockResolvedValueOnce(
     ok({
       files: [
@@ -433,6 +429,14 @@ test.each([
   type("row");
   await enter();
   await click(within(screen.getByRole("list", { name: "Search results" })).getByRole("button"));
+}
+
+test.each([
+  ["is shown", false],
+  ["does not move a person who scrolled", true],
+])("a match in the rest %s when the loading reaches it", async (_name, scrolls) => {
+  const { files } = await openLog();
+  await openMatch(files);
   const file = viewer("build.log");
   expect(file.textContent).toContain("Line 1,300 is not loaded yet.");
   const held = deferred<Reply>();
@@ -448,6 +452,68 @@ test.each([
   await scroll(0);
   await focusWindow();
   expect(line(1)).toBeTruthy();
+});
+
+test.each([
+  ["is shown", false],
+  ["does not move a person who scrolled", true],
+])("a link opened before the beginning is here %s", async (_name, scrolls) => {
+  const { files } = await openLog(page(numbered(1, 100), { next: mebibyte, size }));
+  const held = [deferred<Reply>(), deferred<Reply>()];
+  for (const { promise } of held) files.read.mockReturnValueOnce(promise);
+  act(() => openFile("build.log", 1300));
+  await press("Load all");
+  if (scrolls) await scroll(200);
+  await act(async () =>
+    held[0]!.resolve(ok(page(numbered(101, 200), { start: mebibyte, next: limit, size }))),
+  );
+  expect(viewer("build.log").textContent).toContain("Line 1,300 is not loaded yet.");
+  expect(!!line(200)).toBe(!scrolls);
+  await act(async () => held[1]!.resolve(ok(page(numbered(201, 2000), { start: limit, size }))));
+  expect(viewer("build.log").textContent).not.toContain("not loaded yet");
+  expect(!!line(1300)).toBe(!scrolls);
+  expect(!!line(11)).toBe(scrolls);
+});
+
+test.each([
+  ["link", () => act(async () => openFile("build.log", 1300))],
+  ["match", openMatch],
+])("a %s opened after scrolling during the loading is shown", async (_name, open) => {
+  const { files } = await openLog();
+  const held = deferred<Reply>();
+  files.read.mockReturnValueOnce(held.promise);
+  await press("Load all");
+  await scroll(200);
+  await open(files);
+  expect(viewer("build.log").textContent).toContain("Line 1,300 is not loaded yet.");
+  await act(async () => held.resolve(ok(page(numbered(101, 2000), { start: limit, size }))));
+  expect(line(1300)!.getAttribute("aria-current")).toBe("location");
+});
+
+test("a link is still shown when the bar becomes lower and the browser moves the lines", async () => {
+  const { files } = await openLog();
+  act(() => openFile("build.log", 1300));
+  let top = box().scrollTop;
+  let lowest = top;
+  Object.defineProperties(box(), {
+    clientHeight: { value: 400 },
+    scrollTop: {
+      get: () => Math.min(top, lowest),
+      set: (value: number) => {
+        top = value;
+      },
+    },
+  });
+  const held = deferred<Reply>();
+  files.read.mockReturnValueOnce(held.promise);
+  lowest -= 20;
+  await press("Load all");
+  await act(async () => {
+    fireEvent.scroll(box());
+  });
+  lowest = Infinity;
+  await act(async () => held.resolve(ok(page(numbered(101, 2000), { start: limit, size }))));
+  expect(line(1300)!.getAttribute("aria-current")).toBe("location");
 });
 
 test("a link to a line beyond what the app holds says so", async () => {
