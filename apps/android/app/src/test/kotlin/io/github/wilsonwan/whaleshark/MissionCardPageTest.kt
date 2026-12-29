@@ -5,6 +5,7 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.runtime.Composer
 import androidx.compose.runtime.CompositionTracer
 import androidx.compose.runtime.InternalComposeTracingApi
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
@@ -114,6 +115,123 @@ class MissionCardPageTest : MissionCardFixture() {
         settle()
         tag(one).assertExists()
         assertTrue("$before ${top(one)}", abs(before - top(one)) <= 40f)
+    }
+
+    /** The coordinator names the thread of the card in an answer and then ends its turn. */
+    private suspend fun TestScope.answersWithList(fake: FakeMachine, seq: Int, before: () -> Unit) {
+        fake.change(member("chat", state = "working"))
+        fake.publish("chat", ask(seq, "How do things stand?"), lists(seq + 1, cart))
+        settle()
+        before()
+        fake.change(member("chat"))
+        settle()
+    }
+
+    @Test
+    fun aCardThatGoesBelowAnAnswerIsSeenAtTheEnd() = runTest {
+        val fake = open(talk(40))
+        openChat()
+        awaits { shows("item-a40") }
+        val one = card("one")
+        fake.asks("one", "cart", tea, at = now + 10_500)
+        settle()
+        answersWithList(fake, 41) {
+            tag("item-a42").assertIsDisplayed()
+            tag(one).assertDoesNotExist()
+        }
+        tag(one).assertIsDisplayed()
+        assertTrue(top(one) > top("item-a42"))
+        assertTrue(bottom(one) <= bottom("timeline") + 1)
+        inCard(one, "card-thread").assertExists()
+        assertNull(
+            "it is not new",
+            tag(one).fetchSemanticsNode().config.getOrNull(SemanticsProperties.LiveRegion),
+        )
+        rest()
+        press(one, "pick-0")
+        assertEquals(1, fake.answers("one").size)
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp", fontScale = 2f)
+    fun aHighCardBelowAnAnswerShowsItsTopAtTheEnd() = runTest {
+        val fake = open(talk(40))
+        openChat()
+        awaits { shows("item-a40") }
+        val one = card("one")
+        fake.asks("one", "cart", tea, at = now + 10_500)
+        settle()
+        answersWithList(fake, 41) { tag(one).assertDoesNotExist() }
+        val card = tag(one).getUnclippedBoundsInRoot()
+        val page = tag("timeline").getUnclippedBoundsInRoot()
+        assertTrue("$card on $page", card.bottom > page.bottom)
+        assertTrue("$card on $page", card.top - page.top in 0.dp..24.dp)
+    }
+
+    /** Opens a chat with a card in its middle and shows that. */
+    private suspend fun TestScope.openAtCard(): FakeMachine {
+        val fake = open(talk(20))
+        openChat()
+        awaits { shows("item-a20") }
+        fake.asks("one", "cart", tea, at = now + 20_500)
+        settle()
+        for (item in talk(20, from = 22)) fake.publish("chat", item)
+        settle()
+        find(card("one"))
+        rest()
+        return fake
+    }
+
+    private fun onPage() =
+        (1..41).map { "item-a$it" }.filter { shows(it) && top(it) > top("timeline") }
+
+    @Test
+    fun theTextStaysWhenACardOnTheScreenGoesBelowAnAnswer() = runTest {
+        val fake = openAtCard()
+        val one = card("one")
+        tag("timeline").performTouchInput { swipeDown(startY = centerY, endY = centerY + 150, 400) }
+        rest()
+        val read = onPage().first { top(it) < top(one) }
+        val before = top(read)
+        answersWithList(fake, 42) {
+            tag(one).assertIsDisplayed()
+            assertStays(before, read)
+        }
+        tag(one).assertDoesNotExist()
+        assertStays(before, read)
+        find(one)
+        assertTrue(top(one) > top("item-a43"))
+    }
+
+    @Test
+    fun theTextStaysWhenTheFirstRowOnTheScreenGoesBelowAnAnswer() = runTest {
+        val fake = openAtCard()
+        val one = card("one")
+        val over = top(one) - top("timeline") + 60
+        tag("timeline").performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -viewConfiguration.touchSlop))
+            moveBy(Offset(0f, -over))
+            advanceEventTime(200)
+            up()
+        }
+        rest()
+        assertTrue("the card is cut", top(one) < top("timeline") || !shows("item-a20"))
+        val read = onPage().first { top(it) > top(one) }
+        val before = top(read)
+        answersWithList(fake, 42) { tag(one).assertExists() }
+        tag(one).assertDoesNotExist()
+        assertStays(before, read)
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp", fontScale = 2f)
+    fun aCardThatFillsTheScreenLeavesTheTextAroundIt() = runTest {
+        val fake = openAtCard()
+        val one = card("one")
+        answersWithList(fake, 42) { tag(one).assertExists() }
+        tag(one).assertDoesNotExist()
+        assertTrue(onPage().toString(), listOf("item-a20", "item-a22").any(::shows))
     }
 
     @Test

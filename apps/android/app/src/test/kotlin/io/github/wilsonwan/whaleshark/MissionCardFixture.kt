@@ -246,6 +246,15 @@ abstract class MissionCardFixture : ProjectChatFixture() {
             .config
             .getOrNull(SemanticsProperties.StateDescription)
 
+    /** An answer of the coordinator that names the threads. */
+    protected fun lists(seq: Int, vararg threads: Pair<String, String>) =
+        say(
+            seq,
+            threads.joinToString(prefix = "These are open: ") { (name, title) ->
+                "[$title](thread:${id(name)})"
+            },
+        )
+
     protected fun talk(count: Int, from: Int = 1) =
         (from until from + count).map {
             if (it % 10 == 1) ask(it, "Go on with $it") else say(it, "Message $it")

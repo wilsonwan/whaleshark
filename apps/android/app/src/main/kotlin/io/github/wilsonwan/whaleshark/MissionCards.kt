@@ -15,6 +15,22 @@ internal data class CardPlace(
     val thread: String? = null,
     val ask: Boolean = false,
     val open: Boolean = true,
+    /** For one that is not open: the last item that may give it its place, or null if not known. */
+    val told: Long? = null,
+)
+
+/** Where a card stands on the page. */
+@Immutable
+internal data class CardStand(
+    /** The key of the row that is above it and is no card. */
+    val after: String?,
+    /**
+     * The place in the conversation of the news or the message that the card stands at, or 0 where
+     * it came up. Null when its place is not on the page.
+     */
+    val told: Long?,
+    /** Whether it stands below an answer that names its thread. */
+    val answer: Boolean,
 )
 
 private val longestWaiting = compareBy<CardPlace>({ it.at }, { it.key })
@@ -23,11 +39,17 @@ private val longestWaiting = compareBy<CardPlace>({ it.at }, { it.key })
 private class Block(val end: Int, val began: Long)
 
 /** Where a card stands. The place is not on the page when it is not [loaded]. */
-private class Spot(val after: Int, val loaded: Boolean = true)
+private class Spot(
+    val after: Int,
+    val loaded: Boolean = true,
+    val told: Long = 0,
+    val answer: Boolean = false,
+)
 
 /**
  * Puts the [cards] into the rows of the chat, which were made of [all] for the [view]. With [newer]
- * there are messages after the last loaded one.
+ * there are messages after the last loaded one. A request in [held] keeps its place. Otherwise the
+ * last of the [answers] naming its thread takes precedence over earlier news or the original place.
  *
  * The request of a thread stands after the first news about the thread since then, and after the
  * sentence that this news leads to with its files. An ask stands where a line about a thread that
@@ -40,20 +62,25 @@ internal fun List<ConversationRow>.withCards(
     all: List<ConversationRow>,
     view: ChatView,
     newer: Boolean = false,
+    answers: List<ChatAnswer> = emptyList(),
+    held: Map<String, CardStand> = emptyMap(),
 ): List<ConversationRow> {
     if (cards.isEmpty()) return this
-    val spots = Spots(this, all, view, newer)
-    val placed = HashMap<Int, MutableList<CardPlace>>()
+    val spots = Spots(this, all, view, newer, answers)
+    val placed = HashMap<Int, MutableList<Pair<CardPlace, Spot>>>()
     for (card in cards.sortedWith(longestWaiting)) {
-        val spot = spots.of(card) ?: continue
-        if (spot.loaded || card.open) placed.getOrPut(spot.after, ::mutableListOf) += card
+        val spot = held[card.key]?.let { spots.same(card, it) } ?: spots.of(card) ?: continue
+        if (spot.loaded || card.open) placed.getOrPut(spot.after, ::mutableListOf) += card to spot
     }
     if (placed.isEmpty()) return this
     return buildList {
         fun cardsAfter(index: Int) {
-            for ((place, card) in placed[index].orEmpty().withIndex()) {
+            for ((place, one) in placed[index].orEmpty().withIndex()) {
+                val (card, spot) = one
                 val named = place == 0 && this@withCards.endsWithThread(index, card.thread)
-                add(card.row(this@withCards.getOrNull(index)?.item?.seq ?: 0, named))
+                val above = this@withCards.getOrNull(index)
+                val stand = CardStand(above?.key, spot.told.takeIf { spot.loaded }, spot.answer)
+                add(card.row(above?.item?.seq ?: 0, named, stand))
             }
         }
         cardsAfter(-1)
@@ -64,13 +91,14 @@ internal fun List<ConversationRow>.withCards(
     }
 }
 
-private fun CardPlace.row(seq: Long, named: Boolean) =
+private fun CardPlace.row(seq: Long, named: Boolean, stand: CardStand) =
     ConversationRow(
         TimelineItem(key, seq, 0, at, ItemContent.Unknown, 0),
         key = key,
         part = RowPart.CARD,
         leads = named,
         card = this,
+        stand = stand,
     )
 
 /**
@@ -90,25 +118,51 @@ private class Spots(
     private val all: List<ConversationRow>,
     private val view: ChatView,
     private val newer: Boolean,
+    private val answers: List<ChatAnswer>,
 ) {
     private val folds = rows.firstOrNull()?.part == RowPart.EARLIER
     private val away = Spot(if (folds) 0 else -1, loaded = false)
     private val turns by lazy { all.turns(view.boundary) }
     private val blocks by lazy { blocks() }
+    private val answersOnPage by lazy {
+        val first = if (folds) all[all.foldedUntil(view.today, view.zone)].item.seq else 0
+        answers.filter { it.asked >= first }
+    }
 
     fun of(card: CardPlace) =
-        (if (card.ask) announced(card.at) else reported(card)) ?: standing(card.at)
+        (if (card.ask) announced(card.at)
+        else listOfNotNull(reported(card), answered(card)).maxByOrNull { it.told })
+            ?: standing(card.at)
+
+    /** Where the card of a thread stood before, while the row above it is still there. */
+    fun same(card: CardPlace, stand: CardStand): Spot? {
+        if (card.ask || card.thread == null) return null
+        if (stand.told == null) return standing(card.at)
+        val index = rows.indexOfFirst { it.key == stand.after }
+        if (index < 0 && stand.after != null) return null
+        return Spot(index, told = stand.told, answer = stand.answer)
+    }
+
+    private fun answered(card: CardPlace): Spot? {
+        val last = answersOnPage.lastFor(card) ?: return null
+        val index = rows.indexOfFirst { it.part == RowPart.ITEM && it.holds(last.id) }
+        return if (index < 0) null else Spot(rows.pastFiles(index), told = last.seq, answer = true)
+    }
 
     private fun reported(card: CardPlace): Spot? {
         if (card.thread == null) return null
+        val until = card.told.takeIf { !card.open } ?: Long.MAX_VALUE
         val news =
             all.firstOrNull { row ->
-                row.item.time >= card.at && row.news?.threads.orEmpty().any { it.id == card.thread }
+                row.item.time >= card.at &&
+                    row.item.seq <= until &&
+                    row.news?.threads.orEmpty().any { it.id == card.thread }
             } ?: return null
         val index = rows.indexOfFirst { row ->
             row.part == RowPart.NEWS && row.steps.any { it.id == news.item.id }
         }
-        return if (index < 0) away else Spot(rows.endOfNews(index))
+        return if (index < 0) Spot(away.after, loaded = false, told = news.item.seq)
+        else Spot(rows.endOfNews(index), told = news.item.seq)
     }
 
     private fun announced(at: Long): Spot? {

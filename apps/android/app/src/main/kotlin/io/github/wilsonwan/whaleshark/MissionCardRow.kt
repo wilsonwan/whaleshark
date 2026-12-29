@@ -104,7 +104,8 @@ internal fun MissionCard(row: ConversationRow) {
     val state = remember(cards, key) { cards.face(key) } ?: return
     val face = state.value
     val rest = remember(cards, key) { cards.rest(key) }
-    val announces = remember(cards, key) { cards.announces(key) }
+    // One that goes below an answer has come up before, though it may not have been on the page.
+    val announces = remember(cards, key) { row.stand?.answer != true && cards.announces(key) }
     val leaving = face.stage == CardStage.LEAVING
     val shown by animateFloatAsState(if (leaving) 0f else 1f, tween(CARD_FADE), label = "Card")
     val measured = remember { Measured() }

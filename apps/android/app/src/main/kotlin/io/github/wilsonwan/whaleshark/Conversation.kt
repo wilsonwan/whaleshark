@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -245,9 +246,13 @@ internal fun Conversation(
         val made = messagesOf(next)
         val places = cards?.places.orEmpty()
         if (places.isEmpty() || next.snapshot.cursor == null) return made
-        return withCards.of(made, places, next.snapshot.detached) {
+        return withCards.of(made, places, next.snapshot.detached, runs) {
+            val detached = next.snapshot.detached
+            val answers = next.snapshot.items.answers(made.view.boundary, !runs && !detached)
+            val writing = Snapshot.withoutReadObservation { cards?.writing }
+            val held = withCards.standOf(writing)
             made.copy(
-                rows = made.rows.withCards(places, made.all, made.view, next.snapshot.detached)
+                rows = made.rows.withCards(places, made.all, made.view, detached, answers, held)
             )
         }
     }
@@ -317,6 +322,7 @@ internal fun Conversation(
             messagesOf(displayed).rows
         }
     val rows = remember(messages, cards?.places, displayed, runs) { rowsOf(displayed) }
+    if (cards != null) SideEffect(cards, rows) { cards.keepPlaces(rows) }
     DisposableEffect(shownAtEnd) {
         if (shownAtEnd != null) {
             list.requestScrollToItem(counted(page))
@@ -412,15 +418,35 @@ internal fun Conversation(
         onDispose {}
     }
     val shownCards = remember(rows) { rows.mapNotNull { it.card?.key } }
-    fun showEnd() {
+    fun highCardAtEnd(): Int? {
         val last = rows.indexOfLast { it.part == RowPart.CARD }
-        val height = list.layoutInfo.visibleItemsInfo.find { it.index == last }?.size ?: 0
-        val higher = last == rows.lastIndex && height > list.layoutInfo.viewportSize.height
-        list.requestScrollToItem(if (higher) last else counted(page))
+        if (last < 0 || last != rows.indexOfLast { !it.endsTurn }) return null
+        val key = rows[last].key
+        val height = list.layoutInfo.visibleItemsInfo.find { it.key == key }?.size ?: 0
+        return last.takeIf { height > list.layoutInfo.viewportSize.height }
     }
+    fun showEnd() = list.requestScrollToItem(highCardAtEnd() ?: counted(page))
     DisposableEffect(shownCards) {
         if (shownCards.isNotEmpty() && near && !going && !page.snapshot.detached) showEnd()
         onDispose {}
+    }
+    val answered =
+        remember(rows) {
+            rows.filter { it.stand?.answer == true }.map { it.key to it.stand?.told }
+        }
+    val followsAnswer by rememberUpdatedState {
+        answered.isNotEmpty() && near && !going && !page.snapshot.detached
+    }
+    DisposableEffect(answered) {
+        if (followsAnswer()) showEnd()
+        onDispose {}
+    }
+    val topOfCard by rememberUpdatedState(::highCardAtEnd)
+    LaunchedEffect(answered) {
+        withFrameNanos {}
+        // Only up to its top: going to the end as the card grows would hide that it grew.
+        if (followsAnswer() && !list.isScrollInProgress)
+            topOfCard()?.let { list.requestScrollToItem(it) }
     }
     val end = rows.size + if (works) 1 else 0
     val lifecycle = LocalLifecycleOwner.current.lifecycle.currentStateFlow
@@ -911,6 +937,12 @@ private class ShownRows {
             parts = next
         }
         return made
+    }
+
+    /** Where the [card] stands in the rows that were made last, by its key. */
+    fun standOf(card: String?): Map<String, CardStand> {
+        val row = if (parts == null) null else made.rows.find { it.key == card }
+        return row?.stand?.let { mapOf(row.key to it) }.orEmpty()
     }
 }
 

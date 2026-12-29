@@ -36,6 +36,11 @@ internal data class KeptCard(
     val thread: String? = null,
     val question: Boolean = false,
     val away: Boolean = false,
+    /**
+     * The place in the conversation with the coordinator of what gave the question its place, which
+     * is news or a message, or 0 where it came up. Null until its place was on the page.
+     */
+    val told: Long? = null,
 ) {
     val key
         get() = cardKey(session, id)
@@ -113,6 +118,7 @@ private fun write(at: Long, cards: List<KeptCard>) = buildJsonObject {
             put("thread", card.thread)
             put("question", card.question)
             put("away", card.away)
+            if (card.told != null) put("told", card.told)
         }
     }
 }
@@ -140,5 +146,6 @@ private fun card(stored: JsonElement): KeptCard {
         words("thread"),
         row.getValue("question").jsonPrimitive.boolean,
         row.getValue("away").jsonPrimitive.boolean,
+        row["told"]?.jsonPrimitive?.long,
     )
 }

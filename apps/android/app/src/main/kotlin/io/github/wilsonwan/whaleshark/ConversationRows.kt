@@ -54,6 +54,7 @@ internal data class ConversationRow(
     val startedAfter: Long? = null,
     /** What waits for the person at this place, or waited. */
     val card: CardPlace? = null,
+    val stand: CardStand? = null,
     /** The files that the threads made which the message above tells of. */
     val made: MadeFiles? = null,
 )

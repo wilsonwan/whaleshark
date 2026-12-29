@@ -51,6 +51,20 @@ class KeptCardsTest {
     }
 
     @Test
+    fun whatGaveACardItsPlaceOutlivesTheApp() = runTest {
+        val old =
+            """{"at":1,"cards":[{"id":"r4","session":"s","at":4,"seq":7,"thread":"part",""" +
+                """"question":true,"away":false}]}"""
+        store.edit().putString("m\nold", old).commit()
+        val all = listOf(question(1).copy(told = 0), question(2).copy(told = 12), question(3))
+        KeptCards(backgroundScope, app).also { it.load() }.keep("m", "chat", all)
+        wait { store.all.size == 2 }
+        val again = KeptCards(backgroundScope, app).also { it.load() }
+        assertEquals(all, again.on("m", "chat"))
+        assertEquals(listOf(question(4)), again.on("m", "old"))
+    }
+
+    @Test
     fun brokenCardsAreMissing() = runTest {
         val whole = """{"at":1,"cards":[{"id":"r","session":"s"}]}"""
         store.edit().putString("m\na", "{").putString("m\nb", whole).putInt("m\nc", 4).commit()

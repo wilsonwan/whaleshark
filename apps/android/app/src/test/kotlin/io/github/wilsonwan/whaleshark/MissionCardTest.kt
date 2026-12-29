@@ -14,6 +14,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
+import org.robolectric.annotation.Config
 
 /** What waits in a project is answered in its chat. */
 class MissionCardTest : MissionCardFixture() {
@@ -378,6 +379,80 @@ class MissionCardTest : MissionCardFixture() {
             stored.all.toString(),
             word in stored.all.toString(),
         )
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h1200dp")
+    fun aCardThatIsAnsweredBelowAnAnswerStaysThere() = runTest {
+        cardStore = KeptCards(backgroundScope, app).also { it.load() }
+        val fake = open(chat)
+        openChat()
+        fake.asks("one", "cart", tea, at = now + 2500)
+        settle()
+        val one = card("one")
+        fake.publish("chat", ask(3, "How do things stand?"), lists(4, cart))
+        rest()
+        fun assertStands() {
+            assertTrue(top("item-a4") < top(one))
+            if (shows("item-u5")) assertTrue(top(one) < top("item-u5"))
+        }
+        assertStands()
+        press(one, "pick-0")
+        inCard(one, "card-done").assertExists()
+        assertStands()
+        fake.publish("chat", ask(5, "And now?"), lists(6, cart), news(7, "It asks.", cart))
+        rest()
+        tag("item-u5").assertExists()
+        assertStands()
+        compose.activityRule.scenario.recreate()
+        rest()
+        tag("item-u5").assertExists()
+        assertStands()
+        val again = KeptCards(backgroundScope, app).also { it.load() }
+        assertEquals(4L, again.on("m", "chat").single().told)
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h1200dp")
+    fun aCardInWhichThePersonWritesStaysWhereItIs() = runTest {
+        val fake = open(chat)
+        openChat()
+        fake.asks("one", "cart", tea, at = now + 2500)
+        fake.asks("two", "pay", tea, at = now + 2600)
+        rest()
+        val (one, two) = listOf(card("one"), card("two"))
+        press(one, "write-answer")
+        inCard(one, "written-0").assertIsFocused().performTextInput("Water")
+        fake.publish("chat", ask(3, "How do things stand?"), lists(4, cart, pay))
+        rest()
+        inCard(one, "written-0").assertIsFocused().assertTextContains("Water")
+        assertTrue(top(one) < top("item-u3"))
+        assertTrue("the other one moves", top(two) > top("item-a4"))
+        press(one, "send-answer")
+        rest()
+        assertTrue(heardOf(one, "card-done").endsWith("Answered: Water"))
+        fake.publish("chat", ask(5, "Good."))
+        rest()
+        assertTrue(top(one) < top("item-u3"))
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h1200dp")
+    fun aCardMovesWithTheNextChangeAfterThePersonWroteInIt() = runTest {
+        val fake = open(chat)
+        openChat()
+        fake.asks("one", "cart", tea, at = now + 2500)
+        rest()
+        val one = card("one")
+        press(one, "write-answer")
+        fake.publish("chat", ask(3, "How do things stand?"), lists(4, cart))
+        rest()
+        tag("message").performClick()
+        rest()
+        assertTrue(top(one) < top("item-u3"))
+        fake.publish("chat", ask(5, "Good."))
+        rest()
+        assertTrue(top(one) > top("item-a4"))
     }
 
     @Test
