@@ -100,6 +100,14 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
     /** The id of the choice that says how far a yes reaches, once one was picked. */
     var reach by mutableStateOf<String?>(null)
     val instead = InsteadBox(composer, this)
+
+    /** Whether the person wants to answer the only question in own words. */
+    var writes by mutableStateOf(false)
+
+    /** The choice that a press sends, until that answer is refused. */
+    var picked by mutableStateOf<String?>(null)
+        private set
+
     /** What was written before a choice was pressed instead, until that answer is taken. */
     private var aside: Response? = null
     private val saved =
@@ -367,6 +375,7 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
         val before = responses.singleOrNull() ?: return
         if (busy || closed) return
         aside = before
+        picked = option
         responses = listOf(Response(setOf(option)))
         answer(connection, Answer.Questions(responses.map { it.answer() }))
         if (!busy) takeBack()
@@ -375,6 +384,7 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
     private fun takeBack() {
         aside?.takeIf { responses.isNotEmpty() }?.let { responses = listOf(it) }
         aside = null
+        picked = null
     }
 
     fun secret(

@@ -867,4 +867,39 @@ class RequestPanelTest : ConversationFixture() {
         tag("jump-latest").assertDoesNotExist()
         compose.onNodeWithText("message 30").assertIsDisplayed()
     }
+
+    @Test
+    fun outsideOfAProjectAPressOnlyMarksAChoice() = runTest {
+        val machine = open(0)
+        val question =
+            details(44).getValue("questions").jsonArray[0].jsonObject.changed {
+                putJsonArray("options") {
+                    for (label in listOf("Green (Recommended)", "Blue")) addJsonObject {
+                        put("label", label)
+                        put("description", null as String?)
+                    }
+                }
+            }
+        machine.showRequest(
+            1,
+            details(44).changed { put("questions", JsonArray(listOf(question))) },
+        )
+        settle()
+        tag("option-0-0")
+            .assertContentDescriptionEquals("Green (Recommended)")
+            .assertTextContains("Green (Recommended)")
+            .assertIsNotSelected()
+            .performClick()
+        settle()
+        tag("option-0-0").assertIsSelected()
+        tag("pick-0").assertDoesNotExist()
+        assertEquals(0, machine.answers().size)
+        send.performClick()
+        settle()
+        val answer = machine.answers().single().getValue("answers").jsonArray.single().jsonObject
+        assertEquals(
+            listOf("Green (Recommended)"),
+            answer.getValue("chosen").jsonArray.map { it.jsonPrimitive.content },
+        )
+    }
 }
