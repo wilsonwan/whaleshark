@@ -483,6 +483,40 @@ test.each([false, true])(
   },
 );
 
+test.each(["done", "failed"] as const)(
+  "a turn that starts and ends offline as %s reopens a resolved idle thread",
+  async (outcome) => {
+    const h = await world();
+    h.link.hidesTurns = outcome === "done";
+    const { part, session } = await h.start();
+    const resolve = () =>
+      h.lamp.result("mission_resolve", { threads: [part], resolved: true }, h.chief);
+    await h.desk.end(session);
+    await h.news();
+    await resolve();
+    h.breaks();
+    h.desk.clock.advance(1000);
+    h.desk.sessions.send({ session, text: "Check the receipts" });
+    await settle();
+    h.desk.say(session, "Checked the first receipt");
+    h.desk.report(session, outcome === "failed" ? failed : { type: "turn-ended", outcome });
+    await settle();
+    h.comesBack();
+    expect(await h.thread(part)).toMatchObject({
+      state: outcome === "failed" ? "waiting" : "idle",
+      resolvedAt: null,
+    });
+    expect(await h.needsYou()).toBe(outcome === "failed" ? 1 : 0);
+    expect(await h.news()).toEqual([expect.stringContaining("Checked the first receipt")]);
+    await resolve();
+    h.breaks();
+    savePull(h.desk, session)("open");
+    h.comesBack();
+    expect((await h.thread(part)).state).toBe("resolved");
+    expect(await h.news()).toEqual([]);
+  },
+);
+
 test("an idle session seen before Desk takes the first message is still starting", async () => {
   const h = await world();
   const send = h.desk.sessions.send.bind(h.desk.sessions);
@@ -958,6 +992,48 @@ test.each(["missions.pause", "missions.archive"] as const)(
     await h.stopped();
     expect(h.desk.data(session).state).toBe("stopped");
     if (method === "missions.pause") expect(await cutOffIn(h.lamp)).toEqual([h.awayId(session)]);
+  },
+);
+
+test("a manual stop on Desk before a pause stays stopped and keeps its report", async () => {
+  const h = await world();
+  const { session } = await h.start();
+  h.breaks();
+  h.desk.say(session, "The receipts need the new tax rate");
+  await h.stopped(h.desk.sessions.stop({ session }));
+  await h.lamp.ask("missions.pause", { id: h.id, paused: true });
+  h.comesBack();
+  expect(await h.news()).toEqual([]);
+  expect(await cutOffIn(h.lamp)).toEqual([]);
+  await h.lamp.ask("missions.pause", { id: h.id, paused: false });
+  await h.lamp.ask("missions.goOn", { id: h.id });
+  expect(h.desk.data(session).state).toBe("stopped");
+  expect(await h.news()).toEqual([expect.stringContaining("The receipts need the new tax rate")]);
+  expect(await h.news()).toEqual([]);
+});
+
+test.each(["stopped", "working"])(
+  "after the reply to a pause is lost Desk reports the thread is %s",
+  async (state) => {
+    const h = await world();
+    const { session } = await h.start();
+    if (state === "working")
+      vi.spyOn(h.visitors, "run").mockResolvedValueOnce({ error: "busy: Too many calls" });
+    h.link.isAnswerLost = true;
+    await h.stopped(h.lamp.ask("missions.pause", { id: h.id, paused: true }));
+    expect(h.desk.data(session).state).toBe(state);
+    h.breaks();
+    await h.lamp.ask("missions.pause", { id: h.id, paused: false });
+    expect(await cutOffIn(h.lamp)).toEqual([]);
+    h.link.isAnswerLost = false;
+    h.comesBack();
+    expect(await cutOffIn(h.lamp)).toEqual(state === "stopped" ? [h.awayId(session)] : []);
+    expect(await h.news()).toEqual([]);
+    if (state === "working") {
+      await h.stopped(h.desk.sessions.stop({ session }));
+      expect(await cutOffIn(h.lamp)).toEqual([]);
+      expect(await h.news()).toEqual([expect.stringContaining("was stopped")]);
+    }
   },
 );
 

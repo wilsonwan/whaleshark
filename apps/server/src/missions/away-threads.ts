@@ -454,19 +454,21 @@ export class AwayThreads implements AwayThreadsHook {
     const { mission, part, cutAt } = thread;
     const { store, clock, isPutAway, isStarting, reopen, forgetEnd, changed } = this.#host;
     const before = row.news;
+    const wasWorking = isWorking(before);
     const works = isWorking(news);
     const hasAsked = news.request?.id !== before.request?.id;
     if (hasAsked) this.#set(thread, { asked_at: news.request ? clock.now() : null });
-    if (thread.stops && waits(news) && !this.#stopping.has(row.id))
-      this.#set(thread, { cut_at: null, cut_told_at: null });
+    const stopPending = thread.stops && !this.#stopping.has(row.id);
+    if (stopPending && waits(news)) this.#set(thread, { cut_at: null, cut_told_at: null });
     const lastTurn = news.starterTurn?.ended?.turn;
-    const started =
-      works &&
-      (!isWorking(before) ||
+    const ended = !works && (wasWorking || (news.at > before.at && news.state !== "idle"));
+    const started = works
+      ? !wasWorking ||
         news.at > before.at ||
-        (lastTurn !== undefined && lastTurn !== before.starterTurn?.ended?.turn));
+        (lastTurn !== undefined && lastTurn !== before.starterTurn?.ended?.turn)
+      : ended && !wasWorking;
     if (started) {
-      if (!thread.stops) this.#set(thread, { cut_at: null, cut_told_at: null });
+      if (works && !thread.stops) this.#set(thread, { cut_at: null, cut_told_at: null });
       forgetEnd(mission, row.id);
       if (this.#isDone(thread) && !isPutAway(mission))
         reopen(mission, part, isStarting(mission, part) ? "coordinator" : "message");
@@ -482,9 +484,10 @@ export class AwayThreads implements AwayThreadsHook {
             ? "It asks a question. Read it with session_read. If it is not one for the person, answer it with mission_follow_up, or with session_answer when it has choices or several questions."
             : "It needs a permission that only the person gives, on that computer.",
         );
-      if (!works && (isWorking(before) || (news.at > before.at && news.state !== "idle"))) {
+      if (ended) {
         const isStopped = news.state === "stopped";
-        if (isStopped && cutAt !== null) store.forgetStand(mission, row.id);
+        if (isStopped && wasWorking && cutAt !== null && !stopPending)
+          store.forgetStand(mission, row.id);
         else {
           this.#set(thread, { cut_at: null, cut_told_at: null });
           this.#host.tell(
@@ -498,7 +501,7 @@ export class AwayThreads implements AwayThreadsHook {
         }
       }
     }
-    changed(mission, [part], started || (!works && isWorking(before)));
+    changed(mission, [part], started || ended);
     return true;
   }
 
@@ -723,7 +726,7 @@ export class AwayThreads implements AwayThreadsHook {
     if (!thread) return;
     const archived = this.#host.isPutAway(thread.mission);
     if (!archived && !isPaused(this.#host.store.find(thread.mission))) {
-      if (thread.stops) this.#goesOn(thread);
+      if (thread.stops || (thread.cutAt !== null && this.#works(thread))) this.#goesOn(thread);
     } else if (this.#works(thread)) this.#stopOrLeave(thread, !archived);
     else if (thread.stops) this.#set(thread, { stops: 0 });
   }
@@ -733,10 +736,10 @@ export class AwayThreads implements AwayThreadsHook {
     if (!row || this.#stopping.has(row.id)) return;
     this.#stopping.add(row.id);
     const stopping = async () => {
-      const isDone = await this.#work!.stopThread(row).finally(() => this.#stopping.delete(row.id));
+      const asked = await this.#work!.stopThread(row).finally(() => this.#stopping.delete(row.id));
       const thread = this.find(mission, part);
       if (!thread) return;
-      if (isDone) this.#set(thread, { stops: 0 });
+      if (asked) this.#set(thread, { stops: 0 });
       else if (!thread.stops && this.#works(thread))
         this.#set(thread, { cut_at: null, cut_told_at: null });
       this.#host.changed(mission, [part], false);
@@ -747,8 +750,11 @@ export class AwayThreads implements AwayThreadsHook {
   /** The sessions that a pause cut off and that did nothing since, by the ids of their parts. */
   cutOff(mission: string): Map<string, { session: string; isTold: boolean }> {
     return new Map(
-      this.#of(mission).flatMap(({ id, part, cutAt, cutToldAt }) =>
-        id !== null && cutAt !== null && id.length <= maxEntityIdLength
+      this.#of(mission).flatMap(({ id, part, cutAt, cutToldAt, stops }) =>
+        id !== null &&
+        cutAt !== null &&
+        id.length <= maxEntityIdLength &&
+        (stops || this.#sessions.get(id)?.news.state === "stopped")
           ? [[part, { session: id, isTold: cutToldAt !== null }] as const]
           : [],
       ),

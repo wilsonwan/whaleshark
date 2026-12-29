@@ -296,8 +296,8 @@ export class AwayWork implements ToolComputers {
   }
 
   /**
-   * Stops the session of a thread for the person, also when its starter is archived. False when the
-   * computer refused or did not say what came of it.
+   * Asks to stop a thread even if its starter is archived. False if the request could not be sent
+   * or was refused. A lost reply can still mean the pause stopped the thread.
    */
   async stopThread({ computer, starter, session, news }: AwaySessionRow): Promise<boolean> {
     const { linked, conversation } = this.#options;
@@ -306,7 +306,8 @@ export class AwayWork implements ToolComputers {
     const claim = this.#claim(starter);
     const mode = isHigher(news.mode, claim.mode) ? news.mode : claim.mode;
     const asked = { tool: "session_stop", claim: { ...claim, mode }, input: { session } };
-    return "text" in (await line.ask(asked, askMs, new AbortController().signal));
+    const answer = await line.ask(asked, askMs, new AbortController().signal);
+    return "text" in answer || ("lost" in answer && answer.lost !== "away");
   }
 
   /** Whether the computer is away for so long that this is worth a word. */
