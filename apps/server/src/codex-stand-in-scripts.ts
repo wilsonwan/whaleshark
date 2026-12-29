@@ -310,6 +310,11 @@ function item(player: StandInPlayer, phase: "started" | "completed", body: Field
 const agentDelta = (player: StandInPlayer, id: string, text: string) =>
   player.notify("item/agentMessage/delta", delta(player, id, text));
 
+function characters(text: string) {
+  const graphemes = new Intl.Segmenter("en", { granularity: "grapheme" });
+  return Array.from(graphemes.segment(text), ({ segment }) => segment);
+}
+
 async function say(
   player: StandInPlayer,
   pieces: readonly string[],
@@ -838,7 +843,7 @@ export const standInScripts: Record<string, StandInScript> = {
     await begin(player, "marks");
     await say(player, [browserMark], false, "commentary");
     const escaped = String.raw`::browser-complete{title="Found \"Express\" fares"}`;
-    await say(player, [...escaped], true, "commentary");
+    await say(player, characters(escaped), true, "commentary");
     await say(
       player,
       ['::note{id="a"}\n::browser-complete{title="Read the map"}'],
@@ -854,7 +859,7 @@ export const standInScripts: Record<string, StandInScript> = {
     for (const [index, example] of markExamples.entries())
       await say(
         player,
-        [...example],
+        characters(example),
         true,
         index === markExamples.length - 1 ? "final_answer" : "commentary",
       );
