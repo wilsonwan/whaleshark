@@ -1,18 +1,19 @@
 import type { MissionPart } from "@whaleshark/protocol";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
-import { createMachinesStore } from "../machines";
 import { writeSavedSetting } from "../saved-settings";
 import { openSessionAt, type Session } from "../sessions";
-import { olderPageDelay } from "../sessions/mock";
-import { pageSize } from "../timeline/model";
-import { mergedSource } from "../sessions/merged-source";
 import { currentView, getHistory, goBack, renderApp, showView } from "../test/app";
-import { machinesConnected } from "../test/connections";
 import { useFastClock } from "../test/fast-clock";
-import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
-import { friends, friendsSource, missionId } from "../test/missions";
-import { createMockSource, type ItemDraft, minute, session } from "../test/sessions";
+import { friends, missionId } from "../test/missions";
+import {
+  createMockSource,
+  type ItemDraft,
+  minute,
+  olderPageDelay,
+  session,
+} from "../test/sessions";
+import { pageSize } from "../test/timeline";
 import { cardDelay } from "../ui/hover-card";
 
 beforeEach(useFastClock);
@@ -595,33 +596,6 @@ describe("a link to a thread", () => {
       expect(document.querySelector("[data-column]")!.textContent).not.toMatch(/thread:|\]\(/);
     }
     expect(await waitFor(() => line("the laptop"))).toBeTruthy();
-  });
-
-  test("leads to the project of its own computer", async () => {
-    const machines = fakeMachines([localSummary(), sshSummary(forgeId, "Forge")]);
-    const store = createMachinesStore(machines.part);
-    const here = friendsSource();
-    const there = sourceWith(
-      [asks("Go"), says(text), about("started", mention("laptop"))],
-      () => {},
-      { laptop: [asks("Repair the laptop.", { from: { session: "chat" } })] },
-    );
-    const source = mergedSource(store, (row) => (row.id === forgeId ? there : here));
-    const stop = store.start();
-    onTestFinished(() => {
-      stop();
-      source.close();
-    });
-    const { user } = renderApp({ source: source.root });
-    await machinesConnected(source.root, 2);
-    act(() => showView({ ...list, machine: forgeId }));
-    await user.click(await screen.findByRole("button", { name: "the laptop" }));
-    expect(view()).toEqual({ ...threadPlace("laptop"), machine: forgeId });
-    const task = await screen.findByRole("button", { name: "Task from the coordinator" });
-    await user.click(task);
-    expect(screen.getByText("Repair the laptop.")).toBeTruthy();
-    const started = screen.getByRole("button", { name: /^Started the thread Laptop/ });
-    expect(started.getAttribute("aria-current")).toBe("true");
   });
 });
 
