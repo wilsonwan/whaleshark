@@ -5,6 +5,7 @@ import {
   itemContentSchema,
   type ApprovalSubject,
   type Forwarded,
+  type NamedThreads,
   type QuoteLink,
   type Attachment,
   type ItemContent,
@@ -64,6 +65,7 @@ export function userContent(
   sender?: string,
   quotes?: QuoteLink[],
   forwarded?: Forwarded,
+  names?: NamedThreads,
 ): ItemContent {
   return {
     kind: "user",
@@ -72,6 +74,7 @@ export function userContent(
     ...(attachments.length > 0 && { attachments: [...attachments] }),
     ...(sender !== undefined && { from: { session: sender } }),
     ...(forwarded && { forwarded }),
+    ...(names && { names }),
   };
 }
 
@@ -249,8 +252,9 @@ export class Timeline {
     id?: string,
     quotes?: QuoteLink[],
     forwarded?: Forwarded,
+    names?: NamedThreads,
   ): void {
-    const content = userContent(text, attachments, this.#sender, quotes, forwarded);
+    const content = userContent(text, attachments, this.#sender, quotes, forwarded, names);
     if (turn && content.kind === "user") content.turn = turn;
     const entry = this.#entry(undefined, content, now);
     if (id !== undefined) entry.id = id;

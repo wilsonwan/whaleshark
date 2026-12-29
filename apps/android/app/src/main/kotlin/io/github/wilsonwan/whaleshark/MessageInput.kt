@@ -25,6 +25,7 @@ internal class MessageInput(
     private val uploadAgent: () -> String?,
     private val project: () -> String?,
     private val onEmpty: () -> Unit = {},
+    private val mission: () -> String? = { null },
     private val target: (Connected) -> SuggestionTarget?,
 ) {
     val draft
@@ -202,6 +203,18 @@ internal class MessageInput(
     val value
         get() = TextFieldValue(draft.text, selection ?: TextRange(draft.text.length), composition)
 
+    private var ofMission: ThreadsToName? = null
+
+    /** The threads that the message can name, in the chat of a project. */
+    val threads: ThreadsToName?
+        get() {
+            val id = mission() ?: return null
+            return ofMission?.takeIf { it.mission == id }
+                ?: ThreadsToName(machine, id).also { ofMission = it }
+        }
+
+    private fun wordOf(value: TextFieldValue) = value.word() ?: threads?.all()?.wordIn(value)
+
     var focused by mutableStateOf(false)
         private set
 
@@ -212,6 +225,8 @@ internal class MessageInput(
         var draft: Draft,
     ) {
         var known: KnownNames? = null
+        /** What the list has of the files, below the threads. */
+        var files: Suggestions? = null
     }
 
     @Volatile private var open: Opening? = null
@@ -312,7 +327,7 @@ internal class MessageInput(
         open === read &&
             draft === read.draft &&
             live(read.connection, read.word) == read.target &&
-            value.word() == read.word
+            wordOf(value) == read.word
 
     fun validate() {
         val read = open ?: return
@@ -460,7 +475,7 @@ internal class MessageInput(
         selection = next.selection
         composition = next.composition
         if (previous.text == next.text && previous.selection == next.selection) return
-        val word = next.word() ?: return dismiss()
+        val word = wordOf(next) ?: return dismiss()
         val connection = machine.connection ?: return dismiss()
         val target = live(connection, word) ?: return dismiss()
         val old = open
@@ -496,6 +511,14 @@ internal class MessageInput(
                         showCommands(read)
                     }
                 }
+        } else if (threads != null) {
+            val isLong =
+                word.query.codePointCount(0, word.query.length) >
+                    ProtocolLimits.MAX_FIND_QUERY_LENGTH
+            if (!isLong && word.query.none { it.space() }) read.files = before.narrowed(word.query)
+            showThreads(read)
+            if (read.files != null && fileJob?.isActive != true)
+                fileJob = machine.scope.launch { search() }
         } else if (
             word.query.codePointCount(0, word.query.length) > ProtocolLimits.MAX_FIND_QUERY_LENGTH
         ) {
@@ -504,6 +527,35 @@ internal class MessageInput(
             suggestions = before.narrowed(word.query)
             if (fileJob?.isActive != true) fileJob = machine.scope.launch { search() }
         }
+    }
+
+    private fun showThreads(read: Opening) {
+        val threads = threads?.all().orEmpty()
+        val rows = threads.rows(read.word.query, System.currentTimeMillis())
+        suggestions = withThreads(rows, read.files)
+    }
+
+    /** Looks again when a thread came, went or got another name while the list is open. */
+    fun threadsChanged() {
+        val read = open ?: return
+        val shown = suggestions?.takeIf { it.title == THREADS_TITLE } ?: return
+        val names = shown.rows.filter { it.kind == SuggestionKind.THREAD }.map { it.insertion }
+        val threads = threads?.all().orEmpty()
+        val now = threads.rows(read.word.query, System.currentTimeMillis()).map { it.insertion }
+        if (names.toSet() == now.toSet()) return
+        showThreads(read)
+        suggestions?.after(shown)
+    }
+
+    private fun showFiles(read: Opening, files: Suggestions) {
+        val before = suggestions
+        if (before?.title != THREADS_TITLE) {
+            suggestions = files
+            return
+        }
+        read.files = files
+        val threads = before.rows.filter { it.kind == SuggestionKind.THREAD }
+        suggestions = withThreads(threads, files).after(before)
     }
 
     private fun showCommands(read: Opening) {
@@ -547,12 +599,18 @@ internal class MessageInput(
                     true
                 } ?: continue
             if (current(read)) {
-                suggestions =
+                showFiles(
+                    read,
                     when (result) {
                         is SessionResult.Failure ->
-                            Suggestions(FILES_TITLE, message = result.message)
+                            Suggestions(
+                                FILES_TITLE,
+                                message = result.message,
+                                failure = result.message,
+                            )
                         is SessionResult.Success -> result.value.matches()
-                    }
+                    },
+                )
                 return
             }
             if (open === read) return

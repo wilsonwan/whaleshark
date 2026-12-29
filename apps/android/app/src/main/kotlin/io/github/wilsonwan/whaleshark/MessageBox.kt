@@ -148,6 +148,7 @@ internal fun MessageBox(
             Column {
                 waiting?.invoke()
                 above?.invoke()
+                FollowThreads(input)
                 SuggestionList(input, minOf(SUGGESTIONS_HEIGHT, room * PANE_SHARE))
                 DraftAttachments(input, input.draft, busy || recording)
                 Layout({
@@ -256,7 +257,11 @@ private fun Plus(
     }
     val rows: @Composable ColumnScope.() -> Unit = {
         if (input.listsFiles)
-            PlusRow("A file from the folder", "add-project-file", LineIcons.atSign) {
+            PlusRow(
+                if (input.threads == null) "A file from the folder" else "A thread or a file",
+                "add-project-file",
+                LineIcons.atSign,
+            ) {
                 open = false
                 expand()
                 input.browseFiles()
@@ -465,10 +470,11 @@ internal fun DraftField(
                         }
                     }
                 },
+            visualTransformation = rememberNamedWords(input, MaterialTheme.colorScheme.primary),
             colors = clearField(),
         )
     }
-    BackHandler(enabled = input.suggestions != null) { input.dismiss() }
+    BackHandler(enabled = input.suggestions?.isEmpty == false) { input.dismiss() }
     KeyPasteDialog(input)
 }
 

@@ -12,6 +12,7 @@ import { proofItemSchema } from "./proofs.ts";
 import { maxMachineNameLength, serverIdSchema } from "./server-id.ts";
 import { boundedText, safeCount } from "./messages.ts";
 import { entityIdSchema, linkWordSchema, missionIdSchema } from "./names.ts";
+import { maxNamedThreads, maxThreadNameLength } from "./thread-names.ts";
 import { maxPathLength } from "./paths.ts";
 
 /** Field names and string values are binding, because the Kotlin parser reads the same bytes. */
@@ -578,6 +579,18 @@ export const forwardedSchema = z.object({
 });
 export type Forwarded = z.output<typeof forwardedSchema>;
 
+export const namedThreadsSchema = z
+  .array(
+    z.object({
+      id: missionIdSchema,
+      /** As it stands in the text, without the "@". */
+      name: boundedText(maxThreadNameLength),
+    }),
+  )
+  .min(1)
+  .max(maxNamedThreads);
+export type NamedThreads = z.output<typeof namedThreadsSchema>;
+
 export const itemContentSchema = z.discriminatedUnion("kind", [
   z
     .object({
@@ -594,6 +607,8 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
       news: missionNewsSchema.optional(),
       /** On a message that the coordinator passed on: `text` holds the person's words, to the letter. */
       forwarded: forwardedSchema.optional(),
+      /** The threads of the project that the person's words name with "@", in the order they first come. */
+      names: namedThreadsSchema.optional(),
       text: z.string(),
       /** Present only when the message has at least one. */
       attachments: messageAttachmentsSchema.optional(),

@@ -22,13 +22,18 @@ private val SuggestionKind.icon
             SuggestionKind.SKILL -> LineIcons.wandSparkles
             SuggestionKind.PROMPT -> LineIcons.bookBookmark
             SuggestionKind.COMMAND -> LineIcons.squareSlash
+            SuggestionKind.THREAD -> LineIcons.messageSquare
             SuggestionKind.FILE -> LineIcons.file
         }
+
+/** What a screen reader says before a row that its words alone do not tell from a file. */
+private val SuggestionKind.spoken
+    get() = if (this == SuggestionKind.THREAD) "Thread" else null
 
 /** What a word with a slash or an @ can become, as the upper part of the message box. */
 @Composable
 internal fun SuggestionList(input: MessageInput, most: Dp) {
-    val shown = input.suggestions ?: return
+    val shown = input.suggestions?.takeUnless { it.isEmpty } ?: return
     val colors = MaterialTheme.colorScheme
     Column(
         Modifier.fillMaxWidth().testTag("suggestions").semantics {
@@ -60,6 +65,7 @@ internal fun SuggestionList(input: MessageInput, most: Dp) {
                     }
                 }
             }
+        if (shown.rows.isNotEmpty()) shown.failure?.let { Note(it) }
         if (shown.incomplete) Note("Not every file was searched.")
         HorizontalDivider(color = colors.outlineVariant)
     }
@@ -84,7 +90,7 @@ private fun SuggestionRow(row: Suggestion, modifier: Modifier) =
         Alignment.CenterVertically,
     ) {
         val quiet = MaterialTheme.colorScheme.onSurfaceVariant
-        Icon(row.kind.icon, null, Modifier.size(20.dp), quiet)
+        Icon(row.kind.icon, row.kind.spoken, Modifier.size(20.dp), quiet)
         Column(Modifier.weight(1f)) {
             Revealed(row.label, 1)
             row.about?.let {

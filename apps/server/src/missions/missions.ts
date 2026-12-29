@@ -13,6 +13,7 @@ import {
   type Mission,
   type MissionAsk,
   type MissionNews,
+  type NamedThreads,
   type ParsedParams,
   permissionModes,
   type PriceRow,
@@ -50,7 +51,8 @@ import { startMode } from "../tools/session-tools.ts";
 import { longestNewsQuietMs, newsQuietMs, tellable } from "./hold.ts";
 import { instructionsVersion, leftThreads, newInstructions } from "./instructions.ts";
 import { LeftThreads } from "./left-threads.ts";
-import { personMessage, type PersonMessage } from "./person-message.ts";
+import { filesNamed, namedNote, namesIn, type SentWords } from "./named.ts";
+import { personMessage } from "./person-message.ts";
 import { Telling } from "./telling.ts";
 import { threadLink } from "./thread-link.ts";
 import { canAct, resolver, standing, Threads } from "./threads.ts";
@@ -1171,10 +1173,49 @@ export class Missions {
     return part.session;
   }
 
-  /** What the person wrote to the coordinator last, or the last that begins with some words. */
-  personMessage(coordinator: string, begins: string | undefined): PersonMessage {
-    this.coordinated(coordinator);
-    return personMessage(this.#options.db, coordinator, begins);
+  /**
+   * What the person wrote to the coordinator last, or the last that begins with some words, and the
+   * threads that it names and the plan still has.
+   */
+  personMessage(coordinator: string, begins: string | undefined) {
+    const { id } = this.coordinated(coordinator);
+    const message = personMessage(this.#options.db, coordinator, begins);
+    const named = new Set(message.names.map(({ id }) => id));
+    return {
+      ...message,
+      threads: named.size ? this.#store.parts(id).filter((part) => named.has(part.id)) : [],
+    };
+  }
+
+  /** The threads that a message of the person names, when it is written in the chat of a project. */
+  names(session: string, text: string): NamedThreads | undefined {
+    const member = this.#members.get(session);
+    if (member?.part !== null || !text.includes("@")) return undefined;
+    return namesIn(text, this.#store.parts(member.mission));
+  }
+
+  /** What an agent has to know of the names in a message of the person before it reads it. */
+  aside(session: string, message: SentWords): string | undefined {
+    const member = this.#members.get(session);
+    if (!member || !message.text.includes("@") || !this.#store.find(member.mission))
+      return undefined;
+    const { mission, part } = member;
+    if ((part === null) === !!message.forwarded) return undefined;
+    const paths = this.library.files(mission).map(({ path }) => path);
+    const states = part === null ? this.#threads.states(mission) : undefined;
+    const aside = states
+      ? namedNote(
+          message,
+          this.#parts(mission).map(({ id, title, session }) => ({
+            id,
+            title,
+            session,
+            state: states.get(id) ?? "",
+          })),
+          paths,
+        )
+      : filesNamed(message.text, paths);
+    return aside && this.#options.sessions.hideGiven(aside);
   }
 
   /** Whether each thread is told as soon as it is done. It holds for ends that wait too. */

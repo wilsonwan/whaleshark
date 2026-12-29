@@ -18,6 +18,7 @@ import {
 import { z } from "zod";
 import { takenKinds } from "../adapter.ts";
 import { cutString } from "../item-size.ts";
+import { threadLink } from "../missions/thread-link.ts";
 import { ActionError, maxForwardedMessageLength, sender, type SentBy } from "../sessions.ts";
 import { textInput } from "./catalogue.ts";
 import {
@@ -76,12 +77,24 @@ interface Prepared {
   passed?: PassedOn & { files: readonly Attachment[] };
 }
 
+type PersonsWords = ReturnType<Conversation["missions"]["personMessage"]>;
+
+const linksTo = (server: Conversation, caller: string, { threads }: PersonsWords) =>
+  threads.map(({ id, title }) => threadLink({ id, title: server.scrub(caller, title) })).join(", ");
+
 /** The message for a thread: the coordinator's own, or what the person wrote with its note. */
-function prepare(server: Conversation, caller: string, message: Message): Prepared {
+function prepare(
+  server: Conversation,
+  caller: string,
+  message: Message,
+  /** Refuses words that name another thread. */
+  check: (words: PersonsWords) => void,
+): Prepared {
   const { personsWords, begins } = message;
   const text = message.text && withThreadTitles(message.text);
   if (!personsWords) return { text: server.forwarded(caller, text!) };
   const words = server.missions.personMessage(caller, begins);
+  check(words);
   return {
     text: server.forwarded(caller, words.text, maxMessageLength),
     passed: {
@@ -105,7 +118,15 @@ async function start(
   server.missions.checkMayStart(caller);
   const { part, text: _, personsWords, begins, wakeMe, folder, ...rest } = given;
   const { title, agent, model, thinkingLevel, ...input } = rest;
-  const message = prepare(server, caller, { text: given.text, personsWords, begins });
+  const message = prepare(server, caller, { text: given.text, personsWords, begins }, (words) => {
+    const [named, ...others] = words.threads;
+    if (!named || others.length || named.id === part) return;
+    if (!words.names.some(({ name }) => words.text.trimStart().startsWith(`@${name}`))) return;
+    throw new ActionError(
+      errorCode.notAllowed,
+      `The message begins with the name of ${linksTo(server, caller, words)}. Pass it on to that thread with mission_follow_up. If the person wants a new thread, write its task in text, without personsWords`,
+    );
+  });
   const note = message.passed?.forwarded.note;
   const place = server.missions.reserve(caller, {
     part,
@@ -171,7 +192,13 @@ async function followUp(
       "invalid_input",
       "The thread waits with a question, and an answer has no place for a note. Give personsWords or text, not both",
     );
-  const message = prepare(server, caller, given);
+  const message = prepare(server, caller, given, (words) => {
+    if (!words.threads.length || words.threads.some(({ id }) => id === thread)) return;
+    throw new ActionError(
+      errorCode.notAllowed,
+      `The message names ${linksTo(server, caller, words)}, and not this thread. To tell another thread something, write it in text, without personsWords`,
+    );
+  });
   const from: SentBy = {
     [sender]: {
       session: caller,
@@ -235,7 +262,7 @@ export const threadTools = [
   tool({
     name: "mission_follow_up",
     title: "Go on in a thread",
-    description: `For the coordinator of a project: write to a thread that was started before, also a resolved one. thread is the id in its link, not the one of its session. ${personsWordsHelp} When the thread waits with a question, this is the answer. A thread that works reads it after its turn, or with now during it. ${wakeMeHelp}`,
+    description: `For the coordinator of a project: write to a thread that was started before, also a resolved one. thread is the id in its link, not the one of its session. “@” with the title of a thread in the person's message means that thread. ${personsWordsHelp} When the thread waits with a question, this is the answer. A thread that works reads it after its turn, or with now during it. ${wakeMeHelp}`,
     input: followUpInput,
     askFirst: true,
     run: followUp,

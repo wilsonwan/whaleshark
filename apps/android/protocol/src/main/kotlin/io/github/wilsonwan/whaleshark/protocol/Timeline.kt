@@ -24,6 +24,12 @@ data class Forwarded(val note: String?)
 
 private const val MAX_FORWARDED_NOTE = 20_000
 
+/** A thread that the words of the person name with "@". The [name] is as it stands in the text. */
+data class NamedThread(val id: String, val name: String)
+
+private const val MAX_NAMED_THREADS = 20
+private const val MAX_THREAD_NAME = 210
+
 sealed interface ItemContent {
     data object Unknown : ItemContent
 
@@ -41,6 +47,8 @@ sealed interface ItemContent {
         val forwarded: Forwarded? = null,
         /** Whether a turn starts here. Without it the message went into a running turn. */
         val startsTurn: Boolean = false,
+        /** The threads of the project that the words name, in the order they first come. */
+        val names: List<NamedThread> = emptyList(),
     ) : ItemContent
 
     data class Notice(
@@ -497,6 +505,15 @@ private fun readContent(kind: String, f: Fields): ItemContent =
                     )
                 },
                 "turn" in f.json,
+                f.optional("names") { _, _ ->
+                        f.list("names", min = 1, max = MAX_NAMED_THREADS) {
+                            NamedThread(
+                                readMissionId(it.required("id"), it.at("id")),
+                                it.text("name", MAX_THREAD_NAME),
+                            )
+                        }
+                    }
+                    .orEmpty(),
             )
         "notice" ->
             ItemContent.Notice(

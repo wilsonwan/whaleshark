@@ -72,7 +72,8 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
   On the web and desktop, they go before your unfinished draft. Files can be attached
   only while the computer is connected. On the phone, a message goes out in the background only while
   the app stays connected there. Otherwise it goes out when you open the app again.
-- Type `@` to name a file from the folder, or `/` for the commands of the agent. On the desktop, `/`
+- Type `@` to name a file from the folder, or `/` for the commands of the agent. In the chat of a
+  project, `@` also names a [thread](projects.md#threads-in-the-chat). On the desktop, `/`
   works at the start of any word. It lists the skills, your saved prompts and the commands of the
   agent, and gets shorter with each letter. Both are also in the menu of **+** there. Skills are
   listed before the agent has started, and the commands of some agents only after its first answer.

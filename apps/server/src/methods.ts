@@ -833,6 +833,8 @@ function serverHandlers(
     beforePullChange: (id) => missions.beforePullChange(id),
     brief: (id, isNew) => missions.brief(id, isNew),
     forgetBrief: (id) => missions.forgetBrief(id),
+    names: (id, text) => missions.names(id, text),
+    aside: (id, message) => missions.aside(id, message),
     cancelReopening: (id) => missions.cancelReopening(id),
     finishNews: (id, done) => missions.finishNews(id, done),
     toldTurn: (id) => missions.toldTurn(id),

@@ -9,6 +9,16 @@ export type Offer =
   | { kind: "skill"; name: string; about: string }
   | { kind: "command"; name: string; about: string }
   | { kind: "prompt"; name: string; about: string; text: string }
+  | {
+      kind: "thread";
+      id: string;
+      /** What stands after "@" for it. */
+      name: string;
+      title: string;
+      about: string;
+      /** Its last activity, when its title does not tell it from another one. */
+      active: number | null;
+    }
   | { kind: "file"; path: string };
 
 /** The word at the caret that opens a list. `end` is where the word ends. */
@@ -89,6 +99,8 @@ export function put(value: string, word: Word, offer: Offer): { text: string; ca
       ? offer.text
       : offer.kind === "file"
         ? mention(offer.path)
-        : `/${offer.name} `;
+        : offer.kind === "thread"
+          ? `@${offer.name} `
+          : `/${offer.name} `;
   return { text: before + written + after, caret: before.length + written.length };
 }

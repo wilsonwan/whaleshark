@@ -4413,6 +4413,15 @@ export const itemExamples: readonly unknown[] = [
   {
     ...envelope(1),
     kind: "user",
+    text: "@Cups page (x7Kd) say hi, and @Tea poem too",
+    names: [
+      { id: "x7KdQa2Ws3Ed4Rf5Tg6Yh7", name: "Cups page (x7Kd)" },
+      { id: "Tp3oQa2Ws3Ed4Rf5Tg6Yh7", name: "Tea poem" },
+    ],
+  },
+  {
+    ...envelope(1),
+    kind: "user",
     text: "Make the heading blue",
     from: { session: otherSessionId },
     forwarded: {},

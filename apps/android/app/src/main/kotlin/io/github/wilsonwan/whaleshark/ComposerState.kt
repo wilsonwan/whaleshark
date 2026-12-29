@@ -155,6 +155,7 @@ internal class ComposerState(
             { !reserved && !dictating && !savingDraft },
             { session()?.agent },
             { place?.project },
+            mission = { session()?.takeIf { it.ofProject && it.coordinates }?.mission?.id },
         ) { connection ->
             epoch?.let { epoch ->
                 live(connection)?.let {

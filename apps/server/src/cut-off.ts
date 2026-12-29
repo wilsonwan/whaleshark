@@ -3,10 +3,12 @@ import {
   maxMessageLength,
   maxNoticeLength,
   type Forwarded,
+  type NamedThreads,
   type SessionBackground,
   type SessionState,
 } from "@whaleshark/protocol";
 import { cutString } from "./item-size.ts";
+import type { SentWords } from "./missions/named.ts";
 import { passedOnText } from "./missions/passed-on.ts";
 import type { Reporter } from "./report-words.ts";
 
@@ -114,6 +116,10 @@ interface CutItem {
   startsTurn?: boolean;
   outcome?: string;
   forwarded?: Forwarded;
+  names?: NamedThreads;
+  from?: object;
+  automatic?: string;
+  news?: object;
   attachments?: readonly { id: string }[];
 }
 
@@ -130,11 +136,13 @@ export interface CutMessage {
 
 /**
  * What the last turn of `items` was in the middle of. `message` is what began it, unless the agent
- * did something with it, also when a restart gave it again.
+ * did something with it, also when a restart gave it again. `asideOf` gives what the agent reads
+ * before a message that the person wrote.
  */
 export function lastTurn(
   items: readonly CutItem[],
   recovery?: Recovery,
+  asideOf: (message: SentWords) => string | undefined = () => undefined,
 ): { asked: boolean; message?: CutMessage } {
   const start = items.findLastIndex(({ kind, startsTurn }) => kind === "user" || startsTurn);
   const asked = items
@@ -153,7 +161,12 @@ export function lastTurn(
   if (!message || isAnswered) return { asked };
   const attachments = message.attachments?.map(({ id }) => id) ?? [];
   const words = message.text ?? "";
-  const text = message.forwarded ? passedOnText(message.forwarded, words) : words;
+  const { forwarded, names } = message;
+  const isPersons = !message.from && !message.automatic && !message.news;
+  const aside = isPersons || forwarded ? asideOf({ text: words, names, forwarded }) : undefined;
+  const text = forwarded
+    ? passedOnText(forwarded, words, aside)
+    : [aside, words].filter((part) => part !== undefined).join("\n\n");
   if (recovery && "seq" in recovery && recovery.seq === message.seq) {
     if ("accepted" in recovery) return { asked };
     const { prefix } = recovery;

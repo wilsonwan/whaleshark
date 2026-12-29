@@ -1,8 +1,9 @@
-import { mediaTypeFor, missionIdSchema } from "@whaleshark/protocol";
+import { mediaTypeFor, missionIdSchema, type NamedThreads } from "@whaleshark/protocol";
 import MarkdownIt from "markdown-it";
 import type { Token } from "markdown-it";
 import { type FileName, linkedFile } from "./file-names";
 import { displayFormula, inlineFormula } from "./formulas";
+import { namedIn, namedThread, notePlaces } from "./named-threads";
 import { picturePath } from "./picture-path";
 
 /*
@@ -21,8 +22,8 @@ export type Inline =
   | { type: "link"; href: string; children: Inline[] }
   /** A link to a file on the computer of the session. */
   | { type: "file"; file: FileName; children: Inline[] }
-  /** A link to a thread of the project that the text is about. */
-  | { type: "thread"; id: string; children: Inline[] }
+  /** A link to a thread of the project that the text is about, or its name after "@". */
+  | { type: "thread"; id: string; isNamed?: true; children: Inline[] }
   /** An image, which is never loaded. Its text is the alt text, or else its address. */
   | { type: "image"; href: string | null; text: string }
   /** A picture file by itself in a paragraph. Its `address` is as the source gives it. */
@@ -49,6 +50,8 @@ export type Block =
 
 const parser = new MarkdownIt("default", { html: false, linkify: true, typographer: false });
 parser.inline.ruler.before("escape", "formula", inlineFormula);
+parser.inline.ruler.before("escape", "named_thread", namedThread);
+parser.core.ruler.before("inline", "named_places", notePlaces);
 parser.block.ruler.before("fence", "display_formula", displayFormula, { alt: ["paragraph"] });
 // GitHub links bare `www.` addresses.
 parser.linkify.set({ fuzzyLink: true, fuzzyEmail: true });
@@ -130,6 +133,14 @@ function inlines(tokens: readonly Token[], paragraph = false): Inline[] {
         break;
       case "formula":
         push({ type: "formula", value: token.content, display: false });
+        break;
+      case "named_thread":
+        push({
+          type: "thread",
+          id: token.info,
+          isNamed: true,
+          children: [{ type: "text", value: token.content }],
+        });
         break;
       case "code_inline":
         push({ type: "code", value: token.content });
@@ -343,9 +354,15 @@ function table(cursor: Cursor, source: string): Block {
   return { type: "table", source, align, head, rows };
 }
 
-export function parseMarkdown(text: string, formulas = true, streaming = false): Block[] {
+export function parseMarkdown(
+  text: string,
+  formulas = true,
+  streaming = false,
+  names?: NamedThreads,
+): Block[] {
   const shown = streaming ? withoutHalfThreadLink(text) : text;
-  const tokens = parser.parse(shown, { formulas, streaming });
+  const named = names && namedIn(shown, names);
+  const tokens = parser.parse(shown, { formulas, streaming, named });
   // The parser reads any line ending as a new line, and so do the fence checks.
   return blocks({ tokens, index: 0, lines: shown.split(/\r\n?|\n/) }, null);
 }

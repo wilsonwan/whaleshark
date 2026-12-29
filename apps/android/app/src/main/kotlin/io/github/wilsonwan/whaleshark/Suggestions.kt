@@ -16,6 +16,7 @@ internal enum class SuggestionKind {
     SKILL,
     PROMPT,
     COMMAND,
+    THREAD,
     FILE,
 }
 
@@ -33,9 +34,21 @@ internal class Suggestions(
     val incomplete: Boolean = false,
     /** Whether an answer is still awaited. The rows are then what is left of the one before. */
     val loading: Boolean = false,
+    /** Why there are no files. */
+    val failure: String? = null,
 ) {
     var active by mutableIntStateOf(0)
         private set
+
+    /** Nothing is there to show, and nothing has to be told. */
+    val isEmpty
+        get() = rows.isEmpty() && message == null && title == THREADS_TITLE
+
+    /** Keeps the row that was chosen in the list [before] this one. */
+    fun after(before: Suggestions?) = apply {
+        val chosen = before?.rows?.getOrNull(before.active)
+        active = rows.indexOfFirst { it.insertion == chosen?.insertion }.coerceAtLeast(0)
+    }
 
     fun move(step: Int): Boolean {
         if (rows.isEmpty()) return false
@@ -69,7 +82,7 @@ internal fun TextFieldValue.word(): Word? {
     return Word(start, end, text.substring(start + 1, end), true)
 }
 
-private fun String.foldCase() = buildString {
+internal fun String.foldCase() = buildString {
     var index = 0
     while (index < this@foldCase.length) {
         val point = this@foldCase.codePointAt(index)
@@ -142,7 +155,10 @@ internal fun FoundFiles.matches(): Suggestions {
 /** What is left of these files for a longer [query], until its own answer is here. */
 internal fun Suggestions?.narrowed(query: String): Suggestions {
     val needle = query.foldCase()
-    val left = this?.rows?.filter { needle in it.insertion.foldCase() }.orEmpty()
+    val left =
+        this?.rows
+            ?.filter { it.kind == SuggestionKind.FILE && needle in it.insertion.foldCase() }
+            .orEmpty()
     return Suggestions(FILES_TITLE, left, incomplete = this?.incomplete == true, loading = true)
 }
 

@@ -53,6 +53,8 @@ export * from "./phones.ts";
 export * from "./projects.ts";
 export * from "./clone-command.ts";
 export * from "./clone-command-examples.ts";
+export * from "./thread-names.ts";
+export * from "./thread-name-examples.ts";
 export * from "./clones.ts";
 export * from "./project-address.ts";
 export * from "./shared-projects.ts";

@@ -457,6 +457,21 @@ The coordinator can also name a thread in its text as a link. It has a speech bu
 sign of the thread while that waits, failed or is resolved. An entry of a list that begins with such a
 link has a line through it while its thread is resolved, so an older summary still shows what is open.
 
+To write to one certain thread, type `@` in the chat and pick it. The list has the threads that have
+started, the last active first, and then the files of the folder. Go on typing to find a thread by
+any part of its title, or write the whole title by hand. The name is marked in the box as soon as it
+is understood, and in the message that you sent it leads to the thread.
+
+- What you want from the thread goes to it in your own words, and to no other one. Name two threads,
+  and both get the message. A question about a thread is answered in the chat when the coordinator
+  can answer it.
+- A thread that is resolved opens again when it gets your message.
+- When two threads have the same title, a few characters in brackets tell them apart, such as
+  `@Cups page (x7Kd)`, and the list says when each was last active. Without them the coordinator asks
+  you which one you mean if your message does not make it clear.
+- `@` with a path names a file, also one that the project keeps.
+- A name in code or in a quote is only text.
+
 In the conversation of a thread, what the coordinator told it is one line: **Task from the
 coordinator** for the first message, and **From the coordinator** for later ones. Press it to read the
 exact words, and **Show the chat** in it to go back to the coordinator.

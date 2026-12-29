@@ -62,6 +62,7 @@ import { DictationControls } from "./DictationControls";
 import { EditingSent } from "./EditingSent";
 import { EndButton, sendHints, sendWaits, type EndAction, type SendLabel } from "./EndButton";
 import { MessageField } from "./MessageField";
+import type { ThreadsToName } from "./thread-offers";
 import { useQueue } from "./queue";
 import { StopDialog, stopSession } from "./StopDialog";
 import {
@@ -93,6 +94,7 @@ export function Composer({
   onSent,
   name,
   placeholder,
+  threads,
   children,
 }: {
   session: Session;
@@ -101,6 +103,8 @@ export function Composer({
   name?: string;
   /** Asks for a message to the agent when missing. */
   placeholder?: string;
+  /** The threads that a message can name, in the chat of a project. */
+  threads?: ThreadsToName | undefined;
   children?: ReactNode;
 }) {
   const source = useSource();
@@ -594,6 +598,7 @@ export function Composer({
         onSend={(alt) => submit(alt ? alternate : enterDelivery)}
         onAltArrowUp={() => editNewest.current?.() ?? false}
         name={name}
+        threads={threads}
         placeholder={placeholder ?? `Message ${session.agentName}`}
         prediction={
           predicted === undefined

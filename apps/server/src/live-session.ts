@@ -1,6 +1,7 @@
 import type { NewsDelivery } from "./missions/link.ts";
 import type {
   Forwarded,
+  NamedThreads,
   QuoteLink,
   Result,
   SessionContext,
@@ -91,6 +92,8 @@ export interface Turn {
   cutOff?: { text: string; attachments: StoredAttachment[] };
   /** The go-backs the agent was told of in this turn, by the queued message that told it or `start`. */
   told: Map<string, GoBack[]>;
+  /** The threads that its messages name, found when each was handed over: `start` or a queue id. */
+  names: Map<string, NamedThreads | undefined>;
   run?: { id: string; seq: number; time: number };
   firstSeq: number;
   messageSeq?: number;
