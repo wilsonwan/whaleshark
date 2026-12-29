@@ -2022,6 +2022,18 @@ const mission = {
   archivedAt: null,
 };
 const { notify: _, ...olderMission } = mission;
+const namedMission = {
+  ...mission,
+  title: "Kites",
+  icon: "",
+  color: undefined,
+  goal: "Kites",
+  endless: true,
+  folders: [apiId],
+  coordinator: missionWorker,
+  standIn: ["goal", "folder"],
+  opening: "waits",
+};
 const missionDecision = {
   id: "Zx8Cv7Bn6Ma5Sd4Fg3Hj2K",
   what: "Orders are kept for ten years",
@@ -2261,8 +2273,9 @@ export const missionExamples = {
         coordinator: missionWorker,
         worker: missionWorker,
       },
+      { title: "Kites", icon: "", coordinator: missionWorker, worker: missionWorker },
     ],
-    result: [{ mission }],
+    result: [{ mission }, { mission: namedMission }],
   },
   "missions.update": {
     params: [

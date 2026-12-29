@@ -12,6 +12,7 @@ import {
 } from "@whaleshark/protocol";
 import { z } from "zod";
 import { cutString } from "../item-size.ts";
+import { givenGoal, noGoal } from "../missions/opening.ts";
 import { newId } from "../missions/store.ts";
 import { maxReportLength, type MarkedPart } from "../missions/words.ts";
 import { ActionError, maxForwardedMessageLength } from "../sessions.ts";
@@ -84,7 +85,7 @@ function read(
   const { mission, folders, parts, asks, decisions, files, running, coordinates } = around;
   switch (view) {
     case "goal":
-      return textFrom(mission.goal, offset);
+      return textFrom(givenGoal(mission) ?? noGoal, offset);
     case "rules":
       return textFrom(mission.rules, offset);
     case "parts":
@@ -288,6 +289,7 @@ export const missionTools = [
     input: startInput,
     askFirst: true,
     async run(server, caller, { part, folder, ...input }, signal, log, started) {
+      server.missions.checkMayStart(caller);
       const place = server.missions.reserve(caller, part, folder);
       let sent = false;
       try {

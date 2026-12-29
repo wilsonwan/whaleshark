@@ -1,5 +1,6 @@
 import { missionIndexFile, type MissionAsk, type TimelineItem } from "@whaleshark/protocol";
 import { cutString } from "../item-size.ts";
+import { givenGoal, noGoal } from "./opening.ts";
 import type { News, NewsKind, StoredMission, StoredPart } from "./store.ts";
 import type { ThreadEdit } from "./untold.ts";
 
@@ -57,12 +58,21 @@ const whenDone = (endless: boolean) =>
     ? "This project has no end. When all parts are done, wait."
     : "When all parts are done, check whether the goal is reached. If it is, say so with mission_reached, and then wait. Invent no work.";
 
-export const projectUpdate = (goal: string, rules: string, endless?: boolean) =>
+const goalOf = (label: string, goal: string | undefined) =>
+  goal === undefined ? noGoal : fence(`${label}, written by the person`, goal);
+
+export const projectUpdate = (
+  goal: string | undefined,
+  rules: string,
+  endless?: boolean,
+  folders?: string,
+) =>
   [
     "Use this goal and these rules in place of the previous ones.",
     ...(endless === undefined ? [] : [whenDone(endless)]),
-    fence("goal, written by the person", goal),
+    goalOf("goal", goal),
     fence("rules, written by the person", rules),
+    ...(folders === undefined ? [] : [folders]),
   ].join("\n\n");
 
 /** A part with what the person did to it beside the chat. */
@@ -106,9 +116,16 @@ export function uncheckedText(parts: readonly StoredPart[]): string {
   return `The person resolved threads, and may have given them up instead of finishing them. Look whether the goal is reached without anything missing there. If it is, call mission_reached again with their part ids in checked: ${named(short)}`;
 }
 
+interface Folder {
+  id: string;
+  name: string;
+  path: string;
+  withoutFolder?: true;
+}
+
 interface Around {
   mission: StoredMission;
-  folders: readonly { id: string; name: string; path: string }[];
+  folders: readonly Folder[];
   index: string;
   files: readonly string[];
   /** The files that the project keeps for its sessions, when there are some. */
@@ -121,8 +138,14 @@ const memoryOf = ({ index, files }: Around) =>
     ...(files.length ? [`More files of the memory: ${files.join(", ")}.`] : []),
   ].join("\n");
 
-const foldersOf = ({ folders }: Around) =>
-  folders.map(({ id, name, path }) => `- ${name}: ${path} (id ${id})`).join("\n");
+export const foldersOf = (folders: readonly Folder[]) =>
+  `Folders:\n${folders
+    .map(({ id, name, path, withoutFolder }) =>
+      withoutFolder
+        ? `- ${path} (id ${id}): it belongs to the project itself, for notes and small files, and has no Git`
+        : `- ${name}: ${path} (id ${id})`,
+    )
+    .join("\n")}`;
 
 const partLine = ({ id, title, state, note, session, resolvedBy }: MarkedPart) =>
   `- [${state}${resolvedBy ? ", resolved by the person" : ""}] ${title} (part ${id}${session ? `, session ${session}` : ""})${note ? `: ${note}` : ""}`;
@@ -142,9 +165,11 @@ export function coordinatorBrief(
     items: Iterable<TimelineItem>;
     /** What happened to the threads beside the chat. */
     news?: string | undefined;
+    /** What goes before the general instructions in a new project. */
+    beginning?: string;
   },
 ): string {
-  const { mission, asks, items, news } = around;
+  const { mission, asks, items, news, beginning } = around;
   const said: string[] = [];
   for (const item of items) {
     const who = speaker(item);
@@ -167,6 +192,7 @@ export function coordinatorBrief(
       `- At most ${mission.maxSessions} sessions of parts run at once.`,
       "- End your turn when there is nothing to do now. You are woken when a session ends, fails, waits or sends you a word, when a pull request changes, and when the person writes. Never wait or poll.",
       "- Work does not wait for the person to look at a result. Go on where it can be undone.",
+      "- Threads that work in the same folder without worktrees share its files. Never let two of them write the same files: start the second one after the first, or say in both tasks which files are whose. A folder without Git has no worktrees.",
       "- What you decide without the person, write down with mission_decide.",
       "- What you need from the person, or want them to look at, goes into mission_ask. When a session showed its work, give the session and the item with it. Permissions, and questions meant for the person, only the person answers.",
       "- The project keeps files for all its sessions. mission_file lists, reads and adds them. A session hears at its start which files there are. When it needs a later one, tell it the path.",
@@ -174,9 +200,9 @@ export function coordinatorBrief(
       "- Write to the person seldom and briefly: what is there now, not what you did. They see the parts, decisions and questions beside the chat.",
       `- ${whenDone(mission.endless)}`,
     ].join("\n"),
-    fence("goal, written by the person", mission.goal),
+    goalOf("goal", givenGoal(mission)),
     fence("rules, written by the person", mission.rules),
-    `Folders:\n${foldersOf(around)}`,
+    foldersOf(around.folders),
     memoryOf(around),
     ...(around.library ? [around.library] : []),
     open.length || done.length
@@ -192,6 +218,7 @@ export function coordinatorBrief(
       : []),
     ...(said.length ? [fence("the last messages of this chat", said.join("\n\n"))] : []),
     ...(news === undefined ? [] : [news]),
+    ...(beginning === undefined ? [] : [beginning]),
     "The new message follows.",
   ].join("\n\n");
 }
@@ -203,12 +230,13 @@ export function partBrief(around: Around & { part: StoredPart | undefined }): st
     [
       "How it works:",
       "- To tell the coordinator something before you are done, use mission_tell. mission_read shows the project and its memory. If they are not listed, load them with find_tools.",
+      "- Other sessions may work in this folder now. Change only the files that belong to your task, and tell the coordinator if you need one that belongs to another.",
       "- What can be seen, show with show_proof once it is done.",
       "- The project keeps files for all its sessions. mission_file lists and reads them. When you made a file that others may need later and that is not part of the code you commit, such as a document, a table or a picture, add it with mission_file and name it in your last message.",
       "- End your last message with what you did, how you checked it, and what is left.",
       "- You cannot start other sessions. If the part is too big, say so to the coordinator.",
     ].join("\n"),
-    fence("goal of the project, written by the person", mission.goal),
+    goalOf("goal of the project", givenGoal(mission)),
     fence("rules, written by the person", mission.rules),
     memoryOf(around),
     ...(around.library ? [around.library] : []),

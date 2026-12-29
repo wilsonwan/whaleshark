@@ -402,6 +402,12 @@ export class Projects {
     return project;
   }
 
+  /** Undoes an `add` that nothing has used yet. */
+  takeBack(id: string): void {
+    this.#transaction((db) => db.prepare("DELETE FROM projects WHERE id = ?").run(id));
+    this.forget(id);
+  }
+
   /**
    * Forgets a project whose row the caller marked removed, and tells clients with its tombstone.
    * Returns false when no project has the id.

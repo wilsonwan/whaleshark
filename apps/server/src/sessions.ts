@@ -103,6 +103,7 @@ import { agentEnvironment, scrubbedError, type AgentVariableValues } from "./var
 import { agentVariable } from "./agent-programs.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { Directory } from "./directory.ts";
+import { bestEffort } from "./best-effort.ts";
 import { Builds, type BuildInput, type BuildsOptions } from "./builds/builds.ts";
 import { Proofs, type ProofInput, type ProofSources, type ProofsOptions } from "./proofs/proofs.ts";
 import { goBackNote, Pages, type PageStorage } from "./pages/pages.ts";
@@ -5181,7 +5182,10 @@ export class Sessions implements ToolSessions {
       await turn.record.step("earlier_agent", () => closing.catch(() => {}));
       if (this.#closed || live.turn !== turn) return;
     }
-    if (live.adapter === undefined && !(await this.#decided(live, turn))) return;
+    if (live.adapter === undefined) {
+      bestEffort(() => this.#options.restoreFolder?.(live.record.project));
+      if (!(await this.#decided(live, turn))) return;
+    }
     while (adapter.copies) {
       const pending = this.#pendingFork(live.record);
       if (!pending) break;
