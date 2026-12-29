@@ -189,9 +189,10 @@ private fun MissionForm(
                 ?: settings?.defaultPermissionMode
         val found =
             if (tooOld) MissionProblem(MissionField.FILES, TAKES_NO_FILES)
-            else missionProblem(plan, draft.before, preferred, names) { id ->
-                sessions.agents.cached.find { it.id == id }
-            }
+            else
+                missionProblem(plan, draft.before, preferred, names) { id ->
+                    sessions.agents.cached.find { it.id == id }
+                }
         problem = found
         if (found?.field?.folded == true) draft.showsMore = true
         if (found != null) return

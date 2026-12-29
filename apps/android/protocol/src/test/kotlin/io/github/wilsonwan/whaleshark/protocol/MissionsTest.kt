@@ -177,10 +177,15 @@ class MissionsTest {
     fun theNumberOfFilesIsSentOnlyWhenThereAreSome() {
         val plan = detail().mission.plan
         assertFalse("files" in Missions.create(plan).params)
-        for (count in listOf(1, 12, LibraryLimits.FILES))
-            assertEquals(JsonPrimitive(count), Missions.create(plan, count).params["files"])
-        for (count in listOf(-1, LibraryLimits.FILES + 1))
-            assertThrows(IllegalArgumentException::class.java) { Missions.create(plan, count) }
+        for (count in listOf(1, 12, LibraryLimits.FILES)) assertEquals(
+            JsonPrimitive(count),
+            Missions.create(plan, count).params["files"],
+        )
+        for (count in listOf(-1, LibraryLimits.FILES + 1)) assertThrows(
+            IllegalArgumentException::class.java
+        ) {
+            Missions.create(plan, count)
+        }
     }
 
     @Test

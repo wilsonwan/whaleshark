@@ -724,10 +724,10 @@ object Missions {
         )
 
     /**
-     * Makes a mission and its coordinator. An empty goal and no folders are
-     * left out, which only a server with [MISSION_NAMES] takes. Without a goal it has no end. Only
-     * a server with [MISSION_LOOKS] takes a color. The app adds so many [files] right after it,
-     * which the first turn of the coordinator waits for. An older server drops the number.
+     * Makes a mission and its coordinator. An empty goal and no folders are left out, which only a
+     * server with [MISSION_NAMES] takes. Without a goal it has no end. Only a server with
+     * [MISSION_LOOKS] takes a color. The app adds so many [files] right after it, which the first
+     * turn of the coordinator waits for. An older server drops the number.
      */
     fun create(plan: MissionPlan, files: Int = 0) =
         SessionCall(
