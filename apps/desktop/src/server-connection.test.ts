@@ -105,7 +105,7 @@ describe("hello and states", () => {
       type: "hello",
       protocol: protocolMajor,
       features: [
-        ...supportedFeatures,
+        ...supportedFeatures.filter((name) => name !== "mission-restart"),
         "portForwardStreams",
         "portForwardFamily",
         "phoneDoor",
@@ -118,6 +118,13 @@ describe("hello and states", () => {
       ],
       app: { name: "whaleshark-desktop", version: "0.0.0" },
     });
+  });
+
+  test("the server alone announces coordinator restart", async () => {
+    const { connection, last } = setup();
+    last().hello(protocolMajor, "2.0.0", ["mission-restart"]);
+    await settle();
+    expect(connection.state).toMatchObject({ state: "connected", features: ["mission-restart"] });
   });
 
   test("a check of a visual reads the page on the same connection and draws it", async () => {

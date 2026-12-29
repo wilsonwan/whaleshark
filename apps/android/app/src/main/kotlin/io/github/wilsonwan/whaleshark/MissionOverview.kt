@@ -315,7 +315,7 @@ private fun missionMenu(
     notices: () -> Unit,
 ): List<MenuEntry> {
     val level = row.notify?.let { noticesEntry(it, able, "project-notices", notices) }
-    if (row.archivedAt != null) return listOfNotNull(level, own.archive)
+    if (row.archivedAt != null) return listOfNotNull(level, own.restart, own.archive)
     return own.entries +
         listOfNotNull(
             MenuEntry(

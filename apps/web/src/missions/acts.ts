@@ -213,12 +213,22 @@ export const pause = (project: Project, paused: boolean) =>
     await project.store.call("missions.pause", { id: project.id, paused });
   });
 
+const restarted = new Set<(project: Project) => void>();
+
+export function onRestarted(listener: (project: Project) => void) {
+  restarted.add(listener);
+  return () => {
+    restarted.delete(listener);
+  };
+}
+
 /** Starts the agent of the coordinator again, which goes on with what that cuts off. */
 export const restart = (project: Project) =>
   act(project, { isRestarting: true }, async () => {
     const { store, id, source } = project;
     await store.call("missions.restartCoordinator", { id });
     await whenListed(source, () => !store.snapshot().rows.get(id)?.data.silentSince, store);
+    for (const listener of restarted) listener(project);
   });
 
 export async function chooseNotices({ store, id }: Project, notify: MissionNoticeLevel) {

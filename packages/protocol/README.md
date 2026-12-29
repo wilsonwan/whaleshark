@@ -3560,9 +3560,9 @@ Two things a pause does not reach:
 All three methods give `not_found` without such a mission, `session_archived`
 for an archived one and `storage_full` on a full disk.
 
-A server that announces `mission-restart` can **restart** the coordinator of a
-mission, for one that hangs. Only a person does this; agents have no tool for
-it. `missions.restartCoordinator` ends the turn of the coordinator and of its
+Only the server announces `mission-restart`. It lets a person **restart** a
+coordinator that no longer answers. Agents have no tool for this.
+`missions.restartCoordinator` ends the turn of the coordinator and of its
 subagents, closes its agent and what that ran in the background, and starts it
 again in the same conversation. The queue, the model and the mode stay, and so
 does an answer that was half written. Threads work on. An open request of the
@@ -3578,10 +3578,10 @@ these happens that fits:
 3. The news that waits is told, also what the ended turn was telling.
 4. Nothing starts. The agent starts with the next message.
 
-A restart is not a stop: afterwards news wakes the coordinator again, also one
-that the person had stopped. During a wait for a usage limit only the agent is
-closed. The call answers once the turn has begun, within 10 seconds. Two at the
-same time are one restart. When the person stops the coordinator, or pauses or
+After a restart, news can wake the coordinator even if the person had stopped
+it. During a wait for a usage limit only the agent is closed. The call succeeds
+once the old agent has closed and any new turn has begun. Two calls at the same
+time share one restart. When the person stops the coordinator, or pauses or
 archives the mission meanwhile, nothing goes on, and the call still succeeds.
 
 | Fails with          | When                                                                                          |
@@ -3592,6 +3592,7 @@ archives the mission meanwhile, nothing goes on, and the call still succeeds.
 | `session_busy`      | The session of the coordinator is being moved or stopped.                                     |
 | `storage_full`      | The disk is full.                                                                             |
 | `agent_unavailable` | The agent did not start again. The chat stands as after a stop, and the next restart goes on. |
+| `timed_out`         | The old agent did not close or the new turn did not begin within 10 seconds.                  |
 
 `silentSince`, in the entity, says when the coordinator last gave a sign, once
 the server takes it for silent: when its turn runs and the agent has reported

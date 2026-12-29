@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -181,6 +182,11 @@ class ProjectRestartTest : ProjectChatFixture() {
         go("project-restart")
         compose.onNodeWithText("Restart the coordinator?").assertIsDisplayed()
         compose.onNodeWithText("Threads keep working.", substring = true).assertIsDisplayed()
+        tag("confirm").assertIsFocused().performKeyInput { pressKey(Key.Escape) }
+        settle()
+        gone("confirm")
+        assertEquals(0, fake.restarts())
+        go("menu-New shop", "project-restart")
         go("cancel")
         assertEquals(0, fake.restarts())
 
@@ -261,7 +267,7 @@ class ProjectRestartTest : ProjectChatFixture() {
     }
 
     @Test
-    fun anArchivedProjectHasNoEntry() = runTest {
+    fun anArchivedProjectCannotRestart() = runTest {
         val fake = openShop()
         openChat()
         go("project-overview")
@@ -269,7 +275,7 @@ class ProjectRestartTest : ProjectChatFixture() {
         settle()
         go("menu-New shop")
         tag("project-archive").assertExists()
-        gone("project-restart")
+        tag("project-restart").assertIsNotEnabled().assertTextContains("This project is archived.")
     }
 
     @Test

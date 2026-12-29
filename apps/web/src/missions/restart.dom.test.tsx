@@ -102,19 +102,24 @@ test("the line comes with the silence, first and without the focus, and goes wit
   await user.click(box());
   await user.keyboard("Are you there?");
   signs(source, T0 - 5 * minute);
-  expect(words()).toBe("No sign of the coordinator since 11:55.");
+  const time = new Date(T0 - 5 * minute).toLocaleTimeString(undefined, { timeStyle: "short" });
+  expect(words()).toBe(`No sign of the coordinator since ${time}.`);
   expect(line()!.closest("[role=status]")).not.toBeNull();
   expect(document.activeElement).toBe(box());
   expect(box().value).toBe("Are you there?");
   await act(() => vi.advanceTimersByTimeAsync(2 * minute));
-  expect(words()).toBe("No sign of the coordinator since 11:55.");
+  expect(words()).toBe(`No sign of the coordinator since ${time}.`);
   signs(source, null);
   expect(line()).toBeNull();
 });
 
 test("a time of another day has its date", async () => {
   await open(sourceWith(silent(T0 - day)));
-  expect(words()).toBe("No sign of the coordinator since 17 Mar 12:00.");
+  const time = new Date(T0 - day).toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+  expect(words()).toBe(`No sign of the coordinator since ${time}.`);
 });
 
 test("a press restarts at once, and the line goes when it worked", async () => {
@@ -131,6 +136,21 @@ test("a press restarts at once, and the line goes when it worked", async () => {
   await restarts.answer();
   await waitFor(() => expect(line()).toBeNull());
   await waitFor(() => expect(document.activeElement).toBe(box()));
+});
+
+test("a restart leaves the focus in a menu opened while it ran", async () => {
+  const source = sourceWith(silent(T0));
+  const restarts = holdRestarts(source);
+  const { user } = await open(source);
+  await user.click(inLine().getByRole("button", { name: "Restart" }));
+  await user.click(screen.getByRole("button", { name: "Add to the message" }));
+  const menu = await screen.findByRole("menu");
+  await user.keyboard("{ArrowDown}");
+  expect(menu.contains(document.activeElement)).toBe(true);
+  const item = document.activeElement;
+  await restarts.answer();
+  await waitFor(() => expect(line()).toBeNull());
+  expect(document.activeElement).toBe(item);
 });
 
 test("a failure stays with its reason until a restart works, also after a sign", async () => {
@@ -237,6 +257,25 @@ describe("the settings", () => {
     expect(inRow().queryByRole("alert")).toBeNull();
     await restarts.answer();
     expect(await inRow().findByText("Restarted")).toBeTruthy();
+  });
+
+  test("a successful retry in settings clears the failure in the chat", async () => {
+    const source = sourceWith(silent(T0));
+    const restarts = holdRestarts(source);
+    const app = await open(source);
+    await app.user.click(inLine().getByRole("button", { name: "Restart" }));
+    await restarts.answer("Its program is not there.");
+    signs(source, null);
+    expect(inLine().getByText("Its program is not there.")).toBeTruthy();
+    openSettings();
+    await screen.findByRole("heading", { name: "Advanced" });
+    await app.user.click(confirm(await ask(app)));
+    await waitFor(() => expect(document.activeElement).toBe(rowButton()));
+    await app.user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await restarts.answer();
+    expect(restarts.asked).toHaveLength(2);
+    expect(line()).toBeNull();
   });
 
   test("a restart goes on when the settings are closed", async () => {

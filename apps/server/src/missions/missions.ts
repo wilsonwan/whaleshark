@@ -481,8 +481,8 @@ export class Missions {
       active: (id) => void this.#activeMission(id),
       coordinator: (id) => this.#coordinator(id)?.session,
       tellsNews: (session) => this.#telling.carried(session).length > 0,
-      tellNews: async (id) => {
-        if (this.#store.news(id).length) await this.#tellNow(id);
+      tellNews: async (id, isOver) => {
+        if (this.#store.news(id).length) await this.#tellNow(id, isOver);
       },
       over: (id) => this.#guard(() => this.#restarted(id)),
     });
@@ -1232,9 +1232,10 @@ export class Missions {
     return {};
   }
 
-  async #tellNow(id: string): Promise<void> {
+  async #tellNow(id: string, restartOver?: () => boolean): Promise<void> {
     await this.#busy.get(id);
-    const waking = this.#wake(id, true);
+    if (restartOver?.()) return;
+    const waking = this.#wake(id, true, restartOver);
     this.#busy.set(
       id,
       waking.catch(() => {}),
@@ -2837,7 +2838,7 @@ export class Missions {
   }
 
   /** With `isAsked`, the person wants the news told now, whatever else it would wait for. */
-  async #wake(id: string, isAsked = false): Promise<void> {
+  async #wake(id: string, isAsked = false, restartOver?: () => boolean): Promise<void> {
     const mission = this.#store.find(id);
     if (!mission || mission.archivedAt !== null || isPaused(mission)) return;
     if (isAsked && !this.#store.news(id).length) return;
@@ -2849,7 +2850,7 @@ export class Missions {
     }
     const { session } = coordinator;
     const data = this.#data(session);
-    if (data && this.#isFull(data) && (await sessions.startAfresh(session)))
+    if (!restartOver && data && this.#isFull(data) && (await sessions.startAfresh(session)))
       log(`Gave the coordinator ${session} a fresh conversation`);
     if (!this.#closed && this.#isFirstTurnDue(this.#store.get(id))) {
       if (this.#firstFiles.until(id) > clock.now()) return;
@@ -2864,7 +2865,7 @@ export class Missions {
       (path) => sessions.scrubCheck(session, path) === path,
     );
     const current = this.#store.find(id);
-    if (!current || current.archivedAt !== null || isPaused(current)) return;
+    if (!current || current.archivedAt !== null || isPaused(current) || restartOver?.()) return;
     const free = this.#look(current);
     const isTold = isAsked && !runs(this.#data(session)?.state);
     const news = isTold ? this.#store.news(id) : free;
@@ -2916,6 +2917,7 @@ export class Missions {
       ...found?.of(ended, named),
     };
     await this.#send(session, text, counts, () => {
+      if (restartOver?.()) throw new MethodError(errorCode.conflict, "The restart ended.");
       const partOf = (from: string) => this.#members.get(from)?.part;
       this.#telling.deliver(session, id, entries, partOf, clock.now(), found?.places(ended));
     });

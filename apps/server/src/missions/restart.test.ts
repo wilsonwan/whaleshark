@@ -130,6 +130,8 @@ test("messages that went together are given again together", async () => {
   const { h, id, chief, both } = await sentTogether();
   for (let time = 0; time < 2; time++) {
     await restart(h, id, chief);
+    expect(lastTurn(h, chief)).toContain(cutWords);
+    expect(lastTurn(h, chief)).toContain("Look at what is already done");
     expect(lastTurn(h, chief)).toContain(both);
   }
   expect(h.messages(chief).slice(-2)).toEqual(["How many days?", "And which file?"]);
@@ -154,10 +156,13 @@ test("messages that went together go before the next one when the agent does not
 test("an agent that has no conversation yet gets the same first message once more", async () => {
   const h = await setup();
   const { id, chief } = await h.begin([]);
-  const first = lastTurn(h, chief);
+  const first = h.messages(chief)[0]!;
+  expect(lastTurn(h, chief)).toContain(first);
   await restart(h, id, chief);
   expect(openings(h, chief)).toHaveLength(2);
-  expect(lastTurn(h, chief)).toBe(first);
+  expect(lastTurn(h, chief)).toContain(cutWords);
+  expect(lastTurn(h, chief)).toContain("Look at what is already done");
+  expect(lastTurn(h, chief).split(first)).toHaveLength(2);
   const notices = h.itemsOf(chief).filter(({ kind }) => kind === "notice");
   expect(notices).toEqual([expect.objectContaining({ text: restartedNotice })]);
 });
@@ -225,6 +230,7 @@ test("at rest only the agent is closed, and the next message starts it", async (
 test("a coordinator that the person had stopped reads the reports that wait, and is awake again", async () => {
   const { h, id, chief, threads } = await atWork(["Basket", "Payment", "Search"]);
   const [basket, payment, search] = threads as [string, string, string];
+  h.report(chief, { type: "context", used: 70, limit: 100 });
   const stopping = await h.send("sessions.stop", { session: chief });
   await h.interrupted(chief);
   await stopping();
@@ -235,6 +241,7 @@ test("a coordinator that the person had stopped reads the reports that wait, and
 
   await h.ask("missions.restartCoordinator", { id });
   expect(h.project(id).newsWaiting).toBe(0);
+  expect(h.agentOf(chief).options.reference).toBe("conversation");
   expect(h.agentOf(chief).turns).toHaveLength(1);
   expect(lastTurn(h, chief)).toMatch(/The basket works\.[^]*Paying works\./);
   await h.end(chief, "Good.");
@@ -335,6 +342,29 @@ test("a wait for a usage limit stays", async () => {
   expect(openings(h, chief)).toHaveLength(1);
   await h.wake(2 * hour);
   expect(openings(h, chief)).toHaveLength(2);
+});
+
+test.each([
+  ["none", false],
+  ["snooze", true],
+] as const)("a limit wait with action %s holds back news and messages", async (action, queued) => {
+  const h = await setup({ limitStop: true });
+  const { id, chief, threads } = await h.begin(["Basket"]);
+  await h.ask("missions.update", { id, continueAfterLimit: false });
+  await h.ask("settings.update", { snoozeUntilLimit: action === "snooze" });
+  if (queued) await h.ask("sessions.send", { session: chief, text: "Next", delivery: "queue" });
+  const resetsAt = h.clock.time + hour;
+  await h.fail(chief, { resetsAt });
+  await h.end(threads[0]!, "The basket works.");
+  const { limitWait, snoozedUntil } = h.data(chief);
+  expect(limitWait).toEqual({ action, resetsAt });
+
+  await h.ask("missions.restartCoordinator", { id });
+  await h.wake(minute);
+  expect(openings(h, chief)).toHaveLength(1);
+  expect(h.agentOf(chief).closes).toBe(1);
+  expect(h.data(chief)).toMatchObject({ state: "error", limitWait, snoozedUntil });
+  if (queued) expect(h.data(chief).queue?.count).toBe(1);
 });
 
 test("the subagents of the coordinator end with it, and it is told which", async () => {
@@ -540,18 +570,56 @@ test("a queued message is not lost when the agent does not start again", async (
   expect(lastTurn(h, chief)).toContain("Then the total");
 });
 
-test("the restart answers in time also when the agent takes long to start", async () => {
+test.each([
+  ["open", "hold"],
+  ["begin the turn", "holdTurn"],
+] as const)("a restart can time out waiting for the agent to %s and be retried", async (_, at) => {
   const { h, id, chief } = await atWork();
   let start = () => {};
-  h.agent.failures.hold = new Promise((resolve) => (start = resolve));
-  const reply = await beginRestart(h, id);
+  h.agent.failures[at] = new Promise((resolve) => (start = resolve));
+  const pending = (await beginRestart(h, id))();
   await h.wake(stopTimeoutMs);
-  await h.wake(10 * second - stopTimeoutMs);
-  expect((await reply()).result).toEqual({});
-  expect(h.data(chief).state).toBe("working");
+  await h.wake(10 * second - stopTimeoutMs - 1);
+  expect(await Promise.race([pending, Promise.resolve(undefined)])).toBeUndefined();
+  await h.wake(1);
+  expect((await pending).error?.code).toBe("timed_out");
+  expect(h.data(chief).state).toBe("stopped");
+  h.agent.failures[at] = undefined;
   start();
   await settle();
+  expect(h.data(chief).state).toBe("stopped");
+  expect(h.agentOf(chief).closes).toBe(1);
+  await h.ask("missions.restartCoordinator", { id });
   expect(lastTurn(h, chief)).toContain(cutWords);
+  expect(lastTurn(h, chief)).toContain("Look at the basket");
+  expect(h.messages(chief).filter((text) => text === "Look at the basket")).toHaveLength(1);
+});
+
+test.each(["turn", "background command"])("restart times out while closing a %s", async (work) => {
+  const { h, id, chief } = await atWork();
+  if (work === "background command") {
+    await h.end(chief, "I looked.");
+    h.report(chief, {
+      type: "background",
+      works: [{ key: "dev", kind: "command", text: "pnpm dev", since: h.clock.time }],
+    });
+    await settle();
+  }
+  let close = () => {};
+  h.agent.failures.holdClose = new Promise((resolve) => (close = resolve));
+  const pending = (await beginRestart(h, id))();
+  if (work === "turn") await h.interrupted(chief);
+  await h.wake(10 * second);
+  const reply = await Promise.race([pending, Promise.resolve(undefined)]);
+  h.agent.failures.holdClose = undefined;
+  close();
+  await settle();
+  expect(reply?.error?.code).toBe("timed_out");
+  expect(openings(h, chief)).toHaveLength(1);
+  expect(h.data(chief).state).toBe("stopped");
+  await h.ask("missions.restartCoordinator", { id });
+  if (work === "turn") expect(lastTurn(h, chief)).toContain("Look at the basket");
+  else expect(h.data(chief).state).toBe("done");
 });
 
 test("nothing is lost when the server ends in the middle", async () => {
@@ -693,15 +761,32 @@ test("a compaction may take 30 minutes", async () => {
   expect(since()).toEqual(expect.any(Number));
 });
 
-test("an agent that never starts is noticed", async () => {
-  const { h, chief, since } = await watched();
+test("an agent stuck opening is noticed and can be replaced before it opens", async () => {
+  const { h, id, chief, since } = await watched();
   await h.end(chief, "I looked.");
   h.agentOf(chief).options.report({ type: "exited", code: 0, signal: null });
   await settle();
-  h.agent.failures.hold = new Promise(() => {});
+  let open = () => {};
+  h.agent.failures.hold = new Promise((resolve) => (open = resolve));
   await h.send("sessions.send", { session: chief, text: "And the total?" });
   await h.wake(soon);
   expect(since()).toEqual(expect.any(Number));
+  h.agent.failures.hold = undefined;
+  const reply = await beginRestart(h, id);
+  await h.wake(stopTimeoutMs);
+  const replacement = h.agentOf(chief);
+  open();
+  await settle();
+  expect(replacement.turns).toEqual([expect.stringContaining("And the total?")]);
+  expect((await reply()).result).toEqual({});
+  expect(since()).toBeNull();
+  const abandoned = h.agentOf(chief);
+  expect(abandoned).toMatchObject({ closes: 1, turns: [] });
+  expect(abandoned.options.openingSignal?.aborted).toBe(true);
+  abandoned.options.report({ type: "turn-ended", outcome: "done" });
+  expect(h.data(chief).state).toBe("working");
+  replacement.options.report({ type: "turn-ended", outcome: "done" });
+  expect(h.data(chief).state).toBe("done");
 });
 
 test("time does not count while the turn waits for the person or for a subagent", async () => {

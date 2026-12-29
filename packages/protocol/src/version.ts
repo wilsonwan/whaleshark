@@ -166,8 +166,8 @@ export const questionFieldStartFeature = "question-field-start";
 export const queueActionsFeature = "queue-actions";
 
 /**
- * The feature flags this version supports and announces in its hello. A feature is used on a
- * connection only when both sides announced it.
+ * The features this client supports. It announces them in its hello except for
+ * `mission-restart`, which only the server announces.
  */
 export const supportedFeatures: readonly string[] = [
   "dictation",

@@ -545,7 +545,7 @@ export interface RestartHooks {
   /** Whether the session may still go on once its agent ended. */
   mayGoOn: () => boolean;
   /** Starts what else waits, when neither a turn nor a queued message goes on. */
-  rest: () => Promise<void>;
+  rest: (isOver: () => boolean) => Promise<void>;
 }
 
 /** A session on another computer, as this server lets it act here. */
@@ -3175,45 +3175,66 @@ export class Sessions implements ToolSessions {
     if (tree.some((one) => this.#stopping.has(one)))
       throw new MethodError(errorCode.sessionBusy, "The session is being stopped");
     const { turn, stopVersion } = live;
+    let left = isToldAgain ? undefined : this.#cutByRestart(live);
     const deadline = this.#deadline();
-    const cut = isToldAgain ? undefined : this.#cutByRestart(live);
-    const ending = this.#endForRestart(live, tree, deadline.expired);
+    const timeout = new MethodError(
+      errorCode.timedOut,
+      "The coordinator took too long to restart. Try again.",
+    );
+    const expired = deadline.expired.then(() => {
+      throw timeout;
+    });
+    const ending = this.#endForRestart(live, tree, expired);
     const restart = { isCut: !!turn, ended: ending.then(noop, noop) };
     live.restart = restart;
-    const isOver = () => this.#closed || live.stopVersion !== stopVersion || !mayGoOn();
+    const isOver = () =>
+      live.restart !== restart || this.#closed || live.stopVersion !== stopVersion || !mayGoOn();
+    let isRest = false;
     try {
       const cutChildren = await ending;
-      if (isOver() || live.record.continueAt !== null) return;
-      const left =
-        cut && (!turn || turn.stop?.isCut)
-          ? { ...cut, works: [...cut.works, ...cutChildren] }
-          : undefined;
-      let isRest = false;
-      try {
-        await this.inWorktree(id, () => {
+      if (
+        isOver() ||
+        live.record.continueAt !== null ||
+        (live.record.limit?.resetsAt ?? 0) > this.#clock.now()
+      )
+        return;
+      if (turn && !turn.stop?.isCut) left = undefined;
+      if (left) left = { ...left, works: [...left.works, ...cutChildren] };
+      await Promise.race([
+        this.inWorktree(id, () => {
           if (isOver()) return;
           const instead = this.#cutOff.instead(id);
           if (instead !== undefined)
             return this.send({ session: id, text: instead, [deferredDenial]: true }).pending;
           if (left) this.#goOnWith(live, left);
-        });
-        const isQueued = live.queue.some(({ kind }) => kind === "follow-up");
-        if (!live.restart.begun && !isOver() && isQueued) await this.sendNext(id);
-        isRest = !live.restart.begun && !isOver();
-        if (isRest) await rest();
-        const failure = await Promise.race([live.restart.begun, deadline.expired.then(noop)]);
-        if (failure !== undefined) throw new MethodError(errorCode.agentUnavailable, failure);
-      } catch (error) {
-        if (left) live.unrestarted = left;
-        else if (live.restart.begun && !isRest)
-          live.unrestarted = { ...this.#cutTurn(id), ...goesOnByPerson, works: [] };
-        const why = error instanceof MethodError ? error.code : errorKind(error);
-        this.#options.log(`Session ${id} did not start again: ${why}`);
-        throw error;
-      }
+        }),
+        expired,
+      ]);
+      const isQueued = live.queue.some(({ kind }) => kind === "follow-up");
+      if (!live.restart.begun && !isOver() && isQueued)
+        await Promise.race([this.sendNext(id, isOver), expired]);
+      isRest = !live.restart.begun && !isOver();
+      if (isRest) await Promise.race([rest(isOver), expired]);
+      const failure = await Promise.race([live.restart.begun, expired]);
+      if (failure !== undefined) throw new MethodError(errorCode.agentUnavailable, failure);
       if (!live.restart.begun && !isOver() && live.record.state === "stopped")
         this.#change(live, { state: "done" });
       this.resumeQueues(id);
+    } catch (error) {
+      if (!isOver()) {
+        if (error === timeout && live.turn?.begun) {
+          live.opening?.cancel();
+          void this.#closeWithLastItems(live).catch(noop);
+          this.#settle(live, { kind: "stopped", by: "restart" });
+        } else if (error === timeout && live.record.state === "done")
+          this.#change(live, { state: "stopped" });
+        if (left && (!turn || turn.stop?.isCut)) live.unrestarted = left;
+        else if (live.restart.begun && !isRest)
+          live.unrestarted = { ...this.#cutTurn(id), ...goesOnByPerson, works: [] };
+      }
+      const why = error instanceof MethodError ? error.code : errorKind(error);
+      this.#options.log(`Session ${id} did not start again: ${why}`);
+      throw error;
     } finally {
       deadline.cancel();
       live.restart = undefined;
@@ -3245,7 +3266,7 @@ export class Sessions implements ToolSessions {
   async #endForRestart(
     live: Live,
     tree: readonly string[],
-    expired: Promise<unknown>,
+    expired: Promise<never>,
   ): Promise<CutWork[]> {
     const { id } = live.record;
     const running = tree.flatMap((one) => {
@@ -3264,15 +3285,16 @@ export class Sessions implements ToolSessions {
         this.#endStart(start);
       }
       const saved = this.#markStopping(tree, id, "restart");
-      const stops = await Promise.allSettled(
-        running.map(({ member }) => this.#stopOne(member, "restart")),
-      );
+      const stops = await Promise.race([
+        Promise.allSettled(running.map(({ member }) => this.#stopOne(member, "restart"))),
+        expired,
+      ]);
+      live.opening?.cancel();
       live.background.clear();
       const closing = this.#closeAgent(live, "the person restarted it").then(() =>
         this.#closing.get(id),
       );
-      await Promise.race([closing.catch(noop), expired]);
-      this.#finishStopping(tree);
+      await Promise.race([closing, expired]);
       const failed = stops.find((stop) => stop.status === "rejected");
       if (failed) throw failed.reason;
       if (!saved) throw stopNotSaved();
@@ -3281,6 +3303,7 @@ export class Sessions implements ToolSessions {
         this.#stopping.delete(one);
         this.#pausing.delete(one);
       }
+      this.#finishStopping(tree);
     }
     return running.flatMap(({ member, turn }) =>
       member.record.parent === id && turn?.stop?.isCut
@@ -3295,15 +3318,16 @@ export class Sessions implements ToolSessions {
   }
 
   /** Sends the next message of the queue on the word of the person. */
-  async sendNext(id: string): Promise<void> {
+  async sendNext(id: string, isOver?: () => boolean): Promise<void> {
     await this.inWorktree(id, () => {
+      if (isOver?.()) return;
       const live = this.#get(id);
       this.#options.pause?.refuse(id);
       if (live.turn) return;
       if (this.#stopping.has(id))
         throw new ActionError(errorCode.sessionBusy, "The session is being stopped");
       const pending = this.#prepareTurnMode(live, () => {
-        if (!live.turn) this.#deliverNext(live);
+        if (!live.turn && !isOver?.()) this.#deliverNext(live);
       });
       if (pending) return pending;
       this.#deliverNext(live);
@@ -3821,7 +3845,7 @@ export class Sessions implements ToolSessions {
     for (const key of tree) {
       const member = this.#find(key);
       if (!member) continue;
-      if (member.opening) await member.opening;
+      if (member.opening) await member.opening.done;
       await this.#closing.get(key)?.catch(() => {});
       await this.#closeAgent(member, reason);
     }
@@ -4318,7 +4342,7 @@ export class Sessions implements ToolSessions {
       this.#endDrops(live);
       if (live.hold) this.#clock.clearTimeout(live.hold.timer);
       live.hold = undefined;
-      if (live.opening) closing.push(live.opening.then((opened) => opened?.close()));
+      if (live.opening) closing.push(live.opening.done.then((opened) => opened?.close()));
     }
     await Promise.all([...closing, scheduledWork]);
   }
@@ -4588,7 +4612,9 @@ export class Sessions implements ToolSessions {
     const { message } = left;
     const again = message !== undefined && live.record.reference === undefined;
     const text =
-      message && (again || message.combined) ? message.text : cutOffPrompt(left, message?.text);
+      message && !left.byPerson && (again || message.combined)
+        ? message.text
+        : cutOffPrompt(left, message?.text);
     const attachments = this.#stillStored(live, message?.attachments ?? []);
     this.#startTurn(
       live,
@@ -5686,7 +5712,7 @@ export class Sessions implements ToolSessions {
     let deadline = this.#deadline();
     try {
       if (live.opening) {
-        const outcome = await Promise.race([live.opening, deadline.expired]);
+        const outcome = await Promise.race([live.opening.done, deadline.expired]);
         if (outcome === "timed-out") throw this.#switchTimedOut(change.target);
       }
       if (change.kind === "model" && live.replacingProcess) {
@@ -6001,7 +6027,7 @@ export class Sessions implements ToolSessions {
     if (live.adapter && !live.adapter.closing && !(await this.#gather(live, turn))) return;
     if (live.opening) {
       const { opening } = live;
-      await turn.record.step("earlier_agent", () => opening);
+      await turn.record.step("earlier_agent", () => opening.done);
       if (this.#closed || live.turn !== turn) return;
     }
     if (live.adapter !== undefined && this.#projectOf(live)?.trust === "ask") {
@@ -6093,10 +6119,12 @@ export class Sessions implements ToolSessions {
         };
         const report = (event: AdapterEvent) => this.#report(live, generation, event);
         const take = this.#isCoordinator(id) ? withoutQuietWords(report) : report;
+        const controller = new AbortController();
         const opening = turn.record
           .step("open_agent", () =>
             adapter.open({
               sessionId: id,
+              openingSignal: controller.signal,
               knownSkills: this.#commands.knownSkills(id),
               readForWrite: async (path) => this.#options.readForWrite?.(id, path),
               onModelFallback:
@@ -6172,15 +6200,24 @@ export class Sessions implements ToolSessions {
               throw clean;
             },
           );
-        live.opening = opening.then(
-          (value) => value,
-          () => undefined,
-        );
+        live.opening = {
+          done: opening.catch(() => undefined),
+          cancel: () => {
+            live.opening = undefined;
+            live.generation++;
+            controller.abort();
+            release();
+          },
+        };
         try {
           opened = await opening;
         } finally {
-          live.opening = undefined;
+          if (!controller.signal.aborted) live.opening = undefined;
           if (live.record.archivedAt !== null) this.#trimArchived();
+        }
+        if (controller.signal.aborted) {
+          await opened.close();
+          return;
         }
         if (this.#closed) return;
         if (generation !== live.generation) {

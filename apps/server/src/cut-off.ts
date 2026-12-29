@@ -77,7 +77,7 @@ function lines(
   { works, turn, asked, again, byPerson }: CutOff,
   detail: (work: CutWork) => string,
 ): string {
-  if (again)
+  if (again && !byPerson)
     return "Whaleshark restarted before the agent began, so it gets the last message again.";
   const background = works.length ? workLines(works, !turn, detail) : "";
   const start = byPerson ? "The person restarted you" : "Whaleshark restarted";

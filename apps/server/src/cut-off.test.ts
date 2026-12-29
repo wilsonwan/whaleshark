@@ -57,6 +57,7 @@ test("a restart by the person is told as one, and the chat says it in one line",
   } as const;
   expect(cutOffNotice(cut)).toBe("The coordinator was restarted and goes on.");
   const prompt = cutOffPrompt(cut, "Two");
+  expect(cutOffPrompt({ ...cut, again: true }, "Two")).toBe(prompt);
   expect(prompt).toMatch(
     /The person restarted you in the middle of the last turn\. Look at what is already done .* then go on\./,
   );

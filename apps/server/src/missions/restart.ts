@@ -16,7 +16,7 @@ interface Options {
   /** Whether the running turn of a coordinator was begun by news. */
   tellsNews: (session: string) => boolean;
   /** Tells the news that waits at once. Starts nothing when there is none. */
-  tellNews: (id: string) => Promise<void>;
+  tellNews: (id: string, isOver: () => boolean) => Promise<void>;
   /** Called once a restart is over, however it ended. */
   over: (id: string) => void;
 }
@@ -57,7 +57,7 @@ export class Restarts {
     await sessions.restartAgent(session, {
       isToldAgain: tellsNews(session),
       mayGoOn: () => this.#mayGoOn(id),
-      rest: () => tellNews(id),
+      rest: (isOver) => tellNews(id, isOver),
     });
   }
 

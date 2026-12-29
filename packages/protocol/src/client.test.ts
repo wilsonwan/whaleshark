@@ -236,7 +236,6 @@ describe("client connection", () => {
           "mission-limits",
           "mission-kept-files",
           "mission-messages",
-          "mission-restart",
           "mission-names",
           "mcp-apps",
           "mcp-edits",
@@ -266,6 +265,16 @@ describe("client connection", () => {
         app: { name: "test-client", version: "1.2.3" },
       },
     ]);
+  });
+
+  test.each([false, true])("only the server announces restart, server first=%s", (first) => {
+    const fake = setup();
+    if (!first) fake.client.open();
+    fake.sendBytes(preamble);
+    fake.send({ ...serverHello(), features: ["mission-restart", "unknown"] });
+    if (first) fake.client.open();
+    expect(fake.client.hello.features).not.toContain("mission-restart");
+    expect(fake.client.features).toEqual(["mission-restart"]);
   });
 
   test("it accepts the server's hello and calls ping", async () => {

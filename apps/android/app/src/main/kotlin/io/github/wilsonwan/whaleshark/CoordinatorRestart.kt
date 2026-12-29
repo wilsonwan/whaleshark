@@ -20,7 +20,9 @@ import androidx.compose.runtime.retain.RetainedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -140,6 +142,7 @@ internal fun restartEntry(
     val reason =
         when {
             book.changes.restarts.runs(id) -> RESTARTING
+            mission.archivedAt != null -> "This project is archived."
             source.connected == null -> "Not connected"
             mission.pausedAt != null -> "This project is paused."
             mission.session == null -> NOT_STARTED
@@ -161,6 +164,12 @@ internal fun RestartQuestion(connected: Boolean, dismiss: () -> Unit, restart: (
     CoverConversation()
     AlertDialog(
         onDismissRequest = dismiss,
+        modifier =
+            Modifier.onPreviewKeyEvent {
+                if (it.key != Key.Escape) return@onPreviewKeyEvent false
+                if (it.type == KeyEventType.KeyUp) dismiss()
+                true
+            },
         title = { Text("Restart the coordinator?") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -176,7 +185,7 @@ internal fun RestartQuestion(connected: Boolean, dismiss: () -> Unit, restart: (
             Action(
                 "Restart",
                 "confirm",
-                Modifier.focusRequester(focus),
+                Modifier.focusRequester(focus).focusProperties { canFocus = connected },
                 enabled = connected,
                 look = Look.FILLED,
                 onClick = restart,
