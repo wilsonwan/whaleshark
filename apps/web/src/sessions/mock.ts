@@ -2412,7 +2412,12 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
           failed(`No folder has the id ${JSON.stringify(id)}`, errorCode.notFound),
         );
       const next = { ...project };
-      if (commands) next.commands = commands;
+      if (commands)
+        next.commands = commands.map(({ name, line, page }) => ({
+          name,
+          line,
+          ...(page && { page }),
+        }));
       if (gitText) next.gitText = gitText;
       if (startAgent) next.startAgent = startAgent;
       else if (startAgent === null) delete next.startAgent;

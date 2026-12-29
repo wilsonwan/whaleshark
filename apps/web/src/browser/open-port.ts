@@ -1,3 +1,4 @@
+import { endCommandPage } from "./command-pages";
 import { forwardAddress } from "./forward-address";
 import { useDesktop } from "../connection";
 import { useMachines, useMachinesStore } from "../machines";
@@ -9,8 +10,7 @@ export function useOpenAddress(session: Session) {
   const beside = useToolsPaneBeside();
   if (!browser || !beside || session.archivedAt !== null) return;
   const { target, connection, pane, forwarded } = browser;
-  return async (destination: URL | number, signal: AbortSignal) => {
-    showToolsTab("browser");
+  const load = async (destination: URL | number, signal: AbortSignal) => {
     if (typeof destination === "number" && (!forwarded || browser.sample))
       return pane.load(target, connection, String(destination));
     const address =
@@ -19,6 +19,12 @@ export function useOpenAddress(session: Session) {
       ? await forwardAddress(browser.source, target, connection, address, signal)
       : address.href;
     return !!text && !signal.aborted && pane.load(target, connection, text);
+  };
+  return async (destination: URL | number, signal: AbortSignal) => {
+    showToolsTab("browser");
+    const opened = await load(destination, signal);
+    if (opened) endCommandPage(session.id);
+    return opened;
   };
 }
 

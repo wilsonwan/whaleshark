@@ -20,6 +20,7 @@ import io.github.wilsonwan.whaleshark.sessions.SessionResult.Failure
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Success
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
@@ -37,6 +38,18 @@ internal val TerminalRecord.end: String?
                 exit?.signal?.let { "exited with signal ${it.marked()}" }
                     ?: "exited with code ${exit?.code}"
         }
+
+/** The page at [address] of the saved command that runs in terminal [terminal]. */
+internal data class CommandPage(val terminal: String, val address: WebAddress.Here)
+
+/** The page that [commands] have for what runs here, when this phone can show it. */
+internal fun TerminalRecord.page(commands: List<FolderCommand>): CommandPage? {
+    if (!isRunning || commandLine == null) return null
+    val page = commands.firstNotNullOfOrNull { command ->
+        command.page.takeIf { command.line == commandLine }
+    }
+    return page?.let { webAddress(it) as? WebAddress.Here }?.let { CommandPage(id, it) }
+}
 
 /** The terminals of a session, the oldest first, and the one that its page shows. */
 internal class SessionTerminals(
@@ -71,6 +84,10 @@ internal class SessionTerminals(
     var closing by mutableStateOf<TerminalRecord?>(null)
 
     var shown by mutableStateOf<ShownTerminal?>(null)
+        private set
+
+    /** The page of a command whose server was found last. */
+    var answered by mutableStateOf<CommandPage?>(null)
         private set
 
     private val calls = machine.actions.terminals
@@ -274,6 +291,16 @@ internal class SessionTerminals(
                     }
                 }
             }
+        }
+    }
+
+    /** Runs while [page] stands above its terminal, until a program of the session has the port. */
+    suspend fun await(connection: Connected, page: CommandPage) {
+        while (answered != page) {
+            val ports = machine.actions.ports(connection, session)
+            if (ports is Success && ports.value.any { it.port == page.address.origin.port })
+                answered = page
+            else delay(portsLookEvery)
         }
     }
 

@@ -133,6 +133,87 @@ class ProjectPageTest : ComputersFixture() {
         put("line", line)
     }
 
+    private fun dev(page: String?, asked: Boolean = false) = buildJsonObject {
+        put("name", "Dev")
+        put("line", "make dev")
+        if (page != null || asked) put("page", page)
+    }
+
+    private val withPages = listOf("folder-commands", "command-pages")
+
+    @Test
+    fun theAddressOfAPageIsSavedChangedAndTakenAway() = runTest {
+        val laptop =
+            shown("laptop" to listOf(folder())) { features = features + withPages }
+                .getValue("laptop")
+        open("add-command")
+        tag("command-name").performTextInput("Dev")
+        tag("command-line").performTextInput("make dev")
+        for ((refused, words) in
+            listOf(
+                "example.com" to "The page takes a port or an address on this session’s computer.",
+                "https://localhost:5173" to "Pages with https do not open here. Try http.",
+            )) {
+            tag("command-page").performTextReplacement(refused)
+            press("save-command")
+            compose.onNodeWithText(words, useUnmergedTree = true).assertExists()
+            tag("command-page").assertTextContains(refused)
+            assertTrue(laptop.chosen().isEmpty())
+        }
+        tag("command-page").performTextReplacement("5173")
+        press("save-command")
+        val first = dev("http://localhost:5173/")
+        assertEquals(JsonArray(listOf(first)), laptop.chosen().last()["commands"])
+
+        laptop.change(folder(first))
+        settle()
+        open("command-0")
+        tag("command-page").assertTextContains("localhost:5173")
+        tag("command-page").performTextReplacement("127.0.0.1:3000/admin")
+        press("save-command")
+        val second = dev("http://127.0.0.1:3000/admin")
+        assertEquals(JsonArray(listOf(first)), laptop.chosen().last()["expectedCommands"])
+        assertEquals(JsonArray(listOf(second)), laptop.chosen().last()["commands"])
+
+        laptop.change(folder(second))
+        settle()
+        open("command-0")
+        tag("command-page").performTextReplacement("")
+        press("save-command")
+        assertEquals(JsonArray(listOf(dev(null, asked = true))), laptop.chosen().last()["commands"])
+    }
+
+    @Test
+    fun anEncryptedPageFromTheDesktopIsKept() = runTest {
+        val page = "https://localhost:5173/"
+        val laptop =
+            shown("laptop" to listOf(folder(dev(page)))) { features = features + withPages }
+                .getValue("laptop")
+        open("command-0")
+        tag("command-page").assertTextContains(page)
+        tag("command-line").performTextReplacement("make start")
+        press("save-command")
+        val saved = laptop.chosen().single().getValue("commands").jsonArray.single().jsonObject
+        assertEquals(JsonPrimitive(page), saved["page"])
+        assertEquals(JsonPrimitive("make start"), saved["line"])
+    }
+
+    @Test
+    fun withoutTheFeatureThereIsNoFieldForAPage() = runTest {
+        val laptop =
+            shown("laptop" to listOf(folder(dev(null)))) { features = features + "folder-commands" }
+                .getValue("laptop")
+        open("command-0")
+        tag("command-page").assertDoesNotExist()
+        tag("command-line").performTextReplacement("make start")
+        press("save-command")
+        val change = laptop.chosen().single()
+        for (list in listOf("commands", "expectedCommands")) assertEquals(
+            setOf("name", "line"),
+            change.getValue(list).jsonArray.single().jsonObject.keys,
+        )
+    }
+
     private fun folder(vararg commands: JsonObject) =
         atlas("a") { put("commands", JsonArray(commands.toList())) }
 

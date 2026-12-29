@@ -1,6 +1,14 @@
 import { expect, test } from "vite-plus/test";
+import { entityKinds } from "./directory.ts";
+import { readCommandPage } from "./folder-commands.ts";
 import { projectChoicesMethods } from "./project-choices.ts";
 import { terminalsCreateParamsSchema } from "./terminals.ts";
+
+const takesPage = (page: unknown) =>
+  projectChoicesMethods["projects.setChoices"].params.safeParse({
+    project: "p",
+    commands: [{ name: "Dev", line: "make dev", page }],
+  }).success;
 
 test("a folder keeps at most twenty distinct names and single lines", () => {
   const valid = (commands: unknown[]) =>
@@ -24,4 +32,85 @@ test("only a session terminal can run a saved command, never an agent job", () =
   expect(
     terminalsCreateParamsSchema.safeParse({ ...params, target: { project: "p" } }).success,
   ).toBe(false);
+});
+
+test.each([
+  ["5173", "http://localhost:5173/"],
+  [" 5173 ", "http://localhost:5173/"],
+  ["localhost:5173", "http://localhost:5173/"],
+  ["localhost:3000/admin", "http://localhost:3000/admin"],
+  ["localhost:3000?tab=1#top", "http://localhost:3000/?tab=1#top"],
+  ["0.0.0.0:8000", "http://localhost:8000/"],
+  ["http://0.0.0.0:8000/a", "http://localhost:8000/a"],
+  ["127.0.0.1:8080/x", "http://127.0.0.1:8080/x"],
+  ["[::1]:8080", "http://[::1]:8080/"],
+  ["HTTPS://LocalHost:8443/Shop", "https://localhost:8443/Shop"],
+  ["localhost", "http://localhost/"],
+  ["localhost:3000/café", "http://localhost:3000/caf%C3%A9"],
+])("%s is the page %s, which a server takes", (typed, page) => {
+  expect(readCommandPage(typed)).toBe(page);
+  expect(readCommandPage(page)).toBe(page);
+  expect(takesPage(page)).toBe(true);
+});
+
+test.each([
+  "",
+  "0",
+  "65536",
+  "555555",
+  "dev",
+  "example.com",
+  "localhost.example.com:80",
+  "192.168.1.4:5173",
+  "127.1:5173",
+  "[::]:5173",
+  "ftp://localhost:21",
+  "file:///etc/hosts",
+  "javascript:alert(1)",
+  "http://me@localhost:5173",
+  "http://me:secret@localhost:5173",
+  "http://localhost:5173@example.com/",
+  "http://localhost:5173/a b",
+  "http://localhost:5173/a\tb",
+  "http://localhost:5173/a\0",
+  "http://localhost:5173\\@example.com",
+  "http://localhost:5173/" + "a".repeat(2048),
+])("%j is no page", (typed) => {
+  expect(readCommandPage(typed)).toBeUndefined();
+  expect(takesPage(typed)).toBe(false);
+});
+
+test("a server takes a page only as a full address, null or left out", () => {
+  expect(takesPage(null)).toBe(true);
+  expect(takesPage(undefined)).toBe(true);
+  for (const page of ["5173", "localhost:5173", "http://0.0.0.0:5173/", "http://localhost/é", 5173])
+    expect(takesPage(page)).toBe(false);
+});
+
+test("a page that cannot be read leaves the command, the list and the project", () => {
+  const read = (page: unknown) =>
+    entityKinds.project.data.parse({
+      name: "shop",
+      path: "/code/shop",
+      commands: [
+        { name: "Dev", line: "make dev", page },
+        { name: "Docs", line: "make docs", page: "http://localhost:4000/" },
+      ],
+    });
+  const docs = { name: "Docs", line: "make docs", page: "http://localhost:4000/" };
+  for (const page of ["http://example.com/", "x".repeat(3000), 7, null, {}, undefined])
+    expect(read(page)).toEqual({
+      name: "shop",
+      path: "/code/shop",
+      commands: [{ name: "Dev", line: "make dev" }, docs],
+    });
+});
+
+test("a terminal starts without the page of its command", () => {
+  const command = { name: "Dev", line: "make dev", page: "http://localhost:5173/" };
+  const params = { target: { session: "s" }, cols: 80, rows: 24, command };
+  expect(terminalsCreateParamsSchema.parse(params).command).toStrictEqual({
+    name: "Dev",
+    line: "make dev",
+  });
 });

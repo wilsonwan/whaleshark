@@ -133,7 +133,7 @@ import { JoinedNotice, MetNotice, UnsavedNotice, useSavedSetting } from "../save
 import { SortFilterButton } from "../sidebar-filter";
 import { SidebarNavigation } from "./SidebarNavigation";
 import { ToolsPane } from "./ToolsPane";
-import { toolsPaneFits } from "./tools-tab";
+import { takeQuietOpening, toolsPaneFits } from "./tools-tab";
 import { usePanelTransition } from "./usePanelTransition";
 import { WindowControls } from "./WindowControls";
 
@@ -770,7 +770,7 @@ export function Shell({
   useLayoutEffect(() => {
     const opened = tools && !toolsOpened.current;
     toolsOpened.current = tools;
-    if (!toolsOver) return;
+    if ((opened && takeQuietOpening()) || !toolsOver) return;
     const pane = root.current?.querySelector<HTMLElement>('aside[data-region="tools"]');
     if (!pane || (!opened && pane.contains(document.activeElement))) return;
     const focusTab = () =>

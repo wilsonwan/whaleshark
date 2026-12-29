@@ -199,6 +199,7 @@ describe("client connection", () => {
           "project-choices",
           "project-removal-count",
           "folder-commands",
+          "command-pages",
           "folder-pins",
           "going-back",
           "guarded-edits",

@@ -1,5 +1,8 @@
 import type { DesktopBrowser, Target } from "./desktop";
 
+export const portOf = (address: URL) =>
+  Number(address.port || (address.protocol === "https:" ? 443 : 80));
+
 export async function forwardAddress(
   browser: DesktopBrowser,
   target: Target,
@@ -7,7 +10,7 @@ export async function forwardAddress(
   address: URL,
   signal: AbortSignal,
 ): Promise<string | undefined> {
-  const remote = Number(address.port || (address.protocol === "https:" ? 443 : 80));
+  const remote = portOf(address);
   const id = await browser.act(target, {
     action: "create",
     connection,

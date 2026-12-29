@@ -64,7 +64,11 @@ export function createTerminalServerSource(server: DesktopServer): TerminalSourc
     return {
       list: () => call("terminals.list", { target, watch: true }),
       create: (size, command) =>
-        call("terminals.create", { target, ...size, ...(command && { command }) }),
+        call("terminals.create", {
+          target,
+          ...size,
+          ...(command && { command: { name: command.name, line: command.line } }),
+        }),
       close: (terminal) => call("terminals.close", { terminal }),
       async input(terminal, data, signal) {
         const key = JSON.stringify([machine, connection, terminal]);

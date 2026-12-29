@@ -9,15 +9,17 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { folderCommandsFeature, type Terminal } from "@whaleshark/protocol";
+import { commandPagesFeature, folderCommandsFeature, type Terminal } from "@whaleshark/protocol";
 import { machineOf } from "../composer/drafts";
 import type { Excerpt } from "../composer";
 import { connectionSummary, UpdateAfter } from "../connection";
 import { plainText } from "../git/paths";
+import { beginCommandPage, useOpenAddress } from "../browser";
 import { currentView, useHistory } from "../history";
 import {
   connectionId,
   hasFeature,
+  openedSession,
   splitId,
   useSource,
   useConnection,
@@ -39,8 +41,9 @@ import {
   useTerminals,
   viewKey,
 } from "./context";
+import { showToolsTab } from "../shell";
 import { goneWorktree, goneWorktreeText } from "../worktrees/gone";
-import { exitText, terminalList } from "./list";
+import { exitText, lostText, terminalList } from "./list";
 
 const Screen = lazy(() => import("./Screen"));
 type Ask = ((excerpt: Excerpt) => void) | null;
@@ -84,6 +87,16 @@ function SessionTerminals({
   const list = useMemo(() => terminalList(raw, context.selection(id)), [context, id, raw]);
   useSyncExternalStore(list.subscribe, list.snapshot);
   const archived = session.archivedAt !== null;
+  const canOpenPages = !!useOpenAddress(session) && hasFeature(status, commandPagesFeature);
+  const saved = useSourceState()?.projects.find(({ id }) => id === session.project)?.commands;
+  useLayoutEffect(() => {
+    context.selection(id).started = (command, terminal) => {
+      const page = saved?.find((c) => c.name === command.name && c.line === command.line)?.page;
+      if (!page || !canOpenPages || openedSession()?.session.id !== session.id) return;
+      beginCommandPage(session.id, { command, address: new URL(page), terminal });
+      showToolsTab("browser", { keepFocus: true });
+    };
+  }, [context, id, saved, canOpenPages, session.id]);
   useLayoutEffect(() => {
     context.shown = list;
     const request = context.request;
@@ -234,7 +247,7 @@ function SessionTerminals({
       )}
       {selected?.state === "exited" ? <p>Process {exitText(selected)}</p> : null}
       {selected?.state === "lost" ? (
-        <p>This terminal was lost when the terminal host stopped.</p>
+        <p>{lostText}</p>
       ) : selected ? (
         <Suspense
           fallback={

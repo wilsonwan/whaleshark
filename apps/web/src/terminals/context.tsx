@@ -9,6 +9,7 @@ import {
 import type { FolderCommand, Terminal } from "@whaleshark/protocol";
 import { machineOf } from "../composer/drafts";
 import { composerOf } from "../composer/focus";
+import { endCommandPages } from "../browser";
 import { getLayout, toggleBottom } from "../layout/layout";
 import { openedSession } from "../sessions/current";
 import { useSource } from "../sessions";
@@ -64,6 +65,7 @@ export function TerminalProvider({
       current = undefined;
     };
   }, [value]);
+  useLayoutEffect(() => endCommandPages, []);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 export const useTerminals = () => useContext(Context)!;
@@ -115,7 +117,7 @@ export function requestFocus() {
     !document.querySelector('[role="dialog"]:not([data-ending-style])') &&
     (document.activeElement === before ||
       (document.activeElement === document.body &&
-        (!before?.isConnected || !!before.closest('[data-region="bottom"]'))));
+        (!before?.isConnected || !!before.closest('[inert], [data-region="bottom"]'))));
 }
 export function switchTerminal(direction: number) {
   const list = current?.shown;
@@ -166,6 +168,17 @@ export function showTerminals(create: boolean | FolderCommand = false) {
 }
 export function openTerminals() {
   if (!getLayout().state.bottom) showTerminals();
+}
+/** Shows a terminal of the session that is open, by its id. */
+export function showTerminal(id: string) {
+  const opened = openedSession();
+  if (getLayout().state.bottom && current?.shown) {
+    requestFocus();
+    current.shown.select(id);
+  } else if (opened && current) {
+    current.selection(viewKey(machineOf(opened.source.getConnection()), opened.session.id)).id = id;
+    showTerminals();
+  }
 }
 export function newTerminal() {
   startTerminal();

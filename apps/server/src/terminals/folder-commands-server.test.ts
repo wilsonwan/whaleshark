@@ -2,6 +2,7 @@ import { createServer } from "node:net";
 import { encodeHostMessage, preamble, terminalsSocketName } from "./host-protocol.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Params } from "@whaleshark/protocol";
 import { expect, test, onTestFinished } from "vite-plus/test";
 import { connect, dataDir, entityData, folder, refusal, stop } from "../test-session-server.ts";
 import {
@@ -148,4 +149,70 @@ test("a stale command list cannot replace a save from another device", async () 
   expect(await entityData(await connect(), "project", project)).toMatchObject({
     commands: [first, second],
   });
+}, 60000);
+
+test("the address of a page outlives a restart and clients that do not know it", async () => {
+  const server = await startTerminalServer({ SHELL: "/bin/sh" });
+  const owner = await terminalClient();
+  expect((await owner.client.ready).features).toContain("command-pages");
+  const project = await addProject(owner, folder);
+  const page = "http://localhost:5173/admin";
+  const docsPage = "http://127.0.0.1:4000/";
+  const dev = { name: "Dev", line: "read answer" };
+  const docs = { name: "Docs", line: "make docs" };
+  await owner.client.call("projects.setChoices", {
+    project,
+    commands: [
+      { ...dev, page },
+      { ...docs, page: docsPage },
+    ],
+  });
+  await stop(server);
+  await startTerminalServer({ SHELL: "/bin/sh" });
+  const old = await terminalClient();
+  const saved = async () => (await entityData(await connect(), "project", project)).commands;
+  const save = (commands: object[], expectedCommands?: object[]) =>
+    old.client.call("projects.setChoices", {
+      project,
+      commands,
+      expectedCommands,
+    } as Params<"projects.setChoices">);
+  expect(await saved()).toEqual([
+    { ...dev, page },
+    { ...docs, page: docsPage },
+  ]);
+
+  const test = { name: "Test", line: "make test" };
+  await save([dev, docs, test], [dev, docs]);
+  expect(await saved()).toEqual([{ ...dev, page }, { ...docs, page: docsPage }, test]);
+  const renamed = { ...dev, name: "Serve" };
+  const changed = { ...docs, line: "make book" };
+  await save([test, renamed, changed], [dev, docs, test]);
+  expect(await saved()).toEqual([test, { ...renamed, page }, { ...changed, page: docsPage }]);
+  const copy = { ...dev, name: "Again" };
+  await save([test, renamed, changed, copy], [test, renamed, changed]);
+  expect(await saved()).toEqual([test, { ...renamed, page }, { ...changed, page: docsPage }, copy]);
+
+  const { session } = await old.client.call("sessions.start", { project, agent: "fake" });
+  const start = () =>
+    old.client.call("terminals.create", {
+      target: { session: session.id },
+      cols: 80,
+      rows: 24,
+      command: renamed,
+    });
+  const [first, second] = await Promise.all([start(), start()]);
+  expect(second.terminal.id).toBe(first.terminal.id);
+  expect(first.terminal.command).toEqual(renamed);
+
+  const withNull = { ...renamed, page: null };
+  expect(await refusal(save([withNull], [test, withNull, changed, copy]))).toMatchObject({
+    code: "conflict",
+  });
+  const outdated = { ...renamed, page: "http://localhost:3000/" };
+  expect(await refusal(save([withNull], [test, outdated, changed, copy]))).toMatchObject({
+    code: "conflict",
+  });
+  await save([withNull, changed], [{ ...test, page: null }, { ...renamed, page }, changed, copy]);
+  expect(await saved()).toEqual([renamed, { ...changed, page: docsPage }]);
 }, 60000);

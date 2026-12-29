@@ -1,4 +1,4 @@
-import { folderCommandsSchema } from "./folder-commands.ts";
+import { commandChoicesSchema } from "./folder-commands.ts";
 import { projectGitTextSchema } from "./git-text.ts";
 import { z } from "zod";
 import { entityIdSchema, maxProjectIconLength } from "./directory.ts";
@@ -50,8 +50,8 @@ export const projectChoicesMethods = {
     params: z
       .object({
         project: entityIdSchema,
-        commands: folderCommandsSchema.optional(),
-        expectedCommands: folderCommandsSchema.optional(),
+        commands: commandChoicesSchema.optional(),
+        expectedCommands: commandChoicesSchema.optional(),
         startAgent: newSessionAgentUpdateSchema.nullable().optional(),
         startMode: permissionModeSchema.nullable().optional(),
         icon: projectIconSchema.nullable().optional(),

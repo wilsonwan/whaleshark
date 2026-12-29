@@ -565,7 +565,14 @@ internal fun readProject(data: Fields) =
         commands =
             data.optional("commands") { _, _ ->
                 data.list("commands", max = MAX_FOLDER_COMMANDS) {
-                    FolderCommand(it.text("name", 32), it.text("line", 1024))
+                    FolderCommand(
+                        it.text("name", 32),
+                        it.text("line", 1024),
+                        (it.json["page"] as? JsonPrimitive)
+                            ?.takeIf { page -> page.isString }
+                            ?.content
+                            ?.takeIf(::validCommandPage),
+                    )
                 }
             },
         gitText = data.optional("gitText", ::readProjectGitText),

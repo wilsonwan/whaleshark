@@ -1,7 +1,7 @@
 import { displayTitle } from "./title";
 import type {
   AgentVariable,
-  FolderCommand,
+  SavedCommand,
   SessionSearch,
   LinksSummary,
   NewSessionAgent,
@@ -47,7 +47,7 @@ export interface Project {
   startAgent?: NewSessionAgent;
   /** The permission mode chosen for its new sessions, for this computer alone. */
   startMode?: string;
-  commands?: FolderCommand[];
+  commands?: SavedCommand[];
   /** How its commits and pull requests are written. Absent while the computer's settings count. */
   gitText?: ProjectGitText;
   /** The picture chosen as its icon, by its path, or empty for its letter. */

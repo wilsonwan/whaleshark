@@ -625,6 +625,20 @@ After a command finishes, you can return to its terminal to see the output and e
 until you close it or the server restarts.
 The palette hides these commands while the terminal list loads or a terminal starts.
 
+If a command starts a server with a web page, write its address in **Page**: a port such as `5173`,
+or an address on the session’s computer such as `localhost:5173/admin`. Leave it empty for no page.
+
+- **On the desktop**, starting the command opens **Browser** beside the conversation. It loads the page
+  as soon as the server answers. Until then it says what it waits for. If another port of the
+  session answers, you can open that one instead. If the command ends first, you see its exit
+  code, **Run again** and **Show terminal**. Starting the command again uses the same tab.
+- **On the phone**, a line above the running terminal says whether the page is ready.
+  **Open page** shows it in the session’s **Browser**, and **Back** returns to the terminal. The phone
+  cannot show pages with `https`, but it keeps such an address when you edit something else.
+
+Whaleshark waits for a program that works in the session’s folder. It cannot see a server
+elsewhere, such as one in a container. For that, press **Open anyway** once the server is up.
+
 ## Open a link in the terminal
 
 On the desktop, hold **Ctrl** (**Command** on a Mac) and click a web address to open it,

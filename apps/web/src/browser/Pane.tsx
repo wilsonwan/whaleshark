@@ -17,6 +17,8 @@ import { Switch } from "../ui/Switch";
 import { IconButton } from "../ui/IconButton";
 import { Input } from "../ui/Input";
 import { Revealed } from "../ui/Revealed";
+import { endCommandPage } from "./command-pages";
+import { useFollowedCommand } from "./useFollowedCommand";
 import { messages, type DesktopBrowser, type View, type Target } from "./desktop";
 
 const browserBindings = browserKeys.map(({ keys, action }) => {
@@ -178,11 +180,13 @@ export function Pane({
     if (n !== attempt.current) return;
     setInvalid(!ok);
     if (!ok) return;
+    endCommandPage(current.id);
     setEdit(undefined);
     setRemembered(text);
   }
   const ports = children(() => {
     invalidateAttempt();
+    endCommandPage(current.id);
     setEdit(undefined);
     setInvalid(false);
   });
@@ -197,6 +201,8 @@ export function Pane({
         : view?.state === "offline"
           ? messages.empty
           : messages[view?.state ?? "empty"];
+  const followed = useFollowedCommand(current, target, connection, focus);
+  const says = followed?.words ?? (view?.preview && view.state === "loaded" ? null : status);
   return (
     <div
       data-browser-pane=""
@@ -298,6 +304,7 @@ export function Pane({
             disabled={!active}
             onClick={() => {
               if (active) pane?.control(active, "dismiss");
+              endCommandPage(current.id);
               setEdit(undefined);
               setRemembered("");
               focus();
@@ -376,11 +383,12 @@ export function Pane({
             <Revealed controls text={view.title} />
           </div>
         )}
-        {status && !(view?.preview && view.state === "loaded") && (
-          <p role="status" className="text-muted">
-            {status}
+        {(says || followed) && (
+          <p role="status" className={followed?.failed ? "text-error" : "text-muted"}>
+            {says}
           </p>
         )}
+        {followed?.buttons}
         {pointing.error}
         {invalid && (
           <p role="alert" className="text-error">
