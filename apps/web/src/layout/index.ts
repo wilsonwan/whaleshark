@@ -20,6 +20,7 @@ export {
   showRules,
   showThreads,
   subscribeProjectPanes,
+  subscribeWayToProject,
   toggleFolded,
   toggleOpened,
   toggleProjectPane,

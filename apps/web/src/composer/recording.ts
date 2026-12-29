@@ -11,7 +11,7 @@ import { type SessionSource, newKey, appFailures } from "../sessions";
 import { attachmentLimit, withUploadSlot } from "./attachments";
 import type { SpeechTarget } from "../dictation/place";
 import { activeRecording, dictate, micBusy } from "./dictate";
-import { boxInFront, startInBox } from "./ongoing";
+import { boxInFront, draftInFront, startInBox } from "./ongoing";
 import { machineOf, type Chip, type Clip, type Draft } from "./drafts";
 import { readSavedSetting } from "../saved-settings/store";
 
@@ -267,6 +267,14 @@ export function stopRecording(draft: Draft, how: "finish" | "cancel") {
   const recording = activeRecording(draft)?.recording;
   if (how === "finish") recording?.finish();
   else recording?.cancel();
+}
+
+/** Cancels what the microphone does for a box that is in front. False when it does nothing. */
+export function cancelRecordingInFront(): boolean {
+  const draft = draftInFront();
+  if (!draft) return false;
+  stopRecording(draft, "cancel");
+  return true;
 }
 
 /** Lets Escape cancel what the microphone does for the box, while nothing lies in front of it. */

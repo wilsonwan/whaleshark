@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import { showSession, shownAs, type Session, useConnection, useSource } from "../sessions";
+import { isTaken, showSession, shownAs, type Session, useConnection, useSource } from "../sessions";
 import { sessionDraft } from "./drafts";
 import { type Excerpt, joinExcerpts } from "./excerpts";
 import { getLayout, toolsOverlay, uncoverChat } from "../layout";
@@ -24,6 +24,7 @@ export function useAsk(session: Session | null): ((excerpt: Excerpt) => void) | 
       if (draft.read().taking) return;
       draft.update({ excerpts: joinExcerpts(draft.read().excerpts, [excerpt]), failure: null });
       document.getSelection()?.removeAllRanges();
+      if (field && isTaken(id)) return field.focus();
       if (!field || shownAs(source, id) === "thread") showSession(source, id);
       if (shownAs(source, id) === "chat") uncoverChat();
       else if (currentView(getHistory()).kind !== "mission") {

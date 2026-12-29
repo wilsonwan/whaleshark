@@ -23,12 +23,14 @@ import {
   noteConversationUsed,
   type Session,
   useDrawnConversation,
+  useIsTaken,
   useSource,
 } from "../sessions";
 import { Timeline, type TimelineHandle } from "../timeline/Timeline";
 import { SummaryPage } from "../session-summary";
 import { useAnswerLock } from "../ui/AnswerLock";
 import { ConversationDrop, DropRefusal } from "./ConversationDrop";
+import { PageHeader } from "./PageHeader";
 import { ToolsPaneBeside } from "./tools-tab";
 
 const announcementsKept = 3;
@@ -56,13 +58,22 @@ interface SessionViewProps {
   inPlaceOfComposer?: ReactNode;
 }
 
-/** The conversation of a session. Several may be on one page, each of another session. */
-export const SessionView = memo(function SessionView({
-  session,
-  visible,
-  as = "page",
-  inPlaceOfComposer,
-}: SessionViewProps) {
+/**
+ * The conversation of a session. Several may be on one page, each of another session. While a
+ * window over the page has it, its place stays empty.
+ */
+export const SessionView = memo(function SessionView(props: SessionViewProps) {
+  return useIsTaken(props.session.id) ? <EmptyPlace /> : <SessionHere {...props} />;
+});
+
+const EmptyPlace = () => (
+  <>
+    <PageHeader menu={<></>} />
+    <div className="min-h-0 min-w-0 flex-1" />
+  </>
+);
+
+function SessionHere({ session, visible, as = "page", inPlaceOfComposer }: SessionViewProps) {
   const source = useSource();
   const { machine, id } = session;
   const key = source.forMachine ? id : machine + "/" + id;
@@ -112,7 +123,7 @@ export const SessionView = memo(function SessionView({
       </DevicesSession.Provider>
     </ConversationProject.Provider>
   );
-});
+}
 
 const boxWords = {
   page: {},

@@ -180,11 +180,33 @@ export function coverChat(project: string) {
   announce();
 }
 
-/** Brings back the chat of a project whose pane stands in its place. */
-export function uncoverChat() {
+function uncover() {
   if (covered === null) return;
   covered = null;
   announce();
+}
+
+const wayListeners = new Set<() => void>();
+
+/**
+ * Calls back whenever something leads to the chat, the threads or the rules of the project on the
+ * page, also when nothing of the page has to change for that.
+ */
+export function subscribeWayToProject(listener: () => void) {
+  wayListeners.add(listener);
+  return () => {
+    wayListeners.delete(listener);
+  };
+}
+
+function lead() {
+  for (const listener of wayListeners) listener();
+}
+
+/** Leads to the chat of a project, also when its pane stands in the place of it. */
+export function uncoverChat() {
+  lead();
+  uncover();
 }
 
 const covers = (project: string) => covered?.project === project && covered.narrow === isNarrow();
@@ -199,6 +221,7 @@ export const areThreadsShown = (project: string) =>
   isOpen(project) && projectPaneOf(project).tab === threadsTab;
 
 function showTab(project: string, wanted: string, added?: readonly string[]) {
+  lead();
   const { open, tab } = projectPaneOf(project);
   if (!open || tab !== wanted)
     changeProjectPane(project, { open: true, tab: wanted, ...(added && { added }) });
@@ -214,7 +237,7 @@ export const showRules = (project: string) =>
 
 function close(project: string) {
   if (!isNarrow()) changeProjectPane(project, { open: false });
-  uncoverChat();
+  uncover();
 }
 
 let atSide: string | null = null;
@@ -252,7 +275,7 @@ export function useProjectPane(project: string | null, onPage: boolean) {
   }, [shown]);
   useLayoutEffect(
     () => () => {
-      if (covered?.project === project && covered.narrow === narrow) uncoverChat();
+      if (covered?.project === project && covered.narrow === narrow) uncover();
     },
     [project, narrow],
   );

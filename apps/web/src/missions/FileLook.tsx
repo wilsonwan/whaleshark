@@ -1,12 +1,12 @@
 import type { MissionLibraryEntry } from "@whaleshark/protocol";
 import { Check, ClipboardCopy, Download, LoaderCircle } from "lucide-react";
-import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useReducer, useState, type ReactNode } from "react";
 import { Lines, OpenFile, Shown, useFileView } from "../files";
 import { Stage, type Zoom } from "../pictures";
 import { connectionId, MediaFile, useConnection, type SessionSource } from "../sessions";
 import { Button } from "../ui/Button";
 import { copiedFor } from "../ui/CopyButton";
-import { DialogCloseButton, DialogFrame, DialogTitle } from "../ui/Dialog";
+import { DialogTitle } from "../ui/Dialog";
 import { IconButton } from "../ui/IconButton";
 import { Revealed } from "../ui/Revealed";
 import { KindSign } from "./FileSign";
@@ -54,26 +54,21 @@ async function readContent(file: FileOfProject, signal: AbortSignal): Promise<Co
   return { kind: "text", file: opened };
 }
 
-/** One file of a project, large, over the page. */
+/** What a file of a project holds, under a bar with its name. */
 export function FileLook({
   source,
   mission,
   entry,
-  entries,
-  onOpenNew,
-  opener,
-  onClose,
+  notice,
+  children,
 }: {
   source: SessionSource;
   mission: string;
-  /** The file as it was when it was opened. */
   entry: MissionLibraryEntry;
-  /** What the project shows now. */
-  entries: readonly MissionLibraryEntry[] | undefined;
-  onOpenNew: (entry: MissionLibraryEntry) => void;
-  /** What gets the focus back. */
-  opener: () => HTMLElement | null;
-  onClose: () => void;
+  /** What stands between the bar and the file. */
+  notice: ReactNode;
+  /** The last buttons of the bar. */
+  children: ReactNode;
 }) {
   const connection = connectionId(useConnection());
   const file = useMemo(() => ({ source, mission, entry }), [source, mission, entry]);
@@ -94,31 +89,12 @@ export function FileLook({
   }, [file, connection, attempt, isRead]);
 
   const name = nameOf(entry.path);
-  const newer =
-    entry.removedAt === null && entries && !entries.some(({ id }) => id === entry.id)
-      ? (entries.find(({ path, kind }) => path === entry.path && kind === "file") ?? null)
-      : undefined;
-  const popup = useRef<HTMLDivElement>(null);
   return (
-    <DialogFrame
-      open
-      onOpenChange={(open) => !open && onClose()}
-      ref={popup}
-      initialFocus={popup}
-      finalFocus={() => opener() ?? true}
-      className="top-1/2 left-1/2 h-[calc(100dvh-2rem)] w-[min(60rem,calc(100vw-2rem))] -translate-1/2 overflow-hidden"
-    >
-      <Bar file={file} name={name} />
-      {newer !== undefined && (
-        <div role="status" className="flex flex-wrap items-center gap-2 px-4 pb-2 text-small">
-          {newer ? "This file was replaced by a newer one." : "This file was removed."}
-          {newer && (
-            <Button size="small" onClick={() => onOpenNew(newer)}>
-              Open the new one
-            </Button>
-          )}
-        </div>
-      )}
+    <>
+      <Bar file={file} name={name}>
+        {children}
+      </Bar>
+      {notice}
       <Body
         file={file}
         name={name}
@@ -129,11 +105,11 @@ export function FileLook({
           tryAgain();
         }}
       />
-    </DialogFrame>
+    </>
   );
 }
 
-function Bar({ file, name }: { file: FileOfProject; name: string }) {
+function Bar({ file, name, children }: { file: FileOfProject; name: string; children: ReactNode }) {
   const copy = useWork(() => copyFile(file));
   const save = useWork(() => download(file));
   const copies = copiesAs(file.entry);
@@ -157,7 +133,7 @@ function Bar({ file, name }: { file: FileOfProject; name: string }) {
           />
         )}
         <WorkButton label="Download" done="Saved" icon={<Download />} work={save} />
-        <DialogCloseButton />
+        {children}
       </div>
       {(copy.problem || save.problem) && (
         <div className="px-4 pb-2">
