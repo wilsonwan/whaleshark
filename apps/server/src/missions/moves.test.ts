@@ -15,8 +15,9 @@ import { PatientDatabase } from "../full-disk.ts";
 import { migrations } from "../migrations.ts";
 import { memoryDatabase } from "../test-connection.ts";
 import { project } from "../tools/test-session-tools.ts";
+import { quietMs } from "./missions.ts";
 import { fullPlan } from "./old-parts.ts";
-import { beforeTheFirstMessage } from "./opening.ts";
+import { beforeTheFirstMessage, firstTurn } from "./opening.ts";
 import { MissionStore } from "./store.ts";
 import {
   addParts,
@@ -96,6 +97,20 @@ const takeOut = (h: Harness, id: string, thread: string) =>
   h.ask("missions.takeOut", { id, thread });
 const write = (h: Harness, session: string, text: string, more: object = {}) =>
   h.ask("sessions.send", { session, text, ...more });
+
+/** Sends messages that the person can go back to later, and gives what the agent read. */
+const talkIn =
+  (h: Harness, session: string) =>
+  async (text: string, more: object = {}) => {
+    h.clock.advance(1);
+    await write(h, session, text, more);
+    h.report(session, { type: "reference", reference: `after ${text}` });
+    h.report(session, { type: "point", point: { before: text } });
+    const heard = turns(h, session).at(-1)!;
+    await h.end(session);
+    h.clock.advance(1);
+    return heard;
+  };
 
 const shown = (h: Harness) =>
   h.peer.sent.flatMap((message) =>
@@ -372,6 +387,48 @@ test("a moved thread does not count as a word of the person in a new project", a
   await add(h, mission.id, await own(h));
   const answer = await h.call("mission_start_session", { title: "Pay", text: "Build it" }, chief);
   expect(answer).toMatchObject({ error: `not_allowed: ${beforeTheFirstMessage}` });
+});
+
+test.each([
+  ["came", false],
+  ["came and went", true],
+])(
+  "the first project of a computer still gets its first turn after a session %s",
+  async (_, goes) => {
+    const home = folder();
+    const dataDir = join(home, ".whaleshark");
+    const h = await setup({ features: [missionNamesFeature], home, dataDir });
+    const session = await own(h);
+    const { mission } = await h.ask("missions.create", definition);
+    const chief = mission.session!;
+    expect(mission.opening).toBe("begins");
+    const thread = await add(h, mission.id, session, true);
+    if (goes) await takeOut(h, mission.id, thread);
+    await h.wake(quietMs - 1);
+    expect(h.chat(chief)).toEqual([]);
+    await h.wake(1);
+    expect(turns(h, chief)).toHaveLength(1);
+    expect(turns(h, chief)[0]).toContain(firstTurn);
+    expect(turns(h, chief)[0]!.includes(`(session ${session})`)).toBe(!goes);
+    await h.end(chief, "I suggest a basket.");
+    await h.wake(hour);
+    expect(turns(h, chief)).toHaveLength(1);
+  },
+);
+
+test("a message of the person that was taken back leaves no first turn behind", async () => {
+  const home = folder();
+  const dataDir = join(home, ".whaleshark");
+  const h = await setup({ features: [missionNamesFeature], home, dataDir });
+  Object.assign(h.agent.adapter, { copies: true });
+  const session = await own(h);
+  const { mission } = await h.ask("missions.create", definition);
+  const chief = mission.session!;
+  await add(h, mission.id, session, true);
+  await talkIn(h, chief)("Hello");
+  await h.ask("sessions.goBack", { session: chief, item: h.chat(chief).at(-1)!.id });
+  await h.wake(hour);
+  expect(h.chat(chief)).toEqual([]);
 });
 
 test("a session without a title becomes a thread with one", async () => {
@@ -1040,17 +1097,7 @@ test("going back in the chat tells again what only its lost turns told", async (
   const session = await own(h);
   h.report(chief, { type: "reference", reference: "chief" });
   const lastItem = () => h.chat(chief).at(-1)!.id;
-  const told = () => turns(h, chief).at(-1)!;
-  const talk = async (text: string, more: object = {}) => {
-    h.clock.advance(1);
-    await write(h, chief, text, more);
-    h.report(chief, { type: "reference", reference: `after ${text}` });
-    h.report(chief, { type: "point", point: { before: text } });
-    const heard = told();
-    await h.end(chief);
-    h.clock.advance(1);
-    return heard;
-  };
+  const talk = talkIn(h, chief);
   await talk("Hello");
   const part = await add(h, id, session);
   await talk("Look");
@@ -1067,6 +1114,44 @@ test("going back in the chat tells again what only its lost turns told", async (
   expect(heard).not.toContain("was written to there");
   expect(heard).not.toContain("[Basket]");
   expect(heard.match(/\[Search\]/g)).toHaveLength(1);
+});
+
+test.each(["an edit", "a step back"])(
+  "%s before the message that told the agent that its session left tells it again",
+  async (way) => {
+    const { h, id } = await scene();
+    Object.assign(h.agent.adapter, { copies: true });
+    const session = await own(h);
+    h.report(session, { type: "reference", reference: "own" });
+    const talk = talkIn(h, session);
+    const replace = async (item: string, text: string) => {
+      if (way === "an edit") return talk(text, { replaces: item });
+      await h.ask("sessions.goBack", { session, item });
+      return talk(text);
+    };
+    const left = "took this session out of the project “The new shop”";
+    const lastItem = () => h.chat(session).at(-1)!.id;
+    await takeOut(h, id, await add(h, id, session));
+    expect(await talk("One")).toContain(left);
+    const one = lastItem();
+    expect(await talk("Two")).toBe("Two");
+    expect(await replace(lastItem(), "Two again")).toBe("Two again");
+    expect(await replace(one, "One again")).toContain(left);
+    expect(await talk("Three")).toBe("Three");
+  },
+);
+
+test("a step back that is undone tells the agent nothing again", async () => {
+  const { h, id } = await scene();
+  Object.assign(h.agent.adapter, { copies: true });
+  const session = await own(h);
+  h.report(session, { type: "reference", reference: "own" });
+  const talk = talkIn(h, session);
+  await takeOut(h, id, await add(h, id, session));
+  await talk("One");
+  await h.ask("sessions.goBack", { session, item: h.chat(session).at(-1)!.id });
+  await h.sessions.undoGoBack({ session });
+  expect(await talk("Two")).toBe("Two");
 });
 
 test("a fresh coordinator and mission_read mark a thread that was moved in", async () => {

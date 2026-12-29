@@ -2632,8 +2632,9 @@ export class Missions {
   #isFirstTurnDue({ id, opening, createdAt, archivedAt }: StoredMission): boolean {
     if (opening !== "begins" || archivedAt !== null || this.#archiving.has(id)) return false;
     const coordinator = this.#coordinator(id);
-    const chat = coordinator && this.#options.items.session(coordinator.session);
-    return chat?.seq === 0 && chat.created === createdAt;
+    if (!coordinator) return false;
+    const chat = this.#options.items.session(coordinator.session);
+    return chat?.created === createdAt && this.moves.isUntouched(coordinator.session, chat.seq);
   }
 
   async #sendFirstTurn(id: string, session: string): Promise<void> {

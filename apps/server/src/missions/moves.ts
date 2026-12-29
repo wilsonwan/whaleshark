@@ -88,7 +88,9 @@ class MoveStore {
       .prepare(
         `SELECT v.mission, v.left_at, json_extract(m.definition, '$.title') AS title
         FROM mission_moves v JOIN missions m ON m.id=v.mission
-        WHERE v.session=? AND v.left_at IS NOT NULL AND v.session_told=0 ORDER BY v.left_at`,
+        WHERE v.session=? AND v.left_at IS NOT NULL AND NOT EXISTS (
+          SELECT 1 FROM timeline_items i WHERE i.session_id=v.session AND i.seq=v.session_told)
+        ORDER BY v.left_at`,
       )
       .all(session)
       .map((row) => ({
@@ -155,12 +157,41 @@ class MoveStore {
       .run(Number(isKnown), mission, session);
   }
 
-  setTold(mission: string, session: string, leftAt: number): void {
+  /** Keeps the message whose turn told the agent. It counts as told while that is in the chat. */
+  setTold(mission: string, session: string, leftAt: number, message: number): void {
     this.#db
       .prepare(
-        "UPDATE mission_moves SET session_told=1 WHERE mission=? AND session=? AND left_at=?",
+        "UPDATE mission_moves SET session_told=? WHERE mission=? AND session=? AND left_at=?",
       )
-      .run(mission, session, leftAt);
+      .run(message, mission, session, leftAt);
+  }
+
+  /** The `seq` of the last message in a chat, or 0. */
+  lastMessage(session: string): number {
+    const row = this.#db
+      .prepare(
+        `SELECT seq FROM timeline_items WHERE session_id=? AND json_extract(body, '$.kind')='user'
+        ORDER BY seq DESC LIMIT 1`,
+      )
+      .get(session);
+    return Number(row?.seq ?? 0);
+  }
+
+  /** How many lines about moves a chat has, or undefined when it has anything else. */
+  onlyLines(session: string): number | undefined {
+    const items = this.#db
+      .prepare(
+        `SELECT json_extract(body, '$.kind')='threads'
+          AND json_extract(body, '$.act') IN ('moved','left') AS is_line
+        FROM timeline_items WHERE session_id=? ORDER BY seq`,
+      )
+      .iterate(session);
+    let lines = 0;
+    for (const { is_line: isLine } of items) {
+      if (!isLine) return undefined;
+      lines += 1;
+    }
+    return lines;
   }
 
   /** Drops the news of sessions that have left since, except what a running turn carries. */
@@ -262,7 +293,10 @@ export class Moves {
   /** What the running turn of a coordinator was told, by its session: who is a thread and who left. */
   readonly #telling = new Map<string, { mission: string; known: ReadonlyMap<string, boolean> }>();
   /** What the running turn of a session was told that it left. */
-  readonly #leaving = new Map<string, { mission: string; leftAt: number }[]>();
+  readonly #leaving = new Map<
+    string,
+    { message: number; left: readonly { mission: string; leftAt: number }[] }
+  >();
 
   constructor(host: Host) {
     this.#host = host;
@@ -554,8 +588,8 @@ export class Moves {
    */
   leftBrief(session: string, isThread: boolean): string | undefined {
     const left = this.#store.untold(session);
-    this.#leaving.set(session, left);
     if (!left.length) return undefined;
+    this.#leaving.set(session, { message: this.#store.lastMessage(session), left });
     return leftText(
       left.map(({ title }) => title),
       isThread,
@@ -565,13 +599,19 @@ export class Moves {
   /** Runs in the transaction that ends the turn of a session, or before its next one. */
   finish(session: string, isDone: boolean): void {
     const told = this.#telling.get(session);
-    const left = this.#leaving.get(session) ?? [];
+    const leaving = this.#leaving.get(session);
     this.#telling.delete(session);
     this.#leaving.delete(session);
     if (isDone && told)
       for (const [one, isKnown] of told.known) this.#store.setKnown(told.mission, one, isKnown);
-    if (isDone)
-      for (const { mission, leftAt } of left) this.#store.setTold(mission, session, leftAt);
+    if (isDone && leaving)
+      for (const { mission, leftAt } of leaving.left)
+        this.#store.setTold(mission, session, leftAt, leaving.message);
+  }
+
+  /** Whether lines about moves are all that was ever written in a chat that is at this `seq`. */
+  isUntouched(chat: string, seq: number): boolean {
+    return this.#store.onlyLines(chat) === seq;
   }
 
   /** Once no turn of the coordinator carries news. */
