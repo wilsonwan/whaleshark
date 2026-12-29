@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import io.github.wilsonwan.whaleshark.protocol.cloudProviders
 import io.github.wilsonwan.whaleshark.saved.SettingNames
+import io.github.wilsonwan.whaleshark.theme.ChangeColours
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -106,7 +107,8 @@ private val stateNames =
                 "issueFilters" to setOf("forge.issueFilters"),
                 "pullRequestFilters" to setOf("forge.pullRequestFilters"),
                 "theme" to setOf("theme"),
-                "colours" to setOf("theme.light", "theme.dark"),
+                "colours" to setOf("theme.light", "theme.dark", "changes.colours"),
+                "changesStart" to setOf("changes.start"),
                 "askArchive" to setOf("ask.archive"),
                 "waitForEnd" to setOf("sessions.waitForEnd"),
                 "fetchBeforeWorktree" to setOf("newSession.fetchFirst"),
@@ -170,6 +172,16 @@ class SavedSettingsTest {
                     compared(Theme.entries.associateWith { it.name.lowercase() }, phone.theme),
                 "messageTextSize" to compared(textSizes, reading.messages),
                 "codeTextSize" to compared(textSizes, reading.code),
+                "changes.colours" to
+                    compared(
+                        ChangeColours.entries.associateWith { it.word },
+                        phone.colours.changes,
+                    ),
+                "changes.start" to
+                    compared(
+                        changeStarts.associate { (start) -> start to start },
+                        phone.changesStart,
+                    ),
                 "ask.archive" to compared(phone.askArchive),
                 "sessions.waitForEnd" to compared(phone.waitForEnd),
                 "newSession.fetchFirst" to compared(phone.fetchBeforeWorktree),

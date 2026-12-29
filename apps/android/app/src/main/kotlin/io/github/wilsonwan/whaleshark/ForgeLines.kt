@@ -67,9 +67,9 @@ internal fun checkState(state: String): ForgeState =
 
 internal fun ChangeKind.forgeState(): ForgeState =
     when (this) {
-        ChangeKind.ADDED -> ForgeState(LineIcons.plus, "Added", ColorTokens.githubOpen)
+        ChangeKind.ADDED -> ForgeState(LineIcons.plus, "Added", ColorTokens.diffAddFg)
         ChangeKind.MODIFIED -> ForgeState(LineIcons.pencil, "Modified", null)
-        ChangeKind.DELETED -> ForgeState(LineIcons.trash, "Deleted", ColorTokens.githubClosed)
+        ChangeKind.DELETED -> ForgeState(LineIcons.trash, "Deleted", ColorTokens.diffDelFg)
         ChangeKind.RENAMED -> ForgeState(LineIcons.file, "Renamed", null)
     }
 

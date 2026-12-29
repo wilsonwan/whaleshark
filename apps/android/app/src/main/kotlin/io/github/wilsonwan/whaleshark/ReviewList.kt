@@ -317,11 +317,11 @@ private fun CodeLine(line: ReviewLine, digits: Int, comment: () -> Unit) {
                 }
             }
         }
-    val background =
+    val (sign, ink, background) =
         when (line.kind) {
-            LineKind.ADDED -> ColorTokens.diffAddBg
-            LineKind.REMOVED -> ColorTokens.diffDelBg
-            LineKind.CONTEXT -> ColorTokens.bgFill
+            LineKind.ADDED -> Triple("+", ColorTokens.diffAddFg, ColorTokens.diffAddBg)
+            LineKind.REMOVED -> Triple("−", ColorTokens.diffDelFg, ColorTokens.diffDelBg)
+            LineKind.CONTEXT -> Triple(" ", ColorTokens.textMuted, ColorTokens.bgFill)
         }
     val style = codeStyle()
     Row(
@@ -330,12 +330,19 @@ private fun CodeLine(line: ReviewLine, digits: Int, comment: () -> Unit) {
             .clickable(onClickLabel = "Comment", onClick = comment)
             .semantics(mergeDescendants = true) { contentDescription = line.spoken() }
             .padding(start = 12.dp, end = 12.dp, top = 1.dp, bottom = 1.dp),
-        Arrangement.spacedBy(10.dp),
+        Arrangement.spacedBy(8.dp),
     ) {
         Text(
             line.place.line.toString().padStart(digits),
             Modifier.clearAndSetSemantics {},
             color = muted,
+            softWrap = false,
+            style = style,
+        )
+        Text(
+            sign,
+            Modifier.clearAndSetSemantics {},
+            color = colors[ink],
             softWrap = false,
             style = style,
         )

@@ -473,6 +473,7 @@ abstract class ShellFixture(
                 )
                 .also {
                     it.fetchFirst = { phone.fetchBeforeWorktree }
+                    it.changesStart = { phone.changesStart }
                     it.terminalDrawings = drawings
                     it.screenDecoders = decoders
                     it.costly = costly
