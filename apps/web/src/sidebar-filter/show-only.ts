@@ -33,7 +33,13 @@ function change(next: Partial<ShowOnly>) {
 }
 
 /** Kept on this device for the next window. */
-export function chooseShowOnly(next: Partial<ShowOnly>) {
+export function chooseShowOnly(next: Partial<ShowOnly>, sessions: readonly Named[] = []) {
+  if (next.agents) {
+    for (const row of sessions) {
+      if (next.agents.has(row.agentName) && !chosen.agents.has(row.agentName))
+        chosenAmong.set(keyOf(row), row.agentName);
+    }
+  }
   change(next);
   writeKept(toKeep());
 }
@@ -42,7 +48,7 @@ export function resetShowOnly() {
   chooseShowOnly(everything);
 }
 
-type Named = Pick<Session, "machine" | "agent" | "agentName">;
+type Named = Pick<Session, "machine" | "agent" | "agentName" | "namedById">;
 const keyOf = ({ machine, agent }: Named) => JSON.stringify([machine, agent] satisfies AgentPlace);
 
 /** The name of each agent since the first agent was chosen. */
@@ -87,8 +93,7 @@ export function initShowOnly() {
 }
 
 /** Until a computer has sent the names of its agents, the id of an agent stands for its name. */
-const lacksName = (session: Named) =>
-  session.agentName === session.agent && notNamedYet.has(keyOf(session));
+const lacksName = (row: Named) => !row.namedById && row.agentName === row.agent;
 
 /** Moves a chosen name of an agent to the name its sessions have now. */
 export function followAgentNames(sessions: readonly Named[]) {
@@ -98,10 +103,13 @@ export function followAgentNames(sessions: readonly Named[]) {
     return;
   }
   const now = new Map(chosenAmong);
+  const pending = new Set([...notNamedYet].map((key) => chosenAmong.get(key)));
   for (const session of sessions) {
     if (lacksName(session)) continue;
-    now.set(keyOf(session), session.agentName);
-    notNamedYet.delete(keyOf(session));
+    const key = keyOf(session);
+    if (pending.has(session.agentName) && !notNamedYet.has(key)) continue;
+    now.set(key, session.agentName);
+    notNamedYet.delete(key);
   }
   const agents = new Set(
     [...chosen.agents].flatMap((name) => {

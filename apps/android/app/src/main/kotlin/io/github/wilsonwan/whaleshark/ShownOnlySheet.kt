@@ -35,7 +35,6 @@ internal fun ShownOnlySheet(
     change: (HomeFilter) -> Unit,
 ) {
     val chosen = filter.project
-    val everywhere = chosen?.onEvery(folderChoices(sources, HomeFilter()))
     val folders = folderChoices(sources, filter)
     val names = folders.groupingBy { it.name }.eachCount()
     val unlisted = chosen?.takeIf { folders.none(it::holds) }
@@ -53,13 +52,13 @@ internal fun ShownOnlySheet(
                 item {
                     val already = filter.connection == null
                     Option("All computers", "show-all-computers", already) {
-                        choose(HomeFilter(null, everywhere), already)
+                        choose(HomeFilter(null, chosen), already)
                     }
                 }
                 items(sources, { "computer/${it.id}" }) { source ->
                     val already = filter.connection == source.id
                     Option(source.name, "show-computer-${source.id}", already) {
-                        val folder = everywhere?.takeIf { source.id in it.places }
+                        val folder = chosen?.takeIf { source.id in it.places }
                         choose(HomeFilter(source.id, folder), already)
                     }
                 }
@@ -77,7 +76,8 @@ internal fun ShownOnlySheet(
                     }
                 items(folders, { "folder/${it.id}" }) { folder ->
                     val already = chosen?.holds(folder) == true
-                    val path = folder.places.first().project.data.path
+                    val first = folder.places.first().project
+                    val path = first.data.path.ifEmpty { "Folder ID ${first.id}" }
                     Option(
                         folder.name,
                         "show-folder-${folder.id}",
@@ -98,13 +98,3 @@ internal fun ShownOnlySheet(
         }
     }
 }
-
-internal fun ProjectFilter.holds(folder: JoinedProject) =
-    folder.id == id || folder.places.any { places[it.machine] == it.project.id }
-
-/** With its place on every computer, where the filter knows only those it is limited to. */
-private fun ProjectFilter.onEvery(folders: List<JoinedProject>) =
-    copy(
-        places =
-            folders.filter(::holds).map { ProjectFilter(it).places }.fold(places) { a, b -> a + b }
-    )

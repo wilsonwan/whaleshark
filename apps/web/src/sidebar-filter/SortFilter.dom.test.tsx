@@ -249,7 +249,7 @@ async function startWith(...first: MachineSummary[]) {
 const folder = (id: string, name: string) =>
   ({ kind: "project", id, seq: 1, data: { name, path: `/code/${name}` } }) as Entity;
 
-test("an agent that got a new name while the app was closed keeps its choice", async () => {
+async function startWithChosenAgent() {
   localStorage.setItem(
     storageKey,
     JSON.stringify({
@@ -265,11 +265,52 @@ test("an agent that got a new name while the app was closed keeps its choice", a
   await app.sendList(forgeId, folder("p1", "harbor"), sessionEntity("there", 2));
   expect(rows()).toEqual(["local/here"]);
   expect(notice()!.textContent).toContain("Only Day shift");
+  return app;
+}
+
+test("an agent that got a new name while the app was closed keeps its choice", async () => {
+  const app = await startWithChosenAgent();
   await app.sendAgents(forgeId, "Another agent");
   await app.sendAgents("local", "Night shift");
   expect(rows()).toEqual(["local/here"]);
   expect(notice()!.textContent).toContain("Only Night shift");
   expect(JSON.parse(kept()!).agents).toEqual([{ name: "Night shift", of: [["local", "fake"]] }]);
+});
+
+test.each(["local", forgeId])("follows the agent id when %s replies first", async (first) => {
+  const app = await startWithChosenAgent();
+  if (first === forgeId) await app.sendAgents(forgeId, "Day shift");
+  await app.sendAgents("local", "fake");
+  await waitFor(() => expect(notice()!.textContent).toContain("Only fake"));
+  expect(rows()).toEqual(["local/here"]);
+  if (first === "local") await app.sendAgents(forgeId, "Day shift");
+  expect(rows()).toEqual(["local/here"]);
+  expect(JSON.parse(kept()!).agents).toEqual([{ name: "fake", of: [["local", "fake"]] }]);
+});
+
+test("an agent already named by its id at startup keeps its choice", async () => {
+  const row = session("one");
+  chooseShowOnly({ agents: new Set([row.agentName]) });
+  followAgentNames([row]);
+  const source = sourceOf([project("p1")], [row]);
+  await source.updateSettings({ agentDetails: { [row.agent]: { name: row.agent } } });
+  renderApp({ source });
+  expect(notice()!.textContent).toContain("Only sample-ready");
+  expect(rows()).toEqual(["one"]);
+});
+
+test("choosing an agent before its name arrives follows that agent", async () => {
+  const app = await startWith(localSummary(), forge());
+  await app.knowConnections();
+  await app.sendList("local", folder("p1", "harbor"), sessionEntity("here", 2));
+  await app.sendList(forgeId, folder("p1", "harbor"), sessionEntity("away", 2, { agent: "other" }));
+  await app.user.click(filter());
+  const agents = within(await screen.findByRole("group", { name: "Agents" }));
+  await app.user.click(agents.getByRole("button", { name: "fake" }));
+  expect(rows()).toEqual(["local/here"]);
+  await app.sendAgents("local", "Day shift");
+  expect(notice()!.textContent).toContain("Only Day shift");
+  expect(rows()).toEqual(["local/here"]);
 });
 
 test("a removed computer drops out once the connections are known, and not before", async () => {

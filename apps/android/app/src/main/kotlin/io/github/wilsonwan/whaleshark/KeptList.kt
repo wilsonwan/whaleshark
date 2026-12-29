@@ -20,9 +20,10 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private const val VERSION = 3
+private const val VERSION = 4
 private const val WITHOUT_STARTERS = 1
 private const val WITH_MISSIONS = 3
+private const val WITH_FOLDER_PATHS = 4
 private const val PROJECT = 0
 private const val SESSION = 1
 private const val MISSION = 2
@@ -38,8 +39,19 @@ private val WRITE_EVERY = 2.minutes
  */
 internal fun DirectorySnapshot.forTheList(): DirectorySnapshot {
     val facts = missionFacts()
+    val names =
+        entities.values
+            .mapNotNull { (it.data as? EntityData.Project)?.name?.words()?.oneLine() }
+            .groupingBy { it }
+            .eachCount()
     val kept =
         entities.values.mapNotNull { entity ->
+            val folder = entity.data as? EntityData.Project
+            if (folder != null) {
+                val name = folder.name.words()
+                val path = if (names.getValue(name.oneLine()) > 1) hideKeys(folder.path) else ""
+                return@mapNotNull entity.copy(data = EntityData.Project(name, path, null))
+            }
             val of = (entity.data as? EntityData.Session)?.let { ownerOf(entity.id) }
             val led = (of as? MissionOf)?.takeIf { it.part == null && it.session == entity.id }
             if (of != null && led == null) return@mapNotNull null
@@ -57,7 +69,6 @@ private fun String.words() = hideKeys(this).prefixPoints(MAX_WORDS)
  */
 private fun EntityData.forTheList(led: String?, active: Long) =
     when (this) {
-        is EntityData.Project -> EntityData.Project(name.words(), "", null)
         is EntityData.Session ->
             if (archivedAt != null) null
             else
@@ -132,10 +143,7 @@ internal class KeptLists(folder: () -> File) {
         if (!folder.isDirectory && !folder.mkdirs()) throw IOException("No folder for the lists.")
         val temporary = Files.createTempFile(folder.toPath(), "list", ".tmp")
         try {
-            DataOutputStream(Files.newOutputStream(temporary).buffered()).use {
-                it.writeInt(VERSION)
-                it.write(list)
-            }
+            DataOutputStream(Files.newOutputStream(temporary).buffered()).use { it.write(list) }
             if (Files.size(temporary) > MAX_LIST_BYTES) return drop(machine)
             Files.move(
                 temporary,
@@ -200,6 +208,9 @@ private fun DataOutputStream.write(list: DirectorySnapshot) {
         writeBoolean(value != null)
         if (value != null) write(value)
     }
+    val withPaths =
+        list.entities.values.any { (it.data as? EntityData.Project)?.path?.isNotEmpty() == true }
+    writeInt(if (withPaths) VERSION else WITH_MISSIONS)
     writeInt(list.entities.size)
     for (entity in list.entities.values) {
         writeUTF(entity.id)
@@ -222,8 +233,10 @@ private fun DataOutputStream.write(list: DirectorySnapshot) {
                     continue
                 }
                 else -> {
+                    val folder = data as EntityData.Project
                     writeByte(PROJECT)
-                    writeUTF((data as EntityData.Project).name)
+                    writeUTF(folder.name)
+                    if (withPaths) writeUTF(folder.path)
                     continue
                 }
             }
@@ -280,8 +293,11 @@ private fun DataInputStream.snapshot(version: Int): DirectorySnapshot {
             val kind = readByte().toInt()
             require(kind in PROJECT..if (version < WITH_MISSIONS) SESSION else MISSION)
             val data =
-                if (kind == PROJECT) EntityData.Project(readUTF(), "", null)
-                else if (kind == MISSION) mission()
+                if (kind == PROJECT) {
+                    val name = readUTF()
+                    val path = if (version >= WITH_FOLDER_PATHS) readUTF() else ""
+                    EntityData.Project(name, path, null)
+                } else if (kind == MISSION) mission()
                 else
                     EntityData.Session(
                         project = readUTF(),

@@ -105,6 +105,8 @@ interface SessionFields {
   agent: string;
   /** The agent's name from the agents list, or its id while the list has no name for it. */
   agentName: string;
+  /** The agent list explicitly gave the id as this agent's name. */
+  namedById?: true;
   /** Its permission mode: an open string. Null when the source does not say. */
   mode: string | null;
   /** Empty while the session has no title yet. */

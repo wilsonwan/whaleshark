@@ -77,6 +77,22 @@ class KeptListsTest {
     }
 
     @Test
+    fun onlyFoldersWithRepeatedNamesKeepTheirPathsAndKeysStayMasked() {
+        val kept =
+            list(
+                    "work" to EntityData.Project("notes", "/work/notes", null),
+                    "old" to EntityData.Project("notes", "/$KEY/notes", null),
+                )
+                .forTheList()
+        lists.write("m", kept)
+        val read = checkNotNull(lists.read("m"))
+        assertEquals("", read.project("p")?.path)
+        assertEquals("/work/notes", read.project("work")?.path)
+        assertEquals(hideKeys("/$KEY/notes"), read.project("old")?.path)
+        assertFalse(KEY in files().single().readBytes().decodeToString())
+    }
+
+    @Test
     fun onlyAStarterOnAnotherComputerIsKept() {
         val away = "away-from:8c3d5e7f-1a2b-4c3d-8e9f-a0b1c2d3e4f5:s"
         val kept =

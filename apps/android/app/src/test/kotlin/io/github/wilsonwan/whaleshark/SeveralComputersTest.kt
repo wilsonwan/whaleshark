@@ -908,6 +908,25 @@ class SeveralComputersTest : ComputersFixture() {
     }
 
     @Test
+    fun changingComputersOfflineKeepsTheSharedFolder() = runTest {
+        val office = "office" to (onOffice.second + notes + FakeMachine.session("v", "n"))
+        computers(onLaptop, office)
+        showOnly("folder-shared:$KEY")
+        showOnly("computer-laptop")
+        afterRestart(onLaptop, office) {
+            showOnly("computer-office")
+            tag("chip-project").assertContentDescriptionEquals("Remove filter: Atlas")
+            tag("session-s").assertDoesNotExist()
+            tag("session-u").assertExists()
+            tag("session-v").assertDoesNotExist()
+            assertSearchSays("filter-office", "project-b")
+            showOnly("computer-laptop")
+            tag("session-s").assertExists()
+            tag("session-t").assertDoesNotExist()
+        }
+    }
+
+    @Test
     fun aFolderOnSeveralComputersIsShownFromEachAfterARestart() = runTest {
         computers(onLaptop, onOffice)
         showOnly("folder-shared:$KEY")
@@ -918,8 +937,41 @@ class SeveralComputersTest : ComputersFixture() {
                 tag("session-s").assertExists()
                 tag("session-u").assertExists()
                 tag("session-t").assertDoesNotExist()
-                assertSearchSays("project-a")
+                press("session-filters")
+                tag("show-folder-shared:$KEY")
+                    .assertIsSelected()
+                    .assertTextEquals("Atlas", "laptop, office")
+                tag("show-folder-laptop/a").assertDoesNotExist()
+                tag("show-folder-office/b").assertDoesNotExist()
+                press("show-folder-shared:$KEY")
+                press("search")
+                tag("filter-all").assertIsNotSelected()
+                tag(if (name == "office") "project-b" else "project-a")
+                    .assertContentDescriptionEquals("Atlas, on laptop, office")
+                    .assertIsSelected()
+                tag(if (name == "office") "project-a" else "project-b").assertDoesNotExist()
+                press("session-search-close")
             }
+        }
+    }
+
+    @Test
+    fun foldersWithTheSameNameStillShowTheirPathsOffline() = runTest {
+        val laptop =
+            "laptop" to
+                listOf(
+                    FakeMachine.project("work", "notes", "/work/notes"),
+                    FakeMachine.project("old", "notes", "/old/notes"),
+                    FakeMachine.session("s", "work"),
+                    FakeMachine.session("t", "old"),
+                )
+        computers(laptop)
+        afterRestart(laptop) {
+            press("session-filters")
+            tag("show-folder-laptop/work").assertTextEquals("notes", "/work/notes")
+            tag("show-folder-laptop/old").assertTextEquals("notes", "/old/notes").performClick()
+            tag("session-s").assertDoesNotExist()
+            tag("session-t").assertExists()
         }
     }
 
@@ -955,23 +1007,41 @@ class SeveralComputersTest : ComputersFixture() {
         }
     }
 
+    private suspend fun TestScope.removeConnection(name: String) {
+        val left = shell.machines.value!!.map { it.entry }.filter { it.id != name }
+        SavedMachines(app.noBackupFilesDir, app.engine.knownHosts).write(left)
+        shell.load()
+        settle()
+    }
+
+    @Test
+    fun aFolderChosenAfterItsComputerKeepsItsOtherPlace() = runTest {
+        computers(onLaptop, onOffice)
+        filterBy("filter-office", "project-b")
+        val both = mapOf("laptop" to "a", "office" to "b")
+        assertEquals(both, app.shownOnly.filter.project?.places)
+        press("chip-project")
+        showOnly("folder-shared:$KEY")
+        assertEquals(both, app.shownOnly.filter.project?.places)
+        removeConnection("office")
+        tag("chip-connection").assertDoesNotExist()
+        tag("chip-project").assertExists()
+        tag("session-s").assertExists()
+        tag("session-t").assertDoesNotExist()
+        assertEquals(mapOf("laptop" to "a"), app.shownOnly.filter.project?.places)
+    }
+
     @Test
     fun aRemovedConnectionGoesOutOfTheFilter() = runTest {
         computers(onLaptop, onOffice, "shelf" to listOf(notes, FakeMachine.session("v", "n")))
-        suspend fun remove(name: String) {
-            val left = shell.machines.value!!.map { it.entry }.filter { it.id != name }
-            SavedMachines(app.noBackupFilesDir, app.engine.knownHosts).write(left)
-            shell.load()
-            settle()
-        }
         showOnly("folder-shared:$KEY")
         showOnly("computer-office")
-        remove("office")
+        removeConnection("office")
         tag("chip-connection").assertDoesNotExist()
         tag("chip-project").assertExists()
         tag("session-s").assertExists()
         tag("session-v").assertDoesNotExist()
-        remove("laptop")
+        removeConnection("laptop")
         tag("chip-project").assertDoesNotExist()
         tag("session-v").assertExists()
         assertEquals(HomeFilter(), app.shownOnly.filter)

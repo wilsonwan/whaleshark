@@ -888,15 +888,16 @@ internal fun ShellScreen(shell: Shell) {
                         )
                     val sources = all.map { key(it.entry.id) { it.source() } }
                     val connection = only?.takeIf { id -> sources.any { it.id == id } }
-                    val folder =
-                        shownOnly.filter.project?.resolve(
-                            sources.filter { connection == null || it.id == connection }
-                        )
+                    val folder = shownOnly.filter.project?.resolve(sources, connection)
                     val homeFilter = HomeFilter(connection, folder)
                     SideEffect {
                         if (sources.isNotEmpty()) shownOnly.follow(homeFilter)
-                        for (choice in all) choice.project.value =
-                            folder?.places?.get(choice.entry.id)
+                        for (choice in all) {
+                            val id = choice.entry.id
+                            choice.project.value =
+                                if (connection == null || id == connection) folder?.places?.get(id)
+                                else null
+                        }
                     }
                     MovedDrafts(sources)
                     if (opened != null && sessions != null && bare() && pending == null)

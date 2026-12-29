@@ -818,6 +818,15 @@ class HomePaneTest : ShellFixture() {
     }
 
     @Test
+    fun foldersInAnOlderListWithoutPathsStillHaveDifferentLabels() {
+        val old = source("laptop", "a" to folder("notes", ""), "b" to folder("notes", ""))
+        show(old.copy(directory = old.directory.copy(cursor = null)))
+        openFilters()
+        tag("show-folder-laptop/a").assertTextEquals("notes", "Folder ID a")
+        tag("show-folder-laptop/b").assertTextEquals("notes", "Folder ID b")
+    }
+
+    @Test
     fun aChoiceInTheSheetTakesTheListToItsTop() {
         val rows = (1..40).map { "s$it" to session(SessionState.DONE, it.toLong()) }
         show(source("studio", project, *rows.toTypedArray()), source("attic", project))

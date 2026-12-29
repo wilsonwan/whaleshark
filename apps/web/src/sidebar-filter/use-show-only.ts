@@ -45,7 +45,7 @@ export function useShowOnly() {
     additional,
     toggle: (kind: ShowOnlyKind, name: string) => {
       if (kind === "computers") endSwitch();
-      chooseShowOnly({ [kind]: toggled(only[kind], name) });
+      chooseShowOnly({ [kind]: toggled(only[kind], name) }, sessions);
     },
     setWaiting: (waiting: boolean) => chooseShowOnly({ waiting }),
     clear: () => {
