@@ -9,11 +9,13 @@ import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.ANSWER_ATTACHMENTS
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.ask as wish
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
+import org.robolectric.annotation.Config
 
 /** What waits in a project is answered in its chat. */
 class MissionCardTest : MissionCardFixture() {
@@ -378,6 +380,149 @@ class MissionCardTest : MissionCardFixture() {
             stored.all.toString(),
             word in stored.all.toString(),
         )
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h1200dp")
+    fun aMoveBelowAnAnswerTakesNeitherThePressNorTheFocus() = runTest {
+        val fake = open(chat)
+        openChat()
+        val one = card("one")
+        fake.asks("one", "cart", tea, at = now + 2500)
+        rest()
+        fake.change(member("chat", state = "working"))
+        settle()
+        fake.publish("chat", ask(3, "How do things stand?"), lists(4, cart))
+        rest()
+        tag("message").performClick().performTextInput("Half a thought")
+        assertTrue(top(one) < top("item-u3"))
+        slowly {
+            fake.change(member("chat"))
+            frames(12)
+            assertTrue(top(one) > top("item-a4"))
+            inCard(one, "pick-0").performClick()
+            frames(4)
+            assertTrue(fake.answers("one").isEmpty())
+        }
+        rest()
+        tag("message").assertIsFocused().assertTextContains("Half a thought")
+        assertNull(tag(one).fetchSemanticsNode().config.getOrNull(SemanticsProperties.LiveRegion))
+        press(one, "pick-0")
+        assertEquals(1, fake.answers("one").size)
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h1200dp")
+    fun aCardThatIsAnsweredBelowAnAnswerStaysThere() = runTest {
+        val io = StandardTestDispatcher(testScheduler)
+        suspend fun loadCards() = KeptCards(backgroundScope, app, io).also { it.load() }
+        cardStore = loadCards()
+        val fake = open(chat)
+        openChat()
+        fake.asks("one", "cart", tea, at = now + 2500)
+        settle()
+        val one = card("one")
+        fake.publish("chat", ask(3, "How do things stand?"), lists(4, cart))
+        rest()
+        fun assertStands() {
+            assertTrue(top("item-a4") < top(one))
+            if (shows("item-u5")) assertTrue(top(one) < top("item-u5"))
+        }
+        assertStands()
+        press(one, "card-later")
+        assertEquals(4L, cardStore.on("m", "chat").single().told)
+        rest()
+        press(one, "card-put-away")
+        assertEquals(4L, cardStore.on("m", "chat").single().told)
+        rest()
+        press(one, "pick-0")
+        inCard(one, "card-done").assertExists()
+        assertStands()
+        fake.publish("chat", ask(5, "And now?"), lists(6, cart), news(7, "It asks.", cart))
+        rest()
+        tag("item-u5").assertExists()
+        assertStands()
+        compose.activityRule.scenario.recreate()
+        rest()
+        tag("item-u5").assertExists()
+        assertStands()
+        cardStore = loadCards()
+        assertEquals(4L, cardStore.on("m", "chat").single().told)
+        val before = appRun
+        try {
+            endApp()
+            rest()
+            assertSame(cardStore, sessions.cards.chat?.book?.kept)
+            assertTrue(heardOf(one, "card-done").endsWith("Answered: Tea"))
+            tag("item-u5").assertExists()
+            assertStands()
+        } finally {
+            appRun = before
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h1200dp")
+    fun aCardInWhichThePersonWritesStaysWhereItIs() = runTest {
+        val fake = open(chat)
+        openChat()
+        fake.asks("one", "cart", tea, at = now + 2500)
+        fake.asks("two", "pay", tea, at = now + 2600)
+        rest()
+        val (one, two) = listOf(card("one"), card("two"))
+        press(one, "write-answer")
+        inCard(one, "written-0").assertIsFocused().performTextInput("Water")
+        fake.publish("chat", ask(3, "How do things stand?"), lists(4, cart, pay))
+        rest()
+        inCard(one, "written-0").assertIsFocused().assertTextContains("Water")
+        assertTrue(top(one) < top("item-u3"))
+        assertTrue("the other one moves", top(two) > top("item-a4"))
+        press(one, "send-answer")
+        rest()
+        assertTrue(heardOf(one, "card-done").endsWith("Answered: Water"))
+        fake.publish("chat", ask(5, "Good."))
+        rest()
+        assertTrue(top(one) < top("item-u3"))
+    }
+
+    @Test
+    fun aLongAnswerLeavesTheCardBeingWrittenInOnTheScreen() = runTest {
+        val fake = open(chat)
+        openChat()
+        fake.asks("one", "cart", tea, at = now + 2500)
+        rest()
+        val one = card("one")
+        press(one, "write-answer")
+        val field = inCard(one, "written-0")
+        field.assertIsFocused().performTextInput("Water")
+        fake.publish(
+            "chat",
+            ask(3, "How do things stand?"),
+            lists(4, cart),
+            say(5, "A long list follows.\n".repeat(80)),
+        )
+        rest()
+        field.assertIsDisplayed().assertIsFocused().assertTextContains("Water")
+        assertEquals(0L, cardStore.on("m", "chat").single().told)
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h1200dp")
+    fun aCardMovesWithTheNextChangeAfterThePersonWroteInIt() = runTest {
+        val fake = open(chat)
+        openChat()
+        fake.asks("one", "cart", tea, at = now + 2500)
+        rest()
+        val one = card("one")
+        press(one, "write-answer")
+        fake.publish("chat", ask(3, "How do things stand?"), lists(4, cart))
+        rest()
+        tag("message").performClick()
+        rest()
+        assertTrue(top(one) < top("item-u3"))
+        fake.publish("chat", ask(5, "Good."))
+        rest()
+        assertTrue(top(one) > top("item-a4"))
     }
 
     @Test

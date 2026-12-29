@@ -104,12 +104,14 @@ internal fun MissionCard(row: ConversationRow) {
     val state = remember(cards, key) { cards.face(key) } ?: return
     val face = state.value
     val rest = remember(cards, key) { cards.rest(key) }
-    val announces = remember(cards, key) { cards.announces(key) }
+    val answer = row.stand?.takeIf { it.answer }?.told
+    val announces = remember(cards, key, answer) { cards.announces(key) && answer == null }
     val leaving = face.stage == CardStage.LEAVING
     val shown by animateFloatAsState(if (leaving) 0f else 1f, tween(CARD_FADE), label = "Card")
     val measured = remember { Measured() }
     val density = LocalDensity.current
     rest.Settles()
+    if (answer != null && face.waits) SideEffect(answer) { rest.begin() }
     SideEffect(face.stage) {
         if (measured.stage != null) cards.turns(key)
         measured.stage = face.stage
@@ -122,7 +124,14 @@ internal fun MissionCard(row: ConversationRow) {
                 rest.placed(top, top + it.size.height, cards.scrolls())
                 val grown = it.size.height - measured.height
                 val bottomMoved = abs(top - measured.top + grown) >= 1
-                if (measured.height > 0 && grown != 0 && bottomMoved)
+                val grewPastPage =
+                    answer != null &&
+                        face.waits &&
+                        grown > 0 &&
+                        it.size.height > cards.room() &&
+                        cards.atEnd() &&
+                        !cards.scrolls()
+                if (measured.height > 0 && grown != 0 && (bottomMoved || grewPastPage))
                     cards.sized(key, grown, measured.top)
                 measured.height = it.size.height
                 measured.top = top

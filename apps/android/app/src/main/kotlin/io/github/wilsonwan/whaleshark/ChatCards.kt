@@ -338,7 +338,7 @@ internal class ChatCards(
         for (card in kept) if (card.question && card.key !in asking)
             next[card.key] =
                 CardFace(
-                    CardPlace(card.key, card.at, card.thread, open = false),
+                    CardPlace(card.key, card.at, card.thread, open = false, told = card.told),
                     if (!live && card.away) CardStage.LATER else CardStage.DONE,
                     mention(directory, card.thread),
                     card.session,
@@ -372,6 +372,12 @@ internal class ChatCards(
         val known = kept.mapTo(HashSet()) { it.key }
         val new = next.values.filter { it.request?.kind == "question" && it.place.key !in known }
         book.kept.keep(machine.machineId, chat, stays + new.map { it.toKeep() })
+    }
+
+    /** Keeps what gave each open question its place in the [rows], where it stays once answered. */
+    fun keepPlaces(rows: List<ConversationRow>) {
+        val places = rows.filter { it.card?.open == true }.associate { it.key to it.stand?.told }
+        book.kept.keepPlaces(machine.machineId, chat, places)
     }
 
     private fun CardFace.toKeep() =

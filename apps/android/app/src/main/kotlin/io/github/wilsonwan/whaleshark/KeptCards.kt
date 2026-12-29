@@ -17,6 +17,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 
@@ -36,6 +37,11 @@ internal data class KeptCard(
     val thread: String? = null,
     val question: Boolean = false,
     val away: Boolean = false,
+    /**
+     * The place in the conversation with the coordinator of what gave the question its place, which
+     * is news or a message, or 0 where it came up. Null until its place was on the page.
+     */
+    val told: Long? = null,
 ) {
     val key
         get() = cardKey(session, id)
@@ -78,6 +84,19 @@ internal class KeptCards(
     /** The oldest first. */
     fun on(machine: String, chat: String) = all[key(machine, chat)].orEmpty()
 
+    /** Only a question already kept here can remember a later place on the page. */
+    fun keepPlaces(machine: String, chat: String, places: Map<String, Long?>) {
+        if (places.isEmpty()) return
+        val next =
+            on(machine, chat).map { card ->
+                val told = places[card.key]
+                if (card.question && told != null && told > (card.told ?: -1))
+                    card.copy(told = told)
+                else card
+            }
+        keep(machine, chat, next)
+    }
+
     fun keep(machine: String, chat: String, cards: List<KeptCard>) {
         val key = key(machine, chat)
         val next = cards.takeLast(MOST_KEPT_CARDS)
@@ -113,6 +132,7 @@ private fun write(at: Long, cards: List<KeptCard>) = buildJsonObject {
             put("thread", card.thread)
             put("question", card.question)
             put("away", card.away)
+            if (card.told != null) put("told", card.told)
         }
     }
 }
@@ -140,5 +160,6 @@ private fun card(stored: JsonElement): KeptCard {
         words("thread"),
         row.getValue("question").jsonPrimitive.boolean,
         row.getValue("away").jsonPrimitive.boolean,
+        row["told"]?.jsonPrimitive?.longOrNull,
     )
 }

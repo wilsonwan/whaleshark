@@ -52,6 +52,8 @@ internal data class ConversationRow(
     val leads: Boolean = false,
     /** When the person wrote last, on the first row with a thread that was started since. */
     val startedAfter: Long? = null,
+    /** Where the card stands, independently of whether it is open. */
+    val stand: CardStand? = null,
     /** What waits for the person at this place, or waited. */
     val card: CardPlace? = null,
     /** The files that the threads made which the message above tells of. */
