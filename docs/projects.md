@@ -46,6 +46,23 @@ press **Overview** above the chat. On the phone the button also shows how many t
   first, with how to undo them. **Change** starts a message about it to the coordinator.
 - **Rules**: your rules, and what the coordinator remembers. You can change both.
 
+On your phone, **Overview** opens with **Threads** in place of **Now** and **Done**. A thread is one
+part with the session that works on it. The threads stand in groups, by what each one needs:
+
+- **Pinned**: the threads whose session you pinned, until they are done.
+- **Waiting on you**: a session asks for something or stopped with an error, or the coordinator has a
+  question. Answer right below the row.
+- **Ready for review**: the pull request is open, or the coordinator has a result to show you.
+- **Working**: an agent works, or goes on by itself when a usage limit ends or with a message that
+  waits.
+- **Idle**: nothing goes on, and nothing waits for you.
+- **Suggested**: parts of the plan that nobody has started. The coordinator starts them.
+- **Resolved** and **Archived**: finished work, and work that was put away. Both are folded at first.
+
+Press a thread to open its session, and the name of a group to fold or open it. The goal and the
+progress stand at the top of **Rules**. Once the goal is reached, **Threads** begins with how that was
+checked and what could come next.
+
 The sessions of a project stand only inside it, not among your own sessions. Search finds them.
 
 ### Threads

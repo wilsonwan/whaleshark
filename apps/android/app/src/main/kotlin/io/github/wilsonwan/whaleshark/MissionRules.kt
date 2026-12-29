@@ -26,6 +26,7 @@ import io.github.wilsonwan.whaleshark.protocol.MissionLimits
 import io.github.wilsonwan.whaleshark.protocol.Missions
 
 internal fun LazyListScope.rules(view: MissionView) {
+    item("goal") { Goal(view) }
     heading("What the coordinator keeps to")
     item("rules") {
         val plan = view.detail.mission.plan

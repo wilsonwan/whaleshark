@@ -1,7 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.MissionDetail
+import io.github.wilsonwan.whaleshark.protocol.MissionReached
 import io.github.wilsonwan.whaleshark.protocol.Missions
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
@@ -52,9 +53,8 @@ import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 internal val missionSide = Modifier.padding(horizontal = 20.dp)
 
 internal enum class MissionTab(val label: String) {
-    NOW("Now"),
+    THREADS("Threads"),
     DECISIONS("Decisions"),
-    DONE("Done"),
     RULES("Rules"),
 }
 
@@ -100,7 +100,7 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
     val desk = sessions?.missions?.desk(id)
     val detail = desk?.detail
     val now = clock(60_000)
-    var tab by rememberSaveable { mutableStateOf(MissionTab.NOW) }
+    var tab by rememberSaveable { mutableStateOf(MissionTab.THREADS) }
     if (sessions != null) DisposableEffect(sessions, id) { onDispose(sessions.missions.open(id)) }
     LaunchedEffect(tab, detail) { if (tab == MissionTab.DECISIONS) desk?.seen() }
     Page(
@@ -116,23 +116,35 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
             return@Page
         }
         val view = MissionView(source, sessions, desk, detail, row, doors, now)
+        val archived = row.archivedAt != null
+        val list = if (tab == MissionTab.THREADS) desk.threads.list else rememberLazyListState()
+        val sections =
+            remember(detail, source.directory) {
+                missionThreads(detail, source.directory).sections()
+            }
+        val open = sections.filter { desk.threads.open(it, archived) }.mapTo(HashSet()) { it.group }
+        val shown = remember(sections, open) { sections.shown(open) }
+        if (tab == MissionTab.THREADS) StayInGroup(list, shown)
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth().testTag("overview-list"),
+            list,
             contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
         ) {
-            item("goal") { Goal(view) }
+            if (archived) item("archived") { ArchivedLine(view) }
             if (source.connected == null)
                 item("connection") { Box(missionSide) { ConnectionStatus(source.state) } }
             desk.problem?.let { item("problem") { Problem(it, desk::dismissProblem) } }
-            if (row.session == null && row.archivedAt == null)
+            if (row.session == null && !archived)
                 item("not-started") {
                     Box(missionSide) { QuietWords("The coordinator has not started yet.") }
                 }
             item("tabs") { Tabs(row, tab) { tab = it } }
             when (tab) {
-                MissionTab.NOW -> now(view)
+                MissionTab.THREADS -> {
+                    detail.mission.reached?.let { item("reached") { Reached(view, it) } }
+                    threads(view, shown)
+                }
                 MissionTab.DECISIONS -> decisions(view)
-                MissionTab.DONE -> done(view)
                 MissionTab.RULES -> rules(view)
             }
         }
@@ -187,56 +199,57 @@ internal fun Problem(message: String, dismiss: () -> Unit) =
     }
 
 @Composable
-private fun Goal(view: MissionView) {
+private fun ArchivedLine(view: MissionView) =
+    Row(missionSide.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("This project is archived.", Modifier.weight(1f))
+        Chip("Bring back", "project-bring-back", enabled = view.able) {
+            view.desk.act(Missions.archive(view.id, false))
+        }
+    }
+
+@Composable
+private fun Reached(view: MissionView, reached: MissionReached) =
+    Column(missionSide.fillMaxWidth().padding(top = 12.dp), Arrangement.spacedBy(8.dp)) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Dot(LocalWhalesharkColors.current[ColorTokens.statusDone], Modifier)
+            Text("Goal reached", style = MaterialTheme.typography.bodyLarge)
+        }
+        Revealed(reached.how)
+        val chat = view.doors.chat.takeIf { view.row.archivedAt == null }
+        if (reached.next.isEmpty() || chat == null) return@Column
+        QuietWords("What could come next")
+        for ((index, next) in reached.next.withIndex()) Chip(
+            next,
+            "project-next-$index",
+            filled = true,
+        ) {
+            chat("Go on with this: $next")
+        }
+    }
+
+@Composable
+internal fun Goal(view: MissionView) {
     val row = view.row
     val plan = view.detail.mission.plan
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    Column(missionSide.fillMaxWidth().padding(bottom = 8.dp), Arrangement.spacedBy(8.dp)) {
-        if (row.archivedAt != null)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("This project is archived.", Modifier.weight(1f))
-                Chip("Bring back", "project-bring-back", enabled = view.able) {
-                    view.desk.act(Missions.archive(view.id, false))
-                }
-            }
+    Column(
+        missionSide.fillMaxWidth().padding(top = 12.dp),
+        Arrangement.spacedBy(8.dp),
+    ) {
         Column {
-            Text("Goal", color = muted, style = MaterialTheme.typography.bodyMedium)
+            QuietWords("Goal")
             Revealed(plan.goal)
         }
-        val reached = view.detail.mission.reached
-        if (reached != null) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                PartDot(PartTone.DONE)
-                Text("Goal reached", style = MaterialTheme.typography.bodyLarge)
-            }
-            Revealed(reached.how)
-            val chat = view.doors.chat.takeIf { row.archivedAt == null }
-            if (reached.next.isNotEmpty() && chat != null) {
-                Text(
-                    "What could come next",
-                    color = muted,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                for ((index, next) in reached.next.withIndex()) Chip(
-                    next,
-                    "project-next-$index",
-                    filled = true,
-                ) {
-                    chat("Go on with this: $next")
-                }
-            }
-        } else {
-            if (!plan.endless && row.total > 0) ProgressBar(row.done.toFloat() / row.total)
-            Text(
-                progressWords(row.done, row.total),
-                Modifier.testTag("project-progress"),
-                color = muted,
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        }
+        if (view.detail.mission.reached != null) return@Column
+        if (!plan.endless && row.total > 0) ProgressBar(row.done.toFloat() / row.total)
+        Text(
+            progressWords(row.done, row.total),
+            Modifier.testTag("project-progress"),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium,
+        )
     }
 }
 
@@ -268,7 +281,7 @@ private fun Tabs(row: EntityData.Mission, current: MissionTab, choose: (MissionT
         for (tab in MissionTab.entries) {
             val (count, color) =
                 when (tab) {
-                    MissionTab.NOW -> row.needsYou to colors[ColorTokens.statusApprBadgeFg]
+                    MissionTab.THREADS -> row.needsYou to colors[ColorTokens.statusApprBadgeFg]
                     MissionTab.DECISIONS -> row.newDecisions to colors[ColorTokens.statusWorking]
                     else -> 0L to Color.Unspecified
                 }
@@ -288,7 +301,7 @@ private fun Tab(
     choose: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val about = if (tab == MissionTab.NOW) "for you" else "new"
+    val about = if (tab == MissionTab.THREADS) "for you" else "new"
     Surface(
         Modifier.heightIn(min = touchTarget)
             .clip(CircleShape)
@@ -317,51 +330,6 @@ private fun Tab(
         }
     }
 }
-
-@Composable
-internal fun PartDot(tone: PartTone?) {
-    val colors = LocalWhalesharkColors.current
-    Dot(
-        when (tone) {
-            null -> colors[ColorTokens.statusApprBadgeFg]
-            PartTone.WORKING -> colors[ColorTokens.statusWorking]
-            PartTone.FAILED -> colors[ColorTokens.statusError]
-            PartTone.DONE -> colors[ColorTokens.statusDone]
-            PartTone.NEXT -> MaterialTheme.colorScheme.outline
-        },
-        Modifier,
-    )
-}
-
-/** One thing with its [tone], where null is that it needs the person. */
-@Composable
-internal fun ItemRow(
-    title: String,
-    tag: String,
-    tone: PartTone?,
-    detail: String,
-    open: (() -> Unit)? = null,
-    under: @Composable () -> Unit = {},
-) =
-    Row(
-        Modifier.fillMaxWidth()
-            .then(
-                if (open == null) Modifier
-                else Modifier.clickable(role = Role.Button, onClick = open)
-            )
-            .testTag(tag)
-            .heightIn(min = touchTarget)
-            .then(missionSide)
-            .padding(vertical = 8.dp),
-        Arrangement.spacedBy(10.dp),
-    ) {
-        Box(Modifier.padding(top = 5.dp)) { PartDot(tone) }
-        Column(Modifier.weight(1f)) {
-            Revealed(title)
-            if (detail.isNotEmpty()) QuietWords(detail)
-            under()
-        }
-    }
 
 @Composable
 internal fun QuietWords(text: String, maxLines: Int = Int.MAX_VALUE) =

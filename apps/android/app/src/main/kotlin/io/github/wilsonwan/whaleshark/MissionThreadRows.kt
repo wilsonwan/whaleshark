@@ -1,0 +1,413 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.protocol.MissionLimits
+import io.github.wilsonwan.whaleshark.protocol.Missions
+import io.github.wilsonwan.whaleshark.theme.ColorTokens
+import io.github.wilsonwan.whaleshark.theme.LineIcons
+import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
+import io.github.wilsonwan.whaleshark.theme.rowCorner
+
+private const val ROOM_FOR_REQUEST = 0.7f
+
+/** How the person left the list of threads of one project. */
+@Stable
+internal class ThreadsPlace {
+    val list = LazyListState()
+
+    /** The groups that the person folded or opened. */
+    private val opened = mutableStateMapOf<ThreadGroup, Boolean>()
+
+    /** What was written for each ask of the coordinator and not sent. */
+    val words = mutableMapOf<String, String>()
+
+    fun open(section: ThreadSection, archived: Boolean) =
+        opened[section.group] ?: section.opens(archived)
+
+    fun toggle(heading: ThreadItem.Heading) {
+        opened[heading.group] = !heading.open
+    }
+}
+
+/**
+ * Keeps the place in the list when its first row moves to another group. The list would follow the
+ * row there by its key.
+ */
+@Composable
+internal fun StayInGroup(state: LazyListState, shown: List<ShownThread>) {
+    val last = remember(state) { mutableStateOf(shown) }
+    SideEffect(state, shown) {
+        Snapshot.withoutReadObservation {
+            val before = last.value.groups()
+            last.value = shown
+            val now = shown.groups()
+            val first = state.firstVisibleItemIndex
+            val seen = state.layoutInfo.visibleItemsInfo.filter { it.index >= first }
+            val old = seen.firstOrNull()?.let { before[it.key] } ?: return@withoutReadObservation
+            val above = first - old.index
+            val stays = seen.find { now[it.key]?.value == before[it.key]?.value }
+            if (stays == null) state.requestScrollToItem(first)
+            else if (stays.index != first)
+                state.requestScrollToItem(above + now.getValue(stays.key).index, -stays.offset)
+        }
+    }
+}
+
+private fun List<ShownThread>.groups(): Map<Any, IndexedValue<ThreadGroup>> =
+    withIndex().associate { (index, one) -> one.item.key to IndexedValue(index, one.group) }
+
+internal fun LazyListScope.threads(view: MissionView, shown: List<ShownThread>) {
+    if (shown.isEmpty())
+        return nothing("No threads yet. Work that the coordinator starts shows up here.")
+    items(shown, { it.item.key }, { it.item::class }) { shown ->
+        when (val item = shown.item) {
+            is ThreadItem.Heading -> ThreadHeading(item) { view.desk.threads.toggle(item) }
+            is ThreadItem.Thread -> ThreadLine(view, item.thread)
+            is ThreadItem.Request -> SessionAsks(view, item)
+            is ThreadItem.Asked -> AskRow(view, item)
+            is ThreadItem.Coordinator ->
+                ItemRow(
+                    "The coordinator asks for something",
+                    "project-coordinator-asks",
+                    ThreadState.WAITING,
+                    waiting(item.at, view.now),
+                    view.doors.chat?.let { { it(null) } },
+                )
+        }
+    }
+}
+
+@Composable
+private fun ThreadHeading(group: ThreadItem.Heading, toggle: () -> Unit) {
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        Modifier.fillMaxWidth()
+            .padding(horizontal = 8.dp)
+            .padding(top = 8.dp)
+            .clip(RoundedCornerShape(rowCorner))
+            .clickable(role = Role.Button, onClick = toggle)
+            .heightIn(min = touchTarget)
+            .testTag(group.key)
+            .semantics {
+                heading()
+                stateDescription = if (group.open) "Expanded" else "Collapsed"
+            }
+            .padding(horizontal = 12.dp),
+        Arrangement.spacedBy(4.dp),
+        Alignment.CenterVertically,
+    ) {
+        Text(
+            "${group.group.title} · ${group.count}",
+            Modifier.weight(1f, fill = false),
+            color = quiet,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Icon(
+            if (group.open) LineIcons.chevronDown else LineIcons.chevronRight,
+            contentDescription = null,
+            Modifier.size(16.dp),
+            tint = quiet,
+        )
+    }
+}
+
+private val signGap = 12.dp
+
+@Composable
+private fun ThreadLine(view: MissionView, thread: MissionThread) {
+    val open = view.opens(thread.own)
+    val line = thread.line()
+    val label = thread.label(view.now)
+    val colors = LocalWhalesharkColors.current
+    Row(
+        Modifier.fillMaxWidth()
+            .then(
+                if (open == null) Modifier
+                else Modifier.clickable(role = Role.Button, onClick = open)
+            )
+            .testTag("thread-${thread.id}")
+            .clearAndSetSemantics { contentDescription = label }
+            .heightIn(min = touchTarget)
+            .then(missionSide)
+            .padding(vertical = 8.dp),
+        Arrangement.spacedBy(signGap),
+        if (line == null) Alignment.CenterVertically else Alignment.Top,
+    ) {
+        ThreadSign(
+            thread.state,
+            still = view.source.connected == null,
+            Modifier.padding(vertical = 2.dp),
+        )
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OneLine(
+                    thread.part.title,
+                    MaterialTheme.typography.bodyLarge,
+                    Modifier.weight(1f),
+                    weight = if (thread.unread) FontWeight.Medium else FontWeight.Normal,
+                )
+                thread.linked?.let { PullMark(it, Modifier.padding(start = 12.dp)) }
+                val end = Modifier.padding(start = 12.dp)
+                if (thread.unread) Dot(colors[ColorTokens.statusWorking], end.testTag("thread-new"))
+                else if (thread.state != ThreadState.SUGGESTED)
+                    Text(
+                        ago(thread.since, view.now),
+                        end,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+            }
+            if (line != null)
+                OneLine(line.words, MaterialTheme.typography.bodyMedium, color = colors[line.color])
+        }
+    }
+}
+
+/** A text of an agent in a row, which large text may need more lines for. */
+@Composable
+private fun OneLine(
+    text: String,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+    color: Color = Color.Unspecified,
+    weight: FontWeight? = null,
+) =
+    Text(
+        remember(text) { revealHidden(text.oneLine()) },
+        modifier,
+        color = color,
+        fontWeight = weight,
+        inlineContent = marks,
+        maxLines = rowLines(),
+        overflow = TextOverflow.Ellipsis,
+        style = style,
+    )
+
+/** One thing with its sign, or with the room for it where that is null. */
+@Composable
+private fun ItemRow(
+    title: String,
+    tag: String,
+    sign: ThreadState?,
+    detail: String,
+    open: (() -> Unit)? = null,
+    under: @Composable () -> Unit = {},
+) =
+    Row(
+        Modifier.fillMaxWidth()
+            .then(
+                if (open == null) Modifier
+                else Modifier.clickable(role = Role.Button, onClick = open)
+            )
+            .testTag(tag)
+            .heightIn(min = touchTarget)
+            .then(missionSide)
+            .padding(vertical = 8.dp),
+        Arrangement.spacedBy(signGap),
+    ) {
+        Box(Modifier.padding(vertical = 2.dp).size(signSize)) {
+            if (sign != null) ThreadSign(sign, still = true)
+        }
+        Column(Modifier.weight(1f)) {
+            Revealed(title)
+            if (detail.isNotEmpty()) QuietWords(detail)
+            under()
+        }
+    }
+
+/** The request of a session of the project, which is answered here. */
+@Composable
+private fun SessionAsks(view: MissionView, item: ThreadItem.Request) {
+    val asking = item.asking
+    val sessions = view.sessions
+    val connection = view.source.connected?.takeIf { view.row.archivedAt == null }
+    val epoch = view.source.directory.cursor?.epoch
+    val summary = asking.session.request
+    val row = view.source.directory.session(asking.id)?.let(view.source.directory::sessionRow)
+    val title = row?.title ?: asking.session.title
+    if (item.thread == null)
+        ItemRow(
+            title,
+            "asking-${asking.id}",
+            ThreadState.WAITING,
+            waiting(asking.at, view.now),
+            view.opens(asking.id),
+        )
+    else if (asking.id != item.thread.own) AskedBy(title, asking.id, view.opens(asking.id))
+    if (epoch == null || summary == null || row == null) return
+    val controls = remember(sessions, asking.id, epoch) { sessions.composerFor(asking.id, epoch) }
+    val request = controls.request?.takeIf { it.summary == summary }
+    DisposableEffect(controls) {
+        controls.onOverview = true
+        onDispose {
+            controls.onOverview = false
+            if (sessions.composer !== controls) controls.request?.leave()
+        }
+    }
+    LaunchedEffect(controls, summary, request, connection) {
+        val shown = request ?: PendingRequest(controls, summary).also { controls.request = it }
+        shown.connect(connection)
+    }
+    if (request == null || connection == null || request.closed) return
+    val agent = row.agentName(sessions.agents)
+    val ask = Ask(request, connection, agent)
+    val room = LocalWindowInfo.current.containerDpSize.height * ROOM_FOR_REQUEST
+    key(request) {
+        if (summary.kind == "secret")
+            SecretSheet(request, view.source.state, agent, row.project, view.source.name)
+        Column {
+            if (request.collapsed) RequestLine(ask) { request.collapsed = false }
+            else RequestPanel(ask, room) { request.collapsed = true }
+        }
+    }
+}
+
+/** Whose request stands below, when it is not of the thread's own session. */
+@Composable
+private fun AskedBy(title: String, session: String, open: (() -> Unit)?) =
+    Row(
+        Modifier.fillMaxWidth()
+            .then(
+                if (open == null) Modifier
+                else Modifier.clickable(role = Role.Button, onClick = open)
+            )
+            .testTag("asked-by-$session")
+            .heightIn(min = touchTarget)
+            .then(missionSide)
+            .padding(start = signSize + signGap),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OneLine(
+            "Asked by $title",
+            MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+
+/** A question of the coordinator, or a result to look at. */
+@Composable
+private fun AskRow(view: MissionView, item: ThreadItem.Asked) {
+    val ask = item.ask
+    val kept = view.desk.threads.words
+    var words by rememberSaveable(ask.id) { mutableStateOf(kept[ask.id].orEmpty()) }
+    SideEffect { kept[ask.id] = words }
+    val look = view.opens(ask.session ?: item.thread?.own.takeIf { ask.look })
+    val canAnswer = view.able && view.row.archivedAt == null
+    fun answer(text: String?) = view.desk.act(Missions.answer(view.id, ask.id, text))
+    ItemRow(
+        ask.text,
+        "ask-${ask.id}",
+        if (item.below) null else if (ask.look) ThreadState.REVIEW else ThreadState.WAITING,
+        listOfNotNull(
+                item.thread?.part?.title?.takeUnless { item.below },
+                waiting(ask.at, view.now),
+            )
+            .joinToString(" · "),
+    ) {
+        FlowRow(
+            Modifier.padding(top = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (look != null)
+                Action(
+                    "Look",
+                    "ask-look-${ask.id}",
+                    look = if (ask.look) Look.FILLED else Look.TONAL,
+                    onClick = look,
+                )
+            for ((index, choice) in ask.choices.withIndex()) Action(
+                choice,
+                "ask-choice-${ask.id}-$index",
+                enabled = canAnswer,
+                look = if (index == 0 && !ask.look) Look.FILLED else Look.TONAL,
+            ) {
+                answer(choice)
+            }
+            if (ask.look && ask.choices.isEmpty())
+                Action(
+                    "Looks good",
+                    "ask-good-${ask.id}",
+                    enabled = canAnswer,
+                    look = Look.TONAL,
+                ) {
+                    answer(if (ask.blocks) "Looks good" else null)
+                }
+        }
+        val hint = if (ask.look) "What should be different?" else "Your answer"
+        val written = words.trim()
+        val fits = written.codePointCount(0, written.length) <= MissionLimits.ANSWER
+        OutlinedTextField(
+            words,
+            { words = it },
+            Modifier.fillMaxWidth().padding(top = 4.dp).testTag("ask-words-${ask.id}").semantics {
+                contentDescription = "$hint ${ask.text}"
+            },
+            placeholder = { Text(hint) },
+            trailingIcon =
+                if (written.isEmpty()) null
+                else
+                    ({
+                        IconAction(
+                            LineIcons.arrowUp,
+                            "Send",
+                            "ask-send-${ask.id}",
+                            enabled = canAnswer && fits,
+                        ) {
+                            answer(written)
+                        }
+                    }),
+            supportingText = if (fits) null else ({ Text("The answer is too long.") }),
+            isError = !fits,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+            maxLines = 6,
+        )
+    }
+}
