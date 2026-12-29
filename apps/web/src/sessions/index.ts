@@ -97,7 +97,16 @@ export {
   type SessionState,
 } from "./model";
 export { showDetails, useAskedDetails } from "./details";
-export { Dot, hidesRequest, sentenceOf, states, stateText, TitleText, wordsOf } from "./look";
+export {
+  Dot,
+  hidesRequest,
+  rowSentence,
+  sentenceOf,
+  states,
+  stateText,
+  TitleText,
+  wordsOf,
+} from "./look";
 export { useMinuteClock } from "./minute-clock";
 export {
   watchVisible,

@@ -103,10 +103,13 @@ const chatPane = () => within(document.querySelector<HTMLElement>('[data-convers
 const conversation = (id: string) =>
   within(document.querySelector<HTMLElement>(`[data-conversation="${id}"]`)!);
 const line = (name: string | RegExp) => chatPane().getByRole("button", { name });
+/** The lines about threads, without the heads of the cards. */
 const lines = () =>
-  [...document.querySelectorAll('[data-conversation="chat"] [data-thread-line]')].map((element) =>
-    element.getAttribute("aria-label"),
-  );
+  [
+    ...document.querySelectorAll(
+      '[data-conversation="chat"] [data-thread-line]:not([data-chat-card] *)',
+    ),
+  ].map((element) => element.getAttribute("aria-label"));
 const scrollTo = (top: number) => {
   const region = chatPane().getByRole("region", { name: "Conversation" });
   Object.defineProperty(region, "clientHeight", { configurable: true, get: () => 500 });

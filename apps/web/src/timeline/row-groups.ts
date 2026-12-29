@@ -1,15 +1,15 @@
-import type { TimelineRow } from "./work";
+import type { PlacedRow } from "./card-places";
 
 /** How many places of the conversation one group covers. */
 const places = 32;
 
 export interface RowGroup {
   key: number;
-  rows: readonly TimelineRow[];
+  rows: readonly PlacedRow[];
 }
 
 /** Null for a row that stays with the one before it, wherever that is. */
-export function placeOf(row: TimelineRow): number | null {
+export function placeOf(row: PlacedRow): number | null {
   switch (row.kind) {
     case "entry":
       return row.item.seq;
@@ -23,11 +23,12 @@ export function placeOf(row: TimelineRow): number | null {
       return row.seq;
     case "changes":
     case "pulls":
+    case "card":
       return null;
   }
 }
 
-const same = (a: readonly TimelineRow[], b: readonly TimelineRow[]) =>
+const same = (a: readonly PlacedRow[], b: readonly PlacedRow[]) =>
   a.length === b.length && a.every((row, index) => row === b[index]);
 
 /**
@@ -36,8 +37,8 @@ const same = (a: readonly TimelineRow[], b: readonly TimelineRow[]) =>
 */
 export function createRowGrouper() {
   let held: ReadonlyMap<number, RowGroup> = new Map();
-  return (rows: readonly TimelineRow[]): readonly RowGroup[] => {
-    const groups: Array<{ key: number; rows: TimelineRow[] }> = [];
+  return (rows: readonly PlacedRow[]): readonly RowGroup[] => {
+    const groups: Array<{ key: number; rows: PlacedRow[] }> = [];
     for (const row of rows) {
       const last = groups.at(-1);
       const place = placeOf(row);

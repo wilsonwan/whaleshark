@@ -1,9 +1,16 @@
 import { readSavedSetting } from "../saved-settings";
 import { folderOrder } from "../folder-pins";
-import { currentView, getHistory } from "../history/history";
+import { currentView, getHistory, type View } from "../history/history";
+import { closeSidebarOver, uncoverChat } from "../layout";
 import { commandSource } from "../sessions/current";
 import {
   arrangeList,
+  coordinatorOf,
+  families,
+  missionsOf,
+  openMission,
+  ownerOf,
+  projectKey,
   isCoordinatorChat,
   joinProjects,
   arrange,
@@ -16,26 +23,53 @@ import {
   type ConnectionStatus,
   type SessionSource,
   type SourceState,
-  orders,
   type Session,
   openSession,
   ownSessions,
 } from "../sessions";
+import { focusOnceShown } from "../ui/focus-once-shown";
+import { cardOfAsk, cardOfRequest, focusedCard, openCardsOf, wantCard } from "./wanted-card";
 
-function connectedSessions(state: SourceState, connection: ConnectionStatus) {
+function liveSessions(
+  state: SourceState,
+  connection: ConnectionStatus,
+  sessions: readonly Session[],
+) {
   const live = new Set(
     state.machines
       .filter((machine) => machine.active && ready(machine.connection))
       .map((machine) => machine.id),
   );
-  return ownSessions(state.sessions).filter((row) =>
+  return sessions.filter((row) =>
     state.machines.length ? live.has(row.machine) : ready(connection),
   );
 }
 
-export function waitingSessions(state: SourceState | undefined, connection: ConnectionStatus) {
+const connectedSessions = (state: SourceState, connection: ConnectionStatus) =>
+  liveSessions(state, connection, ownSessions(state.sessions));
+
+/** Where a session of a project that is not archived is answered. Undefined for every other one. */
+function projectOf(source: SessionSource, session: Session, tree: ReturnType<typeof families>) {
+  const owner = ownerOf(session, tree);
+  if (owner?.kind !== "mission" || session.archivedAt !== null) return;
+  const { machine } = owner.session;
+  const row = missionsOf(source, machine)?.snapshot().rows.get(owner.id);
+  return row?.data.archivedAt === null ? { machine, id: owner.id } : undefined;
+}
+
+/** The sessions that wait for the person: their own ones and those of projects. */
+export function waitingSessions(
+  source: SessionSource,
+  state = source.getState(),
+  connection = source.getConnection(),
+): readonly Session[] {
   if (!state) return [];
-  return connectedSessions(state, connection).filter((row) => row.state === "needs-you");
+  const waiting = liveSessions(state, connection, state.sessions).filter(
+    (row) => row.state === "needs-you",
+  );
+  if (!waiting.length) return waiting;
+  const tree = families(state.sessions);
+  return waiting.filter((row) => !ownerOf(row, tree) || projectOf(source, row, tree));
 }
 
 // A connection can change between the latest merged frame and the user's action.
@@ -54,20 +88,89 @@ function liveTarget(source: SessionSource, row: Session) {
     return target;
 }
 
+/** The place of a card in the chat of a project. */
+interface CardTarget {
+  machine: string;
+  id: string;
+  /** The key of the card, or null for what the coordinator asks above the message box. */
+  card: string | null;
+}
+
+interface Waiting {
+  at: number;
+  id: string;
+  session?: Session;
+  /** Undefined when it is answered on the page of the session. */
+  place?: CardTarget | undefined;
+}
+
+/** All that waits, what waits longest first, with the asks of the project that is on the page. */
+function allWaiting(source: SessionSource, view: View): Waiting[] {
+  const state = source.getState();
+  const tree = families(state?.sessions);
+  const placeOf = (session: Session): CardTarget | undefined => {
+    const project = projectOf(source, session, tree);
+    const chat = project && coordinatorOf(source, { kind: "mission", ...project });
+    if (!project || !chat || !tree.directory.has(chat)) return;
+    const card = session.id === chat ? null : cardOfRequest(session.id, session.request!.id);
+    return { ...project, card };
+  };
+  const waiting = waitingSessions(source).map((session): Waiting => ({
+    at: session.request?.at ?? 0,
+    id: session.id,
+    session,
+    place: placeOf(session),
+  }));
+  if (view.kind === "mission") {
+    const { machine, id } = view;
+    const store = missionsOf(source, machine);
+    const detail = store?.known(id);
+    if (detail?.mission.archivedAt === null && store!.snapshot().connection !== undefined)
+      for (const ask of detail.asks)
+        waiting.push({
+          at: ask.at,
+          id: ask.id,
+          place: { machine, id, card: cardOfAsk(ask.id) },
+        });
+  }
+  return waiting.sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1));
+}
+
 function nextRequest() {
   const source = commandSource();
   if (!source) return;
   const view = currentView(getHistory());
-  const waiting = waitingSessions(source.getState(), source.getConnection()).sort(
-    orders["needs-you"],
-  );
-  const current = waiting.findIndex((row) => view.kind === "session" && row.id === view.id);
-  const start = current >= 0 && liveTarget(source, waiting[current]!) ? current + 1 : 0;
+  const waiting = allWaiting(source, view);
+  const isLive = ({ session }: Waiting) => !session || !!liveTarget(source, session);
+  let current = -1;
+  if (view.kind === "session") {
+    current = waiting.findIndex(({ session }) => session?.id === view.id);
+  } else if (view.kind === "mission") {
+    const project = projectKey(view);
+    const focused = focusedCard();
+    const open = openCardsOf(project);
+    const chat = coordinatorOf(source, view);
+    const own = chat === undefined ? null : ownRequestCard(chat);
+    const isHere = ({ place }: Waiting) => !!place && projectKey(place) === project;
+    current = waiting.findIndex(
+      (row) =>
+        isHere(row) &&
+        (row.place!.card === null
+          ? !!own?.contains(document.activeElement)
+          : row.place!.card === focused),
+    );
+    const first = waiting.find(
+      (row) =>
+        isHere(row) && (row.place!.card === null || open.includes(row.place!.card)) && isLive(row),
+    );
+    if (current < 0 && first) return { source, ...first };
+  }
+  const start = current >= 0 && isLive(waiting[current]!) ? current + 1 : 0;
   for (let offset = 0; offset < waiting.length; offset++) {
     const index = (start + offset) % waiting.length;
-    if (index === current) continue;
-    const target = liveTarget(source, waiting[index]!);
-    if (target) return target;
+    if (index === current && view.kind === "session") continue;
+    const next = waiting[index]!;
+    if (isLive(next)) return { source, ...next };
   }
 }
 
@@ -75,12 +178,48 @@ export function hasNextRequest() {
   return !!nextRequest();
 }
 
-export function openNextRequest() {
-  const target = nextRequest();
+let led: CardTarget | null = null;
+
+/** Shows the chat of a project, and what waits there has the focus as a whole. */
+export function showCard(place: CardTarget) {
+  led = place;
+  const show = () => {
+    closeSidebarOver();
+    uncoverChat();
+    const { card } = place;
+    if (card !== null) return wantCard({ project: projectKey(place), card });
+    const isOnPage = () => {
+      const view = currentView(getHistory());
+      return led === place && view.kind === "mission" && projectKey(view) === projectKey(place);
+    };
+    const source = commandSource();
+    const chat = source && coordinatorOf(source, { kind: "mission", ...place });
+    if (chat)
+      requestAnimationFrame(() =>
+        focusOnceShown(() => ownRequestCard(chat) ?? undefined, isOnPage),
+      );
+  };
+  const view = currentView(getHistory());
+  if (view.kind === "mission" && projectKey(view) === projectKey(place)) show();
+  else openMission(place.machine, place.id, show);
+}
+
+/**
+ * Goes to what waits next. Returns the id of the session whose page it opened, null when it led to
+ * the chat of a project, and undefined when nothing waits.
+ */
+export function openNextRequest(): string | null | undefined {
+  const next = nextRequest();
+  if (!next) return;
+  if (next.place) {
+    showCard(next.place);
+    return null;
+  }
+  const target = liveTarget(next.source, next.session!);
   if (!target) return;
   openSession(target.owner, target.session);
   const view = currentView(getHistory());
-  if (view.kind === "session" && view.id === target.session.id) return view.id;
+  return view.kind === "session" && view.id === target.session.id ? view.id : undefined;
 }
 
 const cardsOf = (session: string) =>
@@ -104,6 +243,7 @@ export function focusRequestAfterPalette() {
   queueMicrotask(() => {
     const view = currentView(getHistory());
     if (view.kind === "session") requestCard(view.id)?.focus();
+    else if (view.kind === "mission" && led && projectKey(view) === projectKey(led)) showCard(led);
   });
   return null;
 }

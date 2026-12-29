@@ -16,6 +16,7 @@ const groups: readonly { name: string; names: Readonly<Record<string, string>> }
       "composer.permissions": "Permission mode",
       "session.dictate": "Dictate",
       "session.sendNext": "Send and go to next",
+      "session.nextRequest": "Next request",
       "session.sideChat": "Side chat",
     },
   },

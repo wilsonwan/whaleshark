@@ -4,6 +4,7 @@ import { createMachinesStore } from "../machines";
 import { currentView, getHistory, renderApp, showView } from "../test/app";
 import { machinesConnected } from "../test/connections";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
+import { settledCard } from "../test/cards";
 import { friends, friendsSource, missionId } from "../test/missions";
 import { approvalRequest } from "../test/requests";
 import {
@@ -70,7 +71,8 @@ test("a project on another computer shows with the sessions of that computer", a
   const { user, there } = await onForge([session("mine")]);
   await user.click(await sidebar().findByRole("button", { name: title }));
   expect(view()).toEqual({ kind: "mission", machine: forgeId, id: missionId });
-  await user.click(await screen.findByRole("button", { name: "Allow" }));
+  const card = await settledCard("Permission for the thread Windows installer");
+  await user.click(card.getByRole("button", { name: "Allow" }));
   await waitFor(() => expect(stateOf(there, "windows")).not.toBe("needs-you"));
   await user.click(await screen.findByRole("button", { name: /^Laptop between two networks/ }));
   const thread = "laptop".padEnd(22, "_");
@@ -135,13 +137,9 @@ test("what a session of a project started on another computer stays inside, and 
   expect(screen.queryByText("Try the other network")).toBeNull();
   await user.click(await sidebar().findByRole("button", { name: title }));
   expect(await screen.findByRole("tab", { name: "Threads, 3 for you" })).toBeTruthy();
-  const way = { name: /^Try the other network · waiting/ };
-  await user.click(await screen.findByRole("button", way));
-  expect(view()).toEqual({ kind: "session", id: "local/far" });
-  await user.click(button("Go back"));
-  expect(view()).toEqual({ kind: "mission", machine: forgeId, id: missionId });
-  const row = (await screen.findByRole("button", way)).closest("li")!;
-  await user.click(await within(row).findByRole("button", { name: "Allow" }));
+  const card = await settledCard("Permission for the thread Laptop between two networks");
+  expect(card.getByText("Asked by Try the other network")).toBeTruthy();
+  await user.click(card.getByRole("button", { name: "Allow" }));
   await waitFor(() => expect(stateOf(here, "far")).not.toBe("needs-you"));
   expect(await screen.findByRole("tab", { name: "Threads, 2 for you" })).toBeTruthy();
 });

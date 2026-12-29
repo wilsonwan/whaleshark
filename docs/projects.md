@@ -162,7 +162,8 @@ reported · 2 parts merged".
 
 The chat also has a line for each thread that the coordinator starts or writes to. On a computer, the
 line shows how the thread stands now, and a press opens it. See
-[threads in the chat](#threads-in-the-chat).
+[threads in the chat](#threads-in-the-chat). What waits for you stands there too, as a card that you
+can [answer in the chat](#answer-in-the-chat).
 
 On a computer, the chat and the conversations of the threads say when things were said: above the
 first message, above the first one of each day, and after a pause of an hour or more. When you open a
@@ -223,9 +224,9 @@ On a computer, the [project pane](#the-project-pane) beside the chat shows how t
 your phone, press **Overview** above the chat. That button also shows how many things need you.
 
 - **Threads**: the work of the project. Each thread is one subject with its own session. On a
-  computer, the goal and how many parts are done stand at the top. Below them you can answer the
-  permissions and questions of all its sessions, and then come the
-  [threads by their state](#threads).
+  computer, the goal and how many parts are done stand at the top, and then come the
+  [threads by their state](#threads). A question about no thread has a line between them, which leads
+  to its card in the chat. While there is no chat yet, everything can be answered there.
 - **Rules**: your rules, and what the coordinator remembers. You can change both. Threads that work
   hear of changed rules or a changed goal at once if their agent takes messages during a turn, and
   with their next turn otherwise. On a computer, the goal of a project without an end stands here.
@@ -304,7 +305,8 @@ are, in this order:
 
 - **Pinned**: threads that you pinned, until they are resolved or archived.
 - **Waiting on you**: a session asks for something, the coordinator has a question, or a session
-  failed and the coordinator does nothing more about it.
+  failed and the coordinator does nothing more about it. Answer in the chat, or press the thread and
+  answer there.
 - **Ready for review**: an open pull request still needs somebody, or there is a result to look at.
 - **Working**: a session works, has a message queued, or waits for a usage limit. A failed
   session stays here while the coordinator can still take care of it.
@@ -414,6 +416,40 @@ exact words, and **Show the chat** in it to go back to the coordinator.
 
 A project that needs you has an amber number in the sidebar. The coordinator can keep working on other
 parts while you decide.
+
+### Answer in the chat
+
+On a computer, a question or a permission stands as a card in the chat of the project, at the place
+where it came up. When the coordinator then writes about it, the card stands below that message. It
+scrolls with the chat, so you can write to the coordinator first and answer later. On your phone,
+answer in the **Overview**.
+
+- **One press on a choice is the answer.** Then the thread goes on. A question with several answers,
+  or several questions at once, have **Send**.
+- **Write another answer** opens a field for your own words. What you write there and do not send also
+  stands in the thread, and is still there after a restart.
+- A permission has the same buttons as in the thread. For something to look at, press **Look** first.
+- **Open thread** shows the conversation that the question comes from. **Dismiss**, which ends a
+  question without an answer, is only there.
+- **Later** makes the card one line in the chat of this device. Press the line to open the card again.
+  Nothing is sent: the thread still waits, and everything that counts what waits for you still counts
+  it.
+
+With the keyboard, 1 to 9, Up, Down, Home and End mark a choice while the cursor is in the card, and
+Enter answers with the marked one. A number alone never answers. In the message box, they are text as
+always. A card that has just come or moved takes no answer for a moment, so that a press that was
+meant for something else does nothing.
+
+An answered question stays as two lines: what was asked, and your answer, or **Closed** when it ended
+without one. Press it to see all the choices again. It is the same wherever you answered. An answered
+permission leaves nothing in the chat, and what you say to the coordinator becomes a message.
+
+**Next request**, or Ctrl+Alt+U, leads to what has waited longest, in your sessions and in your
+projects, and then to the next. In an open project, what waits there comes first. It also opens a card
+that you put away with **Later**. You can change the key in **Settings**, under **Keyboard
+shortcuts**.
+
+### What it tells you
 
 You get a notification when the coordinator writes to you, when something waits for you, and when the
 project reaches its goal. It names the project, and the thread if it is about one:

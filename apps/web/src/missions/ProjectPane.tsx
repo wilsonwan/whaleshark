@@ -21,6 +21,7 @@ import { beginMessage, openById } from "./act";
 import { Decisions } from "./Decisions";
 import { Goal, GoalCard } from "./Goal";
 import { NeedsYou } from "./NeedsYou";
+import { showCard } from "../requests";
 import { Rules } from "./Rules";
 import { Scheduled } from "./Scheduled";
 import { useHasScheduled } from "./scheduled-reader";
@@ -378,7 +379,7 @@ function Threads({ shown: { store, row }, detail, sessions, away, disabled, writ
         sessions={sessions}
         away={away}
         disabled={disabled}
-        toChat={uncoverChat}
+        toChat={(card) => showCard({ machine, id: row.id, card })}
       />
       {desk && (
         <>

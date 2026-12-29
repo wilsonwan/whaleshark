@@ -14,6 +14,7 @@ import {
   useFakeClock,
 } from "../test/sessions";
 import { openSessionAt, type Session, showSession } from "../sessions";
+import { queryChatCard, settledCard } from "../test/cards";
 import { restoreRealTimers } from "../test/timers";
 import { agentWith, createAgentSource, deferred } from "../test/agents";
 import { coordinatorProblem, unable } from "./AgentLine";
@@ -29,6 +30,8 @@ const title = "First release for friends";
 const sidebar = () => within(screen.getByRole("navigation", { name: "Projects" }));
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const view = () => currentView(getHistory());
+const windows = "Permission for the thread Windows installer";
+const look = "The coordinator asks";
 
 async function open(options: Parameters<typeof renderApp>[0] = {}) {
   const source = friendsSource();
@@ -189,9 +192,9 @@ test("Stop in the chat stops the coordinator", async () => {
   await waitFor(() => expect(screen.queryByRole("button", { name: "Stop" })).toBeNull());
 });
 
-test("a permission of any session is answered beside the chat", async () => {
+test("a permission of any session is answered in the chat", async () => {
   const { user, source } = await open();
-  await user.click(await screen.findByRole("button", { name: "Allow" }));
+  await user.click((await settledCard(windows)).getByRole("button", { name: "Allow" }));
   await waitFor(() =>
     expect(source.getState()?.sessions.find(({ id }) => id === "windows")?.state).not.toBe(
       "needs-you",
@@ -199,7 +202,7 @@ test("a permission of any session is answered beside the chat", async () => {
   );
 });
 
-test("a child of the coordinator can be answered on the overview", async () => {
+test("a child of the coordinator can be answered in the chat", async () => {
   const { mission, sample } = friends();
   const membership = { id: missionId };
   const question = questionRequest();
@@ -220,15 +223,17 @@ test("a child of the coordinator can be answered on the overview", async () => {
   );
   const { user } = await open({ source });
   await screen.findByText("Which part first?");
-  await user.click(screen.getByRole("radio", { name: /Ports/ }));
-  await user.click(screen.getByRole("checkbox", { name: /Tests/ }));
-  await user.click(button("Send answers"));
+  const card = await settledCard("Question from Session child");
+  await user.click(card.getByRole("radio", { name: /Ports/ }));
+  await user.click(card.getByRole("checkbox", { name: /Tests/ }));
+  await user.click(card.getByRole("button", { name: "Send" }));
   await waitFor(() =>
     expect(source.getState()?.sessions.find(({ id }) => id === "child")?.state).not.toBe(
       "needs-you",
     ),
   );
-  expect(screen.queryByText("Which part first?")).toBeNull();
+  expect(await card.findByText("2 questions answered")).toBeTruthy();
+  expect(card.queryByRole("button", { name: "Send" })).toBeNull();
 });
 
 test("finished work opens in the review that its session has", async () => {
@@ -237,8 +242,9 @@ test("finished work opens in the review that its session has", async () => {
   const source = friendsSource({ missions: [mission] });
   const { user } = await open({ source });
   const call = vi.spyOn(source.missions!, "call");
-  expect(await screen.findByText(/^Before and after · Pairing a phone · waiting/)).toBeTruthy();
-  await user.click(button("Look"));
+  const card = await settledCard(look);
+  expect(card.getByText("Before and after")).toBeTruthy();
+  await user.click(card.getByRole("button", { name: "Look" }));
   const review = within(await screen.findByRole("dialog", { name: "Pairing a phone" }));
   await user.click(review.getByRole("button", { name: "Take it" }));
   await waitFor(() => expect(screen.queryByText(/^Look at/)).toBeNull());
@@ -251,8 +257,9 @@ test("finished work opens in the review that its session has", async () => {
 
 test("a result can be waved through, and then nothing asks for it any more", async () => {
   const { user } = await open();
-  await user.click(await screen.findByRole("button", { name: "Looks good" }));
+  await user.click((await settledCard(look)).getByRole("button", { name: "Looks good" }));
   await waitFor(() => expect(screen.queryByText(/^Look at/)).toBeNull());
+  expect(queryChatCard(look)).toBeNull();
 });
 
 test("a thread opens as a page, and Back leads to the project", async () => {
@@ -710,7 +717,7 @@ test.each([true, false])("approval answers only blocking work, blocks %s", async
   const source = friendsSource({ missions: [mission] });
   const call = vi.spyOn(source.missions!, "call");
   const { user } = await open({ source });
-  await user.click(await screen.findByRole("button", { name: "Looks good" }));
+  await user.click((await settledCard(look)).getByRole("button", { name: "Looks good" }));
   expect(call).toHaveBeenCalledWith("missions.answer", {
     id: missionId,
     ask: ask.id,
@@ -777,8 +784,8 @@ test("a thread moves to its group as its session ends, asks, is answered and is 
   });
   expect(rowsIn("Waiting on you")).toHaveLength(2);
 
-  const card = (await screen.findByRole("button", { name: /^Laptop.* · waiting/ })).closest("li")!;
-  await user.click(await within(card).findByRole("button", { name: "Allow" }));
+  const card = await settledCard(`Permission for the thread ${laptop}`);
+  await user.click(card.getByRole("button", { name: "Allow" }));
   await waitFor(() => expect(rowsIn("Waiting on you")).toEqual(["Windows installer"]));
 
   change(source, session("laptop", { ...inLaptop(source), archivedAt: Date.now() }));

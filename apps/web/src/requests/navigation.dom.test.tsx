@@ -1,16 +1,19 @@
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
-import { expect, onTestFinished, test, vi } from "vite-plus/test";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { commandById, runCommand } from "../commands/registry";
 import { currentView, getHistory } from "../history/history";
 import { toggleSidebar } from "../layout/layout";
+import { ownRequestCard } from "./navigation";
 import { createMachinesStore } from "../machines/store";
 import { mergedSource } from "../sessions/merged-source";
 import { createAgentSource, openSession, startApp } from "../test/agents";
-import { renderApp } from "../test/app";
+import { renderApp, showView } from "../test/app";
 import { machinesConnected } from "../test/connections";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
 import { approvalRequest, questionRequest, secretRequest } from "../test/requests";
-import { needing, openItem, session, T0 } from "../test/sessions";
+import { chatCard, findChatCard } from "../test/cards";
+import { colourQuestion, friends, friendsAsked, missionId } from "../test/missions";
+import { createMockSource, needing, openItem, session, T0 } from "../test/sessions";
 
 const next = commandById("session.nextRequest");
 const button = () => screen.getByRole("button", { name: next.title });
@@ -168,4 +171,145 @@ test("send and go to next skips requests on a disconnected computer", async () =
   await waitFor(() =>
     expect(currentView(getHistory())).toEqual({ kind: "session", id: "local/ready" }),
   );
+});
+
+describe("in projects", () => {
+  const place = { kind: "mission", machine: "local", id: missionId } as const;
+  const colours = "Question from the thread Choose the colours";
+  const windows = "Permission for the thread Windows installer";
+  const view = () => currentView(getHistory());
+  const key = "{Control>}{Alt>}u{/Alt}{/Control}";
+  const minute = 60_000;
+
+  /** The permission waits for six minutes, the question for three, and "mine" for four. */
+  async function open({
+    width = 1440,
+    change = () => {},
+  }: { width?: number; change?: (asked: ReturnType<typeof friendsAsked>) => void } = {}) {
+    const now = Date.now();
+    const asked = friendsAsked(colourQuestion, now);
+    asked.mission.asks = [];
+    const request = approvalRequest("mine");
+    const at = now - 4 * minute;
+    asked.sample.sessions = asked.sample.sessions.map((row) =>
+      row.id === "mine" ? needing("mine", "approval", at, { title: row.title }, request) : row,
+    );
+    Object.assign(asked.sample.timelines, { mine: [openItem(request, at)] });
+    change(asked);
+    const source = createMockSource(asked.sample, { missions: [asked.mission] });
+    const { user } = renderApp({ source, width });
+    await waitFor(() => expect(source.missions!.snapshot().rows.size).toBe(1));
+    return { user, source };
+  }
+  const isFocused = (name: string) =>
+    waitFor(() => expect(document.activeElement).toBe(chatCard(name)));
+
+  test("the key goes round all that waits, the longest first, with a card focused as a whole", async () => {
+    const { user } = await open();
+    expect(
+      screen.getByRole("button", { name: next.title, description: "3 sessions waiting" }),
+    ).toBeTruthy();
+    await user.keyboard(key);
+    expect(view()).toEqual(place);
+    await isFocused(windows);
+    await user.keyboard(key);
+    expect(view()).toEqual({ kind: "session", id: "mine" });
+    await user.keyboard(key);
+    expect(view()).toEqual(place);
+    await isFocused(colours);
+    await user.keyboard(key);
+    await isFocused(windows);
+  });
+
+  test("the project on the page comes first until the focus is in one of its cards", async () => {
+    const { user } = await open({
+      change: ({ sample }) => {
+        const row = sample.sessions.find(({ id }) => id === "mine")!;
+        Object.assign(row.request!, { at: 1 });
+      },
+    });
+    act(() => showView(place));
+    await findChatCard(windows);
+    await user.click(screen.getByRole("button", { name: next.title }));
+    await isFocused(windows);
+    await user.click(screen.getByRole("button", { name: next.title }));
+    await isFocused(colours);
+    await user.keyboard(key);
+    expect(view()).toEqual({ kind: "session", id: "mine" });
+  });
+
+  test("an ask of the coordinator is in the order while its project is on the page", async () => {
+    const { user } = await open({
+      change: ({ mission, sample }) => {
+        mission.asks = friends().mission.asks!.map((ask) => ({ ...ask, at: Date.now() }));
+        sample.sessions = sample.sessions.filter(({ id }) => id !== "mine");
+      },
+    });
+    act(() => showView(place));
+    await findChatCard("The coordinator asks");
+    for (const name of [windows, colours, "The coordinator asks", windows]) {
+      await user.keyboard(key);
+      await isFocused(name);
+    }
+  });
+
+  test("a card that was put away is opened again, and the palette leads there too", async () => {
+    const { user } = await open();
+    act(() => showView(place));
+    for (const name of [windows, colours]) {
+      const card = await findChatCard(name);
+      await user.click(within(card).getByRole("button", { name: "Later" }));
+      expect(chatCard(name).dataset.cardState).toBe("away");
+    }
+    await user.keyboard("{Control>}k{/Control}");
+    const menu = within(await screen.findByRole("dialog", { name: "Command palette" }));
+    await waitFor(() => expect(document.activeElement).toBe(menu.getByRole("combobox")));
+    await user.paste("> next secret");
+    await user.keyboard("{Enter}");
+    await isFocused(windows);
+    expect(chatCard(windows).dataset.cardState).toBe("open");
+    expect(chatCard(colours).dataset.cardState).toBe("away");
+  });
+
+  test("in a narrow window the chat is shown when the pane or a thread covers it", async () => {
+    const { user } = await open({ width: 600 });
+    act(() => showView(place));
+    await user.click(await screen.findByRole("button", { name: /^Project pane, / }));
+    await user.click(await screen.findByRole("button", { name: /^Laptop between two networks/ }));
+    await screen.findByRole("textbox", { name: "Reply in the thread" });
+    await user.keyboard(key);
+    await isFocused(windows);
+    expect(screen.queryByRole("textbox", { name: "Reply in the thread" })).toBeNull();
+  });
+
+  test("the coordinator's own request has the focus above the message box", async () => {
+    const own = approvalRequest("own");
+    const { user } = await open({
+      change: ({ sample }) => {
+        const chat = sample.sessions.find(({ id }) => id === "chat")!;
+        const { title, mission } = chat;
+        sample.sessions = [needing("chat", "approval", 1, { title, mission: mission! }, own, 90)];
+        sample.timelines.chat = [...sample.timelines.chat, openItem(own)];
+      },
+    });
+    await user.keyboard(key);
+    expect(view()).toEqual(place);
+    await waitFor(() => expect(document.activeElement).toBe(ownRequestCard("chat")));
+  });
+
+  test("an archived project and an automation are left out", async () => {
+    const { source } = await open({
+      change: ({ sample }) => {
+        sample.sessions = sample.sessions.map((row) =>
+          row.id === "mine" ? ({ ...row, automation: "daily" } as typeof row) : row,
+        );
+      },
+    });
+    expect(next.available()).toBe(true);
+    await act(async () => {
+      await source.missions!.call("missions.archive", { id: missionId, archived: true });
+    });
+    expect(next.available()).toBe(false);
+    expect(screen.queryByRole("button", { name: next.title })).toBeNull();
+  });
 });

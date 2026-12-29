@@ -1,4 +1,5 @@
 import type { ThreadNote } from "../missions";
+import type { PlacedRow } from "./card-places";
 import type { RowMark } from "./marks";
 import { pullKey } from "./opened-pulls";
 import type { StepRow, TimelineRow } from "./work";
@@ -49,7 +50,7 @@ function sameRow(a: TimelineRow, b: TimelineRow): boolean {
 }
 
 /** Stays the same while a row grows at its end. */
-export function rowKey(row: TimelineRow): string {
+export function rowKey(row: PlacedRow): string {
   switch (row.kind) {
     case "entry":
       return "entry:" + row.item.id;
@@ -65,6 +66,8 @@ export function rowKey(row: TimelineRow): string {
       return "request:" + row.seq;
     case "pulls":
       return "pulls:" + row.seq;
+    case "card":
+      return "card:" + row.card.key;
   }
 }
 
