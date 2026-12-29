@@ -350,11 +350,12 @@ export class Answering {
 
 const kept = new WeakMap<SessionSource, Map<string, Set<Answering>>>();
 
-function matches(item: TimelineItem, request: Placed): item is RequestItem {
-  return item.kind === "request" && item.request === request.id && item.seq === request.seq;
+function matches(item: TimelineItem, { id, seq }: Placed): item is RequestItem {
+  return item.kind === "request" && item.request === id && item.seq === seq;
 }
 
-async function fetchRequest(source: SessionSource, session: string, request: Placed) {
+/** Reads a request from the conversation of its session. Undefined when it is not there. */
+export async function fetchRequest(source: SessionSource, session: string, request: Placed) {
   const { items } = await source.fetchTimeline(session, request.seq + 1);
   return items.find((item) => matches(item, request));
 }

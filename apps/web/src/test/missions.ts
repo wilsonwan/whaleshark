@@ -5,6 +5,7 @@ import {
 } from "@whaleshark/protocol";
 import { createMockSource, type MockOptions } from "./app";
 import type { Session } from "../sessions";
+import type { Request } from "../requests";
 import { approvalRequest, questionRequest } from "./requests";
 import { type ItemDraft, needing, openItem, project, session } from "./sessions";
 
@@ -302,6 +303,47 @@ export function busyFriends(now = Date.now()) {
         rest("tray", "Icon in the tray", "tray"),
       ],
       timelines: { ...sample.timelines, sound: [openItem(asked, ago(4))] },
+    },
+  };
+}
+
+/** What the thread "Choose the colours" asks. */
+export const colourQuestion = {
+  id: "colour",
+  kind: "question",
+  questions: [
+    {
+      header: null,
+      text: "Which colour for the buttons?",
+      multiple: false,
+      written: true,
+      options: [
+        { label: "Blue (Recommended)", description: "As in the rest of the app" },
+        { label: "Green", description: "Easier to see outside" },
+        { label: "Orange", description: null },
+      ],
+    },
+  ],
+} satisfies Request;
+
+/** The project of the friends with one more thread, which asks for something. */
+export function friendsAsked(request: Request = colourQuestion, now = Date.now()) {
+  const { sample, mission } = friends(now);
+  const at = now - 3 * minute;
+  const title = "Choose the colours";
+  return {
+    sample: {
+      ...sample,
+      sessions: [
+        ...sample.sessions,
+        needing("colours", request.kind, at, { title, ...inMission("colours") }, request),
+      ],
+      timelines: { ...sample.timelines, colours: [openItem(request, at)] },
+    },
+    mission: {
+      ...mission,
+      parts: [...mission.parts!, partsOf(at)("colours", title, "working", { session: "colours" })],
+      needsYou: 3,
     },
   };
 }

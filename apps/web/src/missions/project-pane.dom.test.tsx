@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } fro
 import { resetProjectPanes } from "../layout";
 import { writeSavedSetting } from "../saved-settings";
 import { currentView, getHistory, renderApp, setWindowSize, showView } from "../test/app";
+import { settledCard } from "../test/cards";
 import { friends, missionId } from "../test/missions";
 import { markWords } from "../test/selection";
 import { createMockSource, session, useFakeClock } from "../test/sessions";
@@ -260,7 +261,8 @@ describe("the button of a closed pane", () => {
     expect(mark()).toBe("asks");
     await user.click(toggle());
     expect(mark()).toBeUndefined();
-    await user.click(await inPane().findByRole("button", { name: "Looks good" }));
+    const card = await settledCard("The coordinator asks");
+    await user.click(card.getByRole("button", { name: "Looks good" }));
     await waitFor(() => expect(tab("Threads")).toBeTruthy());
     await user.click(toggle());
     expect(toggle("Project pane, something new")).toBeTruthy();

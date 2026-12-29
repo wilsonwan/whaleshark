@@ -16,7 +16,9 @@ export function NextPill({ session }: { session: Session }) {
     useSyncExternalStore(answeredAt.subscribe, () => answeredAt.has(place)) &&
     session.state !== "needs-you";
   const others = useFromSource((state) =>
-    answered ? waitingSessions(state, connection).filter((row) => row.id !== session.id).length : 0,
+    answered
+      ? waitingSessions(source, state, connection).filter((row) => row.id !== session.id).length
+      : 0,
   );
   useEffect(() => answeredAt.enter(place), [place]);
   useEffect(() => {

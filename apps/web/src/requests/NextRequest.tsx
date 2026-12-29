@@ -2,7 +2,7 @@ import { Button } from "@base-ui/react/button";
 import { ArrowRight, BellDot } from "lucide-react";
 import { useId, useLayoutEffect, useMemo, useRef } from "react";
 import { currentView, useHistory } from "../history/history";
-import { useConnection, useSourceState } from "../sessions";
+import { useConnection, useSource, useSourceState } from "../sessions";
 import { count } from "../ui/count";
 import { IconButton } from "../ui/IconButton";
 import { openNextRequest, requestCard, waitingSessions } from "./navigation";
@@ -18,12 +18,16 @@ export function NextRequest({
 }) {
   const view = currentView(useHistory());
   const countId = useId();
+  const source = useSource();
   const state = useSourceState();
   const connection = useConnection();
-  const sessions = useMemo(() => waitingSessions(state, connection), [state, connection]);
+  const sessions = useMemo(
+    () => waitingSessions(source, state, connection),
+    [source, state, connection],
+  );
   const current = view.kind === "session" && sessions.some((row) => row.id === view.id);
   const waiting = sessions.length - (current ? 1 : 0);
-  const opened = useRef<string | undefined>(undefined);
+  const opened = useRef<string | null | undefined>(undefined);
   const focused = useRef(false);
   const emptied = useRef(onEmpty);
   useLayoutEffect(() => {
@@ -62,7 +66,7 @@ export function NextRequest({
     },
     onClick: () => {
       opened.current = openNextRequest();
-      if (opened.current) onOpen?.();
+      if (opened.current !== undefined) onOpen?.();
     },
   };
   const words = `${action} · ${total} ${description}`;

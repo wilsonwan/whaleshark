@@ -1436,7 +1436,7 @@ describe("other sessions waiting", () => {
     const menu = within(await screen.findByRole("dialog", { name: "Command palette" }));
     await waitFor(() => expect(document.activeElement).toBe(menu.getByRole("combobox")));
     await user.paste("> next secret");
-    expect(menu.getByRole("option", { name: "Next request" })).toBeTruthy();
+    expect(menu.getByRole("option", { name: /^Next request/ })).toBeTruthy();
     await user.keyboard("{Enter}");
     await waitFor(() => expect(document.activeElement).toBe(card("Give Sample agent a secret?")));
     expect(field().value).toBe("");

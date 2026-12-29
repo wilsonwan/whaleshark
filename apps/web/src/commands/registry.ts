@@ -341,6 +341,7 @@ const definitions: readonly Command[] = [
   {
     id: "session.nextRequest",
     title: "Next request",
+    shortcut: "Ctrl+Alt+U",
     words: ["session", "needs you", "waiting", "approval", "question", "trust", "secret"],
     available: hasNextRequest,
     run: openNextRequest,
