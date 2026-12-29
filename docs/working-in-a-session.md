@@ -258,7 +258,8 @@ It goes away when you write or leave the session.
   Remove the tick of a file to refuse it. Each command keeps an approval of its own.
   While background work waits for approval, other commands can keep running. Their timers keep counting.
 - **Question:** choose an answer or write your own, then press **Send answer**, or **Send answers** when
-  there are several. If you need to pick a certain number of choices, the question says how many.
+  there are several. In a project, one press on a choice is the answer.
+  If you need to pick a certain number of choices, the question says how many.
   You can send once you have the right number. A written answer counts as one choice.
   If the agent takes attachments, you can add a picture or file to each written
   answer. Paste it, drop it or use the paperclip, or tap **+** on the phone to pick a file or take a photo.

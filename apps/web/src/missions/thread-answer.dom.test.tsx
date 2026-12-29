@@ -15,7 +15,7 @@ import { letCardsSettle, queryChatCard } from "../test/cards";
 import { useFastClock } from "../test/fast-clock";
 import { colourQuestion, friendsAsked, missionId } from "../test/missions";
 import { approvalRequest, questionRequest } from "../test/requests";
-import { needing, openItem } from "../test/sessions";
+import { openItem } from "../test/sessions";
 
 const place = { kind: "mission", machine: "local", id: missionId } as const;
 const beside = { ...place, thread: "colours".padEnd(22, "_") };
@@ -168,6 +168,7 @@ describe("words in the message box of a thread", () => {
     expect(field.readOnly).toBe(true);
     await user.keyboard("{Enter}{Alt>}{Enter}{/Alt}");
     fireEvent.click(within(queryChatCard(chatCard)!).getByRole("button", { name: "Green" }));
+    fireEvent.click(card().getByRole("button", { name: "Green" }));
     expect(answer).toHaveBeenCalledTimes(1);
     answer.mockRestore();
     await act(async () => reply.resolve({ ok: true, value: undefined }));
@@ -202,6 +203,16 @@ describe("words in the message box of a thread", () => {
   });
 });
 
+/** The same question in a session that belongs to no project. */
+const alone = () =>
+  sourceOf(undefined, ({ sample }) => {
+    sample.sessions = sample.sessions.map((row) => {
+      if (row.id !== "colours") return row;
+      const { mission: _, ...fields } = row;
+      return fields as Session;
+    });
+  });
+
 describe("a message as before", () => {
   test("with Alt and Enter", async () => {
     const { user, answer, send } = await open();
@@ -214,14 +225,6 @@ describe("a message as before", () => {
   const twoRequests = () =>
     sourceOf(undefined, ({ sample }) => {
       sample.timelines.colours!.push(openItem(approvalRequest("second")));
-    });
-  const alone = () =>
-    sourceOf(undefined, ({ sample }) => {
-      sample.sessions = sample.sessions.map((row) => {
-        if (row.id !== "colours") return row;
-        const { mission: _, ...fields } = row;
-        return fields as Session;
-      });
     });
   test.each([
     ["a card with two questions", () => sourceOf(questionRequest()), beside],
@@ -288,5 +291,109 @@ describe("an answer that was not taken leaves the words in the box", () => {
     expect(answer).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
     expect(field.value).toHaveLength(maxWrittenLength + 1);
+  });
+});
+
+describe("the card in a thread", () => {
+  const choice = (name: string) => card().getByRole("button", { name });
+  const dismiss = () => card().getByRole("button", { name: "Dismiss" });
+  const field = () => card().queryByRole("textbox", { name: "Your answer" });
+  const green = given({ chosen: ["Green"], written: null });
+
+  test("answers with one press on a choice, once, and the focus goes to the box", async () => {
+    const { user, answer } = await open();
+    expect(card().queryByRole("button", { name: /Send/ })).toBeNull();
+    await user.dblClick(choice("Green"));
+    await waitFor(() => expect(requestCard("colours")).toBeNull());
+    expect(answersOf(answer)).toEqual(green);
+    await waitFor(() => expect(document.activeElement).toBe(box()));
+    await waitFor(() => expect(chatState()).toBe("answered"));
+  });
+
+  test("marks a choice with the keys, and Enter answers with it", async () => {
+    const { user, answer } = await open(sourceOf(), { at: page });
+    act(() => requestCard("colours")!.focus());
+    for (const [key, name] of [
+      ["2", "Green"],
+      ["{ArrowDown}", "Orange"],
+      ["{Home}", "Blue"],
+      ["{End}", "Orange"],
+      ["{ArrowUp}", "Green"],
+    ] as const) {
+      await user.keyboard(key);
+      expect(document.activeElement).toBe(choice(name));
+    }
+    expect(answer).not.toHaveBeenCalled();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(answersOf(answer)).toEqual(green));
+  });
+
+  test("does nothing with a key while it is folded", async () => {
+    const { user, answer } = await open();
+    const title = card().getByRole("button", { name: /has a question$/ });
+    await user.click(title);
+    await user.keyboard("2");
+    expect(document.activeElement).toBe(title);
+    expect(answer).not.toHaveBeenCalled();
+  });
+
+  test("takes no press and no Enter in the first moment, also after it was unfolded", async () => {
+    useFastClock();
+    const { answer } = await open(sourceOf(), { settled: false });
+    const title = card().getByRole("button", { name: /has a question$/ });
+    fireEvent.click(choice("Green"));
+    await act(() => vi.advanceTimersByTimeAsync(settleTime));
+    fireEvent.click(title);
+    fireEvent.click(title);
+    fireEvent.click(choice("Green"));
+    expect(answer).not.toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTimeAsync(settleTime));
+    fireEvent.click(choice("Green"));
+    expect(answer).toHaveBeenCalledTimes(1);
+  });
+
+  test("has Dismiss with and without the field, and sends what is written there", async () => {
+    const { user, answer } = await open();
+    expect(field()).toBeNull();
+    expect(dismiss()).toBeTruthy();
+    await user.click(choice("Write another answer"));
+    await waitFor(() => expect(document.activeElement).toBe(field()));
+    await user.keyboard("2");
+    expect(field()).toHaveProperty("value", "2");
+    expect(choice("Send")).toBeTruthy();
+    await user.click(dismiss());
+    await waitFor(() => expect(answer).toHaveBeenCalledTimes(1));
+    expect(answer.mock.calls[0]![2]).toEqual({ kind: "question", answers: null });
+  });
+
+  test("has the field at once when the question has no choices", async () => {
+    const { user, answer } = await open(sourceOf(ownWordsOnly));
+    await user.type(field()!, "Purple");
+    await user.click(choice("Send"));
+    await waitFor(() =>
+      expect(answersOf(answer)).toEqual(given({ chosen: [], written: "Purple" })),
+    );
+  });
+
+  test("works like that in a subagent of a thread", async () => {
+    const child = sourceOf(undefined, ({ sample }) => {
+      const asking = sample.sessions.find(({ id }) => id === "colours")!;
+      const { mission: _, ...fields } = asking;
+      sample.sessions = [
+        ...sample.sessions.filter((row) => row !== asking),
+        { ...fields, parent: "laptop" } as Session,
+      ];
+    });
+    const { user, answer } = await open(child, { at: page });
+    await user.click(choice("Green"));
+    await waitFor(() => expect(answersOf(answer)).toEqual(green));
+  });
+
+  test("needs Send answer in a session that belongs to no project", async () => {
+    const { user, answer } = await open(alone(), { at: page });
+    await user.click(card().getByRole("radio", { name: /Green/ }));
+    expect(answer).not.toHaveBeenCalled();
+    await user.click(choice("Send answer"));
+    await waitFor(() => expect(answersOf(answer)).toEqual(green));
   });
 });

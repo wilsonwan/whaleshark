@@ -78,11 +78,12 @@ import {
   togetherTitle,
   type PlacedApproval,
 } from "./together";
-import { ChoiceRows, WriteRow } from "./ChoiceRows";
+import { ChoiceRows, markChoice, WriteRow } from "./ChoiceRows";
 import { answeredAt } from "./answered";
 import { useAnswerCapabilities } from "./answer-files";
 import { useOfferToBox } from "./box-answer";
-import { settleTime } from "./settle";
+import { useIsInProject } from "./in-project";
+import { hasSettled, settleTime, useShownAt } from "./settle";
 import { answeringOf, type Answering, showAnswering } from "./answering";
 import {
   agentWords,
@@ -754,6 +755,7 @@ function PressToAnswer({
   capabilities,
   canSend,
   send,
+  dismiss,
 }: Omit<AskedProps<never>, "details"> & {
   question: Question;
   field: Draft;
@@ -763,6 +765,7 @@ function PressToAnswer({
   /** Whether what is written can be sent. */
   canSend: boolean;
   send: () => void;
+  dismiss: ReactNode;
 }) {
   const textId = useId();
   const keep = useKeepInPlace();
@@ -804,10 +807,21 @@ function PressToAnswer({
         />
       )}
     </>,
-    writes && (
-      <AnswerButton reply={reply} name="send" variant="primary" disabled={!canSend} onClick={send}>
-        Send
-      </AnswerButton>
+    (dismiss || writes) && (
+      <>
+        {dismiss}
+        {writes && (
+          <AnswerButton
+            reply={reply}
+            name="send"
+            variant="primary"
+            disabled={!canSend}
+            onClick={send}
+          >
+            Send
+          </AnswerButton>
+        )}
+      </>
     ),
     writes && (
       <div ref={box}>
@@ -835,11 +849,14 @@ function QuestionAsk({
   answering,
   fields,
   isInChat,
+  pressAnswers,
 }: AskedProps<QuestionDetails> & {
   session: Session;
   answering: Answering;
   fields: readonly Draft[];
   isInChat: boolean;
+  /** Whether one press on a choice is the answer. */
+  pressAnswers: boolean;
 }) {
   const { chosen } = answering.read();
   const capabilities = useAnswerCapabilities(session.agent);
@@ -878,13 +895,23 @@ function QuestionAsk({
     };
     deliverOnceWritten();
   };
-  if (isInChat && isOnePress(questions)) {
+  const dismiss = !isInChat && (
+    <AnswerButton
+      reply={reply}
+      name="dismiss"
+      variant="quiet"
+      onClick={() => reply.send("dismiss", { kind: "question", answers: null })}
+    >
+      Dismiss
+    </AnswerButton>
+  );
+  if (pressAnswers) {
     const [question] = questions;
     const [field] = fields as [Draft];
     const canSend = complete && isAnswered(question, undefined, field, true);
     return (
       <PressToAnswer
-        {...{ question, field, reply, parts, session, answering, capabilities, canSend }}
+        {...{ question, field, reply, parts, session, answering, capabilities, canSend, dismiss }}
         send={() => canSend && send()}
       />
     );
@@ -907,16 +934,7 @@ function QuestionAsk({
       ))}
     </div>,
     <>
-      {!isInChat && (
-        <AnswerButton
-          reply={reply}
-          name="dismiss"
-          variant="quiet"
-          onClick={() => reply.send("dismiss", { kind: "question", answers: null })}
-        >
-          Dismiss
-        </AnswerButton>
-      )}
+      {dismiss}
       <AnswerButton reply={reply} name="send" variant="primary" disabled={!complete} onClick={send}>
         {isInChat ? "Send" : questions.length === 1 ? "Send answer" : "Send answers"}
       </AnswerButton>
@@ -1363,8 +1381,13 @@ export function RequestCard({
     answering,
     several.length ? several : [{ request: id, seq }],
   );
-  const settled = () => haveSettled() && (chat?.settled() ?? true);
   const { open, chosen } = state;
+  const isInProject = useIsInProject(session);
+  const pressAnswers =
+    (!!chat || isInProject) && details?.kind === "question" && isOnePress(details.questions);
+  const choicesAt = useShownAt(pressAnswers && open);
+  const settled = () =>
+    haveSettled() && (chat ? chat.settled() : !pressAnswers || hasSettled(choicesAt.current));
   const isLocked = useAnswerLock() !== null;
   const reply: Reply = {
     busy: state.busy || !connected || isLocked,
@@ -1511,8 +1534,7 @@ export function RequestCard({
   const keys = chat?.keys;
   useLayoutEffect(() => {
     if (!keys) return;
-    keys.current =
-      details?.kind === "question" && !isOnePress(details.questions) ? chooseByKey : null;
+    keys.current = details?.kind === "question" && !pressAnswers ? chooseByKey : null;
   });
   const icon = several.length ? filesIcons[filesKind(files[0]!)!] : iconOf(details, kind);
   const content = several.length ? (
@@ -1550,6 +1572,7 @@ export function RequestCard({
       answering={answering}
       fields={fields}
       isInChat={!!chat}
+      pressAnswers={pressAnswers}
     />
   ) : details.kind === "secret" ? (
     <SecretAsk key={String(connected)} details={details} reply={reply} parts={parts} open={open} />
@@ -1567,7 +1590,7 @@ export function RequestCard({
             : "max-w-140",
         )}
       >
-        {details && !(details.kind === "question" && isOnePress(details.questions)) && (
+        {details && !pressAnswers && (
           <h3 className="flex min-w-0 items-start gap-2.5 font-semibold">
             <span className="flex h-5 shrink-0 items-center text-appr-badge-fg [&_svg]:size-4 [&_svg]:stroke-[1.75]">
               {icon}
@@ -1587,7 +1610,10 @@ export function RequestCard({
       tabIndex={-1}
       data-request-card={session.id}
       besideTitle={nextRequest}
-      onKeyDown={chooseByKey}
+      onKeyDown={(event) => {
+        if (!pressAnswers) chooseByKey(event);
+        else if (open) markChoice(event, event.currentTarget);
+      }}
       icon={icon}
       title={<Revealed text={title} />}
       summary={folded && !open ? <Revealed text={folded} /> : null}
