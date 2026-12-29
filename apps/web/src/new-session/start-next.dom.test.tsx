@@ -587,6 +587,34 @@ describe("when it goes wrong", () => {
     expect(box().value).toBe("Use " + key);
   });
 
+  test("a failed fetch keeps its retry until its own folder comes back", async () => {
+    const { source, user, calls } = await open(setup({ worktrees: true }));
+    await user.type(box(), "First" + chord);
+    await calls[0]!.answer(failure("Fetching failed", "fetch_failed"));
+    await choose(user, folder(), /beta/);
+    await user.type(box(), "Next");
+    const name = "Start without fetching";
+    const retry = press(0, name);
+    const alpha = project("p1", "alpha");
+    act(() => {
+      source.put({ projects: [{ ...alpha, archived: true }] });
+      fireEvent.click(retry);
+    });
+    expect(inRow(0).queryByRole("button", { name })).toBeNull();
+    expect(press(0, "Put back")).toBeTruthy();
+    expect(calls).toHaveLength(1);
+    act(() => source.put({ projects: [alpha] }));
+    await user.click(press(0, name));
+    expect(calls[1]!.request).toMatchObject({
+      project: "p1",
+      text: "First",
+      worktree: { base: { fetch: false } },
+    });
+    await calls[1]!.answer(started("one"));
+    expect(box().value).toBe("Next");
+    expect(folder().textContent).toContain("beta");
+  });
+
   test("Start without fetching sends the same request once more without fetching", async () => {
     const { user, calls } = await open(setup({ worktrees: true }));
     await user.type(box(), "First" + chord);

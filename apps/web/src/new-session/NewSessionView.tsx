@@ -70,7 +70,6 @@ import {
 } from "../conversation";
 import { MessageField } from "../composer/MessageField";
 import {
-  actionState,
   archivedFolderText,
   entryOf,
   hasFeature,
@@ -104,6 +103,7 @@ import { lastUsed } from "./last-used";
 import { carriedText, modeToStart, startingChoice, useModelsOf, usePreset } from "./starting";
 import { useWorktreeChoice } from "./WorktreeChoice";
 import {
+  archivedDestination,
   automationRequest,
   chooseTarget,
   pendingStart,
@@ -389,6 +389,8 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
   ): Promise<string | null> => {
     if (!startable || isSeeking || (source.forMachine && !ready(source.getConnection())))
       return reason ?? notReadyText;
+    if (again && archivedDestination(again.source, again.request.project))
+      return archivedFolderText;
     const sentText = automation ? automationRequest(text) : text;
     const problem = tooLong(sentText, excerpts);
     if (problem) {
@@ -431,8 +433,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
       return seat;
     }
     const { request } = seat;
-    if (actionState(source, connection)?.projects.some((row) => row.id === project && row.archived))
-      return archivedFolderText;
+    if (archivedDestination(source, project, connection)) return archivedFolderText;
     if (inBackground) {
       const computer = machineOf(seat.source.getConnection());
       const result = startInBackground(box, seat.source, request, computer, keepTried);
@@ -664,7 +665,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
                 </Button>
               </span>
             )}
-            {retry && (
+            {retry && !archivedDestination(retry.seat.source, retry.seat.request.project) && (
               <Button
                 disabled={!startable || speaking}
                 onClick={() => followManualStart(start(message, { again: retry.seat }))}

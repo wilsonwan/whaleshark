@@ -17,6 +17,7 @@ import { Revealed } from "../ui/Revealed";
 import { Tooltip } from "../ui/Tooltip";
 import { newSessionKey } from "./memory";
 import {
+  fetchRetry,
   isFree,
   keptRow,
   letGo,
@@ -211,7 +212,7 @@ export function StartRows({
 }
 
 function Row({
-  row: { stage, holds, message },
+  row,
   words,
   blocked,
   open,
@@ -230,6 +231,7 @@ function Row({
   dismiss: () => void;
 }) {
   const id = useId();
+  const { stage, holds, message } = row;
   const { state } = stage;
   const isWrong = state === "failed" || state === "refused";
   const back = (
@@ -263,7 +265,7 @@ function Row({
             Open
           </Button>
         )}
-        {state === "failed" && stage.again && (
+        {fetchRetry(row) && (
           <Button variant="quiet" size="small" aria-describedby={id} onClick={again}>
             Start without fetching
           </Button>

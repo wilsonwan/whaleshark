@@ -165,6 +165,36 @@ describe("Projects page", () => {
       return { source, user, panel, press, save };
     }
 
+    test("command and variable drafts follow a folder into Archived and back", async () => {
+      const { user, source, dialog, open } = await openAlpha();
+      const page = within(dialog);
+      const alpha = source.getState()!.projects[0]!;
+      await open();
+      await user.click(await screen.findByRole("menuitemcheckbox", { name: "Commands" }));
+      await user.click(page.getByRole("button", { name: "Add command" }));
+      await user.type(page.getByLabelText("Command"), "make test");
+      await open();
+      await user.click(await screen.findByRole("menuitemcheckbox", { name: "Variables" }));
+      await user.click(page.getByRole("button", { name: "Add variable" }));
+      await user.type(page.getByLabelText("Value"), "preview");
+
+      const drafts = (name: string) => {
+        const group = within(page.getByRole("region", { name }));
+        expect(group.getByLabelText<HTMLInputElement>("Command").value).toBe("make test");
+        expect(group.getByLabelText<HTMLInputElement>("Value").value).toBe("preview");
+      };
+      act(() => source.put({ projects: [{ ...alpha, archived: true }] }));
+      drafts("Archived");
+      expect(document.activeElement).toBe(page.getByLabelText("Value"));
+      await user.click(page.getByRole("button", { name: "Bring back" }));
+      drafts("Folders");
+      await open();
+      await user.click(await screen.findByRole("menuitem", { name: "Archive folder" }));
+      drafts("Archived");
+      act(() => source.put({ projects: [alpha] }));
+      drafts("Folders");
+    });
+
     test("a refused command save keeps the draft for retry with the updated list", async () => {
       const { source, user, panel, press, save } = await openCommands();
       await press("Add command");

@@ -625,19 +625,20 @@ describe("session commands", () => {
 });
 
 describe("second steps", () => {
-  async function twoComputers(saved?: string) {
+  async function twoComputers(saved?: string, folders?: Record<string, Entity[]>) {
     const { user, workspace, computers } = openApp(["Kiln", "Lamp"], (all) => {
       if (saved)
         new Draft({ machine: all[0]!.connection, session: newSessionKey }).update({ text: saved });
       for (const one of all) {
         const name = one.name.toLowerCase();
+        const data = { name, path: "/" + name };
         one.answers["directory.subscribe"] = () => ({
           epoch: "e",
           seq: 1,
           reset: true,
           entities: [
             machine(one.name, 1),
-            { kind: "project", id: "p1", seq: 1, data: { name, path: "/" + name } },
+            ...(folders?.[one.name] ?? [{ kind: "project", id: "p1", seq: 1, data }]),
           ],
         });
         one.answers["agents.list"] = () => ({ agents: [agent("fake", "Fake")] });
@@ -768,6 +769,42 @@ describe("second steps", () => {
     await user.keyboard("{Enter}");
     expect(options(dialog, "Folders")).toEqual(["whaleshark"]);
   });
+
+  test.each([
+    ["Search", "Atlas", "Lamp"],
+    ["New session in…", "Atlas tools", "Kiln"],
+  ])(
+    "%s keeps the second checkout separate when the joined one is archived",
+    async (step, folder, computer) => {
+      const checkout = (id: string, name: string, archived = false): Entity => ({
+        kind: "project",
+        id,
+        seq: 1,
+        data: {
+          name,
+          path: "/work/" + id,
+          sharedKey: "github.com/acme/atlas",
+          ...(archived && { archived: true }),
+        },
+      });
+      const { user } = await twoComputers(undefined, {
+        Kiln: [checkout("p1", "Old location", true), checkout("p2", "Atlas tools")],
+        Lamp: [checkout("p3", "Atlas")],
+      });
+      const dialog = await openPalette(user);
+      if (step === "New session in…") {
+        await user.paste("new session in");
+        await user.keyboard("{Enter}");
+      }
+      await user.paste("atlas");
+      expect(options(dialog, "Folders")).toEqual(["Atlas", "Atlas tools"]);
+      const choices = within(within(dialog).getByRole("group", { name: "Folders" }));
+      await user.click(choices.getByText(folder));
+      await closed();
+      expect(screen.getByRole("combobox", { name: "Connection" }).textContent).toContain(computer);
+      expect(screen.getByRole("combobox", { name: "Folder" }).textContent).toContain(folder);
+    },
+  );
 
   test("New session in… lists projects, Backspace steps back, and choosing one starts there", async () => {
     const { user } = start();

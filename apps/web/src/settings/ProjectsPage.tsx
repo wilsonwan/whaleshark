@@ -25,7 +25,16 @@ import { ProjectCommands } from "./ProjectCommands";
 import { ProjectVariables } from "./ProjectVariables";
 import { ProjectWorktrees } from "./ProjectWorktrees";
 import { Ellipsis, FolderPlus } from "lucide-react";
-import { Activity, useEffect, useId, useRef, useState } from "react";
+import {
+  Activity,
+  type ReactElement,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { createPortal } from "react-dom";
 import {
   hasFeature,
   joinProjects,
@@ -64,6 +73,40 @@ function AddProjectButton() {
       Add folder…
     </Button>
   );
+}
+
+interface FolderPlace {
+  slot?: HTMLDivElement;
+  focused?: HTMLElement;
+}
+
+function FolderRow({ row, place }: { row: ReactElement; place: FolderPlace }) {
+  const [host] = useState(() => document.createElement("div"));
+  const previous = useRef(place);
+  useLayoutEffect(() => {
+    const { focused } = previous.current;
+    previous.current = place;
+    if (!place.slot || host.parentNode === place.slot) return;
+    place.slot.append(host);
+    focused?.focus({ preventScroll: true });
+  }, [host, place]);
+  return createPortal(row, host);
+}
+
+function folderPlace(row: ReactElement) {
+  const place: FolderPlace = {};
+  const attach = (slot: HTMLDivElement | null) => {
+    if (!slot) return;
+    place.slot = slot;
+    return () => {
+      const focused = slot.ownerDocument.activeElement;
+      if (focused instanceof HTMLElement && slot.contains(focused)) place.focused = focused;
+    };
+  };
+  return {
+    slot: <div key={row.key} ref={attach} />,
+    content: <FolderRow key={row.key} row={row} place={place} />,
+  };
 }
 
 export function ProjectsPage() {
@@ -143,7 +186,8 @@ export function ProjectsPage() {
               />
             </SourceProvider>
           ));
-  const archived = rows(true);
+  const active = rows(false).map(folderPlace);
+  const archived = rows(true).map(folderPlace);
   return (
     <SettingsPageBody>
       {source.forMachine ? (
@@ -169,7 +213,7 @@ export function ProjectsPage() {
           {projects.length === 0 && (
             <p className="px-3.5 py-1.5 text-small text-muted">No folders</p>
           )}
-          {rows(false)}
+          {active.map(({ slot }) => slot)}
           {projects.length > 0 && (
             <p className="px-3.5 py-1.5 text-small text-muted">
               Agents run what a trusted folder brings along: its own settings, hooks and MCP
@@ -177,7 +221,10 @@ export function ProjectsPage() {
             </p>
           )}
         </SettingsGroup>
-        {archived.length > 0 && <SettingsGroup title="Archived">{archived}</SettingsGroup>}
+        {archived.length > 0 && (
+          <SettingsGroup title="Archived">{archived.map(({ slot }) => slot)}</SettingsGroup>
+        )}
+        {[...active, ...archived].map(({ content }) => content)}
       </div>
       {chosen !== null && <FromOtherComputers machine={chosen} entries={all} />}
     </SettingsPageBody>
