@@ -419,6 +419,7 @@ export function ConnectionsPage() {
     name: row.name,
     serverId: row.serverId,
     route: row.route,
+    destinationVersion: row.entry?.destinationVersion ?? row.route,
     address: row.entry && sshAddress(row.entry),
     active: row.active,
     connected: row.active && row.state.state === "connected",

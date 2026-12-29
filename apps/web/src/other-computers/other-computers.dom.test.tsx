@@ -11,7 +11,14 @@ import type { JoinResult } from "../machines";
 import { ownKept, readSavedSetting, writeSavedSetting } from "../saved-settings";
 import { createWorkspace, openSettings, renderApp } from "../test/app";
 import { useFastClock } from "../test/fast-clock";
-import { fakeMachines, forgeId, localSummary, sshState, sshSummary } from "../test/machines";
+import {
+  anvilId,
+  fakeMachines,
+  forgeId,
+  localSummary,
+  sshState,
+  sshSummary,
+} from "../test/machines";
 import { connectedState, fakeServer, machine, type FakeServer } from "../test/server";
 import { restoreRealTimers } from "../test/timers";
 import { AccessCards } from "./AccessCards";
@@ -129,7 +136,7 @@ test("Connect with access asks nothing", async () => {
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Connect to Kiln" })).toBeNull());
 });
 
-test("Pair again asks for access to a saved computer without removing the connection", async () => {
+test("Pair again asks for access on the chosen one of two connections to the same server", async () => {
   useFastClock();
   const { user, machines, join, local } = await openConnections(
     [kiln],
@@ -144,6 +151,7 @@ test("Pair again asks for access to a saved computer without removing the connec
   await act(async () =>
     machines.set([
       localSummary(connectedState(1, "1.0.0", [otherComputersFeature])),
+      sshSummary(anvilId, "Other way", undefined, { serverId: kiln.id, active: false }),
       sshSummary(forgeId, "Kiln", ended, { serverId: kiln.id }),
     ]),
   );
@@ -159,7 +167,7 @@ test("Pair again asks for access to a saved computer without removing the connec
   await waitFor(() => expect(yes.disabled).toBe(false), { timeout: 2000 });
   await user.click(yes);
   await waitFor(() => expect(machines.mocks.retry).toHaveBeenCalledExactlyOnceWith(forgeId));
-  expect(join).toHaveBeenCalledExactlyOnceWith(kiln, "let-in", expect.any(String));
+  expect(join).toHaveBeenCalledExactlyOnceWith(kiln, "let-in", expect.any(String), forgeId);
   expect(machines.mocks.remove).not.toHaveBeenCalled();
 });
 

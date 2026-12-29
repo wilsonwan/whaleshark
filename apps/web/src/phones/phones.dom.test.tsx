@@ -617,7 +617,7 @@ test("a reconnect during sign-out cannot replay it or make a late reply count as
 test("all saved computers are named, independent and retried only on request where offline", async () => {
   const here = connectedState(1, "0.8.0", canSignOut);
   const forge = sshSummary(forgeId, "Forge", connectedState(1, "0.8.0", canSignOut, forgeId));
-  const away = sshSummary(anvilId, "Anvil", undefined, { active: false });
+  const away = sshSummary(anvilId, "Anvil", undefined, { route: 3, destinationVersion: 3 });
   const machines = fakeMachines([localSummary(here), forge, away]);
   const fake = fakeServer(here);
   const { user } = renderApp({
@@ -672,7 +672,13 @@ test("all saved computers are named, independent and retried only on request whe
     expect.stringMatching(/Anvil.*Offline/),
   ]);
   await act(async () => local.replyTo("phones.signOutOthers", result(signedOut)));
-  const back = sshSummary(anvilId, "Anvil", connectedState(2, "0.8.0", canSignOut, anvilId));
+  const disconnected = { ...away, active: false, route: 4 };
+  await act(async () => machines.set([localSummary(here), forge, disconnected]));
+  const back = {
+    ...disconnected,
+    active: true,
+    state: connectedState(2, "0.8.0", canSignOut, anvilId),
+  };
   await act(async () => machines.set([localSummary(here), forge, back]));
   await flush();
   const anvil = machines.fake(anvilId);
@@ -692,6 +698,7 @@ test("all saved computers are named, independent and retried only on request whe
 test.each([
   ["address", { host: "elsewhere.example" }],
   ["route", { route: 2 }],
+  ["destination", { destinationVersion: 2 }],
   ["server", { serverId: "22222222-2222-4222-8222-222222222222" }],
 ] as const)(
   "retry requires fresh confirmation after a saved computer changes its %s",
@@ -700,6 +707,7 @@ test.each([
     const away = sshSummary(anvilId, "Anvil", undefined, {
       active: false,
       route: 1,
+      ...(change === "destination" && { destinationVersion: 1 }),
       ...(change === "server" && { serverId: "11111111-1111-4111-8111-111111111111" }),
     });
     const machines = fakeMachines([localSummary(here), away]);

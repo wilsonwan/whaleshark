@@ -49,6 +49,7 @@ export interface MachineSummary {
   /** False after Disconnect, when the app keeps no link. */
   active: boolean;
   route?: number;
+  destinationVersion?: number;
   selection?: number;
   state: MachineState;
   activity?: "idle" | "busy" | "unknown";
@@ -141,7 +142,12 @@ export interface DesktopMachines {
   /** This app's name and the public key it asks for access with. Absent from older apps. */
   device?(): Promise<{ name: string; key: string } | undefined>;
   /** Connects to a computer of the list where this app gets in. Absent from older apps. */
-  join?(listed: ListedComputer, way: JoinWay, attempt?: string): Promise<JoinResult>;
+  join?(
+    listed: ListedComputer,
+    way: JoinWay,
+    attempt?: string,
+    savedMachine?: string,
+  ): Promise<JoinResult>;
   cancelJoin?(id: string, attempt: string): void;
   /**
    * Lets the hub lead to the computers that this app does not reach itself, or ends that with null.
@@ -264,14 +270,11 @@ function readSummary(value: unknown): MachineSummary | undefined {
   if (isMachineIcon(summary.icon)) read.icon = summary.icon;
   const serverId = serverIdSchema.safeParse(summary.serverId);
   if (serverId.success) read.serverId = serverId.data;
-  if (typeof summary.route === "number" && Number.isSafeInteger(summary.route) && summary.route > 0)
-    read.route = summary.route;
-  if (
-    typeof summary.selection === "number" &&
-    Number.isSafeInteger(summary.selection) &&
-    summary.selection > 0
-  )
-    read.selection = summary.selection;
+  for (const field of ["route", "destinationVersion", "selection"] as const) {
+    const number = summary[field];
+    if (typeof number === "number" && Number.isSafeInteger(number) && number > 0)
+      read[field] = number;
+  }
   if (summary.activity === "idle" || summary.activity === "busy" || summary.activity === "unknown")
     read.activity = summary.activity;
   if (Number.isSafeInteger(summary.failedAttempts))
@@ -407,7 +410,7 @@ export function readMachines(
             return undefined;
           }
         },
-        join: async (...args: [ListedComputer, JoinWay, string?]) => {
+        join: async (...args: [ListedComputer, JoinWay, string?, string?]) => {
           try {
             return readJoin(await (join as (...args: unknown[]) => unknown).apply(source, args));
           } catch {

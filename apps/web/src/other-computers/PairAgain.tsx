@@ -13,7 +13,13 @@ export function PairAgain({ machine }: { machine: string }) {
   return (
     <div>
       <Button onClick={() => setAsking(true)}>Pair again</Button>
-      {asking ? <ConnectDialog computers={[computer]} onClose={() => setAsking(false)} /> : null}
+      {asking ? (
+        <ConnectDialog
+          computers={[computer]}
+          savedMachine={machine}
+          onClose={() => setAsking(false)}
+        />
+      ) : null}
     </div>
   );
 }

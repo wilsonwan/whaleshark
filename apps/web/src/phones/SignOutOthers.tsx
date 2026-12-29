@@ -6,12 +6,12 @@ import { Button } from "../ui/Button";
 import { Dialog, DialogClose } from "../ui/Dialog";
 import type { ComputerPhones } from "./context";
 
-type Target = Pick<ComputerPhones, "id" | "name" | "serverId" | "route" | "address">;
-const targetOf = ({ id, name, serverId, route, address }: Target): Target => ({
+type Target = Pick<ComputerPhones, "id" | "name" | "serverId" | "destinationVersion" | "address">;
+const targetOf = ({ id, name, serverId, destinationVersion, address }: Target): Target => ({
   id,
   name,
   serverId,
-  route,
+  destinationVersion,
   address,
 });
 type Progress = Target &
@@ -25,7 +25,7 @@ type Progress = Target &
 async function signOut(target: Target, computer?: ComputerPhones): Promise<Progress> {
   if (
     !computer ||
-    computer.route !== target.route ||
+    computer.destinationVersion !== target.destinationVersion ||
     computer.address !== target.address ||
     (target.serverId && target.serverId !== computer.serverId)
   )

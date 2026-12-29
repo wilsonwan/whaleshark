@@ -160,10 +160,11 @@ export function createOtherComputers({
     },
     hide: (id: string) => list.hide(id),
     forget: (id: string) => list.forget(id),
-    connect: (computers: readonly ListedComputer[]): Connecting =>
+    connect: (computers: readonly ListedComputer[], savedMachine?: string): Connecting =>
       connectTo(computers, {
         links,
         desktop,
+        savedMachine,
         compareFirst: computers.some(
           ({ id }) => changed.has(id) || machines().some((row) => row.serverId === id),
         ),

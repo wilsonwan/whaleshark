@@ -21,6 +21,7 @@ export interface Computer {
   name: string;
   serverId?: string;
   route?: number;
+  destinationVersion?: number;
   address?: string;
   active?: boolean;
   connected: boolean;

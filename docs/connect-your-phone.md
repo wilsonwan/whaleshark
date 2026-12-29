@@ -238,9 +238,9 @@ again to use that route. Their saved computers and local data stay in place.
 
 - Check the result for each computer. Connect to any that were offline, update older servers and
   fix any reported problem with the keys file or disconnect. Press **Try again**. Only computers
-  where the request failed are tried again. Reconnecting by itself never repeats the request.
-  If a saved connection changed, check where it leads and choose **Sign out other devices**
-  again to confirm the new list.
+  where the request failed are tried again, even after **Disconnect** and **Connect**.
+  Reconnecting by itself never repeats the request. If you changed where a saved connection
+  leads, check the new destination and choose **Sign out other devices** again to confirm the list.
   An older server can still list devices and remove one pairing at a time.
 - **Added by hand** means access is managed separately. These connections appear while connected.
   A key may also be on a line you added yourself, even after you remove its pairing. Check
@@ -252,8 +252,9 @@ again to use that route. Their saved computers and local data stay in place.
 
 If the app tells you the pairing ended, you can grant access again. On Android, choose **Scan a
 code** on the connection page and [use a new code](#1-add-the-computer). On a computer, use
-**Pair again** when another connection can pass the request on. After approval the saved
-connection uses the app's key. You can also follow the instructions to connect by hand.
+**Pair again** when another connection can pass the request on. After approval, only the saved
+connection you chose switches to the app's key. Other connections to the same computer keep
+their settings. You can also follow the instructions to connect by hand.
 
 ## A Windows computer
 
