@@ -5,6 +5,7 @@ import { failed, ok, SourceProvider, type Outcome } from "../sessions";
 import { createMockSource, sampleSettings } from "../test/app";
 import { deferred } from "../test/agents";
 import { setupUser } from "../test/fast-clock";
+import { day, hour, minute, T0 } from "../test/sessions";
 import { computer, openUsage, pass, summary, together } from "./test-usage";
 import type { Report } from "./report";
 import { UsageWorkspace } from "./UsageWorkspace";
@@ -40,6 +41,55 @@ test("a late answer for an abandoned period cannot replace a newer reading or fi
   expect(screen.getByText("New month")).toBeTruthy();
   expect(request.mock.calls.map(([query]) => query.buckets?.length)).toEqual([7, 30, 7, 30]);
 });
+
+test.each([
+  [7, day],
+  [24, hour],
+  [24, hour + 5 * minute],
+] as const)(
+  "the %i chart buckets keep their dates when one computer refreshes %i ms later",
+  async (size, elapsed) => {
+    vi.useFakeTimers({ now: T0 });
+    const history = (cost: number): Report => {
+      const values = Array<[number, number]>(size).fill([0, 0]);
+      values[size - 1] = [50, cost * 1_000_000];
+      return { ...summary("Reef", cost), trend: [{ agent: "codex", values }] };
+    };
+    const coast = computer(),
+      bay = computer();
+    const slow = vi.spyOn(coast, "usageReport").mockResolvedValue(ok(history(2)));
+    const fast = vi.spyOn(bay, "usageReport").mockResolvedValue(ok(history(1)));
+    const { source } = together({ Coast: coast, Bay: bay });
+    const first = openUsage(source);
+    if (size === 24) click("24h");
+    await pass(0);
+    const late = answer();
+    slow.mockReturnValue(late.promise);
+    fast.mockResolvedValue(ok(history(4)));
+    vi.setSystemTime(T0 + elapsed);
+    if (size === 24) refresh();
+    else {
+      first.unmount();
+      openUsage(source);
+    }
+    const chart = screen.getByRole("slider");
+    const point = () => chart.getAttribute("aria-valuetext");
+    const previous = point()!.split(": Codex")[0]!;
+    expect(point()).toMatch(/Codex \$3$/);
+    await pass(0);
+    expect(point()).toMatch(/Codex \$4$/);
+    expect(point()).not.toContain(previous);
+    fireEvent.keyDown(chart, { key: "ArrowLeft" });
+    expect(point()).toMatch(/Codex \$2$/);
+    click("Tokens");
+    expect(point()).toMatch(/Codex 50$/);
+    click("Cost");
+    await act(async () => late.resolve(ok(history(3))));
+    expect(point()).toMatch(/Codex \$0$/);
+    fireEvent.keyDown(chart, { key: "End" });
+    expect(point()).toMatch(/Codex \$7$/);
+  },
+);
 
 test("a scanning computer contributes now, polls alone and leaves the other computer's error visible", async () => {
   vi.useFakeTimers();
@@ -109,6 +159,29 @@ test("one progress line distinguishes a scan from an unanswered computer", async
   await act(async () => pending.resolve(ok(summary("Shore"))));
   expect(screen.getByText("Figures so far. Reading history on Bay…")).toBe(progress);
   expect(screen.getByText("Shore")).toBeTruthy();
+});
+
+test("an empty remembered period shows its first new page without waiting for the second", async () => {
+  vi.useFakeTimers();
+  const source = computer();
+  const empty = summary("Empty", 0);
+  empty.rows = [];
+  empty.totals.turns = 0;
+  const later = answer();
+  vi.spyOn(source, "usageReport")
+    .mockResolvedValueOnce(ok(empty))
+    .mockResolvedValueOnce(ok({ ...summary("First"), next: 200 }))
+    .mockReturnValueOnce(later.promise);
+  const first = openUsage(source);
+  await pass(0);
+  expect(screen.getByText("No usage in this period")).toBeTruthy();
+  first.unmount();
+  openUsage(source);
+  await pass(0);
+  expect(screen.queryByText("First")).toBeTruthy();
+  expect(screen.getByText("1 session")).toBeTruthy();
+  await act(async () => later.resolve(ok(summary("Second"))));
+  expect(screen.getByText("Second")).toBeTruthy();
 });
 
 test("the first page shows the figures while the rest of the breakdown is in flight", async () => {

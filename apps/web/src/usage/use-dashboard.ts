@@ -55,10 +55,18 @@ function watch(
         machine.source,
         query,
         ({ report, error, unsupported, truncated }, more) => {
-          if (more && prior.report) return;
-          const waiting = report?.scanning && !report.totals.turns && prior.report?.totals.turns;
-          const dates = waiting ? prior.dates! : query.buckets;
-          if (waiting) report = { ...prior.report!, scanning: true };
+          const rows = prior.report?.rows.length ?? 0;
+          if (more && rows > 0) return;
+          let dates = query.buckets;
+          if (report?.scanning && prior.report) {
+            const empty = !report.totals.turns && prior.report.totals.turns > 0;
+            const partial = rows > 0 && (report.next !== null || report.rows.length < rows);
+            if (empty || partial) {
+              report = { ...prior.report, scanning: true };
+              dates = prior.dates!;
+              truncated = prior.truncated;
+            }
+          }
           if (report && !error) memory.keep(machine, period, { report, dates, truncated });
           publish({ machine, report, dates, truncated, pending: more, error, unsupported });
           if (!more) timer = setTimeout(read, report?.scanning ? 1500 : 300_000);

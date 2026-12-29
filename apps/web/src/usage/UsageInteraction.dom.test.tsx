@@ -8,7 +8,7 @@ import * as breakdown from "./breakdown";
 import * as dashboard from "./dashboard";
 import * as figures from "./report";
 import type { Report } from "./report";
-import { computer, openUsage, summary } from "./test-usage";
+import { computer, openUsage, pass, summary } from "./test-usage";
 import { UsageWorkspace } from "./UsageWorkspace";
 
 function many(): Report {
@@ -23,6 +23,11 @@ function many(): Report {
 
 function active(grid: HTMLElement) {
   return document.getElementById(grid.getAttribute("aria-activedescendant")!)!;
+}
+
+function page(data: Report, offset = 0): Report {
+  const end = offset + 200;
+  return { ...data, rows: data.rows.slice(offset, end), next: end < data.rows.length ? end : null };
 }
 
 test("the keyboard and search reach rows outside the view with their names, positions and values", async () => {
@@ -66,14 +71,9 @@ test("the keyboard and search reach rows outside the view with their names, posi
 test("ten pages keep the keyboard row in view when its rank changes and keep a focused search as rows shrink", async () => {
   const source = computer();
   let data = many();
-  const read = vi.spyOn(source, "usageReport").mockImplementation(async ({ offset = 0 }) => {
-    const end = offset + 200;
-    return ok({
-      ...data,
-      rows: data.rows.slice(offset, end),
-      next: end < data.rows.length ? end : null,
-    });
-  });
+  const read = vi
+    .spyOn(source, "usageReport")
+    .mockImplementation(async ({ offset }) => ok(page(data, offset)));
   openUsage(source);
   const grid = await screen.findByRole("grid");
   await waitFor(() => expect(grid.getAttribute("aria-rowcount")).toBe("2000"));
@@ -137,6 +137,37 @@ test("a background refresh keeps the page, the visible row and keyboard focus in
   expect(page.scrollTop).toBe(120);
   expect(document.activeElement).toBe(grid);
   expect(grid.getAttribute("aria-rowcount")).toBe("2001");
+});
+
+test("a scan with only one page keeps the row being read until the new breakdown is ready", async () => {
+  vi.useFakeTimers();
+  const source = computer();
+  const data = many();
+  const read = vi
+    .spyOn(source, "usageReport")
+    .mockImplementation(async ({ offset }) => ok(page(data, offset)));
+  const first = openUsage(source);
+  await pass(0);
+  first.unmount();
+  read.mockResolvedValueOnce(ok({ ...page(data), scanning: true }));
+  openUsage(source);
+  const grid = screen.getByRole("grid");
+  grid.focus();
+  const top = 1499 * 48;
+  grid.scrollTop = top;
+  fireEvent.scroll(grid);
+  const row = screen.getByTitle("Reef 1499");
+  await pass(0);
+  expect(screen.getByText(/Reading history/)).toBeTruthy();
+  expect(grid.getAttribute("aria-rowcount")).toBe("2000");
+  expect(active(grid).contains(row)).toBe(true);
+  data.sessions = 2;
+  await pass(1500);
+  expect(screen.getByText("2 sessions")).toBeTruthy();
+  expect(screen.queryByText(/Reading history/)).toBeNull();
+  expect(active(grid).contains(row)).toBe(true);
+  expect(grid.scrollTop).toBe(top);
+  expect(document.activeElement).toBe(grid);
 });
 
 test("a graph hover, a metric change and an unrelated edit leave unchanged work alone", async () => {

@@ -3,7 +3,7 @@ import { UpdateHere } from "../connection";
 import { useSource } from "../sessions";
 import { listNames } from "../settings";
 import { useSavedSetting } from "../saved-settings";
-import { accounts } from "./dashboard";
+import { accounts, chartData } from "./dashboard";
 import { plansLook, useAgentNames } from "./looks";
 import type { Query } from "./report";
 import { UsageCharts, UsageChartsPending } from "./UsageCharts";
@@ -57,12 +57,10 @@ export const UsagePanel = memo(function UsagePanel({
   const period = useMemo(() => (limits ? null : { days, agent, by }), [limits, days, agent, by]);
   const { parts, stale } = useDashboard(machines, period, refresh + spent, answers, idle);
   const nameOf = useAgentNames();
-  const reports = useMemo(() => parts.flatMap((part) => part.report ?? []), [parts]);
-  const dates =
-    parts.find((p) => p.report && !p.pending)?.dates ?? parts.find((p) => p.report)?.dates;
+  const { reports, dates } = useMemo(() => chartData(parts), [parts]);
   const readings = parts
     .flatMap((part) => part.readings ?? [])
-    .filter((r) => r.entry.choice !== "no" && (!agent || r.entry.agent === agent));
+    .filter((r) => !agent || r.entry.agent === agent);
   const plans = accounts(readings, nameOf);
   const failures = readings.filter((r) => r.entry.state === "failed");
   const errors = parts.filter((part) => part.error || part.truncated);
@@ -154,7 +152,7 @@ export const UsagePanel = memo(function UsagePanel({
           ) : (
             <UsageCharts
               reports={reports}
-              dates={dates!}
+              dates={dates}
               showTokens={metric === "Tokens"}
               by={by}
               group={group}

@@ -13,14 +13,15 @@ export const providers = new Map(
 );
 /** The usual name of an agent. */
 export const agentName = (id: string) => providers.get(id) ?? id;
+const hour = 3_600_000;
 export function range(days: number, now = Date.now()) {
   const { since, until } = interval(days, now);
-  const first = days === 1 ? until - 86400000 : since;
+  const first = days === 1 ? until - 24 * hour : since;
   return {
     since: first,
     until,
     buckets: Array.from({ length: days === 1 ? 24 : days }, (_, i) => {
-      if (days === 1) return first + i * 3600000;
+      if (days === 1) return first + i * hour;
       const date = new Date(first);
       return date.setDate(date.getDate() + i);
     }),
@@ -113,6 +114,30 @@ export function windowName(agent: string, w: LimitWindow) {
   if (!w.scope || period.includes(w.scope)) return period;
   return w.scope + " · " + period;
 }
+
+export function chartData(parts: { report?: Report; dates?: number[] }[]) {
+  const dated = parts.flatMap(({ report, dates }) => (report && dates ? [{ report, dates }] : []));
+  const dates = dated.reduce<number[]>(
+    (latest, part) => (!latest.length || part.dates[0]! > latest[0]! ? part.dates : latest),
+    [],
+  );
+  const reports = dated.map(({ report, dates: from }): Report => {
+    if (!report.trend || from[0] === dates[0]) return report;
+    const offset =
+      dates.length === 24 ? Math.round((dates[0]! - from[0]!) / hour) : from.indexOf(dates[0]!);
+    if (offset === 0) return report;
+    if (offset < 0 || offset >= dates.length) return { ...report, trend: [] };
+    return {
+      ...report,
+      trend: report.trend.map(({ agent, values }) => ({
+        agent,
+        values: values.map((_, i) => values[i + offset] ?? [0, 0]),
+      })),
+    };
+  });
+  return { reports, dates };
+}
+
 export function trends(reports: Report[], size: number, tokens: boolean) {
   const values = new Map<string, number[]>();
   for (const report of reports)

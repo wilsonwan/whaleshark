@@ -125,6 +125,41 @@ test("a refusal clears a previous plan and ignores a late limits answer", async 
   expect(screen.getByText("No plan limits reported")).toBeTruthy();
 });
 
+test("a refusal replaces the old plan with the allowance reported by a running session", async () => {
+  writeSavedSetting("usage.figures", "Limits");
+  const source = computer();
+  const fresh = pending();
+  vi.spyOn(source, "usageLimits")
+    .mockResolvedValueOnce(ok({ agents: [account("codex", "Old plan")] }))
+    .mockReturnValueOnce(fresh.promise);
+  const first = openUsage(source);
+  await screen.findByRole("button", { name: "Reset" });
+  first.unmount();
+  openUsage(source);
+  expect(screen.getByText("Previous reading")).toBeTruthy();
+  const window = {
+    id: "own",
+    label: "Session",
+    percentUsed: 60,
+    scope: null,
+    resetsAt: null,
+    lengthMs: null,
+  };
+  const own: AgentLimits = {
+    agent: "codex",
+    state: "ok",
+    choice: "no",
+    readAt: Date.now(),
+    message: null,
+    spendReset: false,
+    limits: { plan: null, banked: null, windows: [window] },
+  };
+  await act(async () => fresh.resolve(ok({ agents: [own] })));
+  expect(screen.queryByText("Old plan")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Reset" })).toBeNull();
+  expect(screen.getByText("40% left")).toBeTruthy();
+});
+
 test("refreshing during confirmation retires the old reset without spending it", async () => {
   writeSavedSetting("usage.figures", "Limits");
   const source = computer();
