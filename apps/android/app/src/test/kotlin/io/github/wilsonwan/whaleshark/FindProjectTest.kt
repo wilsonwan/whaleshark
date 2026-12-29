@@ -1,5 +1,8 @@
 package io.github.wilsonwan.whaleshark
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
@@ -134,6 +137,16 @@ class FindProjectTest : ShellFixture() {
 
     private fun TestScope.type(text: String) {
         tag("find").performTextReplacement(text)
+        settle()
+    }
+
+    private fun TestScope.paste(text: String) {
+        compose.runOnUiThread {
+            compose.activity
+                .getSystemService(ClipboardManager::class.java)
+                .setPrimaryClip(ClipData.newPlainText("copied", text))
+        }
+        tag("find").performSemanticsAction(SemanticsActions.PasteText)
         settle()
     }
 
@@ -304,6 +317,41 @@ class FindProjectTest : ShellFixture() {
         assertEquals(
             buildJsonObject { put("url", "https://github.com/sample/buoy.git") },
             fake.params("projects.clone").single(),
+        )
+    }
+
+    @Test
+    fun aCloneCommandShowsAndClonesTheRepositoryInIt() = runTest {
+        val command = "git clone -b fix/tides https://github.com/sample/buoy.git my-copy"
+        val fake = openAdding {
+            answers("forge.repository") {
+                buildJsonObject {
+                    put("repository", repository("buoy", description = "Finds buoys"))
+                }
+            }
+        }
+        paste("$command\n")
+        pause()
+        said("Clone into ~/projects").assertExists()
+        assertEquals(JsonPrimitive("buoy"), fake.params("forge.repository").single()["name"])
+        row("buoy").assertTextContains("Finds buoys")
+        tag("find").assertTextContains(command, substring = true)
+        compose.activityRule.scenario.recreate()
+        awaitTag("find")
+        settle()
+        tag("find").assertTextContains(command, substring = true)
+        fake.failNext("projects.clone", "network_failed", "GitHub could not be reached.")
+        row("buoy").performClick()
+        settle()
+        compose.onNodeWithText("GitHub could not be reached.").assertExists()
+        type("gh repo clone sample/tide-tables")
+        compose.onNodeWithText("GitHub could not be reached.").assertDoesNotExist()
+        type(command)
+        row("buoy").performClick()
+        settle()
+        assertEquals(
+            List(2) { buildJsonObject { put("url", "https://github.com/sample/buoy.git") } },
+            fake.params("projects.clone"),
         )
     }
 
@@ -686,11 +734,17 @@ class FindProjectTest : ShellFixture() {
     }
 
     @Test
-    fun anOlderServerGetsTheAddressAlone() = runTest {
+    fun anOlderServerGetsTheAddressAlone() = anOlderServerGetsTheAddressOf("sample/tide-tables")
+
+    @Test
+    fun anOlderServerGetsTheAddressInACloneCommand() =
+        anOlderServerGetsTheAddressOf("gh repo clone sample/tide-tables -- --depth 1")
+
+    private fun anOlderServerGetsTheAddressOf(text: String) = runTest {
         val fake = openAdding(features = emptyList())
         type("game")
         tag("make-folder").assertDoesNotExist()
-        type("sample/tide-tables")
+        type(text)
         pause()
         assertTrue(fake.params("forge.repositories").isEmpty())
         assertTrue(fake.params("projects.repositories").isEmpty())

@@ -2,6 +2,7 @@ import { renameSync, rmSync, writeFileSync } from "node:fs";
 import {
   accessNumberExamples,
   agentPreferencesSaveExample,
+  cloneCommandExamples,
   forgeCommentFooter,
   eventExamples,
   forEveryDeviceExamples,
@@ -410,6 +411,7 @@ export function exportText(source: ExportSource = packageSource): string {
       "https://example.test/?scope=a|b",
     ].map((address) => ({ address, valid: setupLinkSchema.safeParse(address).success })),
     accessNumbers: accessNumberExamples,
+    cloneCommands: cloneCommandExamples,
     keyShapes: keyShapeExamples,
     hiddenKeys: hiddenKeyExamples,
     nextTimes: nextTimeExamples,
