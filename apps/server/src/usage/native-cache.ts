@@ -208,6 +208,10 @@ export class NativeCache {
     }
   }
 
+  canSave(agent: string) {
+    return this.#allowed(agent) && !!this.#open(true);
+  }
+
   expiryPages(agent: string, path: string, writable: () => boolean): ExpiryPages {
     return {
       append: (part, bits) => {
@@ -379,9 +383,10 @@ export class NativeCache {
           count += block.rows.length;
         }
         for (const row of file.tail?.values() ?? []) if (row) oldest = Math.min(oldest, row.at);
+        const cursor = file.cursor?.expired.overflowed ? undefined : file.cursor;
         const header: Header = {
           stamp: file.stamp,
-          cursor: file.cursor && { ...file.cursor, expired: file.cursor.expired.save() },
+          cursor: cursor && { ...cursor, expired: cursor.expired.save() },
           since: file.since,
           oldest: oldest === Infinity ? null : oldest,
           tail: file.tail && [...file.tail],

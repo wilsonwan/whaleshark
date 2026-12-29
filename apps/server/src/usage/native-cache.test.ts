@@ -693,6 +693,102 @@ test("reading old history does not accumulate expired request IDs in the parser"
   expect(await log.expired.overlaps(next.rows, new AbortController().signal)).toBe(false);
 });
 
+test("folder searches resume after two million expired requests without saving them", async () => {
+  answers.pi = undefined;
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  vi.spyOn(UsageLog.prototype, "parse").mockImplementationOnce(function (this: UsageLog) {
+    for (let i = 0; i < 2_000_000; i++) this.expired.add("p:archived-" + i);
+  });
+  write(
+    pi("archived-prefix", now - 92 * day) +
+      '{"type":"session","id":"p","cwd":"/reef"}\n' +
+      pi("first", now - 92 * day, 1) +
+      pi("second", now - 92 * day, 2),
+  );
+  await reader.snapshot("folders");
+  await vi.waitFor(async () => expect((await reader.snapshot("folders")).scanning).toBe(false));
+  for (let i = 0; i < 4; i++) {
+    clearAccess();
+    const before = statSync(path).size;
+    appendFileSync(path, pi("fresh-" + i, now + i));
+    clock.mockReturnValue(now + (i + 1) * 4000);
+    await vi.waitFor(async () => {
+      const result = await reader.snapshot("folders");
+      expect(result.scanning).toBe(false);
+      expect(result.rows).toHaveLength(i + 1);
+      expect(result.rows.at(-1)?.cwd).toBe("/reef");
+    });
+    expect(access.reads).toEqual([{ path, start: before - 256 }]);
+    expect(existsSync(cache)).toBe(false);
+  }
+  clearAccess();
+  const before = statSync(path).size;
+  appendFileSync(path, pi("first", now, 3));
+  clock.mockReturnValue(now + 20_000);
+  await vi.waitFor(async () => expect((await reader.snapshot("folders")).scanning).toBe(false));
+  expect(access.reads).toEqual([{ path, start: before - 256 }]);
+  expect(existsSync(cache)).toBe(false);
+  answers.pi = true;
+  await reader.refresh();
+  expect(reader.rows.map(({ input }) => input)).toEqual([3, 9, 9, 9, 9]);
+  restart();
+  appendFileSync(path, pi("second", now, 4));
+  await reader.refresh();
+  expect(reader.rows.map(({ input }) => input)).toEqual([3, 4, 9, 9, 9, 9]);
+});
+
+test("a compressed log with one current request needs no second pass when the filter fills", async () => {
+  path += ".zst";
+  mkdirSync(dirname(path), { recursive: true });
+  const text = pi("padding", now - 92 * day).repeat(110_000) + pi("current");
+  writeFileSync(path, zstdCompressSync(Buffer.from(text)));
+  await reader.refresh();
+  expect(reader.rows).toHaveLength(1);
+  expect(access.reads).toEqual([{ path, start: 0 }]);
+});
+
+test("a folder search still orders an old correction tied by another file after the filter fills", async () => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  write(
+    pi("padding", now - 92 * day).repeat(110_000) +
+      pi("a", now - 92 * day, 1, "shared") +
+      '{"type":"session","id":"p","cwd":"/reef"}\n' +
+      pi("b", now, 2),
+  );
+  writeFileSync(
+    join(dirname(path), "z.jsonl"),
+    '{"type":"session","id":"z","cwd":"/shoal"}\n' + pi("a", now, 3, "shared"),
+  );
+  const folders = async () => {
+    const result = await reader.snapshot("folders");
+    expect(result.scanning).toBe(false);
+    return result.rows.map((row) => row.cwd);
+  };
+  expect(await vi.waitFor(folders)).toEqual(["/reef", "/shoal"]);
+  appendFileSync(path, pi("a", now + 1, 4, "shared"));
+  clock.mockReturnValue(now + 4000);
+  expect(await vi.waitFor(folders)).toEqual(["/shoal", "/reef"]);
+  expect(existsSync(cache)).toBe(false);
+  clearAccess();
+  const before = statSync(path).size;
+  appendFileSync(
+    path,
+    pi("a", now + 1, 7, "shared") +
+      pi("next", now + 2, 5) +
+      '{"type":"session","id":"p","cwd":"/shoal"}\n' +
+      pi("last", now + 2, 6),
+  );
+  clock.mockReturnValue(now + 8000);
+  expect(await vi.waitFor(folders)).toEqual(["/shoal", "/reef", "/reef", "/shoal"]);
+  expect(access.reads).toEqual([{ path, start: before - 256 }]);
+  await reader.refresh();
+  restart();
+  clearAccess();
+  await reader.refresh();
+  expect(reader.rows.map((row) => row.input)).toEqual([3, 2, 5, 6]);
+  expect(access.reads).toEqual([]);
+});
+
 test.each(["usage", "folders"] as const)(
   "a long expired prefix first read by %s stays out of the saved position and still orders corrections",
   async (first) => {

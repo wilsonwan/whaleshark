@@ -7,7 +7,7 @@ import { isWithin, systemSessionClock } from "../timeline.ts";
 import { NativeCache, type CacheLocation } from "./native-cache.ts";
 import { foldersOf, UsageFiles } from "./native-files.ts";
 import type { NativeUsage } from "./native-log.ts";
-import { markers, readFileUsage } from "./native-reader.ts";
+import { markers, readFileUsage, type Stamp } from "./native-reader.ts";
 import { AgentRows } from "./native-rows.ts";
 
 export function conversationRoot(
@@ -225,31 +225,36 @@ export class NativeHistory {
     ]);
     if (signal.aborted) return;
     reading.loaded = true;
+    const previous = data.rows;
     const changed = await data.prepare(files, since, signal, restored);
     if (signal.aborted) return;
+    const read = async (path: string, stamp: Stamp, restoreOrder = false) => {
+      try {
+        const { file, continued } = await readFileUsage(
+          agent,
+          path,
+          stamp,
+          since,
+          signal,
+          data.files.get(path),
+          data.has,
+          this.#cache?.expiryPages(agent, path, writable),
+          restoreOrder,
+        );
+        if (!signal.aborted) data.put(path, file, continued, since, restoreOrder);
+      } catch {
+        data.drop(path);
+      }
+    };
     if (changed.size) {
       checked();
       await setImmediate();
       let start = performance.now();
       for (const [path, stamp] of changed) {
         if (signal.aborted) return;
-        try {
-          const { file, continued } = await readFileUsage(
-            agent,
-            path,
-            stamp,
-            since,
-            signal,
-            data.files.get(path),
-            data.has,
-            this.#cache?.expiryPages(agent, path, writable),
-          );
-          if (signal.aborted) return;
-          data.put(path, file, continued, since);
-        } catch {
-          data.drop(path);
-        }
-        if (reading.persist && data.changes.size >= 64) await this.#save(reading);
+        await read(path, stamp);
+        if (reading.persist && !data.unindexed.size && data.changes.size >= 64)
+          await this.#save(reading);
         if (performance.now() - start >= 4) {
           await setImmediate();
           start = performance.now();
@@ -258,8 +263,25 @@ export class NativeHistory {
       if (signal.aborted) return;
       await data.finish(files, signal);
     }
-    if (reading.persist) await this.#save(reading);
-    else await this.#cache?.expire(agent, data.changes, since, signal);
+    const restore = async (paths: string[]) => {
+      if (!paths.length) return;
+      checked();
+      for (const path of paths) {
+        if (signal.aborted) return;
+        await read(path, data.files.get(path)!.stamp, true);
+      }
+      await data.finish(files, signal);
+    };
+    if (!reading.persist && data.unindexed.size && previous !== data.rows)
+      await restore(data.orderConflicts(false));
+    if (!reading.persist) await this.#cache?.expire(agent, data.changes, since, signal);
+    if (reading.persist && !signal.aborted) {
+      if (data.unindexed.size && (previous !== data.rows || data.changes.size))
+        await restore(
+          this.#cache?.canSave(agent) ? [...data.unindexed] : data.orderConflicts(true),
+        );
+      await this.#save(reading);
+    }
   }
 
   async #save({ agent, data, refused }: Reading) {

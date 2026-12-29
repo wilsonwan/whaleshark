@@ -17,6 +17,7 @@ function currentRow(file: FilePosition, key: string, row: NativeUsage | null, si
 export class RowBlock {
   keys: string[] = [];
   rows: NativeUsage[] = [];
+  uncertainOrder = false;
   oldest = Infinity;
   firstKey = "";
   lastKey = "";
@@ -37,6 +38,7 @@ export class RowBlock {
 
   revised(since: number, file: FilePosition, updates?: UsageRows) {
     const kept = new RowBlock();
+    kept.uncertainOrder = this.uncertainOrder;
     for (let i = 0; i < this.keys.length; i++) {
       const key = this.keys[i]!;
       const update = updates?.get(key);
@@ -51,6 +53,7 @@ export class RowBlock {
 export interface SavedFile extends FilePosition {
   since: number;
   blocks: RowBlock[];
+  uncertainTail?: boolean;
 }
 
 export interface CacheChange {
@@ -96,6 +99,7 @@ function expireTail(file: SavedFile, since: number) {
 export class AgentRows {
   files = new Map<string, SavedFile>();
   changes = new Map<string, CacheChange | undefined>();
+  unindexed = new Set<string>();
   rows: NativeUsage[] = [];
   #records = new Map<string, NativeUsage>();
   #ranges: KeyRange[] = [];
@@ -169,23 +173,28 @@ export class AgentRows {
       this.#edit(path, file);
       this.#rebuild = true;
     }
+    if (file.cursor?.expired.overflowed) this.unindexed.add(path);
   }
 
   drop(path: string) {
     this.files.delete(path);
+    this.unindexed.delete(path);
     this.changes.set(path, undefined);
     this.#rebuild = true;
   }
 
-  put(path: string, update: FileUsage, continued: boolean, since: number) {
+  put(path: string, update: FileUsage, continued: boolean, since: number, ordered = false) {
     const { stamp, tail, rows } = update;
     const previous = continued && this.files.get(path);
     const file: SavedFile = previous || { stamp, since, blocks: [] };
     if (!previous) {
+      this.unindexed.delete(path);
       this.files.set(path, file);
       this.changes.set(path, { file });
       this.#rebuild = true;
     }
+    if (update.cursor?.expired.overflowed) this.unindexed.add(path);
+    const uncertain = !ordered && this.unindexed.has(path);
     const { parts } = this.#edit(path, file);
     if (previous && (previous.tail || this.#overlaps(rows))) {
       this.#rebuild = true;
@@ -200,14 +209,16 @@ export class AgentRows {
     file.since = since;
     file.cursor = update.cursor;
     file.tail = tail;
+    file.uncertainTail = !!tail && uncertain;
     if (tail) this.#rebuild = true;
     const last = this.rows.at(-1)?.at ?? 0;
     for (const [key, value] of rows) {
       const row = currentRow(file, key, value, since);
       if (!row) continue;
       let block = file.blocks.at(-1);
-      if (!block || block.full) {
+      if (!block || block.full || block.uncertainOrder !== uncertain) {
         block = new RowBlock();
+        block.uncertainOrder = uncertain;
         file.blocks.push(block);
       }
       block.push(key, row);
@@ -237,6 +248,55 @@ export class AgentRows {
 
   #overlaps(rows: UsageRows) {
     for (const key of rows.keys()) if (this.has(key)) return true;
+    return false;
+  }
+
+  orderConflicts(usage: boolean) {
+    const first = new Map<string, number>();
+    const ties = new Set<number>();
+    let previous: number | undefined;
+    for (const { at, cwd } of this.rows) {
+      if (!usage) {
+        if (!cwd.startsWith("/") || first.has(cwd)) continue;
+        first.set(cwd, at);
+      }
+      if (at === previous) ties.add(at);
+      previous = at;
+    }
+    const paths: string[] = [];
+    if (ties.size) {
+      for (const path of this.unindexed) {
+        const file = this.files.get(path)!;
+        if (this.#needsOrder(file, ties, usage ? undefined : first)) paths.push(path);
+      }
+    }
+    return paths;
+  }
+
+  #needsOrder(file: SavedFile, ties: Set<number>, first?: Map<string, number>) {
+    const byTime = new Map<number, { cwd: string; pending: boolean; tied: boolean }>();
+    const check = (key: string, row: NativeUsage, pending: boolean) => {
+      const { at, cwd } = this.#records.get(key) ?? row;
+      if (!ties.has(at) || (first && first.get(cwd) !== at)) return false;
+      const other = byTime.get(at);
+      if (!other) {
+        byTime.set(at, { cwd, pending, tied: false });
+        return false;
+      }
+      other.pending ||= pending;
+      other.tied ||= !first || other.cwd !== cwd;
+      return other.pending && other.tied;
+    };
+    for (const { keys, rows, uncertainOrder } of file.blocks) {
+      for (let i = 0; i < keys.length; i++) {
+        const key = keys[i]!;
+        if (file.tail?.get(key) !== null && check(key, rows[i]!, uncertainOrder)) return true;
+      }
+    }
+    for (const [key, row] of file.tail ?? []) {
+      if (!row || file.blocks.some((block) => block.keys.includes(key))) continue;
+      if (check(key, row, !!file.uncertainTail)) return true;
+    }
     return false;
   }
 

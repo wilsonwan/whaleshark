@@ -29,6 +29,7 @@ export class ExpiredRequests {
   #count = 0;
   #store?: ExpiryPages;
   pages = 0;
+  overflowed = false;
 
   constructor(store?: ExpiryPages, saved?: SavedExpiry) {
     this.#store = store;
@@ -48,20 +49,21 @@ export class ExpiredRequests {
   }
 
   add(key: string) {
+    if (this.overflowed) return;
     let bits = this.#bits.at(-1);
     if (!bits || this.#count >= bits.length / 8) {
       if (bits && this.#store?.append(this.pages, bits)) {
         this.pages++;
         this.#bits.pop();
       }
-      if (!bits || this.#bits.length < memoryPages) {
-        bits = Buffer.alloc(bits ? Math.min(pageBytes, bits.length * 4) : 256);
-        this.#bits.push(bits);
-        this.#count = 0;
-      } else {
-        const first = this.#bits.findIndex((page) => page.length === pageBytes);
-        bits = this.#bits[first + (this.#count % (memoryPages - first))]!;
+      if (this.#bits.length === memoryPages) {
+        this.overflowed = true;
+        this.#bits = [];
+        return;
       }
+      bits = Buffer.alloc(bits ? Math.min(pageBytes, bits.length * 4) : 256);
+      this.#bits.push(bits);
+      this.#count = 0;
     }
     this.#count++;
     const digest = hash("sha256", key, "buffer");
@@ -71,7 +73,7 @@ export class ExpiredRequests {
     }
   }
 
-  /** A match may need a fresh read to recover the first position of a corrected request. */
+  /** After overflow this returns false. The caller must check tied positions separately. */
   async overlaps(rows: UsageRows, signal: AbortSignal) {
     if (!this.#bits.length || !rows.size) return false;
     const keys: Buffer[] = [];

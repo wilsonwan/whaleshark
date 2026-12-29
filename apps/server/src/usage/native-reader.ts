@@ -143,6 +143,7 @@ export async function readFileUsage(
   saved: FilePosition | undefined,
   known: (key: string) => boolean,
   store?: ExpiryPages,
+  restoreOrder = false,
 ): Promise<{ file: FileUsage; continued: boolean }> {
   const session =
     agent === "copilot"
@@ -158,7 +159,10 @@ export async function readFileUsage(
     return readLog(path, stamp, log, signal, cursor);
   };
   let cursor =
-    saved && stamp.identity === saved.stamp.identity && stamp.size > saved.stamp.size
+    !restoreOrder &&
+    saved &&
+    stamp.identity === saved.stamp.identity &&
+    stamp.size > saved.stamp.size
       ? saved.cursor
       : undefined;
   const retained = (key: string) => known(key) || !!saved?.tail?.has(key);
@@ -166,7 +170,7 @@ export async function readFileUsage(
     new UsageLog(agent, session, since, undefined, keep, new ExpiredRequests(pages));
   let log = cursor
     ? new UsageLog(agent, session, since, cursor.state, retained, cursor.expired)
-    : fresh();
+    : fresh(restoreOrder ? retained : undefined);
   let file = await read(log, cursor);
   if (cursor && !file) {
     signal.throwIfAborted();
@@ -175,8 +179,10 @@ export async function readFileUsage(
     file = await read(log);
   }
   if (!file) throw new Error("Cannot read usage log");
+  if (restoreOrder) return { file, continued: false };
   const { rows, tail } = file;
   if (
+    (!file.cursor && rows.size > 1 && log.expired.overflowed) ||
     (await log.expired.overlaps(rows, signal)) ||
     (tail && (await log.expired.overlaps(tail, signal)))
   ) {
