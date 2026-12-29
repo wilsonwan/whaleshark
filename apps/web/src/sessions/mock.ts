@@ -1,7 +1,9 @@
+import { giveFile } from "../ui/give-file";
 import { newKey } from "./message-key";
 import { mockMoves } from "./mock-moves";
 import { mockNetwork, type MockComputer } from "./mock-network";
 import { createMockForgeSource } from "../forge/mock-source";
+import { mockLibraries, type MockFile } from "./mock-library";
 import { mockMissions, type MockMission } from "./mock-missions";
 import { mockWebhooks } from "../webhooks";
 import { mockSchedules } from "../schedules/mock";
@@ -215,6 +217,8 @@ export interface MockSource extends SessionSource {
     it.
   */
   play(script: Script): () => void;
+  /** Adds a file to a mission as an agent does, in the place of one with its path. */
+  putFile(mission: string, file: MockFile): void;
 }
 
 export interface MockOptions {
@@ -518,6 +522,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   const holdTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const queues = new Map<string, readonly QueueEntry[]>(Object.entries(sample.queues ?? {}));
   const uploads = mockUploads(maxSessions * maxMessageAttachments);
+  const libraries = mockLibraries(uploads.bytesOf);
   for (const queue of queues.values()) {
     for (const entry of queue) uploads.mark(entry.attachments ?? [], "queued");
   }
@@ -2010,7 +2015,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       options.webhookHub,
     ),
     schedules: mockSchedules(shownAtFirst.find((s) => !s.parent && s.archivedAt === null)),
-    missions: mockMissions(options.missions),
+    missions: mockMissions(options.missions, libraries),
+    putFile: (mission, file) => libraries.put(mission, file),
     canSignInMcp: true,
     ...mockDiscovery(
       () => state.mcp!,
@@ -2094,7 +2100,17 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     upload: uploads.upload,
     uploadRecording: uploads.uploadRecording,
     readRecording: uploads.readRecording,
-    openMedia: async () => failed("This file is not available."),
+    readMedia: async (source, part) => libraries.read(source, part),
+    openMedia: async (source, name, version) => {
+      const part = { offset: 0, length: 0, ...(version !== undefined && { version }) };
+      const found = libraries.read(source, part);
+      if (!found.ok) return found;
+      const save = async () => {
+        giveFile(name, new Blob([found.value.file.bytes]));
+        return true;
+      };
+      return ok({ url: "", close: () => {}, save });
+    },
     readPicture: uploads.readPicture,
     readVideo: uploads.readVideo,
     send,

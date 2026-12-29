@@ -7,6 +7,8 @@ your own computers.
 
 - Your sessions, your settings and the list of your folders are kept on the computer with the server, in
   `~/.whaleshark`.
+- The [files of a project](projects.md#give-a-project-files) are kept there too, on the computer of that
+  project. The agents of its threads can read them. Removed ones stay there as well.
 - [Settings that are the same everywhere](same-settings-everywhere.md) are copied between your own
   computers by your app, and go nowhere else. Keys and passwords are not among them.
 - The text of a message you did not send stays on the device you wrote it on.

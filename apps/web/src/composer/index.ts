@@ -1,5 +1,6 @@
 export { AttachmentChips } from "./AttachmentChips";
-export { sizeText, blockedBy, withUploadSlot } from "./attachments";
+export { sizeText, blockedBy, sendFile, withUploadSlot } from "./attachments";
+export { useUndoTime } from "./removals";
 export { Composer } from "./Composer";
 export { EndButton, sendHints, sendWaits } from "./EndButton";
 export { activeRecording, finishBeforeSend } from "./dictate";

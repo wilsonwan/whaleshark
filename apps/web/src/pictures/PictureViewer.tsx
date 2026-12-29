@@ -15,7 +15,7 @@ export interface NamedPicture extends PictureRef {
   name: string;
 }
 
-interface Zoom {
+export interface Zoom {
   /** The width the picture is drawn at. */
   width: number;
   /** The point of the picture that stays in the middle, from 0 to 1 along each side. */
@@ -28,7 +28,8 @@ export function zoomedWidth(natural: number, whole: number) {
   return Math.max(natural, whole * 2);
 }
 
-function Stage({
+/** A picture that is seen whole, and larger after a press. Its parent is its frame. */
+export function Stage({
   url,
   name,
   zoom,

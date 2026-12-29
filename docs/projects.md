@@ -130,8 +130,12 @@ your phone, press **Overview** above the chat. That button also shows how many t
   computer, the goal and how many parts are done stand at the top. Below them you can answer the
   permissions and questions of all its sessions, and then come the
   [threads by their state](#threads).
-- **Rules**: your rules, and what the coordinator remembers. You can change both. On a computer, the
-  goal of a project without an end stands here.
+- **Context**: what every thread can use: the beginning of your rules, and below it the
+  [files of the project](#give-a-project-files). It is on a computer only, and not there while the
+  server of the project is too old for it.
+- **Rules**: your rules, and what the coordinator remembers. You can change both. On a computer, press
+  the card **Rules** in **Context**, or open the tab with **+**. The goal of a project without an end
+  stands here too.
 - **Scheduled**: the [automations](pull-requests-and-automations.md#automations) of the project, such
   as a check of the dependencies each Monday: when each one runs next, and how it went last. An
   automation stands here when a session of the project made it or gets its messages. To get one, ask
@@ -161,7 +165,7 @@ Press a thread to open its session, and the name of a group to fold or open it. 
 stays folded in that project, on this phone. **Resolved** and **Archived** are folded again each time
 the app starts. **Go back** from a session leads to where you opened it: the overview or the chat.
 
-The goal and the progress stand at the top of **Rules**. Once the goal is reached, **Threads** begins
+On your phone, the goal and the progress stand at the top of **Rules**. Once the goal is reached, **Threads** begins
 with how that was checked and what could come next.
 
 The sessions of a project stand only inside it, not among your own sessions. Search finds them.
@@ -181,6 +185,46 @@ A narrow window shows either the chat or the pane. The same button changes betwe
 The pane is equally wide in every project. Each project keeps for itself whether its pane is open,
 which tab you used and which thread was open. All of this stays on this device. A project whose pane
 was closed when the app ended opens with its list of threads.
+
+### Give a project files
+
+The tab **Context** holds files that every thread of the project can read, such as a brief, a logo or
+a table. Threads and the coordinator also put files there that others should have. The name of the
+thread then stands at the file.
+
+To add some, press **+** in the tab and choose **Files…** or **A folder…**, or drop them on the tab.
+They go into the folder that is open there. **New folder** makes an empty one.
+
+- A folder keeps its shape. Hidden files, `node_modules` and other folders of packages in it are left
+  out, and the app says how many.
+- The project keeps a copy of its own. When you change the file on your computer afterwards, the
+  project has the old one until you add it again.
+- If a file of that name is there already, the app asks whether the new one replaces it. A pin stays.
+- When the connection is lost, press **Go on** once it is back. Closing the app ends the adding, and
+  what was added stays.
+
+A project holds up to 500 files in 200 folders, 1 GiB together. One file can have up to 20 MiB. The
+line at the bottom of the tab says how much of it is used. Removed files do not count.
+
+**Folders of the project…** in the same menu is something else: it chooses folders on the computer in
+which the threads work directly, such as your code. Nothing is copied from them.
+
+Press a file to look at it. A picture, text, a table, a web page, sound and film show in the app, and
+everything else can be downloaded. The three dots on a row, or a right click, hold the rest:
+
+- **Copy the path** gives the path by which an agent knows the file, such as `Drinks/menu.pdf`.
+- **Pin** keeps a file or a folder on top as well. You can also drag a row there.
+- **Details** says when it was added and by which thread.
+- **Remove** takes it away for all threads, with its files if it is a folder. **Undo** brings it back.
+
+Search with the magnifier looks at names and folders, in the open folder and all folders in it. With
+the button beside it you choose one kind of file and the order.
+
+Nothing is deleted for good. **Removed files** in the menu of that button lists what was removed or
+replaced, and **Bring back** puts it where it was. A removed file still stands on the computer of the
+project.
+
+Your phone does not show the files of a project yet.
 
 ### Threads
 
@@ -273,6 +317,6 @@ goal or turn on **Has no end**. The coordinator starts again without a message f
 To put a project away, choose **Archive the project** in its menu. On a computer the app asks first.
 Its sessions stop and go with it, an answer in progress is cut off, and the automations that they made
 stop. Nothing is deleted. Under **Projects**, open the archived project to read everything in it, such
-as its rules and memory under **Rules**. On a computer, a bar stands in the place of the message box.
+as its rules and memory under **Rules**, which is behind **+** on a computer. There, a bar stands in the place of the message box.
 Press **Bring back** to write, change the rules or answer questions again. That also turns on the
 automations that were on before. Times that passed in the meantime are not made up for.

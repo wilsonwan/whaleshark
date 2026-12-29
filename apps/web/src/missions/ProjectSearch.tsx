@@ -4,13 +4,18 @@ import { cx } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
 import { Input } from "../ui/Input";
 
-/** A button that becomes a field for the names of projects. */
+/** A button that becomes a field, at first for the names of projects. */
 export function ProjectSearch({
+  label = "Search projects",
+  className = "w-[min(--spacing(96.25),100cqw-(--spacing(52)))] @2xl:w-[min(--spacing(96.25),100cqw-(--spacing(88)))]",
   text,
   onChange,
   isOpen,
   setOpen,
 }: {
+  label?: string;
+  /** How wide the field is. */
+  className?: string;
   text: string;
   onChange: (text: string) => void;
   isOpen: boolean;
@@ -29,16 +34,11 @@ export function ProjectSearch({
   }, [isReturning, isOpen]);
   if (!isOpen)
     return (
-      <IconButton
-        ref={button}
-        label="Search projects"
-        icon={<Search />}
-        onClick={() => setOpen(true)}
-      />
+      <IconButton ref={button} label={label} icon={<Search />} onClick={() => setOpen(true)} />
     );
   return (
     <div
-      className="relative w-[min(--spacing(96.25),100cqw-(--spacing(52)))] @2xl:w-[min(--spacing(96.25),100cqw-(--spacing(88)))]"
+      className={cx("relative", className)}
       onBlur={(event) => {
         if (!text && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
       }}
@@ -51,8 +51,8 @@ export function ProjectSearch({
         ref={field}
         type="search"
         className={cx("px-8.5", "[&::-webkit-search-cancel-button]:hidden")}
-        aria-label="Search projects"
-        placeholder="Search projects"
+        aria-label={label}
+        placeholder={label}
         value={text}
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={(event) => {

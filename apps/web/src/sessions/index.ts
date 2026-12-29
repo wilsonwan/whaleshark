@@ -37,6 +37,8 @@ export {
   type ProjectChoices,
   type QueueEntry,
   type SessionSource,
+  type MediaPart,
+  type MediaSource,
   type MessagePicture,
   type SettingsChange,
   type SetupEvent,
@@ -150,6 +152,7 @@ export { displayTitle, newSessionTitle } from "./title";
 export { WatchActions } from "./watch-actions";
 export { missingMachine, splitId, translated } from "./whole-id";
 export {
+  type LibraryState,
   type MissionDetail,
   MissionError,
   type MissionMethod,

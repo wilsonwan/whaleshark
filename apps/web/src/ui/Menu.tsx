@@ -252,7 +252,14 @@ export function MenuChoice<Value extends string>({
 }: {
   label: string;
   /** `detail` is a second line under the label, in smaller, muted text. */
-  options: readonly { value: Value; label: string; detail?: string }[];
+  options: readonly {
+    value: Value;
+    label: string;
+    detail?: string;
+    /** A short muted word or figure at the end. */
+    end?: string;
+    disabled?: boolean;
+  }[];
   /** Undefined when none is chosen. */
   value: Value | undefined;
   disabled?: boolean;
@@ -270,6 +277,7 @@ export function MenuChoice<Value extends string>({
         <BaseMenu.RadioItem
           key={option.value}
           value={option.value}
+          disabled={option.disabled}
           className={item}
           aria-label={option.detail && option.label}
           aria-describedby={option.detail && `${id}-${option.value}`}
@@ -281,6 +289,7 @@ export function MenuChoice<Value extends string>({
               </BaseMenu.RadioItemIndicator>
             }
             detail={option.detail && <span id={`${id}-${option.value}`}>{option.detail}</span>}
+            end={option.end}
           >
             {option.label}
           </ItemBody>

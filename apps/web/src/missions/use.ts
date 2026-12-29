@@ -91,6 +91,8 @@ export interface ShownMission {
   detail: MissionDetail | undefined;
   failure: string | undefined;
   offline: boolean;
+  /** Whether its server keeps files for projects. */
+  hasLibrary: boolean;
 }
 
 const nothing = () => () => {};
@@ -112,6 +114,7 @@ export function useMission(id: string): ShownMission | undefined {
     detail: store.known(id),
     failure: store.failure(id),
     offline: snapshot!.connection === undefined,
+    hasLibrary: snapshot!.hasLibrary,
   };
 }
 

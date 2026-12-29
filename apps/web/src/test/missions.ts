@@ -5,6 +5,7 @@ import {
 } from "@whaleshark/protocol";
 import { createMockSource, type MockOptions } from "./app";
 import type { Session } from "../sessions";
+import { sampleLibrary } from "../sessions/mock-library";
 import { approvalRequest } from "./requests";
 import { type ItemDraft, needing, openItem, project, session } from "./sessions";
 
@@ -236,6 +237,10 @@ export function friends(now = Date.now()) {
       "signing.md": "The test certificate lasts until March.",
     },
     needsYou: 2,
+    library: sampleLibrary(now, {
+      thread: { id: idOf("pairing"), title: "Pairing a phone" },
+      session: "pairing",
+    }),
   };
   return {
     sample: {

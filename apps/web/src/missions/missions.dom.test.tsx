@@ -36,6 +36,10 @@ async function open(options: Parameters<typeof renderApp>[0] = {}) {
   await app.user.click(sidebar().getByRole("button", { name: title }));
   return { ...app, source };
 }
+async function openRules(user: Awaited<ReturnType<typeof open>>["user"]) {
+  await user.click(await screen.findByRole("button", { name: "Open a tab" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Rules" }));
+}
 const tab = async ({ user }: Awaited<ReturnType<typeof open>>, name: RegExp) =>
   user.click(await screen.findByRole("tab", { name }));
 
@@ -74,7 +78,7 @@ test("Settings ends Undo when the coordinator chat releases later messages", asy
 test("unfinished rules survive a visit to Settings", async () => {
   const app = await open();
   const { user } = app;
-  await tab(app, /^Rules/);
+  await openRules(app.user);
   await user.click(button("Change Rules"));
   const field = () => screen.getByRole("textbox", { name: "Rules" });
   await user.clear(field());
@@ -300,7 +304,7 @@ test("the sample rejects a memory write based on an old timestamp", async () => 
 
 test("another memory save waits for the timestamp of the first", async () => {
   const app = await open();
-  await tab(app, /^Rules/);
+  await openRules(app.user);
   await app.user.click(await screen.findByRole("button", { name: "Change Memory" }));
   const field = screen.getByRole("textbox", { name: "Memory" });
   const store = app.source.missions!;
@@ -333,7 +337,7 @@ test("another memory save waits for the timestamp of the first", async () => {
 test.each(["Rules", "Memory"])("saving %s keeps later typing", async (name) => {
   const app = await open();
   const { user, source } = app;
-  await tab(app, /^Rules/);
+  await openRules(app.user);
   await user.click(await screen.findByRole("button", { name: `Change ${name}` }));
   const field = screen.getByRole("textbox", { name });
   fireEvent.change(field, { target: { value: "One" } });
@@ -358,7 +362,7 @@ test("a failed memory read keeps the server’s reason and explains how to retry
   const app = await open({ source });
   await screen.findByText("14 of 19 done");
   delete mission.files!["index.md"];
-  await tab(app, /^Rules/);
+  await openRules(app.user);
   expect(
     await screen.findByText(
       "Could not open this project’s memory file. Close and reopen the project to try again. No such project",
@@ -369,7 +373,7 @@ test("a failed memory read keeps the server’s reason and explains how to retry
 test("the rules and the memory can be read and changed", async () => {
   const app = await open();
   const { user, source } = app;
-  await tab(app, /^Rules/);
+  await openRules(app.user);
   expect(await screen.findByText("Ask before a release.")).toBeTruthy();
   expect(await screen.findByText("The hub is the first thing to finish.")).toBeTruthy();
   await user.click(button("Change Rules"));
@@ -388,7 +392,7 @@ test("an archived project opens with read-only rules and memory", async () => {
   const { user } = renderApp({ source });
   await user.click(sidebar().getByRole("button", { name: "Projects" }));
   await user.click(button(title));
-  await user.click(await screen.findByRole("tab", { name: "Rules" }));
+  await openRules(user);
   expect(await screen.findByText("The hub is the first thing to finish.")).toBeTruthy();
   expect(button("Change Rules").hasAttribute("disabled")).toBe(true);
   expect(button("Change Memory").hasAttribute("disabled")).toBe(true);
@@ -684,7 +688,7 @@ test.each(["Goal", "Rules"])("a stale %s edit stays open and shows a conflict", 
     await user.click(await screen.findByRole("button", { name: "Project menu" }));
     await user.click(await screen.findByRole("menuitem", { name: "Change the project" }));
   } else {
-    await tab(app, /^Rules/);
+    await openRules(app.user);
     await user.click(await screen.findByRole("button", { name: "Change Rules" }));
   }
   const field = await screen.findByRole("textbox", { name });
@@ -724,7 +728,7 @@ test.each(["Goal", "Rules", "Memory"])("the %s stays locked until save finishes"
     await user.click(await screen.findByRole("button", { name: "Project menu" }));
     await user.click(await screen.findByRole("menuitem", { name: "Change the project" }));
   } else {
-    await tab(app, /^Rules/);
+    await openRules(app.user);
     await user.click(await screen.findByRole("button", { name: "Change " + name }));
   }
   const field = await screen.findByRole("textbox", { name });

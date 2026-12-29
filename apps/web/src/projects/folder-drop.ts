@@ -3,6 +3,9 @@ import type { Desktop } from "../desktop";
 import { ready, type SessionSource } from "../sessions";
 import { openAddProject } from "../shell";
 
+/** On an element that does something itself with the folders that are dropped on it. */
+export const takesFolders = "data-takes-folders";
+
 export function useFolderDrop(
   desktop: Desktop,
   source: SessionSource,
@@ -14,6 +17,7 @@ export function useFolderDrop(
       if (event.dataTransfer?.types?.includes("Files")) event.preventDefault();
     }
     function drop(event: DragEvent) {
+      if (event.target instanceof Element && event.target.closest(`[${takesFolders}]`)) return;
       const transfer = event.dataTransfer;
       if (
         !transfer?.items ||

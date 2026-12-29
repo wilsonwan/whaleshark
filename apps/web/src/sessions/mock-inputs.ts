@@ -108,7 +108,8 @@ export function mockUploads(limit: number) {
     return false;
   }
 
-  const upload: SessionSource["upload"] = async (name, bytes, signal) => {
+  const kept = new Map<string, Uint8Array<ArrayBuffer>>();
+  const upload: SessionSource["upload"] = async (name, bytes, signal, asFile) => {
     const size = "size" in bytes ? bytes.size : bytes.byteLength;
     const params = attachmentsUploadParamsSchema.safeParse({ name, size, transfer: 1 });
     if (!params.success)
@@ -120,9 +121,9 @@ export function mockUploads(limit: number) {
     uploading--;
     if (signal.aborted) return failed(appFailures.connection_lost);
     if (!makeRoom(size)) return failed(storageFullText, errorCode.storageFull);
-    const mediaType = imageType(
-      "size" in bytes ? new Uint8Array(await bytes.slice(0, 12).arrayBuffer()) : bytes,
-    );
+    const mediaType = asFile
+      ? null
+      : imageType("size" in bytes ? new Uint8Array(await bytes.slice(0, 12).arrayBuffer()) : bytes);
     if (mediaType && size > maxImageBytes) {
       return failed(`An image is at most ${mebibytes(maxImageBytes)}`, errorCode.invalidParams);
     }
@@ -137,6 +138,11 @@ export function mockUploads(limit: number) {
       size,
     };
     mark([attachment], "pending");
+    if (asFile)
+      kept.set(
+        id,
+        "size" in bytes ? new Uint8Array(await bytes.arrayBuffer()) : Uint8Array.from(bytes),
+      );
     if (mediaType && "size" in bytes) pictures.set(id, URL.createObjectURL(bytes));
     else if (mediaType && "byteLength" in bytes) {
       const text = Array.from(bytes, (byte) => String.fromCharCode(byte)).join("");
@@ -216,5 +222,8 @@ export function mockUploads(limit: number) {
     return ok(files);
   }
 
-  return { upload, uploadRecording, readRecording, readPicture, readVideo, check, mark };
+  /** The bytes of an upload that was sent as a file whatever they are. */
+  const bytesOf = (id: string) => kept.get(id);
+
+  return { upload, uploadRecording, readRecording, readPicture, readVideo, check, mark, bytesOf };
 }

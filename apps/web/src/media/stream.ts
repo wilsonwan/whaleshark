@@ -1,4 +1,9 @@
-import { mediaResponse, type MediaStreamInfo, type ReadPart } from "@whaleshark/protocol";
+import {
+  mediaResponse,
+  mediaTypeFor,
+  type MediaStreamInfo,
+  type ReadPart,
+} from "@whaleshark/protocol";
 import { giveFile } from "../ui/give-file";
 import { startupDesktop } from "../desktop";
 import workerUrl from "./worker.ts?worker&url";
@@ -19,6 +24,16 @@ async function control() {
   return service;
 }
 
+/** Saves a file that the desktop app does not play, and so does not serve. */
+async function saveWhole(info: MediaStreamInfo, read: ReadPart) {
+  try {
+    giveFile(info.name, await mediaResponse(null, info, read).blob());
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function stream(
   info: MediaStreamInfo,
   machine: string,
@@ -27,6 +42,8 @@ export async function stream(
 ): Promise<Playback> {
   const desktop = startupDesktop.media;
   if (desktop && location.protocol === "file:") {
+    if (!mediaTypeFor(info.name))
+      return { url: "", close: () => {}, save: () => saveWhole(info, read) };
     const url = await desktop("open", info, machine, connection);
     if (typeof url !== "string" || !url.startsWith("file:///whaleshark-media/"))
       throw new Error("Could not open the file.");
