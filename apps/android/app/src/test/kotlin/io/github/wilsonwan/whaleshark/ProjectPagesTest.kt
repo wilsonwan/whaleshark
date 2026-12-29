@@ -473,7 +473,7 @@ class ProjectPagesTest : ShellFixture(ConversationClock.rule()) {
         fillIn()
         watch { tap("project-send") }
         assertEquals(setOf(STARTING), seen)
-        compose.onNode(isHeading() and hasText("🪁 Kite school")).assertExists()
+        compose.onNode(isHeading() and hasText("Kite school")).assertExists()
         compose.onNodeWithText(NOT_STARTED).assertExists()
         tag("message").assertDoesNotExist()
         fake.change(answer)
@@ -633,7 +633,7 @@ class ProjectPagesTest : ShellFixture(ConversationClock.rule()) {
             )
         compose.runOnUiThread { repeat(2) { assertTrue(press()) } }
         settle()
-        tag("project-send").assertTextEquals("Starting…").assertIsNotEnabled()
+        tag("project-send").assertTextEquals("Creating…").assertIsNotEnabled()
         tag("project-title").assertIsNotEnabled()
         turn(900, 400)
         settle()

@@ -69,7 +69,7 @@ internal fun OpeningSession(
             val inert = {}
             CompositionLocalProvider(LocalStaticHeader provides true) {
                 Page(
-                    mission?.name ?: row?.title ?: "Session",
+                    mission?.title?.oneLine() ?: row?.title ?: "Session",
                     back = inert.takeIf { showBack },
                     leading = listToggle,
                     actions =
@@ -84,8 +84,16 @@ internal fun OpeningSession(
                         row?.let {
                             { Place(row, place, machine.sessions, machine.shownDirectory()) }
                         },
+                    mark = mission?.let(::headerMark),
                 ) {
-                    if (connected) LoadingConversation(row?.waitingRequest?.kind)
+                    val desk =
+                        (row?.owner as? MissionOf)
+                            ?.takeIf { mission != null }
+                            ?.let { machine.sessions?.missions?.desk(it.mission) }
+                    val doors = GreetingDoors(write = {}, addFolder = inert)
+                    val beginning = desk?.takeIf { it.fresh }?.beginning(mission, doors)
+                    if (beginning?.shown != null) FreshGreeting(beginning.shown)
+                    else if (connected) LoadingConversation(row?.waitingRequest?.kind)
                 }
             }
         }
@@ -355,7 +363,7 @@ private fun ConversationBody(
     val at = sessions?.let { SessionAt(it.machineId, id) }
     val guests = guestsOf(at)
     Page(
-        mission?.name ?: row?.title ?: "Session",
+        mission?.title?.oneLine() ?: row?.title ?: "Session",
         back?.let {
             {
                 val input = sessions?.composer?.input
@@ -390,6 +398,7 @@ private fun ConversationBody(
                 }
             },
         bottom = box,
+        mark = mission?.let(::headerMark),
     ) {
         if (sessions != null) RowFailure(sessions.rowActions)
         val step = menu
@@ -528,6 +537,7 @@ private fun ConversationBody(
                     }
                 },
             device?.watch,
+            openPage?.let { open -> { open(ADD_TO_PROJECT) } },
         )
     }
 }
@@ -645,7 +655,12 @@ private fun Place(
     directory: DirectorySnapshot,
 ) {
     val run = row.owner as? RunOf
-    val mission = (row.owner as? MissionOf)?.let { directory.missionLine(it, row.id) }
+    val owner = row.owner as? MissionOf
+    val mission = owner?.let { directory.missionLine(it, row.id) }
+    val folder =
+        if (owner == null || directory.project(row.session.project)?.withoutFolder != true)
+            row.project
+        else sessions?.missions?.desk(owner.mission)?.mission?.let(directory::folderOf)
     val colors = MaterialTheme.colorScheme
     Row(
         Modifier.semantics(mergeDescendants = true) { stateDescription = row.status.words },
@@ -663,7 +678,7 @@ private fun Place(
             listOfNotNull(
                     run?.let { automationName(it, sessions) } ?: mission,
                     machine,
-                    row.project,
+                    folder,
                 )
                 .joinToString(" · "),
             color = colors.onSurfaceVariant,
@@ -706,8 +721,22 @@ private fun ColumnScope.ConversationHistory(
     background: BackgroundShown?,
     subagents: SubagentLinks,
     watch: (() -> Unit)?,
+    addFolder: (() -> Unit)?,
 ) {
     val store = sessions?.timeline?.collectAsState()?.value?.takeIf { it.session == id }
+    val coordinates = (row?.owner as? MissionOf)?.takeIf { it.part == null && it.session == id }
+    val beginning =
+        if (sessions == null || coordinates == null) null
+        else
+            chatBeginning(
+                sessions,
+                id,
+                coordinates.mission,
+                directory.mission(coordinates.mission),
+                sessions.link.state.collectAsState().value as? MachineState.Connected,
+                addFolder,
+            )
+    val fresh = beginning?.takeIf { it.fresh }?.shown
     val pill = background?.pill
     Box(Modifier.weight(1f)) {
         Column(Modifier.fillMaxSize()) {
@@ -745,13 +774,16 @@ private fun ColumnScope.ConversationHistory(
                             if (pill == null) 0.dp else backgroundPillRoom,
                             watch,
                             directory.coordinatorOf(row.session),
+                            beginning,
                         ) {
                             sessions.reopen(store)
                         }
                     }
+                else if (fresh != null) FreshGreeting(fresh)
                 else if (connected && showLoading) LoadingConversation()
                 val empty = store == null || rememberIsEmpty(store)
-                if (!connected && empty) KeptOfConversation(row.session, machine)
+                if (!connected && empty && beginning?.shown == null)
+                    KeptOfConversation(row.session, machine)
             }
         }
         if (pill != null)

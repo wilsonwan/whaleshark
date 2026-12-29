@@ -122,7 +122,15 @@ internal fun ProjectsScreen(
             key(machine.entry.id) {
                 if (adder.looksElsewhere)
                     FolderScreen(adder.folders, machine.sessions, connection, directory, others)
-                else FindProject(adder, machine, connection, directory, others)
+                else
+                    FindProject(
+                        adder,
+                        machine.sessions,
+                        machine.name,
+                        connection,
+                        directory,
+                        others,
+                    )
             }
         }
     } else ProjectRows(machine, machines, joined, list, chosen, pick, back)

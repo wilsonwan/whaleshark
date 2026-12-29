@@ -11,8 +11,10 @@ import {
   readMark,
   writeIcons,
   writeMarks,
+  writeMissionIcons,
   type Shape,
 } from "./android-icons-convert.ts";
+import { missionIcons } from "../packages/protocol/src/mission-icons.ts";
 
 test("each shape becomes path data", () => {
   expect(pathData(["path", { d: "M7 12h5" }])).toBe("M7 12h5");
@@ -20,6 +22,10 @@ test("each shape becomes path data", () => {
   expect(pathData(["circle", { cx: "9", cy: "8", r: "2" }])).toBe(
     "M7 8a2 2 0 1 0 4 0a2 2 0 1 0 -4 0Z",
   );
+  expect(pathData(["ellipse", { cx: "12", cy: "5", rx: "9", ry: "3" }])).toBe(
+    "M3 5a9 3 0 1 0 18 0a9 3 0 1 0 -18 0Z",
+  );
+  expect(pathData(["polyline", { points: "3 7 12 13 21 7" }])).toBe("M3 7 12 13 21 7");
   expect(pathData(["rect", { x: "2", y: "3", width: "20", height: "14", rx: "2" }])).toBe(
     "M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2h-16a2 2 0 0 1 -2 -2v-10a2 2 0 0 1 2 -2Z",
   );
@@ -43,6 +49,27 @@ test("the installed Lucide has every icon", async () => {
     for (const name of [...Object.keys(lucideIcons), ...Object.keys(ownIcons)]) {
       expect(kotlin).toContain(`val ${name} = lineIcon("${name}", "`);
     }
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("the installed Lucide has the icon of every row for projects", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "ws-mission-icons-"));
+  try {
+    const out = join(folder, "deep", "MissionPictures.kt");
+    await writeMissionIcons(missionIcons, out);
+    const rows = readFileSync(out, "utf8")
+      .split("\n")
+      .filter((line) => line.startsWith("  MissionPicture("));
+    expect(rows).toHaveLength(missionIcons.length);
+    for (const [index, { emoji, icon, label, color, words }] of missionIcons.entries())
+      expect(rows[index]).toMatch(
+        new RegExp(
+          `^  MissionPicture\\("${emoji}", "${icon}", "${label}", MissionColor\\.${color.toUpperCase()}, "${words.join(" ")}"(, "[\\w\\s.,-]+")+\\),$`,
+          "u",
+        ),
+      );
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }

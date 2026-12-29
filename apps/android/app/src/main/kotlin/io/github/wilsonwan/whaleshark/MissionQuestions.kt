@@ -72,7 +72,7 @@ internal class MissionQuestion(
 internal fun MissionChoice.question(rows: List<MissionRow>) =
     when (this) {
         MissionChoice.RENAME -> MissionQuestion(this, rows.map { it.key }, rows.single().title)
-        MissionChoice.ICON -> MissionQuestion(this, rows.map { it.key }, rows.single().icon)
+        MissionChoice.ICON,
         MissionChoice.NOTICES,
         MissionChoice.ARCHIVE -> MissionQuestion(this, rows.map { it.key })
         else -> null
@@ -94,7 +94,7 @@ internal fun AskMissions(
     }
     when (question.choice) {
         MissionChoice.RENAME -> RenameDialog(question, row, changes(row), close)
-        MissionChoice.ICON -> LookSheet(question, row, changes(row), close)
+        MissionChoice.ICON -> LookSheet(row, changes(row), close)
         MissionChoice.NOTICES ->
             NoticesSheet(row.notify, row.reachable, { close(false) }) { notices ->
                 if (notices.wire != row.notify) changes(row)?.setNotices(row, notices)
@@ -193,47 +193,45 @@ private fun RenameDialog(
 
 @Composable
 private fun LookSheet(
-    question: MissionQuestion,
     row: MissionRow,
     changes: MissionChanges?,
     close: (done: Boolean) -> Unit,
 ) {
     if (changes != null) DisposableEffect(changes, row.id) { onDispose(changes.showLook(row.id)) }
     val problem = changes?.lookProblems?.get(row.id)
-    var icon by remember { mutableStateOf(row.icon) }
-    LaunchedEffect(row.icon) { icon = row.icon }
-    // The word that was pressed last, until the server says the same or refuses it.
-    var pressed by remember { mutableStateOf<String?>(null) }
+    // What was pressed last, until the server says the same or refuses it.
+    var pressed by remember { mutableStateOf(LookChange()) }
     val saved = row.color?.wire.orEmpty()
-    LaunchedEffect(pressed, saved) { if (pressed == saved) pressed = null }
-    LaunchedEffect(problem) {
-        if (problem?.change?.icon != null) {
-            question.text = TextFieldValue(row.icon)
-            icon = row.icon
-        }
-        if (problem?.change?.color != null) pressed = null
+    LaunchedEffect(pressed, row.icon, saved) {
+        pressed =
+            LookChange(
+                pressed.icon?.takeIf { it != row.icon },
+                pressed.color?.takeIf { it != saved },
+            )
     }
-    val color = pressed ?: saved
+    LaunchedEffect(problem) {
+        val refused = problem?.change ?: return@LaunchedEffect
+        pressed =
+            LookChange(
+                pressed.icon.takeIf { refused.icon == null },
+                pressed.color.takeIf { refused.color == null },
+            )
+    }
+    val icon = pressed.icon ?: row.icon
+    val color = pressed.color ?: saved
     MissionLook(
-        question.text,
-        { question.text = it },
-        MissionColor.entries.find { it.wire == color },
+        MissionLooks(icon, MissionColor.entries.find { it.wire == color }),
         row.colors,
-        when {
-            question.text.text.trim().points() > MissionLimits.ICON -> "Take one emoji."
-            !row.reachable -> "Not connected"
-            else -> problem?.text
-        },
+        if (row.reachable) problem?.text else "Not connected",
         row.reachable,
         { change ->
             val next =
                 LookChange(
-                    change.icon?.takeIf { it != icon && it.points() <= MissionLimits.ICON },
+                    change.icon?.takeIf { it != icon },
                     change.color?.takeIf { it != color },
                 )
             if (row.reachable && next != LookChange()) {
-                next.icon?.let { icon = it }
-                next.color?.let { pressed = it }
+                pressed = LookChange(next.icon ?: pressed.icon, next.color ?: pressed.color)
                 changes?.setLook(row, next)
             }
         },

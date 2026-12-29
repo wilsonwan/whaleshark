@@ -47,6 +47,7 @@ import io.github.wilsonwan.whaleshark.protocol.MissionDetail
 import io.github.wilsonwan.whaleshark.protocol.MissionNotices
 import io.github.wilsonwan.whaleshark.protocol.MissionReached
 import io.github.wilsonwan.whaleshark.protocol.Missions
+import io.github.wilsonwan.whaleshark.protocol.StandIn
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
@@ -144,9 +145,10 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
     }
     LaunchedEffect(tab, detail) { if (tab == MissionTab.DECISIONS) desk?.seen() }
     Page(
-        row?.name ?: OF_PROJECT,
+        row?.title?.oneLine() ?: OF_PROJECT,
         if (files == null) doors.back else files.back(inFiles, doors.back),
         Modifier.testTag("overview"),
+        mark = row?.let(::headerMark),
         menu =
             if (row == null || desk == null || own == null) emptyList()
             else
@@ -331,7 +333,15 @@ internal fun Goal(view: MissionView) {
     ) {
         Column {
             QuietWords("Goal")
-            Revealed(plan.goal)
+            if (StandIn.GOAL !in view.detail.mission.standIn) Revealed(plan.goal)
+            else {
+                Text("No goal yet")
+                val change = view.doors.change.takeIf { row.archivedAt == null }
+                if (change != null)
+                    Chip("Add a goal", "project-goal-add", enabled = view.able, filled = true) {
+                        change()
+                    }
+            }
         }
         if (view.detail.mission.reached != null) return@Column
         if (!plan.endless && row.total > 0) ProgressBar(row.done.toFloat() / row.total)

@@ -13,6 +13,9 @@ class ScriptedMissions {
     private var made = 0
 
     companion object {
+        /** The folder of a mission that was made without one. */
+        const val PRIVATE = "private"
+
         fun id(name: String) = name.padEnd(22, '_')
 
         fun part(
@@ -132,6 +135,8 @@ class ScriptedMissions {
         createdAt: Long = ++clock,
         notify: String? = "coordinator-and-needs-you",
         color: String? = null,
+        standIn: List<String> = emptyList(),
+        opening: String? = null,
     ): JsonObject {
         val id = id(name)
         val updatedAt = ++clock
@@ -156,6 +161,8 @@ class ScriptedMissions {
                 put("updatedAt", updatedAt)
                 put("archivedAt", archivedAt)
                 if (notify != null) put("notify", notify)
+                if (standIn.isNotEmpty()) putJsonArray("standIn") { standIn.forEach(::add) }
+                if (opening != null) put("opening", opening)
             }
             put("parts", JsonArray(parts))
             put("decisions", JsonArray(decisions))
@@ -244,11 +251,30 @@ class ScriptedMissions {
     /** The rules before each change that the coordinator made to them. */
     val rulesBefore = mutableMapOf<String, String>()
 
-    /** What a call answers, with the entity it changes. Null when the mission is gone. */
-    internal fun respond(method: String, params: JsonObject): Pair<JsonObject, JsonObject?>? {
+    /**
+     * What a call answers, with the entity it changes. Null when the mission is gone. A server with
+     * [names] says how a mission began and what it filled in.
+     */
+    internal fun respond(
+        method: String,
+        params: JsonObject,
+        names: Boolean,
+    ): Pair<JsonObject, JsonObject?>? {
         if (method == "missions.create") {
+            val filled =
+                listOfNotNull(
+                    "goal".takeIf { "goal" !in params },
+                    "folder".takeIf { "folders" !in params },
+                )
+            val first = details.isEmpty() && filled.size < 2
             val name = "made-${++made}"
-            add(name)
+            add(
+                name,
+                goal = params.getValue("title").jsonPrimitive.content,
+                folders = listOf(PRIVATE),
+                standIn = filled.takeIf { names }.orEmpty(),
+                opening = if (!names) null else if (first) "begins" else "waits",
+            )
             change(id(name), params - "mode")
             return mission(id(name)) to entity(id(name))
         }
@@ -266,6 +292,14 @@ class ScriptedMissions {
             "missions.get" -> detail to null
             "missions.update" -> {
                 change(id, params - "id" - "ifUnchanged")
+                val filled = mission(id)["mission"]?.jsonObject?.get("standIn")?.jsonArray
+                if (filled != null && "goal" in params)
+                    change(
+                        id,
+                        mapOf(
+                            "standIn" to JsonArray(filled.filter { it != JsonPrimitive("goal") })
+                        ),
+                    )
                 mission(id) to entity(id)
             }
             "missions.undoRules" -> {

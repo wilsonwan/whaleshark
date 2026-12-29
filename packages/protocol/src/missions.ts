@@ -156,7 +156,7 @@ export type MissionColor = (typeof missionColors)[number];
 
 const definition = z.object({
   title: oneLine(missionLimits.title),
-  /** An emoji, or empty for none. */
+  /** An emoji, or empty for none. One of `missionIcons` followed by U+FE0E is that line icon. */
   icon: freeText(missionLimits.icon),
   /** One of `missionColors`, or a word of a later app. Absent and empty are both none. */
   color: missionColorSchema.optional(),

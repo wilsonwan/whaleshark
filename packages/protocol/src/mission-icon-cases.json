@@ -1,0 +1,39 @@
+{
+  "names": [
+    { "name": "Tea timer study", "label": "Cup", "color": "pink" },
+    { "name": "Café menu", "label": "Cup", "color": "pink" },
+    { "name": "API performance", "label": "Plug", "color": "orange" },
+    { "name": "TAX return", "label": "Columns", "color": "brown" },
+    { "name": "The new shop", "label": "Shop", "color": "orange" },
+    { "name": "Kitchen renovation", "label": "Cutlery", "color": "orange" },
+    { "name": "Bug fixes", "label": "Bug", "color": "red" },
+    { "name": "Budget & bills", "label": "Piggy bank", "color": "pink" },
+    { "name": "Letters to the city", "label": "Letter", "color": "blue" },
+    { "name": "Campaigns", "label": "Dice", "color": "red" },
+    { "name": "Interview", "label": "Briefcase", "color": "brown" },
+    { "name": "New project" },
+    { "name": "2027" },
+    { "name": "a" },
+    { "name": "" },
+    { "name": "  s  " }
+  ],
+  "searches": [
+    { "query": "time", "labels": ["Clock", "Timer", "Alarm clock"] },
+    { "query": "money", "labels": ["Piggy bank"] },
+    { "query": "write", "labels": ["Pencil"] },
+    { "query": "bar chart", "labels": ["Bar chart"] },
+    { "query": "zzz", "labels": [] },
+    { "query": "CAFÉ", "labels": ["Cup"] },
+    { "query": "kitchen", "labels": ["Cutlery"] },
+    { "query": "bicycle", "labels": ["Bicycle"] },
+    { "query": "birthday", "labels": ["Cake"] },
+    { "query": "postgres", "labels": ["Database"] },
+    { "query": "rock", "labels": ["Rocket"] },
+    { "query": "holiday", "labels": ["Plane"] },
+    { "query": "game controller", "labels": ["Game controller"] },
+    { "query": "money zzz", "labels": [] },
+    { "query": "boats", "labels": ["Sailing boat"] },
+    { "query": "TIME ", "labels": ["Clock", "Timer", "Alarm clock"] },
+    { "query": "&", "labels": [] }
+  ]
+}

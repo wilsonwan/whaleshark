@@ -54,7 +54,11 @@ internal fun List<FoundFolder>.matching(typed: String): List<FoundFolder> {
 }
 
 /** What a person typed to add a project, and what the computer knows about it. */
-internal class ProjectFinder(private val machine: MachineSessions) {
+internal class ProjectFinder(
+    private val machine: MachineSessions,
+    /** Whether a clone becomes the folder of the next session. */
+    private val forSession: Boolean = true,
+) {
     val list = RepositoryList(machine)
     val text = TextFieldState()
 
@@ -178,7 +182,7 @@ internal class ProjectFinder(private val machine: MachineSessions) {
         problem = null
         machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                when (val reply = machine.clones.begin(connection, request)) {
+                when (val reply = machine.clones.begin(connection, request, forSession)) {
                     is SessionResult.Success -> {
                         following = reply.value
                         machine.bringing.list.bring(

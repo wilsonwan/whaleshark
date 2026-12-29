@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.Mission
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 
@@ -66,6 +67,10 @@ internal fun CountOf(count: Long) =
         maxLines = 1,
         style = MaterialTheme.typography.labelLarge,
     )
+
+/** The first folder of [mission] that can be named, which its private one never is. */
+internal fun DirectorySnapshot.folderOf(mission: Mission): String? =
+    mission.plan.folders.mapNotNull(::project).find { !it.withoutFolder }?.name?.oneLine()
 
 /** What stands under the title of a session of a project. */
 internal fun DirectorySnapshot.missionLine(owner: MissionOf, session: String): String {

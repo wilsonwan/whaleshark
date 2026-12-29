@@ -46,6 +46,9 @@ internal class MachineClones(
     /** Those asked for here, whose project becomes the chosen one. */
     private val started = mutableSetOf<String>()
 
+    /** Those of them whose project is only for who asked, and never chosen for a session. */
+    private val apart = mutableSetOf<String>()
+
     /** Why a clone could not be cancelled or begun again, by its id. */
     val problems = mutableStateMapOf<String, String>()
     private val busy = mutableStateMapOf<String, Unit>()
@@ -121,19 +124,26 @@ internal class MachineClones(
             if (clone.id !in started) continue
             if (machine.link.directory.snapshot.value.project(done.project) == null) continue
             started -= clone.id
+            val forSession = !apart.remove(clone.id)
             val connection = machine.connection
             if (connection != null && machine.projects.adder?.finder?.following == clone.id)
                 machine.scope.launch { machine.projects.arrive(connection, done.project) }
-            else if (!machine.drafts.writesNew) machine.newSession.startIn(done.project)
+            else if (forSession && !machine.drafts.writesNew)
+                machine.newSession.startIn(done.project)
         }
     }
 
-    suspend fun begin(connection: Connected, request: CloneRequest): SessionResult<String> {
+    suspend fun begin(
+        connection: Connected,
+        request: CloneRequest,
+        forSession: Boolean = true,
+    ): SessionResult<String> {
         restored.join()
         follow(connection)
         val reply = machine.actions.clones(connection, cloneRepository(request))
         if (reply is SessionResult.Success) {
             started += reply.value
+            if (!forSession) apart += reply.value
             val state = find(reply.value)?.state
             if (state !is CloneState.Done && state != CloneState.Cancelled)
                 keep(pending + reply.value)
@@ -151,7 +161,7 @@ internal class MachineClones(
     fun again(id: String, begun: (String) -> Unit = {}) {
         val clone = find(id) ?: return
         act(id) { connection ->
-            val reply = begin(connection, clone.again(connection.lists))
+            val reply = begin(connection, clone.again(connection.lists), id !in apart)
             if (reply is SessionResult.Success) {
                 dismiss(id)
                 begun(reply.value)

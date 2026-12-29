@@ -19,6 +19,7 @@ import io.github.wilsonwan.whaleshark.protocol.Hello
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.MISSIONS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_LOOKS
+import io.github.wilsonwan.whaleshark.protocol.MISSION_NAMES
 import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.PREAMBLE
 import io.github.wilsonwan.whaleshark.protocol.ParsedMessage
@@ -144,6 +145,7 @@ class FakeMachine(
             sharedKey: String? = null,
             address: String? = null,
             apart: Boolean = false,
+            withoutFolder: Boolean = false,
         ) = buildJsonObject {
             put("id", id)
             put("seq", 1)
@@ -155,6 +157,7 @@ class FakeMachine(
                 if (sharedKey != null) put("sharedKey", sharedKey)
                 if (address != null) put("address", address)
                 if (apart) put("apart", true)
+                if (withoutFolder) put("withoutFolder", true)
                 if (secrets.isNotEmpty())
                     putJsonArray("env") {
                         for (name in secrets) addJsonObject {
@@ -1138,7 +1141,8 @@ class FakeMachine(
         if (call.method.startsWith("missions.")) {
             val (result, changed) =
                 try {
-                    missions.respond(call.method, params) ?: return refused("not_found")
+                    missions.respond(call.method, params, MISSION_NAMES in features)
+                        ?: return refused("not_found")
                 } catch (e: ScriptedLibrary.Refused) {
                     return Reply.Failure(call.id, ReplyError(e.code, e.message.orEmpty()))
                 }

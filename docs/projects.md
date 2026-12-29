@@ -38,9 +38,6 @@ close the form with something in it, it asks before that is lost.
 A computer with an older version of the server needs a goal and a folder, and its coordinator begins at
 once.
 
-On your phone the form still asks for a title, a goal and a folder, and the coordinator begins at once
-when you press **Start**. Open **Projects** at the bottom and press **New project**.
-
 **Models, limits and rules** holds the rest, which you can leave as it is:
 
 - **Model of the coordinator** and **Model of its sessions**.
@@ -55,6 +52,17 @@ when you press **Start**. Open **Projects** at the bottom and press **New projec
 Every session of a project uses your account with the agent, like a session you start yourself. When a
 usage limit stops one, it goes on by itself after the limit ends, also while **Continue when the limit
 resets** is off in the settings of the computer.
+
+### On your phone
+
+It works the same on your phone. Press **Projects** at the bottom, then **New project**, type the name
+and press **Create project**.
+
+- The icon stands in the field of the name. Press it to choose another one and its colour. From then on
+  it stays as it is when you change the name.
+- **Add context** offers a folder on the computer or a repository on GitHub.
+- When a project needs a goal and a folder because the server on the computer is older, the page says
+  so.
 
 ## Find a project
 
@@ -189,17 +197,17 @@ only if it was pinned before.
 
 ### Choose an icon and a colour
 
-**Icon and colour** takes an emoji and one of the nine colours. A colour is saved as soon as you
-press it, and the emoji when you leave its field. **Reset** takes away both. If something cannot be
-saved, the sheet says why and shows what the project had. The menu of the **Overview** has this
-entry too.
+**Icon and colour** offers the nine colours and drawn icons, which take the colour that you choose.
+Search for an icon by what it shows. To use an emoji instead, type it into the search field and press
+it. Each choice is saved at once, and the sheet stays open. **Reset** gives back the usual icon
+without a colour. If something cannot be saved, the sheet says why and shows what the project had.
+The menu of the **Overview** has this entry too.
 
-The colour stands behind the emoji in the list, or on the usual picture when there is no emoji. Your
-own messages in the chat with the coordinator and in the sessions of its threads have it too.
+The colour is that of the icon in the list, or stands behind an emoji. Your own messages in the chat
+with the coordinator and in the sessions of its threads have it too. An app from before shows a drawn
+icon as an emoji that looks like it.
 
 If the server on the computer is older, the entry is called **Icon** and offers no colours.
-
-An icon that was chosen on a computer from the line icons shows as an emoji on the phone.
 
 ## Follow it
 

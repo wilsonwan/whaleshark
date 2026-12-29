@@ -304,7 +304,7 @@ internal fun ShellScreen(shell: Shell) {
                     ?.takeIf { it.substringBeforeLast('/') == machine.entry.id }
                     ?.let { OpenedOn.Overview(it.substringAfterLast('/')) }
             place != Place.SESSIONS || id == null || selected != machine.entry.id -> null
-            over == OVERVIEW || over == CHANGE_PROJECT ->
+            over == OVERVIEW || over == CHANGE_PROJECT || over == ADD_TO_PROJECT ->
                 machine.sessions?.shownDirectory()?.missionOf(id)?.let {
                     OpenedOn.Overview(it.mission)
                 }
@@ -1928,7 +1928,8 @@ internal fun ShellScreen(shell: Shell) {
                                                                 automatePages,
                                                             )
                                                         route == OVERVIEW ||
-                                                            route == CHANGE_PROJECT ->
+                                                            route == CHANGE_PROJECT ||
+                                                            route == ADD_TO_PROJECT ->
                                                             ShownProject(
                                                                 route,
                                                                 projectAt().takeIf {

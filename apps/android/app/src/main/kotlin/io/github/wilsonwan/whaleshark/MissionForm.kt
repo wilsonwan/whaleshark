@@ -1,21 +1,17 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -29,11 +25,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
@@ -42,10 +36,7 @@ import io.github.wilsonwan.whaleshark.protocol.MissionLimits
 import io.github.wilsonwan.whaleshark.protocol.MissionPlan
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
-/**
- * Makes a project on one of the [sources], and begins it at once. The form is [closed] while its
- * page goes.
- */
+/** Makes a project on one of the [sources]. The form is [closed] while its page goes. */
 @Composable
 internal fun NewMission(
     sources: List<HomeSource>,
@@ -77,7 +68,7 @@ internal fun NewMission(
     DisposableEffect(book) { onDispose(book::forgetStart) }
     MissionForm(
         "New project",
-        if (book.starting || closed) "Starting…" else "Start",
+        if (book.starting || closed) "Creating…" else "Create project",
         source,
         sessions,
         draft,
@@ -91,18 +82,31 @@ internal fun NewMission(
     }
 }
 
-/** Changes the title, the goal and how the sessions of the project [id] work. */
+/**
+ * Changes what the person gave the project [id] and how its sessions work. With [adds] it begins
+ * with what can be added to the project.
+ */
 @Composable
-internal fun ChangeMission(source: HomeSource, id: String, close: () -> Unit) {
+internal fun ChangeMission(
+    source: HomeSource,
+    id: String,
+    adds: Boolean = false,
+    close: () -> Unit,
+) {
     val sessions = source.sessions
     val desk = sessions?.missions?.desk(id)
     if (sessions != null) DisposableEffect(sessions, id) { onDispose(sessions.missions.open(id)) }
-    val plan = desk?.detail?.mission?.plan
-    if (sessions == null || desk == null || plan == null) {
+    val mission = desk?.detail?.mission
+    if (sessions == null || desk == null || mission == null) {
         Page("Change the project", close) { Box(missionSide) { ConnectionStatus(source.state) } }
         return
     }
-    val draft = retain(id) { MissionDraft(plan) }
+    val draft =
+        retain(id) {
+            MissionDraft(mission.plan, standIn = mission.standIn).apply {
+                if (adds) step = ContextStep.MENU
+            }
+        }
     MissionForm(
         "Change the project",
         "Save",
@@ -150,8 +154,11 @@ private fun MissionForm(
 ) {
     val directory = source.directory
     val connection = source.connected
+    val names = draft.goalIsOptional(sessions.missions.names)
+    val chosenByItself = draft.before == null && !names
     val projects = directory.orderedChoices(connection).filter { it.id != null }
-    val folders = draft.folders.ifEmpty { projects.singleOrNull()?.id?.let(::listOf).orEmpty() }
+    val only = projects.singleOrNull()?.id?.takeIf { chosenByItself }
+    val folders = draft.folders.ifEmpty { listOfNotNull(only) }
     val settings =
         directory.entities[EntityKey("settings", "machine")]?.data as? EntityData.Settings
     val start =
@@ -164,12 +171,13 @@ private fun MissionForm(
     val enabled = !busy
     fun submit() {
         val none = MissionAgent("")
-        val plan = draft.plan(start ?: none, start ?: none, folders)
+        val whole = draft.plan(start ?: none, start ?: none, folders)
+        val plan = if (sessions.missions.looks) whole else whole.copy(color = draft.before?.color)
         val preferred =
             folders.firstOrNull()?.let(directory::project)?.startMode
                 ?: settings?.defaultPermissionMode
         val found =
-            missionProblem(plan, draft.before, preferred) { id ->
+            missionProblem(plan, draft.before, preferred, names) { id ->
                 sessions.agents.cached.find { it.id == id }
             }
         problem = found
@@ -177,6 +185,13 @@ private fun MissionForm(
         if (found == null) send(plan)
     }
     fun wrong(field: MissionField) = problem?.field == field
+    val looks = draft.looks.run { if (sessions.missions.looks) this else copy(color = null) }
+    val focus = rememberMissionFocus(draft, draft.choosesLook || draft.step != null)
+    if (draft.choosesLook)
+        MissionLook(looks, sessions.missions.looks, null, enabled, draft::choose) {
+            draft.writes = MissionField.TITLE
+            draft.choosesLook = false
+        }
     Page(
         title,
         back,
@@ -190,7 +205,7 @@ private fun MissionForm(
                     action,
                     "project-send",
                     Modifier.fillMaxWidth(),
-                    enabled = connection != null && enabled,
+                    enabled = connection != null && enabled && draft.title.isNotBlank(),
                     look = Look.FILLED,
                     onClick = ::submit,
                 )
@@ -203,43 +218,17 @@ private fun MissionForm(
                 .verticalScroll(rememberScrollState())
                 .padding(top = 12.dp, bottom = 16.dp)
         ) {
-            Row(missionSide, Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    draft.icon,
-                    { draft.icon = it.trim() },
-                    Modifier.width(72.dp).testTag("project-icon").semantics {
-                        contentDescription = "Icon"
-                    },
-                    enabled = enabled,
-                    placeholder = { Text("🌱") },
-                    isError = wrong(MissionField.ICON),
-                    singleLine = true,
+            NameField(draft, looks, focus, wrong(MissionField.TITLE), enabled)
+            FieldName("Goal", names)
+            GoalField(draft, focus, names, wrong(MissionField.GOAL), enabled)
+            FieldName("Context", draft.folderIsOptional(sessions.missions.names))
+            if (chosenByItself)
+                Caption(
+                    "The server on this computer needs a goal and a folder.",
+                    missionSide.testTag("project-needs-both"),
                 )
-                OutlinedTextField(
-                    draft.title,
-                    { draft.title = it },
-                    Modifier.weight(1f).testTag("project-title"),
-                    enabled = enabled,
-                    placeholder = { Text("Title") },
-                    isError = wrong(MissionField.TITLE),
-                    keyboardOptions = sentences,
-                    singleLine = true,
-                )
-            }
-            OutlinedTextField(
-                draft.goal,
-                { draft.goal = it },
-                missionSide.fillMaxWidth().padding(top = 8.dp).testTag("project-goal").semantics {
-                    contentDescription = "Goal"
-                },
-                enabled = enabled,
-                placeholder = { Text("What is true when it is done?") },
-                isError = wrong(MissionField.GOAL),
-                keyboardOptions = sentences,
-                minLines = 3,
-            )
+            MissionContext(source, sessions, draft, projects, folders, enabled)
             if (computers.isNotEmpty()) ComputerRow(source, computers, enabled, move)
-            Folders(sessions, projects, folders, enabled) { draft.folders = it }
             NavRow(
                 "Models, limits and rules",
                 "project-more",
@@ -249,12 +238,10 @@ private fun MissionForm(
             ) {
                 draft.showsMore = !draft.showsMore
             }
-            if (draft.showsMore) MissionMore(source, sessions, draft, start, enabled)
+            if (draft.showsMore) MissionMore(source, sessions, draft, start, enabled, names)
         }
     }
 }
-
-private val sentences = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
 
 @Composable
 private fun ComputerRow(
@@ -291,54 +278,6 @@ private fun Picks(title: String, close: () -> Unit, options: @Composable () -> U
         }
     }
 
-@Composable
-private fun Folders(
-    sessions: MachineSessions,
-    projects: List<ProjectChoice>,
-    folders: List<String>,
-    enabled: Boolean,
-    change: (List<String>) -> Unit,
-) {
-    var open by remember { mutableStateOf(false) }
-    val left = projects.filter { it.id !in folders }
-    for (id in folders) {
-        val name = projects.find { it.id == id }?.name?.oneLine() ?: "Unknown folder"
-        Row(
-            missionSide.fillMaxWidth().heightIn(min = 56.dp).testTag("project-folder-$id"),
-            Arrangement.spacedBy(16.dp),
-            Alignment.CenterVertically,
-        ) {
-            ProjectMark(sessions, id, name)
-            Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-            IconAction(LineIcons.x, "Take out $name", "project-folder-out-$id", enabled = enabled) {
-                change(folders - id)
-            }
-        }
-    }
-    if (left.isNotEmpty())
-        NavRow(
-            if (folders.isEmpty()) "Choose a folder" else "Add another folder",
-            "project-folder-add",
-            LineIcons.folderPlus,
-            enabled = enabled,
-        ) {
-            open = true
-        }
-    else if (folders.isEmpty()) Caption("This computer has no folder yet.", missionSide)
-    if (open)
-        Picks("Folder", { open = false }) {
-            for (project in left) Option(
-                project.name,
-                "project-in-${project.id}",
-                selected = false,
-                icon = { ProjectMark(sessions, project.id, project.name) },
-            ) {
-                open = false
-                change(folders + checkNotNull(project.id))
-            }
-        }
-}
-
 /** What has good defaults. Who coordinates and the permissions are chosen only once. */
 @Composable
 private fun MissionMore(
@@ -347,6 +286,7 @@ private fun MissionMore(
     draft: MissionDraft,
     start: MissionAgent?,
     enabled: Boolean,
+    goalIsOptional: Boolean,
 ) {
     val fresh = draft.before == null
     val agent = sessions.agents.cached.find { it.id == (draft.coordinator ?: start)?.agent }
@@ -378,12 +318,14 @@ private fun MissionMore(
     Stepper("Sessions at once", draft.maxSessions, 1..MissionLimits.SESSIONS, enabled) {
         draft.maxSessions = it
     }
+    val aimless = goalIsOptional && draft.goal.isBlank()
     SwitchRow(
         "Has no end",
         "project-endless",
-        draft.endless,
-        "It goes on until you archive it",
-        enabled,
+        draft.endless || aimless,
+        if (aimless) "Without a goal it goes on until you archive it"
+        else "It goes on until you archive it",
+        enabled && !aimless,
     ) {
         draft.endless = it
     }

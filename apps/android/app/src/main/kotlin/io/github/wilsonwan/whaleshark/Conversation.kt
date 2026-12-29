@@ -173,6 +173,8 @@ internal fun Conversation(
     watch: (() -> Unit)? = null,
     /** The chat of the project that the session is a thread of. */
     coordinator: String? = null,
+    /** What the chat of a coordinator begins with. */
+    beginning: ChatBeginning? = null,
     reopen: () -> Unit,
 ) {
     val list = rememberLazyListState()
@@ -369,7 +371,11 @@ internal fun Conversation(
                 store.readingHistory = it != null
             }
     }
-    DisposableEffect(pulls, roomBelow, replies.value) {
+    val greeting =
+        beginning?.shown?.takeIf {
+            state.cursor != null && !state.older && rows.take(2).none { it.part == RowPart.EARLIER }
+        }
+    DisposableEffect(pulls, roomBelow, replies.value, greeting == null) {
         if (near && !going && !page.snapshot.detached) list.requestScrollToItem(counted(page))
         onDispose {}
     }
@@ -471,7 +477,7 @@ internal fun Conversation(
     if (state.loadingOlder)
         LinearProgressIndicator(Modifier.fillMaxWidth().testTag("timeline-loading"))
     else if (showLoading && connected && state.cursor == null && state.problem == null)
-        LoadingConversation()
+        if (beginning?.fresh != true) LoadingConversation()
     state.problem?.let { failure ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(failure.message, Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
@@ -491,7 +497,11 @@ internal fun Conversation(
             }
         }
     }
-    if (state.cursor == null && state.items.isEmpty()) return
+    if (state.cursor != null && beginning?.fresh == true) LaunchedEffect(Unit) { beginning.read() }
+    if (state.cursor == null && state.items.isEmpty()) {
+        if (beginning?.fresh == true) beginning.shown?.let { FreshGreeting(it) }
+        return
+    }
     val cache =
         remember(store, state.cursor?.epoch) {
             MarkdownCache(pictures = true)
@@ -530,7 +540,9 @@ internal fun Conversation(
         if (near) seen = state.appended
     }
     val nothing = rows.isEmpty() && onTheirWay.isEmpty() && session.wentBack == null
-    if (state.current && nothing && !works) Quiet(LineIcons.messagesSquare, "No messages yet.")
+    val greets = beginning != null && (!beginning.known || beginning.shown != null)
+    if (state.current && nothing && !works && !greets)
+        Quiet(LineIcons.messagesSquare, "No messages yet.")
     val open = remember {
         { key: String ->
             val row = shownRows.find { it.key == key }
@@ -634,6 +646,8 @@ internal fun Conversation(
                     key = { it.key },
                     contentType = { it.kind },
                 ) { row ->
+                    // Inside the first row, so that every row keeps its number in the list.
+                    if (row === rows.first()) greeting?.invoke()
                     if (row.part == RowPart.CARD) return@items MissionCard(row)
                     Box(
                         if (row.key != arriving) Modifier.answerMark(row, marked)
@@ -732,6 +746,7 @@ internal fun Conversation(
                 val step = working?.step?.line(folder = folder)
                 if (works)
                     item(WORKING) {
+                        if (rows.isEmpty()) greeting?.invoke()
                         val steps = displayed.steps
                         WorkingLine(
                             remember(working, session.workingSince, session.lastActivity, folder) {
@@ -750,6 +765,7 @@ internal fun Conversation(
                         )
                     }
                 item {
+                    if (end == 0) greeting?.invoke()
                     Column(
                         Modifier.onSizeChanged {
                             if (resting && !page.snapshot.detached)

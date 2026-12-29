@@ -26,13 +26,13 @@ private const val SHOWN_AT_FIRST = 5
 private const val MOST_MATCHES = 20
 
 /** Lines the rows up with the titles of their groups. */
-private val roomUnderGroups =
+internal val roomUnderGroups =
     RowRoom(PaddingValues(horizontal = 8.dp), PaddingValues(horizontal = 12.dp))
-private const val ALREADY = "Already added"
+internal const val ALREADY = "Already added"
 private val margin = Modifier.padding(horizontal = 16.dp)
 
 /** What a typed text asks for. */
-private class Typed(val text: String) {
+internal class Typed(val text: String) {
     val place = typedPlace(text)
     private val address = if (place != null || text.isEmpty()) null else repositoryAddress(text)
     val offered = address as? RepositoryAddress.Found
@@ -53,12 +53,12 @@ private class Typed(val text: String) {
 @Composable
 internal fun FindProject(
     adder: ProjectAdder,
-    computer: Machine,
+    machine: MachineSessions,
+    computer: String,
     connection: Connected?,
     directory: DirectorySnapshot,
     others: List<Machine>,
 ) {
-    val machine = computer.sessions ?: return
     val finder = adder.finder
     if (connection != null && (finder.starting || finder.following != null))
         return FollowedClone(machine, finder, connection, others)
@@ -87,6 +87,7 @@ internal fun FindProject(
             else
                 directory
                     .projects()
+                    .filter { adder.taken == null || !it.data.withoutFolder }
                     .map {
                         foundFolder(it.data.path, places?.home)
                             .copy(name = it.data.name, pinRank = ranks[it.id] ?: Int.MAX_VALUE)
@@ -110,12 +111,7 @@ internal fun FindProject(
     val folder = newFolder?.let { name ->
         finder.freeName(name) ?: name.takeIf { matches.none { it.name == name } }
     }
-    val running =
-        machine.clones.open.mapNotNull {
-            (repositoryAddress(it.url) as? RepositoryAddress.Found)?.label?.takeIf { _ ->
-                it.state is CloneState.Running
-            }
-        }
+    val running = machine.clones.running
     val searching = words.isNotEmpty() && lists && (list.loading || list.asks(words))
     val found = matches.size + added.size + inFolder.size + own.size > 0 || offered != null
     val problem =
@@ -151,7 +147,7 @@ internal fun FindProject(
     fun state(address: RepositoryAddress.Found) =
         when {
             address.gitHub?.let { list.projectOf(it, directory) } != null -> ALREADY
-            running.any { it.equals(address.label, ignoreCase = true) } -> CLONING
+            address.label.lowercase() in running -> CLONING
             else -> null
         }
 
@@ -177,7 +173,7 @@ internal fun FindProject(
                         offered,
                         offered.gitHub?.let(finder::lookup),
                         PROJECT_PLACES in features,
-                        computer.name,
+                        computer,
                         state(offered),
                         enabled,
                     ) {
@@ -220,9 +216,9 @@ internal fun FindProject(
                     }
                 }
                 if (shown?.complete == false && !searching)
-                    item("more") { Said("Not every match is shown. Type more of the name.") }
+                    item("more") { FinderWords("Not every match is shown. Type more of the name.") }
             }
-            if (status != null) item("status") { Said(status) }
+            if (status != null) item("status") { FinderWords(status) }
             item("other ways") { Spacer(Modifier.height(12.dp)) }
             if (folder != null)
                 item("make") {
@@ -239,7 +235,7 @@ internal fun FindProject(
                 }
             item("elsewhere") {
                 SheetRow(
-                    "Look elsewhere on ${computer.name.marked()}",
+                    "Look elsewhere on ${computer.marked()}",
                     "look-elsewhere",
                     opens(enabled) { adder.looksElsewhere = true },
                     plain = true,
@@ -249,7 +245,7 @@ internal fun FindProject(
             val refusal = list.refusal
             if (connection != null && words.isNotEmpty() && refusal != null)
                 item("sign-in") {
-                    NoList(machine, refusal, computer.name) {
+                    NoList(machine, refusal, computer) {
                         list.read(connection, refresh = true)
                     }
                 }
@@ -257,14 +253,18 @@ internal fun FindProject(
     }
 }
 
-/** Asks the computer for what the page shows, each thing once the typing has paused. */
+/**
+ * Asks the computer for what the page shows, each thing once the typing has paused. The
+ * [repositories] can be shown before anything is typed.
+ */
 @Composable
-private fun Asking(
+internal fun Asking(
     machine: MachineSessions,
     finder: ProjectFinder,
     connection: Connected,
     directory: DirectorySnapshot,
     typed: Typed,
+    repositories: Boolean = false,
 ) {
     val list = finder.list
     val offersPlaces = PROJECT_PLACES in connection.features
@@ -281,13 +281,14 @@ private fun Asking(
     }
     if (connection.lists) {
         val projects = directory.projects().size
-        val asksProjects = typed.text.isNotEmpty()
+        val asksProjects = repositories || typed.text.isNotEmpty()
         LaunchedEffect(connection, asksProjects, projects) {
             if (asksProjects) list.readProjects(connection)
         }
         val words = typed.words
-        LaunchedEffect(connection, words.isEmpty()) {
-            if (words.isNotEmpty()) list.read(connection)
+        val reads = repositories || words.isNotEmpty()
+        LaunchedEffect(connection, reads) {
+            if (reads) list.read(connection)
         }
         val asks = list.asks(words)
         LaunchedEffect(words, asks) {
@@ -399,7 +400,7 @@ private fun FolderRow(
 
 /** A repository that was typed, which can be cloned whether or not GitHub shows it. */
 @Composable
-private fun OfferedRow(
+internal fun OfferedRow(
     address: RepositoryAddress.Found,
     lookup: Lookup?,
     looksUp: Boolean,
@@ -422,7 +423,7 @@ private fun OfferedRow(
 }
 
 @Composable
-private fun RepositoryRow(
+internal fun RepositoryRow(
     address: RepositoryAddress.Found,
     repository: ListedRepository?,
     detail: String,
@@ -445,7 +446,7 @@ private fun RepositoryRow(
     )
 }
 
-private const val CLONING = "Cloning…"
+internal const val CLONING = "Cloning…"
 
 @Composable
 internal fun RowIcon(icon: ImageVector) =
@@ -460,7 +461,7 @@ private fun Aside(text: String) =
     )
 
 @Composable
-private fun Said(text: String) =
+internal fun FinderWords(text: String) =
     Text(
         text,
         Modifier.rowRoom().padding(vertical = 12.dp).semantics {
@@ -471,7 +472,7 @@ private fun Said(text: String) =
 
 /** The sign-in to GitHub where it helps, or why the repositories could not be read. */
 @Composable
-private fun NoList(
+internal fun NoList(
     machine: MachineSessions,
     refusal: SessionResult.Failure,
     computer: String,
@@ -501,3 +502,13 @@ private fun NoList(
         }
     }
 }
+
+/** The repositories that are being cloned now. */
+internal val MachineClones.running
+    get() =
+        open.mapNotNullTo(mutableSetOf()) {
+            (repositoryAddress(it.url) as? RepositoryAddress.Found)?.label?.lowercase()?.takeIf { _
+                ->
+                it.state is CloneState.Running
+            }
+        }

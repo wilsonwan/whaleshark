@@ -156,6 +156,8 @@ data class MissionPlan(
     val rules: String = DEFAULT_MISSION_RULES,
     /** The most that its sessions may have, or null for the default of the computer. */
     val mode: PermissionMode? = null,
+    /** Null for none, and for a word this version does not know. */
+    val color: MissionColor? = null,
 )
 
 /** How the coordinator checked that the goal is reached, and what could come [next]. */
@@ -457,6 +459,7 @@ private fun readMission(f: Fields) =
             f.boolean("endless"),
             f.count("maxSessions").coerceIn(1, MissionLimits.SESSIONS.toLong()).toInt(),
             f.bounded("rules", MissionLimits.RULES),
+            color = f.missionColor(),
         ),
         f.nullable("reached") { value, path ->
             val reached = Fields(readObject(value, path), path)
@@ -640,7 +643,8 @@ object Missions {
 
     /**
      * Makes a mission and its coordinator, which begins at once. An empty goal and no folders are
-     * left out, which only a server with [MISSION_NAMES] takes. Without a goal it has no end.
+     * left out, which only a server with [MISSION_NAMES] takes. Without a goal it has no end. Only
+     * a server with [MISSION_LOOKS] takes a color.
      */
     fun create(plan: MissionPlan) =
         SessionCall(
@@ -648,6 +652,7 @@ object Missions {
             buildJsonObject {
                 put("title", plan.title)
                 put("icon", plan.icon)
+                plan.color?.let { put("color", it.wire) }
                 if (plan.goal.isNotEmpty()) put("goal", plan.goal)
                 put("endless", plan.endless || plan.goal.isEmpty())
                 if (plan.folders.isNotEmpty()) putFolders(plan.folders)
@@ -663,7 +668,10 @@ object Missions {
     fun notify(id: String, notices: MissionNotices) =
         SessionCall(updating, call(id) { put("notify", notices.wire) })
 
-    /** Sends what differs from [before], but not the coordinator, or null without a difference. */
+    /**
+     * Sends what differs from [before], but not the coordinator, or null without a difference. A
+     * color that was none is not checked, because the server may have a word this version ignores.
+     */
     fun change(
         id: String,
         before: MissionPlan,
@@ -684,7 +692,13 @@ object Missions {
         val params =
             call(id) {
                 fields(plan)
-                if (checkOriginal) put("ifUnchanged", buildJsonObject { fields(before) })
+                if (changed { it.color?.wire.orEmpty() }) put("color", plan.color?.wire.orEmpty())
+                if (checkOriginal)
+                    putJsonObject("ifUnchanged") {
+                        fields(before)
+                        if (before.color != null && before.color != plan.color)
+                            put("color", before.color.wire)
+                    }
             }
         return if (params.keys.any { it != "id" && it != "ifUnchanged" })
             SessionCall(updating, params)

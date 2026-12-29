@@ -3396,6 +3396,12 @@ update of `folders` stores the list it is given, so they leave the mission with
 it. Absent when there are none, and from an older server. They are not in the
 entity `mission`.
 
+The `icon` is one of three things. An emoji of the table in `mission-icons.ts`
+followed by U+FE0E is the line icon of that row, which the apps draw in the
+colour of the mission. Any other text is drawn as it is, so an emoji that the
+person chose keeps its own colours. Empty is the icon of all missions. The
+server does not look at it, and an app from before shows the emoji.
+
 A server that announces `mission-looks` also keeps a `color`: a word of
 lower-case letters and hyphens, at most 32, or empty for none. The apps know
 `grey`, `red`, `orange`, `brown`, `green`, `teal`, `blue`, `purple` and `pink`,
@@ -3435,12 +3441,12 @@ they are not in the entity `mission`.
 | `begins`  | The first mission of this computer, with a goal or a folder: one turn by itself. |
 
 A client that announces `mission-names` says that it shows something useful in a
-mission whose coordinator is silent. The web app and the desktop app do, with a
-greeting above the chat. The phone app does not yet. A mission has `opening`
-when such a client made it, or when it was made without a goal or folders. The
-turn of `begins` comes five seconds after the mission was made, unless the
-person writes first. Until the person has written, or a thread has a session,
-the coordinator of a mission with `opening` cannot start sessions.
+mission whose coordinator is silent. The apps do, with a greeting above the
+chat. A mission has `opening` when such a client made it, or when it was made
+without a goal or folders. The turn of `begins` comes five seconds after the
+mission was made, unless the person writes first. Until the person has written,
+or a thread has a session, the coordinator of a mission with `opening` cannot
+start sessions.
 
 The entity `mission` says in short how it stands. `total` counts the `parts` of
 `missions.get` and those that were done when they left the plan, so not what was
