@@ -117,14 +117,19 @@ export class Together {
   }
 }
 
-const row = (first: string, joined: readonly Joined[]) =>
-  [
-    first,
-    togetherNote,
-    ...joined.flatMap(({ aside, text }) => [aside, /\S/u.test(text) ? text : onlyFiles]),
-  ]
-    .filter((part) => part !== undefined)
-    .join("\n\n");
+type Read = Pick<Joined, "aside" | "text">;
+
+const paragraphs = (parts: readonly (string | undefined)[]) =>
+  parts.filter((part) => part !== undefined).join("\n\n");
+
+const read = ({ aside, text }: Read) => [aside, /\S/u.test(text) ? text : onlyFiles];
+
+const row = (first: string, joined: readonly Read[]) =>
+  paragraphs([first, togetherNote, ...joined.flatMap(read)]);
+
+/** What stands before the next message, for an agent that has none of these. */
+export const beforeTheNext = (first: Read, others: readonly Read[]) =>
+  row(paragraphs(read(first)), others);
 
 /** What the agent reads: the first message as it is, and then the others, each after its aside. */
 export const togetherText = (first: string, joined: readonly Joined[]) =>

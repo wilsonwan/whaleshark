@@ -8,6 +8,7 @@ import { markedText } from "./missions/passed-on.ts";
 import { withoutQuietWords } from "./missions/quiet-words.ts";
 import {
   beforeTheLast,
+  beforeTheNext,
   takesMore,
   Together,
   togetherText,
@@ -287,7 +288,13 @@ import {
   lateSwitch,
 } from "./session-errors.ts";
 import { type TurnOutcome, settlement, failureCode } from "./turn-outcome.ts";
-import { itemEvents, cutByStop, besideTheTurn, mayChangeFiles } from "./reported-events.ts";
+import {
+  itemEvents,
+  cutByStop,
+  besideTheTurn,
+  mayChangeFiles,
+  showsTaken,
+} from "./reported-events.ts";
 
 /** The most sessions that are not archived the production server holds. */
 export const maxSessions = 2000;
@@ -5265,6 +5272,7 @@ export class Sessions implements ToolSessions {
           pendingHandover: giveSummary === false ? undefined : item.seq,
         });
         removed = this.#points.forgetLeft(session);
+        this.#cutOff.clearMissed(session);
         for (const child of changes) this.#store.setMode(child.id, child.mode ?? child.limit);
       });
       if (latest.record.wentBack) this.#files?.discarded(session);
@@ -5603,8 +5611,12 @@ export class Sessions implements ToolSessions {
     const now = this.#clock.now();
     const next: SessionRecord = { ...live.record };
     const save = () => {
-      for (const { entry, text, attachments } of waiting)
+      const sent = turn.mayMiss ? this.#cutOff.missed(id) : [turn.messageSeq ?? turn.firstSeq];
+      for (const { entry, text, attachments } of waiting) {
         this.#addTaken(live, turn, entry, text, attachments, now);
+        sent.push(live.timeline.seq);
+      }
+      this.#cutOff.saveMissed(id, sent);
       next.seq = live.timeline.seq;
       this.#cutOff.saveRecovery(id, { seq: next.seq, prefix: beforeTheLast(first, all) });
       this.#store.updateSession(next);
@@ -5617,6 +5629,7 @@ export class Sessions implements ToolSessions {
       return;
     }
     together.joined = all;
+    turn.mayMiss = true;
     turn.messageSeq = next.seq;
     live.record = next;
     for (const { entry, attachments } of waiting) {
@@ -5626,6 +5639,37 @@ export class Sessions implements ToolSessions {
     }
     this.#changeQueue(live);
     this.#put(live);
+  }
+
+  /**
+   * What the person sent and no agent got, for a turn that begins with `input`, which can be the
+   * last of it sent again. Run it in the caller's transaction.
+   */
+  #missed(id: string, input: Words) {
+    const noted = this.#cutOff.missed(id);
+    if (!noted.length) return undefined;
+    const sent = this.#store.messagesAt(id, noted);
+    const last = sent.at(-1);
+    if (!last) {
+      this.#cutOff.clearMissed(id);
+      return undefined;
+    }
+    const files = ({ attachments = [] }: (typeof sent)[number]) => attachments.map(({ id }) => id);
+    const isLastAgain =
+      last.text === input.text && isDeepStrictEqual(files(last), ids(input.attachments));
+    const [first, ...others] = (isLastAgain ? sent.slice(0, -1) : sent).map((message) => ({
+      text: message.text,
+      aside: this.#options.aside?.(id, message),
+      attachments: files(message),
+    }));
+    return {
+      seqs: sent.map(({ seq }) => seq),
+      isLastAgain,
+      before: first && {
+        text: beforeTheNext(first, others),
+        attachments: [first, ...others].flatMap(({ attachments }) => attachments),
+      },
+    };
   }
 
   async #begin(live: Live, turn: Turn, adapter: AgentAdapter, input: GivenInput): Promise<void> {
@@ -5837,6 +5881,7 @@ export class Sessions implements ToolSessions {
         const message = markedText(input, input.text, aside);
         let prompt = person ? this.#withNote(live, turn, "start", message) : message;
         if (person && aside !== undefined) prompt = aside + "\n\n" + prompt;
+        if (turn.missed) prompt = turn.missed.text + "\n\n" + prompt;
         const { pendingHandover, id, agent } = live.record;
         if (pendingHandover !== undefined) {
           const handover = this.#store.handover(id, pendingHandover, agent);
@@ -5851,8 +5896,14 @@ export class Sessions implements ToolSessions {
         const brief = deferBrief ? undefined : this.#options.brief?.(id, isNew);
         turn.briefed = true;
         if (brief !== undefined) prompt = brief + "\n\n" + prompt;
-        const attachments = [...(turn.cutOff?.attachments ?? []), ...input.attachments];
-        const lead = [turn.cutOff?.text, aside, message].filter((part) => part !== undefined);
+        const attachments = [
+          ...(turn.cutOff?.attachments ?? []),
+          ...(turn.missed?.attachments ?? []),
+          ...input.attachments,
+        ];
+        const lead = [turn.cutOff?.text, turn.missed?.text, aside, message].filter(
+          (part) => part !== undefined,
+        );
         this.#join(live, turn, adapter, { text: lead.join("\n\n"), attachments });
         const joined = turn.together?.joined ?? [];
         const files = this.#handed([...attachments, ...joined.flatMap((one) => one.attachments)]);
@@ -5917,6 +5968,10 @@ export class Sessions implements ToolSessions {
     const event = turn?.stop ? cutByStop(reported) : reported;
     const untaken = turn?.untaken;
     if (turn && !besideTheTurn(event)) turn.untaken = undefined;
+    if (turn?.mayMiss && showsTaken(event)) {
+      turn.mayMiss = false;
+      this.#cutOff.clearMissed(live.record.id);
+    }
     switch (event.type) {
       case "exited": {
         if (event.notice) this.#notice(live, live.secrets.scrub(event.notice));
@@ -6832,6 +6887,8 @@ export class Sessions implements ToolSessions {
       if (next.state === "needs-you") this.#cutOff.saveRecovery(next.id, { resting: state });
       else this.#cutOff.clearRecovery(next.id);
       if (turn.compact) this.#cutOff.endCompaction(next.id);
+      const hasIt = outcome.kind === "done" || (outcome.kind !== "failed" && turn.startedIn);
+      if (turn.mayMiss && hasIt) this.#cutOff.clearMissed(next.id);
       this.#releaseWatch(live, turn.firstSeq);
       if (this.#keepsPoints(live)) {
         const { reference } = next;
@@ -7294,6 +7351,8 @@ export class Sessions implements ToolSessions {
     let run: Turn["run"];
     let removed: string[] = [];
     let cutOff: Turn["cutOff"];
+    let missed: Turn["missed"];
+    let mayMiss = false;
     let queuedMessage: Turn["queuedMessage"];
     let messageSeq: number | undefined;
     let names: NamedThreads | undefined;
@@ -7352,6 +7411,21 @@ export class Sessions implements ToolSessions {
           };
           if (lost) recoveryPrefix = { text: cutOff.text, attachments: ids(cutOff.attachments) };
         }
+      }
+      const holdsMissed = !!told && left.turn === "goes-on" && left.message?.combined === true;
+      const noted =
+        input.kind === "message" && (goesOn ? holdsMissed : !startsWithCommand(input.text))
+          ? this.#missed(next.id, input)
+          : undefined;
+      mayMiss = noted !== undefined;
+      if (input.kind === "message" && noted?.before && !holdsMissed) {
+        const beside = [...(cutOff?.attachments ?? []), ...input.attachments];
+        const { text, attachments } = noted.before;
+        missed = { text, attachments: this.#stillStored(live, attachments, beside) };
+        recoveryPrefix = {
+          text: cutOff ? cutOff.text + "\n\n" + text : text,
+          attachments: ids([...(cutOff?.attachments ?? []), ...missed.attachments]),
+        };
       }
       if (!told || left.turn !== "goes-on") this.#options.finishNews?.(next.id, false);
       if (replacing) this.#cutOff.consumeInstead(next.id);
@@ -7442,6 +7516,10 @@ export class Sessions implements ToolSessions {
       next.seq = live.timeline.seq;
       if (input.kind === "message") messageSeq = goesOn ? left?.message?.seq : next.seq;
       if (next.state === "needs-you") this.#cutOff.clearRecovery(next.id);
+      if (noted) {
+        const isNew = takesMore(input) && !noted.isLastAgain;
+        this.#cutOff.saveMissed(next.id, isNew ? [...noted.seqs, next.seq] : noted.seqs);
+      }
       if (recoveryPrefix)
         this.#cutOff.saveRecovery(next.id, { seq: next.seq, prefix: recoveryPrefix });
       this.#store.updateSession(next);
@@ -7483,6 +7561,8 @@ export class Sessions implements ToolSessions {
       names: new Map([["start", names]]),
       filesNewer: next.wentBack?.filesNewer === true,
       cutOff,
+      missed,
+      mayMiss,
       ...(!queued &&
         takesMore(input) &&
         this.#isCoordinator(next.id) && {
@@ -7503,7 +7583,7 @@ export class Sessions implements ToolSessions {
     if (input.kind === "message") {
       this.#options.attachments.hold(
         turn,
-        ids([...(cutOff?.attachments ?? []), ...input.attachments]),
+        ids([...(cutOff?.attachments ?? []), ...(missed?.attachments ?? []), ...input.attachments]),
       );
       if (adapter.id === "opencode" && next.reference === undefined && !next.copyOf) {
         if (this.#options.titleWriter?.())

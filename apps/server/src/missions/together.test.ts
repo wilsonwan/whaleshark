@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { expect, onTestFinished, test } from "vite-plus/test";
 import { maxMessageLength } from "@whaleshark/protocol";
 import type { Attachments } from "../attachments/attachments.ts";
+import type { AdapterEvent } from "../adapter.ts";
 import { goOnAfterMs } from "../cut-off.ts";
 import { tick } from "../tools/test-secrets.ts";
 import { addParts, begin, launchPart, settle, setup, type Harness } from "./test-missions.ts";
@@ -44,8 +45,8 @@ const send = async (h: Harness, session: string, text: string, more: object = {}
   await h.ask("sessions.send", { session, text, delivery: "steer", ...more });
   await settle();
 };
-const start = (h: Harness, session: string, text = first) =>
-  send(h, session, text, { delivery: "start" });
+const start = (h: Harness, session: string, text = first, more: object = {}) =>
+  send(h, session, text, { delivery: "start", ...more });
 const wait = async (h: Harness, ms: number) => {
   h.clock.advance(ms);
   await settle();
@@ -431,4 +432,166 @@ test("a turn that cannot start keeps what had joined in the chat and the rest in
   expect(h.data(chief).state).toBe("error");
   expect(queueOf(h, chief)).toEqual([{ text: second, kind: "follow-up" }]);
   expect(said(h, chief).at(-1)).toBe(first);
+});
+
+/** Sends a message to an agent that refuses it. */
+async function refuse(h: Harness, session: string, text: string, more: object = {}) {
+  h.agent.failures.turn = new Error("Sign in first");
+  await send(h, session, text, { delivery: "start", ...more });
+  h.agent.failures.turn = undefined;
+  expect(h.data(session).state).toBe("error");
+}
+
+/** Sends two messages together to a new agent. */
+async function sendBoth(h: Harness, session: string, more: object = {}) {
+  const open = heldOpening(h);
+  await start(h, session);
+  await send(h, session, second, more);
+  await open();
+  expect(said(h, session).slice(-2)).toEqual([first, second]);
+  expect(queueOf(h, session)).toEqual([]);
+}
+
+async function refuseBoth(h: Harness, session: string, more?: object) {
+  h.agent.failures.turn = new Error("Sign in first");
+  await sendBoth(h, session, more);
+  h.agent.failures.turn = undefined;
+  expect(h.data(session).state).toBe("error");
+}
+
+test("after an agent refused both, the last one sent again brings the first, once", async () => {
+  const { h, chief } = await closed();
+  await refuseBoth(h, chief);
+  await refuse(h, chief, second);
+  await start(h, chief, second);
+  const { turns, messageStarts } = h.agentOf(chief);
+  expect(turns).toHaveLength(1);
+  expect(turns[0]!.endsWith(both)).toBe(true);
+  expect(turns[0]!.slice(messageStarts[0])).toBe(second);
+  expect(turns[0]!.split(first)).toHaveLength(2);
+  await h.end(chief, "Three, and plan.md.");
+  await start(h, chief, "Thanks");
+  expect(turns.at(-1)).not.toContain(first);
+  expect(h.failed).toEqual([]);
+});
+
+test("after an agent refused both, any other message brings them too", async () => {
+  const { h, chief } = await closed();
+  await refuseBoth(h, chief);
+  await refuse(h, chief, "Are you there?");
+  await start(h, chief, "Hello?");
+  expect(h.agentOf(chief).turns).toHaveLength(1);
+  expect(h.agentOf(chief).turns[0]!.endsWith(`${both}\n\nAre you there?\n\nHello?`)).toBe(true);
+});
+
+test("a command and a server that starts again leave what was refused for the next", async () => {
+  const { h, chief } = await closed();
+  await refuseBoth(h, chief);
+  await start(h, chief, "/plan it");
+  expect(h.agentOf(chief).turns).toEqual([expect.not.stringContaining(first)]);
+  await h.end(chief, "Planned.");
+  await h.sessions.close();
+
+  const after = setup({ db: h.db });
+  await start(after, chief, second);
+  expect(after.agentOf(chief).turns[0]!.endsWith(both)).toBe(true);
+});
+
+test("a server that ended before the agent refused both hands them over once", async () => {
+  const { h, chief } = await closed();
+  await sendBoth(h, chief);
+
+  const after = setup({ db: h.db });
+  after.agent.failures.turn = new Error("Sign in first");
+  await after.wake(goOnAfterMs);
+  after.agent.failures.turn = undefined;
+  expect(after.data(chief).state).toBe("error");
+  await start(after, chief, second);
+  const { turns } = after.agentOf(chief);
+  expect(turns).toHaveLength(1);
+  expect(turns[0]!.endsWith(both)).toBe(true);
+  expect(turns[0]!.split(first)).toHaveLength(2);
+});
+
+test("an agent that ends as soon as it opened has not taken them", async () => {
+  const { h, chief } = await closed();
+  await sendBoth(h, chief);
+  h.report(chief, { type: "exited", code: 1, signal: null });
+  await settle();
+  expect(h.data(chief).state).toBe("error");
+  await start(h, chief, second);
+  expect(h.agentOf(chief).turns[0]!.endsWith(both)).toBe(true);
+});
+
+test.each<[string, AdapterEvent]>([
+  ["it said so", { type: "turn-accepted" }],
+  [
+    "it began to work",
+    {
+      type: "item-added",
+      key: "thought",
+      content: { kind: "thinking", text: "Days", streaming: false },
+    },
+  ],
+])("what an agent took does not come again after it failed: %s", async (_, event) => {
+  const { h, chief } = await closed();
+  await sendBoth(h, chief);
+  h.report(chief, event);
+  h.report(chief, { type: "turn-ended", outcome: "failed", error: "Overloaded" });
+  await start(h, chief, second);
+  expect(h.agentOf(chief).turns).toHaveLength(2);
+  expect(h.agentOf(chief).turns[1]).not.toContain(first);
+});
+
+test("news that is refused too leaves both, with their files, for the next message", async () => {
+  const { h, chief } = await withFiles();
+  const [part] = await addParts(h, chief, "One");
+  const thread = await launchPart(h, chief, part!);
+  await refuseBoth(h, chief, { attachments: files(h, 1) });
+  h.agent.failures.turn = new Error("Sign in first");
+  await h.end(thread, "The page is done.");
+  await h.wake(5 * 60_000);
+  h.agent.failures.turn = undefined;
+  expect(h.chat(chief).at(-1)).toHaveProperty("news");
+  await start(h, chief, "Hello?");
+  const { turns, turnAttachments } = h.agentOf(chief);
+  expect(turns).toHaveLength(1);
+  expect(turns[0]).toContain(both);
+  expect(turns[0]!.split(first)).toHaveLength(2);
+  expect(turnAttachments[0]).toHaveLength(1);
+});
+
+test("a message that the person takes back does not come again, and those before it do", async () => {
+  const h = setup();
+  Object.assign(h.agent.adapter, { copies: true });
+  const { chief } = await begin(h);
+  h.report(chief, { type: "reference", reference: "chief" });
+  h.report(chief, { type: "point", point: { after: "beginning" } });
+  await h.end(chief);
+  h.report(chief, { type: "exited", code: 0, signal: null });
+  await refuseBoth(h, chief);
+  await refuse(h, chief, "Never mind");
+  const [one, , three] = h.chat(chief).slice(-3);
+  await refuse(h, chief, "Go on", { replaces: three!.id });
+  await start(h, chief, "Go on");
+  const { turns } = h.agentOf(chief);
+  expect(turns).toHaveLength(1);
+  expect(turns[0]!.endsWith(`${both}\n\nGo on`)).toBe(true);
+  h.report(chief, { type: "turn-ended", outcome: "failed", error: "Overloaded" });
+  await start(h, chief, "Only this", { replaces: one!.id });
+  expect(h.agentOf(chief).turns.at(-1)).toContain("Only this");
+  expect(h.agentOf(chief).turns.at(-1)).not.toContain(first);
+  expect(h.agentOf(chief).turns.at(-1)).not.toContain(second);
+});
+
+test.each([true, false])("a stop before the agent took them: %s", async (before) => {
+  const { h, chief } = await closed();
+  if (before) h.agent.failures.holdTurn = new Promise(() => {});
+  await sendBoth(h, chief);
+  h.agent.failures.holdTurn = undefined;
+  const stopping = h.sessions.stop({ session: chief });
+  h.report(chief, { type: "turn-ended", outcome: "interrupted" });
+  await stopping;
+  await start(h, chief, "Go on");
+  expect(h.agentOf(chief).turns.at(-1)!.includes(both)).toBe(before);
 });

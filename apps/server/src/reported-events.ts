@@ -34,6 +34,15 @@ export function besideTheTurn(event: AdapterEvent): boolean {
   }
 }
 
+const ownKinds: readonly unknown[] = ["agent", "thinking", "tool", "subagent"];
+
+/** Whether an event shows that the agent has the message that began its turn. */
+export const showsTaken = (event: AdapterEvent): boolean =>
+  event.type === "turn-accepted" ||
+  event.type === "message-taken" ||
+  (event.type === "request" && !event.background) ||
+  (event.type === "item-added" && ownKinds.includes(event.content.kind));
+
 const readingTools: readonly unknown[] = ["read", "search", "fetch"];
 
 export const mayChangeFiles = ({ kind, tool }: ReportedContent): boolean =>
