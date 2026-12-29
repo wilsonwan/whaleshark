@@ -33,10 +33,9 @@ internal fun HtmlPage(files: SessionFiles, book: FileBook, side: Dp) {
     val text =
         produceState<HtmlText?>(null, book) {
                 val html = book.contents.toString().removePrefix("\uFEFF")
-                value =
-                    withContext(worker) {
-                        HtmlText(html.encodeToByteArray(), hasPartsLeftOut(html))
-                    }
+                val bytes = withContext(worker) { html.encodeToByteArray() }
+                value = HtmlText(bytes, leftOut = false)
+                value = HtmlText(bytes, withContext(worker) { hasPartsLeftOut(html) })
             }
             .value
     var attempt by remember { mutableIntStateOf(0) }

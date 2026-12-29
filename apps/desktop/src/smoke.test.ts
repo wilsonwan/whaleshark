@@ -179,10 +179,8 @@ test("only the main frame of the live smoke window can use the smoke channels", 
   });
 });
 
-test("what a closed page reports while the app parses it counts only during that check", ({
-  onTestFinished,
-}) => {
-  const profile = smokeProfile(onTestFinished);
+function smokeChecks(cleanup: (fn: () => void) => void) {
+  const profile = smokeProfile(cleanup);
   const sender = Object.assign(new EventEmitter(), { mainFrame: {} });
   const own = { sender, senderFrame: sender.mainFrame };
   const fail = vi.fn();
@@ -198,6 +196,13 @@ test("what a closed page reports while the app parses it counts only during that
       fail,
     },
   );
+  return { sender, own, fail };
+}
+
+test("what a closed page reports while the app parses it counts only during that check", ({
+  onTestFinished,
+}) => {
+  const { own, fail } = smokeChecks(onTestFinished);
   const report = (directive: string) => ipc.emit("csp-violation", own, directive, "inline");
   ipc.emit("smoke-step", own, "Files");
   report("script-src-attr");
@@ -210,8 +215,24 @@ test("what a closed page reports while the app parses it counts only during that
     ["CSP violation: script-src-elem inline"],
     ["CSP violation: base-uri inline"],
   ]);
-  sender.emit("did-fail-load", {}, -30, "ERR_BLOCKED_BY_CSP", "http://127.0.0.1/", false);
+});
+
+test("a frame that cannot load counts, except during the check of a closed page", ({
+  onTestFinished,
+}) => {
+  const { sender, own, fail } = smokeChecks(onTestFinished);
+  const failed = (isMainFrame: boolean) =>
+    sender.emit("did-fail-load", {}, -30, "ERR_BLOCKED_BY_CSP", "http://127.0.0.1/", isMainFrame);
+  failed(false);
+  expect(fail).toHaveBeenCalledTimes(1);
+  ipc.emit("smoke-step", own, "Files");
+  failed(false);
+  expect(fail).toHaveBeenCalledTimes(1);
+  failed(true);
   expect(fail).toHaveBeenCalledTimes(2);
-  sender.emit("did-fail-load", {}, -6, "ERR_FILE_NOT_FOUND", "file:///index.html", true);
-  expect(fail).toHaveBeenLastCalledWith("Load failed: -6 ERR_FILE_NOT_FOUND");
+  ipc.emit("smoke-step", own, "Terminal");
+  failed(false);
+  expect(fail.mock.calls).toEqual(
+    Array.from({ length: 3 }, () => ["Load failed: -30 ERR_BLOCKED_BY_CSP"]),
+  );
 });

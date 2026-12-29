@@ -194,6 +194,6 @@ export function installSmokeChecks(
   );
   contents.on("render-process-gone", (_event, details) => fail(details.reason));
   contents.on("did-fail-load", (_event, code, description, _url, isMainFrame) => {
-    if (isMainFrame) fail(`Load failed: ${code} ${description}`);
+    if (isMainFrame || !isCleaning) fail(`Load failed: ${code} ${description}`);
   });
 }

@@ -1,48 +1,88 @@
 package io.github.wilsonwan.whaleshark
 
-private const val BLANK = "[ \\t\\n\\f\\r]"
-private val opening = Regex("<!--|<([a-z][^ \\t\\n\\f\\r/>]*)", RegexOption.IGNORE_CASE)
-private val attribute =
-    Regex(
-        "[ \\t\\n\\f\\r/]*([^ \\t\\n\\f\\r/>][^ \\t\\n\\f\\r/>=]*)" +
-            "(?:$BLANK*=$BLANK*(?:\"([^\"]*)\"|'([^']*)'|([^ \\t\\n\\f\\r>]*)))?"
-    )
-private val elsewhere = Regex("^$BLANK*(?!data:)[^ \\t\\n\\f\\r]", RegexOption.IGNORE_CASE)
-private val styleSheet = Regex("(?:^|$BLANK)stylesheet(?:$BLANK|$)", RegexOption.IGNORE_CASE)
+private const val BLANK = " \t\n\u000C\r"
 private val addresses = setOf("src", "srcset", "poster")
 private val plainInside = setOf("style", "textarea", "title", "xmp")
 
 /**
  * Whether an HTML page has a script, or a style sheet, a picture or the like at another address.
  * The desktop app decides it in the same way: `left-out-cases.json` holds both to it.
+ *
+ * It uses no [Regex], because on Android each search from a new place copies the whole text.
  */
 internal fun hasPartsLeftOut(html: String): Boolean {
-    var found = opening.find(html)
-    while (found != null) {
-        val tag = found.groups[1]?.value?.lowercase()
-        var end = found.range.last + 1
-        if (tag == null) {
-            val close = html.indexOf("-->", found.range.first + 2)
+    var at = html.indexOf('<')
+    while (at >= 0) {
+        if (html.startsWith("<!--", at)) {
+            val close = html.indexOf("-->", at + 2)
             if (close < 0) return false
-            end = close + 3
-        } else {
-            if (tag == "script") return true
-            var part = attribute.matchAt(html, end)
-            while (part != null) {
-                end = part.range.last + 1
-                val name = part.groupValues[1].lowercase()
-                val value = part.groupValues.drop(2).firstOrNull(String::isNotEmpty).orEmpty()
-                if (name in addresses && elsewhere.containsMatchIn(value)) return true
-                if (tag == "link" && name == "rel" && styleSheet.containsMatchIn(value)) return true
-                part = attribute.matchAt(html, end)
+            at = close + 3
+        } else if (html.getOrNull(at + 1).let { it in 'a'..'z' || it in 'A'..'Z' }) {
+            val tag = OpeningTag(html, at + 1)
+            if (tag.name == "script" || tag.needsAnotherAddress()) return true
+            at = tag.at
+            if (tag.name in plainInside) {
+                at = html.indexOf("</${tag.name}", at, ignoreCase = true)
+                if (at < 0) return false
+                at++
             }
-            if (tag in plainInside) {
-                val close = html.indexOf("</$tag", end, ignoreCase = true)
-                if (close < 0) return false
-                end = close + tag.length + 2
-            }
-        }
-        found = opening.find(html, end)
+        } else at++
+        at = html.indexOf('<', at)
     }
     return false
+}
+
+private class OpeningTag(private val html: String, start: Int) {
+    var at = endBefore("$BLANK/>", start)
+        private set
+
+    val name = html.substring(start, at).lowercase()
+
+    /** Goes on to the end of the tag, or to the first attribute for which this is so. */
+    fun needsAnotherAddress(): Boolean {
+        while (true) {
+            val start = skip("$BLANK/", at)
+            if (start == html.length || html[start] == '>') return false
+            at = endBefore("$BLANK/>=", start + 1)
+            val attribute = html.substring(start, at).lowercase()
+            val value = value()
+            if (attribute in addresses) {
+                val address = value.trimStart { it in BLANK }
+                if (address.isNotEmpty() && !address.startsWith("data:", ignoreCase = true))
+                    return true
+            }
+            if (
+                name == "link" &&
+                    attribute == "rel" &&
+                    value.split(*BLANK.toCharArray()).any { it.equals("stylesheet", true) }
+            )
+                return true
+        }
+    }
+
+    private fun value(): String {
+        val equals = skip(BLANK, at)
+        if (html.getOrNull(equals) != '=') return ""
+        val start = skip(BLANK, equals + 1)
+        val quote = html.getOrNull(start)
+        val close = if (quote == '"' || quote == '\'') html.indexOf(quote, start + 1) else -1
+        if (close >= 0) {
+            at = close + 1
+            return html.substring(start + 1, close)
+        }
+        at = endBefore("$BLANK>", start)
+        return html.substring(start, at)
+    }
+
+    private fun skip(chars: String, from: Int): Int {
+        var end = from
+        while (end < html.length && html[end] in chars) end++
+        return end
+    }
+
+    private fun endBefore(chars: String, from: Int): Int {
+        var end = from
+        while (end < html.length && html[end] !in chars) end++
+        return end
+    }
 }

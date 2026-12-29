@@ -28,7 +28,9 @@ class LeftOutTest {
 
     @Test
     fun theTimeGrowsWithTheLengthAlone() {
-        for (part in listOf("<", "<a ", "<a b", "<!--", "<style>", "<img src='", "a=", "<p =\"")) {
+        val row = "<tr class=\"row\"><td class=\"name\">Tide</td></tr>"
+        for (part in
+            listOf(row, "<", "<a ", "<a b", "<!--", "<style>", "<img src='", "a=", "<p =\"")) {
             val html = part.repeat(4 * 1024 * 1024 / part.length)
             assertTrue(part, measureTime { hasPartsLeftOut(html) } < 10.seconds)
         }

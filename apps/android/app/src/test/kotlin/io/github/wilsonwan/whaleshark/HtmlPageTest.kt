@@ -109,6 +109,23 @@ class HtmlPageTest : ShellFixture() {
     }
 
     @Test
+    fun aPageDoesNotWaitForThatLine() = runTest {
+        files["report.html"] = "<script src=a.js></script><p>Tides"
+        open()
+        tap("entry-0")
+        PageCalls.loaded.clear()
+        repeat(9) {
+            compose.waitForIdle()
+            if (PageCalls.loaded.isEmpty()) testScheduler.runCurrent()
+        }
+        tag("file-page").assertExists()
+        tag("page-left-out").assertDoesNotExist()
+        settle()
+        tag("page-left-out").assertExists()
+        assertEquals(1, PageCalls.loaded.size)
+    }
+
+    @Test
     fun aLoadingPageShowsNeitherItsTextNorABlankSheet() = runTest {
         PageCalls.finishes = false
         open()
