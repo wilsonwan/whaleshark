@@ -112,6 +112,8 @@ export interface MarkedPart extends StoredPart {
   thread?: string | undefined;
   /** When the person turned it down, while that still counts. */
   turnedDownAt?: number | undefined;
+  /** Suggested to the person, who has not said yes. */
+  isSuggestion?: boolean | undefined;
 }
 
 const maxNamed = 20;
@@ -122,13 +124,25 @@ function named(parts: readonly Pick<StoredPart, "id" | "title">[]): string {
   return names.join(", ") + (others > 0 ? `, and ${others} more` : "");
 }
 
-type Told = Pick<ThreadEdit, "act" | "by"> & { part: StoredPart };
+type Told = Pick<ThreadEdit, "act" | "by" | "changed"> & { part: StoredPart };
 
 /** What the coordinator reads before its next message about the threads that changed beside its chat. */
 export function threadNews(acts: readonly Told[]): string {
   const parts = (act: Told["act"], by: Told["by"] = "person") =>
     acts.filter((one) => one.act === act && one.by === by).map(({ part }) => part);
+  const started = (changed: boolean) =>
+    acts
+      .filter((one) => one.act === "started" && !!one.changed === changed)
+      .map(({ part }) => part);
+  const read = " mission_read shows the task as it is now.";
   const lines: [string, readonly StoredPart[], string?][] = [
+    ["The person started", started(false), " They work, or begin when there is room."],
+    ["The person changed the task of these and started them", started(true), read],
+    [
+      "The person changed the task of these suggestions, which still wait for them",
+      parts("changed"),
+      read,
+    ],
     ["The person resolved", parts("resolved")],
     ["The person opened again", parts("reopened")],
     ["A message of a schedule or of another session opened again", parts("reopened", "message")],
@@ -179,10 +193,20 @@ export const foldersOf = (folders: readonly Folder[]) =>
     )
     .join("\n")}`;
 
-const partLine = ({ id, title, state, thread, note, session, resolvedBy }: MarkedPart) =>
+const partLine = ({
+  id,
+  title,
+  state,
+  thread,
+  note,
+  session,
+  resolvedBy,
+  isSuggestion,
+}: MarkedPart) =>
   `- ${threadLink({ id, title })} (${[
     state,
     ...(thread === undefined ? [] : [`thread ${thread}`]),
+    ...(isSuggestion ? ["waits for a yes of the person"] : []),
     ...(resolvedBy ? ["resolved by the person"] : []),
     ...(session ? [`session ${session}`] : []),
   ].join(", ")})${note ? `: ${note}` : ""}`;

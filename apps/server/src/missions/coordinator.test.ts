@@ -7,7 +7,7 @@ import type { Attachments } from "../attachments/attachments.ts";
 import { goOnAfterMs } from "../cut-off.ts";
 import { migrations } from "../migrations.ts";
 import { longestNewsQuietMs, newsQuietMs } from "./hold.ts";
-import { instructions } from "./instructions.ts";
+import { instructions, instructionsVersion } from "./instructions.ts";
 import { resolvedItselfNotice } from "./missions.ts";
 import { MissionStore } from "./store.ts";
 import {
@@ -833,7 +833,7 @@ test("only a thread can resolve itself, and a restart forgets it", async () => {
 test("the instructions are short, and a title stays whole in a link", async () => {
   const title = "x".repeat(200);
   for (const endless of [true, false])
-    expect(instructions({ title, maxSessions: 32, endless }).length).toBeLessThanOrEqual(3500);
+    expect(instructions({ title, maxSessions: 32, endless }).length).toBeLessThanOrEqual(3800);
   const h = setup();
   const { chief, threads } = await working(h, "A [b] \\ c](d");
   await h.end(threads[0]!.session);
@@ -892,6 +892,16 @@ test("mission_read gives the state word of each thread", async () => {
   });
 });
 
+test("the instructions say how to propose, and that a wish to say yes first stays", () => {
+  const text = instructions({ title: "Shop", maxSessions: 4, endless: true });
+  for (const words of [
+    "use mission_suggest and start nothing",
+    "holds for all work from then on, until they say otherwise: write it into the memory",
+    "Never start a suggestion without a yes",
+  ])
+    expect(text).toContain(words);
+});
+
 const newWay = "How this project works from now on";
 
 test("a coordinator with older instructions gets the new ones once, with its next message", async () => {
@@ -900,7 +910,7 @@ test("a coordinator with older instructions gets the new ones once, with its nex
   await h.end(chief);
   const store = new MissionStore(h.db);
   const { taught, ...older } = store.get(id);
-  expect(taught).toBe(1);
+  expect(taught).toBe(instructionsVersion);
   await h.ask("sessions.send", { session: chief, text: "Hello" });
   expect(turns(h, chief).at(-1)).toBe("Hello");
   await h.end(chief);
@@ -920,7 +930,7 @@ test("a coordinator with older instructions gets the new ones once, with its nex
   }
   await h.ask("sessions.send", { session: chief, text: "And now?" });
   expect(turns(h, chief).at(-1)).toBe("And now?");
-  expect(store.get(id).taught).toBe(1);
+  expect(store.get(id).taught).toBe(instructionsVersion);
   expect((await h.ask("missions.get", { id })).mission).not.toHaveProperty("taught");
 });
 

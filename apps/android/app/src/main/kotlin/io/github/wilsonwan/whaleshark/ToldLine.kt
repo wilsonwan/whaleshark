@@ -9,9 +9,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
+import io.github.wilsonwan.whaleshark.protocol.StartedSuggestion
 
 internal const val TASK = "Task from the coordinator"
 internal const val TOLD = "From the coordinator"
+
+internal val StartedSuggestion.words
+    get() = "Started from a suggestion" + if (changed) " that you changed" else ""
 
 /** What the coordinator told a thread. It opens to the words, which are for the agent. */
 @Composable

@@ -46,6 +46,8 @@ class MissionWordsTest {
         assertEquals("Started 2 threads: Basket, Till", words("started", "Basket", "Till"))
         assertEquals("Wrote to a thread: Basket", words("sent", "Basket"))
         assertEquals("Wrote to 2 threads: Basket, Till", words("sent", "Basket", "Till"))
+        assertEquals("Suggested a thread: Basket", words("suggested", "Basket"))
+        assertEquals("Suggested 3 threads: A, B, C", words("suggested", "A", "B", "C"))
         assertEquals("Thread: Basket", words("put-aside", "Basket"))
         assertEquals("Threads: Basket, Till", words("put-aside", "Basket", "Till"))
     }

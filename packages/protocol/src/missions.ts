@@ -32,6 +32,7 @@ export const missionUsageFeature = "mission-usage";
 export const missionThreadEditsFeature = "mission-thread-edits";
 export const missionThreadItemsFeature = "mission-thread-items";
 export const missionThreadNamesFeature = "mission-thread-names";
+export const missionSuggestionsFeature = "mission-suggestions";
 /** A server that announces it takes, sends and applies `notify`. An app shows and changes it. */
 export const missionNoticesFeature = "mission-notices";
 
@@ -64,6 +65,8 @@ export const missionLimits = {
   cutOff: maxMissionCutOff,
   /** The most threads of one page. */
   threads: 100,
+  /** The most threads that one call starts. */
+  starts: 20,
   /** The most threads and models of a report about usage. */
   usageThreads: 200,
   usageModels: 8,
@@ -463,6 +466,33 @@ export const missionMethods = {
         dismissed: z.boolean().optional(),
       })
       .refine(({ resolved, dismissed }) => (resolved === undefined) !== (dismissed === undefined)),
+    result: z.object({}),
+  },
+  /**
+   * Starts threads that have not started, as a person's wish. Those without room wait and start by
+   * themselves. One that started already, or waits already, is returned as it stands.
+   */
+  "missions.startThreads": {
+    params: one.extend({
+      threads: z
+        .array(missionIdSchema)
+        .min(1)
+        .max(missionLimits.starts)
+        .refine((threads) => new Set(threads).size === threads.length, "each thread once"),
+    }),
+    result: z.object({
+      /** In the order asked, each with its `state` as in the entity `mission-thread`. */
+      threads: z.array(one.extend({ state: linkWordSchema })).max(missionLimits.starts),
+    }),
+  },
+  /** Changes the task of a thread that has not started. */
+  "missions.changeTask": {
+    params: one.extend({
+      thread: missionIdSchema,
+      task: boundedText(missionLimits.detail).refine((text) => /\S/u.test(text)),
+      /** The task that the change was made from. Fails with `conflict` when it is another. */
+      ifUnchanged: freeText(missionLimits.detail).optional(),
+    }),
     result: z.object({}),
   },
   /** Stops its sessions and puts it away with them, or brings it back. Nothing is deleted. */

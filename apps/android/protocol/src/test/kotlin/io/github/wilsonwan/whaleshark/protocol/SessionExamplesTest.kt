@@ -64,6 +64,26 @@ class SessionExamplesTest {
     }
 
     @Test
+    fun aSuggestedThreadMayHaveOneLineOfUpTo200Characters() {
+        val line = itemExamples.first { it["act"] == JsonPrimitive("suggested") }
+        val thread = line.objects("threads").first()
+        fun read(about: String) =
+            line.with("threads", JsonArray(listOf(thread.with("about", about)))).item().content
+        val long = "🐋".repeat(200)
+        assertEquals(long, (read(long) as ItemContent.Threads).threads.single().about)
+        for (bad in listOf("", "$long.", "Two\nlines")) assertEquals(ItemContent.Unknown, read(bad))
+    }
+
+    @Test
+    fun theFirstMessageOfASuggestionSaysWhetherItsTaskWasChanged() {
+        val marked = itemExamples.filter { "suggestion" in it }
+        fun read(item: JsonObject) = (item.item().content as ItemContent.User).suggestion
+        assertEquals(listOf(false, true), marked.map { read(it)?.changed })
+        val later = buildJsonObject { put("later", 1) }
+        assertEquals(StartedSuggestion(false), read(marked.first().with("suggestion", later)))
+    }
+
+    @Test
     fun aLineAboutThreadsHoldsOneToTwentyOfThem() {
         val line = itemExamples.first { it.str("kind") == "threads" }
         val thread = line.objects("threads").first()
@@ -309,6 +329,8 @@ class SessionExamplesTest {
                                     fields[it.name] ?: JsonPrimitive(false)
                                 value is PullViewer && it.name == "canRequestReviews" ->
                                     fields[it.name] ?: JsonPrimitive(false)
+                                value is StartedSuggestion && it.name == "changed" ->
+                                    fields["changed"] ?: JsonPrimitive(false)
                                 value is MissionNews && it.name == "threads" ->
                                     fields[it.name] ?: JsonArray(emptyList())
                                 value is QuestionAnswer && it.name == "attachments" ->

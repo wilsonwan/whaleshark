@@ -5,6 +5,7 @@ import type {
   TimelineItem as ProtocolItem,
   Forwarded,
   NamedThreads,
+  StartedSuggestion,
 } from "@whaleshark/protocol";
 import type { FileChange } from "../diff";
 import type { RequestRecord } from "../requests/model";
@@ -40,6 +41,8 @@ export interface UserMessage extends ItemFields {
   forwarded?: Forwarded;
   /** The threads of its project that the text names. */
   names?: NamedThreads;
+  /** Present in the first message of a thread that began as a suggestion. */
+  suggestion?: StartedSuggestion;
   attachments?: readonly Attachment[];
 }
 

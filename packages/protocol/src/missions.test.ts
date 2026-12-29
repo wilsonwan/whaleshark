@@ -1,8 +1,9 @@
 import { expect, test } from "vite-plus/test";
-import { entityKinds } from "./directory.ts";
+import { entityKinds, type MissionThread } from "./directory.ts";
 import { missionExamples } from "./examples.ts";
 import {
   defaultMissionNotices,
+  missionLimits,
   missionMethods,
   missionNoticeLevels,
   missionSchema,
@@ -25,6 +26,39 @@ test("a change of a thread says one thing", () => {
   }
   expect(accepts({})).toBe(false);
   expect(accepts({ thread: "t", resolved: true })).toBe(false);
+});
+
+test("a start names 1 to 20 threads, each once", () => {
+  const { params } = missionMethods["missions.startThreads"];
+  const named = (count: number) =>
+    Array.from({ length: count }, (_, index) => String(index).padStart(22, "t"));
+  const accepts = (threads: string[]) => params.safeParse({ id, threads }).success;
+  expect(accepts(named(1))).toBe(true);
+  expect(accepts(named(missionLimits.starts))).toBe(true);
+  expect(accepts(named(missionLimits.starts + 1))).toBe(false);
+  expect(accepts([])).toBe(false);
+  expect(accepts([...named(1), ...named(1)])).toBe(false);
+});
+
+test("a changed task has 1 to 4,000 characters and is not blank", () => {
+  const { params } = missionMethods["missions.changeTask"];
+  const accepts = (task: string, more: object = {}) =>
+    params.safeParse({ id, thread: "t".repeat(22), task, ...more }).success;
+  expect(accepts("𝄞".repeat(4000))).toBe(true);
+  expect(accepts("Go", { ifUnchanged: "" })).toBe(true);
+  for (const task of ["", " \n", "𝄞".repeat(4001)]) expect(accepts(task)).toBe(false);
+});
+
+test("a suggestion keeps what this version knows of it", () => {
+  const { suggestion: _, ...thread } = entityKinds["mission-thread"].data.parse(
+    missionExamples["missions.threads"].result[0].threads[0],
+  ) as MissionThread;
+  const read = (suggestion: unknown) =>
+    entityKinds["mission-thread"].data.safeParse({ ...thread, suggestion });
+  const known = { card: "item-1", starting: true, failed: true };
+  expect(read({ ...known, later: 1 }).data).toEqual({ ...thread, suggestion: known });
+  expect(read({ card: null }).data).toEqual({ ...thread, suggestion: { card: null } });
+  expect(read({}).success).toBe(false);
 });
 
 test("a level is one of the five words, alone or against what it was", () => {

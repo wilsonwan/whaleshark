@@ -7,6 +7,7 @@ import {
   missionNamesFeature,
   missionPauseFeature,
   missionsFeature,
+  missionSuggestionsFeature,
   missionThreadEditsFeature,
   missionThreadNamesFeature,
   missionThreadsFeature,
@@ -78,6 +79,7 @@ export function createMissions(request: Request) {
   let editsThreads = false;
   let namesThreads = false;
   let hasLibrary = false;
+  let startsThreads = false;
   let takesOnlyNames = false;
   let hasPause = false;
   let hasLimits = false;
@@ -121,6 +123,7 @@ export function createMissions(request: Request) {
     hasUsage = hasFeature(status, missionUsageFeature);
     hasPause = hasFeature(status, missionPauseFeature);
     hasLimits = hasFeature(status, missionLimitsFeature);
+    startsThreads = hasFeature(status, missionSuggestionsFeature);
     const next =
       status.source === "sample"
         ? 0
@@ -224,6 +227,8 @@ export function createMissions(request: Request) {
       (method === "missions.usage" && !hasUsage) ||
       (method === "missions.changeThread" && !editsThreads) ||
       (method.startsWith("missions.library") && !hasLibrary) ||
+      ((method === "missions.startThreads" || method === "missions.changeTask") &&
+        !startsThreads) ||
       (method === "missions.create" &&
         !takesOnlyNames &&
         isIncomplete(params as Params<"missions.create">)) ||

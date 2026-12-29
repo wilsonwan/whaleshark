@@ -94,7 +94,7 @@ An app that can draw a page of a session out of sight, and whose carrier reports
 | `mode_unavailable`       | The agent does not offer the mode, or its agent refused the switch. For `sessions.start` and `sessions.setMode`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `too_many_sessions`      | The server already holds its most sessions that are not archived, 2,000. For a `sessions.start`, a `sessions.archive` with `archived` `false`, and a `sessions.send` to an archived session.                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `session_archived`       | A `sessions.pin` with `pinned` `true`, a `sessions.snooze` with a time, or a `sessions.compact`, for an archived session.                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `project_paused`         | A message, an answer, a start, `missions.goOn` or `missions.tellNews` in a mission that is paused. Its message is written for people and agents: "This project is paused. Resume it to go on." See [Missions](#missions).                                                                                                                                                                                                                                                                                                                                                                           |
+| `project_paused`         | A message, an answer, a start, `missions.startThreads`, `missions.changeTask`, `missions.goOn` or `missions.tellNews` in a mission that is paused. Its message is written for people and agents: "This project is paused. Resume it to go on." See [Missions](#missions).                                                                                                                                                                                                                                                                                                                           |
 | `too_many_subscriptions` | A `timeline.subscribe` for a new session on a connection that already follows 100 timelines.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `queue_full`             | A `sessions.send` with `delivery` `queue` or `steer` while a turn runs and the session's queue holds 20 entries, or the server's queues hold 1,000.                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `unsupported`            | A `sessions.send` with `delivery` `steer` while a turn runs, for an agent that does not offer steering. An `agents.models`, a `sessions.start` with a `model` or a `sessions.setModel`, for an agent that does not declare `models`. A `sessions.compact` for an agent that does not declare `compact`. A `sessions.send` with an attachment of a kind the agent does not take: it does not declare `images` or `files`.                                                                                                                                                                            |
@@ -758,6 +758,7 @@ A later version adds a state by growth. A client that meets a `state` it does no
 - `forwarded` stands on a `user` item with `from` that the coordinator of a [mission](#missions) passed on: `text` holds what the person wrote to the coordinator, to the letter, with only secrets removed, and `attachments` the same files. Its optional `note`, 1 to 20,000 characters, is what the coordinator added. A client shows such a message like one of the person, says that it was passed on, and offers the note. It is still a message of an agent: it never answers a permission.
 - `names` stands on a `user` item that a person wrote in the chat of a [mission](#missions): 1 to 20 threads that `text` names with “@”, each with the `id` of its part and the `name` as it stands in the text, without the “@”, in the order they first come. The server finds them when it writes the item, so a later title changes nothing. It leaves the field out when there are none, and never sends it for a message of an agent, an automation, a slash command or another session. A client shows each of these places as a link to the thread, and the plain text when the mission no longer has it.
 - A thread is named by “@” and its title, to the letter. When several threads of the mission have the title, the name is the title, a space and the first four characters of the id in brackets, such as `@Cups page (x7Kd)`. That form is always understood, the title alone only for exactly one thread; `names` has no entry for an unclear one. Before the “@” stands the beginning of the text, white space, or an opening bracket or quotation mark. After the name comes the end, white space, an apostrophe, or a sign that no letter or digit follows, but never `_`, `/` or `\`. The longest name that fits wins. Code between backticks, fenced blocks and lines that begin with `>` name nothing. `thread-names.ts` has these rules, and `thread-name-examples.ts` a list of cases for other clients.
+- `suggestion` stands on the first message of a thread of a mission that began as a suggestion, on a `user` item with `from`. `text` is its task. `changed`: `true` when the person changed the task before the start.
 - `sessions.start` creates a session as `idle`, with no items. It starts no agent. It takes the optional `model` and `thinkingLevel`, see [Model and thinking level](#model-and-thinking-level). It fails with `not_found` for an unknown project, `unknown_agent` for an agent the server does not offer, `agent_unavailable` for an agent that is not `ready`, and `too_many_sessions` when the server already holds 2,000 sessions that are not archived.
 - `sessions.send` takes `text` of 1 to 100,000 characters, counted as Unicode code points, that is not only white space; other text fails with `invalid_params`. With at least one attachment, `text` may be empty or only white space, and the optional `attachments` holds 0 to 10 attachment ids, see [Attachments](#attachments). With no turn running, it adds a `user` item with the text, sets `lastActivity` to now and the state to `working`, and then starts the turn. A successful send unarchives the session in the same transaction as the message. If this would pass the cap, it fails with `too_many_sessions` and changes nothing. A person’s send also marks the session as read and wakes it. The agent tool `session_send` leaves the read mark and snooze alone. For the optional `delivery` field, see [The follow-up queue](#the-follow-up-queue). While a turn runs, `sessions.send` with `delivery` omitted or set to `start` fails with `session_busy`.
 - `sessions.stop` on a `working` or `needs-you` session asks the agent to end its turn. Stop includes running descendants, deepest first, even through idle sessions. Each turn has five seconds to end before the server closes its agent. The target receives one notice summarising the descendants stopped with it.
@@ -1561,7 +1562,7 @@ An item is never removed, and its `seq` never changes. A newer version of it has
 | `page`       | `page` is the page id. The item also holds the page's `title`, `size` and `removed` flag. See [Pages](#pages).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `build`      | `build`: the id of a build that the agent offers. `name` and `about`: one line each for people. `platform`: `android` or `ios`. `app`: the name of the app in its system. `size` in bytes. `state`: `ready`, `replaced` or `gone`. See [Builds to try](#builds-to-try).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `proof`      | `proof`: the id of finished work that the agent shows. `title`: what it is, 1 to 80 characters. `advice`: what the agent recommends, 1 to 300 characters. Both are one line. `shows`: an object described in [Finished work](#finished-work). `state`: `ready` or `gone`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `threads`    | `act`: `started` when the coordinator of a mission started a session for them, `sent` when it wrote to one; an open word of 1 to 32 characters. `threads`: 1 to 20 threads, each with its `id`, its `session` or `null`, and its `title` at that moment. See [Missions](#missions).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `threads`    | `act`: `started` when the coordinator of a mission started a session for them, `sent` when it wrote to one, `suggested` when it suggested them; an open word of 1 to 32 characters. `threads`: 1 to 20 threads, each with its `id`, its `session` or `null`, and its `title` at that moment. One that was suggested can have `about`, one line of 1 to 200 characters. See [Missions](#missions).                                                                                                                                                                                                                                                                                                                                                                            |
 | `notice`     | `text`: a message an agent shows the user, Markdown, 1 to 4,000 characters, counted as Unicode code points.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `request`    | `request`: the request's id. `details`: the request, see [Requests](#requests). `outcome`: `open`, `answered`, `dismissed` or `cancelled`. `choice` and `answers`, below.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
@@ -3320,6 +3321,8 @@ of projects; the coordinator works in the first), an agent and model for the
   that the person turned down.
 - `missions.threads` returns every thread of the mission, see below.
 - `missions.changeThread` changes one thread, see below.
+- `missions.startThreads` and `missions.changeTask` are for threads that have not
+  started, see [Suggestions](#suggestions).
 - `missions.usage` returns what each thread used, see below.
 - `missions.archive` stops its sessions and archives them with it, or brings
   them back. Nothing is deleted.
@@ -3420,6 +3423,8 @@ report of a subagent, and the end of a command that a session started, wait in
 the queue of their session. A timed run of a schedule that belongs to the
 mission is `skipped`, and `schedules.runNow` is refused. Stopping, renaming,
 settings, editing the queue, resolving a thread and archiving work as always.
+`missions.startThreads` and `missions.changeTask` are refused too. Threads that
+wait in line stay there, and go on once the mission is resumed.
 A thread whose turn waits for the person hears of a changed goal or rules once
 the mission is resumed.
 Two things a pause does not reach:
@@ -3449,8 +3454,10 @@ The entity `mission-thread` has:
 - `session`: the session that works on it or did last, or `null` before it has
   started. The entity of that session has the rest, such as its line and its
   request. A client joins the two.
-- `about`: before it has started, why it could not start, or else the start of
-  what the part says, at most 500 characters. Empty with a session.
+- `about`: before it has started, why it could not start, or else its line as a
+  suggestion, or else the start of what the part says, at most 500 characters.
+  Empty with a session.
+- `suggestion`, only before it has started: see [Suggestions](#suggestions).
 - `origin`: who made it, `coordinator`, `person`, `moved` or `schedule`.
 - `resolvedAt` and `resolvedBy` (`person`, `coordinator`, `thread` or `quiet`,
   an open word) while the part is done, whatever the state is. Both are `null`
@@ -3516,6 +3523,7 @@ reply comes after that. The coordinator is not woken for this stop.
 | ---------------------------------------------------------------------------------------------------------------------- | ------------------ |
 | There is no such mission, or no such thread in it                                                                      | `not_found`        |
 | The mission is archived, or is being archived                                                                          | `session_archived` |
+| The mission is paused                                                                                                  | `project_paused`   |
 | Resolve a thread while one of its sessions works or waits for a permission, trust or a secret, or while one is started | `session_busy`     |
 | Resolve a thread without a session                                                                                     | `not_allowed`      |
 | Turn down a thread that has a session or is resolved                                                                   | `not_allowed`      |
@@ -3587,10 +3595,10 @@ each is the one of its latest news.
 
 That a session of a part ended its turn is told when no part works any more. A
 part works while a session of it has a turn that waits for nobody, a subagent
-that runs, or a queued message that goes out by itself. An end is told without
+that runs, or a queued message that goes out by itself, and while it is `queued`. An end is told without
 waiting for the others when the person asked the coordinator for each one, when
 the coordinator said that it goes on after this part, when the plan has a part
-that can begin, and when a start or a message of the coordinator was refused for
+that can begin and is neither a suggestion nor `queued`, and when a start or a message of the coordinator was refused for
 lack of room since its last news. A question, a failure, a word to the
 coordinator and news of a pull request never wait for that. The coordinator is
 woken two seconds after the latest news that can be told, ten seconds after the
@@ -3599,8 +3607,8 @@ first at most, and never during its turn.
 With `resolvedBy` `thread`, the session of the part said that nothing is left to
 do, and its turn ended well.
 
-When the coordinator starts a session for a thread, or writes to one, its
-timeline gets an item of the kind `threads`. Like the ones in `news`, its threads
+When a session is started for a thread, or when the coordinator writes to one or
+suggests some, the timeline of the coordinator gets an item of the kind `threads`. Like the ones in `news`, its threads
 are called what they were called at that moment, and the item never changes. It
 starts no turn and wakes nobody. A client that does not announce
 `mission-thread-items` gets a `notice` in its place, with the same words as the
@@ -3612,6 +3620,53 @@ no more than `maxSessions` of them work on what agents give them, and the
 session of the coordinator is archived only with its mission. When the context
 of the coordinator is full, its next turn begins a fresh conversation of the
 agent in the same session, and the timeline goes on.
+
+#### Suggestions
+
+With `mission-suggestions`, the coordinator can suggest threads and a person
+starts them. Its timeline then gets an item `threads` with the act `suggested`,
+the **card**, with one row for each. Nothing starts by that. The entity
+`mission-thread` has `suggestion` while the thread has no session and was
+suggested, is `queued`, or could not start, unless it was turned down:
+
+- `card`: the id of the newest card in the timeline that names the thread, or
+  `null` when there is none, as after the person went back to before it.
+- `starting`: `true` while its session is being made. It is still `queued`.
+- `failed`: `true` when its last start failed. It is `suggested` again, and
+  `about` says why.
+
+A card never changes. How its rows stand comes from the entities:
+
+- A row can be started when its thread has no session, is `suggested`, and has
+  this item as its `card`.
+- A row is the record of a start when its thread has a session.
+- When `card` is another item, a newer card took the row over. A card on which no
+  row can be started any more, and of which at least one row was taken over, was
+  replaced.
+
+`missions.startThreads` takes `id` and `threads`, 1 to 20 ids, each once. It puts
+them into a line and answers before any session is made, with the `state` of each
+in the order asked. As many as there is room for start at once, and the others
+when a thread ends its turn or `maxSessions` rises. The one that waits longest
+comes first, and all of them come before what the coordinator starts. The line is
+kept over a restart. It costs the coordinator no turn. A thread that started or
+waits already is returned as it stands, so the call can be repeated. It also
+starts a part that the coordinator only planned, and one that was turned down.
+
+`missions.changeThread` with `dismissed` takes a thread out of the line, and
+archiving the mission takes all of them out.
+
+`missions.changeTask` takes `id`, `thread`, the new `task` of 1 to 4,000
+characters, and optionally `ifUnchanged`, the task that the change was made from.
+The task is the `detail` of the part.
+
+| Refused                                                                                                       | Code               |
+| ------------------------------------------------------------------------------------------------------------- | ------------------ |
+| There is no such mission or thread. Then none is started                                                      | `not_found`        |
+| The mission is archived, or is being archived                                                                 | `session_archived` |
+| Change the task of a thread that has a session, is `queued`, is being started, is resolved or was turned down | `not_allowed`      |
+| The task is not `ifUnchanged` any more                                                                        | `conflict`         |
+| The disk is full                                                                                              | `storage_full`     |
 
 #### Notifications of a mission
 

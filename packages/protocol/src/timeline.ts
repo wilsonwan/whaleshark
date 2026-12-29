@@ -541,6 +541,8 @@ const switchAgent = z.object({ id: agentIdSchema, name: agentText });
 export const maxThreadMentions = 20;
 /** The longest title of a thread in an item. */
 export const maxThreadTitleLength = 200;
+/** The longest line about a suggestion in an item. */
+export const maxSuggestionLineLength = 200;
 
 /** A thread as it was called when the item was written. */
 export const threadMentionSchema = z.object({
@@ -549,6 +551,10 @@ export const threadMentionSchema = z.object({
   /** The session that worked on it then. Null when it had none. */
   session: entityIdSchema.nullable(),
   title: boundedText(maxThreadTitleLength),
+  /** One line about it. Only in an item with the act `suggested`. */
+  about: boundedText(maxSuggestionLineLength)
+    .refine((text) => !/\p{Cc}/u.test(text))
+    .optional(),
 });
 export type ThreadMention = z.output<typeof threadMentionSchema>;
 const threadMentionsSchema = z.array(threadMentionSchema).min(1).max(maxThreadMentions);
@@ -591,6 +597,12 @@ export const namedThreadsSchema = z
   .max(maxNamedThreads);
 export type NamedThreads = z.output<typeof namedThreadsSchema>;
 
+export const startedSuggestionSchema = z.object({
+  /** The person changed the task before it started. */
+  changed: z.literal(true).optional(),
+});
+export type StartedSuggestion = z.output<typeof startedSuggestionSchema>;
+
 export const itemContentSchema = z.discriminatedUnion("kind", [
   z
     .object({
@@ -609,6 +621,8 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
       forwarded: forwardedSchema.optional(),
       /** The threads of the project that the person's words name with "@", in the order they first come. */
       names: namedThreadsSchema.optional(),
+      /** On the first message of a thread that began as a suggestion. */
+      suggestion: startedSuggestionSchema.optional(),
       text: z.string(),
       /** Present only when the message has at least one. */
       attachments: messageAttachmentsSchema.optional(),
@@ -642,7 +656,10 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
   proofItemSchema,
   z.object({
     kind: z.literal("threads"),
-    /** What happened: `started` or `sent`. An open word. For one you do not know, show only the titles. */
+    /**
+     * What happened: `started`, `sent` or `suggested`. An open word. For one you do not know, show
+     * only the titles.
+     */
     act: linkWordSchema,
     threads: threadMentionsSchema,
   }),

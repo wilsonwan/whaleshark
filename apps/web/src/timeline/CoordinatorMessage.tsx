@@ -1,3 +1,4 @@
+import type { StartedSuggestion } from "@whaleshark/protocol";
 import { ChevronRight } from "lucide-react";
 import { createContext, useLayoutEffect, useState, type ReactNode } from "react";
 import { lineButton } from "../missions";
@@ -17,14 +18,17 @@ export interface Coordinator {
 /** Null in a conversation that is not one of a thread. */
 export const CoordinatorContext = createContext<Coordinator | null>(null);
 
+export const suggestionWords = ({ changed }: StartedSuggestion) =>
+  `Started from a suggestion${changed ? " that you changed" : ""}`;
+
 /** What the coordinator told the agent of a thread, in one line that opens. */
 export function CoordinatorMessage({
-  isTask,
+  words,
   target,
   onShowChat,
   children,
 }: {
-  isTask: boolean;
+  words: string;
   /** Whether the person asked to go to it. That opens it. */
   target: boolean;
   onShowChat: () => void;
@@ -35,7 +39,6 @@ export function CoordinatorMessage({
   useLayoutEffect(() => {
     if (target) setOpen(true);
   }, [target]);
-  const words = `${isTask ? "Task from" : "From"} the coordinator`;
   return (
     <article
       aria-label={words}

@@ -596,6 +596,15 @@ describe("threads items", () => {
       expect(read(item({ threads }))).toEqual(unknown);
   });
 
+  test("a suggested thread may have one line of 1 to 200 characters", () => {
+    const suggested = (about?: unknown) =>
+      item({ act: "suggested", threads: [{ ...thread, ...(about !== undefined && { about }) }] });
+    for (const about of [undefined, "For both systems", "𝄞".repeat(200)])
+      expect(read(suggested(about))).toEqual(suggested(about));
+    for (const about of ["", "𝄞".repeat(201), "Two\nlines", 1])
+      expect(read(suggested(about))).toEqual(unknown);
+  });
+
   test("one that does not match leaves the rest of the page as it is", () => {
     const result = timelineFetchResultSchema.parse({
       items: [itemExamples[0], item({ seq: 2, rev: 2, threads: [] })],
@@ -636,6 +645,19 @@ describe("threads items", () => {
       expect(read(passed(forwarded))).toEqual(passed(forwarded));
     for (const note of ["", "a".repeat(20_001), 1])
       expect(read(passed({ note }))).toMatchObject({ kind: "unknown" });
+  });
+
+  test("the first message of a suggestion says whether its task was changed", () => {
+    const first = (suggestion: unknown) => ({
+      ...envelope,
+      kind: "user",
+      text: "Go on",
+      from: { session: id },
+      suggestion,
+    });
+    for (const suggestion of [{}, { changed: true }])
+      expect(read(first(suggestion))).toEqual(first(suggestion));
+    expect(read(first({ later: 1 }))).toEqual(first({}));
   });
 
   test("news may name its threads, and never an empty list of them", () => {

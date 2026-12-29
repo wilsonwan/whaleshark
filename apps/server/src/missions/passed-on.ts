@@ -1,4 +1,32 @@
-import { forwardedSchema, type Forwarded } from "@whaleshark/protocol";
+import {
+  forwardedSchema,
+  type Forwarded,
+  type NamedThreads,
+  type StartedSuggestion,
+} from "@whaleshark/protocol";
+
+/** What a message of the coordinator is, beside its words. */
+export interface MessageMarks {
+  forwarded?: Forwarded | undefined;
+  suggestion?: StartedSuggestion | undefined;
+  names?: NamedThreads | undefined;
+}
+
+const startedLead =
+  "The coordinator of the project suggested this work, and the person started it.";
+
+/**
+ * What the agent of a thread reads for a message, with what it has to know of it first. `aside` is
+ * for words that were passed on.
+ */
+export function markedText(
+  { forwarded, suggestion }: MessageMarks,
+  words: string,
+  aside?: string,
+): string {
+  const text = forwarded ? passedOnText(forwarded, words, aside) : words;
+  return suggestion ? `${startedLead}\n\n${text}` : text;
+}
 
 /** What the agent of a thread reads for a message that the coordinator passed on, with an aside on it. */
 export function passedOnText({ note }: Forwarded, words: string, aside?: string): string {

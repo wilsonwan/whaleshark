@@ -2,14 +2,12 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   maxMessageLength,
   maxNoticeLength,
-  type Forwarded,
-  type NamedThreads,
   type SessionBackground,
   type SessionState,
 } from "@whaleshark/protocol";
 import { cutString } from "./item-size.ts";
 import type { SentWords } from "./missions/named.ts";
-import { passedOnText } from "./missions/passed-on.ts";
+import { markedText, type MessageMarks } from "./missions/passed-on.ts";
 import type { Reporter } from "./report-words.ts";
 
 /**
@@ -108,15 +106,13 @@ function agentRequest(item: CutItem) {
   return item.kind === "request" && item.details?.kind !== "trust";
 }
 
-interface CutItem {
+interface CutItem extends MessageMarks {
   seq?: number;
   details?: { kind?: string };
   kind?: string;
   text?: string;
   startsTurn?: boolean;
   outcome?: string;
-  forwarded?: Forwarded;
-  names?: NamedThreads;
   from?: object;
   automatic?: string;
   news?: object;
@@ -164,9 +160,8 @@ export function lastTurn(
   const { forwarded, names } = message;
   const isPersons = !message.from && !message.automatic && !message.news;
   const aside = isPersons || forwarded ? asideOf({ text: words, names, forwarded }) : undefined;
-  const text = forwarded
-    ? passedOnText(forwarded, words, aside)
-    : [aside, words].filter((part) => part !== undefined).join("\n\n");
+  const marked = markedText(message, words, aside);
+  const text = isPersons && !forwarded && aside !== undefined ? aside + "\n\n" + marked : marked;
   if (recovery && "seq" in recovery && recovery.seq === message.seq) {
     if ("accepted" in recovery) return { asked };
     const { prefix } = recovery;

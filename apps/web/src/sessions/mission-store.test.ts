@@ -212,6 +212,93 @@ test("the projects without a server resolve threads and turn suggestions down", 
   expect(await states()).toEqual(["suggested", "idle"]);
 });
 
+test("only a server with suggestions is asked to start them or to change their task", async () => {
+  const { store, request, replies } = setup();
+  const thread = "t".repeat(22);
+  const start = { id: missionId, threads: [thread] };
+  const change = { id: missionId, thread, task: "Build it", ifUnchanged: "Build" };
+  store.sync(live(1, [missionsFeature, "mission-threads", "mission-thread-edits"]));
+  await expect(store.call("missions.startThreads", start)).rejects.toThrow("too old");
+  await expect(store.call("missions.changeTask", change)).rejects.toThrow("too old");
+  expect(request).not.toHaveBeenCalled();
+  store.sync(live(2, [missionsFeature, "mission-threads", "mission-suggestions"]));
+  const starting = store.call("missions.startThreads", start);
+  const result = { threads: [{ id: thread, state: "queued" }] };
+  replies.shift()!({ outcome: "result", connection: 2, result } as never);
+  expect(await starting).toEqual(result);
+  expect(request).toHaveBeenLastCalledWith("missions.startThreads", start);
+  const changing = store.call("missions.changeTask", change);
+  replies.shift()!({ outcome: "result", connection: 2, result: {} } as never);
+  expect(await changing).toEqual({});
+  expect(request).toHaveBeenLastCalledWith("missions.changeTask", change);
+});
+
+test("a thread keeps what the server says of its suggestion", () => {
+  const { store } = setup();
+  store.sync(live(1, [missionsFeature, "mission-threads", "mission-suggestions"]));
+  const id = "t".repeat(22);
+  const data = {
+    mission: missionId,
+    title: "Cart",
+    state: "queued",
+    since: 1,
+    session: null,
+    about: "Where people pay",
+    origin: "coordinator",
+    suggestion: { card: "c1", starting: true as const },
+    resolvedAt: null,
+    resolvedBy: null,
+    createdAt: 1,
+  } as const;
+  store.apply([{ kind: "mission-thread", id, seq: 1, data }]);
+  expect(store.snapshot().threads.get(id)?.suggestion).toEqual({ card: "c1", starting: true });
+});
+
+test("the projects without a server start suggestions and change their tasks", async () => {
+  const id = missionId;
+  const part = (key: string, session: string | null) => ({
+    id: key.repeat(22),
+    title: key,
+    detail: `Do ${key}`,
+    state: "next",
+    note: "",
+    session,
+    pullRequests: [],
+    updatedAt: 1,
+  });
+  const { mission } = friends(1000).mission;
+  const store = mockMissions([
+    { mission, parts: [part("a", null), part("b", null), part("c", "s")] },
+  ]);
+  const [a, b, c] = ["a", "b", "c"].map((key) => key.repeat(22)) as [string, string, string];
+  const change = (thread: string, task: string, ifUnchanged?: string) =>
+    store.call("missions.changeTask", { id, thread, task, ...(ifUnchanged && { ifUnchanged }) });
+  await change(a, "Do a well", "Do a");
+  await change(a, "Do a well", "Do a");
+  await expect(change(a, "Other", "Do a")).rejects.toMatchObject({ code: "conflict" });
+  await expect(change(c, "Other")).rejects.toMatchObject({ code: "not_allowed" });
+  expect((await store.call("missions.get", { id })).parts[0]).toMatchObject({
+    detail: "Do a well",
+  });
+  await store.call("missions.changeThread", { id, thread: b, dismissed: true });
+  await expect(
+    store.call("missions.startThreads", { id, threads: [a, "x".repeat(22)] }),
+  ).rejects.toMatchObject({ code: "not_found" });
+  expect(await store.call("missions.startThreads", { id, threads: [a, b, c] })).toEqual({
+    threads: [
+      { id: a, state: "queued" },
+      { id: b, state: "queued" },
+      { id: c, state: "idle" },
+    ],
+  });
+  await expect(change(a, "Later")).rejects.toMatchObject({ code: "not_allowed" });
+  const { threads } = await store.call("missions.threads", { id });
+  expect(threads.find((one) => one.id === a)).toMatchObject({
+    state: "queued",
+    suggestion: { card: null },
+  });
+});
+
 test("only a server that announces threads is asked for them", async () => {
   const { store, request, replies } = setup();
   store.sync(live(1));

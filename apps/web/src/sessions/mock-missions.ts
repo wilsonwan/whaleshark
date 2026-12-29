@@ -28,6 +28,8 @@ export interface MockMission {
   resolvedByPerson?: readonly string[];
   /** What the project keeps for its threads. */
   library?: readonly MockFile[];
+  /** The threads that the person started and that have no session yet, in their order. */
+  queued?: readonly string[];
   /** Names the threads as a server does that knows them, each with what differs from its part. */
   named?: Readonly<Record<string, Partial<MissionThread>>>;
   cutOff?: string[];
@@ -37,12 +39,51 @@ export interface MockMission {
 const plannedParts = ({ parts = [], turnedDown = {} }: MockMission) =>
   parts.filter(({ id }) => turnedDown[id] === undefined);
 
+function startThreads(
+  { parts = [], queued = [], turnedDown = {} }: MockMission,
+  { threads }: Params<"missions.startThreads">,
+): "not_found" | Partial<MockMission> {
+  const named = threads.map((id) => parts.find((part) => part.id === id));
+  if (named.some((part) => !part)) return "not_found";
+  const fresh = named.flatMap((part) =>
+    part!.session === null && part!.state !== "done" ? [part!.id] : [],
+  );
+  return {
+    queued: [...new Set([...queued, ...fresh])],
+    turnedDown: Object.fromEntries(
+      Object.entries(turnedDown).filter(([id]) => !threads.includes(id)),
+    ),
+  };
+}
+
+function changeTask(
+  { parts = [], queued = [], turnedDown = {} }: MockMission,
+  { thread, task, ifUnchanged }: Params<"missions.changeTask">,
+  now: number,
+): "not_found" | "not_allowed" | "conflict" | Partial<MockMission> {
+  const part = parts.find(({ id }) => id === thread);
+  if (!part) return "not_found";
+  const isSuggested =
+    part.session === null &&
+    part.state !== "done" &&
+    !queued.includes(thread) &&
+    turnedDown[thread] === undefined;
+  if (!isSuggested) return "not_allowed";
+  if (part.detail === task) return {};
+  if (ifUnchanged !== undefined && ifUnchanged !== part.detail) return "conflict";
+  return {
+    parts: parts.map((other) =>
+      other === part ? { ...part, detail: task, updatedAt: now } : other,
+    ),
+  };
+}
+
 function changeThread(
   one: MockMission,
   { thread, resolved, dismissed }: Params<"missions.changeThread">,
   now: number,
 ): "not_found" | "not_allowed" | Partial<MockMission> {
-  const { parts = [], turnedDown = {}, resolvedByPerson = [] } = one;
+  const { parts = [], turnedDown = {}, resolvedByPerson = [], queued = [] } = one;
   const part = parts.find(({ id }) => id === thread);
   if (!part) return "not_found";
   const isDone = part.state === "done";
@@ -59,15 +100,19 @@ function changeThread(
   const { [thread]: at, ...others } = turnedDown;
   if (dismissed === (at !== undefined)) return {};
   if (dismissed && (isDone || part.session !== null)) return "not_allowed";
-  return { turnedDown: dismissed ? { ...others, [thread]: now } : others };
+  return {
+    turnedDown: dismissed ? { ...others, [thread]: now } : others,
+    queued: queued.filter((id) => id !== thread),
+  };
 }
 
 function threadOf(
-  { mission, turnedDown = {}, resolvedByPerson = [] }: MockMission,
+  { mission, turnedDown = {}, resolvedByPerson = [], queued = [] }: MockMission,
   part: MissionPart,
 ): MissionThread {
   const isDone = part.state === "done";
   const turnedDownAt = turnedDown[part.id];
+  const isQueued = queued.includes(part.id);
   return {
     mission: mission.id,
     title: part.title,
@@ -75,13 +120,16 @@ function threadOf(
       ? "resolved"
       : turnedDownAt !== undefined
         ? "archived"
-        : part.session === null
-          ? "suggested"
-          : "idle",
+        : part.session !== null
+          ? "idle"
+          : isQueued
+            ? "queued"
+            : "suggested",
     since: turnedDownAt ?? part.updatedAt,
     session: part.session,
     about: part.session === null ? part.detail.slice(0, maxThreadAboutLength) : "",
     origin: "coordinator",
+    ...(isQueued && { suggestion: { card: null } }),
     resolvedAt: isDone ? part.updatedAt : null,
     resolvedBy: isDone ? (resolvedByPerson.includes(part.id) ? "person" : "coordinator") : null,
     createdAt: part.updatedAt,
@@ -214,6 +262,31 @@ export function mockMissions(
           code: "project_paused",
           message: "This project is paused. Resume it to go on.",
         };
+      if (method === "missions.startThreads" || method === "missions.changeTask") {
+        const one = held.get((params as { id: string }).id);
+        const more = !one
+          ? "not_found"
+          : method === "missions.startThreads"
+            ? startThreads(one, params as Params<"missions.startThreads">)
+            : changeTask(one, params as Params<"missions.changeTask">, now());
+        if (typeof more === "string")
+          return { outcome: "error", code: more, message: "This thread cannot be changed." };
+        const next = { ...one!, ...more };
+        if (Object.keys(more).length) change(one!, {}, more);
+        const result =
+          method === "missions.changeTask"
+            ? {}
+            : {
+                threads: (params as Params<"missions.startThreads">).threads.map((id) => ({
+                  id,
+                  state: threadOf(
+                    next,
+                    next.parts!.find((part) => part.id === id)!,
+                  ).state,
+                })),
+              };
+        return { outcome: "result", connection: 0, result: result as Result<M> };
+      }
       const value = answer(method, params);
       return value
         ? { outcome: "result", connection: 0, result: value as Result<M> }

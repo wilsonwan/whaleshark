@@ -301,6 +301,32 @@ class DirectoryTest {
     }
 
     @Test
+    fun aThreadSaysWhichCardSuggestsItAndHowItsStartStands() {
+        val own = "t".repeat(22)
+        fun thread(more: String) =
+            entity(
+                "mission-thread",
+                """{"mission":"$own","title":"Cart","state":"suggested","since":1,"session":null,"about":"","origin":"coordinator","resolvedAt":null,"resolvedBy":null,"createdAt":1$more}""",
+            )
+        fun suggestion(more: String) =
+            (read(thread(more)).getOrThrow().single().data as EntityData.MissionThread).suggestion
+        assertEquals(null, suggestion(""))
+        val known =
+            mapOf(
+                """{"card":"c1"}""" to ThreadSuggestion("c1"),
+                """{"card":null,"failed":true}""" to ThreadSuggestion(null, failed = true),
+                """{"card":"c1","starting":true,"later":1}""" to
+                    ThreadSuggestion("c1", starting = true),
+            )
+        for ((wire, expected) in known) assertEquals(
+            expected,
+            suggestion(""","suggestion":$wire"""),
+        )
+        assertLeftOut(thread(""","suggestion":{"card":1}"""))
+        assertLeftOut(thread(""","suggestion":"yes""""))
+    }
+
+    @Test
     fun anUnknownTrustIsReadAsAskWithinItsLength() {
         val trust = { wire: String ->
             read(entity("project", """{"name":"a","path":"/a","trust":"$wire"}""")).map {

@@ -188,6 +188,8 @@ const bringing = [
   "missions.answer",
   "missions.changeThread",
   "missions.goOn",
+  "missions.startThreads",
+  "missions.changeTask",
   "missions.keepDecision",
   "missions.pause",
   "missions.tellNews",

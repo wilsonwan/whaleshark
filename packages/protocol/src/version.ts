@@ -30,6 +30,7 @@ import {
   missionThreadEditsFeature,
   missionThreadItemsFeature,
   missionThreadNamesFeature,
+  missionSuggestionsFeature,
   missionThreadsFeature,
   missionUsageFeature,
 } from "./missions.ts";
@@ -291,6 +292,7 @@ export const supportedFeatures: readonly string[] = [
   missionThreadEditsFeature,
   missionThreadItemsFeature,
   missionThreadNamesFeature,
+  missionSuggestionsFeature,
   missionNoticesFeature,
   missionLibraryFeature,
   missionPauseFeature,
@@ -476,6 +478,9 @@ export const androidAppName = "whaleshark-android";
  * not announce it gets a `notice` with the same words in place of each.
  * `mission-thread-names`: a name that a person gives to the session of a thread is also the title of
  * its part.
+ * `mission-suggestions`: a person starts threads that the coordinator suggested, with
+ * `missions.startThreads`, and changes the task of one before that, with `missions.changeTask`. The
+ * chat of a mission holds `threads` items with the act `suggested`.
  * `mission-library`: a mission keeps files for all its sessions, with the methods
  * `missions.library*`, the field `library` of the entity `mission`, the source of a mission's file in
  * `media.read`, and `asFile` in `attachments.upload`. No client has to announce it.
@@ -650,6 +655,7 @@ export const serverFeatures: readonly string[] = [
   missionThreadEditsFeature,
   missionThreadItemsFeature,
   missionThreadNamesFeature,
+  missionSuggestionsFeature,
   missionNoticesFeature,
   missionLibraryFeature,
   missionNamesFeature,

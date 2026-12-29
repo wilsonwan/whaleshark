@@ -2089,6 +2089,22 @@ const suggestedThread = {
   about: "Every product gets a picture.",
   createdAt: 1766048440000,
 };
+const suggestedWithCard = {
+  ...suggestedThread,
+  about: "One picture for each product.",
+  suggestion: { card: "item-suggested-1" },
+};
+const startingThread = {
+  ...suggestedWithCard,
+  state: "queued",
+  since: 1766048470000,
+  suggestion: { card: "item-suggested-1", starting: true },
+};
+const failedThread = {
+  ...suggestedThread,
+  about: "Git could not make the worktree.",
+  suggestion: { card: null, failed: true },
+};
 const resolvedThread = {
   ...missionThread,
   title: "Prices",
@@ -2350,6 +2366,7 @@ export const missionExamples = {
         ],
         next: 2,
       },
+      { threads: [{ id: suggestedThreadId, ...suggestedWithCard }], next: null },
       { threads: [{ id: resolvedThreadId, ...resolvedThread }], next: null },
     ],
   },
@@ -2412,6 +2429,33 @@ export const missionExamples = {
       { ...missionKey, thread: resolvedThreadId, resolved: false },
       { ...missionKey, thread: suggestedThreadId, dismissed: true },
       { ...missionKey, thread: suggestedThreadId, dismissed: false },
+    ],
+    result: [{}],
+  },
+  "missions.startThreads": {
+    params: [
+      { ...missionKey, threads: [suggestedThreadId] },
+      { ...missionKey, threads: [suggestedThreadId, missionPartId] },
+    ],
+    result: [
+      { threads: [{ id: suggestedThreadId, state: "queued" }] },
+      {
+        threads: [
+          { id: suggestedThreadId, state: "queued" },
+          { id: missionPartId, state: "working" },
+        ],
+      },
+    ],
+  },
+  "missions.changeTask": {
+    params: [
+      { ...missionKey, thread: suggestedThreadId, task: "Give every product a picture." },
+      {
+        ...missionKey,
+        thread: suggestedThreadId,
+        task: "Give every product two pictures.",
+        ifUnchanged: "Give every product a picture.",
+      },
     ],
     result: [{}],
   },
@@ -2601,6 +2645,12 @@ const missionDirectory = [
       },
     ],
   },
+  ...[suggestedWithCard, startingThread, failedThread].map((data, index) => ({
+    epoch,
+    previous: 46 + index,
+    seq: 47 + index,
+    entities: [{ kind: "mission-thread", id: suggestedThreadId, seq: 47 + index, data }],
+  })),
 ];
 const scheduleDirectory = [
   {
@@ -4293,6 +4343,12 @@ const threadItems = [
   { ...envelope(791), kind: "threads", act: "sent", threads: [pairingThread] },
   { ...envelope(792), kind: "threads", act: "started", threads: [pairingThread, windowsThread] },
   { ...envelope(793), kind: "threads", act: "put-aside", threads: [windowsThread] },
+  {
+    ...envelope(794),
+    kind: "threads",
+    act: "suggested",
+    threads: [{ ...windowsThread, about: "The installer and the first start." }, pairingThread],
+  },
 ];
 
 const proofItems = [
@@ -4433,6 +4489,20 @@ export const itemExamples: readonly unknown[] = [
     from: { session: otherSessionId },
     forwarded: { note: "The heading is in `src/header.ts`." },
     attachments: [screenshot],
+  },
+  {
+    ...envelope(1),
+    kind: "user",
+    text: "Give every product a picture.",
+    from: { session: otherSessionId },
+    suggestion: {},
+  },
+  {
+    ...envelope(1),
+    kind: "user",
+    text: "Give every product two pictures.",
+    from: { session: otherSessionId },
+    suggestion: { changed: true },
   },
   { ...envelope(2, 4), kind: "thinking", text: "The browser lists folders.", streaming: false },
   {
