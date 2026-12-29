@@ -9,6 +9,8 @@ import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.Hello
+import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
+import io.github.wilsonwan.whaleshark.protocol.PortClosedException
 import io.github.wilsonwan.whaleshark.protocol.Reply
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -22,6 +24,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
@@ -30,9 +33,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
@@ -224,6 +229,45 @@ class MachineSshTest {
             MachineState.Incompatible(AppInfo("whaleshark-server", "9.0.0"), 2),
             machine.reaches<MachineState.Incompatible>(),
         )
+    }
+
+    @Test
+    fun aForwardedPortCarriesBytesBothWaysUntilTheSshConnectionEnds() = sshTest {
+        server.greeting = Hello(1, listOf(PORT_STREAMS), AppInfo("whaleshark-server", "3.2.1"))
+        val ssh = ssh(ServerAuth(publicKeys = listOf(phone.keys.getOrMake().blob)))
+        val machine = machine(ssh.address)
+        machine.start()
+        val connected = machine.reaches<MachineState.Connected>()
+        val link = server.links.receive()
+        val opening = async { machine.openPort(connected, "s1", 5173) }
+        val open = link.streams.receive()
+        assertEquals(3, open.kind)
+        assertEquals(
+            Json.parseToJsonElement("""{"type":"open","stream":1,"session":"s1","port":5173}"""),
+            Json.parseToJsonElement(open.body.decodeToString()),
+        )
+        link.sendStream(
+            open.kind,
+            """{"type":"result","stream":1,"code":"ok"}""".encodeToByteArray(),
+        )
+        val port = opening.await()
+        val bytes = ByteArray(8192) { it.toByte() }
+        port.write(bytes)
+        val sent = link.streams.receive()
+        assertEquals(4, sent.kind)
+        assertArrayEquals(byteArrayOf(0, 0, 0, 1) + bytes, sent.body)
+        link.sendStream(sent.kind, sent.body)
+        assertArrayEquals(bytes, port.read())
+        val reading =
+            async(start = CoroutineStart.UNDISPATCHED) {
+                thrown<PortClosedException> { port.read() }
+            }
+        assertFalse(reading.isCompleted)
+        ssh.cutConnections()
+        assertTrue(reading.await().connectionEnded)
+        machine.close()
+        machine.reaches<MachineState.Idle>()
+        phone.prompts.askedNothing()
     }
 
     @Test

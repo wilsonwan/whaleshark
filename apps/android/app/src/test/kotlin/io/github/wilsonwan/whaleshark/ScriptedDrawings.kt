@@ -43,10 +43,15 @@ internal class ScriptedDrawing(
     var asked: TerminalSize? = null
         private set
 
+    var resized: TerminalSize? = null
+        private set
+
     lateinit var acts: TerminalActs
         private set
 
     fun type(text: String) = typed(text.encodeToByteArray())
+
+    var onPaste: (String) -> Unit = ::type
 
     fun fits(size: TerminalSize) = sized(size)
 
@@ -54,7 +59,9 @@ internal class ScriptedDrawing(
         printed.append(bytes.decodeToString())
     }
 
-    override fun resize(size: TerminalSize) = Unit
+    override fun resize(size: TerminalSize) {
+        resized = size
+    }
 
     private fun press(name: String) {
         type((if (held.ctrl) "ctrl+" else "") + (if (held.alt) "alt+" else "") + name)
@@ -65,7 +72,7 @@ internal class ScriptedDrawing(
 
     override fun press(sign: Char) = press(sign.toString())
 
-    override fun paste(text: String) = type(text)
+    override fun paste(text: String) = onPaste(text)
 
     @Composable
     override fun Show(

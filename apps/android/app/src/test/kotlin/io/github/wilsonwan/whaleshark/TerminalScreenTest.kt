@@ -468,6 +468,77 @@ class TerminalScreenTest : ShellFixture() {
     }
 
     @Test
+    fun aConfirmedPasteNeedsOnlyOneYesAcrossKeyboardCallbacks() = runTest {
+        enter()
+        compose.runOnIdle {
+            drawing.onPaste = { text ->
+                drawing.type("\u001b[200~")
+                drawing.type(text.take(4))
+                drawing.type(text.drop(4))
+                drawing.type("\u001b[201~")
+            }
+        }
+        copy("one\ntwo\nthree")
+        choose("terminal-paste")
+        settle()
+        assertTrue(typed.isEmpty())
+        tap("terminal-paste-confirm")
+        settle()
+        assertEquals(listOf("\u001b[200~one\rtwo\rthree\u001b[201~"), typed)
+        tag("terminal-paste-dialog").assertDoesNotExist()
+        compose.runOnIdle { drawing.type("\u001b[200~four\nfive\u001b[201~") }
+        settle()
+        compose.onNodeWithText("Paste 2 lines?").assertExists()
+        tap("terminal-paste-confirm")
+        settle()
+        assertEquals("\u001b[200~four\rfive\u001b[201~", typed.last())
+    }
+
+    @Test
+    fun twoPastesCanBeOnTheWayThroughTheEmulator() = runTest {
+        enter()
+        val requests = mutableListOf<String>()
+        compose.runOnIdle { drawing.onPaste = { requests += it } }
+        copy("first\nsecond")
+        choose("terminal-paste")
+        tap("terminal-paste-confirm")
+        settle()
+        copy("third")
+        choose("terminal-paste")
+        settle()
+        assertEquals(listOf("first\rsecond", "third"), requests)
+        assertTrue(typed.isEmpty())
+        compose.runOnIdle { requests.forEach { drawing.type(it) } }
+        settle()
+        tag("terminal-paste-dialog").assertDoesNotExist()
+        assertEquals(requests.joinToString(""), typed.joinToString(""))
+    }
+
+    @Test
+    fun aYesAppliesOnlyToTheTextShownAndOnlyOnThisConnection() = runTest {
+        enter()
+        compose.runOnIdle { drawing.onPaste = {} }
+        copy("one\ntwo")
+        choose("terminal-paste")
+        tap("terminal-paste-confirm")
+        settle()
+        compose.runOnIdle { drawing.type("other\nlines") }
+        settle()
+        tag("terminal-paste-dialog").assertExists()
+        tap("terminal-paste-cancel")
+        settle()
+        assertTrue(typed.isEmpty())
+        fake.drop()
+        settle()
+        fake.connect()
+        settle()
+        compose.runOnIdle { drawing.type("one\rtwo") }
+        settle()
+        tag("terminal-paste-dialog").assertExists()
+        assertTrue(typed.isEmpty())
+    }
+
+    @Test
     fun aPendingPasteWaitsForTheTerminalToReconnect() = runTest {
         enter()
         copy("one\ntwo")
@@ -492,6 +563,12 @@ class TerminalScreenTest : ShellFixture() {
         }
         settle()
         assertEquals("a\r\u001b\r", typed.joinToString(""))
+        compose.runOnIdle { drawing.type("\u001b[200~\t\r\u001b[201~") }
+        settle()
+        tag("terminal-paste-dialog").assertExists()
+        assertEquals("a\r\u001b\r", typed.joinToString(""))
+        tap("terminal-paste-cancel")
+        settle()
         compose.runOnIdle { drawing.type("one\rtwo") }
         settle()
         compose.onNodeWithText("Paste 2 lines?").assertExists()
@@ -533,16 +610,41 @@ class TerminalScreenTest : ShellFixture() {
     }
 
     @Test
+    @Config(qualifiers = "w560dp-h400dp-land-mdpi")
+    fun aTightScreenKeepsTheMinimumGridUntilTheRoomChanges() = runTest {
+        drawings.room = TerminalSize(15, 3)
+        enter()
+        showKeyboard()
+        val minimum = TerminalSize(20, 5)
+        assertEquals(minimum, drawing.asked)
+        assertEquals(minimum, drawing.resized)
+        assertEquals(listOf("20"), fake.sent("terminals.resize", "cols"))
+        assertEquals(listOf("5"), fake.sent("terminals.resize", "rows"))
+        drawings.room = TerminalSize(41, 12)
+        showKeyboardInsets(0)
+        settle()
+        assertNull(drawing.asked)
+        assertEquals(drawings.room, drawing.resized)
+        assertEquals(listOf("20", "41"), fake.sent("terminals.resize", "cols"))
+        assertEquals(listOf("5", "12"), fake.sent("terminals.resize", "rows"))
+    }
+
+    @Test
     fun aTerminalThatAnotherDeviceSizedIsTakenBackWithATap() = runTest {
         enter()
         terminals.resized("t1", 120, 40)
         settle()
         assertEquals(TerminalSize(120, 40), drawing.asked)
+        assertEquals(drawing.asked, drawing.resized)
         val before = fake.params("terminals.resize").size
+        compose.runOnIdle { drawing.fits(TerminalSize(120, 40)) }
+        settle()
+        assertEquals(before, fake.params("terminals.resize").size)
         compose.runOnIdle { drawing.acts.tapped() }
         settle()
         assertNull(drawing.asked)
         assertTrue(drawing.keyboard)
+        assertEquals(drawings.room, drawing.resized)
         assertEquals(before + 1, fake.params("terminals.resize").size)
         assertEquals("50", fake.sent("terminals.resize", "cols").last())
     }

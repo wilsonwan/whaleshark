@@ -11,6 +11,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ConnectionEndTest {
@@ -38,9 +39,29 @@ class ConnectionEndTest {
     }
 
     @Test
-    fun aRequestAfterTheEndDoesNotWait() = limited {
+    fun aRequestAfterTheEndNeverStarts() = limited {
         end.reach()
-        thrown<IOException> { end.cuts { awaitCancellation() } }
+        var started = false
+        thrown<IOException> {
+            end.cuts {
+                started = true
+                awaitCancellation()
+            }
+        }
+        assertFalse(started)
+    }
+
+    @Test
+    fun theEndReleasesWaitersButKeepsAnExitStatusAlreadyReceived() = limited {
+        val missing = CompletableDeferred<Int>()
+        val received = CompletableDeferred(23)
+        val waiting = async(start = CoroutineStart.UNDISPATCHED) { end.await(missing) }
+        assertFalse(waiting.isCompleted)
+        end.reach()
+        assertNull(waiting.await())
+        assertNull(end.await(missing))
+        assertEquals(23, end.await(received))
+        missing.cancel()
     }
 
     @Test

@@ -39,9 +39,6 @@ private val settling = 150.milliseconds
 /** Ends what was half read, leaves the alternate screen, and forgets modes, text and history. */
 private val forget = "\u0018\u001b[?1049l\u001bc\u001b[3J".encodeToByteArray()
 
-/** A phone's keyboard can paste by itself, and then sends all of the text as if it were one key. */
-private fun String.isPaste() = '\r' in this && any { !it.isISOControl() }
-
 /** The terminal on the page. Its text stays while the connection is away. */
 internal class ShownTerminal(
     private val machine: MachineSessions,
@@ -87,7 +84,7 @@ internal class ShownTerminal(
         MutableSharedFlow<TerminalSize>(replay = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private var source: Connected? = null
     private var following: Job? = null
-    private var agreed = false
+    private val agreed = ArrayDeque<TerminalPaste>()
 
     fun attach(connection: Connected?) {
         if (connection === source) return
@@ -114,6 +111,7 @@ internal class ShownTerminal(
     private fun leave() {
         source = null
         ready = false
+        agreed.clear()
         following?.cancel()
         following = null
     }
@@ -130,11 +128,18 @@ internal class ShownTerminal(
     }
 
     private fun typed(bytes: ByteArray) {
-        if (!ready || !typing) return
-        val text = bytes.decodeToString()
-        if (!agreed && text.isPaste()) return paste(text)
-        agreed = false
-        type(record.id, text)
+        if (!ready || !typing || bytes.isEmpty()) return
+        val pending = agreed.firstOrNull()
+        if (pending != null && pending.take(bytes, ::key)) {
+            val text = pending.result ?: return
+            agreed.removeFirst()
+            type(record.id, text)
+        } else key(bytes.decodeToString())
+    }
+
+    private fun key(text: String) {
+        val lines = text.keyboardPaste()
+        if (lines == null) type(record.id, text) else paste(lines)
     }
 
     private fun sized(size: TerminalSize) {
@@ -173,6 +178,7 @@ internal class ShownTerminal(
             !typing -> {
                 kept = next.size
                 pasting = null
+                agreed.clear()
             }
             !ready || resizing || fits == null -> Unit
             next.size != fits -> kept = next.size
@@ -189,12 +195,14 @@ internal class ShownTerminal(
             text.replace("\r\n", "\r").replace('\n', '\r').filter {
                 it == '\r' || it == '\t' || !it.isISOControl()
             }
+        val size = utf8Size(clean)
         when {
             clean.isEmpty() -> Unit
-            utf8Size(clean) > MOST_INPUT -> report(Failure(TOO_MUCH_PASTE))
+            size > MOST_INPUT -> report(Failure(TOO_MUCH_PASTE))
             '\r' in clean && !sure -> pasting = text
+            size > MOST_INPUT - agreed.sumOf { it.size } -> report(Failure(INPUT_FULL))
             else -> {
-                agreed = '\r' in clean
+                agreed.addLast(TerminalPaste(clean))
                 drawing.paste(clean)
             }
         }
@@ -315,6 +323,7 @@ internal class ShownTerminal(
 
     private suspend fun startOver(snapshotSize: Int): Int {
         ready = false
+        agreed.clear()
         wrapped = record.size.cols
         drawing.resize(record.size)
         if (snapshotSize == 0) {

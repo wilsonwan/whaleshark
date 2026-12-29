@@ -11,6 +11,8 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -47,6 +49,62 @@ class TerminalInputTest {
         gate.complete(Unit)
         advanceUntilIdle()
         assertEquals(listOf("a", "bc"), sent)
+    }
+
+    @Test
+    fun bracketedLineBreaksAskForConfirmationEvenWithoutPrintableText() {
+        for (text in listOf("\r", "\n", "\r\n", "\t\r\t", "\n\n")) {
+            assertEquals(text, "\u001b[200~$text\u001b[201~".keyboardPaste())
+        }
+        assertNull("\r".keyboardPaste())
+        assertNull("\n".keyboardPaste())
+        assertNull("\u001b[200~\t\u001b[201~".keyboardPaste())
+    }
+
+    @Test
+    fun aPasteCanBeSplitInsideACharacterOrABracket() {
+        val text = "first\r🐋\rlast"
+        for (output in listOf(text, "\u001b[200~$text\u001b[201~")) {
+            val bytes = output.encodeToByteArray()
+            for (at in 1 until bytes.size) {
+                val paste = TerminalPaste(text)
+                assertFalse(paste.take("other\rtext".encodeToByteArray()) { error(it) })
+                assertTrue(paste.take(bytes.copyOf(at)) { error(it) })
+                assertNull(paste.result)
+                assertTrue(paste.take(bytes.copyOfRange(at, bytes.size)) { error(it) })
+                assertEquals(output, paste.result)
+            }
+        }
+    }
+
+    @Test
+    fun aKeyWithTheSameStartAsAPasteStillGoesFirst() {
+        val text = "one\rtwo"
+        for (key in listOf("o", "\u001b")) {
+            val paste = TerminalPaste(text)
+            assertTrue(paste.take(key.encodeToByteArray()) { sent += it })
+            assertTrue(paste.take(text.encodeToByteArray()) { sent += it })
+            assertEquals(text, paste.result)
+        }
+        assertEquals(listOf("o", "\u001b"), sent)
+    }
+
+    @Test
+    fun theWholePasteFitsWithItsBracketsWhileAKeyIsOnTheWay() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        answer = {
+            gate.await()
+            Success(Unit)
+        }
+        val input = input()
+        input.push("a")
+        runCurrent()
+        val text = "\u001b[200~" + "🐋".repeat(MOST_INPUT / 4) + "\u001b[201~"
+        input.push(text)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals("a$text", sent.joinToString(""))
+        assertTrue(reported.isEmpty())
     }
 
     @Test
