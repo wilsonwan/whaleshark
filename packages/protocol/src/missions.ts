@@ -23,6 +23,7 @@ export const missionEditsFeature = "mission-edits";
 export const missionLooksFeature = "mission-looks";
 export const missionThreadsFeature = "mission-threads";
 export const missionUsageFeature = "mission-usage";
+export const missionThreadEditsFeature = "mission-thread-edits";
 export const missionThreadItemsFeature = "mission-thread-items";
 
 export const missionLimits = {
@@ -240,6 +241,7 @@ export const missionMethods = {
     params: one,
     result: z.object({
       mission: missionSchema,
+      /** In the order of the plan, without the suggestions that the person turned down. */
       parts: z.array(missionPartSchema).max(missionLimits.parts),
       /** The newest first. */
       decisions: z.array(missionDecisionSchema).max(missionLimits.decisions),
@@ -300,6 +302,22 @@ export const missionMethods = {
       pricesAsOf: z.iso.date().nullable(),
       overridden: safeCount().max(200),
     }),
+  },
+  /**
+   * Resolves a thread or opens it again, or turns down one that has not started or brings that back.
+   * What is already so succeeds and changes nothing. No session is stopped, archived or deleted.
+   */
+  "missions.changeThread": {
+    params: one
+      .extend({
+        /** The id of the thread, which is that of its part. */
+        thread: missionIdSchema,
+        /** Exactly one of this and `dismissed`. */
+        resolved: z.boolean().optional(),
+        dismissed: z.boolean().optional(),
+      })
+      .refine(({ resolved, dismissed }) => (resolved === undefined) !== (dismissed === undefined)),
+    result: z.object({}),
   },
   /** Stops its sessions and puts it away with them, or brings it back. Nothing is deleted. */
   "missions.archive": { params: one.extend({ archived: z.boolean() }), result },

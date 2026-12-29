@@ -10,7 +10,7 @@ import {
 import type { Directory } from "../directory.ts";
 import type { Sessions } from "../sessions.ts";
 import type { MissionStore, PartSession, StoredMission, StoredPart, ThreadRow } from "./store.ts";
-import { threadState, type ThreadSession } from "./thread-state.ts";
+import { runs, threadState, type ThreadSession } from "./thread-state.ts";
 
 /** The most threads that the directory holds, so that all of it fits in one frame. */
 export const maxDirectoryThreads = 2000;
@@ -24,7 +24,7 @@ interface Thread {
 interface Options {
   store: MissionStore;
   directory: Directory;
-  sessions: Pick<Sessions, "hasRunningChildren" | "oldestRequest" | "sendsQueue">;
+  sessions: Pick<Sessions, "hasRunningChildren" | "oldestRequest" | "onlyAsks" | "sendsQueue">;
   /** The parts of a project in the order of the plan, each with the session that works on it. */
   parts: (mission: string) => StoredPart[];
   coordinator: (mission: string) => string | undefined;
@@ -112,6 +112,26 @@ export class Threads {
     };
   }
 
+  standing(id: string, parts: ReadonlySet<string>) {
+    const threads = this.#read(this.#options.store.get(id), parts);
+    return threads.map(({ id, data: { title, state } }) => ({ id, title, state }));
+  }
+
+  /**
+   * Which of its sessions have something to go on with, also those that it does not show, and
+   * whether each only waits for the answer to a question.
+   */
+  working(id: string, part: string): { session: string; onlyAsks: boolean }[] {
+    return this.#options.store.partSessions(id).flatMap((stored) => {
+      if (stored.part !== part || stored.archivedAt !== null) return [];
+      const { session } = stored;
+      const facts = this.#session(stored, new Set());
+      if (!runs(facts)) return [];
+      const goesOn = facts.sendsQueue || facts.waitsForLimit;
+      return { session, onlyAsks: !goesOn && this.#options.sessions.onlyAsks(session) };
+    });
+  }
+
   #send(threads: readonly Thread[]): void {
     const others: Thread[] = [];
     for (const thread of threads) {
@@ -151,6 +171,7 @@ export class Threads {
     const chief = coordinator(id);
     const canCoordinatorAct = chief !== undefined && canAct(this.#data(chief));
     const rows = store.threads(id);
+    const dismissed = store.dismissed(id);
     const sessions = new Map<string, PartSession[]>();
     for (const session of store.partSessions(id)) {
       const others = sessions.get(session.part);
@@ -177,6 +198,7 @@ export class Threads {
         isPartDone,
         resolvedAt,
         createdAt,
+        dismissedAt: dismissed.get(part.id) ?? null,
         waitsSince: row?.waitsSince ?? null,
         session: session ? this.#session(session, failures) : null,
         asks: asks.filter(
@@ -224,7 +246,7 @@ export class Threads {
   }
 }
 
-const resolver = (row: ThreadRow | undefined) =>
+export const resolver = (row: ThreadRow | undefined) =>
   row?.resolvedAt == null ? "coordinator" : (row.resolvedBy ?? "coordinator");
 
 const beginning = (text: string) =>

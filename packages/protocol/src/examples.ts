@@ -2083,6 +2083,12 @@ const resolvedThread = {
   resolvedBy: "person",
   createdAt: 1766048405000,
 };
+const turnedDownThread = {
+  ...suggestedThread,
+  title: "Stickers",
+  state: "archived",
+  since: 1766048460000,
+};
 const suggestedThreadId = "Tn5Gb6Hy7Uj8Ik9Ol0Pz1A";
 const resolvedThreadId = "Qa2Ws3Ed4Rf5Tg6Yh7Uj8K";
 const coordinatorUsage = {
@@ -2168,6 +2174,7 @@ const noUsage = {
   cacheHitRate: null,
   priced: "unpriced",
 };
+const turnedDownThreadId = "Wd4Rt7Yk1Mn8Bv5Cx2Zq9L";
 const missionExamples = {
   "missions.create": {
     params: [
@@ -2303,6 +2310,15 @@ const missionExamples = {
       },
     ],
   },
+  "missions.changeThread": {
+    params: [
+      { ...missionKey, thread: resolvedThreadId, resolved: true },
+      { ...missionKey, thread: resolvedThreadId, resolved: false },
+      { ...missionKey, thread: suggestedThreadId, dismissed: true },
+      { ...missionKey, thread: suggestedThreadId, dismissed: false },
+    ],
+    result: [{}],
+  },
   "missions.archive": {
     params: [
       { ...missionKey, archived: true },
@@ -2383,6 +2399,7 @@ const missionDirectory = [
     { id: suggestedThreadId, data: suggestedThread },
     { id: resolvedThreadId, data: resolvedThread },
     { id: suggestedThreadId, data: { removed: true } },
+    { id: turnedDownThreadId, data: turnedDownThread },
   ].map(({ id, data }, index) => ({
     epoch,
     previous: 40 + index,

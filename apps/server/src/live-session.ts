@@ -24,6 +24,9 @@ import type { Head, WentBack } from "./going-back/store.ts";
 import { TimelineFeed } from "./timeline-feed.ts";
 import type { UsageTurn } from "./usage/history.ts";
 
+/** Who asks something new of a session. */
+export type Writer = "person" | "schedule" | { session: string };
+
 /** What the server gives an agent as a turn. */
 export type GivenInput =
   | {
@@ -34,6 +37,8 @@ export type GivenInput =
       automaticId?: string;
       accepted?: () => void;
       origin?: QueuedEntry["origin"];
+      /** Left out when the session only goes on with what it had begun, or took this before. */
+      asks?: Writer;
       report?: string;
       key?: string;
       replacingDenial?: boolean;
@@ -121,6 +126,15 @@ export const scopesOf = (live: Live): RequestScope[] =>
 
 export const openRequests = (live: Live): OpenRequest[] =>
   scopesOf(live).flatMap(({ requests }) => [...requests.values()]);
+
+/** Whether its turn only waits for answers to questions, and nothing else is at work or queued. */
+export const onlyAsks = ({ turn, replacement, beside, queue, timeline }: Live): boolean =>
+  !!turn?.requests.size &&
+  [...turn.requests.values()].every(({ kind }) => kind === "question") &&
+  !replacement?.requests.size &&
+  !beside?.requests.size &&
+  !queue.length &&
+  !timeline.hasRunningSubagent();
 
 export const worksOrRuns = (live: Live) =>
   live.turn !== undefined ||

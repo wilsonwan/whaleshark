@@ -16,6 +16,7 @@ const val MISSIONS = "missions"
 const val MISSION_EDITS = "mission-edits"
 const val MISSION_THREADS = "mission-threads"
 const val MISSION_USAGE = "mission-usage"
+const val MISSION_THREAD_EDITS = "mission-thread-edits"
 const val MISSION_THREAD_ITEMS = "mission-thread-items"
 
 /** Every length is in Unicode code points. */
@@ -430,6 +431,7 @@ object Missions {
             )
         }
     private val using = SessionMethod("missions.usage", ::readUsage)
+    private val changingThread = SessionMethod("missions.changeThread") { Unit }
     private val archiving = SessionMethod("missions.archive") { readMission(it.fields("mission")) }
     private val answering = SessionMethod("missions.answer") { Unit }
     private val keeping = SessionMethod("missions.keepDecision") { Unit }
@@ -451,6 +453,7 @@ object Missions {
             getting,
             listing,
             using,
+            changingThread,
             archiving,
             answering,
             keeping,
@@ -533,6 +536,29 @@ object Missions {
                 since?.let { put("since", it) }
                 until?.let { put("until", it) }
                 thread?.let { put("thread", it.also { require(isMissionId(it)) }) }
+            },
+        )
+
+    /**
+     * Resolves a thread, or opens it again. Its session goes on to exist as it is. Only for a
+     * server with [MISSION_THREAD_EDITS].
+     */
+    fun resolveThread(id: String, thread: String, resolved: Boolean) =
+        changeThread(id, thread, "resolved", resolved)
+
+    /**
+     * Turns down a thread that has not started, or brings it back. Only for a server with
+     * [MISSION_THREAD_EDITS].
+     */
+    fun dismissThread(id: String, thread: String, dismissed: Boolean) =
+        changeThread(id, thread, "dismissed", dismissed)
+
+    private fun changeThread(id: String, thread: String, key: String, value: Boolean) =
+        SessionCall(
+            changingThread,
+            call(id) {
+                put("thread", thread)
+                put(key, value)
             },
         )
 

@@ -121,7 +121,8 @@ class MissionsTest {
     @Test
     fun aThreadSaysWhereItStands() {
         val sent = directory.filter { it.str("kind") == "mission-thread" }.map { it.obj("data") }
-        val (working, suggested, resolved, removed) = sent.map { entity("mission-thread", it) }
+        val threads = sent.map { entity("mission-thread", it) }
+        val (working, suggested, resolved, removed, turnedDown) = threads
         assertEquals(
             EntityData.MissionThread(
                 mission = id,
@@ -146,6 +147,10 @@ class MissionsTest {
         assertEquals("person", resolved.resolvedBy)
         assertEquals(resolved.since, resolved.resolvedAt)
         assertEquals(EntityData.RemovedMissionThread, removed)
+        turnedDown as EntityData.MissionThread
+        assertEquals(MissionThreadState.ARCHIVED, turnedDown.state)
+        assertNull(turnedDown.session)
+        assertNull(turnedDown.resolvedAt)
 
         val later = sent.first().with("state", "merging").with("origin", "guest").with("later", "x")
         assertEquals(
@@ -231,6 +236,23 @@ class MissionsTest {
         )
         assertThrows(IllegalArgumentException::class.java) { Missions.usage(id, 2, 1) }
         assertThrows(IllegalArgumentException::class.java) { Missions.usage(id, thread = "shop") }
+    }
+
+    @Test
+    fun aThreadIsResolvedOrTurnedDown() {
+        val sent = params("missions.changeThread")
+        val (resolved, _, dismissed) = sent.map { it.str("thread") }
+        assertEquals(
+            sent,
+            listOf(
+                Missions.resolveThread(id, resolved, true).params,
+                Missions.resolveThread(id, resolved, false).params,
+                Missions.dismissThread(id, dismissed, true).params,
+                Missions.dismissThread(id, dismissed, false).params,
+            ),
+        )
+        val method = Missions.resolveThread(id, resolved, true).method
+        assertEquals(Unit, method.result(results("missions.changeThread").single()))
     }
 
     @Test

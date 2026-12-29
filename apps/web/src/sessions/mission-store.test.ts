@@ -159,6 +159,50 @@ test("colours are offered while the server announces them", () => {
   expect(heard).toHaveBeenCalledOnce();
 });
 
+test("only a server that lets a person change threads is asked to", async () => {
+  const { store, request, replies } = setup();
+  const params = { id: missionId, thread: "t".repeat(22), resolved: true };
+  store.sync(live(1, [missionsFeature, "mission-threads"]));
+  await expect(store.call("missions.changeThread", params)).rejects.toThrow("too old");
+  expect(request).not.toHaveBeenCalled();
+  store.sync(live(2, [missionsFeature, "mission-threads", "mission-thread-edits"]));
+  const changing = store.call("missions.changeThread", params);
+  replies.shift()!({ outcome: "result", connection: 2, result: {} } as never);
+  expect(await changing).toEqual({});
+  expect(request).toHaveBeenCalledWith("missions.changeThread", params);
+});
+
+test("the projects without a server resolve threads and turn suggestions down", async () => {
+  const id = missionId;
+  const part = (key: string, session: string | null) => ({
+    id: key.repeat(22),
+    title: key,
+    detail: "",
+    state: "next",
+    note: "",
+    session,
+    pullRequests: [],
+    updatedAt: 1,
+  });
+  const { mission } = friends(1000).mission;
+  const store = mockMissions([{ mission, parts: [part("a", "s"), part("b", null)] }]);
+  const change = (key: string, edit: { resolved: boolean } | { dismissed: boolean }) =>
+    store.call("missions.changeThread", { id, thread: key.repeat(22), ...edit });
+  const states = async () =>
+    (await store.call("missions.threads", { id })).threads.map(({ state }) => state);
+  await change("a", { resolved: true });
+  await change("b", { dismissed: true });
+  expect(await states()).toEqual(["archived", "resolved"]);
+  expect((await store.call("missions.get", { id })).parts).toHaveLength(1);
+  expect(store.snapshot().rows.get(id)?.data).toMatchObject({ done: 1, total: 1 });
+  await expect(change("a", { dismissed: true })).rejects.toThrow("cannot be changed");
+  await expect(change("c", { resolved: true })).rejects.toThrow("cannot be changed");
+  await change("a", { resolved: false });
+  await change("b", { dismissed: false });
+  await expect(change("b", { resolved: true })).rejects.toThrow("cannot be changed");
+  expect(await states()).toEqual(["suggested", "idle"]);
+});
+
 test("only a server that announces threads is asked for them", async () => {
   const { store, request, replies } = setup();
   store.sync(live(1));

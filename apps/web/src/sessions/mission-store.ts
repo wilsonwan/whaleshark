@@ -3,6 +3,7 @@ import {
   missionEditsFeature,
   missionLooksFeature,
   missionsFeature,
+  missionThreadEditsFeature,
   missionThreadsFeature,
   missionUsageFeature,
   type Entity,
@@ -53,6 +54,7 @@ export function createMissions(request: Request) {
   let hasThreads = false;
   let hasUsage = false;
   let hasLooks = false;
+  let changesThreads = false;
   let generation = 0;
   const details = new Map<string, MissionDetail>();
   const failures = new Map<string, string>();
@@ -72,6 +74,7 @@ export function createMissions(request: Request) {
     hasThreads = hasFeature(status, missionThreadsFeature);
     hasUsage = hasFeature(status, missionUsageFeature);
     const looks = hasFeature(status, missionLooksFeature);
+    changesThreads = hasFeature(status, missionThreadEditsFeature);
     const next =
       status.source === "sample"
         ? 0
@@ -118,7 +121,8 @@ export function createMissions(request: Request) {
     if (
       !supported ||
       (method === "missions.threads" && !hasThreads) ||
-      (method === "missions.usage" && !hasUsage)
+      (method === "missions.usage" && !hasUsage) ||
+      (method === "missions.changeThread" && !changesThreads)
     )
       throw new MissionError(tooOld, "unknown_method");
     if (method === "missions.update") {
