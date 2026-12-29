@@ -16,6 +16,7 @@ import {
   quickReplyDefault,
   maxFilePageBytes,
   sessionSearchFeature,
+  missionNamesFeature,
   privateFilesFeature,
   maxTimelineSubscriptions,
   newProjectsFolder,
@@ -68,6 +69,7 @@ import {
   privateProject,
   privateFiles,
   checkFileDeletion,
+  checkFolderRemoval,
   clearPrivateFolder,
   startWithoutFolder,
   restorePrivateFolder,
@@ -1681,7 +1683,12 @@ function serverHandlers(
       project: clientProject(
         await (
           params.session
-            ? movePrivateFolder(params.session, params, projects, sessions, folders)
+            ? movePrivateFolder(params.session, params, projects, sessions, folders).then(
+                (project) => {
+                  missions.folderChanged(project.id);
+                  return project;
+                },
+              )
             : createProject(params, {
                 home: parts.home,
                 folders,
@@ -2026,6 +2033,7 @@ function serverHandlers(
     },
     "projects.removal": ({ id }) => removals.preview(id),
     "projects.remove": ({ id, sessions }) => {
+      checkFolderRemoval(parts.db, privateProject(parts.dataDir, projects.get(id)));
       transfers?.removeProject(id);
       return removals.remove(id, sessions).finally(() => search.refresh());
     },
@@ -2228,7 +2236,8 @@ function serverHandlers(
       }
     },
     ...pullWrites,
-    "missions.create": (params) => missions.create(params),
+    "missions.create": (params, call) =>
+      missions.create(params, call.features?.includes(missionNamesFeature)),
     "missions.update": (params) => missions.update(params),
     "missions.get": (params) => missions.get(params),
     "missions.threads": (params) => missions.threads(params),

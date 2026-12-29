@@ -98,6 +98,39 @@ class MissionsTest {
     }
 
     @Test
+    fun aProjectSaysWhatStandsInAndHowItBegan() {
+        val method = Missions.create(detail().mission.plan).method
+        val (older, named) = results("missions.create")
+        method.result(older).run {
+            assertEquals(emptySet<StandIn>(), standIn)
+            assertNull(opening)
+        }
+        val read = method.result(named)
+        assertEquals(setOf(StandIn.GOAL, StandIn.FOLDER), read.standIn)
+        assertEquals(MissionOpening.WAITS, read.opening)
+        assertEquals(read.plan.title, read.plan.goal)
+
+        fun changed(key: String, value: JsonElement) =
+            method.result(named.with("mission", named.obj("mission").with(key, value)))
+        assertEquals(MissionOpening.BEGINS, changed("opening", JsonPrimitive("begins")).opening)
+        assertEquals(MissionOpening.WAITS, changed("opening", JsonPrimitive("sleeps")).opening)
+        val words = listOf("rules", "folder").map(::JsonPrimitive)
+        assertEquals(setOf(StandIn.FOLDER), changed("standIn", JsonArray(words)).standIn)
+        val stored = buildJsonObject { put("goal", "Kites") }
+        assertEquals(emptySet<StandIn>(), changed("standIn", stored).standIn)
+    }
+
+    @Test
+    fun aNameIsEnoughForAProject() {
+        val agent = MissionAgent("claudecode")
+        val sent = Missions.create(MissionPlan("Kites", "", "", emptyList(), agent, agent)).params
+        val shown = params("missions.create").last()
+        assertEquals(shown, JsonObject(sent.filterKeys { it in shown }))
+        assertEquals(setOf("endless", "maxSessions", "rules"), sent.keys - shown.keys)
+        assertEquals(JsonPrimitive(true), sent["endless"])
+    }
+
+    @Test
     fun theDirectoryHasItInShortAndSessionsNameIt() {
         val data = directory.first { it.str("kind") == "mission" }.obj("data")
         val short = entity("mission", data) as EntityData.Mission

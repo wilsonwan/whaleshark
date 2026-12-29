@@ -15,6 +15,7 @@ export function setup(
   options: {
     mode?: PermissionMode;
     dataDir?: string;
+    home?: string;
     maxQueued?: number;
     isFolder?: () => Promise<boolean>;
     worktreeMark?: () => string;
@@ -30,6 +31,8 @@ export function setup(
     /** Where the project "API" is. A made-up path unless a test reads its files. */
     folder?: string;
     library?: HandlerOptions["library"];
+    /** What the app of `peer` announces. */
+    features?: string[];
   } = {},
 ) {
   const db = options.db ?? memoryDatabase();
@@ -61,6 +64,7 @@ export function setup(
     db,
     sessionClock: clock,
     dataDir: options.dataDir,
+    home: options.home,
     devices: options.devices,
     ...(options.linkedWork && { linkedWork: options.linkedWork }),
     ...(options.runGit && { runGit: options.runGit }),
@@ -130,7 +134,7 @@ export function setup(
     return session;
   };
   const peer = setupConnection({ handlers });
-  peer.hello();
+  peer.hello(options.features);
   return {
     peer,
     handlers,

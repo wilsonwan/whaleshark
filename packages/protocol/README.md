@@ -3279,7 +3279,7 @@ of projects; the coordinator works in the first), an agent and model for the
 `rules` that only a person changes, and `endless` for one without an end.
 
 - `missions.create` makes the mission and its coordinator, which begins at
-  once. `maxSessions` is 4 and `rules` are `defaultMissionRules` when they are
+  once, except as [below](#missions-with-only-a-name). `maxSessions` is 4 and `rules` are `defaultMissionRules` when they are
   left out. `mode` is the permission mode of the coordinator, and the most that
   its sessions may have. It fails as `sessions.start` does.
 - `missions.update` changes any field but `coordinator`. The agent, model and
@@ -3311,6 +3311,43 @@ and show any other as none. The server does not check the word. Absent and empty
 are the same, also in `ifUnchanged`. Send it only to a server that announces
 `mission-looks`: an older one drops it. No client has to announce anything to
 receive it, in the results and in the entity `mission`.
+
+#### Missions with only a name
+
+A server that announces `mission-names` takes a `missions.create` without a
+`goal`, without `folders`, or with neither. An older one answers
+`invalid_params`. Without a goal, `endless` is `true` when it is left out, and
+`false` is `invalid_params`.
+
+A mission can then have two more fields in the results of `create`, `get`,
+`update` and `archive`. No client has to announce anything to receive them, and
+they are not in the entity `mission`.
+
+- `standIn`: what the server filled in, `goal` or `folder`. Leave out a word you
+  do not know. It is absent when there is nothing.
+  - `goal`: the `goal` is only the name. It follows a new name until someone sets
+    a goal. Before that, `missions.update` with `endless: false` and no goal gives
+    `not_allowed`.
+  - `folder`: the coordinator works in a private folder, which stays the first of
+    `folders`. `missions.update` takes `folders` with or without it, also in
+    `ifUnchanged`, and puts it in front. It counts for the limit of 20, and more
+    gives `limit_reached`. Nothing removes it while a mission has it.
+    `projects.create` with the coordinator's `session` makes it a real one.
+- `opening`: how the mission began. It never changes. Read another word as
+  `waits`.
+
+| `opening` | Means                                                                            |
+| --------- | -------------------------------------------------------------------------------- |
+| absent    | The coordinator began at once, or the mission is older.                          |
+| `waits`   | The coordinator is silent until the person writes.                               |
+| `begins`  | The first mission of this computer, with a goal or a folder: one turn by itself. |
+
+A client that announces `mission-names` says that it shows something useful in a
+mission whose coordinator is silent. A mission has `opening` when such a client
+made it, or when it was made without a goal or folders. The turn of `begins`
+comes five seconds after the mission was made, unless the person writes first.
+Until the person has written, or a thread has a session, the coordinator of a
+mission with `opening` cannot start sessions.
 
 The entity `mission` says in short how it stands. `total` counts the `parts` of
 `missions.get`, so not what was turned down, and `done` those of them that are

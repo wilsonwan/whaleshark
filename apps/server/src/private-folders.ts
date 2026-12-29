@@ -29,6 +29,7 @@ export function startWithoutFolder(
     const project = projects.add(path, "ask", id);
     return sessions.start({ ...params, project: project.id });
   } catch (error) {
+    bestEffort(() => projects.takeBack(id));
     bestEffort(() => rmdirSync(path));
     throw error;
   }
@@ -92,15 +93,32 @@ export function privateProject(dataDir: string, project: StoredProject | undefin
   return project;
 }
 
+/** Whether a stream of work, also an archived one, has the folder as one of its own. */
+function belongsToMission(db: DatabaseSync, project: string) {
+  return !!db
+    .prepare(
+      `SELECT 1 FROM missions m, json_each(m.definition, '$.folders') f WHERE f.value = ? LIMIT 1`,
+    )
+    .get(project);
+}
+
+export function checkFolderRemoval(db: DatabaseSync, project: StoredProject | undefined) {
+  if (project && belongsToMission(db, project.id))
+    throw new MethodError(
+      errorCode.notAllowed,
+      "This folder belongs to a project. Its files stay with the project.",
+    );
+}
+
 export async function privateFiles(db: DatabaseSync, project: StoredProject | undefined) {
   if (!project) return {};
   const bytes = await folderBytes(project.path).catch(() => undefined);
-  return {
-    folder: { path: project.path, bytes, shared: projectSessionIds(db, project.id).length > 1 },
-  };
+  const shared = projectSessionIds(db, project.id).length > 1 || belongsToMission(db, project.id);
+  return { folder: { path: project.path, bytes, shared } };
 }
 
 export function checkFileDeletion(db: DatabaseSync, project: StoredProject | undefined) {
+  checkFolderRemoval(db, project);
   if (!project || projectSessionIds(db, project.id).length !== 1)
     throw new MethodError(
       errorCode.notAllowed,
@@ -113,7 +131,7 @@ export async function clearPrivateFolder(
   project: StoredProject,
   deleteFiles: boolean,
 ) {
-  if (projectSessionIds(db, project.id).length) return false;
+  if (projectSessionIds(db, project.id).length || belongsToMission(db, project.id)) return false;
   try {
     await removeFolderTree(project.path, deleteFiles ? "delete" : "keep");
     return true;
@@ -133,6 +151,7 @@ export function cleanPrivateFolders(
     HAVING count(*) = count(archived_at) AND max(archived_at) < ?`);
   for (const row of archived.all(cutoff)) {
     const project = projects.get(String(row.project_id));
-    if (project?.withoutFolder) bestEffort(() => rmdirSync(project.path));
+    if (project?.withoutFolder && !belongsToMission(db, project.id))
+      bestEffort(() => rmdirSync(project.path));
   }
 }

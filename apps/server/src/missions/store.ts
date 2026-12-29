@@ -24,6 +24,10 @@ export interface Definition {
   icon: string;
   color?: string;
   goal: string;
+  /** What the server filled in for the person. It counts only while it is still the same. */
+  standIn?: { goal?: string };
+  /** How the project began: `waits` or `begins`. */
+  opening?: string;
   endless: boolean;
   folders: string[];
   coordinator: MissionAgent;
@@ -198,6 +202,34 @@ export class MissionStore {
         updatedAt,
         archivedAt,
       );
+  }
+
+  naming(folder: string): StoredMission[] {
+    return this.all().filter(({ folders }) => folders.includes(folder));
+  }
+
+  isEmpty(): boolean {
+    return !this.#db.prepare("SELECT 1 FROM missions LIMIT 1").get();
+  }
+
+  hasAgentWritten(session: string): boolean {
+    return !!this.#db
+      .prepare(
+        `SELECT 1 FROM timeline_items WHERE session_id=? AND json_extract(body, '$.kind') = 'agent'
+        AND trim(json_extract(body, '$.text')) <> '' LIMIT 1`,
+      )
+      .get(session);
+  }
+
+  /** Whether a person wrote a message, or an answer, that the agent of the session got. */
+  hasPersonWritten(session: string): boolean {
+    return !!this.#db
+      .prepare(
+        `SELECT 1 FROM timeline_items WHERE session_id=? AND json_extract(body, '$.kind') = 'user'
+        AND json_extract(body, '$.news') IS NULL AND json_extract(body, '$.automatic') IS NULL
+        AND json_extract(body, '$.from') IS NULL LIMIT 1`,
+      )
+      .get(session);
   }
 
   parts(mission: string): StoredPart[] {

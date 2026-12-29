@@ -163,6 +163,7 @@ describe("compatibility", () => {
       "mission-thread-names",
       "mission-notices",
       "mission-library",
+      "mission-names",
       "mcp-apps",
       "mcp-edits",
       "start-anew",
