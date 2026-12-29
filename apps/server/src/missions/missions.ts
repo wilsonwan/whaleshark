@@ -64,6 +64,7 @@ import { personMessage } from "./person-message.ts";
 import { PlainAsks } from "./plain-asks.ts";
 import { quietNotice, QuietWeeks } from "./quiet.ts";
 import { RuleChanges, type RuleEdit } from "./rule-changes.ts";
+import { asStarting, originOf, type Start, type Starts, withStarts } from "./starts.ts";
 import { Telling } from "./telling.ts";
 import { threadLink } from "./thread-link.ts";
 import { canAct, resolver, standing, Threads } from "./threads.ts";
@@ -85,7 +86,7 @@ import {
 } from "./link.ts";
 import { isSuggested, type StoredStart } from "./suggestion-store.ts";
 import { ScheduledThreads } from "./scheduled.ts";
-import { Suggestions } from "./suggestions.ts";
+import { type Place, Suggestions } from "./suggestions.ts";
 import { Library, type LibraryOptions } from "./library.ts";
 import { fileList, fileNews, type ToldFiles } from "./library-words.ts";
 import { Moves } from "./moves.ts";
@@ -257,7 +258,7 @@ export class Missions {
   #tellingNow = new Map<string, Promise<void>>();
   /** Those whose coordinator is told the news without a wait for an earlier failure. */
   #resumed = new Set<string>();
-  #starting = new Map<string, Map<string, string | undefined>>();
+  #starting = new Map<string, Map<string, Start>>();
   #answering = new Set<string>();
   #failures = new Map<string, number>();
   /** Not before then is a coordinator woken that could not be woken. */
@@ -322,7 +323,7 @@ export class Missions {
       isStarting: (id, part) => !!this.#starting.get(id)?.has(part),
       freePlaces: (id) => this.#freePlaces(id),
       hold: (id, part) => {
-        const place = this.#hold(id, part);
+        const place = this.#hold(id, part, "line");
         this.#refreshThreads(id, new Set([part]));
         return place;
       },
@@ -359,13 +360,18 @@ export class Missions {
       folder: (mission, folder) => this.#folder(mission, folder),
       folders: (mission) => this.#folders(mission),
       newPart: (mission, title) => this.#newPart(mission, title),
-      hold: (id, part, joined) => this.#hold(id, part.id, part, joined),
+      hold: (id, part, joined) => {
+        const place = this.#hold(id, part.id, "schedule", part, joined);
+        this.#showStart(id, part.id);
+        return place;
+      },
       worker: (mission) => this.#worker(mission, {}),
       noteStarted: (coordinator, session) => this.noteThread(coordinator, session, "started"),
     });
     this.#threads = new Threads({
       suggestions: this.suggestions,
       startsSoon: (id) => [...this.suggestions.line(id), ...(this.#starting.get(id)?.keys() ?? [])],
+      starts: (id) => this.#startsOf(id),
       store: this.#store,
       directory: options.directory,
       sessions: options.sessions,
@@ -1085,7 +1091,7 @@ export class Missions {
   }
 
   #holdsPlace({ mission, session, part }: Member): boolean {
-    return part !== null && this.#starting.get(mission)?.get(part) === session;
+    return part !== null && this.#starting.get(mission)?.get(part)?.session === session;
   }
 
   #running(mission: string): number {
@@ -1413,12 +1419,27 @@ export class Missions {
     const at = this.#folder(mission, wanted.folder);
     if (!at) throw new ActionError(errorCode.notFound, "The project has no folder with that id");
     this.#checkRoom(mission.id, true);
-    return {
-      part,
-      folder: at.id,
-      worker: this.#worker(mission, wanted),
-      ...this.#hold(mission.id, part.id, isNew ? part : undefined),
-    };
+    const worker = this.#worker(mission, wanted);
+    const place = this.#hold(mission.id, part.id, "coordinator", isNew ? part : undefined);
+    this.#showStart(mission.id, part.id);
+    return { part, folder: at.id, worker, ...place };
+  }
+
+  #startsOf(mission: string): Starts {
+    return this.#starting.get(mission) ?? new Map<string, Start>();
+  }
+
+  /** Shows the apps that a thread is being started, or not any more. The start goes on without it. */
+  #showStart(mission: string, part: string): void {
+    for (const show of [
+      () => void this.#refreshThreads(mission, new Set([part])),
+      () => this.#touch(mission),
+    ])
+      try {
+        show();
+      } catch (error) {
+        this.#options.log(`Could not show the start of the thread ${part}: ${osReason(error)}`);
+      }
   }
 
   /** Whether a thread is in the line, also while its session is being made. */
@@ -1457,21 +1478,31 @@ export class Missions {
    * Takes a place under the limit for a part. `added` is one that is not in the plan yet, and
    * `joined` runs in the transaction that makes its session.
    */
-  #hold(mission: string, part: string, added?: SavedPart, joined?: () => void) {
-    const places = this.#starting.get(mission) ?? new Map<string, string | undefined>();
-    this.#starting.set(mission, places.set(part, undefined));
+  #hold(
+    mission: string,
+    part: string,
+    by: Start["by"],
+    added?: SavedPart,
+    joined?: () => void,
+  ): Place {
+    const places = this.#starting.get(mission) ?? new Map<string, Start>();
+    const start: Start = { at: this.#options.clock.now(), by, added };
+    this.#starting.set(mission, places.set(part, start));
     return {
       link: {
         created: (id: string) => {
           this.#room.make(mission, { adds: added ? 1 : 0, back: [part], named: [part] });
-          if (added) this.#savePart(mission, undefined, added, "coordinator");
+          if (added) {
+            this.#savePart(mission, undefined, added, "coordinator");
+            this.#store.keepThread(mission, added, start.at, originOf(start));
+          }
           this.#join(id, mission, part);
           joined?.();
-          places.set(part, id);
+          start.session = id;
         },
       },
       release: (started: boolean) => {
-        const session = places.get(part);
+        const { session } = start;
         places.delete(part);
         const isThere = !added || this.#store.hasPart(mission, part);
         if (session !== undefined && this.#members.has(session))
@@ -1484,6 +1515,7 @@ export class Missions {
           });
         else if (isThere) this.#touch(mission);
         if (isThere) this.#refreshThreads(mission, new Set([part]), new Set([part]));
+        else this.#showStart(mission, part);
         this.#arm(mission);
       },
     };
@@ -3046,12 +3078,14 @@ export class Missions {
   get({ id }: ParsedParams<"missions.get">): Result<"missions.get"> {
     const mission = this.#read(id);
     const dismissed = this.#store.dismissed(id);
+    const starts = this.#startsOf(id);
     return {
       mission,
-      parts: this.#parts(id)
+      parts: withStarts(this.#parts(id), starts)
         .filter((part) => !dismissed.has(part.id))
+        .slice(0, missionLimits.parts)
         .map((part) => ({
-          ...part,
+          ...asStarting(part, starts),
           pullRequests: this.#members
             .ofPart(id, part.id)
             .flatMap(({ session }) => this.#options.sessions.links.pulls(session).map(partPull))

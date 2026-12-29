@@ -1,3 +1,4 @@
+import { vi } from "vite-plus/test";
 import type { LinkedPullRequest, MissionThread, ParsedParams, Result } from "@whaleshark/protocol";
 import type { AdapterEvent } from "../adapter.ts";
 import type { PullDetails } from "../forge.ts";
@@ -150,6 +151,17 @@ export async function addParts(h: Harness, chief: string, ...titles: string[]) {
     chief,
   );
   return parts.map(({ id }) => id);
+}
+
+/** Holds the next session back, as when the copy of its folder is still being made. */
+export function holdNextSession(h: Harness) {
+  const start = h.sessions.start.bind(h.sessions);
+  let settled!: { resolve: () => void; reject: (error: Error) => void };
+  const made = new Promise<void>((resolve, reject) => (settled = { resolve, reject }));
+  vi.spyOn(h.sessions, "start").mockImplementationOnce(
+    (params) => made.then(() => start(params)) as unknown as ReturnType<typeof start>,
+  );
+  return settled;
 }
 
 export async function launchPart(h: Harness, chief: string, part: string, input: object = {}) {

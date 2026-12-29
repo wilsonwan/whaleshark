@@ -350,7 +350,8 @@ part with the session that works on it. The threads stand in groups, by what eac
 - **Ready for review**: an open pull request still needs somebody, or the coordinator has a result to
   show you.
 - **Working**: an agent works, or goes on by itself when a usage limit ends or with a message that
-  waits. A thread that waits for room to start is here too.
+  waits. A thread that waits for room to start is here too. So is a new one from the moment that it is
+  asked for: it says "Getting started" while the copy of its folder is made, and opens after that.
 - **Landing**: the pull request merges by itself once it can, or stands in a merge queue. If several
   are open, all of them do.
 - **Idle**: nothing goes on, and nothing waits for you.

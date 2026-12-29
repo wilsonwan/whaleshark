@@ -15,6 +15,7 @@ import type { Resting } from "./old-parts.ts";
 import { readStart } from "./suggestion-store.ts";
 import type { MissionStore, PartSession, StoredMission, StoredPart, ThreadRow } from "./store.ts";
 import { goesOn } from "./hold.ts";
+import { originOf, withStarts, type Starts } from "./starts.ts";
 import {
   hasFailed,
   isFailureLeft,
@@ -52,6 +53,8 @@ interface Options {
   suggestions: Pick<Suggestions, "standing">;
   /** The parts that were started and have no message yet, or wait for room. */
   startsSoon: (mission: string) => Iterable<string>;
+  /** Those that hold a place until their session runs, by the part. */
+  starts: (mission: string) => Starts;
 }
 
 type SessionData = SessionEntity["data"];
@@ -70,6 +73,8 @@ export const standing = (data: SessionData) => [
   data.worktree?.state,
   !!data.limitWait,
 ];
+
+const noStarts: Starts = new Map();
 
 const isResting = ({ data: { state } }: Thread) => state === "resolved" || state === "archived";
 
@@ -92,10 +97,11 @@ export class Threads {
 
   /** Gives the sessions whose failure is left to the person. */
   follow(missions: readonly string[]): string[] {
+    const { store, starts } = this.#options;
     const sent = missions.flatMap((id) => {
-      const mission = this.#options.store.find(id);
-      const every = () => new Set(this.#options.store.everyId(id));
-      const threads = mission && mission.archivedAt === null ? this.#read(mission, every()) : [];
+      const mission = store.find(id);
+      const every = () => new Set([...store.everyId(id), ...starts(id).keys()]);
+      const threads = mission && mission.archivedAt === null ? this.#shown(mission, every()) : [];
       const there = new Set(threads.map((thread) => thread.id));
       for (const [thread, { mission }] of this.#sent)
         if (mission === id && !there.has(thread)) this.#remove(thread);
@@ -118,7 +124,7 @@ export class Threads {
     if (!parts.size) return [];
     const mission = this.#options.store.find(id);
     if (!mission || mission.archivedAt !== null) return [];
-    const threads = this.#read(mission, parts);
+    const threads = this.#shown(mission, parts);
     const there = new Set(threads.map((thread) => thread.id));
     for (const part of parts) if (!there.has(part) && this.#sent.has(part)) this.#remove(part);
     this.#send(
@@ -138,7 +144,7 @@ export class Threads {
     const mission = store.get(id);
     const parts = store.lastParts(id, before, limit + 1);
     const shown = parts.slice(0, limit);
-    const threads = this.#read(mission, new Set(shown.map((part) => part.id)));
+    const threads = this.#shown(mission, new Set(shown.map((part) => part.id)));
     return {
       threads: threads.reverse().map((thread) => ({ id: thread.id, ...thread.data })),
       next: parts.length > limit ? shown.at(-1)!.position : null,
@@ -152,7 +158,7 @@ export class Threads {
 
   /** Those of the parts that wait because their session failed. */
   failed(id: string, parts: ReadonlySet<string>): string[] {
-    const threads = this.#read(this.#options.store.get(id), parts);
+    const threads = this.#shown(this.#options.store.get(id), parts);
     return threads.flatMap((thread) => (thread.hasFailed ? thread.id : []));
   }
 
@@ -246,12 +252,17 @@ export class Threads {
     this.#options.directory.put({ kind: "mission-thread", id, data: { removed: true } });
   }
 
+  /** The threads as the apps see them, also those that are only being started. */
+  #shown(mission: StoredMission, only: ReadonlySet<string>): Thread[] {
+    return this.#read(mission, only, this.#options.starts(mission.id));
+  }
+
   /** Those of the plan, or those with these ids wherever they stand. */
-  #read(mission: StoredMission, only?: ReadonlySet<string>): Thread[] {
+  #read(mission: StoredMission, only?: ReadonlySet<string>, starts = noStarts): Thread[] {
     const { store, parts } = this.#options;
     const { id } = mission;
     const canCoordinatorAct = this.#options.canCoordinatorAct(id);
-    const wanted = parts(id, only);
+    const wanted = withStarts(parts(id, only), starts).filter((part) => !only || only.has(part.id));
     const ids = wanted.map((part) => part.id);
     const rows = store.threads(id, ids);
     const dismissed = store.dismissed(id, ids);
@@ -262,6 +273,7 @@ export class Threads {
     );
     const read = (part: StoredPart): Omit<Thread, "id"> => {
       const row = rows.get(part.id);
+      const start = starts.get(part.id);
       const own = sessions.get(part.id) ?? [];
       const session = own.find((one) => one.session === part.session);
       const isPartDone = part.state === "done";
@@ -278,6 +290,7 @@ export class Threads {
         createdAt,
         dismissedAt: dismissed.get(part.id) ?? null,
         waitsSince: row?.waitsSince ?? null,
+        startedAt: start?.at ?? null,
         session: session ? this.#session(session, failures) : null,
         asks: asks.filter((ask) => isNamed([ask], part.id, own)),
         hasOpenPullRequest: own.some(({ hasOpenPullRequest }) => hasOpenPullRequest),
@@ -294,11 +307,12 @@ export class Threads {
         state,
         since,
         session: session?.session ?? null,
-        about: !session
-          ? beginning(row?.problem ?? readStart(row?.start)?.about ?? part.detail)
-          : "",
+        about:
+          !session && state !== "working"
+            ? beginning(row?.problem ?? readStart(row?.start)?.about ?? part.detail)
+            : "",
         ...(suggestion && { suggestion }),
-        origin: row?.origin ?? "coordinator",
+        origin: row?.origin ?? (start ? originOf(start) : "coordinator"),
         resolvedAt: isPartDone ? resolvedAt : null,
         resolvedBy: isPartDone ? resolver(row) : null,
         createdAt,
@@ -307,7 +321,7 @@ export class Threads {
       return {
         data,
         isFailureLeft: waits && isFailureLeft(facts),
-        hasFailed: waits && hasFailed(facts.session!),
+        hasFailed: waits && hasFailed(facts),
       };
     };
     return wanted.map((part) => ({ id: part.id, ...read(part) }));

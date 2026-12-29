@@ -117,9 +117,7 @@ export class ScheduledThreads {
       detail: cutString(conversation.scrub(coordinator, prompt), missionLimits.detail),
     };
     const place = this.#host.hold(id, part, () => {
-      const now = clock.now();
-      store.keepThread(id, part, now, "schedule");
-      untold.add(id, part.id, { act: "started", by: "schedule", at: now });
+      untold.add(id, part.id, { act: "started", by: "schedule", at: clock.now() });
     });
     let session: string | undefined;
     return {

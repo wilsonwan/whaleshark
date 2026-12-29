@@ -12,6 +12,7 @@ import {
   agent,
   begin,
   type Harness,
+  holdNextSession,
   launchPart,
   settle,
   setup,
@@ -129,6 +130,32 @@ test("each run is a new thread, and the coordinator runs only when it ends", asy
     ["Check the dependencies", "working"],
   ]);
   expect(turns(h, chief)).toHaveLength(before + 1);
+});
+
+test("the thread of a run is in the list while its folder is being made", async () => {
+  const h = setup();
+  const { id, schedule } = await automated(h);
+  const held = holdNextSession(h);
+  await runNow(h, schedule);
+  const at = h.clock.now();
+  const [part] = await partsOf(h, id);
+  expect(part).toMatchObject({
+    title: "Check the dependencies",
+    state: "working",
+    note: "Getting started",
+    session: null,
+  });
+  const { entities } = await h.ask("directory.subscribe", {});
+  expect(entities.find((entity) => entity.id === part!.id)).toMatchObject({
+    kind: "mission-thread",
+    data: { state: "working", session: null, origin: "schedule", about: "", createdAt: at },
+  });
+  h.clock.advance(5000);
+  held.resolve();
+  await settle();
+  expect(await threadsOf(h, id)).toMatchObject([
+    { id: part!.id, state: "working", origin: "schedule", createdAt: at },
+  ]);
 });
 
 test("a long task is cut in the plan and whole in the message", async () => {

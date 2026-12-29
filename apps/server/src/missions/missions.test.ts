@@ -36,6 +36,7 @@ import {
   begin,
   definition,
   type Harness,
+  holdNextSession,
   launchPart,
   question,
   savePull,
@@ -1984,6 +1985,195 @@ const stop = async (h: Harness, session: string) => {
   await stopping;
   await settle();
 };
+
+const startOf = (h: Harness, chief: string, input: object) =>
+  h.call("mission_start_session", { text: "Build it", ...input }, chief);
+
+const inTables = (h: Harness) =>
+  ["mission_parts", "mission_threads"].map((table) => h.db.prepare(`SELECT * FROM ${table}`).all());
+
+const gitRefused = new MethodError("git_failed", "Git could not make the worktree");
+
+test("a new thread is in the list while its folder is being made, and goes on as the same", async () => {
+  const h = setup();
+  const { id, chief } = await begin(h);
+  const threads = await watchThreads(h);
+  const { updatedAt } = (await h.ask("missions.get", { id })).mission;
+  const at = h.clock.now();
+  const held = holdNextSession(h);
+  const started = startOf(h, chief, { title: "Basket" });
+  await settle();
+
+  const { id: thread, data } = threads.sent().at(-1)!;
+  expect(data).toEqual({
+    mission: id,
+    title: "Basket",
+    state: "working",
+    since: at,
+    session: null,
+    about: "",
+    origin: "coordinator",
+    resolvedAt: null,
+    resolvedBy: null,
+    createdAt: at,
+  });
+  const shown = await h.ask("missions.get", { id });
+  expect(shown.parts).toEqual([
+    {
+      id: thread,
+      title: "Basket",
+      detail: "",
+      state: "working",
+      note: "Getting started",
+      session: null,
+      pullRequests: [],
+      updatedAt: at,
+    },
+  ]);
+  expect(shown.mission.updatedAt).toBeGreaterThan(updatedAt);
+  expect(inTables(h)).toEqual([[], []]);
+  expect(await h.result("mission_read", {}, chief)).toMatchObject({
+    parts: { next: 0, working: 0, checking: 0, done: 0 },
+  });
+
+  h.clock.advance(5000);
+  held.resolve();
+  const answer = await started;
+  await settle();
+  const { session, ...made } = JSON.parse((answer as { text: string }).text) as {
+    thread: string;
+    session: { id: string };
+  };
+  expect(made.thread).toBe(thread);
+  expect(threads.of(thread)).toMatchObject({
+    state: "working",
+    session: session.id,
+    createdAt: at,
+  });
+  const states = threads.sent().map((sent) => [sent.id, "state" in sent.data && sent.data.state]);
+  expect(new Set(states.map(String))).toEqual(new Set([`${thread},working`]));
+  expect((await h.ask("missions.get", { id })).parts).toMatchObject([
+    { id: thread, state: "working", note: "", session: session.id },
+  ]);
+});
+
+test("a new thread that does not come about leaves the list again", async () => {
+  const h = setup();
+  const { id, chief } = await begin(h);
+  const threads = await watchThreads(h);
+  const held = holdNextSession(h);
+  const started = startOf(h, chief, { title: "Basket" });
+  await settle();
+  const { mission, parts } = await h.ask("missions.get", { id });
+  held.reject(gitRefused);
+  expect(await started).toMatchObject({ error: expect.stringMatching(/^git_failed/) });
+  await settle();
+  expect(threads.of(parts[0]!.id)).toEqual({ removed: true });
+  const after = await h.ask("missions.get", { id });
+  expect(after.parts).toEqual([]);
+  expect(after.mission.updatedAt).toBeGreaterThan(mission.updatedAt);
+  expect(inTables(h)).toEqual([[], []]);
+});
+
+test("a part of the plan works while it is started, and is what it was when that fails", async () => {
+  const h = setup();
+  const { id, chief } = await begin(h);
+  const [part] = await addParts(h, chief, "Basket");
+  await h.result("mission_part", { parts: [{ part, note: "After the prices" }] }, chief);
+  const threads = await watchThreads(h);
+  const before = threads.of(part!);
+  const { parts, mission } = await h.ask("missions.get", { id });
+  expect(before).toMatchObject({ state: "suggested" });
+
+  h.clock.advance(1000);
+  const held = holdNextSession(h);
+  const started = startOf(h, chief, { part });
+  await settle();
+  expect(threads.of(part!)).toMatchObject({
+    state: "working",
+    since: h.clock.now(),
+    session: null,
+    about: "",
+  });
+  const shown = await h.ask("missions.get", { id });
+  expect(shown.parts).toEqual([{ ...parts[0], state: "working", note: "Getting started" }]);
+  expect(shown.mission.updatedAt).toBeGreaterThan(mission.updatedAt);
+  held.reject(gitRefused);
+  expect(await started).toMatchObject({ error: expect.stringMatching(/^git_failed/) });
+  await settle();
+  expect(threads.of(part!)).toEqual(before);
+  expect((await h.ask("missions.get", { id })).parts).toEqual(parts);
+});
+
+test("a question about a part that is being started makes it wait for the person", async () => {
+  const h = setup();
+  const { id, chief } = await begin(h);
+  const [part] = await addParts(h, chief, "Basket");
+  const sent = await onAnotherDevice(h);
+  const held = holdNextSession(h);
+  const started = startOf(h, chief, { part });
+  await settle();
+  const at = h.clock.now();
+  await h.result("mission_ask", { text: "Which colour?", part }, chief);
+  expect(sent(part!)).toMatchObject({ state: "waiting", since: at, session: null });
+  expect(sent(id)).toMatchObject({ needsYou: 1 });
+  held.resolve();
+  expect(await started).toHaveProperty("text");
+  expect(sent(part!)).toMatchObject({ state: "waiting", since: at });
+  expect(h.failed).toEqual([]);
+});
+
+test("a failed thread does not count for the person while it is started again", async () => {
+  const h = setup();
+  const { id, chief, part, session } = await oneThread(h);
+  const sent = await onAnotherDevice(h);
+  h.report(session, failed);
+  await settle();
+  const waits = sent(part);
+  expect(waits).toMatchObject({ state: "waiting" });
+  expect(sent(id)).toMatchObject({ needsYou: 1 });
+
+  const held = holdNextSession(h);
+  const started = startOf(h, chief, { part });
+  await settle();
+  expect(sent(part)).toMatchObject({ state: "working" });
+  expect(sent(id)).toMatchObject({ needsYou: 0 });
+  held.reject(gitRefused);
+  expect(await started).toMatchObject({ error: expect.stringMatching(/^git_failed/) });
+  expect(sent(part)).toEqual(waits);
+  expect(sent(id)).toMatchObject({ needsYou: 1 });
+});
+
+test("a thread that the person started waits for its session and is never idle", async () => {
+  const h = setup();
+  const { id, chief } = await begin(h);
+  const [part] = await addParts(h, chief, "Basket");
+  const threads = await watchThreads(h);
+  const held = holdNextSession(h);
+  await h.ask("missions.startThreads", { id, threads: [part] });
+  await settle();
+  expect(threads.of(part!)).toMatchObject({ state: "queued", suggestion: { starting: true } });
+  expect((await h.ask("missions.get", { id })).parts).toMatchObject([{ state: "next", note: "" }]);
+  held.resolve();
+  await settle();
+  const states = threads.sent().map(({ data }) => "state" in data && data.state);
+  expect(states.filter((state, index) => state !== states[index - 1])).toEqual([
+    "queued",
+    "working",
+  ]);
+});
+
+test("a start goes on when the apps cannot be told of it", async () => {
+  const h = setup();
+  const { id, chief } = await begin(h);
+  const save = vi.spyOn(MissionStore.prototype, "save").mockImplementationOnce(() => {
+    throw new Error("No room");
+  });
+  onTestFinished(() => save.mockRestore());
+  expect(await startOf(h, chief, { title: "Basket" })).toHaveProperty("text");
+  expect(h.logs.join("\n")).toContain("Could not show the start of the thread");
+  expect((await h.ask("missions.get", { id })).parts).toMatchObject([{ state: "working" }]);
+});
 
 test("a part is a thread from the plan to the end", async () => {
   const h = setup();
