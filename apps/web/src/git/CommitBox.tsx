@@ -13,8 +13,11 @@ import {
   commitAvailability,
   commitsToPush,
   leftOutPaths,
+  newBranchAvailability,
   nothingToCommit,
   pushAvailability,
+  refusalOf,
+  resolveFirst,
   writeAvailability,
   type Availability,
   type Moment,
@@ -37,6 +40,7 @@ const doing: Partial<Record<WriteAction, string>> = {
   push: "Pushing…",
   publish: "Opening the PR…",
   branch: "Starting a branch…",
+  commitOnBranch: "Starting a branch…",
 };
 
 function MessageField({ store, snapshot }: Pick<CommitBoxProps, "store" | "snapshot">) {
@@ -125,12 +129,13 @@ function OtherWays({
   step,
   publishes,
   commit,
+  newBranch,
 }: Pick<CommitBoxProps, "store" | "repository"> & {
   step: NextStep;
   publishes: boolean;
   commit: Availability;
+  newBranch: Availability;
 }) {
-  const off = !commit.enabled;
   const choosing = useRef(false);
   return (
     <Menu
@@ -142,18 +147,25 @@ function OtherWays({
       trigger={<IconButton label="Other ways to commit" variant="filled" icon={<ChevronDown />} />}
     >
       {step === "commit" ? null : (
-        <MenuItem disabled={off} hint="Ctrl+Enter" onClick={() => void store.commit()}>
+        <MenuItem refusal={refusalOf(commit)} hint="Ctrl+Enter" onClick={() => void store.commit()}>
           Commit only
         </MenuItem>
       )}
+      <MenuItem
+        icon={<GitBranch />}
+        refusal={refusalOf(newBranch)}
+        onClick={() => void store.commitOnNewBranch()}
+      >
+        Commit on a new branch
+      </MenuItem>
       {publishes ? (
-        <MenuItem disabled={off} onClick={() => void store.publishNow()}>
+        <MenuItem refusal={refusalOf(commit)} onClick={() => void store.publishNow()}>
           Commit, push and open a PR
         </MenuItem>
       ) : null}
       {repository.counts.staged > 0 ? (
         <MenuItem
-          disabled={repository.counts.conflicted > 0}
+          refusal={repository.counts.conflicted > 0 ? resolveFirst : undefined}
           onClick={() => void store.unstageAll()}
         >
           Commit all files
@@ -210,7 +222,7 @@ export function CommitBox({ store, snapshot, repository, moment }: CommitBoxProp
     ? commit
     : step === "publish"
       ? writeAvailability(moment)
-      : pushAvailability(repository, moment);
+      : pushAvailability(repository, moment, store.offersGitHub(repository));
   const busy = running === null ? undefined : doing[running];
   const failure = commitFailure ?? (form ? null : publishFailure);
   const link = reading?.pullRequest;
@@ -235,6 +247,12 @@ export function CommitBox({ store, snapshot, repository, moment }: CommitBoxProp
               step={step}
               publishes={offersPublish(repository, snapshot)}
               commit={commit}
+              newBranch={newBranchAvailability(
+                repository,
+                snapshot.message,
+                moment,
+                snapshot.writes,
+              )}
             />
           ) : null}
           {dirty && main && snapshot.writes ? (

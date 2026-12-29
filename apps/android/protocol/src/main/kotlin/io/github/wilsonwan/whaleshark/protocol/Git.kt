@@ -88,7 +88,12 @@ data class GitStatus(
 )
 
 /** The [status] is null when it could not be read after the change, which was made all the same. */
-data class GitWritten(val status: GitStatus?, val commit: String? = null)
+data class GitWritten(
+    val status: GitStatus?,
+    val commit: String? = null,
+    /** The branch that was started. */
+    val branch: String? = null,
+)
 
 /** One line, empty when there is nothing to describe. It is [generated] when a model wrote it. */
 data class WrittenMessage(val message: String, val generated: Boolean)
@@ -344,8 +349,7 @@ object GitWrites {
         }
     val startBranch =
         SessionMethod("git.startBranch") {
-            it.bounded("branch", Limits.MAX_PATH_LENGTH)
-            GitWritten(it.statusAfter())
+            GitWritten(it.statusAfter(), branch = it.bounded("branch", Limits.MAX_PATH_LENGTH))
         }
     val writeMessage =
         SessionMethod("git.writeMessage") {

@@ -1285,3 +1285,143 @@ test("ordinary push carries the displayed checkout", async () => {
   await store.push();
   expect(push).toHaveBeenCalledWith("s1", undefined, undefined, { root, branch, head });
 });
+
+describe("a commit on a new branch", () => {
+  const index = "a".repeat(64);
+
+  /** A store of s1 whose source tells the index, and what it sent to commit. */
+  async function reviewed(change: MockRepositoryInit = {}) {
+    const made = await started({ branch: "main", ...change });
+    const { source } = made;
+    source.edit("s1", (repo) => (repo.report = { ...repo.report, index }));
+    made.store.refresh();
+    await flush();
+    made.store.setMessage(" Add the form \n");
+    return { ...made, commit: vi.spyOn(source, "commit") };
+  }
+
+  const sent = (source: ReturnType<typeof setup>["source"]) =>
+    source.calls
+      .map((call) => call.action)
+      .filter((action) => ["startBranch", "stage", "commit", "push"].includes(action));
+
+  test.each(["main", "topic", null])("works from %s and does not push", async (branch) => {
+    const { source, store, commit } = await reviewed({ branch });
+    await store.commitOnNewBranch();
+    expect(sent(source)).toEqual(["startBranch", "commit"]);
+    expect(callsOf(source, "startBranch")[0]!.params).toEqual({ hint: "Add the form" });
+    expect(commit.mock.calls[0]?.[3]).toEqual({
+      root: repositoryOf(store).root,
+      branch: "add-the-form",
+      head,
+      index,
+    });
+    expect(repositoryOf(store).branch).toBe("add-the-form");
+    expect(repositoryOf(store).entries.map((entry) => entry.path)).toEqual(["a.txt", "b.txt"]);
+    expect(store.getSnapshot()).toMatchObject({ message: "", running: null, commitFailure: null });
+    expect(store.getSnapshot().notice?.text).toMatch(/^Committed [0-9a-f]{7} on add-the-form\.$/);
+    expect(getCommitDraft("s1")).toBe("");
+    store.dispose();
+  });
+
+  test.each([
+    ["branch", "The checkout changed. Refresh and try again."],
+    ["head", "The checkout changed. Refresh and try again."],
+    ["index", "The staged files changed. Review them and try again."],
+  ] as const)("makes no branch when the %s changed before", async (part, words) => {
+    const { source, store } = await reviewed();
+    source.edit("s1", (repo) => {
+      if (part === "branch") repo.branch = "other";
+      else if (part === "head") repo.head = "2".repeat(40);
+      else repo.report = { index: "b".repeat(64) };
+    });
+    await store.commitOnNewBranch();
+    expect(sent(source)).toEqual([]);
+    expect(store.getSnapshot().commitFailure?.text).toBe(words);
+    expect(store.getSnapshot().message).toBe(" Add the form \n");
+    store.dispose();
+  });
+
+  test("reads the status once when the answer to the branch has none, and stops when the index moved", async () => {
+    const { source, store } = await reviewed();
+    const startBranch = source.startBranch;
+    source.startBranch = async (...args) => {
+      const made = await startBranch(...args);
+      source.edit("s1", (repo) => (repo.report = { index: "b".repeat(64) }));
+      return made.ok ? { ok: true, value: { ...made.value, status: null } } : made;
+    };
+    await store.commitOnNewBranch();
+    expect(sent(source)).toEqual(["startBranch"]);
+    expect(store.getSnapshot().commitFailure?.text).toBe(
+      "The changes are now on add-the-form, but were not committed. The staged files changed. Review them and try again.",
+    );
+    expect(repositoryOf(store).branch).toBe("add-the-form");
+    store.dispose();
+  });
+
+  test("a second press sends nothing, and nor does another action in between", async () => {
+    const { source, store } = await reviewed();
+    source.setHold(["startBranch", "commit"]);
+    const running = store.commitOnNewBranch();
+    await flush();
+    expect(store.getSnapshot().running).toBe("commitOnBranch");
+    await store.commitOnNewBranch();
+    source.pending()[0]!.release();
+    await flush();
+    expect(store.getSnapshot().running).toBe("commit");
+    await store.commitOnNewBranch();
+    await store.push();
+    source.pending()[0]!.release();
+    await running;
+    expect(sent(source)).toEqual(["startBranch", "commit"]);
+    store.dispose();
+  });
+
+  test("a lost answer to the commit does not say that it was not made", async () => {
+    const { source, store } = await reviewed();
+    source.setHold(["commit"]);
+    const running = store.commitOnNewBranch();
+    await flush();
+    source.setConnected(false);
+    await running;
+    expect(store.getSnapshot().commitFailure?.text).toBe(
+      `The changes are now on add-the-form. ${appFailures.connection_lost}`,
+    );
+    expect(store.getSnapshot().message).toBe(" Add the form \n");
+    store.dispose();
+  });
+
+  test("goes on when the page is left, and says on return that the commit failed", async () => {
+    const source = createMockGitSource({
+      repositories: { s1: repository({ branch: "main" }), s2: repository() },
+      commitText: () => "Written",
+    });
+    const first = gitStoreFor(source, "s1");
+    first.attach();
+    await first.afterFirstRead();
+    await flush();
+    source.setHold(["startBranch", "commit"]);
+    source.fail({ action: "commit", code: errorCode.gitFailed, message: "The hook refused it." });
+    const running = first.commitOnNewBranch();
+    await flush();
+    gitStoreFor(source, "s2");
+    const returned = gitStoreFor(source, "s1");
+    returned.attach();
+    await returned.afterFirstRead();
+    source.pending()[0]!.release();
+    await flush();
+    expect(returned.getSnapshot()).toMatchObject({ running: "commit", message: "Written" });
+    expect(repositoryOf(returned).branch).toBe("written");
+    source.pending()[0]!.release();
+    await running;
+    await flush();
+    expect(returned.getSnapshot()).toMatchObject({
+      running: null,
+      message: "Written",
+      notice: {
+        failed: true,
+        text: "The changes are now on written, but were not committed. The hook refused it.",
+      },
+    });
+  });
+});

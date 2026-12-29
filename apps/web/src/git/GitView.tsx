@@ -182,7 +182,7 @@ function Actions({
         label="Fetch"
         tooltip="Fetch from the remote"
         icon={<Download />}
-        availability={fetchAvailability(moment)}
+        availability={fetchAvailability(repository, moment)}
         busy={running === "fetch"}
         stop={stop}
         onClick={() => void store.fetch()}
@@ -200,11 +200,7 @@ function Actions({
         label={create ? "Put on GitHub" : "Push"}
         tooltip={create ? "Create a repository and push this branch" : "Push to the remote"}
         icon={<ArrowUp />}
-        availability={
-          create && !repository.head
-            ? { enabled: false, reason: "Make a commit first" }
-            : pushAvailability(repository, moment)
-        }
+        availability={pushAvailability(repository, moment, create)}
         busy={running === "push"}
         stop={stop}
         onClick={() => void store.push()}

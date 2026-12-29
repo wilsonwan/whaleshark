@@ -284,13 +284,19 @@ export type Availability = { enabled: true } | { enabled: false; reason: string 
 const enabled: Availability = { enabled: true };
 const refuse = (reason: string): Availability => ({ enabled: false, reason });
 
+export const refusalOf = (availability: Availability) =>
+  availability.enabled ? undefined : availability.reason;
+
 export interface Moment {
   connected: boolean;
   running: boolean;
 }
 
+export const resolveFirst = "Resolve the conflicts first";
 const notConnected = "Not connected";
 const busy = "Another Git action is running";
+const noRemote = "This repository has no remote";
+const noCommit = "Make a commit first";
 
 function momentRefusal({ connected, running }: Moment): Availability | undefined {
   if (!connected) return refuse(notConnected);
@@ -303,28 +309,38 @@ export function writeAvailability(moment: Moment): Availability {
 }
 
 export function bulkStageAvailability(repository: GitRepository, moment: Moment): Availability {
-  return repository.counts.conflicted > 0
-    ? refuse("Resolve the conflicts first")
-    : writeAvailability(moment);
+  return repository.counts.conflicted > 0 ? refuse(resolveFirst) : writeAvailability(moment);
 }
 
-export const fetchAvailability = writeAvailability;
+export function fetchAvailability(repository: GitRepository, moment: Moment): Availability {
+  return momentRefusal(moment) ?? (repository.noRemote ? refuse(noRemote) : enabled);
+}
 
 export function refreshAvailability({ connected }: Moment): Availability {
   return connected ? enabled : refuse(notConnected);
 }
 
 export function pullAvailability(repository: GitRepository, moment: Moment): Availability {
-  const refused = momentRefusal(moment);
-  if (refused) return refused;
-  if (repository.branch === null) return refuse("HEAD is detached");
-  if (repository.operation !== null) {
-    return refuse(`${operationPhrase(repository.operation)} is in progress`);
-  }
+  const on = branchAvailability(repository, moment);
+  if (!on.enabled) return on;
+  if (repository.noRemote) return refuse(noRemote);
   return repository.upstream === null ? refuse("This branch has no upstream") : enabled;
 }
 
-export function pushAvailability(repository: GitRepository, moment: Moment): Availability {
+/** With `creates` the push can also make the remote. */
+export function pushAvailability(
+  repository: GitRepository,
+  moment: Moment,
+  creates = false,
+): Availability {
+  const on = branchAvailability(repository, moment);
+  if (!on.enabled) return on;
+  if (repository.noRemote && !creates) return refuse(noRemote);
+  return repository.head === null ? refuse(noCommit) : enabled;
+}
+
+/** Whether a branch is checked out that nothing keeps from exchanging commits. */
+export function branchAvailability(repository: GitRepository, moment: Moment): Availability {
   const refused = momentRefusal(moment);
   if (refused) return refused;
   if (repository.branch === null) return refuse("HEAD is detached");
@@ -342,11 +358,24 @@ export function commitAvailability(
   if (!moment.connected) return refuse(notConnected);
   if (message.trim() === "") return refuse("Write a commit message");
   if (nothingToCommit(repository)) return refuse("There are no changes to commit");
-  if (repository.counts.conflicted > 0) return refuse("Resolve the conflicts first");
+  if (repository.counts.conflicted > 0) return refuse(resolveFirst);
   if (repository.operation !== null) {
     return refuse(`${operationPhrase(repository.operation)} is in progress`);
   }
   return moment.running ? refuse(busy) : enabled;
+}
+
+/** `known` is false when the server cannot start a branch. */
+export function newBranchAvailability(
+  repository: GitRepository,
+  message: string,
+  moment: Moment,
+  known: boolean,
+): Availability {
+  const commit = commitAvailability(repository, message, moment);
+  if (!commit.enabled) return commit;
+  if (repository.head === null) return refuse(noCommit);
+  return known ? enabled : refuse("Update the server to do this");
 }
 
 export function pulledText(result: PullResult): string {
@@ -361,7 +390,12 @@ export function pushedText(result: PushResult): string {
 
 export const fetchedText = "Fetched.";
 
-export const committedText = (commit: string) => `Committed ${shortId(commit)}.`;
+export const committedText = (commit: string, branch?: string) =>
+  `Committed ${shortId(commit)}${branch === undefined ? "" : ` on ${plainText(branch)}`}.`;
+
+/** What to say when a commit did not follow the branch that was made for it. */
+export const movedText = (branch: string, reason: string, uncertain: boolean) =>
+  `The changes are now on ${plainText(branch)}${uncertain ? "" : ", but were not committed"}. ${reason}`;
 
 export type DiffContent = { mode?: string } & (
   | { kind: "mode"; mode: string }

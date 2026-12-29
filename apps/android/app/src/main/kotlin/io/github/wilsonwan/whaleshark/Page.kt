@@ -354,7 +354,7 @@ internal fun MenuItem(
 ) =
     DropdownMenuItem(
         text = {
-            Column {
+            Column(Modifier.padding(vertical = if (enabled || detail == null) 0.dp else 6.dp)) {
                 Text(label)
                 detail?.let {
                     Text(

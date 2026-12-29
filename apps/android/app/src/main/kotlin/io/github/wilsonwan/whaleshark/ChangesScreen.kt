@@ -107,7 +107,7 @@ internal fun ChangesPage(
         menu =
             reviewMenu(changes, list, done) +
                 comparisonMenu(changes) +
-                if (history) emptyList() else gitMenu(changes),
+                if (history) emptyList() else gitMenu(machine, changes),
         actions = listOfNotNull(links),
         detail = {
             val total = changes.total
