@@ -56,6 +56,7 @@ test("the fake reaches each offered server in its worktree and credentials stay 
           kind: "command",
           command: process.execPath,
           args: [fileURLToPath(new URL("../mcp/stdio-notes.ts", import.meta.url))],
+          startWithSession: true,
           env: {},
           secretEnv: ["KEY"],
         },

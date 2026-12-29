@@ -18,7 +18,7 @@ import { browserPreviewFeature } from "./browser-preview.ts";
 import { browserFilmFeature } from "./browser-film.ts";
 import { computerLinksFeature } from "./computer-links.ts";
 import { hubFeature, hubMcpFeature, hubMcpMovesFeature, hubReachFeature } from "./hub.ts";
-import { mcpAppsFeature, mcpEditsFeature } from "./mcp.ts";
+import { mcpAppsFeature, mcpCommandStartupFeature, mcpEditsFeature } from "./mcp.ts";
 import {
   missionEditsFeature,
   missionLibraryFeature,
@@ -327,6 +327,7 @@ export const supportedFeatures: readonly string[] = [
   missionNamesFeature,
   mcpAppsFeature,
   mcpEditsFeature,
+  mcpCommandStartupFeature,
   startAnewFeature,
   computerUseFeature,
   agentUpdatesFeature,
@@ -506,6 +507,7 @@ export const androidAppName = "whaleshark-android";
  * `missions`: it keeps streams of work with a coordinator, with the `missions.*` methods and the
  * directory entity `mission`. A client that announces it shows their sessions inside them.
  * `mcp-edits`: `mcp.update` checks the original fields in `ifUnchanged` before saving.
+ * `mcp-command-startup`: local commands start on demand unless `startWithSession` is true.
  * `mission-edits`: `missions.update` checks the original values in `ifUnchanged` before saving.
  * `mission-looks`: a mission keeps a `color`.
  * `mission-threads`: it says where each thread of a mission stands, with the directory entity
@@ -733,6 +735,7 @@ export const serverFeatures: readonly string[] = [
   missionRestartFeature,
   mcpAppsFeature,
   mcpEditsFeature,
+  mcpCommandStartupFeature,
   startAnewFeature,
   computerUseFeature,
   agentUpdatesFeature,

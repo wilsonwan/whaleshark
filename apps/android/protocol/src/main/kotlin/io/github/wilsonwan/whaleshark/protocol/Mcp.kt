@@ -10,6 +10,7 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 
 const val MCP_EDITS = "mcp-edits"
+const val MCP_COMMAND_STARTUP = "mcp-command-startup"
 const val MAX_MCP_SERVERS = 50
 const val MAX_MCP_ARGUMENTS = 64
 const val MAX_MCP_VARIABLES = 64
@@ -46,6 +47,7 @@ sealed interface McpTransport {
         val args: List<String> = emptyList(),
         val env: Map<String, String> = emptyMap(),
         val secretEnv: List<McpSecret> = emptyList(),
+        val startWithSession: Boolean? = null,
     ) : McpTransport {
         override val secrets
             get() = secretEnv
@@ -255,6 +257,7 @@ private fun JsonObjectBuilder.transport(transport: McpTransport) =
                 putJsonArray("args") { transport.args.forEach(::add) }
                 values("env", transport.env)
                 putJsonArray("secretEnv") { transport.secretEnv.forEach { add(it.name) } }
+                transport.startWithSession?.let { put("startWithSession", it) }
             }
             is McpTransport.Remote -> {
                 require(validMcpAddress(transport.url))
@@ -454,6 +457,7 @@ private fun readTransport(data: Fields): McpTransport {
                 },
                 readValues(data.fields("env")),
                 secrets("secretEnv", MAX_MCP_SECRET_VARIABLES),
+                data.optional("startWithSession", ::readBoolean),
             )
         "http" ->
             McpTransport.Remote(

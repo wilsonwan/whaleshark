@@ -6,6 +6,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -32,6 +33,7 @@ internal fun exampleTransport(raw: JsonObject) =
             raw.texts("args"),
             raw.values("env"),
             raw.texts("secretEnv").map { McpSecret(it, false) },
+            raw["startWithSession"]?.jsonPrimitive?.booleanOrNull,
         )
     else
         McpTransport.Remote(
@@ -139,6 +141,45 @@ class McpTest {
                 McpMethods.cancelSignIn,
                 McpMethods.signOut,
             )) assertEquals(listOf(Unit), results(method))
+    }
+
+    @Test
+    fun onlyProgramsCarryStartupInCallsGuardsRepliesAndTheDirectory() {
+        val program = McpTransport.Program("watch")
+        val original = McpDefinition("watch", false, program)
+        assertFalse("startWithSession" in addMcpServer(original).params.obj("transport"))
+        val remote = original.copy(transport = McpTransport.Remote("https://example.com/"))
+        assertFalse("startWithSession" in addMcpServer(remote).params.obj("transport"))
+        val example =
+            ExportedExamples.table("methods").obj("mcp.add").objects("result").first().obj("server")
+        val old = readMcpServer(Fields(example, "server")).transport as McpTransport.Program
+        assertNull(old.startWithSession)
+        for (on in listOf(true, false)) {
+            val next = program.copy(startWithSession = on)
+            val added = addMcpServer(original.copy(transport = next)).params
+            assertEquals(on, added.obj("transport").flag("startWithSession"))
+            val shared = HubMcp.add(original.copy(transport = next), null, "phone").params
+            assertFalse("startWithSession" in shared.obj("transport"))
+            val changed =
+                updateMcpServer(
+                        "a",
+                        transport = next,
+                        original = original.copy(transport = program.copy(startWithSession = !on)),
+                    )
+                    .params
+            assertEquals(on, changed.obj("transport").flag("startWithSession"))
+            val guard = changed.obj("ifUnchanged").obj("transport")
+            assertEquals(!on, guard.flag("startWithSession"))
+            val transport = example.obj("transport").with("startWithSession", JsonPrimitive(on))
+            val server = example.with("transport", transport)
+            val saved = McpMethods.update.result(buildJsonObject { put("server", server) })
+            assertEquals(old.copy(startWithSession = on), saved.transport)
+            val data = buildJsonObject {
+                put("servers", JsonArray(listOf(server)))
+                put("switches", JsonArray(emptyList()))
+            }
+            assertEquals(saved, readMcp(Fields(data, "data")).servers.single())
+        }
     }
 
     @Test

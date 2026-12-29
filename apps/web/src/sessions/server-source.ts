@@ -9,6 +9,7 @@ import {
   signIn,
   stale,
   outcome as mcpOutcome,
+  forOlderServer,
   uncertain,
   type Target,
   type Bridge,
@@ -39,6 +40,7 @@ import {
   checkedReadsFeature,
   restorePinFeature,
   mcpAppsFeature,
+  mcpCommandStartupFeature,
   mcpEditsFeature,
   changedQuickRepliesFeature,
   changedSettingsFeature,
@@ -2694,6 +2696,7 @@ export function createServerSource(
           const row = target.directory.servers.find((server) => server.id === params.id);
           if (!row) return failed(stale);
           const { name, enabled, transport } = definition(row);
+          if (transport.kind === "command") transport.startWithSession ??= false;
           const ifUnchanged = {
             ...(params.name !== undefined && { name }),
             ...(params.enabled !== undefined && { enabled }),
@@ -2701,6 +2704,7 @@ export function createServerSource(
           };
           action = { ...action, params: { ...params, ifUnchanged } };
         }
+        if (!announces(mcpCommandStartupFeature)) action = forOlderServer(action);
         if (!methods[action.method].params.safeParse(action.params).success)
           return failed("Invalid MCP settings. Check the fields.");
         const reply = await ask(action.method, action.params, { connection: on });

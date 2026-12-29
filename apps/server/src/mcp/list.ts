@@ -23,6 +23,26 @@ import { OAuth } from "./oauth.ts";
 import { credentials, oauth, sameClient, Secrets } from "./secrets.ts";
 
 type Stored = McpDefinition & { id: string; createdAt: number; updatedAt: number };
+type Transport = McpDefinition["transport"];
+
+function sameTransport(a: Transport, b: Transport) {
+  if (a.kind !== "command" || b.kind !== "command") return isDeepStrictEqual(a, b);
+  return isDeepStrictEqual(
+    { ...a, startWithSession: a.startWithSession ?? false },
+    { ...b, startWithSession: b.startWithSession ?? false },
+  );
+}
+
+function keepStartup(next: Transport, old: Transport): Transport {
+  if (
+    next.kind === "command" &&
+    old.kind === "command" &&
+    next.startWithSession === undefined &&
+    old.startWithSession !== undefined
+  )
+    return { ...next, startWithSession: old.startWithSession };
+  return next;
+}
 
 export function enabledFor(
   server: Pick<McpServer, "id" | "enabled">,
@@ -247,14 +267,22 @@ export class McpList {
 
   checkDefinition(id: string, ifUnchanged?: Partial<McpDefinition>) {
     const old = this.#get(id);
-    for (const key of ["name", "enabled", "transport"] as const) {
-      if (ifUnchanged?.[key] !== undefined && !isDeepStrictEqual(old[key], ifUnchanged[key]))
-        throw new MethodError(errorCode.changed, "This server changed elsewhere. Open it again.");
-    }
+    if (
+      (ifUnchanged?.name !== undefined && old.name !== ifUnchanged.name) ||
+      (ifUnchanged?.enabled !== undefined && old.enabled !== ifUnchanged.enabled) ||
+      (ifUnchanged?.transport && !sameTransport(old.transport, ifUnchanged.transport))
+    )
+      throw new MethodError(errorCode.changed, "This server changed elsewhere. Open it again.");
     return old;
   }
 
   update({ ifUnchanged, ...params }: ParsedParams<"mcp.update">) {
+    if (params.transport?.kind === "command" && params.transport.startWithSession === undefined) {
+      const saved = this.#get(params.id).transport;
+      params.transport = keepStartup(params.transport, saved);
+      if (ifUnchanged?.transport)
+        ifUnchanged = { ...ifUnchanged, transport: keepStartup(ifUnchanged.transport, saved) };
+    }
     const old = this.checkDefinition(params.id, ifUnchanged);
     const server = { ...old, ...params, updatedAt: Date.now() };
     const { id, name, enabled, transport, updatedAt } = server;
@@ -265,11 +293,7 @@ export class McpList {
       this.#db
         .prepare("UPDATE mcp_servers SET name=?,enabled=?,transport=?,updated_at=? WHERE id=?")
         .run(name, Number(enabled), JSON.stringify(transport), updatedAt, id);
-      if (
-        name === old.name &&
-        enabled === old.enabled &&
-        isDeepStrictEqual(transport, old.transport)
-      )
+      if (name === old.name && enabled === old.enabled && sameTransport(transport, old.transport))
         return false;
       return this.#db.prepare("DELETE FROM hub_mcp_moved WHERE server = ? AND done = 0").run(id)
         .changes;
@@ -284,11 +308,26 @@ export class McpList {
   }
 
   remove(id: string) {
-    this.#get(id);
-    this.#db.prepare("DELETE FROM mcp_servers WHERE id=?").run(id);
+    const server = this.#get(id);
+    const restore =
+      server.transport.kind === "command"
+        ? this.#secrets.archiveCommand(
+            id,
+            JSON.stringify({
+              server,
+              switches: this.#switches.filter((item) => item.server === id),
+            }),
+          )
+        : undefined;
+    try {
+      this.#db.prepare("DELETE FROM mcp_servers WHERE id=?").run(id);
+    } catch (error) {
+      restore?.();
+      throw error;
+    }
     this.oauth.changed(id);
     this.#servers.delete(id);
-    this.#secrets.pruneServer(id);
+    if (!restore) this.#secrets.pruneServer(id);
     this.refresh();
   }
 

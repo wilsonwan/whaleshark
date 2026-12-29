@@ -10,7 +10,15 @@ export function Text({ value }: { value: string }) {
   );
 }
 
-export function Review({ value, hub }: { value: McpDefinition; hub?: string }) {
+export function Review({
+  value,
+  hub,
+  startup,
+}: {
+  value: McpDefinition;
+  hub?: string;
+  startup?: boolean;
+}) {
   const { name, enabled, transport: t } = value;
   const command = t.kind === "command";
   const secrets = command ? t.secretEnv : t.secretHeaders;
@@ -29,6 +37,13 @@ export function Review({ value, hub }: { value: McpDefinition; hub?: string }) {
               Argument {i + 1} <Text value={arg} />
             </p>
           ))}
+          {startup && (
+            <p>
+              {t.startWithSession
+                ? "Starts with every session that gets this server."
+                : "Starts when an agent uses a tool."}
+            </p>
+          )}
           <p>
             {hub === undefined
               ? "Agents can run this program as you, in the folders you trust."

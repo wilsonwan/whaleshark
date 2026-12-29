@@ -29,6 +29,20 @@ export function origin(address: string) {
   );
 }
 
+export function withoutStartup(transport: McpDefinition["transport"]) {
+  if (transport.kind !== "command") return transport;
+  const { startWithSession: _startup, ...program } = transport;
+  return program;
+}
+
+function comparable(transport: McpDefinition["transport"]) {
+  return JSON.stringify(
+    transport.kind === "command" && !transport.startWithSession
+      ? withoutStartup(transport)
+      : transport,
+  );
+}
+
 export function save(next: McpDefinition, old?: McpServer): Change | undefined {
   if (!old) return { method: "mcp.add", params: next };
   const { name, enabled, transport } = next;
@@ -36,8 +50,9 @@ export function save(next: McpDefinition, old?: McpServer): Change | undefined {
   const changes = {
     ...(name !== old.name && { name }),
     ...(enabled !== old.enabled && { enabled }),
-    ...((!before.success ||
-      JSON.stringify(before.data.transport) !== JSON.stringify(transport)) && { transport }),
+    ...((!before.success || comparable(before.data.transport) !== comparable(transport)) && {
+      transport,
+    }),
   };
   if (Object.keys(changes).length)
     return { method: "mcp.update", params: { id: old.id, ...changes } };

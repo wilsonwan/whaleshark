@@ -10,6 +10,7 @@ export const appToolName = z.string().regex(/^[A-Za-z0-9_.-]{1,128}$/);
 const domains = z.array(z.string().max(512)).max(64).optional();
 export const appCsp = z.object({ connectDomains: domains, resourceDomains: domains });
 export const mcpEditsFeature = "mcp-edits";
+export const mcpCommandStartupFeature = "mcp-command-startup";
 export const maxMcpServers = 50;
 export const maxMcpSwitches = 1000;
 export const maxMcpServerBytes = 64 * 1024;
@@ -76,6 +77,7 @@ const program = z.object({
   command,
   args: z.array(text(4096)).max(64),
   env: fields(envName, 64),
+  startWithSession: z.boolean().optional(),
 });
 const bytes = (max: number) =>
   text(max).refine((value) => new TextEncoder().encode(value).length <= max);
