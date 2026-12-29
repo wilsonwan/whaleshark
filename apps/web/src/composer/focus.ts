@@ -28,6 +28,10 @@ export function composerOf(session: string): HTMLTextAreaElement | null {
   return element?.isConnected ? element : null;
 }
 
+/** Whether an element is the message box of any session on the page. */
+export const isMessageBox = (element: EventTarget | null) =>
+  [...mounted.values()].some((box) => box === element);
+
 /**
   Puts focus in a session's composer, now or as soon as it is drawn. A composer drawn later takes
   focus only if focus has not moved to another element in the meantime. The caret goes to the end of

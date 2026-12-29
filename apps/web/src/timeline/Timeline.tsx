@@ -38,6 +38,8 @@ import {
   ChatThreadsContext,
   NewCards,
   ProjectGreeting,
+  SuggestedCards,
+  SuggestedNews,
   ThreadCard,
   threadWords,
   useChatThreads,
@@ -1055,7 +1057,14 @@ export function Timeline({
                                                     <CardSlotsContext.Provider
                                                       value={cardPlaces.slots}
                                                     >
-                                                      {groups.map(showGroup)}
+                                                      <SuggestedCards
+                                                        chat={chatThreads}
+                                                        session={session}
+                                                        items={items}
+                                                        hasNewer={!!gap}
+                                                      >
+                                                        {groups.map(showGroup)}
+                                                      </SuggestedCards>
                                                     </CardSlotsContext.Provider>
                                                     {chatThreads && cardStore && (
                                                       <ChatCardsView
@@ -1094,6 +1103,7 @@ export function Timeline({
           )}
         </section>
         {chatThreads && cardStore && <NewCards threads={chatThreads} cards={cardStore} />}
+        {chatThreads && <SuggestedNews chat={chatThreads} />}
         {chatThreads && <ThreadCard chat={chatThreads} list={scroller} />}
         <SelectionBar root={scrollRoot} ask={ask} askAside={askAside} />
         <ReadingFollower scroller={scroller} session={session.id} leaveEnd={leaveEnd} />

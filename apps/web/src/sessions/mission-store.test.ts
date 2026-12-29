@@ -7,6 +7,7 @@ import {
   missionNamesFeature,
   missionSchema,
   missionsFeature,
+  missionSuggestionsFeature,
   supportedFeatures,
   type Entity,
 } from "@whaleshark/protocol";
@@ -560,6 +561,19 @@ test("the last word on looks and names stays while the computer is away", () => 
   expect(store.snapshot()).toMatchObject({ hasLooks: true, takesOnlyNames: true });
   store.sync(live(2));
   expect(store.snapshot()).toMatchObject({ hasLooks: false, takesOnlyNames: false });
+});
+
+test("the last word on suggestions stays while the computer is away", () => {
+  const { store } = setup();
+  const starts = () => store.snapshot().startsThreads;
+  store.sync(live(1));
+  expect(starts()).toBe(false);
+  store.sync(live(1, [missionsFeature, missionSuggestionsFeature]));
+  expect(starts()).toBe(true);
+  store.sync({ ...live(1), live: false });
+  expect(starts()).toBe(true);
+  store.sync(live(2));
+  expect(starts()).toBe(false);
 });
 
 test("the sample answers a name as a server does", async () => {

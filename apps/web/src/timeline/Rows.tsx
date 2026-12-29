@@ -61,7 +61,7 @@ export const StepView = memo(function StepView({
       </div>
     );
   }
-  const { item, divider, closing, above, below } = row;
+  const { item, divider, closing, above, below, suggested } = row;
   return (
     <>
       {divider && <TurnDivider words={divider} />}
@@ -78,6 +78,7 @@ export const StepView = memo(function StepView({
         closing={closing}
         above={above}
         below={below}
+        suggested={suggested}
         firstSince={firstSince}
       />
     </>

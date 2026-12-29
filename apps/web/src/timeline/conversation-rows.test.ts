@@ -58,10 +58,10 @@ function words(row: TimelineRow): string {
   if (row.kind === "news")
     return `${row.leads ? "leads" : "news"} [${named(row.notes)}]${row.rows.length > 1 ? " +" + (row.rows.length - 1) : ""}`;
   if (row.kind !== "entry") return row.kind;
-  const { item, above, below } = row;
+  const { item, above, below, suggested } = row;
   if (item.kind === "threads") return `alone ${item.act} ${item.threads[0]!.title}`;
   const text = item.kind === "agent" || item.kind === "user" ? item.text : item.kind;
-  return `${above ? `[${named(above)}] ` : ""}${text}${below ? ` [${named(below)}]` : ""}`;
+  return `${above ? `[${named(above)}] ` : ""}${text}${below ? ` [${named(below)}]` : ""}${suggested ? ` (${suggested.map(({ threads }) => threads.map(({ title }) => title).join("+")).join(", ")})` : ""}`;
 }
 
 const show = (items: readonly TimelineItem[], mode: Mode, more: Partial<ConversationParts> = {}) =>
@@ -99,6 +99,32 @@ const cases: Case[] = [
     ],
     rows: ["Ask", "One. [started A, started B, started C]"],
     minimal: ["Ask", "alone started A", "alone started C", "alone started A"],
+  },
+  {
+    name: "a card with suggestions stands below the sentence before it",
+    items: [asks, says("One."), about("suggested", "A", "B"), ends()],
+    rows: ["Ask", "One. (A+B)"],
+  },
+  {
+    name: "a card that came first stands below the sentence after it",
+    items: [asks, about("suggested", "A"), works, says("One."), ends()],
+    rows: ["Ask", "One. (A)"],
+  },
+  {
+    name: "a card without a sentence in its turn stands where it is",
+    items: [asks, says("One."), ends(), asks, about("suggested", "A"), ends(), asks, says("Two.")],
+    rows: ["Ask", "One.", "Ask", "alone suggested A", "Ask", "Two."],
+  },
+  {
+    name: "cards stay apart from the lines of the same sentence, and from each other",
+    items: [
+      asks,
+      says("One."),
+      about("suggested", "A"),
+      about("started", "B"),
+      about("suggested", "A", "C"),
+    ],
+    rows: ["Ask", "One. [started B] (A, A+C)"],
   },
   {
     name: "a start after a message sent into the turn hangs where it was announced",

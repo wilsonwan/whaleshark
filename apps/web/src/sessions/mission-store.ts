@@ -113,6 +113,8 @@ export function createMissions(request: Request) {
     undoesRules,
     /** Whether a memory file that is removed is kept, also while the connection is away. */
     keepsFiles,
+    /** Whether a person can start suggested threads here, kept while the connection is away. */
+    startsThreads,
   });
   let missions = read();
   let snapshot = { ...missions, threads };
@@ -133,7 +135,6 @@ export function createMissions(request: Request) {
     hasUsage = hasFeature(status, missionUsageFeature);
     hasPause = hasFeature(status, missionPauseFeature);
     hasLimits = hasFeature(status, missionLimitsFeature);
-    startsThreads = hasFeature(status, missionSuggestionsFeature);
     const next =
       status.source === "sample"
         ? 0
@@ -152,6 +153,8 @@ export function createMissions(request: Request) {
     const undoes =
       hasFeature(status, missionRuleChangesFeature) || (next === undefined && undoesRules);
     const keeps = hasFeature(status, missionKeptFilesFeature) || (next === undefined && keepsFiles);
+    const starts =
+      hasFeature(status, missionSuggestionsFeature) || (next === undefined && startsThreads);
     const isSame =
       next === connection &&
       has === supported &&
@@ -161,7 +164,8 @@ export function createMissions(request: Request) {
       threadNames === namesThreads &&
       library === hasLibrary &&
       undoes === undoesRules &&
-      keeps === keepsFiles;
+      keeps === keepsFiles &&
+      starts === startsThreads;
     if (isSame) return;
     if (next !== connection) generation++;
     connection = next;
@@ -173,6 +177,7 @@ export function createMissions(request: Request) {
     hasLibrary = library;
     undoesRules = undoes;
     keepsFiles = keeps;
+    startsThreads = starts;
     publish();
     if (next !== undefined) for (const id of wanted.keys()) void load(id);
   }

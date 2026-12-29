@@ -105,6 +105,16 @@ interface Case {
 
 const cases: Case[] = [
   {
+    name: "a question right after a card with suggestions keeps its head",
+    items: [asks, says("One."), about("started", "A"), about("suggested", "A"), card],
+    rows: ["Ask", "One.", "(A)"],
+  },
+  {
+    name: "the same after a card that stands alone",
+    items: [asks, about("suggested", "A"), card],
+    rows: ["Ask", "line", "(A)"],
+  },
+  {
     name: "a question that nobody told of yet stands at the end",
     items: [asks, says("One."), card],
     rows: ["Ask", "One.", "(A)"],

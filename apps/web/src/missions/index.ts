@@ -36,6 +36,7 @@ export { RulesLine } from "./RulesLine";
 export { ThreadCard } from "./ThreadCard";
 export { ThreadPageItem } from "./ThreadPageItem";
 export { Bubble, type CurveTo, lineButton, LineRow, ThreadButton } from "./ThreadLine";
+export { SuggestedCards, SuggestedNews, SuggestedPlace } from "./SuggestedThreads";
 export { threadWords } from "./thread-words";
 export { useThreadsToName } from "./threads-to-name";
 export { useCoordinator } from "./use-coordinator";

@@ -1,6 +1,14 @@
 import type { CardPlace } from "../missions";
 import { rowKey } from "./keep-rows";
-import { beginsTurn, endsTurn, isNewsItem, isSentence, mostLines, notesOf } from "./thread-notes";
+import {
+  beginsTurn,
+  endsTurn,
+  isNewsItem,
+  isSentence,
+  isSuggested,
+  mostLines,
+  notesOf,
+} from "./thread-notes";
 import { isStep, type TimelineRow } from "./work";
 
 /** Something that waits for the person, or waited, at its place in the chat of a project. */
@@ -118,6 +126,7 @@ const isOnly = (notes: readonly { thread: { id: string } }[] | undefined, thread
 function isNamedBy(rows: readonly TimelineRow[], index: number, thread: string | null) {
   const row = rows[index];
   if (thread === null || row?.kind !== "entry") return false;
+  if (row.suggested || isSuggested(row.item)) return false;
   const lines = row.item.kind === "threads" ? notesOf(row.item) : (row.below ?? []);
   if (lines.length) return lines.length <= mostLines && lines.at(-1)!.thread.id === thread;
   if (!isSentence(row.item)) return false;

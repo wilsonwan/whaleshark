@@ -2,10 +2,11 @@ import {
   missionsOf,
   projectKey,
   type MissionDetail,
+  type Missions,
   type Session,
   type SessionSource,
 } from "../sessions";
-import { type Thread, threadsOf } from "./threads";
+import { type NamedThread, type Thread, threadsOf } from "./threads";
 
 /** The threads of one project, worked out once for everything on the page that shows them. */
 export interface ThreadBoard {
@@ -21,6 +22,30 @@ export interface ThreadBoard {
 const boards = new WeakMap<SessionSource, Map<string, ThreadBoard>>();
 const none: readonly Thread[] = [];
 
+type Named = ReadonlyMap<string, NamedThread>;
+type Entities = ReturnType<Missions["snapshot"]>["threads"];
+
+/** What the server says of the threads that have not started, the same map while that is the same. */
+function unstarted(
+  threads: Entities,
+  { mission, parts }: MissionDetail,
+  before: Named | undefined,
+): Named {
+  const started = new Set(parts.flatMap(({ id, session }) => (session === null ? [] : [id])));
+  const named = new Map(
+    [...threads].filter(
+      ([id, { mission: of, session, state }]) =>
+        of === mission.id &&
+        session === null &&
+        (state === "suggested" || state === "queued") &&
+        !started.has(id),
+    ),
+  );
+  const isSame =
+    before?.size === named.size && [...named].every(([id, thread]) => before.get(id) === thread);
+  return isSame ? before : named;
+}
+
 function createBoard(source: SessionSource, machine: string, mission: string): ThreadBoard {
   const store = missionsOf(source, machine);
   const whole = (id: string) => (source.forMachine ? `${machine}/${id}` : id);
@@ -30,6 +55,8 @@ function createBoard(source: SessionSource, machine: string, mission: string): T
     detail?: MissionDetail;
     sessions?: readonly Session[];
     cutOff?: readonly string[];
+    entities?: Entities;
+    named?: Named;
   } = {};
   let byId: ReadonlyMap<string, Thread> = new Map();
   let threads = none;
@@ -42,9 +69,27 @@ function createBoard(source: SessionSource, machine: string, mission: string): T
       state?.sessions.some((row) => row.machine === machine);
     const sessions = isListed ? state?.sessions : undefined;
     const cutOff = store?.missions().rows.get(mission)?.data.cutOff;
-    if (detail === from.detail && sessions === from.sessions && cutOff === from.cutOff)
+    const entities = store?.snapshot().threads;
+    const named =
+      detail === from.detail && entities === from.entities
+        ? from.named
+        : entities && detail && unstarted(entities, detail, from.named);
+    if (
+      detail === from.detail &&
+      sessions === from.sessions &&
+      cutOff === from.cutOff &&
+      named === from.named
+    ) {
+      if (entities) from.entities = entities;
       return threads;
-    from = { ...(detail && { detail }), ...(sessions && { sessions }), ...(cutOff && { cutOff }) };
+    }
+    from = {
+      ...(detail && { detail }),
+      ...(sessions && { sessions }),
+      ...(cutOff && { cutOff }),
+      ...(entities && { entities }),
+      ...(named && { named }),
+    };
     const next = detail
       ? threadsOf(
           {
@@ -55,6 +100,7 @@ function createBoard(source: SessionSource, machine: string, mission: string): T
             whole,
             sessions,
             cutOff,
+            named,
           },
           threads,
         )

@@ -242,34 +242,6 @@ describe("the state in a line", () => {
   });
 });
 
-describe("suggested threads", () => {
-  test("are lines with the titles that open nothing until there is a session", async () => {
-    const source = sourceWith(
-      [asks("Go"), says("Shall I?"), about("suggested", mention("guide", "Guide", null))],
-      ({ mission }) => {
-        mission.parts = [partOf("guide", "next", { session: null, title: "Guide" })];
-        mission.named = { [idOf("guide")]: { suggestion: { card: "x" } } };
-      },
-    );
-    await open(source);
-    const row = await waitFor(() => chatPane().getByText("Guide"));
-    expect(row.closest("button, a")).toBeNull();
-    expect(row.closest("[data-column]")!.textContent).toContain("Suggested the thread Guide");
-  });
-
-  test("open the thread that was started from them", async () => {
-    const { user } = await open(
-      sourceWith([
-        asks("Go"),
-        says("Shall I?"),
-        about("suggested", mention("laptop", "Laptop", null)),
-      ]),
-    );
-    await user.click(await waitFor(() => line(/^Suggested the thread Laptop/)));
-    expect(view()).toEqual(threadPlace("laptop"));
-  });
-});
-
 describe("a sentence that is not on the page", () => {
   const alone = () => document.querySelectorAll("[data-loose] [data-thread-line]").length;
 
