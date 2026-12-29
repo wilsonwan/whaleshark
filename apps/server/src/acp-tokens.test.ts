@@ -115,6 +115,27 @@ test("a repeated total does not count earlier calls twice or mark a reset", () =
   expect(finish()).toMatchObject([{ totalsOnly: true }]);
 });
 
+test.each([one, two])(
+  "a reading of $totalTokens after 30 tokens leaves the next call to count once",
+  (reading) => {
+    const run = track();
+    run.usage.cumulative(one);
+    run.finish();
+    run.usage.modelCall("first", { totalTokens: 10, outputTokens: 2 });
+    run.finish();
+    run.usage.cumulative(reading);
+    run.usage.modelCall("second", { totalTokens: 5, outputTokens: 1 });
+    const rows = run.finish();
+    expect(rows).toMatchObject([{ model: "second", input: 4, output: 1 }]);
+    for (const next of [run, track(rows[0]!.totals!)]) {
+      next.usage.cumulative({ totalTokens: 35, outputTokens: 9 });
+      expect(next.finish().at(-1)).toMatchObject({ totalsOnly: true });
+      next.usage.cumulative({ totalTokens: 40, outputTokens: 10 });
+      expect(next.finish()).toMatchObject([{ input: 4, output: 1 }]);
+    }
+  },
+);
+
 test("a total can omit a breakdown, reset or be explicitly cleared", () => {
   const { usage, finish } = track();
   usage.cumulative(two);
@@ -179,6 +200,32 @@ test("matching model totals can supply reasoning that individual calls omit", ()
     { model: "second", reasoning: 2 },
   ]);
 });
+
+test("reasoning reported only for the session keeps both calls under their own models", () => {
+  const { usage, finish } = track();
+  usage.modelCall("first", one);
+  usage.modelCall("second", one);
+  usage.cumulative({ totalTokens: 40, outputTokens: 12, thoughtTokens: 4 });
+  const rows = finish();
+  expect(rows).toMatchObject([
+    { model: "first", input: 14, output: 6, reasoning: null },
+    { model: "second", input: 14, output: 6, reasoning: null },
+  ]);
+  expect(rows.at(-1)?.totals?.models[0]?.reasoning).toBe(4);
+});
+
+test.each([1, 9])(
+  "a reasoning total of %i falls outside the possible range of two to eight",
+  (thoughtTokens) => {
+    const { usage, finish } = track();
+    usage.modelCall("first", { ...one, thoughtTokens: 2 });
+    usage.modelCall("second", one);
+    usage.cumulative({ totalTokens: 40, outputTokens: 12, thoughtTokens });
+    expect(finish()).toMatchObject([
+      { model: null, input: 28, output: 12, reasoning: thoughtTokens },
+    ]);
+  },
+);
 
 test("an explicit zero in the session cache counts takes precedence over a call", () => {
   const { usage, finish } = track();

@@ -220,9 +220,9 @@ export class AcpUsage {
     const { calls, cumulative, rows } = turn;
     if (cumulative) {
       const tokens = this.#cumulativeDelta(cumulative, model, calls);
-      return this.#emit(rows, tokens);
+      if (tokens.length || !calls.length) return this.#emit(rows, tokens);
     }
-    const next = this.#promptUsage?.(turn.result, model);
+    const next = !cumulative && this.#promptUsage?.(turn.result, model);
     if (next) {
       const { model, ...snapshot } = next;
       const change = difference(snapshot, this.#snapshot);

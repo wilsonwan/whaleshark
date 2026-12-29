@@ -191,9 +191,13 @@ function matchingRows(
   if (!models.length) return;
   const rows = [];
   const sum = { ...empty };
+  let minReasoning = 0;
+  let maxReasoning = 0;
   for (const row of models) {
     const change = cumulativeDifference(row, previous?.get(modelKey(row.model)));
     if (!change || !combine(sum, change)) return;
+    minReasoning += change.reasoning ?? 0;
+    maxReasoning += change.reasoning ?? change.output;
     if (total(change)) rows.push({ model: row.model, ...change });
   }
   if (total(sum) !== total(delta) || sum.output !== delta.output) return;
@@ -202,7 +206,8 @@ function matchingRows(
   if (
     sum.cacheRead === delta.cacheRead &&
     sum.cacheWrite === delta.cacheWrite &&
-    (delta.reasoning === null || sum.reasoning === delta.reasoning)
+    (delta.reasoning === null ||
+      (minReasoning <= delta.reasoning && delta.reasoning <= maxReasoning))
   )
     return rows;
 }
@@ -215,7 +220,13 @@ export function splitDelta(
 ) {
   const direct = matchingRows(delta, calls);
   const unnamedCall = direct?.find((row) => row.model === null);
-  if (direct && !unnamedCall) return direct;
+  if (direct && !unnamedCall) {
+    if (delta.reasoning === null || direct.every((row) => row.reasoning !== null)) return direct;
+    const detailed = matchingRows(delta, models, previous);
+    return detailed?.every((row) => row.model !== null && row.reasoning !== null)
+      ? detailed
+      : direct;
+  }
   if (models.length === 1)
     return [{ ...(direct?.length === 1 ? direct[0]! : delta), model: models[0]!.model }];
   const split = matchingRows(delta, models, previous);
