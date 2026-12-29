@@ -26,7 +26,7 @@ export class Comment {
   readonly words = new Draft();
   readonly #box: Draft;
   readonly #before: Excerpt;
-  readonly #added: boolean;
+  readonly #isNew: boolean;
   #label: Excerpt;
   #cancelled = false;
 
@@ -34,7 +34,7 @@ export class Comment {
     this.#box = box;
     this.#before = label;
     this.#label = label;
-    this.#added = added;
+    this.#isNew = added;
     this.words.update({ text: label.comment ?? "" });
     this.words.subscribe(() => this.#keep());
   }
@@ -67,7 +67,7 @@ export class Comment {
   /** Leaves the box as it was before the words were asked about. */
   cancel() {
     this.#cancelled = true;
-    if (this.waits) this.#put(this.#added ? undefined : this.#before);
+    if (this.waits) this.#put(this.#isNew ? undefined : this.#before);
   }
 
   /** Makes one label of two that now say the same about the same words. */
