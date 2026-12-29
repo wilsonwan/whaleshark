@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { useDesktop } from "../connection";
-import { localMachine } from "../desktop/server";
+import { localMachine } from "../desktop";
 import { useMachinesStore } from "../machines";
 import { mockPhones } from "./mock-source";
 import { phoneRows, type PhonesAt } from "./phone-rows";
