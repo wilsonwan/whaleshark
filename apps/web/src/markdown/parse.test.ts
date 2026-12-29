@@ -38,6 +38,25 @@ describe("parsing Markdown", () => {
     return block?.type === "paragraph" ? block.children : [];
   };
 
+  test("reference links follow the same address rules and keep a local picture's source", () => {
+    const text = [
+      "[guide][web] [note][data] ![plot][local]",
+      "",
+      "[web]: <https://example.org/quick guide>",
+      "[data]: data:text/plain,hello",
+      "[local]: <charts/plot 1.png>",
+    ].join("\n");
+    expect(inline(text)).toEqual([
+      {
+        type: "link",
+        href: "https://example.org/quick%20guide",
+        children: [{ type: "text", value: "guide" }],
+      },
+      { type: "text", value: " note " },
+      { type: "picture", address: "charts/plot 1.png", name: "plot 1.png", text: "plot" },
+    ]);
+  });
+
   test("a link to a thread has its id as the address, and nothing more", () => {
     expect(inline(`See [the *login* page](thread:${thread}).`)).toMatchObject([
       { type: "text", value: "See " },
