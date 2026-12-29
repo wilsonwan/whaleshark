@@ -263,6 +263,25 @@ class ScriptedMissions {
                     )
                 nothing to entity(id)
             }
+            "missions.startThreads" ->
+                buildJsonObject {
+                    putJsonArray("threads") {
+                        for (thread in params.getValue("threads").jsonArray) addJsonObject {
+                            put("id", thread)
+                            put("state", "queued")
+                        }
+                    }
+                } to null
+            "missions.changeTask" -> {
+                val parts =
+                    detail.getValue("parts").jsonArray.map {
+                        if (it.jsonObject["id"] != params["thread"]) it
+                        else JsonObject(it.jsonObject + ("detail" to params.getValue("task")))
+                    }
+                details[id] = JsonObject(detail + ("parts" to JsonArray(parts)))
+                change(id, emptyMap())
+                nothing to entity(id)
+            }
             "missions.keepDecision" -> {
                 val kept =
                     detail.getValue("decisions").jsonArray.map {

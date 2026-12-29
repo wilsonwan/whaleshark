@@ -1310,7 +1310,28 @@ function serverHandlers(
     answered: (session, request) => notifications.answered(session, request),
     quieted: (mission) => notifications.quiet(mission),
     library: { dataDir: parts.dataDir, uid: parts.uid, attachments, ...options.library },
+    projects,
+    undoStart: async (session) => {
+      if (sessions.conversation().session(session).data.worktree) await undoWorktree(session);
+      await sessions.archive({ session, archived: true });
+      const { project: _, ...deleted } = sessions.deleteArchived(session);
+      search.refresh();
+      removals.removeFiles(deleted);
+    },
   });
+  async function undoWorktree(session: string) {
+    try {
+      const { project, worktree } = sessions.worktreeOf(session, "refused");
+      const { fingerprint } = await worktrees.check(project, worktree);
+      await sessionWorktrees.removeChecked(session, worktree.id, {
+        fingerprint,
+        deleteUnpushed: true,
+      });
+    } catch (error) {
+      if (!(error instanceof MethodError)) throw error;
+      parts.log(`Could not remove the worktree of the session ${session}: ${error.code}`);
+    }
+  }
   sessions.onStandingChanged = (id) => missions.standingChanged(id);
   const screenshots = new Screenshots({
     dataDir: parts.dataDir,
@@ -2286,6 +2307,8 @@ function serverHandlers(
     "missions.threads": (params) => missions.threads(params),
     "missions.usage": (params) => missions.usage(params, settings.values.priceOverrides),
     "missions.changeThread": (params) => missions.changeThread(params),
+    "missions.startThreads": (params) => missions.startThreads(params),
+    "missions.changeTask": (params) => missions.changeTask(params),
     "missions.archive": (params) => missions.archive(params),
     "missions.answer": (params) => missions.answer(params),
     "missions.keepDecision": (params) => missions.keepDecision(params),

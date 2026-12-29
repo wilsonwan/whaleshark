@@ -9,6 +9,8 @@ import {
 } from "@whaleshark/protocol";
 import type { Directory } from "../directory.ts";
 import type { Sessions } from "../sessions.ts";
+import type { Suggestions } from "./suggestions.ts";
+import { readStart } from "./suggestion-store.ts";
 import type { MissionStore, PartSession, StoredMission, StoredPart, ThreadRow } from "./store.ts";
 import { goesOn } from "./hold.ts";
 import {
@@ -37,6 +39,9 @@ interface Options {
   /** The parts of a project in the order of the plan, each with the session that works on it. */
   parts: (mission: string) => StoredPart[];
   canCoordinatorAct: (mission: string) => boolean;
+  suggestions: Pick<Suggestions, "standing">;
+  /** The parts that were started and have no message yet, or wait for room. */
+  startsSoon: (mission: string) => Iterable<string>;
 }
 
 type SessionData = SessionEntity["data"];
@@ -151,11 +156,12 @@ export class Threads {
 
   /** The parts that go on by themselves now, for the news that waits for them. */
   goingOn(id: string): Set<string> {
-    return new Set(
-      this.#options.store
+    return new Set([
+      ...this.#options.store
         .partSessions(id)
         .flatMap((stored) => (goesOn(this.#session(stored, new Set())) ? stored.part : [])),
-    );
+      ...this.#options.startsSoon(id),
+    ]);
   }
 
   /** The state word of each thread, by its id. */
@@ -239,13 +245,20 @@ export class Threads {
         hasPullToMerge: own.some(({ hasPullToMerge }) => hasPullToMerge),
       };
       const { state, since } = threadState(facts);
+      const suggestion =
+        !session && (state === "suggested" || state === "queued")
+          ? this.#options.suggestions.standing(id, part.id, row)
+          : undefined;
       const data = {
         mission: id,
         title: part.title,
         state,
         since,
         session: session?.session ?? null,
-        about: !session ? beginning(row?.problem ?? part.detail) : "",
+        about: !session
+          ? beginning(row?.problem ?? readStart(row?.start)?.about ?? part.detail)
+          : "",
+        ...(suggestion && { suggestion }),
         origin: row?.origin ?? "coordinator",
         resolvedAt: isPartDone ? resolvedAt : null,
         resolvedBy: isPartDone ? resolver(row) : null,

@@ -22,6 +22,9 @@ data class QuoteLink(val item: String, val seq: Long, val start: Int, val end: I
 /** What the coordinator added in [note] to words of the person that it passed on. */
 data class Forwarded(val note: String?)
 
+/** The person started the thread from a suggestion, maybe after they [changed] its task. */
+data class StartedSuggestion(val changed: Boolean)
+
 private const val MAX_FORWARDED_NOTE = 20_000
 
 /** A thread that the words of the person name with "@". The [name] is as it stands in the text. */
@@ -49,6 +52,8 @@ sealed interface ItemContent {
         val startsTurn: Boolean = false,
         /** The threads of the project that the words name, in the order they first come. */
         val names: List<NamedThread> = emptyList(),
+        /** Set in the first message of a thread that began as a suggestion. */
+        val suggestion: StartedSuggestion? = null,
     ) : ItemContent
 
     data class Notice(
@@ -92,7 +97,7 @@ sealed interface ItemContent {
 
     /**
      * What the coordinator of a mission did with [threads]. [act] is an open word, such as
-     * `started` or `sent`.
+     * `started`, `sent` or `suggested`.
      */
     data class Threads(val act: String, val threads: List<ThreadMention>) : ItemContent
 
@@ -514,6 +519,11 @@ private fun readContent(kind: String, f: Fields): ItemContent =
                         }
                     }
                     .orEmpty(),
+                f.optional("suggestion") { _, _ ->
+                    StartedSuggestion(
+                        f.fields("suggestion").optional("changed", ::readBoolean) ?: false
+                    )
+                },
             )
         "notice" ->
             ItemContent.Notice(

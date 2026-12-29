@@ -219,7 +219,8 @@ A name that the coordinator writes as a link to a thread opens it too.
 On your phone, the chat and its threads also show when something was said. When you come back, the
 line **New** stands above the first message that you have not seen on this phone. In a thread, what
 the coordinator told it in its own words is one line, "Task from the coordinator" or "From the
-coordinator". Press it to read the words, and **Show the chat** to go to the coordinator.
+coordinator". A thread that began as a suggestion says "Started from a suggestion" instead. Press the
+line to read the words, and **Show the chat** to go to the coordinator.
 
 ### What you write in the chat
 
@@ -231,6 +232,12 @@ coordinator". Press it to read the words, and **Show the chat** to go to the coo
   question. You can also say where something belongs.
 - **Another agent or model** for one task: ask for it, such as "use the large model for this". The
   choice for the project stays.
+- **Only proposals**: ask for them, such as "what could we do next?" or "propose first". The
+  coordinator then suggests threads and starts none of them. Say in the chat which ones it can start,
+  and what should be different.
+
+When you say that you want to agree before work starts, this holds for all later tasks too. Take it
+back with a message such as "from now on just start".
 
 When a message is meant for a thread, the coordinator passes it on in your own words, with your files.
 In the thread it looks like a message of yours, with **Passed on from the project chat** below it. If
@@ -296,7 +303,8 @@ part with the session that works on it. The threads stand in groups, by what eac
 - **Landing**: the pull request merges by itself once it can, or stands in a merge queue. If several
   are open, all of them do.
 - **Idle**: nothing goes on, and nothing waits for you.
-- **Suggested**: parts of the plan that nobody has started. The coordinator starts them.
+- **Suggested**: threads that the coordinator suggested or plans. No session works on them yet, and a
+  suggestion starts nothing by itself.
 - **Resolved** and **Archived**: finished work, and work that was put away. Both are folded at first.
 
 Press a thread to open its session, and the name of a group to fold or open it. A group that you fold
@@ -394,7 +402,8 @@ are, in this order:
 - **Landing**: the pull request merges by itself once it can, or stands in a merge queue. If several
   are open, all of them do.
 - **Idle**: nothing is going on, or you stopped the session.
-- **Suggested**: the coordinator plans it, but no session has begun.
+- **Suggested**: the coordinator suggested or plans it, but no session has begun. A suggestion starts
+  nothing by itself.
 - **Resolved**: you or the coordinator finished it.
 - **Archived**: its session is archived.
 
@@ -409,6 +418,10 @@ open pull request never does that. The session, branch and pull request of a res
 they are. If the thread only waits for the answer to a question, its turn is stopped and the question
 is closed. A new message to a resolved thread opens it again, whether you, the coordinator, another
 session or an automation writes it. If the project had reached its goal, it is at work again.
+
+A thread that you started from a suggestion waits in line when as many threads work as the project may
+have at once. It then says "Starts when there is room". The threads in line start by themselves, in
+their order, also when the server was restarted in between.
 
 A blue dot means that there is something you have not read.
 
@@ -505,8 +518,10 @@ is understood, and in the message that you sent it leads to the thread.
 - A name in code or in a quote is only text.
 
 In the conversation of a thread, what the coordinator told it is one line: **Task from the
-coordinator** for the first message, and **From the coordinator** for later ones. Press it to read the
-exact words, and **Show the chat** in it to go back to the coordinator.
+coordinator** for the first message, and **From the coordinator** for later ones. When you started the
+thread from a suggestion, the first line says **Started from a suggestion**, or **Started from a
+suggestion that you changed** if you changed its task. Press the line to read the exact words, and
+**Show the chat** in it to go back to the coordinator.
 
 ## When it needs you
 

@@ -8,6 +8,7 @@ import type {
   SessionHold,
   SessionLine,
   SessionState,
+  StartedSuggestion,
 } from "@whaleshark/protocol";
 import type { AdapterSession, BackgroundWork, ConversationPoint, ModelSwitch } from "./adapter.ts";
 import { SessionBackground } from "./session-background.ts";
@@ -47,6 +48,8 @@ export type GivenInput =
       quotes?: QuoteLink[];
       /** The coordinator of a project passed on the words of the person. */
       forwarded?: Forwarded;
+      /** A thread of a project begins with it, which was a suggestion. */
+      suggestion?: StartedSuggestion;
       text: string;
       attachments: readonly StoredAttachment[];
     }

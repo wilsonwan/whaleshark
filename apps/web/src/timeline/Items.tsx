@@ -46,7 +46,7 @@ import { NewsLine, NewsText } from "./NewsLine";
 import { notesOf } from "./thread-notes";
 import { LineAbove, ThreadLines } from "./ThreadLines";
 import { CompactionLine } from "./CompactionLine";
-import { CoordinatorContext, CoordinatorMessage } from "./CoordinatorMessage";
+import { CoordinatorContext, CoordinatorMessage, suggestionWords } from "./CoordinatorMessage";
 import { FileActivity } from "./EditCards";
 import { fullTime, messageTime } from "./time";
 import { RequestLine } from "./RequestLine";
@@ -127,7 +127,13 @@ function UserMessageView({ item, now, target }: MessageProps<UserMessage> & { ta
   )
     return (
       <CoordinatorMessage
-        isTask={item.id === coordinator.task}
+        words={
+          item.suggestion
+            ? suggestionWords(item.suggestion)
+            : item.id === coordinator.task
+              ? "Task from the coordinator"
+              : "From the coordinator"
+        }
         target={target}
         onShowChat={coordinator.showChat}
       >

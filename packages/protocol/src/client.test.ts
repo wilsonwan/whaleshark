@@ -219,6 +219,7 @@ describe("client connection", () => {
           "mission-thread-edits",
           "mission-thread-items",
           "mission-thread-names",
+          "mission-suggestions",
           "mission-notices",
           "mission-library",
           "mission-pause",

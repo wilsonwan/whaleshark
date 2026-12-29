@@ -3,7 +3,7 @@ import type { Schedules } from "./schedules/schedules.ts";
 import { DeliveryBlockedByMove, scheduled, type Scheduled } from "./schedules/delivery.ts";
 import { linkOf, missionAnswer, newsOf } from "./missions/link.ts";
 import type { SentWords } from "./missions/named.ts";
-import { passedOnText } from "./missions/passed-on.ts";
+import { markedText } from "./missions/passed-on.ts";
 import { join } from "node:path";
 import { existsSync, realpathSync, rmSync } from "node:fs";
 import { osReason } from "./exit.ts";
@@ -50,6 +50,7 @@ import {
   type ThreadMention,
   type Forwarded,
   type NamedThreads,
+  type StartedSuggestion,
   type QuestionAnswer,
   type ParsedParams,
   type Delivery,
@@ -669,9 +670,15 @@ export class Sessions implements ToolSessions {
     return ceiling;
   }
 
-  #message(caller: string, mode: PermissionMode, original?: PermissionMode) {
+  #message(
+    caller: string,
+    mode: PermissionMode,
+    original?: PermissionMode,
+    isPersonsWish: boolean = false,
+  ) {
     const ceiling = this.#ceiling(caller, mode, original);
-    const hops = (this.#awayCaller(caller) ?? this.#get(caller)).hops + 1;
+    const before = isPersonsWish ? 0 : (this.#awayCaller(caller) ?? this.#get(caller)).hops;
+    const hops = before + 1;
     if (hops > 8)
       throw new SessionLimitError(
         errorCode.limitReached,
@@ -720,11 +727,13 @@ export class Sessions implements ToolSessions {
         caller: string,
         target: { mode: PermissionMode } | { session: string },
         original?: PermissionMode,
+        isPersonsWish?: boolean,
       ) =>
         this.#message(
           caller,
           "mode" in target ? target.mode : this.#deliveryMode(this.#get(target.session)),
           original,
+          isPersonsWish,
         ),
       worktree: (caller: string) => {
         const tree = this.#owner(caller).record.worktree;
@@ -1115,7 +1124,7 @@ export class Sessions implements ToolSessions {
   ): Result<"sessions.start"> {
     const source = activeSender(params);
     const { adapter, mode } = this.checkStart(params);
-    if (source) this.#message(source.session, mode);
+    if (source) this.#message(source.session, mode, undefined, source.isPersonsWish);
     const schedule = scheduled(params);
     const now = this.#clock.now();
     const record: SessionRecord = {
@@ -1754,7 +1763,7 @@ export class Sessions implements ToolSessions {
               ceiling: this.#ceiling(source.session, this.#mode(live), source.ceiling),
               hops: live.hops,
             }
-          : this.#message(source.session, this.#mode(live), source.ceiling)));
+          : this.#message(source.session, this.#mode(live), source.ceiling, source.isPersonsWish)));
     if (source?.push) {
       const mode = this.#mode(live);
       this.#ceiling(source.session, mode);
@@ -1827,6 +1836,7 @@ export class Sessions implements ToolSessions {
           replacingDenial: params[deferredDenial] && instead !== undefined,
           quotes: params.quotes,
           forwarded,
+          suggestion: source?.suggestion,
           ...scheduledInput(schedule),
           ...(watch && { watch, automatic: "watch", automaticId: watch.number }),
           ...(job && { automatic: "job-ended", automaticId: job.id, accepted: job.accepted }),
@@ -5597,9 +5607,7 @@ export class Sessions implements ToolSessions {
           person || input.forwarded
             ? this.#options.aside?.(live.record.id, { ...input, names: turn.names.get("start") })
             : undefined;
-        const message = input.forwarded
-          ? passedOnText(input.forwarded, input.text, aside)
-          : input.text;
+        const message = markedText(input, input.text, aside);
         let prompt = person ? this.#withNote(live, turn, "start", message) : message;
         if (person && aside !== undefined) prompt = aside + "\n\n" + prompt;
         const { pendingHandover, id, agent } = live.record;
@@ -7166,8 +7174,7 @@ export class Sessions implements ToolSessions {
               turn,
               entry ?? input.key,
               this.#store.quoteLinks(next.id, input.text, queuedLinks ?? input.quotes),
-              input.forwarded,
-              names,
+              { ...input, names },
             ),
           );
         }
@@ -7507,7 +7514,7 @@ export class Sessions implements ToolSessions {
         isPersons || forwarded
           ? this.#options.aside?.(session, { text, names, forwarded })
           : undefined;
-      const message = forwarded ? passedOnText(forwarded, text, aside) : text;
+      const message = markedText(entry, text, aside);
       const noted = entry.origin || forwarded ? message : this.#withNote(live, turn, id, message);
       const prompt = isPersons && aside !== undefined ? aside + "\n\n" + noted : noted;
       const adapter = this.adapter(live.record.agent);
@@ -7595,8 +7602,7 @@ export class Sessions implements ToolSessions {
             attachments.map(publicAttachment),
             entry.origin?.session ?? entry.scheduledBy,
             this.#store.quoteLinks(next.id, text, links),
-            entry.forwarded,
-            turn.names.get(entry.id),
+            { ...entry, names: turn.names.get(entry.id) },
           ),
           ...automaticInput(entry),
         },
@@ -8256,9 +8262,17 @@ export class Sessions implements ToolSessions {
     if (!this.isArchived(id)) this.#notice(this.#get(id), text, undefined, accepted);
   }
 
-  /** Adds a line about threads to the chat of their coordinator, and does nothing else. */
-  addThreads(sessionId: string, act: string, threads: ThreadMention[]): void {
-    this.#addItem(this.#get(sessionId), { kind: "threads", act, threads });
+  /**
+   * Adds a line about threads to the chat of their coordinator, and does nothing else. `accepted`
+   * runs in the transaction that writes it, and has to succeed. False when the chat takes none now.
+   */
+  addThreads(
+    sessionId: string,
+    act: string,
+    threads: ThreadMention[],
+    accepted?: () => void,
+  ): boolean {
+    return this.#addItem(this.#get(sessionId), { kind: "threads", act, threads }, accepted);
   }
 
   #notice(live: Live, text: string, report?: string, accepted?: () => void) {
@@ -8268,8 +8282,8 @@ export class Sessions implements ToolSessions {
     });
   }
 
-  #addItem(live: Live, content: ItemContent, accepted?: () => void) {
-    if (this.#claims.get(live.record.id)?.computer) return;
+  #addItem(live: Live, content: ItemContent, accepted?: () => void): boolean {
+    if (this.#claims.get(live.record.id)?.computer) return false;
     const next: SessionRecord = { ...live.record };
     live.timeline.commit(() => {
       accepted?.();
@@ -8278,6 +8292,7 @@ export class Sessions implements ToolSessions {
       this.#store.updateSession(next);
     });
     live.record = next;
+    return true;
   }
 
   /**
@@ -8558,6 +8573,10 @@ export interface SentBy {
     accepted?: () => void;
     /** The text is what the person wrote to the coordinator that sends it. */
     forwarded?: Forwarded;
+    /** The text is the task of a suggestion, which a thread of the coordinator begins with. */
+    suggestion?: StartedSuggestion;
+    /** A person wants it now, so messages between sessions are counted anew from here. */
+    isPersonsWish?: true;
   };
 }
 

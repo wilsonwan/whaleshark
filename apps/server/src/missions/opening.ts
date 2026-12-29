@@ -37,7 +37,7 @@ export const noGoal =
   "The person has given this project no goal yet, only its name. Do not make one up.";
 
 export const beforeTheFirstMessage =
-  "The person has not written yet, so start nothing. Suggest the work with mission_part, each piece as a part in the state next, and end your turn";
+  "The person has not written yet, so start nothing. Suggest the work with mission_suggest, and end your turn";
 
 /** What the coordinator is told until it has written something in the chat. */
 export const beginning = (suggests: boolean) =>
@@ -49,7 +49,7 @@ export const beginning = (suggests: boolean) =>
     "- Read nothing outside of this project unless the person asks for it: no other sessions, projects or folders.",
     ...(suggests
       ? [
-          "- When it fits the message, suggest one to four first pieces of work in the same answer. Add each with mission_part in the state next, with a clear title and what done looks like.",
+          "- When it fits the message, suggest one to four first pieces of work in the same answer with mission_suggest. Give each a clear title, and say in its text what done looks like.",
         ]
       : []),
   ].join("\n");
@@ -57,7 +57,7 @@ export const beginning = (suggests: boolean) =>
 /** The message of the turn that the first project of a computer gets by itself. */
 export const firstTurn = [
   "The person just made this project and has not written yet. No person wrote this.",
-  "- Look at the goal and into the folders. Then suggest one to four first pieces of work. Add each with mission_part in the state next, with a clear title and, in the detail, what done looks like. The person sees them as suggestions beside the chat.",
+  "- Look at the goal and into the folders. Then suggest one to four first pieces of work with mission_suggest. Give each a clear title, and say in its text what done looks like. The person sees them as suggestions.",
   "- Ask at most one question, and only if the answer changes what to do first.",
   "- Start no session and no automation, and change no files. The person decides.",
   "- End with a few sentences: what you found, and what you suggest.",

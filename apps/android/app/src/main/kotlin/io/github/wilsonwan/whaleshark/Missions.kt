@@ -9,12 +9,14 @@ import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.MISSIONS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_EDITS
+import io.github.wilsonwan.whaleshark.protocol.MISSION_SUGGESTIONS
 import io.github.wilsonwan.whaleshark.protocol.Mission
 import io.github.wilsonwan.whaleshark.protocol.MissionDetail
 import io.github.wilsonwan.whaleshark.protocol.MissionPlan
 import io.github.wilsonwan.whaleshark.protocol.MissionText
 import io.github.wilsonwan.whaleshark.protocol.Missions
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
+import io.github.wilsonwan.whaleshark.protocol.StartedThread
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlinx.coroutines.launch
 
@@ -131,6 +133,19 @@ internal class MissionDesk(private val machine: MachineSessions, val id: String)
         ) {
             done()
         }
+    }
+
+    fun startThreads(threads: List<String>, started: (List<StartedThread>) -> Unit = {}) =
+        suggested(Missions.startThreads(id, threads), started)
+
+    /** [before] is the task that the person began to change. */
+    fun changeTask(thread: String, task: String, before: String?, saved: () -> Unit) =
+        suggested(Missions.changeTask(id, thread, task, before)) { saved() }
+
+    private fun <T> suggested(call: SessionCall<T>, done: (T) -> Unit) {
+        val connection = machine.connection ?: return
+        if (MISSION_SUGGESTIONS in connection.features) act(call, done = done)
+        else problem = MISSIONS_UPDATE
     }
 
     /** Why it had no effect goes to [failed], or without it to [problem]. */

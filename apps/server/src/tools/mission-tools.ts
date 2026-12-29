@@ -19,6 +19,7 @@ import { textInput } from "./catalogue.ts";
 import { missionFile } from "./mission-file.ts";
 import { fitText, pageFrom } from "./session-results.ts";
 import { tool as sessionTool, type Conversation } from "./session-tools.ts";
+import { suggestTool } from "./suggest-tool.ts";
 import { threadTools } from "./thread-tools.ts";
 
 const id = missionIdSchema.length(22);
@@ -61,6 +62,7 @@ const partRow = ({
   session,
   resolvedBy,
   turnedDownAt,
+  isSuggestion,
 }: MarkedPart) => ({
   id,
   title,
@@ -70,6 +72,7 @@ const partRow = ({
   ...(session && { session }),
   ...(resolvedBy && { resolvedBy }),
   ...(turnedDownAt !== undefined && { turnedDown: true }),
+  ...(isSuggestion && { waitsForThePerson: true }),
   ...(detail && { detail: cutString(detail, 1000) }),
 });
 
@@ -220,7 +223,7 @@ export const missionTools = [
     name: "mission_part",
     title: "Change the parts of the project",
     description:
-      "For the coordinator of a project: write down work before it starts by adding parts with a title, or change parts by id. A thread that you start with a title needs none of this. Detail says what done looks like, and note says how it stands in a few words that the person reads. The state is next, working, checking or done; dropped removes the part.",
+      "For the coordinator of a project: write down work before it starts by adding parts with a title, or change parts by id. A thread that you start with a title needs none of this, and work that the person is to choose from goes into mission_suggest. Detail says what done looks like, and note says how it stands in a few words that the person reads. The state is next, working, checking or done; dropped removes the part.",
     input: z.strictObject({ parts: z.array(changedPart).min(1).max(20) }),
     run: changeParts,
   }),
@@ -278,6 +281,7 @@ export const missionTools = [
       return { file, characters: clean === null ? null : Array.from(clean).length };
     },
   }),
+  suggestTool,
   ...threadTools,
   tool({
     name: "mission_ask",

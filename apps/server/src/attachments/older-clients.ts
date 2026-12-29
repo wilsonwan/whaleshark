@@ -79,6 +79,7 @@ const actWords: Partial<
 > = {
   started: ["Started a thread", (count) => `Started ${count} threads`],
   sent: ["Wrote to a thread", (count) => `Wrote to ${count} threads`],
+  suggested: ["Suggested a thread", (count) => `Suggested ${count} threads`],
 };
 
 /** What can begin Markdown inside a line, or an address that an app would link. */

@@ -25,6 +25,7 @@ const val MISSION_THREAD_ITEMS = "mission-thread-items"
 const val MISSION_NOTICES = "mission-notices"
 const val MISSION_PAUSE = "mission-pause"
 const val MISSION_LIMITS = "mission-limits"
+const val MISSION_SUGGESTIONS = "mission-suggestions"
 
 /** How much a mission notifies. */
 enum class MissionNotices(val wire: String) {
@@ -72,6 +73,8 @@ object MissionLimits {
     const val USAGE_MODELS = 8
     const val THREAD_MENTIONS = 20
     const val ABOUT = 500
+    const val SUGGESTION_LINE = 200
+    const val STARTS = 20
 }
 
 const val DEFAULT_MISSION_SESSIONS = 4
@@ -103,9 +106,14 @@ data class SessionMission(val id: String, val part: String? = null)
 
 /**
  * A thread as it was called when the item was written. Its [id] is that of its part, and [session]
- * is the one that worked on it then.
+ * is the one that worked on it then. Only the act `suggested` has an [about], one line for the row.
  */
-data class ThreadMention(val id: String, val session: String?, val title: String)
+data class ThreadMention(
+    val id: String,
+    val session: String?,
+    val title: String,
+    val about: String? = null,
+)
 
 /** What happened since the coordinator was woken up last, and the [threads] that it is about. */
 data class MissionNews(
@@ -259,6 +267,20 @@ enum class MissionThreadState(val wire: String) {
     IDLE("idle"),
 }
 
+/**
+ * What is known of a thread that has not started. [card] is the newest item of the coordinator's
+ * chat that suggests it, or null when no item does. A thread that is [starting] is still
+ * [MissionThreadState.QUEUED], and one whose last start [failed] says why in its `about`.
+ */
+data class ThreadSuggestion(
+    val card: String?,
+    val starting: Boolean = false,
+    val failed: Boolean = false,
+)
+
+/** How a thread stands after a press. A state this version does not know is read as `IDLE`. */
+data class StartedThread(val id: String, val state: MissionThreadState)
+
 data class ListedThread(val id: String, val thread: EntityData.MissionThread)
 
 /** The [threads] have the one made last first. A null [next] says that this is the last page. */
@@ -323,6 +345,7 @@ internal fun Fields.threadMentions() =
             it.id(),
             it.nullable("session", ::entity),
             it.text("title", MissionLimits.PART_TITLE),
+            it.optional("about") { _, _ -> it.suggestionLine() },
         )
     }
 
@@ -330,6 +353,25 @@ internal fun Fields.threadMentions() =
 private fun Fields.missionColor(): MissionColor? {
     val word = (json["color"] as? JsonPrimitive)?.takeIf { it.isString }?.content
     return MissionColor.entries.find { it.wire == word }
+}
+
+private fun Fields.suggestionLine() =
+    text("about", MissionLimits.SUGGESTION_LINE).also {
+        if ('\n' in it || '\r' in it) invalid(at("about"), "expected one line")
+    }
+
+private fun readSuggestion(value: JsonElement, path: String): ThreadSuggestion {
+    val f = Fields(readObject(value, path), path)
+    return ThreadSuggestion(
+        f.nullable("card") { card, at -> readText(card, at, Limits.MAX_ITEM_ID_LENGTH) },
+        f.optional("starting", ::readBoolean) ?: false,
+        f.optional("failed", ::readBoolean) ?: false,
+    )
+}
+
+private fun Fields.threadState(): MissionThreadState {
+    val state = string("state")
+    return MissionThreadState.entries.find { it.wire == state } ?: MissionThreadState.IDLE
 }
 
 internal fun readMissionData(f: Fields) =
@@ -355,12 +397,11 @@ internal fun readMissionData(f: Fields) =
         f.optional("newsWaiting", ::readCount) ?: 0,
     )
 
-internal fun readMissionThread(f: Fields): EntityData.MissionThread {
-    val state = f.string("state")
-    return EntityData.MissionThread(
+internal fun readMissionThread(f: Fields) =
+    EntityData.MissionThread(
         readMissionId(f.required("mission"), f.at("mission")),
         f.text("title", MissionLimits.PART_TITLE),
-        MissionThreadState.entries.find { it.wire == state } ?: MissionThreadState.IDLE,
+        f.threadState(),
         f.count("since"),
         f.nullable("session", ::entity),
         f.bounded("about", MissionLimits.ABOUT),
@@ -368,8 +409,8 @@ internal fun readMissionThread(f: Fields): EntityData.MissionThread {
         f.nullable("resolvedAt", ::readCount),
         f.nullable("resolvedBy", ::readString),
         f.count("createdAt"),
+        f.optional("suggestion", ::readSuggestion),
     )
-}
 
 private fun Fields.agent(key: String): MissionAgent {
     val f = fields(key)
@@ -528,6 +569,13 @@ object Missions {
         }
     private val using = SessionMethod("missions.usage", ::readUsage)
     private val changingThread = SessionMethod("missions.changeThread") { Unit }
+    private val startingThreads =
+        SessionMethod("missions.startThreads") { f ->
+            f.list("threads", min = 1, max = MissionLimits.STARTS) {
+                StartedThread(it.id(), it.threadState())
+            }
+        }
+    private val changingTask = SessionMethod("missions.changeTask") { Unit }
     private val archiving = SessionMethod("missions.archive") { readMission(it.fields("mission")) }
     private val pausing = SessionMethod("missions.pause") { readMission(it.fields("mission")) }
     private val continuing = SessionMethod("missions.goOn") { Unit }
@@ -553,6 +601,8 @@ object Missions {
             listing,
             using,
             changingThread,
+            startingThreads,
+            changingTask,
             archiving,
             pausing,
             continuing,
@@ -695,6 +745,32 @@ object Missions {
             call(id) {
                 put("thread", thread)
                 put(key, value)
+            },
+        )
+
+    /**
+     * Starts suggested [threads]. One without room waits in line. One that has started stays as it
+     * is. Only for a server with [MISSION_SUGGESTIONS].
+     */
+    fun startThreads(id: String, threads: List<String>): SessionCall<List<StartedThread>> {
+        require(threads.size in 1..MissionLimits.STARTS && threads.toSet().size == threads.size)
+        return SessionCall(
+            startingThreads,
+            call(id) { putJsonArray("threads") { threads.forEach(::add) } },
+        )
+    }
+
+    /**
+     * Changes the [task] of a suggestion. With [before], the server refuses when the task is not
+     * that any more. Only for a server with [MISSION_SUGGESTIONS].
+     */
+    fun changeTask(id: String, thread: String, task: String, before: String? = null) =
+        SessionCall(
+            changingTask,
+            call(id) {
+                put("thread", thread)
+                put("task", task)
+                before?.let { put("ifUnchanged", it) }
             },
         )
 

@@ -2,16 +2,20 @@ import { z } from "zod";
 import type { MissionStore } from "./store.ts";
 
 const actSchema = z.object({
-  act: z.enum(["resolved", "reopened", "dismissed", "restored"]),
+  act: z.enum(["resolved", "reopened", "dismissed", "restored", "started", "changed"]),
+  /** The person changed the task before the start. */
+  changed: z.literal(true).optional(),
   /** `message` for a thread that the message of a schedule or of another session opened. */
   by: z.enum(["person", "message"]),
   at: z.number(),
 });
 export type ThreadEdit = z.output<typeof actSchema>;
 export type ThreadAct = ThreadEdit["act"];
+/** What changes a thread at once. A start and a changed task have ways of their own. */
+export type EditAct = Exclude<ThreadAct, "started" | "changed">;
 export type ToldAct = ThreadEdit & { part: string };
 
-const opposites: Record<ThreadAct, ThreadAct> = {
+const opposites: Partial<Record<ThreadAct, ThreadAct>> = {
   resolved: "reopened",
   reopened: "resolved",
   dismissed: "restored",
@@ -40,14 +44,16 @@ export class Untold {
     this.#store = store;
   }
 
-  add(mission: string, part: string, edit: ThreadEdit): () => void {
+  add(mission: string, part: string, { ...edit }: ThreadEdit): () => void {
     const before = this.#store.untold(mission).get(part) ?? null;
+    const last = before === null ? undefined : readAct(before);
+    if (edit.act === "started" && (last?.act === "changed" || last?.changed)) edit.changed = true;
     const earlier = this.#fresh.get(part);
     const isTakenBack =
       earlier !== undefined &&
-      before !== null &&
+      last !== undefined &&
       edit.by === "person" &&
-      readAct(before)?.act === opposites[edit.act];
+      last.act === opposites[edit.act];
     this.#store.setUntold(mission, part, isTakenBack ? earlier : JSON.stringify(edit));
     return () => {
       if (isTakenBack || edit.by !== "person") this.#fresh.delete(part);

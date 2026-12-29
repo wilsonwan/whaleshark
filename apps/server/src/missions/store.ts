@@ -97,6 +97,8 @@ export interface News {
 
 export interface ThreadRow {
   origin: string;
+  /** What is kept of a suggestion until it starts, as JSON. */
+  start: string | null;
   waitsSince: number | null;
   problem: string | null;
   resolvedAt: number | null;
@@ -302,6 +304,7 @@ export class MissionStore {
         String(row.part),
         {
           origin: String(row.origin),
+          start: text(row.start),
           waitsSince: time(row.waits_since),
           problem: text(row.problem),
           resolvedAt: time(row.resolved_at),
@@ -340,8 +343,8 @@ export class MissionStore {
   resolveThread(mission: string, part: string, by: string, at: number, now: number): void {
     this.#db
       .prepare(
-        `UPDATE mission_threads SET resolved_at=?, resolved_by=?, dismissed_at=NULL, updated=?
-        WHERE mission=? AND part=?`,
+        `UPDATE mission_threads SET resolved_at=?, resolved_by=?, dismissed_at=NULL,
+        waits_since=NULL, updated=? WHERE mission=? AND part=?`,
       )
       .run(at, by, now, mission, part);
   }
@@ -398,6 +401,19 @@ export class MissionStore {
       .run(now, mission, part);
   }
 
+  /** The sessions that a start of the line made and gave no message before the server ended. */
+  halfMade(): { mission: string; session: string }[] {
+    return this.#db
+      .prepare(
+        `SELECT m.mission, m.session FROM mission_threads t
+        JOIN mission_sessions m ON m.mission=t.mission AND m.part=t.part
+        JOIN sessions s ON s.id=m.session
+        WHERE t.waits_since IS NOT NULL AND s.seq=0`,
+      )
+      .all()
+      .map((row) => ({ mission: String(row.mission), session: String(row.session) }));
+  }
+
   /** Clears what the parts and their sessions contradict, as after an older server ran. */
   tidyThreads(now: number): void {
     this.#db
@@ -409,10 +425,21 @@ export class MissionStore {
       .run(now);
     this.#db
       .prepare(
-        `UPDATE mission_threads AS t SET start=NULL, waits_since=NULL, updated=?
-        WHERE (start IS NOT NULL OR waits_since IS NOT NULL) AND EXISTS (
+        `UPDATE mission_threads AS t SET waits_since=NULL, updated=?
+        WHERE waits_since IS NOT NULL AND (EXISTS (
+          SELECT 1 FROM missions m WHERE m.id=t.mission AND m.archived_at IS NOT NULL) OR EXISTS (
+          SELECT 1 FROM mission_parts p WHERE p.mission=t.mission AND p.id=t.part AND p.state='done'))`,
+      )
+      .run(now);
+    this.#db
+      .prepare(
+        `UPDATE mission_threads AS t SET start=NULL, waits_since=NULL, problem=NULL, updated=?
+        WHERE (start IS NOT NULL OR waits_since IS NOT NULL OR problem IS NOT NULL) AND EXISTS (
           SELECT 1 FROM mission_parts p WHERE p.mission=t.mission AND p.id=t.part) AND EXISTS (
-          SELECT 1 FROM mission_sessions s WHERE s.mission=t.mission AND s.part=t.part)`,
+          SELECT 1 FROM mission_sessions s WHERE s.mission=t.mission AND s.part=t.part)
+        AND NOT (waits_since IS NOT NULL AND NOT EXISTS (
+          SELECT 1 FROM mission_sessions m JOIN sessions s ON s.id=m.session
+          WHERE m.mission=t.mission AND m.part=t.part AND s.seq>0))`,
       )
       .run(now);
     this.#db

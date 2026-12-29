@@ -525,6 +525,16 @@ export type MissionThreadState = (typeof missionThreadStates)[number];
 /** The longest `about` of a thread, in UTF-16 units. */
 export const maxThreadAboutLength = 500;
 
+/** What a thread has that a person can start, and one that waits for room. */
+const threadSuggestionSchema = z.object({
+  /** The newest item in the chat with the act `suggested` that names it. Null when there is none. */
+  card: itemIdSchema.nullable(),
+  /** Its session is being made now, while it is still `queued`. */
+  starting: z.literal(true).optional(),
+  /** Its last start failed. `about` says why. */
+  failed: z.literal(true).optional(),
+});
+
 /** A thread of a mission: a part of its plan together with the session that works on it. */
 export const missionThreadSchema = z.object({
   mission: missionIdSchema,
@@ -537,6 +547,11 @@ export const missionThreadSchema = z.object({
   session: entityIdSchema.nullable(),
   /** Before it has started, why it could not start or else what it is about. Empty afterwards. */
   about: z.string().max(maxThreadAboutLength),
+  /**
+   * Present while it has no session and was suggested, waits for room or could not start. Absent
+   * when it was turned down, and from a server without `mission-suggestions`.
+   */
+  suggestion: threadSuggestionSchema.optional(),
   /** Who made it: `coordinator`, `person`, `moved` or `schedule`. An open word. */
   origin: linkWordSchema,
   /** Set while its part is done, whatever its state is. */

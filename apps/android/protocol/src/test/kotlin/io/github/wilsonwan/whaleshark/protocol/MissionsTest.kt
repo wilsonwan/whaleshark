@@ -398,6 +398,46 @@ class MissionsTest {
     }
 
     @Test
+    fun aPressStartsSuggestionsAndChangesTheirTask() {
+        val (one, two) = params("missions.startThreads")
+        fun named(sent: JsonObject) =
+            sent.getValue("threads").jsonArray.map { it.jsonPrimitive.content }
+        assertEquals(
+            listOf(one, two),
+            listOf(one, two).map { Missions.startThreads(id, named(it)).params },
+        )
+        val (first, second) = named(two)
+        val method = Missions.startThreads(id, named(two)).method
+        assertEquals(
+            listOf(
+                StartedThread(first, MissionThreadState.QUEUED),
+                StartedThread(second, MissionThreadState.WORKING),
+            ),
+            method.result(results("missions.startThreads").last()),
+        )
+        for (bad in listOf(emptyList(), listOf(first, first), List(21) { "t$it" })) assertThrows(
+            IllegalArgumentException::class.java
+        ) {
+            Missions.startThreads(id, bad)
+        }
+        val (plain, checked) = params("missions.changeTask")
+        assertEquals(
+            listOf(plain, checked),
+            listOf(plain, checked).map {
+                Missions.changeTask(
+                        id,
+                        it.str("thread"),
+                        it.str("task"),
+                        it["ifUnchanged"]?.jsonPrimitive?.content,
+                    )
+                    .params
+            },
+        )
+        val changing = Missions.changeTask(id, first, "Go").method
+        assertEquals(Unit, changing.result(results("missions.changeTask").single()))
+    }
+
+    @Test
     fun checkedEditsSendOnlyTheOriginalValuesThatChanged() {
         val plan = detail().mission.plan
         val next = plan.copy(goal = "New goal")

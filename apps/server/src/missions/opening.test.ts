@@ -21,7 +21,14 @@ import { tick } from "../tools/test-secrets.ts";
 import { project, setup as sessionSetup } from "../tools/test-session-tools.ts";
 import { longestNewsQuietMs } from "./hold.ts";
 import { quietMs } from "./missions.ts";
-import { changed, firstTurn, givenGoal, noGoal } from "./opening.ts";
+import {
+  beforeTheFirstMessage,
+  beginning as opened,
+  changed,
+  firstTurn,
+  givenGoal,
+  noGoal,
+} from "./opening.ts";
 import { MissionStore, type StoredMission } from "./store.ts";
 import { beginText } from "./words.ts";
 
@@ -469,6 +476,23 @@ test("the coordinator starts no session before the person has written", async ()
   const session = await after.startPart(chief, part);
   expect(session).toEqual(expect.any(String));
   expect((await after.ask("missions.get", { id })).parts).toMatchObject([{ session }]);
+});
+
+test("before the person has written the coordinator suggests, and every text says how", async () => {
+  const h = setup();
+  const { id, chief } = await h.create(whole);
+  const { threads } = await h.result<{ threads: { id: string }[] }>(
+    "mission_suggest",
+    { threads: [{ title: "Sails", about: "Red ones", text: "Sew red sails" }] },
+    chief,
+  );
+  expect(await h.ask("missions.threads", { id })).toMatchObject({
+    threads: [{ id: threads[0]!.id, state: "suggested", about: "Red ones", session: null }],
+  });
+  for (const text of [firstTurn, beforeTheFirstMessage, opened(true)]) {
+    expect(text).toContain("mission_suggest");
+    expect(text).not.toContain("mission_part");
+  }
 });
 
 test("an answer counts as a word of the person, closing a question does not", async () => {

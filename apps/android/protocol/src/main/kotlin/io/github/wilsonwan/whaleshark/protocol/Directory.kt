@@ -285,6 +285,8 @@ sealed interface EntityData {
         /** `person`, `coordinator`, `quiet` or a later word. */
         val resolvedBy: String?,
         val createdAt: Long,
+        /** Null once it has started, and for one that was turned down or never suggested. */
+        val suggestion: ThreadSuggestion? = null,
     ) : EntityData {
         override val kind: String
             get() = "mission-thread"

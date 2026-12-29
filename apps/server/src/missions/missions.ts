@@ -56,7 +56,7 @@ import { personMessage } from "./person-message.ts";
 import { Telling } from "./telling.ts";
 import { threadLink } from "./thread-link.ts";
 import { canAct, resolver, standing, Threads } from "./threads.ts";
-import { Untold, type ThreadAct } from "./untold.ts";
+import { Untold, type EditAct, type ThreadAct } from "./untold.ts";
 import {
   beforeTheFirstMessage,
   beginning,
@@ -72,6 +72,8 @@ import {
   type MissionLink,
   type NewsDelivery,
 } from "./link.ts";
+import { isSuggested } from "./suggestion-store.ts";
+import { Suggestions } from "./suggestions.ts";
 import { Library, type LibraryOptions } from "./library.ts";
 import { fileList, fileNews, type ToldFiles } from "./library-words.ts";
 import { isPaused, Pauses, refusePaused } from "./pause.ts";
@@ -155,6 +157,8 @@ interface Options {
   /** Ends the notices about the sessions of a mission. */
   quieted: (mission: string) => void;
   library: LibraryOptions;
+  projects: ConstructorParameters<typeof Suggestions>[0]["projects"];
+  undoStart: (session: string) => Promise<void>;
 }
 
 export type MissionNotice =
@@ -198,6 +202,7 @@ const chosen = ({ agent, model, thinkingLevel }: Mission["coordinator"]) => ({
 
 export class Missions {
   readonly library: Library;
+  readonly suggestions: Suggestions;
   #options: Options;
   #store: MissionStore;
   #threads: Threads;
@@ -256,7 +261,41 @@ export class Missions {
     this.#untold = new Untold(this.#store);
     this.#telling = new Telling(options.db);
     this.#left = new LeftThreads(options.db);
+    this.suggestions = new Suggestions({
+      ...options,
+      store: this.#store,
+      undo: options.undoStart,
+      active: (id) => this.#activeMission(id),
+      coordinator: (id) => this.#coordinator(id)?.session,
+      parts: (id) => this.#parts(id),
+      isStarting: (id, part) => !!this.#starting.get(id)?.has(part),
+      freePlaces: (id) => this.#store.get(id).maxSessions - this.#running(id),
+      hold: (id, part) => {
+        const place = this.#hold(id, part);
+        this.#refreshThreads(id, new Set([part]));
+        return place;
+      },
+      folder: (mission, folder) => this.#folder(mission, folder),
+      worker: (mission, start) => this.#worker(mission, start),
+      mention: (coordinator, part, session) => this.#mention(coordinator, part, session),
+      noteEdit: (id, part, act) =>
+        act === "suggested"
+          ? this.#untold.forget(id, part)
+          : this.#noteEdit(id, part, act, "person"),
+      save: (mission, isWork) => this.#markChanged(isWork ? atWork(mission) : mission),
+      durable: (write) => this.#durable(write),
+      changed: (id, parts, added) => {
+        this.#publish(id);
+        this.#refreshThreads(id, new Set(parts), new Set(added));
+        this.#arm(id);
+      },
+      states: (id, parts) => this.#threads.standing(id, parts),
+      noteStarted: (coordinator, session) => this.noteThread(coordinator, session, "started"),
+      background: (work) => this.#background(work),
+    });
     this.#threads = new Threads({
+      suggestions: this.suggestions,
+      startsSoon: (id) => [...this.suggestions.line(id), ...(this.#starting.get(id)?.keys() ?? [])],
       store: this.#store,
       directory: options.directory,
       sessions: options.sessions,
@@ -285,6 +324,7 @@ export class Missions {
   /** Runs once the sessions are there and those that a restart cut off go on. */
   start(): void {
     const { db, clock, log } = this.#options;
+    const halfMade = this.#store.halfMade();
     try {
       inTransaction(db, () => this.#store.tidyThreads(clock.now()));
     } catch (error) {
@@ -310,6 +350,7 @@ export class Missions {
     }
     this.#started = true;
     this.#follow(missions);
+    this.suggestions.begin(missions, halfMade);
     this.library.start();
   }
 
@@ -325,6 +366,7 @@ export class Missions {
   async close(): Promise<void> {
     this.#closed = true;
     this.library.close();
+    this.suggestions.close();
     for (const timer of this.#timers.values()) this.#options.clock.clearTimeout(timer);
     this.#timers.clear();
     await Promise.all(this.#work);
@@ -829,7 +871,7 @@ export class Missions {
   #mention(
     coordinator: string,
     { id, title }: Pick<StoredPart, "id" | "title">,
-    session: string,
+    session: string | null,
   ): ThreadMention {
     const shown = this.#options.sessions.scrubCheck(coordinator, title);
     return { id, session, title: cutString(shown, maxThreadTitleLength) };
@@ -961,6 +1003,13 @@ export class Missions {
     }));
   }
 
+  /** What was suggested for a part, for a start by the coordinator. Refused like that start. */
+  keptSuggestion(coordinator: string, part: string) {
+    const mission = this.coordinated(coordinator);
+    this.#partToStart(mission, { part, task: "" });
+    return this.suggestions.kept(mission.id, part);
+  }
+
   /** The parts, with what the person did to them beside the chat. */
   #markedParts(id: string): MarkedPart[] {
     const states = this.#threads.states(id);
@@ -971,7 +1020,10 @@ export class Missions {
       thread: states.get(part.id),
       ...(part.state === "done" &&
         resolver(rows.get(part.id)) === "person" && { resolvedBy: "person" as const }),
-      ...(dismissed.has(part.id) && { turnedDownAt: dismissed.get(part.id) }),
+      ...(dismissed.has(part.id)
+        ? { turnedDownAt: dismissed.get(part.id) }
+        : states.get(part.id) === "suggested" &&
+          isSuggested(rows.get(part.id)) && { isSuggestion: true }),
     }));
   }
 
@@ -991,11 +1043,14 @@ export class Missions {
 
   #checkRoom(id: string, isForCoordinator: boolean): void {
     const { maxSessions } = this.#activeMission(id);
-    if (this.#running(id) < maxSessions) return;
+    const running = this.#running(id);
+    if (running + this.suggestions.waiting(id) < maxSessions) return;
     if (isForCoordinator) this.#telling.refuse(id);
     throw new SessionLimitError(
       errorCode.limitReached,
-      `${maxSessions} sessions of this project run already, the most that the person set. You are woken when one ends`,
+      running < maxSessions
+        ? "The person started threads that wait for room, and those come first. You are woken when one ends"
+        : `${maxSessions} sessions of this project run already, the most that the person set. You are woken when one ends`,
     );
   }
 
@@ -1076,12 +1131,28 @@ export class Missions {
         errorCode.notAllowed,
         "The person turned this suggestion down. If they ask for it after all, bring it back with mission_resolve and resolved false",
       );
+    if (this.#store.threads(mission.id).get(part.id)?.waitsSince != null)
+      throw new ActionError(
+        errorCode.notAllowed,
+        "The person has started this thread already. It begins when there is room",
+      );
     this.#checkPart(mission.id, part.id);
     return part;
   }
 
+  /** The folder with that id, or the one that a thread without a choice gets. */
+  #folder(mission: StoredMission, folder: string | undefined) {
+    const folders = this.#folders(mission);
+    return folder === undefined
+      ? (folders.find(({ withoutFolder }) => !withoutFolder) ?? folders[0])
+      : folders.find(({ id }) => id === folder);
+  }
+
   /** The project's choice for threads, or what is wanted in its place. */
-  #worker({ worker }: StoredMission, { agent, model, thinkingLevel }: Wanted) {
+  #worker(
+    { worker }: StoredMission,
+    { agent, model, thinkingLevel }: Pick<Wanted, "agent" | "model" | "thinkingLevel">,
+  ) {
     const kept =
       agent !== undefined
         ? { agent }
@@ -1100,12 +1171,7 @@ export class Missions {
     const mission = this.coordinated(session);
     const isNew = wanted.title !== undefined;
     const part = this.#partToStart(mission, wanted);
-    const places = this.#starting.get(mission.id) ?? new Map<string, string | undefined>();
-    const folders = this.#folders(mission);
-    const at =
-      wanted.folder === undefined
-        ? (folders.find(({ withoutFolder }) => !withoutFolder) ?? folders[0])
-        : folders.find(({ id }) => id === wanted.folder);
+    const at = this.#folder(mission, wanted.folder);
     if (!at) throw new ActionError(errorCode.notFound, "The project has no folder with that id");
     try {
       this.#checkRoom(mission.id, true);
@@ -1118,33 +1184,41 @@ export class Missions {
         `${error.message}. The task is kept in the plan as part ${part.id}. When you are woken, start it with this id as part, and not with a title`,
       );
     }
-    this.#starting.set(mission.id, places.set(part.id, undefined));
     return {
       part,
       folder: at.id,
       worker: this.#worker(mission, wanted),
+      ...this.#hold(mission.id, part.id, isNew ? part : undefined),
+    };
+  }
+
+  /** Takes a place under the limit for a part. `added` is one that is not in the plan yet. */
+  #hold(mission: string, part: string, added?: SavedPart) {
+    const places = this.#starting.get(mission) ?? new Map<string, string | undefined>();
+    this.#starting.set(mission, places.set(part, undefined));
+    return {
       link: {
         created: (id: string) => {
-          if (isNew) this.#savePart(mission.id, undefined, part, "coordinator");
-          this.#join(id, mission.id, part.id);
-          places.set(part.id, id);
+          if (added) this.#savePart(mission, undefined, added, "coordinator");
+          this.#join(id, mission, part);
+          places.set(part, id);
         },
       },
       release: (started: boolean) => {
-        places.delete(part.id);
-        const isThere = !isNew || this.#store.hasPart(mission.id, part.id);
+        const session = places.get(part);
+        places.delete(part);
+        const isThere = !added || this.#store.hasPart(mission, part);
+        if (session !== undefined && this.#members.has(session))
+          this.suggestions.started(mission, part);
         if (started)
-          this.changeParts(mission.id, (parts) => {
-            const now = parts.get(part.id);
+          this.changeParts(mission, (parts) => {
+            const now = parts.get(part);
             if (now)
-              parts.set(part.id, {
-                ...now,
-                state: "working",
-                updatedAt: this.#options.clock.now(),
-              });
+              parts.set(part, { ...now, state: "working", updatedAt: this.#options.clock.now() });
           });
-        else if (isThere) this.#touch(mission.id);
-        if (isThere) this.#refreshThreads(mission.id, new Set([part.id]), new Set([part.id]));
+        else if (isThere) this.#touch(mission);
+        if (isThere) this.#refreshThreads(mission, new Set([part]), new Set([part]));
+        this.suggestions.next(mission);
       },
     };
   }
@@ -1165,11 +1239,17 @@ export class Missions {
     const mission = this.coordinated(coordinator);
     const part = this.#parts(mission.id).find(({ id }) => id === thread);
     if (!part) throw new ActionError(errorCode.notFound, "The project has no thread with that id");
-    if (part.session === null)
+    if (part.session === null) {
+      const row = this.#store.threads(mission.id).get(part.id);
       throw new ActionError(
         errorCode.notAllowed,
-        "This thread never started. Start it with mission_start_session and its id as part",
+        row?.waitsSince != null
+          ? "The person has started this thread, and it begins when there is room. Write to it then"
+          : isSuggested(row)
+            ? "This is a suggestion that waits for the person. mission_suggest with its id changes it"
+            : "This thread never started. Start it with mission_start_session and its id as part",
       );
+    }
     return part.session;
   }
 
@@ -1297,7 +1377,7 @@ export class Missions {
       : this.#untold.add(id, part, { act, by, at: this.#options.clock.now() });
   }
 
-  #editThread(id: string, part: StoredPart, act: ThreadAct, by: Actor): (() => void) | undefined {
+  #editThread(id: string, part: StoredPart, act: EditAct, by: Actor): (() => void) | undefined {
     const now = this.#options.clock.now();
     switch (act) {
       case "resolved":
@@ -1323,7 +1403,7 @@ export class Missions {
   async #changeThreads(
     id: string,
     threads: ReadonlySet<string>,
-    acts: readonly ThreadAct[],
+    acts: readonly EditAct[],
     by: "person" | "coordinator",
   ): Promise<void> {
     const earlier = [...threads].flatMap((key) => this.#resolving.get(key) ?? []);
@@ -1358,14 +1438,14 @@ export class Missions {
   }
 
   /** What is to change. What is already so is left out. */
-  #edits(id: string, threads: ReadonlySet<string>, acts: readonly ThreadAct[]) {
+  #edits(id: string, threads: ReadonlySet<string>, acts: readonly EditAct[]) {
     const parts = new Map(this.#parts(id).map((part) => [part.id, part]));
     for (const key of threads)
       if (!parts.has(key))
         throw new ActionError(errorCode.notFound, `The project has no thread ${key}`);
     this.#openMission(id);
     const dismissed = this.#store.dismissed(id);
-    const applies = (part: StoredPart, act: ThreadAct) =>
+    const applies = (part: StoredPart, act: EditAct) =>
       ({
         resolved: part.state !== "done",
         reopened: part.state === "done",
@@ -1382,7 +1462,7 @@ export class Missions {
   #editThreads(
     id: string,
     threads: ReadonlySet<string>,
-    acts: readonly ThreadAct[],
+    acts: readonly EditAct[],
     by: "person" | "coordinator" | "thread",
   ): void {
     const mission = this.#store.get(id);
@@ -1404,7 +1484,7 @@ export class Missions {
   }
 
   /** The sessions that only wait for the answer to a question, which a resolve has to end first. */
-  #checkEdit(id: string, part: StoredPart, act: ThreadAct): string[] {
+  #checkEdit(id: string, part: StoredPart, act: EditAct): string[] {
     const isStarting = this.#starting.get(id)?.has(part.id);
     if (act === "resolved") {
       if (isStarting)
@@ -1474,6 +1554,14 @@ export class Missions {
           : "reopened";
     await this.#changeThreads(id, new Set([thread]), [act], "person");
     return {};
+  }
+
+  startThreads(params: ParsedParams<"missions.startThreads">) {
+    return this.suggestions.startThreads(params);
+  }
+
+  changeTask(params: ParsedParams<"missions.changeTask">) {
+    return this.suggestions.changeTask(params);
   }
 
   /** For the coordinator. A suggestion that the person turned down comes back as a thread opens. */
@@ -1795,12 +1883,13 @@ export class Missions {
     if (member?.part !== null) return;
     if (returns) this.#left.returning(session, from);
     else this.#left.leaving(session, from);
+    this.suggestions.leaving(member.mission, session);
   }
 
   /** What still holds of what happened to the threads and the coordinator was not told. */
   #threadNews(id: string): string | undefined {
     const parts = new Map(this.#markedParts(id).map((part) => [part.id, part]));
-    const acts = this.#untold.carry(id).flatMap(({ part: key, act, by }) => {
+    const acts = this.#untold.carry(id).flatMap(({ part: key, act, by, changed }) => {
       const part = parts.get(key);
       if (!part) return [];
       const isDone = part.state === "done";
@@ -1810,8 +1899,10 @@ export class Missions {
         reopened: !isDone,
         dismissed: isTurnedDown,
         restored: !isDone && !isTurnedDown && part.session === null,
+        started: part.session !== null || part.thread === "queued",
+        changed: !isDone && !isTurnedDown && part.session === null,
       }[act];
-      return holds ? { part, act, by } : [];
+      return holds ? { part, act, by, changed } : [];
     });
     return acts.length ? threadNews(acts) : undefined;
   }
@@ -2039,6 +2130,7 @@ export class Missions {
 
   #arm(id: string): void {
     const { clock } = this.#options;
+    this.suggestions.next(id);
     clock.clearTimeout(this.#timers.get(id));
     this.#timers.delete(id);
     if (this.#closed || this.#busy.has(id) || this.#archiving.has(id)) return;
@@ -2075,12 +2167,15 @@ export class Missions {
     const parts = this.#store.parts(id);
     const known = new Set(parts.map((part) => part.id));
     const dismissed = this.#store.dismissed(id);
+    const rows = this.#store.threads(id);
+    const waits = (id: string) => isSuggested(rows.get(id)) || rows.get(id)?.waitsSince != null;
     const free = tellable({
       news,
       works: [...this.#threads.goingOn(id)].some((part) => known.has(part)),
       reportsEach: mission.reports === "each",
       hasWorkToStart: parts.some(
-        ({ id, state, session }) => state === "next" && session === null && !dismissed.has(id),
+        ({ id, state, session }) =>
+          state === "next" && session === null && !dismissed.has(id) && !waits(id),
       ),
       wasRefused: this.#telling.wasRefused(id),
       wakes: new Set(
@@ -2532,6 +2627,7 @@ export class Missions {
     this.#arm(id);
     try {
       if (archived) {
+        await this.suggestions.stop(id);
         for (const { session } of this.#membersOf(id)) {
           if (sessions.isArchived(session)) continue;
           await sessions.stop({ session });
@@ -2556,7 +2652,10 @@ export class Missions {
         }
       }
       const archivedAt = archived ? (mission.archivedAt ?? clock.now()) : null;
-      this.#durable(() => this.#store.save({ ...this.#store.get(id), archivedAt }));
+      this.#durable(() => {
+        this.#store.save({ ...this.#store.get(id), archivedAt });
+        if (archived) this.suggestions.leaveLine(id);
+      });
     } finally {
       this.#archiving.delete(id);
       this.#touch(id);

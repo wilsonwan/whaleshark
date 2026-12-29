@@ -1,37 +1,29 @@
 import {
-  agentIdSchema,
   errorCode,
-  maxBaseNameBytes,
-  maxBranchNameBytes,
-  maxEntityIdLength,
   maxMessageLength,
-  maxModelIdLength,
-  maxThinkingLevelIdLength,
   maxWrittenLength,
   missionIdSchema,
   missionLimits,
-  modelIdSchema,
-  thinkingLevelIdSchema,
   withThreadTitles,
   type Attachment,
 } from "@whaleshark/protocol";
 import { z } from "zod";
 import { takenKinds } from "../adapter.ts";
 import { cutString } from "../item-size.ts";
+import { chooseAnew } from "../missions/suggestions.ts";
 import { threadLink } from "../missions/thread-link.ts";
 import { ActionError, maxForwardedMessageLength, sender, type SentBy } from "../sessions.ts";
 import { textInput } from "./catalogue.ts";
 import {
-  branchName,
   startSession,
   tool as sessionTool,
   withPassedFiles,
   type Conversation,
   type PassedOn,
 } from "./session-tools.ts";
+import { startChoices } from "./suggest-tool.ts";
 
 const id = missionIdSchema.length(22);
-const session = textInput(maxEntityIdLength);
 
 /** What a message to a thread is made of. */
 const messageInput = {
@@ -53,16 +45,10 @@ const startInput = z
       .regex(/^[^\p{Cc}]*\S[^\p{Cc}]*$/u)
       .optional(),
     ...messageInput,
-    agent: agentIdSchema.optional(),
-    model: modelIdSchema.max(maxModelIdLength).optional(),
-    thinkingLevel: thinkingLevelIdSchema.max(maxThinkingLevelIdLength).optional(),
-    folder: session.optional(),
-    worktree: z.boolean().optional(),
-    baseBranch: branchName(maxBaseNameBytes).optional(),
-    branch: branchName(maxBranchNameBytes).optional(),
+    ...startChoices,
   })
   .refine((input) => (input.part === undefined) !== (input.title === undefined))
-  .refine(hasMessage);
+  .refine((input) => hasMessage(input) || (input.part !== undefined && !input.begins));
 
 const followUpInput = z
   .strictObject({ thread: id, ...messageInput, now: z.boolean().optional() })
@@ -116,17 +102,25 @@ async function start(
   started: number,
 ) {
   server.missions.checkMayStart(caller);
-  const { part, text: _, personsWords, begins, wakeMe, folder, ...rest } = given;
-  const { title, agent, model, thinkingLevel, ...input } = rest;
-  const message = prepare(server, caller, { text: given.text, personsWords, begins }, (words) => {
-    const [named, ...others] = words.threads;
-    if (!named || others.length || named.id === part) return;
-    if (!words.names.some(({ name }) => words.text.trimStart().startsWith(`@${name}`))) return;
-    throw new ActionError(
-      errorCode.notAllowed,
-      `The message begins with the name of ${linksTo(server, caller, words)}. Pass it on to that thread with mission_follow_up. If the person wants a new thread, write its task in text, without personsWords`,
-    );
-  });
+  const { part, title, text, personsWords, begins, wakeMe, ...choices } = given;
+  const kept = part === undefined ? undefined : server.missions.keptSuggestion(caller, part);
+  const { agent, model, thinkingLevel, folder, worktree, baseBranch, branch } = kept
+    ? chooseAnew(kept.start, choices)
+    : choices;
+  const usesTask = text === undefined && !personsWords;
+  if (usesTask && !kept)
+    throw new ActionError("invalid_input", "Give text. This part is no suggestion with a task");
+  const message: Prepared = usesTask
+    ? { text: server.forwarded(caller, kept!.task) }
+    : prepare(server, caller, { text, personsWords, begins }, (words) => {
+        const [named, ...others] = words.threads;
+        if (!named || others.length || named.id === part) return;
+        if (!words.names.some(({ name }) => words.text.trimStart().startsWith(`@${name}`))) return;
+        throw new ActionError(
+          errorCode.notAllowed,
+          `The message begins with the name of ${linksTo(server, caller, words)}. Pass it on to that thread with mission_follow_up. If the person wants a new thread, write its task in text, without personsWords`,
+        );
+      });
   const note = message.passed?.forwarded.note;
   const place = server.missions.reserve(caller, {
     part,
@@ -144,7 +138,9 @@ async function start(
       server,
       caller,
       {
-        ...input,
+        worktree,
+        baseBranch,
+        branch,
         ...place.worker,
         text: message.text,
         project: place.folder,
@@ -153,7 +149,12 @@ async function start(
       signal,
       log,
       started,
-      { place, passed: message.passed, wakeMe },
+      {
+        place,
+        passed: message.passed,
+        suggestion: kept && (usesTask && kept.start.changed ? { changed: true } : {}),
+        wakeMe,
+      },
     );
     sent = "sent" in result && result.sent;
     return { thread: place.part.id, ...result, ...passedOn(message) };
@@ -254,7 +255,7 @@ export const threadTools = [
   tool({
     name: "mission_start_session",
     title: "Start a thread",
-    description: `For the coordinator of a project: start a thread for a new subject with a title, or for work in the plan with its part. The task goes in text as the first message. ${personsWordsHelp} The thread gets the goal, rules and memory by itself, and at most your permissions. It uses the agent and model that the person chose for the project; give others only when the person wants them for this task. ${wakeMeHelp} Refused while as many threads work as the person allows: a task with a title is then kept in the plan. You are woken when there is news.`,
+    description: `For the coordinator of a project: start a thread for a new subject with a title, or for work in the plan with its part. The task goes in text as the first message. For a suggestion that the person said yes to, its id as part is enough: text and all that you leave out comes from the suggestion. ${personsWordsHelp} The thread gets the goal, rules and memory by itself, and at most your permissions. It uses the agent and model that the person chose for the project; give others only when the person wants them for this task. ${wakeMeHelp} Refused while as many threads work as the person allows: a task with a title is then kept in the plan. You are woken when there is news.`,
     input: startInput,
     askFirst: true,
     run: start,
