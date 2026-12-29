@@ -103,15 +103,14 @@ test("removing a folder and deleting an archived conversation keep both threads 
       state: "suggested",
       suggestion: { card: expect.any(String) },
     });
+    const counts = await read.result<{ threads: object; parts: object }>("mission_read", {}, chief);
+    expect(counts.threads).toEqual({ resolved: 2, suggested: 1 });
+    expect(counts.parts).toEqual({ next: 1, working: 0, checking: 0, done: 2 });
     expect(directory.missions().findLast((one) => one.id === id)?.data).toMatchObject({
       needsYou: 0,
+      done: 2,
+      total: 3,
     });
-    const counts = await read.result<{ threads: Record<string, number> }>(
-      "mission_read",
-      {},
-      chief,
-    );
-    expect(counts.threads).toEqual({ resolved: 2, suggested: 1 });
     expect(lines(read, chief)).toEqual(history);
     const { entries } = await read.ask("missions.library", { id });
     expect(entries).toMatchObject([
@@ -141,6 +140,24 @@ test("removing a folder and deleting an archived conversation keep both threads 
     { id: next, state: "working" },
   ]);
   await after.stop();
+});
+
+test("questions and reviews about a deleted conversation leave the waiting count", async () => {
+  const h = setup();
+  const { id, chief } = await begin(h);
+  const { thread, session } = await start(h, chief, "Prices");
+  await h.end(session);
+  await h.result("mission_ask", { part: thread, text: "Which currency?" }, chief);
+  await h.result("mission_ask", { kind: "look", session, text: "Check the prices" }, chief);
+  await h.result("mission_ask", { text: "Open the shop?" }, chief);
+  const sent = await watchThreads(h);
+  const summary = () => sent.missions().findLast((one) => one.id === id)?.data;
+  await h.ask("sessions.archive", { session, archived: true });
+  expect(summary()).toMatchObject({ needsYou: 3 });
+  h.sessions.deleteArchived(session);
+  await settle();
+  expect(summary()).toMatchObject({ needsYou: 1 });
+  expect((await h.ask("missions.get", { id })).asks).toHaveLength(3);
 });
 
 test("a folder deletion stays with a thread beyond the plan and the directory after restart", async () => {
@@ -246,6 +263,8 @@ test("old project records need no repair or folder guess", async () => {
     "conversation was deleted",
   );
   await h.ask("missions.changeThread", { id, thread: part.id, resolved: true });
+  await h.result("mission_reached", { how: "The menu is ready." }, chief);
+  expect((await h.ask("missions.get", { id })).mission.state).toBe("reached");
   expect(store.part(id, part.id)).toEqual(before);
   expect(store.thread(id, part.id)).toBeUndefined();
 });

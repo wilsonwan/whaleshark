@@ -5,6 +5,7 @@ import { requestCard } from "../requests";
 import { resetProjectPanes } from "../layout";
 import {
   currentConversation,
+  MissionError,
   openPlaceKey,
   openSessionAt,
   showSession,
@@ -531,6 +532,23 @@ describe("a finished thread whose conversation was deleted", () => {
     expect(view()).toEqual(threadPlace("invite"));
   });
 
+  test("a failed page keeps the thread open and retries from that page", async () => {
+    const { source, page, last } = inHistory("chat");
+    page.mockResolvedValueOnce({ threads: [], next: 42 }).mockImplementationOnce(async () => {
+      await last.wait;
+      throw new MissionError("Could not read the page.");
+    });
+    const { user } = await open({ source });
+    await openWhileReading(user);
+    await act(async () => last.release());
+    expect(view()).toEqual(threadPlace("invite"));
+    expect(thread().getByText("Loading the thread…")).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    await checkPane(generic);
+    expect(page.mock.calls.map(([params]) => params.before)).toEqual([undefined, 42, 42]);
+    lineInChat();
+  });
+
   test("a thread known only from history follows changes to its last note", async () => {
     const { source, id } = outsidePlan();
     let about = note;
@@ -553,6 +571,22 @@ describe("a finished thread whose conversation was deleted", () => {
     expect(row("invite")?.textContent).toContain(note);
     await user.click(row("invite"));
     await checkPane(generic);
+  });
+
+  test("a failed later page keeps the rows already found and stops retrying on close", async () => {
+    const { source, id } = outsidePlan("list");
+    const page = vi.fn(async ({ before }: Params<"missions.threads">) => {
+      if (before !== undefined) throw new MissionError("Could not read the next page.");
+      return { threads: [{ ...data, id }], next: 42 };
+    });
+    interceptHistory(source, page);
+    const { user } = await open({ source });
+    await user.click(button(/^Resolved/));
+    await user.click(inPane().getByRole("button", { name: /^Show more/ }));
+    expect(row("invite")?.textContent).toContain(note);
+    cleanup();
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(page).toHaveBeenCalledTimes(2);
   });
 
   test.each(["after", "during"])(

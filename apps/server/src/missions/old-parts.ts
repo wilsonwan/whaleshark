@@ -88,8 +88,12 @@ export class OldParts {
     if (known) return known;
     const row = this.#db
       .prepare(
-        `SELECT count(*) AS n, count(*) FILTER (WHERE o.state='done') AS done
-        FROM mission_old_parts o WHERE o.mission=? AND ${isOld}`,
+        `SELECT count(*) AS n, count(*) FILTER (WHERE o.state='done' OR (
+          o.state IN ('working','checking') AND t.dismissed_at IS NULL AND o.id NOT IN (
+            SELECT part FROM mission_sessions WHERE mission=?1 AND part IS NOT NULL))) AS done
+        FROM mission_old_parts o
+        LEFT JOIN mission_threads t ON t.mission=o.mission AND t.part=o.id
+        WHERE o.mission=?1 AND ${isOld}`,
       )
       .get(mission)!;
     const count = { all: Number(row.n), done: Number(row.done) };

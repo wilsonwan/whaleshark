@@ -156,6 +156,20 @@ const connect = (source: Source, features: string[] | null) =>
   );
 
 describe("a press on a row", () => {
+  test("a card can only say a thread is gone after a successful history read", async () => {
+    const source = sourceWith([], [card("s1", "a")]);
+    let reads = 0;
+    interceptHistory(source, async () => {
+      if (++reads === 1) throw new MissionError("Could not read the page.");
+      return { threads: [], next: null };
+    });
+    await open(source);
+    expect(standing("a")).toBe("unknown");
+    await pass(1_000);
+    expect(standing("a")).toBe("gone");
+    expect(reads).toBe(2);
+  });
+
   test("an old card finds its finished thread outside both the plan and the directory", async () => {
     const source = sourceWith(["b"], [card("s1", "a", "b", "gone")]);
     const history = held();

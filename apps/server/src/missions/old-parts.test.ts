@@ -265,6 +265,7 @@ test.each(["working", "checking"])(
     expect(oldIds(h)).toEqual([first.id]);
     expect(await idsOf(h, id)).toHaveLength(fullPlan);
     expect(await read()).toEqual(before);
+    expect(await progress(h, id)).toEqual({ done: 1, total: fullPlan + 1 });
   },
 );
 

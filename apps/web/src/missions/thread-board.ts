@@ -25,6 +25,7 @@ export interface ThreadBoard {
 
 const boards = new WeakMap<SessionSource, Map<string, ThreadBoard>>();
 const none: readonly Thread[] = [];
+const firstRetryMs = 1_000;
 
 type Named = ReadonlyMap<string, NamedThread>;
 type Entities = ReturnType<Missions["snapshot"]>["threads"];
@@ -77,6 +78,7 @@ function createBoard(source: SessionSource, machine: string, mission: string): T
   let history: Named = new Map();
   let checked: HistoryRead | undefined;
   let pending: HistoryRead | undefined;
+  let retry: ReturnType<typeof setTimeout> | undefined;
 
   function read() {
     const detail = store?.known(mission);
@@ -136,10 +138,19 @@ function createBoard(source: SessionSource, machine: string, mission: string): T
   let shown = none;
   let ready = false;
 
-  async function readHistory(request: HistoryRead) {
+  function stopHistory() {
+    clearTimeout(retry);
+    pending = undefined;
+  }
+
+  async function readHistory(
+    request: HistoryRead,
+    before?: number,
+    earlier = new Map<string, NamedThread>(),
+    delay = firstRetryMs,
+  ) {
     pending = request;
-    const earlier = new Map<string, NamedThread>();
-    let before: number | undefined;
+    const previousSize = earlier.size;
     try {
       for (;;) {
         const page: Result<"missions.threads"> = await store!.call("missions.threads", {
@@ -152,13 +163,26 @@ function createBoard(source: SessionSource, machine: string, mission: string): T
             earlier.set(thread.id, thread);
         if (page.next === null || (before !== undefined && page.next >= before)) break;
         before = page.next;
+        delay = firstRetryMs;
       }
       history = earlier;
       from = {};
     } catch (problem) {
       if (!(problem instanceof MissionError)) throw problem;
+      if (pending !== request) return;
+      if (problem.code !== "unknown_method") {
+        retry = setTimeout(
+          () => void readHistory(request, before, earlier, Math.min(2 * delay, 30_000)),
+          delay,
+        );
+        if (earlier.size > previousSize) {
+          history = new Map([...history, ...earlier]);
+          from = {};
+          look();
+        }
+        return;
+      }
     }
-    if (pending !== request) return;
     pending = undefined;
     checked = request;
     look();
@@ -173,7 +197,7 @@ function createBoard(source: SessionSource, machine: string, mission: string): T
   function checkHistory() {
     if (!store) return;
     const { connection, rows } = store.missions();
-    if (pending && !isCurrent(pending)) pending = undefined;
+    if (pending && !isCurrent(pending)) stopHistory();
     if (connection === undefined) {
       checked = undefined;
       return;
@@ -218,7 +242,7 @@ function createBoard(source: SessionSource, machine: string, mission: string): T
       return () => {
         listeners.delete(listener);
         if (listeners.size) return;
-        pending = undefined;
+        stopHistory();
         for (const stop of stops) stop();
         stops = [];
       };

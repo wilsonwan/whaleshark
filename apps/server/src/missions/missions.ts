@@ -1306,10 +1306,13 @@ export class Missions {
     return this.#parts(id, [part])[0];
   }
 
+  #conversationGone(id: string, part: StoredPart): boolean {
+    return lostConversation(part) && !this.#starting.get(id)?.has(part.id);
+  }
+
   #listedParts(id: string, ids?: Iterable<string>): StoredPart[] {
     const parts = this.#parts(id, ids);
-    const starts = this.#starting.get(id);
-    const gone = parts.filter((part) => lostConversation(part) && !starts?.has(part.id));
+    const gone = parts.filter((part) => this.#conversationGone(id, part));
     if (!gone.length) return parts;
     const deleted = threadsDeletedWithFolder(
       this.#options.db,
@@ -1349,6 +1352,7 @@ export class Missions {
       const by = part.state === "done" ? resolver(rows.get(part.id)) : undefined;
       return {
         ...part,
+        state: !dismissed.has(part.id) && this.#conversationGone(id, part) ? "done" : part.state,
         thread: states.get(part.id),
         ...(rows.get(part.id)?.origin === "moved" && { isMovedIn: true }),
         ...((by === "person" || by === "quiet") && { resolvedBy: by }),
@@ -1951,9 +1955,7 @@ export class Missions {
     const dismissed = this.#store.dismissed(id, threads);
     const applies = (part: StoredPart, act: EditAct) =>
       ({
-        resolved:
-          part.state !== "done" &&
-          (!lostConversation(part) || !!this.#starting.get(id)?.has(part.id)),
+        resolved: part.state !== "done" && !this.#conversationGone(id, part),
         reopened: part.state === "done",
         dismissed: !dismissed.has(part.id),
         restored: dismissed.has(part.id),
@@ -2648,6 +2650,7 @@ export class Missions {
     const { title, icon, color, state, notify, seenAt, createdAt, updatedAt, archivedAt } = mission;
     const dismissed = this.#store.dismissed(id);
     const parts = this.#store.parts(id).filter((part) => !dismissed.has(part.id));
+    const done = parts.filter((part) => part.state === "done" || this.#conversationGone(id, part));
     const earlier = this.#store.old.count(id).done;
     const decisions = this.#store.decisions(id);
     this.#options.directory.put({
@@ -2659,7 +2662,7 @@ export class Missions {
         ...(color && { color }),
         state,
         session: this.#coordinator(id)?.session ?? null,
-        done: parts.filter((part) => part.state === "done").length + earlier,
+        done: done.length + earlier,
         total: parts.length + earlier,
         newDecisions: decisions.filter(({ differs, at }) => differs && at > seenAt).length,
         notify: noticeLevel(notify),
@@ -2692,7 +2695,15 @@ export class Missions {
       const owner = session.data.request && this.#owner(session.id);
       return owner?.mission === id ? [owner.part] : [];
     });
-    const waiting = [...this.#store.openAsks(id).map((ask) => this.#threadOf(ask)), ...requests];
+    const asked = this.#store.openAsks(id).map((ask) => this.#threadOf(ask));
+    const named = this.#store.partsOf(
+      id,
+      asked.filter((part) => part !== null),
+    );
+    const gone = new Set(
+      named.filter((part) => this.#conversationGone(id, part)).map((part) => part.id),
+    );
+    const waiting = [...asked.filter((part) => part === null || !gone.has(part)), ...requests];
     const parts = this.#failedParts(id);
     const failed = parts.size ? this.#threads.failed(id, parts) : [];
     return waiting.length + failed.filter((part) => !waiting.includes(part)).length;
