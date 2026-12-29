@@ -141,7 +141,7 @@ describe("the conversation that a command acts on", () => {
     await waitFor(() => expect(document.activeElement?.closest("[role=dialog]")).toBeTruthy());
     expect(current()).toBe("laptop");
     await user.keyboard("{Escape}");
-    await user.click(screen.getByRole("tab", { name: /^Rules/ }));
+    await user.click(screen.getByRole("tab", { name: "Context" }));
     expect(current()).toBe("laptop");
   });
 

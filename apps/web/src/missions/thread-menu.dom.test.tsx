@@ -457,7 +457,7 @@ describe("resolving", () => {
     );
     await resolveRow(app, "names");
     await failure();
-    await app.user.click(pane().getByRole("tab", { name: /^Rules/ }));
+    await app.user.click(pane().getByRole("tab", { name: "Context" }));
     expect(failures()).toHaveLength(1);
     await app.user.click(pane().getByRole("tab", { name: /^Threads/ }));
     await app.user.click(row("tray"));
