@@ -1,12 +1,15 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -23,12 +26,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.text
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.Question
@@ -46,6 +51,52 @@ internal fun PendingRequest.takesWords(question: Question) =
     question.written &&
         (writes || question.options.isEmpty() || responses.singleOrNull()?.written?.empty == false)
 
+private const val ADVICE = "(recommended)"
+
+/** What an app shows of the [label] of a choice, and whether the agent advises that choice. */
+internal class ChoiceWords(val label: String, val advised: Boolean) {
+    /** What a screen reader says of it before the explanation. */
+    val spoken = revealHidden(label).text + if (advised) "\nRecommended" else ""
+}
+
+/** Takes the advice of the agent out of the end of a [label]. The answer needs the whole label. */
+internal fun choiceWords(label: String): ChoiceWords {
+    val end = label.trimEnd()
+    val words = if (end.endsWith(ADVICE, true)) end.dropLast(ADVICE.length).trimEnd() else ""
+    return if (words.isEmpty()) ChoiceWords(label, false) else ChoiceWords(words, true)
+}
+
+/** What a choice says, with the mark of an advised one beside it, or below it without room. */
+@Composable
+internal fun ChoiceLabel(
+    words: ChoiceWords,
+    color: Color = Color.Unspecified,
+    fill: Color = fillColor(),
+) {
+    val shown = remember(words.label) { revealHidden(words.label) }
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            shown,
+            Modifier.clearAndSetSemantics { text = shown },
+            color = color,
+            inlineContent = marks,
+        )
+        if (words.advised)
+            Text(
+                "Recommended",
+                Modifier.background(fill, CircleShape)
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                    .testTag("recommended"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelSmall,
+            )
+    }
+}
+
 /** One answer in a row of its own, which a press gives. */
 @Composable
 internal fun Choice(
@@ -56,7 +107,7 @@ internal fun Choice(
     sending: Boolean,
     choose: () -> Unit,
 ) {
-    val words = remember(label) { revealHidden(label) }
+    val words = remember(label) { choiceWords(label) }
     val more = remember(description) { description?.let(::revealHidden) }
     val colors = MaterialTheme.colorScheme
     Row(
@@ -66,24 +117,21 @@ internal fun Choice(
             .clickable(enabled, role = Role.Button, onClick = choose)
             .testTag(tag)
             .semantics(mergeDescendants = true) {
-                contentDescription = listOfNotNull(words, more).joinToString("\n") { it.text }
+                contentDescription = listOfNotNull(words.spoken, more?.text).joinToString("\n")
                 if (sending) stateDescription = "Sending the answer."
             }
             .padding(vertical = 8.dp),
         Arrangement.spacedBy(12.dp),
         Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(
+        Column(Modifier.weight(1f).clearAndSetSemantics {}) {
+            ChoiceLabel(
                 words,
-                Modifier.clearAndSetSemantics {},
-                color = if (enabled || sending) colors.onSurface else colors.onSurfaceVariant,
-                inlineContent = marks,
+                if (enabled || sending) colors.onSurface else colors.onSurfaceVariant,
             )
             if (more != null)
                 Text(
                     more,
-                    Modifier.clearAndSetSemantics {},
                     color = colors.onSurfaceVariant,
                     inlineContent = marks,
                     style = MaterialTheme.typography.bodyMedium,

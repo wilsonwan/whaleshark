@@ -274,7 +274,7 @@ private fun RequestCard(cards: ChatCards, face: CardFace, rest: CardRest, named:
                             Modifier.whileWriting(cards, key),
                             Arrangement.spacedBy(12.dp),
                         ) {
-                            RequestBody(details, request)
+                            RequestBody(details, request, inProject = true)
                         }
                     else for (question in asked.questions) Revealed(question.text)
                 asked != null && request != null -> RequestBody(asked, request)
@@ -536,7 +536,8 @@ private fun ItemContent.Request.answerLine(): String? {
     else given.singleOrNull()?.words().orEmpty().joinToString().oneLine()
 }
 
-private fun QuestionAnswer.words() = chosen + listOfNotNull(written) + attachments.map { it.name }
+private fun QuestionAnswer.words() =
+    chosen.map { choiceWords(it).label } + listOfNotNull(written) + attachments.map { it.name }
 
 /** A question that is over, on two lines that open to all of it. */
 @Composable
@@ -651,7 +652,10 @@ private fun WholeAnswer(cards: ChatCards, face: CardFace, record: ItemContent.Re
                             Icon(LineIcons.check, contentDescription = null, Modifier.size(20.dp))
                     }
                     Column {
-                        Revealed(option.label)
+                        ChoiceLabel(
+                            remember(option) { choiceWords(option.label) },
+                            fill = MaterialTheme.colorScheme.surface,
+                        )
                         option.description?.let { Explained(it) }
                     }
                 }

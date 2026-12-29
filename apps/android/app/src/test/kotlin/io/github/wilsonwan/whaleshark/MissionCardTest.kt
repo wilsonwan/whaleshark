@@ -737,4 +737,130 @@ class MissionCardTest : MissionCardFixture() {
         inCard(panel, "send-answer").assertIsNotEnabled()
         inCard(panel, "write-answer").assertDoesNotExist()
     }
+
+    private val easy = "Easy to see"
+    private val advised = "Green\nRecommended\n$easy"
+
+    private fun shown(within: String, text: String) =
+        compose
+            .onAllNodes(
+                hasText(text) and hasAnyAncestor(hasTestTag(within)),
+                useUnmergedTree = true,
+            )
+            .fetchSemanticsNodes()
+            .size
+
+    @Test
+    fun theAdvisedChoiceOfAQuestionHasAMark() = runTest {
+        val fake = open(chat)
+        openChat()
+        val green = "Green (recommended)"
+        val colour =
+            question("Which colour?", choice(green, easy), choice("(Recommended)"), choice("Blue"))
+        fake.asks("one", "cart", questions(colour))
+        rest()
+        val one = card("one")
+        fun marked(within: String) {
+            assertEquals(advised, heardOf(within, "pick-0"))
+            assertEquals("(Recommended)", heardOf(within, "pick-1"))
+            assertEquals("Blue", heardOf(within, "pick-2"))
+        }
+        marked(one)
+        press(one, "card-open")
+        rest()
+        marked(panel)
+        go("back")
+        rest()
+        go("project-overview")
+        rest()
+        marked(panel)
+        press(panel, "pick-0")
+        rest()
+        assertEquals(listOf(listOf(listOf(green))), fake.chosenIn("one"))
+        go("back")
+        rest()
+        assertTrue(heardOf(one, "card-done").endsWith("Which colour? Answered: Green"))
+        press(one, "card-done")
+        assertEquals(1, shown(one, "Recommended"))
+        assertEquals(1, shown(one, "(Recommended)"))
+    }
+
+    @Test
+    fun theAdvisedChoicesOfSeveralQuestionsHaveAMark() = runTest {
+        val fake = open(chat)
+        openChat()
+        val colours =
+            question(
+                "Which colours?",
+                choice("Green (Recommended)", easy),
+                choice("Blue"),
+                multiple = true,
+            )
+        val tone = question("How loud?", choice("Quiet(RECOMMENDED) "), written = false)
+        fake.asks("one", "cart", questions(colours, tone))
+        rest()
+        fun marked(within: String) {
+            assertEquals(advised, heardOf(within, "option-0-0"))
+            assertEquals("Blue", heardOf(within, "option-0-1"))
+            assertEquals("Quiet\nRecommended", heardOf(within, "option-1-0"))
+            assertEquals(1, shown(within, "Green"))
+            assertEquals(2, shown(within, "Recommended"))
+        }
+        marked(card("one"))
+        go("project-overview")
+        rest()
+        marked(panel)
+        go("back")
+        rest()
+        press(card("one"), "card-open")
+        rest()
+        marked(panel)
+        for (option in listOf("option-0-0", "option-1-0")) {
+            inCard(panel, option).performScrollTo()
+            press(panel, option)
+        }
+        press(panel, "send-answer")
+        rest()
+        assertEquals(
+            listOf(listOf(listOf("Green (Recommended)"), listOf("Quiet(RECOMMENDED) "))),
+            fake.chosenIn("one"),
+        )
+    }
+
+    @Test
+    fun theAdvisedChoiceOfTheCoordinatorHasAMark() = runTest {
+        val fake = open(chat)
+        openChat()
+        fun blue(name: String) =
+            wish(name, "Which blue?", choices = listOf("Dark (Recommended)", "Light"), at = now)
+        fun first(name: String) = "ask-choice-${id(name)}-0"
+        fake.wants(blue("here"))
+        settle()
+        pass(1000)
+        rest()
+        assertEquals("Dark\nRecommended", heardOf(askCard("here"), first("here")))
+        press(askCard("here"), first("here"))
+        fake.wants(blue("there"))
+        settle()
+        go("project-overview")
+        pass(1000)
+        rest()
+        tag(first("there")).assert(hasText("Dark")).assert(hasText("Recommended")).performClick()
+        settle()
+        assertEquals(
+            List(2) { JsonPrimitive("Dark (Recommended)") },
+            fake.said().map { it["text"] },
+        )
+    }
+
+    @Test
+    fun theAdviceIsTakenOutOfTheEndOfALabel() {
+        fun words(label: String) = choiceWords(label).let { it.label to it.advised }
+        assertEquals("Green" to true, words("Green (Recommended)"))
+        assertEquals("Green" to true, words("Green(RECOMMENDED)  "))
+        assertEquals("(Recommended) Green" to false, words("(Recommended) Green"))
+        assertEquals("Green, recommended" to false, words("Green, recommended"))
+        assertEquals(" (recommended)" to false, words(" (recommended)"))
+        assertEquals("" to false, words(""))
+    }
 }

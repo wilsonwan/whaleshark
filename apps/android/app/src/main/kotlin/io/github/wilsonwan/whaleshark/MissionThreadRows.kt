@@ -48,6 +48,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
@@ -412,12 +413,13 @@ private fun AskRow(view: MissionView, item: ThreadItem.Asked) {
                     onClick = look,
                 )
             for ((index, choice) in ask.choices.withIndex()) Action(
-                choice,
                 "ask-choice-${ask.id}-$index",
-                enabled = canAnswer,
-                look = if (index == 0 && !ask.look) Look.FILLED else Look.TONAL,
+                canAnswer,
+                if (index == 0 && !ask.look) Look.FILLED else Look.TONAL,
+                Modifier,
+                { answer(choice) },
             ) {
-                answer(choice)
+                AskChoice(choice)
             }
             if (ask.look && ask.choices.isEmpty())
                 Action(
@@ -430,6 +432,18 @@ private fun AskRow(view: MissionView, item: ThreadItem.Asked) {
                 }
         }
         AskWords(ask, view.threads.words, canAnswer, Modifier.padding(top = 4.dp), ::answer)
+    }
+}
+
+@Composable
+private fun AskChoice(choice: String) {
+    val words = remember(choice) { choiceWords(choice) }
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(words.label, textAlign = TextAlign.Center)
+        if (words.advised) Text("Recommended", style = MaterialTheme.typography.labelSmall)
     }
 }
 

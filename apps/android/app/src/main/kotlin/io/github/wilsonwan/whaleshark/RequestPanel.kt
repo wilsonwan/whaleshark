@@ -510,7 +510,14 @@ internal fun RequestBody(
         }
         is RequestDetails.Questions ->
             details.questions.forEachIndexed { index, question ->
-                QuestionGroup(request, question, index, request.responses[index], !request.busy) {
+                QuestionGroup(
+                    request,
+                    question,
+                    index,
+                    request.responses[index],
+                    !request.busy,
+                    inProject,
+                ) {
                     request.update(index, it)
                 }
             }
@@ -810,6 +817,7 @@ private fun QuestionGroup(
     index: Int,
     response: Response,
     enabled: Boolean,
+    inProject: Boolean,
     update: ((Response) -> Response) -> Unit,
 ) {
     QuestionBox(
@@ -821,7 +829,10 @@ private fun QuestionGroup(
             Explained("Choose one or more")
         for ((i, option) in question.options.withIndex()) {
             val selected = option.label in response.selected
-            val label = remember(option) { revealHidden(option.label) }
+            val words =
+                remember(option, inProject) {
+                    if (inProject) choiceWords(option.label) else ChoiceWords(option.label, false)
+                }
             val description = remember(option) { option.description?.let(::revealHidden) }
             if (i > 0) HorizontalDivider()
             val choose = { update { it.choose(option.label, question.multiple) } }
@@ -837,18 +848,14 @@ private fun QuestionGroup(
                     .then(action)
                     .semantics {
                         contentDescription =
-                            listOfNotNull(label, description).joinToString("\n") { it.text }
+                            listOfNotNull(words.spoken, description?.text).joinToString("\n")
                     },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (question.multiple) Checkbox(selected, null, enabled = enabled)
                 else RadioButton(selected, null, enabled = enabled)
                 Column(Modifier.padding(start = 12.dp, top = 6.dp, bottom = 6.dp)) {
-                    Text(
-                        label,
-                        Modifier.clearAndSetSemantics { text = label },
-                        inlineContent = marks,
-                    )
+                    ChoiceLabel(words)
                     description?.let {
                         Text(
                             it,
