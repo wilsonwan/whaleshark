@@ -75,7 +75,7 @@ interface View {
   state: State;
   pending?: string;
   attempted?: string;
-  retryIPv6?: () => true | undefined;
+  retryFamily?: () => true | undefined;
   committed?: number;
   address: string;
   title: string;
@@ -497,7 +497,7 @@ export function browsers(
     row.reading?.cancel();
     row.document = undefined;
     row.action?.navigation(url);
-    row.retryIPv6 = undefined;
+    row.retryFamily = undefined;
     row.pending = url;
     row.attempted = attempted;
     row.placement?.place(null);
@@ -539,20 +539,11 @@ export function browsers(
     });
   }
   function retryConnection(row: View, code: unknown) {
-    if (row.state !== "loading" || !row.retryIPv6) return;
-    const result = row.choice.streamResult?.();
-    if (result) return result === "connect_failed" && row.retryIPv6();
-    if (code === -102 || code === "ERR_CONNECTION_REFUSED") return row.retryIPv6();
-    if (!row.choice.serverOrigin) return;
-    switch (code) {
-      case -100:
-      case -101:
-      case -324:
-      case "ERR_CONNECTION_CLOSED":
-      case "ERR_CONNECTION_RESET":
-      case "ERR_EMPTY_RESPONSE":
-        return row.retryIPv6();
-    }
+    if (row.state !== "loading" || !row.retryFamily) return;
+    const refused = row.choice.serverOrigin
+      ? row.choice.streamResult?.() === "connect_failed"
+      : code === -102 || code === "ERR_CONNECTION_REFUSED";
+    if (refused) return row.retryFamily();
   }
   function loadAddress(row: View, wc: WebContents, url: string) {
     const load = row.load;
@@ -646,7 +637,7 @@ export function browsers(
     });
     wc.on("will-redirect", (e) => {
       if (e.isMainFrame && allowed(row, e.url)) {
-        row.retryIPv6 = undefined;
+        row.retryFamily = undefined;
         row.pending = e.url;
       }
     });
@@ -764,12 +755,9 @@ export function browsers(
       throw new BrowserReadError("not_allowed");
     if (closed || signal.aborted) throw new BrowserReadError();
     const address = new URL(url);
+    const automatic = address.hostname === "localhost";
     const old = live.get(key(target, true));
-    if (
-      address.hostname === "localhost" &&
-      old?.agentPage?.generation === generation &&
-      old.choice.serverOrigin
-    )
+    if (automatic && old?.agentPage?.generation === generation && old.choice.serverOrigin)
       address.hostname = new URL(old.choice.serverOrigin).hostname;
     const choice = await forwards.selectAgent(target, connection, address.href, signal);
     if (!choice) throw new BrowserReadError();
@@ -782,20 +770,20 @@ export function browsers(
       if (!choice.browser || closed || signal.aborted || !choice.current())
         throw new BrowserReadError();
       signal.addEventListener("abort", cancel, { once: true });
-      return await new Promise<BrowserOpenResult>((loaded, failed) => {
-        page.opening = { loaded, failed };
+      const result = await new Promise<BrowserOpenResult | "retry">((resolve, failed) => {
+        page.opening = { loaded: resolve, failed };
         const row = loadPage(target, choice, url, page);
         if (!row) throw new BrowserReadError();
-        if (choice.serverOrigin && address.hostname === "localhost")
-          row.retryIPv6 = () => {
+        if (choice.serverOrigin && automatic)
+          row.retryFamily = () => {
             if (!page.opening || row.sharing !== "shared") return;
             page.opening = undefined;
             end(row, "empty", "retry");
-            address.hostname = "[::1]";
-            loaded(openAgent(target, connection, agent, { ...params, url: address.href }, signal));
+            resolve("retry");
             return true;
           };
       });
+      if (result !== "retry") return result;
     } catch (error) {
       cancel();
       throw error;
@@ -804,6 +792,8 @@ export function browsers(
       signal.removeEventListener("abort", cancel);
       if (live.get(key(target, true))?.choice !== choice) choice.release?.();
     }
+    address.hostname = address.hostname === "[::1]" ? "127.0.0.1" : "[::1]";
+    return openAgent(target, connection, agent, { ...params, url: address.href }, signal);
   }
   function loadPage(target: Target, choice: Choice, text: string, page?: AgentPage) {
     const port = pagePort(choice.url);
@@ -845,7 +835,7 @@ export function browsers(
         old.agentPage = page;
         old.action?.cancel();
         navigate(old, choice.url.href, text);
-        if (automatic && !keepIPv6) old.retryIPv6 = retry;
+        if (automatic && !keepIPv6) old.retryFamily = retry;
         return old;
       }
       if (page && samePage && old.agentPage) {
@@ -888,7 +878,7 @@ export function browsers(
     live.set(id, row);
     choice.signal.addEventListener("abort", row.retire, { once: true });
     start(row, choice.url.href, text);
-    if (automatic && !keepIPv6) row.retryIPv6 = retry;
+    if (automatic && !keepIPv6) row.retryFamily = retry;
     if (page) {
       share(row, page.agent, true);
       if (!row.withdraw) {

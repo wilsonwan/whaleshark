@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
 import { EventEmitter, once } from "node:events";
+import { duplexPair, PassThrough } from "node:stream";
 import { setImmediate as tick } from "node:timers/promises";
 import type { BrowserActInput } from "@whaleshark/protocol";
 import type { BrowserWindow } from "electron";
@@ -11,7 +12,10 @@ import { Socket, type Server } from "node:net";
 import { platformFor } from "../platform";
 import type { ServerConnection } from "../server-connection";
 import type { BrowserShares, FilmedLine, Filmer } from "./shares";
+import { sshTransport, type SshCarrierDeps } from "../ssh/carrier";
+import type { SshLinks } from "../ssh/link";
 import type { MachineRegistry } from "../ssh/machines";
+import { entry, fakeSpawn } from "../ssh/test-support";
 
 const origin = "http://127.0.0.1:5050";
 const target = { machine: "local", session: "abc", route: 1 };
@@ -839,6 +843,30 @@ function sessionBrowser(local = false, ssh = false) {
     browser: shared.browser,
   };
   const direct = { ...connection, machine: target.machine };
+  const commands: SshLinks["commands"] = new WeakMap();
+  const { spawn, spawned } = fakeSpawn();
+  if (ssh) {
+    const deps: SshCarrierDeps = {
+      env: {},
+      log: vi.fn(),
+      entry: () => ({ ...entry, id: scope.machine }),
+      control: () => ({ ok: true, path: "test.ctl" }),
+      hint: async () => undefined,
+      openssh: async () => ({ ok: true }),
+      live: () => true,
+      trackForward: async (child) => {
+        await once(child, "close");
+      },
+      spawn: ((...args: Parameters<typeof spawn>) => {
+        const child = spawn(...args);
+        Object.assign(child, { stdin: new PassThrough(), stdout: new PassThrough() });
+        return child;
+      }) as typeof spawn,
+    };
+    commands.set(connection as unknown as ServerConnection, (run) =>
+      run({ ...deps, transport: sshTransport(deps) }, true),
+    );
+  }
   const signal = new AbortController().signal;
   let changed!: () => void;
   const registry = {
@@ -874,7 +902,7 @@ function sessionBrowser(local = false, ssh = false) {
   const win = fakeWindow();
   const forwards = new Forwards({
     registry: registry as unknown as MachineRegistry,
-    commands: new WeakMap(),
+    commands,
     platform: platformFor(local || ssh ? "linux" : "win32"),
     server: () => bind() as unknown as Server,
     log: vi.fn(),
@@ -901,14 +929,49 @@ function sessionBrowser(local = false, ssh = false) {
     await tick();
     return server;
   }
-  async function stream(result: "ok" | "connect_failed") {
+  async function stream(result: "ok" | "empty" | "connect_failed") {
+    if (ssh) {
+      const [client, socket] = duplexPair();
+      listeners
+        .at(-1)!
+        .emit("connection", Object.assign(socket, { destroySoon: () => socket.destroy() }));
+      await tick();
+      const { child, args } = spawned.at(-1)!;
+      const sent = once(child.stdin, "data");
+      client.write("GET /preview HTTP/1.0\r\n\r\n");
+      await sent;
+      const output = child.stdout as unknown as PassThrough;
+      if (result === "ok") {
+        client.resume();
+        output.write("HTTP/1.0 200 OK\r\n\r\nPreview");
+      }
+      output.end();
+      await tick();
+      if (result !== "ok") expect(socket.writableEnded).toBe(false);
+      child.end(result === "connect_failed" ? 255 : 0);
+      client.destroy();
+      await tick();
+      const address = args[args.indexOf("-W") + 1];
+      return address === "[::1]:5050" ? 6 : address === "127.0.0.1:5050" ? 4 : undefined;
+    }
     openPortForward.mockImplementationOnce((_session, _port, endpoint) => {
       queueMicrotask(() => endpoint.destroy());
-      return { result: Promise.resolve(result), reset: vi.fn() };
+      return { result: Promise.resolve(result === "empty" ? "ok" : result), reset: vi.fn() };
     });
     listeners.at(-1)!.emit("connection", new Socket());
     await tick();
     return openPortForward.mock.calls.at(-1)![3];
+  }
+  async function retryFrom(family: 4 | 6) {
+    const failed = contents.at(-1)!;
+    const count = contents.length;
+    expect(await stream("connect_failed")).toBe(family);
+    failed.emit("did-fail-load", {}, -324, "ERR_EMPTY_RESPONSE", failed.url, true);
+    await vi.waitFor(() => expect(contents).toHaveLength(count + 1));
+    const other = family === 4 ? 6 : 4;
+    expect(await list()).toMatchObject({ rows: [{ remote: 5050, family: other }] });
+    expect(await stream("ok")).toBe(other);
+    contents.at(-1)!.finish();
   }
   return {
     scope,
@@ -921,6 +984,7 @@ function sessionBrowser(local = false, ssh = false) {
     listeners,
     list,
     stream,
+    retryFrom,
     preview,
   };
 }
@@ -960,21 +1024,13 @@ test("a remote agent preview reopened by its returned address keeps its view and
 test.each([false, true])(
   "a remote agent preview retries IPv6 and keeps the successful family (multiplexed SSH %s)",
   async (ssh) => {
-    const { preview, list, listeners, stream } = sessionBrowser(false, ssh);
+    const { preview, list, listeners, retryFrom } = sessionBrowser(false, ssh);
     const first = preview();
     await tick();
     expect(await list()).toMatchObject({ rows: [{ remote: 5050, family: 4 }] });
-    if (!ssh) expect(await stream("connect_failed")).toBe(4);
-    const failed = contents[0]!;
-    failed.emit("did-fail-load", {}, -324, "ERR_EMPTY_RESPONSE", failed.url, true);
     await Promise.all([
       expect(first).resolves.toMatchObject({ url: "http://[::1]:5050/preview" }),
-      vi
-        .waitFor(() => expect(contents).toHaveLength(2))
-        .then(async () => {
-          if (!ssh) expect(await stream("ok")).toBe(6);
-          contents[1]!.finish();
-        }),
+      retryFrom(4),
     ]);
     expect(await list()).toMatchObject({ rows: [{ remote: 5050, family: 6 }] });
     for (const address of [(await first).url, "http://localhost:5050/preview"]) {
@@ -989,18 +1045,73 @@ test.each([false, true])(
   },
 );
 
-test("a remote agent preview stays on IPv4 when the service connects but returns no data", async () => {
-  const { preview, listeners, stream } = sessionBrowser();
-  const first = preview();
-  await tick();
-  expect(await stream("ok")).toBe(4);
-  const failed = contents[0]!;
-  failed.emit("did-fail-load", {}, -324, "ERR_EMPTY_RESPONSE", failed.url, true);
-  await Promise.all([
-    expect(first).rejects.toMatchObject({ code: "browser_unavailable" }),
-    tick().then(() => expect(listeners).toHaveLength(1)),
-  ]);
-});
+test.each(["server", "SSH", "personal SSH forward"])(
+  "a remote agent preview stays on IPv4 when the service connects but returns no data over %s",
+  async (via) => {
+    const { preview, listeners, stream, list, manager, scope } = sessionBrowser(
+      false,
+      via !== "server",
+    );
+    const personal = via === "personal SSH forward";
+    if (personal)
+      await manager.request({ ...scope, action: "create", remote: 5050, connection: 1 });
+    const first = preview();
+    await tick();
+    expect(await stream("connect_failed")).toBe(4);
+    expect(await stream("empty")).toBe(4);
+    const snapshot = await list();
+    expect(snapshot).toMatchObject({ rows: [{ remote: 5050, reason: null }] });
+    if (personal) expect(snapshot).not.toHaveProperty("rows.0.family");
+    else expect(snapshot).toHaveProperty("rows.0.family", 4);
+    const failed = contents[0]!;
+    failed.emit("did-fail-load", {}, -324, "ERR_EMPTY_RESPONSE", failed.url, true);
+    await Promise.all([
+      expect(first).rejects.toMatchObject({ code: "browser_unavailable" }),
+      tick().then(() => expect(listeners).toHaveLength(1)),
+    ]);
+    expect(await list()).toMatchObject({ rows: personal ? [{ state: "open" }] : [] });
+  },
+);
+
+test.each([false, true])(
+  "a remote agent preview follows localhost across a server restart (multiplexed SSH %s)",
+  async (ssh) => {
+    const { preview, stream, retryFrom } = sessionBrowser(false, ssh);
+    const first = preview();
+    await tick();
+    expect(await stream("ok")).toBe(4);
+    contents[0]!.finish();
+    await expect(first).resolves.toMatchObject({ url: opened.url });
+    for (const family of [4, 6] as const) {
+      const current = contents.at(-1);
+      const next = preview("http://localhost:5050/next");
+      await tick();
+      expect(contents.at(-1)).toBe(current);
+      const host = family === 4 ? "[::1]" : "127.0.0.1";
+      await Promise.all([
+        expect(next).resolves.toMatchObject({ url: `http://${host}:5050/next` }),
+        retryFrom(family),
+      ]);
+    }
+  },
+);
+
+test.each([
+  [opened.url, "connect_failed"],
+  ["http://localhost:5050/preview", undefined],
+] as const)(
+  "a remote agent preview does not switch families for %s with forwarding result %s",
+  async (url, result) => {
+    const { preview, stream, listeners } = sessionBrowser();
+    const pending = preview(url);
+    await tick();
+    if (result) expect(await stream(result)).toBe(4);
+    const failed = contents[0]!;
+    failed.emit("did-fail-load", {}, -324, "ERR_EMPTY_RESPONSE", failed.url, true);
+    await expect(pending).rejects.toMatchObject({ code: "browser_unavailable" });
+    expect(listeners).toHaveLength(1);
+  },
+);
 
 test("a localhost page gets the only connection accepted by an IPv4 server", async () => {
   const server = createServer((_req, res) => res.end("First connection"));

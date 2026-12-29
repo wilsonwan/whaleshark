@@ -45,7 +45,8 @@ interface Forward extends Target {
   local: number | null;
   status: State;
   retire: () => void;
-  agentUses?: number;
+  personal: boolean;
+  agentUses: number;
 }
 interface Options {
   registry: MachineRegistry;
@@ -248,7 +249,7 @@ export class Forwards {
       );
     };
     if (!current()) return;
-    if (record && !forAgent) record.agentUses = undefined;
+    if (record && !forAgent) record.personal = true;
     const url = parsed ?? new URL("http://localhost:" + actual);
     if (!local) url.hostname = "127.0.0.1";
     return {
@@ -285,12 +286,12 @@ export class Forwards {
     );
     const record = [...this.#records].find((r) => r.id === id && same(r, scope));
     if (!record) return;
-    if (record.agentUses !== undefined) record.agentUses++;
+    record.agentUses++;
     let released = false;
     const release = () => {
       if (released) return;
       released = true;
-      if (record.agentUses !== undefined && --record.agentUses === 0) this.#remove(record);
+      if (--record.agentUses === 0 && !record.personal) this.#remove(record);
     };
     if (record.status.state === "starting")
       await new Promise<void>((resolve) => {
@@ -367,7 +368,7 @@ export class Forwards {
             (forAgent && family === 4 && !r.family && !this.#byServer(connection))),
       );
       if (existing) {
-        if (!forAgent) existing.agentUses = undefined;
+        if (!forAgent) existing.personal = true;
         if (existing.status.state === "failed")
           this.#start(existing, input.connection, undefined, forAgent);
         return existing.id;
@@ -376,7 +377,8 @@ export class Forwards {
       const retire = () => this.#remove(record);
       const record: Forward = {
         ...scope,
-        agentUses: forAgent ? 0 : undefined,
+        personal: !forAgent,
+        agentUses: 0,
         id: this.#next++,
         remote: input.remote,
         family,
@@ -469,7 +471,7 @@ export class Forwards {
     record: Forward,
     connection: number,
     port = record.local ?? (record.remote >= 1024 ? record.remote : 0),
-    forAgent = record.agentUses !== undefined,
+    forAgent = !record.personal,
   ) {
     const occupied = (value: number) => forAgent && this.#options.usesLocalPort?.(value);
     if (port && occupied(port)) port = 0;
@@ -558,6 +560,7 @@ export class Forwards {
       session: record.session,
       remote: record.remote,
       ipv6: record.family === 6,
+      agentPreview: record.agentUses > 0,
       signal,
       current,
       report,
