@@ -50,7 +50,7 @@ import type { LimitSettings } from "../usage/continuations.ts";
 import { missionUsageReport } from "../usage/mission-report.ts";
 import { activeWatches, saveWatch } from "../watch-state.ts";
 import { startMode, withPassedFiles, type StoredFiles } from "../tools/session-tools.ts";
-import { longestNewsQuietMs, newsQuietMs, tellable } from "./hold.ts";
+import { isEnd, longestNewsQuietMs, newsQuietMs, tellable } from "./hold.ts";
 import { instructionsVersion, leftThreads, newInstructions } from "./instructions.ts";
 import { LeftThreads, type AskedStart } from "./left-threads.ts";
 import { hasLeftToSee, saysNothingOfFiles, staysOpen } from "./left-to-see.ts";
@@ -58,6 +58,7 @@ import { Members } from "./members.ts";
 import { modelLine, type ModelChoice } from "./model-line.ts";
 import { filesNamed, namedNote, namesIn, threadsNamed, type SentWords } from "./named.ts";
 import { folderNamed } from "./named-folder.ts";
+import { NewsFiles, type ToldSession } from "./news-files.ts";
 import { PlanRoom } from "./old-parts.ts";
 import { personMessage } from "./person-message.ts";
 import { PlainAsks } from "./plain-asks.ts";
@@ -172,6 +173,7 @@ interface Options {
   /** Ends the notices about the sessions of a mission. */
   quieted: (mission: string) => void;
   library: LibraryOptions;
+  newsFiles: Pick<ConstructorParameters<typeof NewsFiles>[0], "files" | "folder">;
   projects: ConstructorParameters<typeof Suggestions>[0]["projects"];
   attachments: StoredFiles;
   undoStart: (session: string) => Promise<void>;
@@ -233,6 +235,7 @@ export class Missions {
   #quiet: QuietWeeks;
   #untold: Untold;
   #telling: Telling;
+  #newsFiles: NewsFiles;
   #left: LeftThreads;
   #rules: RuleChanges;
   #plainAsks: PlainAsks;
@@ -289,6 +292,7 @@ export class Missions {
     });
     this.#untold = new Untold(this.#store);
     this.#telling = new Telling(options.db);
+    this.#newsFiles = new NewsFiles({ ...options, ...options.newsFiles });
     this.#left = new LeftThreads(options.db);
     this.#plainAsks = new PlainAsks({
       store: this.#store,
@@ -571,6 +575,7 @@ export class Missions {
     this.#pauses.removed(session);
     this.#forget(session);
     this.#plainAsks.end(member.mission, session);
+    this.#telling.forgetFiles(session);
     this.#touch(member.mission);
     if (member.part !== null) this.#arm(member.mission);
     if (member.part === null) {
@@ -2683,7 +2688,17 @@ export class Missions {
       log(`Gave the coordinator ${session} a fresh conversation`);
     if (!this.#closed && this.#isFirstTurnDue(this.#store.get(id)))
       return this.#sendFirstTurn(id, session);
-    const free = this.#look(this.#store.get(id));
+    const found = await this.#newsFiles.find(
+      this.#endedThreads(this.#store.news(id)).map(({ session: from }) => ({
+        session: from,
+        items: this.#newest(from),
+        told: this.#telling.filesTold(from),
+      })),
+      (path) => sessions.scrubCheck(session, path) === path,
+    );
+    const current = this.#store.find(id);
+    if (!current || current.archivedAt !== null || isPaused(current)) return;
+    const free = this.#look(current);
     const isTold = isAsked && !runs(this.#data(session)?.state);
     const news = isTold ? this.#store.news(id) : free;
     const wait = news.length ? this.#wait(this.#store.get(id)) : undefined;
@@ -2718,17 +2733,33 @@ export class Missions {
       if (from !== null && part && title !== undefined)
         threads.set(part, this.#mention(session, { id: part, title }, from));
     }
+    const named = [...threads.values()].slice(0, maxThreadMentions);
+    const ended = this.#endedThreads(entries).filter(({ thread }) =>
+      named.some(({ id }) => id === thread),
+    );
     const counts: MissionNews = {
       reported: new Set(entries.flatMap(({ session }) => session ?? [])).size,
       merged: entries.filter(({ kind }) => kind === "merged").length,
       decided: this.#store.decisions(id).filter(({ at }) => at > this.#store.get(id).toldAt).length,
-      ...(threads.size && { threads: [...threads.values()].slice(0, maxThreadMentions) }),
+      ...(named.length && { threads: named }),
+      ...found?.of(ended, named),
     };
     await this.#send(session, text, counts, () => {
       const partOf = (from: string) => this.#members.get(from)?.part;
-      this.#telling.deliver(session, id, entries, partOf, clock.now());
+      this.#telling.deliver(session, id, entries, partOf, clock.now(), found?.places(ended));
     });
     log(`Told the coordinator ${session} ${entries.length} news`);
+  }
+
+  /** The sessions of threads whose end is in the news and that rest, each once. */
+  #endedThreads(news: readonly News[]): ToldSession[] {
+    const ended = new Set(
+      news.flatMap((one) => (isEnd(one) || one.kind === "failed" ? (one.session ?? []) : [])),
+    );
+    return [...ended].flatMap((session) => {
+      const thread = this.#members.get(session)?.part;
+      return thread == null || runs(this.#data(session)?.state) ? [] : { session, thread };
+    });
   }
 
   async #send(session: string, text: string, news: MissionNews, accepted = () => {}) {

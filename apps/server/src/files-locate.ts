@@ -2,7 +2,8 @@ import { posix } from "node:path";
 
 const slashed = (path: string) => path.replaceAll("\\", "/");
 
-function inside(name: string, root: string): string | undefined {
+/** The path from `root` of what a name means, or undefined for the root itself and for anything outside. */
+export function pathInside(name: string, root: string): string | undefined {
   const plain = slashed(name);
   const rooted = plain.startsWith("/") || /^[A-Za-z]:\//.test(plain);
   const base = rooted ? `${slashed(root).replace(/\/+$/, "")}/` : "";
@@ -24,7 +25,7 @@ export function locate(
   root: string,
   complete = true,
 ): Array<string | null> {
-  const wanted = names.map((name) => inside(name, root));
+  const wanted = names.map((name) => pathInside(name, root));
   const byLastPart = new Map<string, string[]>();
   for (const name of wanted) if (name !== undefined) byLastPart.set(lastPart(name), []);
   for (const path of paths) byLastPart.get(lastPart(path))?.push(path);
