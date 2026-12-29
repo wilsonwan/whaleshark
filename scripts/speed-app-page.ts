@@ -94,8 +94,7 @@ export const timed = () => (window as Watched).timed!;
 export function watchChanges() {
   const messages = new Set<string>();
   const rows = new Set<string>();
-  const note = (node: Node) => {
-    const element = node instanceof Element ? node : node.parentElement;
+  const note = (element: Element | null) => {
     const message = element?.closest('[aria-label="Conversation"] [data-seq]');
     if (message) messages.add(message.getAttribute("data-seq")!);
     const row = element?.closest('aside[aria-label="Overview"] li');
@@ -103,8 +102,12 @@ export function watchChanges() {
   };
   const observer = new MutationObserver((changes) => {
     for (const { target, addedNodes } of changes) {
-      note(target);
-      for (const node of addedNodes) note(node);
+      note(target instanceof Element ? target : target.parentElement);
+      for (const node of addedNodes) {
+        if (!(node instanceof Element)) continue;
+        note(node);
+        for (const inside of node.querySelectorAll("[data-seq], li")) note(inside);
+      }
     }
   });
   observer.observe(document.body, {

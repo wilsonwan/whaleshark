@@ -1,7 +1,8 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess, type ChildProcessByStdio } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import type { Readable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { readRecording } from "../apps/server/src/record/ask/recording.ts";
 import {
@@ -115,6 +116,24 @@ const steadyFrames = [
   "--disable-renderer-backgrounding",
 ];
 
+/**
+ * The port that Chromium names once it listens. It stands in the error output, which some versions
+ * of `xvfb-run` send to the normal output.
+ */
+export function debuggingPort(app: ChildProcessByStdio<null, Readable, Readable>): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const logs = ["", ""];
+    for (const [index, output] of [app.stdout, app.stderr].entries())
+      output.setEncoding("utf8").on("data", (chunk: string) => {
+        logs[index] += chunk;
+        const port = /^DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//m.exec(logs[index]!)?.[1];
+        if (port !== undefined) resolve(Number(port));
+      });
+    app.once("error", reject);
+    app.once("close", () => reject(new Error(`The app ended by itself:\n${logs.join("")}`)));
+  });
+}
+
 async function startApp(checkout: string, root: string, dataDir: string): Promise<RunningApp> {
   const display = checkDisplay(process.env);
   const [command, args] = onDisplay(
@@ -134,20 +153,10 @@ async function startApp(checkout: string, root: string, dataDir: string): Promis
   const child = spawn(command, args, {
     detached: true,
     env: environment(root),
-    stdio: ["ignore", "ignore", "pipe"],
+    stdio: ["ignore", "pipe", "pipe"],
   });
   try {
-    let log = "";
-    const listening = new Promise<number>((resolve, reject) => {
-      child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
-        log += chunk;
-        const port = /^DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//m.exec(log)?.[1];
-        if (port !== undefined) resolve(Number(port));
-      });
-      child.once("error", reject);
-      child.once("close", () => reject(new Error(`The app ended by itself:\n${log}`)));
-    });
-    const port = await withTimeout(listening, waitMs, "the app to start");
+    const port = await withTimeout(debuggingPort(child), waitMs, "the app to start");
     const page = await Page.open(port, "/index.html");
     const stop = async () => {
       page.close();
