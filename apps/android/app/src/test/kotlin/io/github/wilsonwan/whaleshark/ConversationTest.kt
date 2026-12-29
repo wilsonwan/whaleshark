@@ -214,7 +214,8 @@ class ConversationTest : ConversationFixture() {
         open(85, ::longConversation) { gate = hold("timeline.fetch") }
         repeat(3) { settle() }
         await(hasText("Answer 85"))
-        val field = compose.onNodeWithTag("message").performClick().performTextInput("Another")
+        val field = compose.onNodeWithTag("message")
+        field.performClick().performTextInput("Another")
         settle()
         gate.complete(Unit)
         repeat(5) { settle() }
