@@ -2,14 +2,13 @@ import { useLayoutEffect, useSyncExternalStore } from "react";
 import { closeSidebarOver, getLayout, projectOverlay, setProjectAtSide, useLayout } from "./layout";
 
 export const projectPanesKey = "whaleshark.project-panes";
+export const projectPaneShareKey = "whaleshark.project-pane-share";
 /** The most projects whose pane is kept. Those changed longest ago go first. */
 export const keptProjectPanes = 200;
 
 /** How a person arranged the pane of one project. */
 export interface ProjectPaneChoice {
   open: boolean;
-  /** What the pane takes of the room that it has with the chat, between 0 and 1. */
-  share: number;
   tab: string;
   /** The tabs that were opened by hand. */
   added: readonly string[];
@@ -17,30 +16,38 @@ export interface ProjectPaneChoice {
 
 const initial: ProjectPaneChoice = Object.freeze({
   open: true,
-  share: 0.4,
   tab: "threads",
   added: [],
 });
+const initialShare = 0.4;
 
 type Entries = Record<string, unknown>;
 
 const isRecord = (value: unknown): value is Entries =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-function storedEntries(): Entries {
+function storedAt(key: string): unknown {
   try {
-    const value: unknown = JSON.parse(localStorage.getItem(projectPanesKey) ?? "null");
-    return isRecord(value) ? value : {};
+    return JSON.parse(localStorage.getItem(key) ?? "null");
   } catch {
-    return {};
+    return null;
   }
 }
 
+function storedEntries(): Entries {
+  const value = storedAt(projectPanesKey);
+  return isRecord(value) ? value : {};
+}
+
+function storedShare(): number {
+  const share = storedAt(projectPaneShareKey);
+  return typeof share === "number" && share > 0 && share < 1 ? share : initialShare;
+}
+
 function choiceIn(entry: unknown): ProjectPaneChoice {
-  const { open, share, tab, added } = isRecord(entry) ? entry : {};
+  const { open, tab, added } = isRecord(entry) ? entry : {};
   return {
     open: typeof open === "boolean" ? open : initial.open,
-    share: typeof share === "number" && share > 0 && share < 1 ? share : initial.share,
     tab: typeof tab === "string" ? tab : initial.tab,
     added: Array.isArray(added)
       ? added.filter((name): name is string => typeof name === "string")
@@ -50,6 +57,7 @@ function choiceIn(entry: unknown): ProjectPaneChoice {
 
 /** What this window shows. It does not follow what another window stores. */
 const known = new Map<string, ProjectPaneChoice>();
+let knownShare: number | null = null;
 /** What storage did not take yet. */
 const unsaved = new Map<string, Partial<ProjectPaneChoice>>();
 /** The project whose pane stands in the place of its chat, and whether the window has no room for both. */
@@ -89,20 +97,28 @@ function save() {
   }
 }
 
-/** Changes the pane of a project. It is stored unless `persist` is false, as while it is dragged. */
-export function changeProjectPane(
-  project: string,
-  change: Partial<ProjectPaneChoice>,
-  { persist = true }: { persist?: boolean } = {},
-) {
+export function changeProjectPane(project: string, change: Partial<ProjectPaneChoice>) {
   known.set(project, { ...projectPaneOf(project), ...change });
-  if (persist) {
-    const waiting = unsaved.get(project);
-    unsaved.delete(project);
-    unsaved.set(project, { ...waiting, ...change });
-    save();
-  }
+  const waiting = unsaved.get(project);
+  unsaved.delete(project);
+  unsaved.set(project, { ...waiting, ...change });
+  save();
   announce();
+}
+
+/** What the pane of every project takes of the room that it has with the chat, between 0 and 1. */
+export const projectPaneShare = () => (knownShare ??= storedShare());
+
+/** Changes the share of the pane. It is stored unless `persist` is false, as while it is dragged. */
+export function changeProjectPaneShare(share: number, persist = true) {
+  knownShare = share;
+  announce();
+  if (!persist) return;
+  try {
+    localStorage.setItem(projectPaneShareKey, JSON.stringify(share));
+  } catch {
+    return;
+  }
 }
 
 const isNarrow = () => projectOverlay(getLayout().window);
@@ -165,17 +181,19 @@ export function useProjectPane(project: string | null, onPage: boolean) {
   useLayoutEffect(() => uncoverChat, [project, narrow]);
   const read = project === null ? none : () => projectPaneOf(project);
   const choice = useSyncExternalStore(subscribe, read, read);
+  const share = useSyncExternalStore(subscribe, projectPaneShare, projectPaneShare);
   const isCovering = useSyncExternalStore(
     subscribe,
     () => project !== null && covers(project),
     () => false,
   );
-  return choice && { ...choice, covers: isCovering };
+  return choice && { ...choice, share, covers: isCovering };
 }
 
 /** For tests: forgets what this window shows, as when it is opened again. */
 export function resetProjectPanes() {
   known.clear();
+  knownShare = null;
   unsaved.clear();
   covered = null;
   announce();

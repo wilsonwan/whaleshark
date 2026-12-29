@@ -8,6 +8,7 @@ export {
 } from "./layout";
 export {
   changeProjectPane,
+  changeProjectPaneShare,
   coverChat,
   projectOnPage,
   resetProjectPanes,

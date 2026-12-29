@@ -3,14 +3,17 @@ import { setWindowSize } from "../test/app";
 import { initLayout } from "./layout";
 import {
   changeProjectPane,
+  changeProjectPaneShare,
   keptProjectPanes,
   projectPaneOf,
+  projectPaneShare,
+  projectPaneShareKey,
   projectPanesKey,
   resetProjectPanes,
 } from "./project-panes";
 
 const project = "local/friends";
-const initial = { open: true, share: 0.4, tab: "threads", added: [] };
+const initial = { open: true, tab: "threads", added: [] };
 const stored = () => JSON.parse(localStorage.getItem(projectPanesKey)!) as Record<string, unknown>;
 const store = (entries: unknown) => localStorage.setItem(projectPanesKey, JSON.stringify(entries));
 
@@ -32,8 +35,8 @@ test.each(["{", "[]", "7", "null", '{"local/friends":3}'])(
 
 test("each field that cannot be read counts as missing for itself", () => {
   store({
-    [project]: { open: "no", share: 1.5, tab: "rules", added: ["decisions", 7] },
-    other: { open: false, share: 0, tab: 4, added: {} },
+    [project]: { open: "no", tab: "rules", added: ["decisions", 7] },
+    other: { open: false, tab: 4, added: {} },
   });
   expect(projectPaneOf(project)).toEqual({ ...initial, tab: "rules", added: ["decisions"] });
   expect(projectPaneOf("other")).toEqual({ ...initial, open: false });
@@ -41,8 +44,8 @@ test("each field that cannot be read counts as missing for itself", () => {
 
 test("only what was chosen is stored, beside what a later version keeps", () => {
   store({ [project]: { tab: "rules", side: "left" } });
-  changeProjectPane(project, { share: 0.5 });
-  expect(stored()).toEqual({ [project]: { tab: "rules", side: "left", share: 0.5 } });
+  changeProjectPane(project, { open: false });
+  expect(stored()).toEqual({ [project]: { tab: "rules", side: "left", open: false } });
 });
 
 test("the projects that were changed last are kept", () => {
@@ -62,12 +65,12 @@ test("the projects that were changed last are kept", () => {
 test("two windows with different projects do not undo each other, and do not follow each other", () => {
   changeProjectPane(project, { open: false });
   store({ ...stored(), "local/other": { tab: "rules" }, [project]: { open: true, tab: "rules" } });
-  changeProjectPane(project, { share: 0.5 });
+  changeProjectPane(project, { added: ["decisions"] });
   expect(stored()).toEqual({
     "local/other": { tab: "rules" },
-    [project]: { open: true, tab: "rules", share: 0.5 },
+    [project]: { open: true, tab: "rules", added: ["decisions"] },
   });
-  expect(projectPaneOf(project)).toEqual({ ...initial, open: false, share: 0.5 });
+  expect(projectPaneOf(project)).toEqual({ ...initial, open: false, added: ["decisions"] });
 });
 
 test("while storage refuses, a choice holds for as long as the window is open", () => {
@@ -76,20 +79,37 @@ test("while storage refuses, a choice holds for as long as the window is open", 
   });
   changeProjectPane(project, { open: false });
   changeProjectPane("local/other", { tab: "rules" });
+  changeProjectPaneShare(0.7);
   expect(projectPaneOf(project).open).toBe(false);
+  expect(projectPaneShare()).toBe(0.7);
   expect(localStorage.getItem(projectPanesKey)).toBeNull();
   refuses.mockRestore();
-  changeProjectPane(project, { share: 0.5 });
+  changeProjectPane(project, { tab: "rules" });
   expect(stored()).toEqual({
     "local/other": { tab: "rules" },
-    [project]: { open: false, share: 0.5 },
+    [project]: { open: false, tab: "rules" },
   });
 });
 
 test("a width that is still dragged is shown and not stored", () => {
-  changeProjectPane(project, { share: 0.7 }, { persist: false });
-  expect(projectPaneOf(project).share).toBe(0.7);
+  changeProjectPaneShare(0.7, false);
+  expect(projectPaneShare()).toBe(0.7);
+  expect(localStorage.getItem(projectPaneShareKey)).toBeNull();
+  resetProjectPanes();
+  expect(projectPaneShare()).toBe(0.4);
+});
+
+test("a chosen width is stored once for the device, and not with a project", () => {
+  changeProjectPaneShare(0.7);
   expect(localStorage.getItem(projectPanesKey)).toBeNull();
   resetProjectPanes();
-  expect(projectPaneOf(project).share).toBe(0.4);
+  expect(projectPaneShare()).toBe(0.7);
 });
+
+test.each(["{", "null", '"0.5"', "0", "1", "1.5", "[0.5]"])(
+  "a width that cannot be read counts as missing: %s",
+  (text) => {
+    localStorage.setItem(projectPaneShareKey, text);
+    expect(projectPaneShare()).toBe(0.4);
+  },
+);

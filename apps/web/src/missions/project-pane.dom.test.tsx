@@ -215,10 +215,11 @@ describe("the project pane and the tools pane", () => {
   });
 });
 
+const handle = () => screen.getByRole("separator", { name: "Resize project pane" });
+const width = () => Number(handle().getAttribute("aria-valuenow"));
+
 test("the width is dragged with the keys, and a double click makes both equally wide", async () => {
   await open({ width: 1400 });
-  const handle = () => screen.getByRole("separator", { name: "Resize project pane" });
-  const width = () => Number(handle().getAttribute("aria-valuenow"));
   expect(width()).toBe(435);
   fireEvent.keyDown(handle(), { key: "ArrowLeft" });
   const moved = width();
@@ -230,6 +231,24 @@ test("the width is dragged with the keys, and a double click makes both equally 
   expect(width()).toBe(544);
   act(() => setWindowSize(1100));
   expect(width()).toBe(394);
+});
+
+test("a width chosen in one project is that of every project, also after a restart", async () => {
+  await open({ width: 1400 });
+  for (let press = 0; press < 5; press++) fireEvent.keyDown(handle(), { key: "ArrowLeft" });
+  const moved = width();
+  expect(moved).toBeGreaterThan(435);
+  go(gardenId);
+  expect(width()).toBe(moved);
+  fireEvent.doubleClick(handle());
+  go();
+  expect(width()).toBe(544);
+
+  reload();
+  await open({ width: 1400 });
+  expect(width()).toBe(544);
+  go(gardenId);
+  expect(width()).toBe(544);
 });
 
 describe("the button of a closed pane", () => {

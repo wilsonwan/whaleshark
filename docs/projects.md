@@ -80,7 +80,8 @@ Escape.
 
 A narrow window shows either the chat or the pane. The same button changes between them.
 
-Each project keeps on this device whether its pane is open, how wide it is and which tab you used.
+The pane is equally wide in every project. Each project keeps for itself whether its pane is open and
+which tab you used. All of this stays on this device.
 
 ### Threads
 

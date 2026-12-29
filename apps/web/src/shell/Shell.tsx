@@ -5,7 +5,7 @@ import { UsageWorkspace } from "../usage";
 import { overlayOpen } from "./overlays";
 import { arrangementFor, setToolsWidthFor } from "./tool-tabs";
 import {
-  changeProjectPane,
+  changeProjectPaneShare,
   projectOverlay,
   setToolsWide,
   uncoverChat,
@@ -1073,14 +1073,8 @@ export function Shell({
                   value={projectSize.width}
                   min={projectSize.min}
                   max={projectSize.max}
-                  onResize={(width, done) =>
-                    changeProjectPane(
-                      project,
-                      { share: width / projectSize.room },
-                      { persist: done },
-                    )
-                  }
-                  onReset={() => changeProjectPane(project, { share: 0.5 })}
+                  onResize={(width, done) => changeProjectPaneShare(width / projectSize.room, done)}
+                  onReset={() => changeProjectPaneShare(0.5)}
                 />
               ) : null}
               <Region
