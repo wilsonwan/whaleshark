@@ -134,7 +134,7 @@ const descriptionOf = ({ description }: ListedRepository) =>
   description && <Revealed text={description} />;
 
 /** What stands under a repository that was typed. */
-function lookedUp(lookup: Lookup, machine: string, signInShown: boolean) {
+function lookedUp(lookup: Lookup, machine: string, signInShown: boolean, opensExisting: boolean) {
   switch (lookup.state) {
     case "none":
       return undefined;
@@ -144,9 +144,14 @@ function lookedUp(lookup: Lookup, machine: string, signInShown: boolean) {
       return descriptionOf(lookup.repository);
     case "failed": {
       const { failure } = lookup;
-      const invitation = "You can still clone it.";
-      const text = isMissing(failure)
-        ? `You can still try to clone it. GitHub did not show this repository to ${inSentence(machine)}.`
+      const missing = isMissing(failure);
+      const invitation = opensExisting
+        ? "You can open the existing folder."
+        : missing
+          ? "You can still try to clone it."
+          : "You can still clone it.";
+      const text = missing
+        ? `${invitation} GitHub did not show this repository to ${inSentence(machine)}.`
         : signInShown && failure.code === errorCode.forgeSignedOut
           ? invitation
           : `${invitation} ${failure.message}`;
@@ -336,15 +341,16 @@ export function FindProject({
     );
   };
 
+  const project = projectOf(offered?.gitHub ?? null);
+  const opensExisting = lookup.state === "failed" && project !== undefined;
   const offeredRow = () => {
     if (!offered) return null;
-    const project = projectOf(offered.gitHub);
     const repository = lookup.state === "found" ? lookup.repository : undefined;
     return (
       <RepositoryRow
         label={repository ? repositoryLabel(repository) : offered.label}
         icon={offered.gitHub ? undefined : <GitBranch />}
-        detail={lookedUp(lookup, machine, refusal?.state === "signed-out")}
+        detail={lookedUp(lookup, machine, refusal?.state === "signed-out", opensExisting)}
         isPrivate={repository?.private}
         project={project}
         isCloning={cloning.includes(offered.label.toLowerCase())}
@@ -405,7 +411,13 @@ export function FindProject({
           {offered && (
             <section>
               <SectionHeading level={3}>
-                Clone into <PathText text={lists ? places.usual : "~"} />
+                {opensExisting ? (
+                  "Repository"
+                ) : (
+                  <>
+                    Clone into <PathText text={lists ? places.usual : "~"} />
+                  </>
+                )}
               </SectionHeading>
               <Rows label="Repository">{offeredRow()}</Rows>
             </section>

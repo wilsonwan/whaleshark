@@ -418,6 +418,30 @@ describe("a repository", () => {
     expect(getMemory().project).toBe("p1");
   });
 
+  test.each([
+    ["signed-out", "You can open the existing folder."],
+    [
+      "signed-in",
+      "You can open the existing folder. GitHub did not show this repository to this server.",
+    ],
+  ] as const)(
+    "offers to open an existing folder when lookup fails while %s",
+    async (account, text) => {
+      const { start } = await open(
+        { repositories: { account, projects: [{ project: "p1", owner: "acme", name: "widget" }] } },
+        [project("p0", "other"), project("p1", "widget")],
+      );
+      type("gh repo clone acme/widget my-widget");
+      await wait(lookupDelayMs);
+      const existing = row("Open acme/widget, Already added");
+      expect(detail(existing)).toBe(text);
+      expect(form().queryByRole("heading", { name: /^Clone into/ })).toBeNull();
+      await click(existing);
+      expect(start).not.toHaveBeenCalled();
+      expect(getMemory().project).toBe("p1");
+    },
+  );
+
   test("of one's own is found by the name alone in a clone command", async () => {
     await open({ repositories: { repositories: [repository("notes"), repository("paper")] } });
     type("gh repo clone notes");
