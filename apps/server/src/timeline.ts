@@ -309,6 +309,7 @@ export class Timeline {
       content.kind === "page" ||
       content.kind === "build" ||
       content.kind === "proof" ||
+      content.kind === "threads" ||
       content.kind === "turn-end" ||
       content.kind === "request"
     ) {

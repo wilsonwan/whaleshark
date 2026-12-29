@@ -21,6 +21,7 @@ export const missionsFeature = "missions";
 export const missionEditsFeature = "mission-edits";
 export const missionThreadsFeature = "mission-threads";
 export const missionUsageFeature = "mission-usage";
+export const missionThreadItemsFeature = "mission-thread-items";
 
 export const missionLimits = {
   title: 100,

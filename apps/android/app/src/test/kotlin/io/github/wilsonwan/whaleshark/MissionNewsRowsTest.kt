@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.protocol.MissionNews
+import io.github.wilsonwan.whaleshark.protocol.ThreadMention
 import io.github.wilsonwan.whaleshark.protocol.TimelineItem
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -54,6 +55,26 @@ class MissionNewsRowsTest {
         )
     }
 
+    private fun line(seq: Int, day: Int = 10) =
+        item(seq, ItemContent.Threads("sent", listOf(ThreadMention("a", null, "Basket"))), day)
+
+    @Test
+    fun aLineAboutAThreadEndsARunOfNews() {
+        val shown = rows(told(1), told(2), line(3), told(4)).withNews(emptySet()).shown()
+        assertEquals(listOf("NEWS news-i1", "ITEM i3", "NEWS news-i4"), shown)
+    }
+
+    @Test
+    fun newsAddedUpHasEachThreadOnceAsTheLatestCallsIt() {
+        fun news(vararg threads: ThreadMention) = MissionNews(1, 0, 0, threads.toList())
+        val renamed = ThreadMention("a", "two", "Cart")
+        val till = ThreadMention("b", null, "Till")
+        assertEquals(
+            MissionNews(3, 0, 0, listOf(renamed, till)),
+            news(ThreadMention("a", "one", "Basket"), till) + MissionNews(1, 0, 0) + news(renamed),
+        )
+    }
+
     @Test
     fun aChatWithoutNewsStaysAsItIs() {
         val all = rows(wrote(1), answered(2))
@@ -70,6 +91,8 @@ class MissionNewsRowsTest {
         assertEquals(listOf("EARLIER earlier", "ITEM i4", "ITEM i5"), folded.shown())
         assertEquals("Yesterday and before · 2 messages", folded.first().words)
         assertEquals("Yesterday and before", near.folded(older = true).first().words)
+        val lines = rows(wrote(1, 8), answered(2, 8), line(3, 9), wrote(4), answered(5))
+        assertEquals("Yesterday and before · 2 messages", lines.folded().first().words)
     }
 
     @Test

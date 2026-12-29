@@ -545,3 +545,62 @@ describe("compaction items", () => {
     expect(read(compaction({ status: "failed" }))).toEqual({ ...envelope, kind: "unknown" });
   });
 });
+
+describe("threads items", () => {
+  const thread = {
+    id: "Qa2Ws3Ed4Rf5Tg6Yh7Uj8K",
+    session: "session-1",
+    title: "Pair a phone",
+  };
+  const item = (fields: Record<string, unknown> = {}) => ({
+    ...envelope,
+    kind: "threads",
+    act: "started",
+    threads: [thread],
+    ...fields,
+  });
+  const unknown = { ...envelope, kind: "unknown" };
+
+  test("an act that this version does not know is kept", () => {
+    expect(read(item({ act: "put-aside" }))).toEqual(item({ act: "put-aside" }));
+    expect(read(item({ act: "Put aside" }))).toEqual(unknown);
+  });
+
+  test("a thread may have no session", () => {
+    const threads = [{ ...thread, session: null }];
+    expect(read(item({ threads }))).toEqual(item({ threads }));
+  });
+
+  test("holds 1 to 20 threads with a title of 1 to 200 characters each", () => {
+    const longest = Array.from({ length: 20 }, () => ({ ...thread, title: "𝄞".repeat(200) }));
+    expect(read(item({ threads: longest }))).toEqual(item({ threads: longest }));
+    for (const threads of [
+      [],
+      [...longest, thread],
+      [{ ...thread, title: "𝄞".repeat(201) }],
+      [{ ...thread, title: "" }],
+      [{ ...thread, id: "short" }],
+    ])
+      expect(read(item({ threads }))).toEqual(unknown);
+  });
+
+  test("one that does not match leaves the rest of the page as it is", () => {
+    const result = timelineFetchResultSchema.parse({
+      items: [itemExamples[0], item({ seq: 2, rev: 2, threads: [] })],
+      older: false,
+    });
+    expect(result.items.map(({ kind }) => kind)).toEqual(["user", "unknown"]);
+  });
+
+  test("news may name its threads, and never an empty list of them", () => {
+    const news = (threads?: unknown) => ({
+      ...envelope,
+      kind: "user",
+      text: "News",
+      news: { reported: 1, merged: 0, decided: 0, ...(threads !== undefined && { threads }) },
+    });
+    expect(read(news())).toEqual(news());
+    expect(read(news([thread]))).toEqual(news([thread]));
+    expect(read(news([]))).toEqual(unknown);
+  });
+});

@@ -32,6 +32,7 @@ Every session of a project uses your account with the agent, like a session you 
 
 A project opens as a chat with its coordinator. You can write to it at any time. Reports of its
 sessions are one grey line, such as "3 sessions reported · 2 parts merged". Press it to read them.
+The chat also has a line for each thread that the coordinator starts or writes to.
 
 When a refresh shows that pending or failed checks have passed on a part’s pull request, the
 coordinator gets the news automatically.

@@ -216,6 +216,8 @@ class FailedEndTest : ConversationFixture() {
                 .failedEnd()
         val message = ItemContent.User("first")
         assertEquals("i2", found(message, failure, ItemContent.Notice("Late"))?.id)
+        val line = ItemContent.Threads("sent", listOf(ThreadMention("a", null, "Basket")))
+        assertEquals("i2", found(message, failure, line)?.id)
         assertEquals(message, found(message, failure)?.message)
         val woken = ItemContent.Notice("The build ended", startsTurn = true)
         assertNull(checkNotNull(found(message, woken, failure)).message)

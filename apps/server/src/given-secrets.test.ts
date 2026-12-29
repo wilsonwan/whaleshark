@@ -144,6 +144,22 @@ describe("scrubbing an item's content", () => {
     expect(new GivenSecrets().scrubContent(request)).toBe(request);
   });
 
+  test.each(["started", "Qa2Ws3Ed4Rf5Tg6Yh7Uj8K", "session-1", "threads"])(
+    "a value such as %s leaves an item about threads readable, and is not in its titles",
+    (given) => {
+      const thread = {
+        id: "Qa2Ws3Ed4Rf5Tg6Yh7Uj8K",
+        session: "session-1",
+        title: `Rotate ${given} now`,
+      };
+      const content: ItemContent = { kind: "threads", act: "started", threads: [thread] };
+      expect(holding(given).scrubContent(content)).toEqual({
+        ...content,
+        threads: [{ ...thread, title: `Rotate ${secretMark} now` }],
+      });
+    },
+  );
+
   test("leaves a key alone", () => {
     const content = { kind: "notice", text: "x", [value]: "y" } as ItemContent;
     expect(Object.keys(holding(value).scrubContent(content))).toContain(value);

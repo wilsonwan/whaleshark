@@ -1,4 +1,4 @@
-import { entityIdSchema, maxEntityIdLength } from "./names.ts";
+import { entityIdSchema, linkWordSchema, maxEntityIdLength, missionIdSchema } from "./names.ts";
 import { sessionMoveSchema } from "./session-move.ts";
 import { mcpDirectorySchema } from "./mcp.ts";
 import { agentVariablesSchema } from "./agent-variables.ts";
@@ -16,7 +16,7 @@ export { maxMachineNameLength, serverIdSchema };
 
 export { agentIdSchema, maxAgentIdLength } from "./agent-identity.ts";
 
-export { entityIdSchema, maxEntityIdLength };
+export { entityIdSchema, linkWordSchema, maxEntityIdLength, missionIdSchema };
 /** The longest directory epoch, in characters. */
 export const maxEpochLength = 100;
 export const maxDisplayNameLength = 64;
@@ -71,7 +71,6 @@ export const subagentSettings = {
 const randomId = z.string().regex(/^[A-Za-z0-9_-]{22}$/);
 export const scheduleIdSchema = randomId;
 export const webhookIdSchema = randomId;
-export const missionIdSchema = z.string().regex(/^[A-Za-z0-9_-]{22}$/);
 export const runOutcomeSchema = z.enum([
   "starting",
   "started",
@@ -107,8 +106,6 @@ export const pullRequestSummarySchema = z.object({
 });
 export type PullRequestSummary = z.output<typeof pullRequestSummarySchema>;
 
-/** An open word: a client treats one it does not know as it treats null. */
-export const linkWordSchema = z.string().regex(/^[a-z-]{1,32}$/);
 export const sessionSearchSchema = z.object({
   branch: boundedText(maxPathLength).optional(),
   links: z

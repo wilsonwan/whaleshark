@@ -77,6 +77,7 @@ export function friends(now = Date.now()) {
     session("invite", { title: "Invite a friend by link", state: "done", ...inMission("invite") }),
     session("mine", { title: "Tidy the settings page", state: "done" }),
   ];
+  const thread = (id: string, title: string) => ({ id: idOf(id), session: id, title });
   const chat: ItemDraft[] = [
     { id: "y1", kind: "user", text: "Start with the hub.", time: now - day },
     {
@@ -102,7 +103,15 @@ export function friends(now = Date.now()) {
       id: "t3",
       kind: "user",
       automatic: "mission",
-      news: { reported: 3, merged: 2, decided: 1 },
+      news: {
+        reported: 3,
+        merged: 2,
+        decided: 1,
+        threads: [
+          { id: idOf("done1"), session: null, title: "Join with many computers" },
+          thread("pairing", "Pairing a phone"),
+        ],
+      },
       text: "“Join with many computers” ended its turn:\nMerged, and 200 computers joined in 4 seconds.",
       time: ago(20),
     },
@@ -114,6 +123,20 @@ export function friends(now = Date.now()) {
       text: "The new pairing on the phone is ready. I went through it on an emulator and recorded it. I recommend to take it: it needs two taps less than before.",
       streaming: false,
       time: ago(19),
+    },
+    {
+      id: "t5",
+      kind: "threads",
+      act: "started",
+      threads: [thread("invite", "Invite a friend by link")],
+      time: ago(18),
+    },
+    {
+      id: "t6",
+      kind: "threads",
+      act: "sent",
+      threads: [thread("laptop", "Laptop between two networks")],
+      time: ago(17),
     },
   ] as ItemDraft[];
   const pairing: ItemDraft[] = [
