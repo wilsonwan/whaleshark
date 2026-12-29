@@ -6,6 +6,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
@@ -87,12 +88,14 @@ internal fun RelocateFolder(
         if (problem.isNotEmpty()) Text(problem.marked(), color = MaterialTheme.colorScheme.error)
         if (missing ?: checked) {
             if (missing == null) Text("This folder is gone.")
+            val available = !busy && recovery?.busy != true
+            val button = Modifier.focusRequester(focus).focusProperties { canFocus = available }
             if (recovery != null) {
                 Action(
                     "Choose another place",
                     "relocate",
-                    Modifier.focusRequester(focus),
-                    enabled = !recovery.busy,
+                    button,
+                    enabled = available,
                     look = Look.FILLED,
                 ) {
                     choosing = true
@@ -121,8 +124,8 @@ internal fun RelocateFolder(
                     ?: Action(
                         "Choose another place",
                         "relocate",
-                        Modifier.focusRequester(focus),
-                        enabled = !busy,
+                        button,
+                        enabled = available,
                     ) {
                         choosing = true
                     }
@@ -191,7 +194,7 @@ internal fun FolderRecoveryCard(
                 Action(
                     "Continue in an empty folder",
                     "continue-without-folder",
-                    Modifier.focusRequester(focus),
+                    Modifier.focusRequester(focus).focusProperties { canFocus = available },
                     enabled = available,
                 ) {
                     confirming = true

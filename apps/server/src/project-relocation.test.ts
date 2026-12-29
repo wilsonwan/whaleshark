@@ -231,15 +231,17 @@ test("a concurrent request and a folder restored while closing cannot change the
   renameSync(repo, path);
   const move = () =>
     scene.call("sessions.continueWithoutFolder", { session, project: scene.project });
-  const closing = Promise.withResolvers<void>();
-  scene.agent.failures.holdClose = closing.promise;
+  let releaseClose!: () => void;
+  scene.agent.failures.holdClose = new Promise((resolve) => {
+    releaseClose = resolve;
+  });
   const pending = move();
   try {
     await vi.waitFor(() => expect(scene.agent.last().closes).toBe(1));
     await expect(move()).rejects.toMatchObject({ code: "session_busy" });
     renameSync(path, repo);
   } finally {
-    closing.resolve();
+    releaseClose();
   }
   await expect(pending).rejects.toMatchObject({ code: "not_allowed" });
   expect(existsSync(join(dataDir, "without-folder"))).toBe(false);

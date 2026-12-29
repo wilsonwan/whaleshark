@@ -184,7 +184,7 @@ const computers = new WeakMap<SessionSource, Map<string, FolderRecovery>>();
 export function folderRecovery(source: SessionSource, session: Session) {
   const owner = source.forMachine?.(session.machine) ?? source;
   let sessions = computers.get(owner);
-  if (!sessions) computers.set(owner, (sessions = new Map()));
+  if (!sessions) computers.set(owner, (sessions = new Map<string, FolderRecovery>()));
   let recovery = sessions.get(session.id);
   if (!recovery) sessions.set(session.id, (recovery = new FolderRecovery(sessions)));
   return recovery;
