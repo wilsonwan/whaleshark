@@ -13,8 +13,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import io.github.wilsonwan.whaleshark.protocol.MISSION_PAUSE
 import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_EDITS
-import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.suggestion
-import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.thread
 import kotlin.math.abs
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
@@ -239,15 +237,7 @@ class MissionSuggestionsTest : SuggestionFixture() {
         press(start("cart"))
         assertEquals(next, top(start("pay")), 1f)
         val about = "Keep the items in the cart and show the total before the customer pays."
-        fake.change(
-            thread(
-                cart.first,
-                cart.second,
-                "queued",
-                about = about,
-                suggestion = suggestion("l3", starting = true),
-            )
-        )
+        fake.change(listed(cart, "queued", starting = true, about = about))
         settle()
         assertEquals("The cart, $about, starting", said("cart"))
         assertEquals(height, row("cart").getUnclippedBoundsInRoot().height)

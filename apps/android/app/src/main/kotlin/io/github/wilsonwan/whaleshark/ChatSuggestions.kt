@@ -19,7 +19,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import io.github.wilsonwan.whaleshark.protocol.MISSION_SUGGESTIONS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_EDITS
 import io.github.wilsonwan.whaleshark.protocol.ThreadMention
 
@@ -82,7 +81,7 @@ internal class ChatSuggestions(
     val connected
         get() = acts.connected
 
-    val starts by derivedStateOf { MISSION_SUGGESTIONS in machine.missions.threads.features }
+    val starts by derivedStateOf { machine.missions.offersSuggestions }
 
     val archived by derivedStateOf { project?.archivedAt != null }
 

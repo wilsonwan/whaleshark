@@ -111,8 +111,6 @@ class ScriptedMissions {
             mission: String = "shop",
             createdAt: Long = 1,
             origin: String = "coordinator",
-            about: String = "",
-            suggestion: JsonObject? = null,
         ) = buildJsonObject {
             put("id", id(id))
             put("seq", 1)
@@ -123,22 +121,13 @@ class ScriptedMissions {
                 put("state", state)
                 put("since", createdAt)
                 put("session", session)
-                put("about", about)
+                put("about", "")
                 put("origin", origin)
                 put("resolvedAt", createdAt.takeIf { state == "resolved" })
                 put("resolvedBy", "coordinator".takeIf { state == "resolved" })
                 put("createdAt", createdAt)
-                if (suggestion != null) put("suggestion", suggestion)
             }
         }
-
-        /** What a thread that has not started says of itself. The [card] is the id of an item. */
-        fun suggestion(card: String?, starting: Boolean = false, failed: Boolean = false) =
-            buildJsonObject {
-                put("card", card)
-                if (starting) put("starting", true)
-                if (failed) put("failed", true)
-            }
 
         val agent = buildJsonObject {
             put("agent", "fake")

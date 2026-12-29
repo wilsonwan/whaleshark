@@ -342,9 +342,10 @@ message. Nothing starts by itself.
 If all the agents are busy, the row says "Starts when there is room". You can still put it away
 while it waits. If a thread could not start, its row tells you why and offers **Try again**.
 
-When the coordinator suggests a thread again, it moves to the newest card. The older card keeps the
-threads you started. If there is nothing left to start there, it says "Replaced by a newer card
-below."
+When the coordinator suggests a thread again, it moves to the newest card. The older card keeps
+the threads you started. If you can still start something on the older card, it says "The others
+are in a newer card below." If there is nothing left to start there, it says "Replaced by a newer
+card below."
 
 For suggestions without a card and threads the coordinator has only planned, open **Overview**,
 then **Threads**, and look under **Suggested**. Threads waiting for room are under **Working**.
@@ -424,13 +425,13 @@ part with the session that works on it. The threads stand in groups, by what eac
 - **Landing**: the pull request merges by itself once it can, or stands in a merge queue. If several
   are open, all of them do.
 - **Idle**: nothing goes on, and nothing waits for you.
-- **Suggested**: threads that the coordinator suggested or plans. No session works on them yet, and a
-  suggestion starts nothing by itself. Press one to read its task and to start it.
-- **Resolved** and **Archived**: finished work, and work that was put away, also suggestions. Both are
-  folded at first.
+- **Suggested**: threads the coordinator suggested or planned. Press a row to read the task.
+  To start that thread from the sheet, press **Start**.
+- **Resolved** and **Archived**: finished work and work you put away. Both groups are folded at
+  first. Press a suggestion under **Archived**, then **Bring back** to restore it.
 
-Press a thread that has started to open its session, or a suggestion to read its task. Press the name
-of a group to fold or open it. A group that you fold stays folded in that project, on this phone.
+Press a thread that has started to open its session. Press the name of a group to fold or open it.
+A group that you fold stays folded in that project, on this phone.
 **Resolved** and **Archived** are folded again each time the app starts. **Go back** from a session
 leads to the overview, the chat or the search where you opened it. To pin, rename or resolve a
 thread that has started, swipe its row to the left or hold it. See

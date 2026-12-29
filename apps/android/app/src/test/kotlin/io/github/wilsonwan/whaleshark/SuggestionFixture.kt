@@ -8,7 +8,6 @@ import io.github.wilsonwan.whaleshark.protocol.MISSION_SUGGESTIONS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_EDITS
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.part
-import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.suggestion
 import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.thread
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
@@ -52,18 +51,18 @@ abstract class SuggestionFixture : ProjectChatFixture() {
         card: Int = 3,
         starting: Boolean = false,
         why: String? = null,
+        about: String = abouts[of.first].orEmpty(),
     ) =
-        thread(
-            of.first,
-            of.second,
-            state,
-            session,
-            about = if (session != null) "" else why ?: abouts[of.first].orEmpty(),
-            suggestion =
-                if (state == "suggested" || state == "queued")
-                    suggestion("l$card", starting, why != null)
-                else null,
-        )
+        thread(of.first, of.second, state, session).sessionData {
+            put("about", if (session != null) "" else why ?: about)
+            if (state == "suggested" || state == "queued") {
+                putJsonObject("suggestion") {
+                    put("card", "l$card")
+                    if (starting) put("starting", true)
+                    if (why != null) put("failed", true)
+                }
+            }
+        }
 
     protected fun planned(of: Pair<String, String>, task: String = "Build ${of.second}.") =
         part(of.first, of.second, "next", detail = task)
