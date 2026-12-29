@@ -16,6 +16,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
@@ -171,8 +173,11 @@ internal fun SheetSearch(
     label: String,
     tag: String,
     hint: String = label,
+    focusWithoutKeyboard: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
+    val focus = remember { FocusRequester() }
+    if (focusWithoutKeyboard) LaunchedEffect(focus) { focus.requestFocus() }
     Surface(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
         CircleShape,
@@ -192,12 +197,20 @@ internal fun SheetSearch(
             )
             BasicTextField(
                 field,
-                Modifier.weight(1f).heightIn(min = touchTarget).testTag(tag).semantics {
-                    contentDescription = label
-                },
+                Modifier.weight(1f)
+                    .heightIn(min = touchTarget)
+                    .focusRequester(focus)
+                    .testTag(tag)
+                    .semantics {
+                        contentDescription = label
+                    },
                 textStyle =
                     MaterialTheme.typography.bodyLarge.copy(color = LocalContentColor.current),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardOptions =
+                    KeyboardOptions(
+                        imeAction = ImeAction.Search,
+                        showKeyboardOnFocus = if (focusWithoutKeyboard) false else null,
+                    ),
                 lineLimits = TextFieldLineLimits.SingleLine,
                 cursorBrush = SolidColor(colors.primary),
                 decorator = { inner ->

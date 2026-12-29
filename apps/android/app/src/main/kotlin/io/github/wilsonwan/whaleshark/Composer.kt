@@ -46,6 +46,7 @@ internal fun Composer(
     state: MachineState?,
     room: Dp,
     ask: Ask? = null,
+    ring: UsageRing? = null,
     after: () -> Long = { 0 },
 ) {
     val connection = state as? Connected
@@ -75,6 +76,7 @@ internal fun Composer(
             draft.excerpts.isNotEmpty() ||
             draft.attempted != null
     val choosing = controls.modelSheet
+    val ringed = ring?.facts(session, known)
     var expanded by
         rememberSaveable(controls) {
             mutableStateOf(false)
@@ -349,7 +351,15 @@ internal fun Composer(
                             }
                             ?.act,
                     middle = {
-                        ModelButton(choices, choosing, share = it)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            ModelButton(
+                                choices,
+                                choosing,
+                                Modifier.weight(1f, fill = false),
+                                share = it,
+                            )
+                            if (ring != null && ringed != null) RingButton(ring, ringed.fill, it)
+                        }
                     },
                 ) {
                     val writing = !talking && !controls.dictating
@@ -372,6 +382,7 @@ internal fun Composer(
                 }
         }
     }
+    if (ring != null) RingSheets(ring, ringed, session.agent)
     if (confirm && holds.isNotEmpty() && connection != null)
         Confirm(
             "Stop the background work? The hold ends, and when no turn is running the agent's process ends, and with it what the agent started in the background.",

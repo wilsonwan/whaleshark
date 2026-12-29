@@ -10,8 +10,10 @@ import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.MISSIONS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_EDITS
+import io.github.wilsonwan.whaleshark.protocol.MISSION_MOVES
 import io.github.wilsonwan.whaleshark.protocol.MISSION_NAMES
 import io.github.wilsonwan.whaleshark.protocol.MISSION_SUGGESTIONS
+import io.github.wilsonwan.whaleshark.protocol.MISSION_USAGE
 import io.github.wilsonwan.whaleshark.protocol.Mission
 import io.github.wilsonwan.whaleshark.protocol.MissionDetail
 import io.github.wilsonwan.whaleshark.protocol.MissionPlan
@@ -263,6 +265,16 @@ internal class MissionBook(private val machine: MachineSessions) {
     var canRestart by mutableStateOf(false)
         private set
 
+    /**
+     * Whether a session can move into a project and out again, as far as the server said so last.
+     */
+    var moves by mutableStateOf(false)
+        private set
+
+    /** Whether the server says what each thread used, as far as it said so last. */
+    var usage by mutableStateOf(false)
+        private set
+
     private var asks by mutableStateOf(false)
 
     /** The project that was made last, until it is [taken]. */
@@ -302,6 +314,8 @@ internal class MissionBook(private val machine: MachineSessions) {
         saidFiles = connection.missionLibrary
         looks = connection.missionLooks
         canRestart = connection.missionRestart
+        moves = MISSION_MOVES in connection.features
+        usage = MISSION_USAGE in connection.features
         if (!old)
             for (id in viewers.keys.toList()) desk(id).observe(snapshot.sequence(id), connection)
     }

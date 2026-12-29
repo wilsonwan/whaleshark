@@ -21,7 +21,8 @@ import {
 import { cx } from "../ui/classes";
 import { Input } from "../ui/Input";
 import { AnchoredMenu } from "../ui/Menu";
-import { keepTicks, rename, toggleTick, undo } from "./thread-acts";
+import { takeBack } from "./take-out";
+import { keepTicks, rename, toggleTick } from "./thread-acts";
 import {
   canName,
   canTick,
@@ -190,7 +191,7 @@ export function ThreadList({
   });
   const [handlers] = useState(() => forwarding(latest));
 
-  if (!threads.length)
+  if (!threads.length && !state.keepSearch)
     return (
       <p className="text-small text-muted">
         Work runs in threads beside the chat. Each one will be listed here.
@@ -215,7 +216,7 @@ export function ThreadList({
       const { notice } = desk.read();
       if (event.key.toLowerCase() !== "z" || !notice) return;
       event.preventDefault();
-      void undo(desk, notice);
+      void takeBack(desk, notice);
       return;
     }
     const at = threadAt(event.target);
@@ -294,7 +295,11 @@ export function ThreadList({
       </div>
       {!groups.length && (
         <p role="status" className="text-small text-muted">
-          {isSearching ? "No thread has that name." : "The view leaves out every thread."}
+          {isSearching
+            ? "No thread has that name."
+            : !threads.length
+              ? "There are no threads in this project."
+              : "The view leaves out every thread."}
         </p>
       )}
       <div

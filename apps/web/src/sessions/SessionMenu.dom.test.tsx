@@ -64,6 +64,7 @@ test("the header offers what the row in the sidebar offers, and the items of its
     "Start the agent anew",
     "Side chatCtrl+Shift+S",
     "Move to worktree…",
+    "Move into a project…",
     "Details",
   ]);
   expect(items().filter((name) => row.includes(name!))).toEqual(row);

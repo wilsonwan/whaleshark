@@ -15,15 +15,15 @@ const periods = new Map<number | null, string>([
   [604_800_000, "Week"],
 ]);
 
-function showLimits() {
+export function showLimits() {
   writeSavedSetting("usage.figures", "Limits");
   showView({ kind: "usage" });
 }
 
 /** Leads to the question whether the limits may be read. */
-export function ChooseLimits() {
+export function ChooseLimits({ onOpen = showLimits }: { onOpen?: () => void }) {
   return (
-    <Button variant="quiet" size="small" className="self-start" onClick={showLimits}>
+    <Button variant="quiet" size="small" className="self-start" onClick={onOpen}>
       Show plan limits…
     </Button>
   );

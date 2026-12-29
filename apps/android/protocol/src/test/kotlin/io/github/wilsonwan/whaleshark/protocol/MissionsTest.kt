@@ -166,8 +166,10 @@ class MissionsTest {
     @Test
     fun aNameIsEnoughForAProject() {
         val agent = MissionAgent("claudecode")
-        val sent = Missions.create(MissionPlan("Kites", "", "", emptyList(), agent, agent)).params
+        val plan = MissionPlan("Kites", "", "", emptyList(), agent, agent)
+        val sent = Missions.create(plan).params
         val shown = params("missions.create").last()
+        assertEquals(shown, Missions.create(plan, nameOnly = true).params)
         assertEquals(shown, JsonObject(sent.filterKeys { it in shown }))
         assertEquals(setOf("endless", "maxSessions", "rules"), sent.keys - shown.keys)
         assertEquals(JsonPrimitive(true), sent["endless"])
@@ -352,8 +354,13 @@ class MissionsTest {
         assertEquals(listOf("Basket", "Prices"), usage.threads.map { it.title })
         val (basket, prices) = usage.threads
         assertEquals(
-            listOf(UsedModel("claudecode", "sonnet"), UsedModel("claudecode", "haiku")),
+            listOf("sonnet" to tokens(1500, 800, 40000, 3000), "haiku" to tokens(500, 200, 6000, 0))
+                .map { (model, tokens) -> UsedModel("claudecode", model, tokens) },
             basket.share.models,
+        )
+        assertEquals(
+            basket.share.figures.tokens,
+            basket.share.models.sumOf { checkNotNull(it.tokens).tokens },
         )
         assertEquals(listOf(UsedModel("codex", null)), prices.share.models)
         assertEquals(whole.objects("threads").first().str("session"), basket.session)
@@ -373,6 +380,10 @@ class MissionsTest {
 
         val exact = method.result(large)
         assertEquals(BigInteger("9007199254740992"), exact.totals.input)
+        assertEquals(
+            BigInteger("9007199254740992"),
+            exact.threads.single().share.models.single().tokens?.input,
+        )
         assertEquals(0L, exact.coordinator.figures.turns)
         assertNull(exact.threads.single().session)
         assertNull(exact.pricesAsOf)
@@ -380,6 +391,29 @@ class MissionsTest {
         val broken = whole.objects("threads").first().with("title", "")
         val kept = whole.with("threads", JsonArray(listOf(broken) + whole.objects("threads")))
         assertEquals(usage, method.result(kept.with("later", "x")))
+    }
+
+    private fun tokens(vararg kinds: Long) =
+        kinds.map(BigInteger::valueOf).let { (input, output, read, write) ->
+            ModelTokens(input, output, read, write)
+        }
+
+    @Test
+    fun aSessionMovesIntoAProjectAndOutAgain() {
+        val (move, lower) = params("missions.addSession")
+        val session = move.str("session")
+        assertEquals(
+            listOf(move, lower),
+            listOf(false, true).map { Missions.addSession(id, session, it).params },
+        )
+        val answer = results("missions.addSession").single()
+        assertEquals(answer.str("thread"), Missions.addSession(id, session).method.result(answer))
+        assertThrows(JsonReadException::class.java) {
+            Missions.addSession(id, session).method.result(answer.with("thread", "shop"))
+        }
+        val out = params("missions.takeOut").single()
+        assertEquals(out, Missions.takeOut(id, out.str("thread")).params)
+        assertThrows(IllegalArgumentException::class.java) { Missions.takeOut(id, "shop") }
     }
 
     @Test

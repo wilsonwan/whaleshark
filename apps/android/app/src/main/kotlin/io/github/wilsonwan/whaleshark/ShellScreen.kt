@@ -1533,6 +1533,14 @@ internal fun ShellScreen(shell: Shell) {
                             inProject = shown?.copy(behind = false)
                         }
                     }
+                    for (one in all) key(one.entry.id) {
+                        one.sessions?.let {
+                            OpenMovedIn(it.projectMoves) { session ->
+                                openSession(one, session)
+                                threadFrom = ThreadFrom.OVERVIEW
+                            }
+                        }
+                    }
                     creating?.let { start ->
                         CreateWithAgent(start, sources, { creating = null }) { id ->
                             start.form?.let { left ->

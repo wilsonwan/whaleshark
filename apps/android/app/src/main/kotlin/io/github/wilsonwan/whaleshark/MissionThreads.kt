@@ -92,6 +92,9 @@ internal class MissionThread(
 
     val title = listed?.title ?: part.title
 
+    /** Null while the server does not list it. */
+    val origin = listed?.origin
+
     /** The sessions that wait for an answer, the longest waiting first. */
     val requests = sessions.filter { it.asks }.sortedWith(oldestFirst)
 

@@ -176,7 +176,7 @@ internal fun rowMenu(
     if (
         source == null ||
             source.sessions !== active.machine ||
-            source.connected !== active.connection ||
+            (source.connected !== active.connection && active.step != MenuStep.PROJECT) ||
             directory?.cursor?.epoch != active.epoch ||
             row == null ||
             section == null ||

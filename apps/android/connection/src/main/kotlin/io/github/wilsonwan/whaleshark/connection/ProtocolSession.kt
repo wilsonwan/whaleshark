@@ -244,6 +244,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         MISSION_EDITS,
         MISSION_THREADS,
         MISSION_USAGE,
+        io.github.wilsonwan.whaleshark.protocol.MISSION_MOVES,
         MISSION_THREAD_EDITS,
         MISSION_RULE_CHANGES,
         MISSION_THREAD_ITEMS,

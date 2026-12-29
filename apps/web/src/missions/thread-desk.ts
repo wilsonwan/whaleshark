@@ -22,6 +22,8 @@ export type NamedOne = Pick<Thread, "id" | "title">;
 export type ThreadNotice = { key: number } & (
   | { kind: "resolved"; threads: readonly NamedOne[]; closedQuestion: boolean }
   | { kind: "named"; thread: string; name: string; before: string }
+  /** `session` is the whole id of the session that was the thread. */
+  | { kind: "left"; thread: string; title: string; session: string }
 );
 
 /** What went wrong with a thread. `isLeft` says that it could not be resolved with others. */
@@ -34,6 +36,7 @@ export interface Trouble {
 interface DeskState {
   /** The words in the search. */
   query: string;
+  keepSearch: boolean;
   ticked: ReadonlySet<string>;
   /** The threads that something is done with now. */
   busy: ReadonlySet<string>;
@@ -55,6 +58,7 @@ const nobody: ReadonlySet<string> = new Set();
 /** What ends when the person leaves the project. */
 const fresh = {
   query: "",
+  keepSearch: false,
   ticked: nobody,
   renaming: undefined,
   notice: undefined,
@@ -97,7 +101,12 @@ subscribeHistory(() => {
 export const isResolved = ({ store, mission }: ThreadDesk, id: string) =>
   store.known(mission)?.parts.find((part) => part.id === id)?.state === "done";
 
+/** Whether a session, by its whole id, is not in the project any more. */
+export const hasLeft = ({ source, mission }: ThreadDesk, session: string) =>
+  source.getState()?.sessions.find(({ id }) => id === session)?.mission?.id !== mission;
+
 function isTrue(desk: ThreadDesk, notice: ThreadNotice) {
+  if (notice.kind === "left") return hasLeft(desk, notice.session);
   if (notice.kind === "resolved") return notice.threads.some(({ id }) => isResolved(desk, id));
   return desk.board.thread(notice.thread)?.title === notice.name;
 }

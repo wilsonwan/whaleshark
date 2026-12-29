@@ -58,7 +58,7 @@ internal fun ContextPart(
 
 private const val NEARLY_FULL = 0.9f
 
-private val SessionContext.share
+internal val SessionContext.share
     get() = (used.toFloat() / limit).coerceAtMost(1f)
 
 internal val SessionContext.nearlyFull

@@ -72,7 +72,9 @@ internal fun MissionView.facts(thread: MissionThread): ThreadFacts {
         thread.linked,
         ago(thread.since, now).takeIf { thread.state != ThreadState.SUGGESTED },
         thread.label(now),
-        sessions.missions.threads.offers(stands),
+        sessions.missions.threads.offers(stands).filter {
+            it != ThreadAct.TAKE_OUT || stands.movedIn == true
+        },
         stands.hold != null,
         sessions.hasThreadMenu(stands),
         source.connected != null,

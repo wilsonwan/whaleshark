@@ -1,6 +1,6 @@
 import { sight, useVisibleSession } from "../notifications";
 import { ProjectLinkContext } from "../markdown";
-import { ProjectLink, useThreadsToName } from "../missions";
+import { ProjectLink, UsageRing, useThreadsToName } from "../missions";
 import { QuickReplies } from "../sessions";
 import { MoveStatus } from "../session-move";
 import { FolderDialog } from "../projects";
@@ -195,6 +195,7 @@ function Conversation({
                       session={session}
                       {...boxWords[as]}
                       threads={threads}
+                      usageRing={as !== "page" && <UsageRing session={session} />}
                       answer={answer}
                       timeline={timeline}
                       FolderDialog={FolderDialog}

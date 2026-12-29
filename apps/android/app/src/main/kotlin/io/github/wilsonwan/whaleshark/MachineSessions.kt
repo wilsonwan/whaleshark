@@ -155,6 +155,8 @@ internal class MachineSessions(
     val devices = DeviceBook(this)
     val automations = AutomationBook(this)
     val missions = MissionBook(this)
+    val projectMoves = ProjectMoves(this)
+    val projectUsage = ProjectUsage(this)
     val cards = CardBook(this, keptCards)
     val library = LibraryBook(this)
     val rowActions = RowActions(this)

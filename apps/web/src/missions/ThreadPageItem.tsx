@@ -1,11 +1,11 @@
 import { currentView, useHistory } from "../history";
 import { useSource, useSourceState } from "../sessions";
 import { canEdit, threadShownBy, type ThreadDesk, useThreadOf } from "./thread-desk";
-import { ResolveItem } from "./ThreadItems";
+import { ResolveItem, TakeOutItem } from "./ThreadItems";
 
 const menuButton = () => document.querySelector("[data-session-menu]");
 
-/** Resolves the thread whose own page is open, or opens it again. Nothing on every other page. */
+/** What can be done with the thread whose own page is open. Nothing on every other page. */
 export function ThreadPageItem() {
   const source = useSource();
   const view = currentView(useHistory());
@@ -17,6 +17,11 @@ export function ThreadPageItem() {
 
 function Item({ desk, id }: { desk: ThreadDesk; id: string }) {
   const { thread } = useThreadOf(desk, id);
-  if (!canEdit(desk, thread)) return null;
-  return <ResolveItem desk={desk} id={id} at="page" from={menuButton} thread={thread} />;
+  const place = { desk, id, at: "page", from: menuButton } as const;
+  return (
+    <>
+      <TakeOutItem {...place} />
+      {canEdit(desk, thread) && <ResolveItem {...place} thread={thread} />}
+    </>
+  );
 }

@@ -31,6 +31,8 @@ export interface Settings {
   goTo: (at: ProjectSettingsPlace) => void;
   /** Asks what to do with the words of a field, and then does `next` unless the person keeps them. */
   ask: (draft: Draft, next?: () => void) => void;
+  /** Closes the settings, after the question about unsaved words, and then goes on to `next`. */
+  leave: (next: () => void) => void;
   /** The memory file that is open in the section about the memory. */
   file: string | undefined;
   openFile: (name: string | undefined) => void;

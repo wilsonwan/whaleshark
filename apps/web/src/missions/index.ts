@@ -12,6 +12,7 @@ export {
   useMissionSearch,
   useMissionWithin,
 } from "./use-search";
+export { IntoProjectItem, MovesIntoProjects } from "./move-in";
 export { MissionMenu } from "./MissionMenu";
 export { MissionOf } from "./MissionOf";
 export { MissionTitle } from "./MissionTitle";
@@ -38,6 +39,7 @@ export { useProjectFolder } from "./ProjectFolder";
 export { ProjectGreeting, useGreeting } from "./ProjectGreeting";
 export { changeProjectChat, modeWithSteps, useProjectChat } from "./project-chat";
 export { ThreadBar } from "./ThreadBar";
+export { UsageRing } from "./usage/UsageRing";
 export { RulesLine } from "./RulesLine";
 export { ThreadCard } from "./ThreadCard";
 export { ThreadPageItem } from "./ThreadPageItem";

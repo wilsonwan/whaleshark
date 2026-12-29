@@ -234,6 +234,7 @@ describe("client connection", () => {
           "mission-library",
           "mission-pause",
           "mission-limits",
+          "mission-moves",
           "mission-kept-files",
           "mission-messages",
           "mission-names",

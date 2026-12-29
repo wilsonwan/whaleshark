@@ -1132,6 +1132,7 @@ describe("row actions", () => {
         "Suggest a new name",
         "Mark as unread",
         "Move to worktree…",
+        "Move into a project…",
         "Details",
       ]);
       await closeMenu(user);
@@ -1145,6 +1146,7 @@ describe("row actions", () => {
         "Snooze",
         "Archive",
         "Move to worktree…",
+        "Move into a project…",
         "Details",
       ]);
       await closeMenu(user);
@@ -1172,6 +1174,7 @@ describe("row actions", () => {
         "Wake now",
         "Archive",
         "Move to worktree…",
+        "Move into a project…",
         "Details",
       ]);
       await closeMenu(user);

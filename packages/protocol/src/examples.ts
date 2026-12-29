@@ -2428,8 +2428,16 @@ export const missionExamples = {
             title: "Basket",
             session: otherSessionId,
             models: [
-              { agent: "claudecode", model: "sonnet" },
-              { agent: "claudecode", model: "haiku" },
+              {
+                agent: "claudecode",
+                model: "sonnet",
+                tokens: { input: 1500, output: 800, cacheRead: 40000, cacheWrite: 3000 },
+              },
+              {
+                agent: "claudecode",
+                model: "haiku",
+                tokens: { input: 500, output: 200, cacheRead: 6000, cacheWrite: 0 },
+              },
             ],
           },
           { ...pricesShare, id: resolvedThreadId, title: "Prices", session: sessionId },
@@ -2455,7 +2463,13 @@ export const missionExamples = {
             id: suggestedThreadId,
             title: "Pictures",
             session: null,
-            models: [{ agent: "claudecode", model: "sonnet" }],
+            models: [
+              {
+                agent: "claudecode",
+                model: "sonnet",
+                tokens: { input: "9007199254740992", output: 4, cacheRead: 0, cacheWrite: 0 },
+              },
+            ],
           },
         ],
         others: null,

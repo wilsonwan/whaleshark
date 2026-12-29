@@ -15,6 +15,8 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.CHECKED_SESSION_ACTIONS
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.MISSION_MOVES
+import io.github.wilsonwan.whaleshark.protocol.MISSION_THREADS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_EDITS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_NAMES
 import io.github.wilsonwan.whaleshark.protocol.Missions
@@ -37,7 +39,8 @@ internal enum class ThreadAct(override val label: String, override val icon: Ima
     UNPIN("Unpin", LineIcons.pin),
     READ("Mark as read", LineIcons.circleCheck),
     UNREAD("Mark as unread", LineIcons.circleDot),
-    SUGGEST("Suggest a new name", LineIcons.wandSparkles);
+    SUGGEST("Suggest a new name", LineIcons.wandSparkles),
+    TAKE_OUT("Take out of the project", LineIcons.logOut);
 
     /** Says that it could not be done to the thread [name]. */
     fun failed(name: String) =
@@ -50,6 +53,7 @@ internal enum class ThreadAct(override val label: String, override val icon: Ima
             READ -> "Could not mark $name as read."
             UNREAD -> "Could not mark $name as unread."
             SUGGEST -> "Could not suggest a new name for $name."
+            TAKE_OUT -> "Could not take $name out of the project."
         }
 }
 
@@ -62,6 +66,9 @@ internal enum class ThreadHold(val words: String) {
     ASKS("It asks for something else first. Answer that, or stop it."),
     WORKS("It is still at work. Stop it first, or wait."),
 }
+
+internal const val STAYS_IN_PROJECT = "It began in this project and stays in it."
+private const val MOVED_IN = "moved"
 
 private val EntityData.Session.asks
     get() = state == SessionState.NEEDS_YOU
@@ -87,6 +94,11 @@ internal data class ThreadNow(
     val own: String?,
     /** Its own session, or null while the computer does not list it. */
     val session: EntityData.Session?,
+    /**
+     * Whether it was a session of its own before, so that it can leave the project. Null while that
+     * is not known.
+     */
+    val movedIn: Boolean? = null,
     /** Its sessions that are not archived, with their subagents. */
     val members: List<EntityData.Session> = emptyList(),
 ) {
@@ -123,6 +135,7 @@ internal data class ThreadNow(
             add(if (session.unread) ThreadAct.READ else ThreadAct.UNREAD)
         }
         if (names && suggests) add(ThreadAct.SUGGEST)
+        if (MISSION_MOVES in features) add(ThreadAct.TAKE_OUT)
     }
 }
 
@@ -160,12 +173,22 @@ private fun ThreadNow.with(members: List<EntityData.Session>?): ThreadNow {
 internal fun MissionThread.now(
     mission: String,
     members: Map<String, List<EntityData.Session>> = emptyMap(),
-) = ThreadNow(mission, id, title, state, own, session).with(members[id])
+) =
+    ThreadNow(mission, id, title, state, own, session, origin?.let { it == MOVED_IN })
+        .with(members[id])
 
 /** The thread as the server lists it, without its other sessions. Null when it lists none. */
 internal fun DirectorySnapshot.listedThread(mission: String, id: String): ThreadNow? =
     threadOf(mission, id)?.let {
-        ThreadNow(mission, id, it.title, it.shownState, it.session, liveSession(it.session))
+        ThreadNow(
+            mission,
+            id,
+            it.title,
+            it.shownState,
+            it.session,
+            liveSession(it.session),
+            it.origin == MOVED_IN,
+        )
     }
 
 /** The thread [id] of the project [mission] as it is known now, or null while it is not. */
@@ -232,6 +255,13 @@ internal sealed class ThreadDone(val mission: String, val thread: String) {
 
         override fun isOver(now: ThreadNow) = super.isOver(now) || now.title !in setOf(before, name)
     }
+
+    /** It goes on as [session], which the project does not list any more. */
+    class Left(val now: ThreadNow, val session: String) : ThreadDone(now.mission, now.id) {
+        override val text = "${now.name} left the project."
+
+        override fun holds(now: ThreadNow) = false
+    }
 }
 
 private fun quoted(name: String) = "\u201c${revealHidden(name.oneLine()).text}\u201d"
@@ -253,6 +283,34 @@ private const val NAME_CHANGED = "The name was changed in the meantime."
 internal class ThreadActs(private val machine: MachineSessions) {
     private val pending = mutableStateMapOf<String, Unit>()
     private val pages = mutableStateMapOf<String, Int>()
+    private val moved = mutableStateMapOf<Triple<String, String, String?>, Boolean>()
+
+    private val ThreadNow.key
+        get() = Triple(mission, id, own)
+
+    fun withOrigin(now: ThreadNow): ThreadNow {
+        if (now.movedIn != null) return now
+        return moved[now.key]?.let { now.copy(movedIn = it) } ?: now
+    }
+
+    /** Older resolved threads can be in the plan but missing from the directory. */
+    suspend fun readOrigin(connection: Connected, now: ThreadNow) {
+        var before: Long? = null
+        while (true) {
+            val result = machine.actions.missions(connection, Missions.threads(now.mission, before))
+            if (result !is SessionResult.Success) return
+            val page = result.value
+            val row = page.threads.find { it.id == now.id }?.thread
+            if (row != null) {
+                if (row.mission == now.mission && row.session == now.own)
+                    moved[now.key] = row.origin == MOVED_IN
+                return
+            }
+            val next = page.next ?: return
+            if (before != null && next >= before) return
+            before = next
+        }
+    }
 
     /** What the server could do when it was connected last. */
     var features by mutableStateOf(emptyList<String>())
@@ -267,6 +325,10 @@ internal class ThreadActs(private val machine: MachineSessions) {
 
     /** What went wrong, until the person dismisses it. */
     var failure by mutableStateOf<String?>(null)
+        private set
+
+    /** The session of the thread that [failure] is about. */
+    var failed by mutableStateOf<String?>(null)
         private set
 
     /** The last name that was given, until its field is closed. */
@@ -303,6 +365,11 @@ internal class ThreadActs(private val machine: MachineSessions) {
     fun observe() {
         machine.connection?.let { if (it.features != features) features = it.features }
         val last = done ?: return
+        if (last is ThreadDone.Left) {
+            val back = machine.shownDirectory().missionOf(last.session)?.mission == last.mission
+            if (!back) last.known = true else if (last.known) done = null
+            return
+        }
         val now = machine.threadNow(last.mission, last.thread)
         if (now == null) {
             if (last.known) done = null
@@ -319,23 +386,27 @@ internal class ThreadActs(private val machine: MachineSessions) {
     }
 
     private fun fail(act: ThreadAct, now: ThreadNow, reason: String) {
+        failed = now.own
         failure = "${act.failed(now.name)} $reason"
     }
 
     /** Does everything but [ThreadAct.RENAME], which needs a name first. */
     fun act(act: ThreadAct, mission: String, thread: String) {
-        val now = machine.threadNow(mission, thread) ?: return
+        val now = machine.threadNow(mission, thread)?.let(::withOrigin) ?: return
         if (busy(thread) || act !in offers(now)) return
         val hold = now.hold.takeIf { act == ThreadAct.RESOLVE }
         val connection = machine.connection
         if (connection == null) return fail(act, now, NOT_CONNECTED)
         if (hold != null) return fail(act, now, hold.words)
+        if (act == ThreadAct.TAKE_OUT && now.movedIn != true)
+            return fail(act, now, STAYS_IN_PROJECT)
         failure = null
         run(thread) {
             val result = send(act, now, connection)
             if (result !is SessionResult.Success)
                 return@run fail(act, now, reason(act, now, result))
             if (act == ThreadAct.RESOLVE) tell(ThreadDone.Resolved(now))
+            if (act == ThreadAct.TAKE_OUT && now.own != null) tell(ThreadDone.Left(now, now.own))
             val name = result.value as? String
             if (act == ThreadAct.SUGGEST && name != null && name != now.title)
                 tell(ThreadDone.Named(now, name))
@@ -368,6 +439,8 @@ internal class ThreadActs(private val machine: MachineSessions) {
                 connection,
                 Missions.resolveThread(now.mission, now.id, act == ThreadAct.RESOLVE),
             )
+        if (act == ThreadAct.TAKE_OUT)
+            return machine.actions.missions(connection, Missions.takeOut(now.mission, now.id))
         val own = now.own ?: return null
         val title = now.session?.title ?: return null
         if (act == ThreadAct.UNREAD) machine.reads.cancelOpening(own)
@@ -436,9 +509,10 @@ internal class ThreadActs(private val machine: MachineSessions) {
     /** Takes back what was done last. */
     fun undo() {
         val last = done ?: return
-        val now = machine.threadNow(last.mission, last.thread)
         val connection = machine.connection ?: return
         if (busy(last.thread)) return
+        if (last is ThreadDone.Left) return bringBack(last, connection)
+        val now = machine.threadNow(last.mission, last.thread)
         done = null
         if (now == null || last.isOver(now)) return
         when (last) {
@@ -459,6 +533,22 @@ internal class ThreadActs(private val machine: MachineSessions) {
                         fail(ThreadAct.RENAME, now, reason(ThreadAct.RENAME, now, result))
                 }
             }
+            is ThreadDone.Left -> {}
+        }
+    }
+
+    private fun bringBack(left: ThreadDone.Left, connection: Connected) {
+        done = null
+        failure = null
+        run(left.thread) {
+            val call = Missions.addSession(left.mission, left.session)
+            val result = machine.actions.missions(connection, call)
+            if (result is SessionResult.Failure) {
+                failed = left.session
+                failure =
+                    "Could not move ${left.now.name} back into the project. " +
+                        result.missionMessage()
+            }
         }
     }
 }
@@ -471,7 +561,13 @@ internal data class ThreadShown(
     /** Whether something can be done to it at this moment. */
     val able: Boolean,
 ) {
-    fun able(act: ThreadAct) = able && (act != ThreadAct.RESOLVE || now.hold == null)
+    fun able(act: ThreadAct) =
+        able &&
+            when (act) {
+                ThreadAct.RESOLVE -> now.hold == null
+                ThreadAct.TAKE_OUT -> now.movedIn == true
+                else -> true
+            }
 }
 
 /** Follows the thread [id] of the project [mission]. Null while it is not known. */
@@ -486,14 +582,25 @@ internal fun rememberThread(
     val connection = machine.link.state.collectAsState().value as? Connected
     val directory = machine.link.directory.snapshot.collectAsState().value
     val detail = machine.missions.desk(mission).detail
-    val now = remember(machine, directory, detail, mission, id) { machine.threadNow(mission, id) }
+    val thread =
+        remember(machine, directory, detail, mission, id) { machine.threadNow(mission, id) }
     val reads = connection != null && directory.threadOf(mission, id) == null
     DisposableEffect(machine, mission, reads) {
         val close = if (reads) machine.missions.open(mission) else null
         onDispose { close?.invoke() }
     }
-    if (now == null) return null
-    return ThreadShown(now, acts.offers(now), connection != null && !acts.busy(id))
+    val now = thread?.let(acts::withOrigin) ?: return null
+    val offers = acts.offers(now)
+    if (
+        now.movedIn == null &&
+            ThreadAct.TAKE_OUT in offers &&
+            connection != null &&
+            MISSION_THREADS in connection.features
+    )
+        LaunchedEffect(machine, connection, mission, id, now.own) {
+            acts.readOrigin(connection, now)
+        }
+    return ThreadShown(now, offers, connection != null && !acts.busy(id))
 }
 
 /** The thread whose own session is [row], or null for every other session. */
