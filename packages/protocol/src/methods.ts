@@ -158,6 +158,7 @@ import {
   projectsIconResultSchema,
   projectsRenameParamsSchema,
   projectsRenameResultSchema,
+  projectsSetArchivedParamsSchema,
   projectsSetTrustParamsSchema,
   projectsSetTrustResultSchema,
   projectCreationMethods,
@@ -352,6 +353,10 @@ export const methods = {
   "projects.add": { params: projectsAddParamsSchema, result: projectsAddResultSchema },
   "projects.icon": { params: projectsIconParamsSchema, result: projectsIconResultSchema },
   "projects.rename": { params: projectsRenameParamsSchema, result: projectsRenameResultSchema },
+  "projects.setArchived": {
+    params: projectsSetArchivedParamsSchema,
+    result: projectsAddResultSchema,
+  },
   /** Changes whether a project's folder may run its own agent settings. */
   "projects.setTrust": {
     params: projectsSetTrustParamsSchema,

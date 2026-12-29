@@ -75,7 +75,7 @@ import { diagnosticsFeature } from "./diagnostics.ts";
 import { recordFeature } from "./record.ts";
 import { recordReceiverFeature } from "./record-receiver.ts";
 import { commandPagesFeature, folderCommandsFeature } from "./folder-commands.ts";
-import { projectRemovalCountFeature } from "./projects.ts";
+import { folderArchiveFeature, projectRemovalCountFeature } from "./projects.ts";
 import { projectChoicesFeature } from "./project-choices.ts";
 import { projectPlacesFeature, projectRelocationFeature } from "./project-places.ts";
 import { sharedProjectsFeature, folderPinsFeature } from "./shared-projects.ts";
@@ -283,6 +283,7 @@ export const supportedFeatures: readonly string[] = [
   folderCommandsFeature,
   commandPagesFeature,
   folderPinsFeature,
+  folderArchiveFeature,
   goingBackFeature,
   guardedEditsFeature,
   quotePlacesFeature,
@@ -477,6 +478,7 @@ export const androidAppName = "whaleshark-android";
  * `project-choices`: a project keeps the agent, model and permission mode of its new sessions and its
  * icon, with `projects.setChoices` and `projects.icons`.
  * `project-removal-count`: `projects.remove` checks the confirmed session count.
+ * `folder-archive`: `projects.setArchived` changes the live folder’s `archived` flag.
  * `folder-pins`: the order of pinned folders follows the person in `sidebar.pinnedFolders`.
  * `going-back`: it answers `sessions.points`, `sessions.goBack`, `sessions.undoGoBack` and
  * `sessions.copy`, and `sessions.send` takes `replaces`.
@@ -677,6 +679,7 @@ export const serverFeatures: readonly string[] = [
   folderCommandsFeature,
   commandPagesFeature,
   folderPinsFeature,
+  folderArchiveFeature,
   goingBackFeature,
   guardedEditsFeature,
   quotePlacesFeature,

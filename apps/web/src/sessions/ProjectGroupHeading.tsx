@@ -2,12 +2,11 @@ import { FolderPin, movedPin } from "../folder-pins";
 import { useSavedSetting } from "../saved-settings";
 import { PinMark } from "./SessionRow";
 import { Ellipsis } from "lucide-react";
-import { useState, type ReactNode, type RefObject, type HTMLAttributes } from "react";
-import { ProjectIcon, showProject } from "../projects";
-import { RemoveJoinedDialog } from "../projects/RemoveProjectDialog";
+import type { ReactNode, RefObject, HTMLAttributes } from "react";
+import { ProjectIcon, showProject, useFolderArchive } from "../projects";
 import { openProjectSettings } from "../shell/overlays";
 import { IconButton } from "../ui/IconButton";
-import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
+import { Menu, MenuItem } from "../ui/Menu";
 import { useSource } from "./data";
 import type { JoinedProject } from "./joined";
 
@@ -57,8 +56,8 @@ export function ProjectGroupHeading({
   const root = useSource();
   const project = entry.projects[0]!;
   const source = root.forMachine?.(project.machine) ?? root;
-  const [removing, setRemoving] = useState(false);
-  return (
+  const archive = useFolderArchive(entry);
+  const heading = (
     <GroupHeading
       drag={
         pinned && pinKeys
@@ -114,10 +113,8 @@ export function ProjectGroupHeading({
             <MenuItem onClick={() => openProjectSettings(project.id, source)}>
               Folder settings
             </MenuItem>
-            <MenuSeparator />
-            <MenuItem onClick={() => setRemoving(true)}>Remove folder…</MenuItem>
+            {archive.menu}
           </Menu>
-          {removing && <RemoveJoinedDialog entry={entry} onClose={() => setRemoving(false)} />}
         </>
       }
     >
@@ -135,5 +132,15 @@ export function ProjectGroupHeading({
         </>
       )}
     </GroupHeading>
+  );
+  return (
+    <>
+      {heading}
+      {archive.failure && (
+        <li role="alert" className="px-(--sidebar-pad) text-small text-error wrap-anywhere">
+          {archive.failure}
+        </li>
+      )}
+    </>
   );
 }

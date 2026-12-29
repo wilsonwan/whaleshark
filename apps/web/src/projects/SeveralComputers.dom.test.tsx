@@ -1,5 +1,6 @@
 import type { Entity } from "@whaleshark/protocol";
 import {
+  folderArchiveFeature,
   folderPinsFeature,
   gitHubRepositoriesFeature,
   newFolderFeature,
@@ -26,6 +27,7 @@ import {
 import { resetAlsoOn } from "./also-on";
 
 const features = [
+  folderArchiveFeature,
   folderPinsFeature,
   sharedProjectsFeature,
   newFolderFeature,
@@ -293,77 +295,63 @@ test("only projects joined by name can be kept apart, and that can be taken back
   expect(asked(laptop, "projects.setApart").at(-1)).toEqual({ project: "p1", apart: false });
 });
 
-const removal = {
-  sessions: 2,
-  running: 0,
-  terminals: 0,
-  automations: 0,
-  variables: 0,
-  worktrees: 0,
-  kept: { count: 0, listed: [] },
-};
-
-test("a second copy requires a new removal choice even when the counts match", async () => {
-  const { user, office, laptop, menu, comes, workspace } = await start({
-    laptop: [project("p1", "atlas", atlas)],
-  });
-  await menu("atlas", "Remove folder…");
-  await act(async () => laptop.replyTo("projects.removal", result(removal)));
-  await screen.findByText(/^2 sessions will be deleted/);
-  await comes(office, project("p1", "atlas", atlas));
-  await waitFor(() => expect(workspace.source.getState()?.projects).toHaveLength(2));
-  const answerOffice = async () => {
-    if (office.waiting().includes("projects.removal"))
-      await act(async () => office.replyTo("projects.removal", result(removal)));
-  };
-  await answerOffice();
-  await user.click(screen.getByRole("button", { name: "Remove folder" }));
-  await answerOffice();
-  expect(asked(office, "projects.remove")).toEqual([]);
-  expect(screen.getByRole("checkbox", { name: /^office/ })).toBeTruthy();
-});
-
-test("Remove here closes when another project replaces the one on that computer", async () => {
-  const { office, open, menu, workspace } = await start({
+test("a joined folder under a computer scope archives on every member, never individually", async () => {
+  const { user, office, laptop, menu, open, page } = await start({
     office: [project("p1", "atlas", atlas)],
-    laptop: [project("p1", "atlas", atlas)],
+    laptop: [project("p2", "atlas", atlas)],
   });
   await open(/^atlas/);
-  await menu("atlas on office", "Remove here…");
-  await act(async () => office.replyTo("projects.removal", result(removal)));
-  await screen.findByText(/^2 sessions will be deleted/);
-  await act(async () =>
-    office.changed(1, "e", 1, 3, [
-      { kind: "project", id: "p1", seq: 2, data: { removed: true } },
-      { ...project("p2", "atlas", atlas), seq: 3 },
-    ]),
-  );
-  await waitFor(() =>
-    expect(workspace.source.getState()?.projects.some(({ id }) => id === "local/p2")).toBe(true),
-  );
-  expect(asked(office, "projects.removal")).toEqual([]);
-  expect(screen.queryByRole("dialog", { name: 'Remove "atlas"?' })).toBeNull();
+  await user.click(page.getByRole("button", { name: "Actions for atlas on office" }));
+  await screen.findByRole("menuitemcheckbox", { name: "Variables" });
+  expect(screen.queryByRole("menuitem", { name: /Remove here|Archive folder/ })).toBeNull();
+  await user.keyboard("{Escape}");
+  act(() => chooseScope(forgeId));
+  await page.findByRole("button", { name: "Actions for atlas" });
+  await menu("atlas", "Archive folder");
+  expect(asked(office, "projects.setArchived")).toEqual([{ id: "p1", archived: true }]);
+  expect(asked(laptop, "projects.setArchived")).toEqual([{ id: "p2", archived: true }]);
+  expect(asked(office, "projects.remove")).toEqual([]);
+  expect(asked(laptop, "projects.remove")).toEqual([]);
 });
 
-test("removing asks from which computers, and counts only for those chosen", async () => {
-  const { user, office, laptop, menu } = await start({
-    office: [project("p1", "atlas", atlas), sessionEntity("s1", 1)],
-    laptop: [project("p1", "atlas", atlas)],
+test("only the last member moves the joined folder under Archived", async () => {
+  const { office, laptop, comes, page } = await start({
+    office: [project("p1", "atlas", atlas)],
+    laptop: [project("p2", "atlas", atlas)],
   });
-  await menu("atlas", "Remove folder…");
-  const dialog = within(await screen.findByRole("dialog", { name: 'Remove "atlas"?' }));
-  const remove = dialog.getByRole<HTMLButtonElement>("button", { name: "Remove folder" });
-  expect(remove.disabled).toBe(true);
-  expect(asked(office, "projects.removal")).toEqual([]);
-  await user.click(dialog.getByRole("checkbox", { name: /^laptop/ }));
-  await act(async () => laptop.replyTo("projects.removal", result(removal)));
-  expect(dialog.getByText(/^2 sessions will be deleted/)).toBeTruthy();
-  await user.click(remove);
-  await act(async () => laptop.replyTo("projects.removal", result(removal)));
-  await waitFor(() => expect(asked(laptop, "projects.remove")).toHaveLength(1));
-  await act(async () => laptop.replyTo("projects.remove", result({})));
-  await waitFor(() => expect(screen.queryByRole("dialog", { name: 'Remove "atlas"?' })).toBeNull());
-  expect(asked(office, "projects.remove")).toEqual([]);
+  await comes(office, project("p1", "atlas", { ...atlas, archived: true }));
+  expect(page.queryByRole("region", { name: "Archived" })).toBeNull();
+  await comes(laptop, project("p2", "atlas", { ...atlas, archived: true }));
+  const section = within(await page.findByRole("region", { name: "Archived" }));
+  expect(section.getByRole("button", { name: /^atlas/ }).textContent).toContain("office, laptop");
+  expect(section.getByRole("button", { name: "Bring back" })).toBeTruthy();
+});
+
+test("a partial restore keeps its error and a one-press retry in the active list", async () => {
+  const { user, office, laptop, page, comes } = await start({
+    office: [project("p1", "atlas", { ...atlas, archived: true })],
+    laptop: [project("p2", "atlas", { ...atlas, archived: true })],
+  });
+  const method = "projects.setArchived";
+  const restore = () => user.click(page.getByRole("button", { name: "Bring back" }));
+  await restore();
+  expect(asked(office, method)).toEqual([{ id: "p1", archived: false }]);
+  expect(asked(laptop, method)).toEqual([{ id: "p2", archived: false }]);
+  await comes(laptop, project("p2", "atlas", atlas));
+  await act(async () => {
+    laptop.replyTo(
+      method,
+      result({ project: { id: "p2", ...project("p2", "atlas", atlas).data } }),
+    );
+    office.replyTo(method, { outcome: "error", code: "not_allowed", message: "Disk full." });
+  });
+  await waitFor(() => expect(page.queryByRole("region", { name: "Archived" })).toBeNull());
+  expect(page.getByRole("alert").textContent).toContain(
+    "Brought back on laptop. office — Disk full.",
+  );
+  await restore();
+  expect(asked(office, method)).toEqual([{ id: "p1", archived: false }]);
+  expect(asked(laptop, method)).toEqual([{ id: "p2", archived: false }]);
 });
 
 test("a computer offers the projects of the others, one by one or all", async () => {

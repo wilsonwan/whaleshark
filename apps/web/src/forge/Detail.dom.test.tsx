@@ -40,7 +40,7 @@ describe("item detail", () => {
     source.forge = () => forge;
     const send = vi.spyOn(source, "startSession");
     renderApp({ source });
-    return { forge, send };
+    return { source, forge, send };
   }
   function value<T>(result: Outcome<T>) {
     if (!result.ok) throw Error(result.failure.message);
@@ -517,6 +517,18 @@ describe("item detail", () => {
     await click(button("README.md"));
     expect(content()).not.toContain("Limited");
     expect(content()).toContain("Welcome");
+  });
+  test("an archived folder keeps the review open and hides Work on this until restore", async () => {
+    const { source, send } = setup();
+    await open();
+    const start = () => within(region()).queryByRole("button", { name: /Work on this/ });
+    expect(start()).toBeTruthy();
+    act(() => source.put({ projects: [{ ...project("p1"), archived: true }] }));
+    expect(start()).toBeNull();
+    expect(within(region()).getByRole("button", { name: "Review" })).toBeTruthy();
+    act(() => source.put({ projects: [project("p1")] }));
+    expect(start()).toBeTruthy();
+    expect(send).not.toHaveBeenCalled();
   });
   test("the header offers the next step, Work on this and the rest under More actions", async () => {
     setup();

@@ -10,6 +10,7 @@ import { agentRunning } from "../sessions/current";
 import {
   SourceProvider,
   useConnection,
+  useFolderArchived,
   useSource,
   useSourceState,
   type ConnectionStatus,
@@ -195,6 +196,9 @@ function LostWorktree({ session, state }: { session: Session; state: "missing" |
   const source = useSource();
   const { disabled, reason, open } = useActions(session);
   const button = useRef<HTMLButtonElement>(null);
+  const archived = useFolderArchived(session.project);
+  if (state === "removed" && archived)
+    return <p className="box-row">This session's worktree was removed.</p>;
   return (
     <div aria-live="polite" className="box-row flex flex-wrap items-center gap-2">
       {state === "missing" ? (

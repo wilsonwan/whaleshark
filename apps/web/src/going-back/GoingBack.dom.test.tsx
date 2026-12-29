@@ -421,6 +421,21 @@ test("asks before losing changes whose author is uncertain", async () => {
   expect(undo).toHaveBeenLastCalledWith("a", { keepFiles: true });
 });
 
+test("archiving the folder takes only New session from here out of an open message menu", async () => {
+  const { source, user } = await start();
+  await user.click((await screen.findAllByRole("button", { name: "More" }))[0]!);
+  const menu = within(await screen.findByRole("menu"));
+  expect(menu.getByText("New session from here")).toBeTruthy();
+  act(() => source.put({ projects: [{ ...project("p1"), archived: true }] }));
+  expect(menu.queryByText("New session from here")).toBeNull();
+  expect(menu.getByText("Copy")).toBeTruthy();
+  expect(menu.getByText("Edit and send again")).toBeTruthy();
+  expect(menu.getByText("Go back to here")).toBeTruthy();
+  act(() => source.put({ projects: [project("p1")] }));
+  expect(menu.getByText("New session from here")).toBeTruthy();
+  await user.keyboard("{Escape}");
+});
+
 test("a copy opens with the conversation up to the answer", async () => {
   const app = await start();
   await choose(app, 0, "New session from here");

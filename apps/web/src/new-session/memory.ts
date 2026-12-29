@@ -137,7 +137,11 @@ export function selectTarget(machine: string, project?: string, explicit = true)
 
 export function visitedProject(source: SessionSource, project: string) {
   const machine = source.machineId;
-  if (writingNewSession(machine)) return;
+  if (
+    writingNewSession(machine) ||
+    source.getState()?.projects.some((row) => row.id === project && row.archived)
+  )
+    return;
   if (!machine) return remember({ project });
   if (memory.machine === null && !writingNewSession()) return selectTarget(machine, project, false);
   if (machine === newMachine()) return remember({ project });

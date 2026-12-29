@@ -227,6 +227,79 @@ describe("opening the New session view", () => {
 });
 
 describe("the project picker", () => {
+  test("an archived pin cannot be a default or a choice until it comes back", async () => {
+    writeSavedSetting("sidebar.pinnedFolders", ["project:p2", "project:p1"]);
+    const beta = project("p2", "beta");
+    const { user, source } = start({
+      projects: [project("p1", "alpha"), { ...beta, archived: true }],
+    });
+    act(() => remember({ project: "p2" }));
+    await listed();
+    expect(projectPicker().textContent).toBe("alpha");
+    await user.type(field(), "Build in alpha");
+    expect(projectPicker().textContent).toBe("alpha");
+    expect(send().getAttribute("aria-disabled")).not.toBe("true");
+    await user.click(projectPicker());
+    expect((await screen.findAllByRole("option")).map((row) => row.textContent)).toEqual([
+      "alpha",
+      "Add a folder…",
+      "No folder",
+    ]);
+    await user.keyboard("{Escape}");
+    act(() => source.put({ projects: [beta] }));
+    await user.click(projectPicker());
+    expect((await screen.findAllByRole("option"))[0]?.textContent).toBe("beta");
+  });
+
+  test("bringing back the only folder re-enables the same draft without switching to No folder", async () => {
+    const alpha = project("p1", "alpha");
+    const { user, source } = start({ projects: [alpha] });
+    const create = vi.spyOn(source, "startSession");
+    await listed();
+    await user.type(field(), "Stay here");
+    act(() => source.put({ projects: [{ ...alpha, archived: true }] }));
+    await user.keyboard("{Enter}");
+    expect(create).not.toHaveBeenCalled();
+    await user.click(projectPicker());
+    expect((await screen.findAllByRole("option")).map((row) => row.textContent)).toEqual([
+      "Add a folder…",
+      "No folder",
+    ]);
+    await user.keyboard("{Escape}");
+    act(() => source.put({ projects: [alpha] }));
+    expect(projectPicker().textContent).toBe("alpha");
+    expect(screen.queryByText(/Choose another folder or bring this one back/)).toBeNull();
+    await user.click(send());
+    expect(create).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ project: "p1", text: "Stay here" }),
+    );
+  });
+
+  test("a remote archive keeps the draft and attachment until another folder is chosen", async () => {
+    const { user, source } = start({
+      agents: [{ ...agent("a"), capabilities: { ...noCapabilities, files: true } }],
+    });
+    const create = vi.spyOn(source, "startSession");
+    await listed();
+    await user.type(field(), "Keep my notes");
+    const draft = draftFor(newSessionKey, "local");
+    const chips = uploaded([{ id: "note", name: "notes", size: 1, kind: "file", mediaType: null }]);
+    act(() => draft.update({ chips }));
+    act(() => source.put({ projects: [{ ...project("p1", "alpha"), archived: true }] }));
+    expect(screen.getByText(/Choose another folder or bring this one back/)).toBeTruthy();
+    expect(projectPicker().textContent).toContain("Choose a folder");
+    expect(send().getAttribute("aria-disabled")).toBe("true");
+    await user.click(send());
+    expect(create).not.toHaveBeenCalled();
+    expect(field().value).toBe("Keep my notes");
+    expect(draft.read().chips).toEqual(chips);
+    await choose(user, projectPicker(), "beta");
+    await user.click(send());
+    expect(create).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ project: "p2", text: "Keep my notes", attachments: ["note"] }),
+    );
+  });
+
   test("pinned folders come first, missing pins are skipped and the rest stay in order", async () => {
     writeSavedSetting("sidebar.pinnedFolders", [
       "project:gone",

@@ -27,7 +27,13 @@ function seatsOf(state: SourceState | undefined, project: string | null) {
   const seats = new Map<string, { machine: Machine; project: string }>();
   for (const machine of state?.machines ?? []) {
     const there = entry && projectOn(entry, machine.id);
-    if (there && machine.serverId !== undefined && machine.active && ready(machine.connection))
+    if (
+      there &&
+      !there.archived &&
+      machine.serverId !== undefined &&
+      machine.active &&
+      ready(machine.connection)
+    )
       seats.set(machine.serverId, { machine, project: there.id });
   }
   return seats;

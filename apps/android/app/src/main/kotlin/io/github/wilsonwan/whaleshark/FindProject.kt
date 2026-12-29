@@ -81,12 +81,16 @@ internal fun FindProject(
     val all = remember(known) { known.before + known.inUsual }
     val matches = remember(all, words) { all.matches(words) }
     val ranks = directory.pinRanks(connection)
+    fun archived(repository: RepositoryName) =
+        adder.opensSession &&
+            list.projectOf(repository, directory)?.let { directory.project(it)?.archived } == true
     val added =
-        remember(directory, ranks, places, words) {
+        remember(directory, ranks, places, words, adder) {
             if (words.isEmpty()) emptyList()
             else
                 directory
                     .projects()
+                    .filterNot { adder.opensSession && it.data.archived }
                     .filter { adder.taken == null || !it.data.withoutFolder }
                     .map {
                         foundFolder(it.data.path, places?.home)
@@ -98,16 +102,24 @@ internal fun FindProject(
         }
     val listing = typed.place?.let(finder::listing)?.second
     val inFolder =
-        remember(listing, typed) {
+        remember(listing, typed, directory, adder) {
             (listing as? SessionResult.Success)
                 ?.value
                 ?.let { typed.place.foldersIn(it) }
                 .orEmpty()
+                .filterNot { (one, _) ->
+                    adder.opensSession &&
+                        directory.projectAt(one.path)?.let { directory.project(it)?.archived } ==
+                            true
+                }
                 .take(MOST_MATCHES)
         }
-    val offered = typed.offered
+    val offered = typed.offered?.takeUnless { it.gitHub?.let(::archived) == true }
     val shown = if (words.isEmpty()) null else list.matching(words)
-    val own = shown?.repositories.orEmpty().filter { it.repository.key != offered?.gitHub?.key }
+    val own =
+        shown?.repositories.orEmpty().filter {
+            it.repository.key != offered?.gitHub?.key && !archived(it.repository)
+        }
     val folder = newFolder?.let { name ->
         finder.freeName(name) ?: name.takeIf { matches.none { it.name == name } }
     }

@@ -54,6 +54,7 @@ export {
   type TimelineListener,
   useClones,
   useConnection,
+  useFolderArchived,
   useFromSource,
   useMaybeFromSource,
   useMachineRows,
@@ -175,6 +176,7 @@ export { openPlaceKey, returnToOpenPlace } from "./return";
 export { whenListed } from "./when-listed";
 export {
   appFailures,
+  archivedFolderText,
   checkFolderName,
   entryPath,
   expiredAttachmentText,

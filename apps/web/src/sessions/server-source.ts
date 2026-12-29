@@ -122,6 +122,7 @@ import type { PlanStep, Project, Session, SessionState } from "./model";
 import {
   leftQueueText,
   appFailures,
+  archivedFolderText,
   checkName,
   checkPath,
   checkTitle,
@@ -380,6 +381,7 @@ type SharedFields = {
   [
     Name in
       | "withoutFolder"
+      | "archived"
       | "sharedKey"
       | "address"
       | "apart"
@@ -393,6 +395,7 @@ type SharedFields = {
 
 const sharing = ({
   withoutFolder,
+  archived,
   sharedKey,
   address,
   apart,
@@ -403,6 +406,7 @@ const sharing = ({
   gitText,
 }: SharedFields): Partial<Project> => ({
   ...(withoutFolder && { withoutFolder }),
+  ...(archived && { archived }),
   ...(sharedKey !== undefined && { sharedKey }),
   ...(address !== undefined && { address }),
   ...(apart && { apart }),
@@ -1831,6 +1835,8 @@ export function createServerSource(
     worktree,
     from,
   }: StartRequest): Promise<StartOutcome> {
+    if (projects.get(project)?.archived)
+      return { outcome: "not-started", failure: { message: archivedFolderText } };
     const startedOn = state.machine;
     const on = connection;
     const branch = worktree?.branch?.trim();
@@ -2590,6 +2596,7 @@ export function createServerSource(
     freeName: (input) => call("projects.freeName", input, ({ name }) => name),
     bringProject: (what) => call("projects.bring", what, (brought) => brought, 60_000),
     setProjectApart: (project, apart) => call("projects.setApart", { project, apart }, done),
+    setProjectArchived: (id, archived) => call("projects.setArchived", { id, archived }, done),
     renameProject: (id, name) => {
       const checked = checkName(name);
       if ("failure" in checked) return Promise.resolve({ ok: false, failure: checked.failure });

@@ -132,7 +132,12 @@ internal fun CreateWithAgent(
                 folderGroups(
                     available.map { source ->
                         source to
-                            source.directory.projectList(null).projects.filter { it.id != null }
+                            source.directory
+                                .projectList(null, forNewSession = true)
+                                .projects
+                                .filter {
+                                    it.id != null
+                                }
                     }
                 ) { source, project ->
                     project.id?.let { ranks[source.id]?.get(it) }

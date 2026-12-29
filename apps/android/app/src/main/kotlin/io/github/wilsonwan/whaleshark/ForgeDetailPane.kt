@@ -57,6 +57,7 @@ internal fun ForgeDetailPane(
     store: ForgeStore,
     view: Browser,
     enabled: Boolean,
+    archived: Boolean,
     proposal: IssueProposal,
     positions: MutableMap<String, LazyListState>,
     folded: MutableMap<String, Boolean>,
@@ -385,7 +386,7 @@ internal fun ForgeDetailPane(
                 }
                 when (selection.section) {
                     PullTab.Overview ->
-                        overviewItems(store, view, pull, interactive, folded) { lead ->
+                        overviewItems(store, view, pull, interactive, folded, !archived) { lead ->
                             if (enabled && Part.START !in view.busy)
                                 store.leaving { proposal.prepare(lead) }
                         }

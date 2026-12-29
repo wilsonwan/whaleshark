@@ -216,6 +216,7 @@ export function FindProject({
   setText,
   places,
   projects,
+  forNewSession,
   problem,
   disabled,
   onFolder,
@@ -230,6 +231,7 @@ export function FindProject({
   setText: (text: string) => void;
   places: ReturnType<typeof useProjectPlaces>;
   projects: readonly Project[];
+  forNewSession: boolean;
   problem: string | null;
   disabled: boolean;
   onFolder: (path: string) => void;
@@ -250,7 +252,14 @@ export function FindProject({
   useLayoutEffect(() => field.current?.focus(), [field]);
 
   const typed = withoutCloneCommand(text);
+  const hidden = new Set(
+    projects
+      .filter((row) => (forNewSession && row.archived) || row.withoutFolder)
+      .map((row) => row.id),
+  );
+  const visible = (id?: string) => id === undefined || !hidden.has(id);
   const typedFolders = useTypedFolders(typed);
+  const paths = typedFolders?.folders.filter((row) => visible(row.project)) ?? [];
   const address = typedFolders || typed === "" ? null : repositoryAddress(typed);
   const offered = address && "url" in address ? address : null;
   const isOther = offered !== null && offered.gitHub === null;
@@ -270,14 +279,18 @@ export function FindProject({
   const { compare } = useFolderOrder();
   const added = words
     ? matchingByName(
-        projects.map(({ id: project, name, path }) => ({ id: project, name, shown: path })),
+        projects
+          .filter((row) => visible(row.id))
+          .map(({ id: project, name, path }) => ({ id: project, name, shown: path })),
         words,
       )
         .sort(compare)
         .slice(0, mostMatches)
     : [];
   const own = read.repositories.filter(
-    (one) => repositoryLabel(one).toLowerCase() !== offered?.label.toLowerCase(),
+    (one) =>
+      visible(projectOf(one)) &&
+      repositoryLabel(one).toLowerCase() !== offered?.label.toLowerCase(),
   );
   const { name: folderName } = checkFolderName(offered ? "" : words);
   const folder = useMakesFolder(onMake ? folderName : null, { shown: places.usual });
@@ -285,9 +298,8 @@ export function FindProject({
     folder.isKnown || !matches.some(({ name }) => name === folderName) ? folder.name : null;
   const wrong =
     problem ?? (address && "error" in address ? address.error : undefined) ?? typedFolders?.problem;
-  const found =
-    matches.length + added.length + own.length + (typedFolders?.folders.length ?? 0) > 0 ||
-    offered !== null;
+  const showRepository = offered !== null && visible(projectOf(offered.gitHub));
+  const found = matches.length + added.length + own.length + paths.length > 0 || showRepository;
   const status =
     typed === ""
       ? places.isLooking
@@ -408,7 +420,7 @@ export function FindProject({
       </div>
       <div ref={list} className="-mx-2.5 flex h-96 flex-col gap-2 overflow-y-auto">
         <div ref={results} className="flex flex-col gap-2 empty:hidden">
-          {offered && (
+          {showRepository && (
             <section>
               <SectionHeading level={3}>
                 {opensExisting ? (
@@ -472,9 +484,9 @@ export function FindProject({
               </Rows>
             </section>
           )}
-          {typedFolders && typedFolders.folders.length > 0 && (
+          {paths.length > 0 && (
             <Rows label="Folders">
-              {typedFolders.folders.slice(0, mostMatches).map((folder) => (
+              {paths.slice(0, mostMatches).map((folder) => (
                 <ActionRow
                   key={folder.path}
                   icon={<Folder />}

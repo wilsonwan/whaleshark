@@ -66,7 +66,6 @@ import {
   openSessionAt,
   shownAs,
   type SessionMatch,
-  joinProjects,
   families,
   ownerBadge,
   displayTitle,
@@ -109,6 +108,7 @@ import {
   snoozeChoiceList,
   automationChoice,
   connectionChoices,
+  newSessionFolders,
   projectChoice,
   projectGroups,
   projectPageGroups,
@@ -478,7 +478,10 @@ export function CommandPalette() {
   useAgentPickerAvailable();
   const filters = filterCommands(state, machines);
   const steps = [
-    stepCommand("new-session", (state?.projects.length ?? 0) > 0),
+    stepCommand(
+      "new-session",
+      !!state?.projects.some((row) => !row.archived && !row.withoutFolder),
+    ),
     stepCommand("project", (state?.projects.length ?? 0) > 0),
     stepCommand("appearance", true),
     stepCommand("automation", automations.any),
@@ -649,7 +652,7 @@ export function CommandPalette() {
       const sessions = matchingSessions(state, text, Date.now(), index);
       if (sessions.length) found.push({ value: "Sessions", items: sessionItems(sessions) });
       if (inside.places.length) found.push({ value: insideGroup, items: insideItems() });
-      const projects = joinProjects(state?.projects ?? [])
+      const projects = newSessionFolders(state)
         .filter(({ name }) => holdsWords(name, text))
         .map((entry) => projectChoice(state, entry));
       if (projects.length) found.push({ value: "Folders", items: choiceItems(projects) });

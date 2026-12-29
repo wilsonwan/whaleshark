@@ -6,7 +6,7 @@ import { draftFor, isCurrentDraft, machineOf, newSessionKey } from "../composer/
 import { memoryFor } from "../new-session/memory";
 import { proposalBlocked, proposeMessage, replacesMessage } from "../new-session/propose";
 import { ReplaceMessageDialog } from "../new-session";
-import { useSource } from "../sessions";
+import { useFolderArchived, useSource } from "../sessions";
 import { Button } from "../ui/Button";
 import { Menu, MenuItem } from "../ui/Menu";
 import { useForge, useRead } from "./reads";
@@ -106,6 +106,7 @@ export function useProposal(
     setReplace(undefined);
   }, [head]);
   const { machine, project } = view;
+  const archived = useFolderArchived(project);
   const works: Partial<Record<Work, { label: string; prompt: string }>> =
     view.tab === "issues" ? issueWork : pullWorks(pull);
   function start(work: Work = (Object.keys(works) as Work[])[0]!) {
@@ -115,6 +116,8 @@ export function useProposal(
     const initial = draft.revision;
     const remembered = memoryFor(machine).draft;
     function blocked() {
+      if (source.getState()?.projects.some((row) => row.id === project && row.archived))
+        return "Bring this folder back before starting a session.";
       const reason = proposalBlocked(machine);
       if (reason) return reason;
       if (
@@ -205,30 +208,34 @@ export function useProposal(
     );
   }
   return {
-    start: prepare.busy || replace ? undefined : () => start(),
-    startWork: prepare.busy || replace ? undefined : (work: Work) => start(work),
-    controls: (primary = true) => (
-      <>
-        <Menu
-          trigger={
-            <Button variant={primary ? "primary" : "default"} disabled={prepare.busy || !!replace}>
-              {prepare.busy ? "Preparing…" : "Work on this"}
-              <ChevronDown aria-hidden className="ml-1 inline size-4 align-[-3px]" />
-            </Button>
-          }
-        >
-          {(Object.entries(works) as [Work, { label: string }][]).map(([work, { label }]) => (
-            <MenuItem key={work} onClick={() => start(work)}>
-              {label}
-            </MenuItem>
-          ))}
-        </Menu>
-        {!prepare.busy && prepare.status}
-        {problem && <p role="alert">{problem}</p>}
-        {replace && (
-          <ReplaceMessageDialog onReplace={replace} onCancel={() => setReplace(undefined)} />
-        )}
-      </>
-    ),
+    start: archived || prepare.busy || replace ? undefined : () => start(),
+    startWork: archived || prepare.busy || replace ? undefined : (work: Work) => start(work),
+    controls: (primary = true) =>
+      !archived && (
+        <>
+          <Menu
+            trigger={
+              <Button
+                variant={primary ? "primary" : "default"}
+                disabled={prepare.busy || !!replace}
+              >
+                {prepare.busy ? "Preparing…" : "Work on this"}
+                <ChevronDown aria-hidden className="ml-1 inline size-4 align-[-3px]" />
+              </Button>
+            }
+          >
+            {(Object.entries(works) as [Work, { label: string }][]).map(([work, { label }]) => (
+              <MenuItem key={work} onClick={() => start(work)}>
+                {label}
+              </MenuItem>
+            ))}
+          </Menu>
+          {!prepare.busy && prepare.status}
+          {problem && <p role="alert">{problem}</p>}
+          {replace && (
+            <ReplaceMessageDialog onReplace={replace} onCancel={() => setReplace(undefined)} />
+          )}
+        </>
+      ),
   };
 }

@@ -3,6 +3,7 @@ import { describe, expect, test, vi } from "vite-plus/test";
 import {
   type Entity,
   letterIcon,
+  folderArchiveFeature,
   folderPinsFeature,
   gitTextRulesFeature,
   projectChoicesFeature,
@@ -28,6 +29,8 @@ import {
   result,
 } from "../test/server";
 import { readSavedSetting } from "../saved-settings";
+import { openSettings } from "../shell";
+import { deferred } from "../test/agents";
 import { hour, project, session } from "../test/sessions";
 
 const opus = { agent: "sample-ready", model: "sample-small", thinkingLevel: null, fast: false };
@@ -79,6 +82,8 @@ describe("a page for a project", () => {
     renderApp({ source });
     act(() => showView({ kind: "project", id: "p1" }));
     await waitFor(() => expect(list).toHaveBeenCalledWith("p1"));
+    expect(screen.queryByRole("button", { name: "Archive folder" })).toBeNull();
+    expect(screen.getByRole("button", { name: "New session here" })).toBeTruthy();
     expect(screen.queryByText("Start Git here")).toBeNull();
   });
   test("start Git in the project and replace the action with the first commit hint", async () => {
@@ -312,14 +317,73 @@ describe("the menu of the page", () => {
     expect(await screen.findByText(/There is no picture in the folder/)).toBeTruthy();
   });
 
-  test("removing the project leaves its page", async () => {
-    const { user, menu } = await start();
-    await menu("Remove folder…");
-    const dialog = within(await screen.findByRole("dialog"));
-    const remove = dialog.getByRole<HTMLButtonElement>("button", { name: "Remove folder" });
-    await waitFor(() => expect(remove.disabled).toBe(false));
-    await user.click(remove);
-    await waitFor(() => expect(currentView(getHistory()).kind).toBe("new"));
+  test("archive keeps the page, settings, sessions and pin, and Settings brings it back in place", async () => {
+    const { user, page, menu, saved } = await start({
+      sessions: [session("s1", { project: "p1", title: "Draft a plan" })],
+    });
+    const original = saved();
+    await menu("Pin");
+    const pins = readSavedSetting("sidebar.pinnedFolders");
+    expect(pins).toEqual(["project:p1"]);
+    await user.click(page.getByRole("button", { name: "Archive folder" }));
+    expect(currentView(getHistory())).toEqual({ kind: "project", id: "p1" });
+    expect(saved()).toEqual({ ...original, archived: true });
+    const title = screen.getByRole("heading", { name: "shop-web", level: 1 });
+    expect(within(title.parentElement!).getByText("Archived")).toBeTruthy();
+    expect(page.queryByRole("button", { name: "New session here" })).toBeNull();
+    expect(page.getByRole("combobox", { name: "Permissions" })).toBeTruthy();
+    expect(page.getByText("Draft a plan")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await user.click(page.getByRole("button", { name: "Bring back" }));
+    expect(saved()).toEqual(original);
+    await user.click(page.getByRole("button", { name: "Archive folder" }));
+    act(() => openSettings("projects"));
+    const settings = within(await screen.findByRole("group", { name: "Folders" }));
+    const active = within(settings.getByRole("region", { name: "Folders" }));
+    expect(active.queryByText("shop-web")).toBeNull();
+    const archived = within(settings.getByRole("region", { name: "Archived" }));
+    expect(archived.getByText("shop-web")).toBeTruthy();
+    expect(archived.getByText("/code/p1")).toBeTruthy();
+    await user.click(archived.getByRole("button", { name: "Bring back" }));
+    expect(settings.queryByRole("region", { name: "Archived" })).toBeNull();
+    expect(active.getAllByRole("button", { name: /^Actions for/ })[0]?.ariaLabel).toBe(
+      "Actions for shop-web",
+    );
+    expect(readSavedSetting("sidebar.pinnedFolders")).toEqual(pins);
+    expect(saved()).toEqual(original);
+  });
+
+  test("opening an archived page from Settings keeps keyboard focus on the folder", async () => {
+    const { user } = await start({ own: { archived: true } });
+    act(() => showView({ kind: "new" }));
+    act(() => openSettings("projects"));
+    const settings = within(await screen.findByRole("group", { name: "Folders" }));
+    const actions = "Actions for shop-web";
+    await user.click(settings.getByRole("button", { name: actions }));
+    await user.click(await screen.findByRole("menuitem", { name: "Open folder" }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: actions })),
+    );
+    expect(screen.getByRole("button", { name: "Bring back" })).toBeTruthy();
+  });
+
+  test("a pending archive disables another press and a refusal keeps the folder active", async () => {
+    const { source, user, page, saved } = await start();
+    const gate = deferred<void>();
+    const change = vi
+      .spyOn(source, "setProjectArchived")
+      .mockReturnValueOnce(gate.promise.then(() => failed("No room on disk.")));
+    const button = page.getByRole<HTMLButtonElement>("button", { name: "Archive folder" });
+    await user.click(button);
+    expect(button.disabled).toBe(true);
+    expect(saved().archived).toBeUndefined();
+    await act(async () => gate.resolve());
+    expect(page.getByRole("alert").textContent).toBe("No room on disk.");
+    expect(page.getByRole("button", { name: "New session here" })).toBeTruthy();
+    await user.click(button);
+    expect(change).toHaveBeenCalledTimes(2);
+    expect(saved().archived).toBe(true);
+    expect(page.queryByRole("alert")).toBeNull();
   });
 });
 
@@ -401,6 +465,54 @@ describe("on several computers", () => {
       });
     return { user, office, laptop, page, stopOffice };
   }
+
+  const supportsArchive = [sharedProjectsFeature, projectChoicesFeature, folderArchiveFeature];
+
+  test("a joined folder needs every server updated and connected before a write", async () => {
+    const { page, office, laptop, stopOffice } = await open(supportsArchive);
+    expect(page.getByText("Update the server on office first.")).toBeTruthy();
+    const button = page.getByRole<HTMLButtonElement>("button", { name: "Archive folder" });
+    expect(button.disabled).toBe(true);
+    await stopOffice();
+    expect(await page.findByText("Connect to office first.")).toBeTruthy();
+    expect(button.disabled).toBe(true);
+    expect(asked(laptop, "projects.setArchived")).toEqual([]);
+    expect(asked(office, "projects.setArchived")).toEqual([]);
+  });
+
+  test("a partial archive reports each computer and retries with its local folder id", async () => {
+    const { page, office, laptop, user } = await open(supportsArchive, supportsArchive);
+    const archive = () => user.click(page.getByRole("button", { name: "Archive folder" }));
+    const method = "projects.setArchived";
+    await archive();
+    expect(asked(office, method)).toEqual([{ id: "a", archived: true }]);
+    expect(asked(laptop, method)).toEqual([{ id: "b", archived: true }]);
+    const confirm = (fake: FakeServer, id: string) => {
+      const folder = entity(id, { archived: true });
+      fake.changed(1, "e", 1, 2, [{ ...folder, seq: 2 }]);
+      fake.replyTo(method, result({ project: { id, ...folder.data } }));
+    };
+    await act(async () => {
+      confirm(office, "a");
+      laptop.replyTo(method, { outcome: "error", code: "not_allowed", message: "Disk full." });
+    });
+    expect((await page.findByRole("alert")).textContent).toContain(
+      "Archived on office. laptop — Disk full.",
+    );
+    expect(page.getByRole("button", { name: "New session here" })).toBeTruthy();
+    await archive();
+    await act(async () => {
+      office.replyTo(
+        method,
+        result({ project: { id: "a", ...entity("a", { archived: true }).data } }),
+      );
+      confirm(laptop, "b");
+    });
+    const title = screen.getByRole("heading", { name: "atlas", level: 1 });
+    await within(title.parentElement!).findByText("Archived");
+    expect(page.queryByRole("alert")).toBeNull();
+    expect(page.queryByRole("button", { name: "New session here" })).toBeNull();
+  });
 
   test("a pin on the laptop applies to the joined folder even with an older office server", async () => {
     const { user } = await open([sharedProjectsFeature, folderPinsFeature]);

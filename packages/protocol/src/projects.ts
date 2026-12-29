@@ -11,6 +11,7 @@ import { projectTrustSchema } from "./permissions.ts";
 import { agentVariablesSchema, maxAgentVariables } from "./agent-variables.ts";
 import { envNameSchema, mcpSecretSchema } from "./mcp.ts";
 
+export const folderArchiveFeature = "folder-archive";
 export const projectRemovalCountFeature = "project-removal-count";
 
 export const controlCharacter = /\p{Cc}/u;
@@ -111,6 +112,11 @@ export const projectCreationMethods = {
     result: z.object({ name: folderNameSchema }),
   },
 };
+
+export const projectsSetArchivedParamsSchema = z.object({
+  id: entityIdSchema,
+  archived: z.boolean(),
+});
 
 export const projectsRenameParamsSchema = z.object({
   id: entityIdSchema,

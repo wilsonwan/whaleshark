@@ -2433,6 +2433,16 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       publish({ projects: [next] });
       return done;
     },
+    setProjectArchived(id, archived) {
+      const project = state.projects.find((row) => row.id === id);
+      if (!project || project.withoutFolder)
+        return Promise.resolve(failed("This folder is unavailable.", errorCode.notFound));
+      const next = { ...project };
+      if (archived) next.archived = true;
+      else delete next.archived;
+      publish({ projects: [next] });
+      return done;
+    },
     renameProject(id, name) {
       const checked = checkName(name);
       if ("failure" in checked) return Promise.resolve({ ok: false, failure: checked.failure });

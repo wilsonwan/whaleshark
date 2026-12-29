@@ -33,6 +33,7 @@ export interface Project {
   name: string;
   path: string;
   withoutFolder?: true;
+  archived?: true;
   /** Null when the source does not say, as from an older server. */
   trust: ProjectTrust | null;
   /** The environment variables its sessions start with. Absent when there are none. */

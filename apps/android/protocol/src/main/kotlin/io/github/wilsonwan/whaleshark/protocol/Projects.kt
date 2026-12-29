@@ -8,6 +8,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 
+const val FOLDER_ARCHIVE = "folder-archive"
 const val PROJECT_REMOVAL_COUNT = "project-removal-count"
 
 data class Project(val id: String, val data: EntityData.Project)
@@ -191,6 +192,15 @@ internal fun readFreeName(result: Fields): String {
     return folderName(name)?.takeIf { it == name }
         ?: invalid(result.at("name"), "expected the name of a folder")
 }
+
+fun setProjectArchived(id: String, archived: Boolean) =
+    SessionCall(
+        SessionMethods.setProjectArchived,
+        buildJsonObject {
+            put("id", entityId(id))
+            put("archived", archived)
+        },
+    )
 
 fun renameProject(id: String, name: String) =
     SessionCall(

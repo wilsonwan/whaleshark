@@ -808,6 +808,7 @@ private fun ColumnScope.ConversationHistory(
                         Conversation(
                             store,
                             session,
+                            directory.project(session.project)?.archived == true,
                             row.agentName(sessions.agents),
                             connected,
                             directory.cursor?.epoch,

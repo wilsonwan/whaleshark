@@ -49,9 +49,9 @@ export function changeable(
   if (!forMachine) return projects.map((project) => ({ project, source: root }));
   return projects.flatMap((project) => {
     const machine = machines?.find(({ id }) => id === project.machine);
-    return machine?.active && ready(machine.connection)
-      ? [{ project, source: forMachine(project.machine) }]
-      : [];
+    if (!machine?.active || !ready(machine.connection)) return [];
+    const source = forMachine(project.machine);
+    return ready(source.getConnection()) ? [{ project, source }] : [];
   });
 }
 

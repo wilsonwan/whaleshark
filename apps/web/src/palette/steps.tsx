@@ -94,6 +94,13 @@ function machineName(state: SourceState | undefined, id: string) {
   return state?.machines.find((machine) => machine.id === id)?.name ?? id;
 }
 
+export function newSessionFolders(state: SourceState | undefined) {
+  return joinProjects(state?.projects ?? []).flatMap(({ id, projects }) => {
+    const active = projects.filter((row) => !row.archived);
+    return active[0] ? [{ id, name: active[0].name, projects: active }] : [];
+  });
+}
+
 export function projectChoice(state: SourceState | undefined, entry: JoinedProject): Choice {
   const machines = state?.machines ?? [];
   const chosen = newMachine();
@@ -121,7 +128,7 @@ export function projectChoice(state: SourceState | undefined, entry: JoinedProje
 }
 
 export function projectGroups(state: SourceState | undefined): ChoiceGroup[] {
-  const choices = joinProjects(state?.projects ?? []).map((entry) => projectChoice(state, entry));
+  const choices = newSessionFolders(state).map((entry) => projectChoice(state, entry));
   const isAlone = (state?.machines.length ?? 0) < 2;
   return [
     {

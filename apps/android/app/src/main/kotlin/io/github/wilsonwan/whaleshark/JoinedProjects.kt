@@ -32,6 +32,8 @@ internal class JoinedProject(
 
     fun matchesPin(pin: String) = pin.split('\n').any { it in identities }
 
+    val archived = places.all { it.project.data.archived }
+
     val name
         get() = first.name.oneLine()
 
@@ -66,6 +68,11 @@ internal fun joinProjects(all: List<Pair<String, DirectorySnapshot>>): List<Join
     return groups
         .map { (id, places) -> JoinedProject(id, places) }
         .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+}
+
+internal fun List<JoinedProject>.forNewSessions() = mapNotNull { folder ->
+    val active = folder.places.filterNot { it.project.data.archived }
+    if (active.isEmpty()) null else JoinedProject(folder.id, active)
 }
 
 internal fun List<String>.pinPositions(): Map<String, Int> = buildMap {

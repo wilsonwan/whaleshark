@@ -2136,6 +2136,30 @@ test("only a session that a run started belongs to its automation, and it can be
   expect(data(session)).not.toHaveProperty("kept");
 });
 
+test("archiving a folder lets an active turn and the next scheduled session use it", async () => {
+  const { handlers, directory, start, sessions, create, clock, rows, items } = setup();
+  const session = start();
+  const id = await create();
+  sessions.send({ session, text: "Still working" });
+  await tick();
+  const before = directory.get("session", session);
+  expect(before?.data).toMatchObject({ project, state: "working" });
+  const result = await handlers["projects.setArchived"](
+    { id: project, archived: true },
+    {} as Call,
+  );
+  expect(result.project).toMatchObject({ id: project, archived: true });
+  expect(directory.get("session", session)).toEqual(before);
+  clock.advance(15 * minute);
+  await tick();
+  expect(rows(id)).toMatchObject([{ manual: false, outcome: "started" }]);
+  const next = rows(id)[0]!.session!;
+  expect(directory.get("session", next)?.data).toMatchObject({ project, schedule: id });
+  expect(items(next)[0]).toMatchObject({ automatic: "schedule", text: task.prompt });
+  expect(sessions.scheduleTarget(session).archivedAt).toBeNull();
+  await sessions.close();
+});
+
 test("project removal saves all automation deletions before archiving fills the disk", async () => {
   const db = new PatientDatabase(":memory:");
   for (const migration of migrations) migration.run(db);

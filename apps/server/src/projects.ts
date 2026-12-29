@@ -88,6 +88,7 @@ export type StoredProject = Pick<Project, "id" | "name" | "path"> & {
   trust: ProjectTrust;
   env: AgentVariable[];
   withoutFolder?: true;
+  archived?: true;
   choices?: ProjectChoices;
   shared?: SharedAs | undefined;
 };
@@ -115,6 +116,7 @@ export class Projects {
     const rows = this.#options.db
       .prepare(
         `SELECT id, name, path, trust, env, start_agent, start_mode, icon,
+          (SELECT value FROM settings WHERE name = 'folder-archived:' || projects.id) AS archived,
           (SELECT value FROM settings WHERE name = 'folder-commands:' || projects.id) AS commands,
           (SELECT value FROM settings WHERE name = 'git-text:' || projects.id) AS git_text
           FROM projects WHERE removed_at IS NULL ORDER BY rowid`,
@@ -125,6 +127,7 @@ export class Projects {
       const env = agentVariablesSchema.safeParse(parseJson(row.env));
       const project: StoredProject = {
         id: String(row.id),
+        ...(row.archived === "true" && { archived: true }),
         ...(this.#options.privateRoot &&
           row.path === this.#options.privateRoot + "/" + String(row.id) && { withoutFolder: true }),
         name: String(row.name),
@@ -317,6 +320,22 @@ export class Projects {
     return project;
   }
 
+  setArchived({ id, archived }: ParsedParams<"projects.setArchived">): StoredProject {
+    const current = this.#byId.get(id);
+    if (!current)
+      throw new MethodError(errorCode.notFound, `No folder has the id ${quote(id, 200)}`);
+    if (current.withoutFolder)
+      throw new MethodError(errorCode.notAllowed, "This session has no folder to archive.");
+    if (Boolean(current.archived) === archived) return current;
+    this.#transaction((db) => keepValue(db, "folder-archived:" + id, archived || undefined));
+    const project = { ...current };
+    if (archived) project.archived = true;
+    else delete project.archived;
+    this.#remember(project);
+    this.#put(project);
+    return project;
+  }
+
   promote(current: StoredProject, path: string) {
     const { withoutFolder, ...rest } = current;
     if (!withoutFolder || this.get(current.id) !== current)
@@ -485,9 +504,19 @@ export class Projects {
   }
 }
 
-function projectData({ name, path, trust, env, shared, choices, withoutFolder }: StoredProject) {
+function projectData({
+  name,
+  path,
+  trust,
+  env,
+  shared,
+  choices,
+  withoutFolder,
+  archived,
+}: StoredProject) {
   return {
     ...(withoutFolder && { withoutFolder }),
+    ...(archived && { archived }),
     name,
     path,
     trust,
@@ -500,7 +529,7 @@ function projectData({ name, path, trust, env, shared, choices, withoutFolder }:
 }
 
 /** A row of the settings with this name, or none for a value that is not there. */
-function keepValue(db: DatabaseSync, name: string, value: object | undefined) {
+function keepValue(db: DatabaseSync, name: string, value: object | true | undefined) {
   if (value)
     db.prepare("INSERT OR REPLACE INTO settings(name, value) VALUES (?, ?)").run(
       name,

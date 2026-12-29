@@ -393,6 +393,9 @@ export function mergedSource(
       if (!data) return;
       return {
         settings: data.settings,
+        get projects() {
+          return data.projects.map(part.translate.project);
+        },
         get sessions() {
           if (lastSessions !== data.sessions) {
             lastSessions = data.sessions;

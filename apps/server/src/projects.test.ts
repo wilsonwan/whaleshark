@@ -8,11 +8,11 @@ import {
 import { describe, expect, test, vi } from "vite-plus/test";
 import { Directory } from "./directory.ts";
 import { MethodError } from "./method-error.ts";
+import { privateRoot } from "./private-folders.ts";
 import { fallbackProjectName, maxProjects, projectName, Projects } from "./projects.ts";
 import { memoryDatabase, setupConnection, setupHandlers } from "./test-connection.ts";
 
-function setup(limit = maxProjects) {
-  const db = memoryDatabase();
+function setup(limit = maxProjects, db = memoryDatabase()) {
   const directory = new Directory();
   const logs: string[] = [];
   const changes: DirectoryChanged[] = [];
@@ -162,6 +162,38 @@ describe("projects", () => {
     expect(projects.at("/code/web")).toBeUndefined();
     expect(db.isTransaction).toBe(false);
     expect(db.prepare("SELECT name FROM projects").all()).toEqual([{ name: "api" }]);
+  });
+
+  test("only a committed archive changes a live folder and its directory entry", () => {
+    const { db, projects, directory } = setup();
+    const { id } = projects.add("/code/api");
+    const original = projects.setShared(id, { key: "folder:api" });
+    const seq = directory.seq;
+    const archive = () => projects.setArchived({ id, archived: true });
+    db.exec(`
+      CREATE TEMP TRIGGER reject_archive BEFORE INSERT ON settings
+      BEGIN SELECT RAISE(ABORT, 'disk full'); END;
+    `);
+    expect(archive).toThrow("disk full");
+    expect(projects.at(original.path)).toEqual(original);
+    expect(directory.seq).toBe(seq);
+    db.exec("DROP TRIGGER reject_archive");
+    expect(archive()).toEqual({ ...original, archived: true });
+    expect(archive()).toEqual(projects.at(original.path));
+    expect(directory.seq).toBe(seq + 1);
+    expect(directory.get("project", id)?.data).toMatchObject({
+      archived: true,
+      sharedKey: "folder:api",
+    });
+    const saved = () =>
+      db.prepare("SELECT value FROM settings WHERE name = ?").get("folder-archived:" + id);
+    expect(saved()).toEqual({ value: "true" });
+    const reopened = setup(maxProjects, db);
+    reopened.projects.load();
+    expect(reopened.projects.get(id)?.archived).toBe(true);
+    reopened.projects.setArchived({ id, archived: false });
+    expect(reopened.directory.get("project", id)?.data).not.toHaveProperty("archived");
+    expect(saved()).toBeUndefined();
   });
 
   test("loading puts every stored project in the directory, in the order they were added", () => {
@@ -358,6 +390,44 @@ describe("a project's variables", () => {
 });
 
 describe("the handlers", () => {
+  test("an archive reaches subscribers before the reply and refuses a private folder", async () => {
+    const { projects, db } = setup();
+    const { id } = projects.add("/nonexistent/code/api", "trusted");
+    const dataDir = "/nonexistent/data";
+    projects.add(privateRoot(dataDir) + "/private", "ask", "private");
+    const directory = new Directory();
+    const handlers = setupHandlers({ db, dataDir, directory });
+    const desktop = setupConnection({ handlers, directory });
+    const phone = setupConnection({ handlers, directory });
+    for (const client of [desktop, phone]) {
+      client.hello(["folder-archive"]);
+      client.request(1, "directory.subscribe", {});
+      expect(await client.reply(1)).toHaveProperty("result");
+    }
+    const original = directory.get("project", id)!.data;
+    const archived = { ...original, archived: true };
+    desktop.request(2, "projects.setArchived", { id, archived: true });
+    expect(await desktop.reply(2)).toMatchObject({ result: { project: { id, ...archived } } });
+    const event = {
+      name: "directory.changed",
+      data: { entities: [{ kind: "project", id, data: archived }] },
+    };
+    expect(desktop.sent.at(-2)).toMatchObject(event);
+    expect(phone.sent.at(-1)).toMatchObject(event);
+    phone.request(2, "projects.setArchived", { id, archived: false });
+    expect(await phone.reply(2)).toMatchObject({ result: { project: { id, ...original } } });
+    expect(directory.get("project", id)!.data).toEqual(original);
+    const seq = directory.seq;
+    for (const [index, target] of ["private", "missing"].entries()) {
+      const request = index + 3;
+      phone.request(request, "projects.setArchived", { id: target, archived: false });
+      expect(await phone.reply(request)).toMatchObject({
+        error: { code: target === "private" ? "not_allowed" : "not_found" },
+      });
+    }
+    expect(directory.seq).toBe(seq);
+  });
+
   test("a failed commit gives internal, and the directory is unchanged", async () => {
     const db = memoryDatabase();
     const directory = new Directory();
