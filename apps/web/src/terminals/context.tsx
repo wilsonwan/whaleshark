@@ -62,10 +62,10 @@ export function TerminalProvider({
     current = value;
     return () => {
       value.stop();
-      endCommandPages();
       current = undefined;
     };
   }, [value]);
+  useLayoutEffect(() => endCommandPages, []);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 export const useTerminals = () => useContext(Context)!;

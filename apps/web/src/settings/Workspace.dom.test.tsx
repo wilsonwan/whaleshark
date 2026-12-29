@@ -1,4 +1,4 @@
-import type { AgentVariable } from "@whaleshark/protocol";
+import type { AgentVariable, SavedCommand } from "@whaleshark/protocol";
 import { act, screen, waitFor, within, fireEvent } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { useFastClock } from "../test/fast-clock";
@@ -279,6 +279,36 @@ describe("Projects page", () => {
         commands: [{ ...dev, page: null }],
       });
       await waitFor(() => expect(panel.queryByText(/localhost/)).toBeNull());
+    });
+
+    test("a page that changed elsewhere while the form was open is not overwritten", async () => {
+      const { source, user, panel, press, save } = await openCommands();
+      const dev = { name: "Dev", line: "make dev", page: "http://localhost:5173/" };
+      const put = (...commands: SavedCommand[]) =>
+        act(() => source.put({ projects: [{ ...project("a", "Alpha"), commands }] }));
+      put(dev);
+      await press("Edit Dev");
+      await user.type(panel.getByLabelText("Command"), " all");
+      const newer = { ...dev, page: "http://localhost:3000/" };
+      put(newer);
+      await press("Save");
+      expect(save).not.toHaveBeenCalled();
+      expect(panel.getByRole("alert").textContent).toBe("This command changed or was removed.");
+      expect(panel.getByLabelText<HTMLInputElement>("Command").value).toBe("make dev all");
+
+      await press("Cancel");
+      await press("Edit Dev");
+      const docs = { name: "Docs", line: "make docs" };
+      put(newer, { ...docs, page: "http://localhost:4000/" });
+      await user.type(panel.getByLabelText("Command"), " all");
+      await press("Save");
+      expect(save).toHaveBeenLastCalledWith("a", {
+        expectedCommands: [newer, { ...docs, page: "http://localhost:4000/" }],
+        commands: [
+          { ...newer, line: "make dev all" },
+          { ...docs, page: "http://localhost:4000/" },
+        ],
+      });
     });
 
     test("a page on another computer is refused on saving, and the draft stays", async () => {

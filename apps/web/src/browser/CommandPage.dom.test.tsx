@@ -259,7 +259,8 @@ async function start({ on = forgeId, browser = true, features = pages, width = 1
     }
   });
   await machinesConnected(workspace.source, 2);
-  const open = (id: string) => act(async () => showView({ kind: "session", id: on + "/" + id }));
+  const open = (id: string, machine = on) =>
+    act(async () => showView({ kind: "session", id: machine + "/" + id }));
   await open("s1");
   const run = async (name: string) => {
     await app.user.click(button("Terminal commands"));
@@ -549,6 +550,37 @@ test("a command that ended or whose terminal was closed meanwhile is known on re
   await there.server.request("terminals.close", { terminal: there.last().id });
   await open("s1");
   await waitFor(() => expect(words()).toBe("Choose a dev server."));
+});
+
+test("the wait outlasts a visit to another computer, and the page opens on return", async () => {
+  const { run, there, here, loads, open } = await start();
+  await run("Dev");
+  await waitFor(() => expect(words()).toBe(waiting));
+  await open("s1", "local");
+  await act(async () => showToolsTab("browser"));
+  expect(words()).toBe("Choose a dev server.");
+  there.looks.mockClear();
+  there.listen({ port: 5173 });
+  await tick(5000);
+  expect(there.looks).not.toHaveBeenCalled();
+  expect(here.looks).not.toHaveBeenCalled();
+  expect(loads).toEqual([]);
+  await open("s1");
+  await waitFor(() => expect(loads).toEqual(["http://127.0.0.1:40001/admin"]));
+});
+
+test("a command that ended during a visit to another computer says so on return", async () => {
+  const { run, there, open } = await start();
+  await run("Dev");
+  await waitFor(() => expect(words()).toBe(waiting));
+  await open("s1", "local");
+  there.end();
+  await open("s1");
+  const ended = "Dev ended before its page answered. It exited with code 3.";
+  await waitFor(() => expect(words()).toBe(ended));
+  await open("s1", "local");
+  await open("s1");
+  await waitFor(() => expect(words()).toBe(ended));
 });
 
 test("a lost connection says what it says today, and the wait goes on after it", async () => {

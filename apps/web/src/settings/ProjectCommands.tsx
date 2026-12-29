@@ -87,7 +87,10 @@ export function ProjectCommands({ project, offline }: { project: Project; offlin
             const command = { name: draft.name.trim(), line: draft.line, page };
             const next: CommandChoice[] = [...rows];
             const index = next.findIndex(
-              (row) => row.name === draft.original?.name && row.line === draft.original.line,
+              ({ name, line, page }) =>
+                name === draft.original?.name &&
+                line === draft.original.line &&
+                page === draft.original.page,
             );
             if (!draft.original) next.push(command);
             else if (index === -1) return fail("This command changed or was removed.");
