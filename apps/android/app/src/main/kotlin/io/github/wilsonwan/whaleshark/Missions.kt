@@ -45,7 +45,13 @@ internal class MissionDesk(private val machine: MachineSessions, val id: String)
     var busy by mutableStateOf(false)
         private set
 
-    val threads = ThreadsPlace()
+    var threads = ThreadsPlace()
+        private set
+
+    /** The next overview of the project starts fresh. */
+    fun leave() {
+        threads = ThreadsPlace()
+    }
 
     private val texts = mutableStateMapOf<String, MissionText>()
     private var source: Pair<Connected, Long>? = null
@@ -148,9 +154,15 @@ internal class MissionBook(private val machine: MachineSessions) {
     var old by mutableStateOf(false)
         private set
 
-    /** Whether a new project is on its way to the server. */
-    var starting by mutableStateOf(false)
+    private var asks by mutableStateOf(false)
+
+    /** The project that was made last, until it is [taken]. */
+    var made by mutableStateOf<Mission?>(null)
         private set
+
+    /** Whether a new project is on its way to the server, or its page is about to open. */
+    val starting
+        get() = asks || made != null
 
     var startProblem by mutableStateOf<String?>(null)
         private set
@@ -176,18 +188,22 @@ internal class MissionBook(private val machine: MachineSessions) {
 
     private fun DirectorySnapshot.sequence(id: String) = entities[EntityKey("mission", id)]?.seq
 
-    fun start(plan: MissionPlan, started: (Mission) -> Unit) {
+    fun start(plan: MissionPlan) {
         val connection = machine.connection
         if (connection == null || starting) return
-        starting = true
+        asks = true
         startProblem = null
         machine.scope.launch {
             when (val result = machine.actions.missions(connection, Missions.create(plan))) {
-                is SessionResult.Success -> started(result.value)
+                is SessionResult.Success -> made = result.value
                 is SessionResult.Failure -> startProblem = result.missionMessage()
             }
-            starting = false
+            asks = false
         }
+    }
+
+    fun taken() {
+        made = null
     }
 
     fun forgetStart() {

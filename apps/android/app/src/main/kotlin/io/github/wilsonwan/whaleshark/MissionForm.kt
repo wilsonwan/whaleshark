@@ -42,13 +42,17 @@ import io.github.wilsonwan.whaleshark.protocol.MissionLimits
 import io.github.wilsonwan.whaleshark.protocol.MissionPlan
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
-/** Makes a project on one of the [sources], and begins it at once. */
+/**
+ * Makes a project on one of the [sources], and begins it at once. The form is [closed] while its
+ * page goes.
+ */
 @Composable
 internal fun NewMission(
     sources: List<HomeSource>,
     draft: MissionDraft,
     back: (() -> Unit)?,
-    started: (connection: String, id: String) -> Unit,
+    closed: Boolean = false,
+    send: (connection: String, plan: MissionPlan) -> Unit,
 ) {
     val able = sources.filter { it.takesMissions }
     val source = sources.find { it.id == draft.computer }
@@ -73,17 +77,17 @@ internal fun NewMission(
     DisposableEffect(book) { onDispose(book::forgetStart) }
     MissionForm(
         "New project",
-        "Start",
+        if (book.starting || closed) "Starting…" else "Start",
         source,
         sessions,
         draft,
         goBack,
-        busy = book.starting,
+        busy = book.starting || closed,
         failure = book.startProblem,
         computers = able.takeIf { list -> list.any { it.id != source.id } }.orEmpty(),
         move = ::move,
     ) { plan ->
-        book.start(plan) { started(source.id, it.id) }
+        send(source.id, plan)
     }
 }
 
