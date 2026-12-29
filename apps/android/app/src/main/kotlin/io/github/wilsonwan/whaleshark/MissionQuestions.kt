@@ -70,6 +70,7 @@ internal class MissionQuestion(
 internal fun MissionChoice.question(rows: List<MissionRow>) =
     when (this) {
         MissionChoice.RENAME -> MissionQuestion(this, rows.map { it.key }, rows.single().title)
+        MissionChoice.ARCHIVE -> MissionQuestion(this, rows.map { it.key })
         else -> null
     }
 
@@ -79,6 +80,7 @@ internal fun AskMissions(
     question: MissionQuestion,
     rows: List<MissionRow>,
     changes: (MissionRow) -> MissionChanges?,
+    act: (MissionChoice, List<MissionRow>) -> Unit,
     close: (done: Boolean) -> Unit,
 ) {
     val row = rows.firstOrNull()
@@ -86,7 +88,23 @@ internal fun AskMissions(
         LaunchedEffect(question) { close(false) }
         return
     }
-    RenameDialog(question, row, changes(row), close)
+    if (question.choice == MissionChoice.RENAME) RenameDialog(question, row, changes(row), close)
+    else
+        Confirm(archiveQuestion(rows), "Archive", { close(false) }) {
+            act(MissionChoice.ARCHIVE, rows)
+            close(true)
+        }
+}
+
+internal fun archiveQuestion(rows: List<MissionRow>): String {
+    val one = rows.singleOrNull()
+    val what =
+        if (one == null) "${rows.size} projects" else "\u201c${revealHidden(one.name).text}\u201d"
+    val their = if (one == null) "Their" else "Its"
+    return "Archive $what? $their sessions stop and are archived too. An answer in progress is " +
+        "cut off and does not go on by itself. $their automations do not run.\n\n" +
+        "Nothing is deleted. You can bring ${if (one == null) "them" else "it"} back under " +
+        "Projects, with the filter Archived."
 }
 
 @Composable
@@ -167,10 +185,18 @@ internal class OwnChoices(
             listOf(row)
                 .choices()
                 .minus(setOf(MissionChoice.READ, MissionChoice.UNREAD, MissionChoice.ARCHIVE))
-                .map(::entry)
+                .map { entry(it) }
 
-    fun entry(choice: MissionChoice) =
-        choice.entry(listOf(row), "project-$choice") { choose(choice) }
+    /** Archives the project after a question, or brings it back without one. */
+    val archive
+        get() =
+            entry(
+                if (row.archived) MissionChoice.BRING_BACK else MissionChoice.ARCHIVE,
+                "project-archive",
+            )
+
+    private fun entry(choice: MissionChoice, tag: String = "project-${choice.name.lowercase()}") =
+        choice.entry(listOf(row), tag) { choose(choice) }
 }
 
 /** The choices for an open project, with the questions that belong to them. */
@@ -183,7 +209,14 @@ internal fun ownChoices(source: HomeSource, id: String, mission: EntityData.Miss
     val row = remember(source, id, mission) { source.missionRow(id, mission, several = false) }
     val changes = source.sessions?.missions?.changes
     question?.let { asked ->
-        AskMissions(asked, listOf(row).filter { !it.archived }, { changes }) { question = null }
+        AskMissions(
+            asked,
+            listOf(row).filter { !it.archived },
+            { changes },
+            { choice, rows -> changes?.act(choice, rows) },
+        ) {
+            question = null
+        }
     }
     return OwnChoices(row) { choice ->
         question = choice.question(listOf(row))

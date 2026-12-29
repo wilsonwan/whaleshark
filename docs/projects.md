@@ -134,6 +134,12 @@ Choose **Rename**, type the new name and press **Save**. If somebody changed the
 time, you see that name, and your text stays until you save it or cancel. The menu of the
 **Overview** has it too, together with **Pin**.
 
+### Archive a project
+
+The phone always asks before it archives a project, because its sessions stop. To get the project
+back, choose the filter **Archived** and then **Bring back**, which does not ask. It is pinned again
+only if it was pinned before.
+
 ## Follow it
 
 A project opens as a chat with its coordinator. You can write to it at any time. Reports of its
@@ -391,9 +397,10 @@ When the goal is reached, the coordinator says how it checked that, and may sugg
 next. Press a suggestion to go on with it. You can also choose **Change the project** and save a new
 goal or turn on **Has no end**. The coordinator starts again without a message from you.
 
-To put a project away, choose **Archive the project** in its menu. On a computer the app asks first.
-Its sessions stop and go with it, an answer in progress is cut off, and the automations that they made
-stop. Nothing is deleted. Under **Projects**, open the archived project to read everything in it, such
-as its rules and memory under **Rules**. On a computer, a bar stands in the place of the message box.
-Press **Bring back** to write, change the rules or answer questions again. That also turns on the
-automations that were on before. Times that passed in the meantime are not made up for.
+To put a project away, choose **Archive the project** in its menu, or **Archive** on your phone. The
+app asks first. Its sessions stop and go with it, an answer in progress is cut off, and the
+automations that they made stop. Nothing is deleted. Under **Projects**, open the archived project
+to read everything in it, such as its rules and memory under **Rules**. On a computer, a bar stands
+in the place of the message box. Press **Bring back** to write, change the rules or answer questions
+again. That also turns on the automations that were on before. Times that passed in the meantime are
+not made up for.

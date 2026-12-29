@@ -1029,7 +1029,7 @@ class MissionsTest : ShellFixture() {
         compose
             .onNode(hasContentDescription("Menu") and hasAnyAncestor(hasTestTag("overview")))
             .performClick()
-        go("project-archive")
+        go("project-archive", "confirm")
         assertEquals(JsonPrimitive(true), fake.params("missions.archive").single()["archived"])
         go("project-bring-back")
         assertEquals(JsonPrimitive(false), fake.params("missions.archive").last()["archived"])

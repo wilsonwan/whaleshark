@@ -189,6 +189,7 @@ class ProjectSelectionTest : ProjectListFixture() {
         change(fake, chat("garden", now))
         order("letters", "shop", "garden")
         press("swipe-ARCHIVE")
+        press("confirm")
         assertEquals(1, fake.params("missions.archive").size)
         tag(row("shop")).assertDoesNotExist()
         hold("garden")

@@ -189,15 +189,6 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
         NoticesSheet(row, desk, source.connected != null && !desk.busy) { choosing = false }
 }
 
-internal fun archiveEntry(archived: Boolean, able: Boolean, act: () -> Unit) =
-    MenuEntry(
-        if (archived) "Bring back" else "Archive the project",
-        LineIcons.archive,
-        enabled = able,
-        tag = "project-archive",
-        act = act,
-    )
-
 @Composable
 private fun NoticesSheet(
     row: EntityData.Mission,
@@ -225,8 +216,6 @@ private fun missionMenu(
     own: OwnChoices,
     notices: () -> Unit,
 ): List<MenuEntry> {
-    val archived = row.archivedAt != null
-    val archive = archiveEntry(archived, able) { desk.act(Missions.archive(desk.id, !archived)) }
     val level =
         row.notify?.let {
             MenuEntry(
@@ -238,7 +227,7 @@ private fun missionMenu(
                 act = notices,
             )
         }
-    if (archived) return listOfNotNull(level, archive)
+    if (row.archivedAt != null) return listOfNotNull(level, own.archive)
     return own.entries +
         listOfNotNull(
             MenuEntry(
@@ -249,7 +238,7 @@ private fun missionMenu(
                 act = doors.change ?: {},
             ),
             level,
-            archive,
+            own.archive,
         )
 }
 

@@ -115,18 +115,59 @@ class ProjectChangesTest : ProjectListFixture() {
         press(row("garden"))
         press("project-overview")
         press("menu-Garden for the street")
-        press("project-PIN")
+        press("project-pin")
         assertEquals(
             JsonPrimitive("chat-garden"),
             fake.params("sessions.pin").single()["session"],
         )
         press("menu-Garden for the street")
-        press("project-RENAME")
+        press("project-rename")
         type("Roof garden")
         press("rename-save")
         compose.onNodeWithText("Roof garden").assertIsDisplayed()
         press("menu-Roof garden")
-        tag("project-UNPIN").assertExists()
-        tag("project-READ").assertDoesNotExist()
+        tag("project-unpin").assertExists()
+        tag("project-read").assertDoesNotExist()
+    }
+
+    private fun archived(fake: FakeMachine) =
+        fake.params("missions.archive").map { it.getValue("id").jsonPrimitive.content }
+
+    @Test
+    fun archivingAsksFirstEverywhere() = runTest {
+        val fake = open()
+        val shop = ScriptedMissions.id("shop")
+        val letters = ScriptedMissions.id("letters")
+        hold("shop")
+        press(row("letters"))
+        press("selected-ARCHIVE")
+        compose.onNodeWithText("Archive 2 projects? Their sessions", true).assertExists()
+        press("cancel")
+        compose.onNodeWithText("2 selected").assertIsDisplayed()
+        press(row("shop"))
+        press("selected-ARCHIVE")
+        compose.onNodeWithText("Archive \u201cLetters to the city\u201d?", true).assertExists()
+        press("confirm")
+        assertEquals(listOf(letters), archived(fake))
+        tag("selection-end").assertDoesNotExist()
+        tag(row("letters")).assertDoesNotExist()
+        swipe("shop", -0.4f)
+        press("swipe-ARCHIVE")
+        press("cancel")
+        assertEquals(listOf(letters), archived(fake))
+        press(row("shop"))
+        press("project-overview")
+        press("menu-The new shop")
+        press("project-archive")
+        press("cancel")
+        assertEquals(listOf(letters), archived(fake))
+        press("menu-The new shop")
+        press("project-archive")
+        press("confirm")
+        assertEquals(listOf(letters, shop), archived(fake))
+        tag("overview").assertExists()
+        compose.onNodeWithText("This project is archived.").assertIsDisplayed()
+        press("project-bring-back")
+        assertEquals(JsonPrimitive(false), fake.params("missions.archive").last()["archived"])
     }
 }

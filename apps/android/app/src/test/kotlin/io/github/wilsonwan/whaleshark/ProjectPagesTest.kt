@@ -531,6 +531,26 @@ class ProjectPagesTest : ShellFixture(ConversationClock.rule()) {
     }
 
     @Test
+    fun archivingFromTheWaitingPageAsksFirst() = runTest {
+        val fake = open()
+        fillIn()
+        go("project-send")
+        compose
+            .onNode(hasContentDescription("Menu") and hasAnyAncestor(hasTestTag(STARTING)))
+            .performClick()
+        settle()
+        go("project-archive", "cancel")
+        assertEquals(0, fake.params("missions.archive").size)
+        compose
+            .onNode(hasContentDescription("Menu") and hasAnyAncestor(hasTestTag(STARTING)))
+            .performClick()
+        settle()
+        go("project-archive", "confirm")
+        assertEquals(1, fake.params("missions.archive").size)
+        compose.onNodeWithText("This project is archived.").assertExists()
+    }
+
+    @Test
     fun leavingTheWaitingPageLeadsToTheList() = runTest {
         val fake = open()
         fillIn()

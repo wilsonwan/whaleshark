@@ -135,11 +135,14 @@ internal fun MissionsScreen(
     val opens by rememberUpdatedState(open)
     fun changes(connection: String) =
         sources.find { it.id == connection }?.sessions?.missions?.changes
-    fun choose(choice: MissionChoice, on: List<MissionRow>) {
-        view.question = choice.question(on)
-        if (view.question != null) return
+    fun act(choice: MissionChoice, on: List<MissionRow>) {
         for ((connection, own) in on.groupBy { it.connection }) changes(connection)
             ?.act(choice, own)
+    }
+
+    fun choose(choice: MissionChoice, on: List<MissionRow>) {
+        view.question = choice.question(on)
+        if (view.question == null) act(choice, on)
     }
     val chooses by rememberUpdatedState(::choose)
     val acts =
@@ -189,6 +192,7 @@ internal fun MissionsScreen(
             asked,
             asked.keys.mapNotNull(rows::get).filter { !it.archived },
             { changes(it.connection) },
+            ::act,
         ) { done ->
             view.question = null
             if (done) endSelection()
