@@ -51,9 +51,9 @@ test("only adapters that already read prompt usage request model calls", () => {
 
 test("per-call token counts combine by model, with cost on the matching row", () => {
   const { usage, finish, drop } = track(undefined, true);
-  usage.call("selected", full);
-  usage.call("second", { totalTokens: 10, outputTokens: 3, thoughtTokens: null });
-  usage.call("selected", full);
+  usage.modelCall("selected", full);
+  usage.modelCall("second", { totalTokens: 10, outputTokens: 3, thoughtTokens: null });
+  usage.modelCall("selected", full);
   usage.read(usd);
   const rows = finish({ usage: full });
   expect(rows).toMatchObject([
@@ -76,7 +76,7 @@ test("per-call token counts combine by model, with cost on the matching row", ()
 test("the last total replaces earlier reports and covers calls on child sessions too", () => {
   const { usage, finish } = track();
   usage.cumulative(one);
-  usage.call("local", one);
+  usage.modelCall("local", one);
   usage.cumulative(two);
   usage.cumulative(undefined);
   expect(finish({ usage: full })).toMatchObject([
@@ -85,7 +85,7 @@ test("the last total replaces earlier reports and covers calls on child sessions
   usage.cumulative(two);
   expect(finish()).toMatchObject([{ totalsOnly: true }]);
   usage.cumulative({ ...two, totalTokens: 32, inputTokens: 24 });
-  usage.call("actual", { totalTokens: 2, inputTokens: 2 });
+  usage.modelCall("actual", { totalTokens: 2, inputTokens: 2 });
   expect(finish()).toMatchObject([{ model: "actual", input: 2, output: 0 }]);
 });
 
@@ -187,10 +187,10 @@ test("partial model totals and unknown reasoning survive resume without billing 
 
 test("calls on a resumed turn can count even without a known session total", () => {
   const { usage, finish } = track(undefined, false, "conversation");
-  usage.call(null, one);
+  usage.modelCall(null, one);
   usage.cumulative(two);
   expect(finish()).toMatchObject([{ model: null, input: 14, output: 6 }]);
-  usage.call("auto", one);
+  usage.modelCall("auto", one);
   expect(finish()).toMatchObject([{ model: null, input: 14, output: 6 }]);
   usage.cumulative({ totalTokens: 50, outputTokens: 14 });
   expect(finish()).toMatchObject([{ totalsOnly: true }]);
@@ -206,7 +206,7 @@ test("unsafe counts and impossible splits never turn into charges", () => {
     { totalTokens: Number.MAX_SAFE_INTEGER + 1, outputTokens: 1 },
     { totalTokens: 9 },
   ])
-    usage.call("one", value);
+    usage.modelCall("one", value);
   expect(drop).toHaveBeenCalledTimes(6);
   usage.cumulative({ ...one, models: [{ model: "wrong", usage: two }] });
   expect(finish()).toMatchObject([{ model: "selected", input: 14, output: 6 }]);
@@ -214,8 +214,8 @@ test("unsafe counts and impossible splits never turn into charges", () => {
 
 test("model groups are bounded and calls with no valid model remain unattributed", () => {
   const { usage, finish } = track();
-  for (let index = 0; index < 34; index++) usage.call(String(index), one);
-  usage.call("x".repeat(101), one);
+  for (let index = 0; index < 34; index++) usage.modelCall(String(index), one);
+  usage.modelCall("x".repeat(101), one);
   const rows = finish();
   expect(rows).toHaveLength(32);
   expect(rows.at(-1)).toMatchObject({ model: null, input: 56, output: 24 });

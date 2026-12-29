@@ -160,7 +160,8 @@ export class AcpMapping {
       this.#compactions.update(update, this.#turn, this.#manual, maxToolCalls, () =>
         this.#finishText(),
       );
-    else if (update.sessionUpdate === "token_usage") this.#usage?.call(update.model, update.usage);
+    else if (update.sessionUpdate === "token_usage")
+      this.#usage?.modelCall(update.model, update.usage);
     else if (update.sessionUpdate === "usage_update") {
       this.#usage?.read(update.cost);
       this.#usage?.cumulative(update.cumulativeUsage);

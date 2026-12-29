@@ -138,7 +138,7 @@ export class AcpUsage {
     if (this.#turn && this.#promptUsage) this.#turn.result = result;
   }
 
-  call(model: unknown, usage: unknown) {
+  modelCall(model: unknown, usage: unknown) {
     if (this.#promptUsage && this.#turn && !recordCall(this.#turn.calls, model, usage))
       this.#drop("unusable ACP token usage");
   }
