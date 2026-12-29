@@ -167,6 +167,7 @@ internal fun SessionItem(
     starter: String? = null,
     reason: String? = null,
     fromArchive: Boolean = false,
+    leading: (@Composable () -> Unit)? = null,
     open: (String) -> Unit,
 ) {
     val machine = source.sessions
@@ -284,8 +285,10 @@ internal fun SessionItem(
                             }
                     }
                     .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                Arrangement.spacedBy(16.dp),
+                Alignment.CenterVertically,
             ) {
+                leading?.invoke()
                 Column(Modifier.weight(1f)) {
                     if (move != null) Text(move, style = MaterialTheme.typography.bodyMedium)
                     Headline(row, wake ?: ago(found?.time ?: row.at, now), stale, watched)
@@ -294,7 +297,7 @@ internal fun SessionItem(
                             row,
                             listOfNotNull(
                                 reason?.let { revealHidden(it).text },
-                                row.owner?.label,
+                                row.belongs,
                                 source.name.takeIf { showConnection && !away },
                                 row.project.takeIf { showProject && reason != row.project },
                             ),

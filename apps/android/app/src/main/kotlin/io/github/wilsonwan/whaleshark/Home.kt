@@ -66,6 +66,8 @@ internal class HomeView(
     earlier: MutableState<Boolean?>,
     snoozed: MutableState<Boolean>,
     search: MutableState<String?>,
+    allMissions: MutableState<Boolean>,
+    allThreads: MutableState<Boolean>,
 ) {
     /** Null until the person opens or closes it, or until it opened as the only group. */
     var earlier by earlier
@@ -73,6 +75,16 @@ internal class HomeView(
 
     /** Null while there is no search. */
     var search by search
+        private set
+
+    var allMissions by allMissions
+    var allThreads by allThreads
+
+    fun search(words: String?) {
+        search = words
+        allMissions = false
+        allThreads = false
+    }
 
     fun toTop() = listState.requestScrollToItem(0)
 }
@@ -83,7 +95,11 @@ internal fun rememberHomeView(): HomeView {
     val earlier = rememberSaveable { mutableStateOf<Boolean?>(null) }
     val snoozed = rememberSaveable { mutableStateOf(false) }
     val search = rememberSaveable { mutableStateOf<String?>(null) }
-    return remember(listState) { HomeView(listState, earlier, snoozed, search) }
+    val missions = rememberSaveable { mutableStateOf(false) }
+    val threads = rememberSaveable { mutableStateOf(false) }
+    return remember(listState) {
+        HomeView(listState, earlier, snoozed, search, missions, threads)
+    }
 }
 
 internal class HomeActions(
@@ -95,6 +111,8 @@ internal class HomeActions(
     val start: Starter?,
     val newSession: (() -> Unit)? = null,
     val refresh: Refresh? = null,
+    /** Opens a project, at a page of it when that is given. */
+    val openMission: (connection: String, id: String, page: String?) -> Unit = { _, _, _ -> },
 )
 
 /** [open] draws the new-session composer in the available height. */
@@ -199,20 +217,30 @@ internal fun HomePane(
     val search = view.search
     val across = sources.across()
     val extended =
-        shown.filter { SESSION_SEARCH in it.connected?.features.orEmpty() }.map { it.id }.toSet()
+        sources.filter { SESSION_SEARCH in it.connected?.features.orEmpty() }.map { it.id }.toSet()
     val list =
         remember(rows, now, search, across, extended) {
             homeList(rows, now, search.orEmpty(), across, extended)
         }
     val words = search?.let(::searchWords).orEmpty()
     val further = rememberWordSearch(words, shown, filter)
-    val archived =
-        if (words.isEmpty()) emptyList()
-        else
-            further.archived(shown, filter).map {
-                it.match(words, it.connection in extended) ?: it
-            }
-    val inside = if (words.isEmpty()) emptyList() else further.inside(shown, filter)
+    val index =
+        if (words.isEmpty()) null
+        else remember(across, extended) { MissionIndex.of(sources, across, extended) }
+    val found = remember(index, words, filter) { index?.find(words, filter) ?: FoundMissions() }
+    val sessions =
+        if (index == null) emptyList()
+        else {
+            val archived =
+                further.archived(shown, filter).map {
+                    it.match(words, it.connection in extended) ?: it
+                }
+            index.others(searchResults(list.all, archived))
+        }
+    val inside = index?.let { further.inside(shown, filter).map(it::placed) }.orEmpty()
+    val nothing =
+        if (index == null) list.all.isEmpty()
+        else found.first == null && sessions.isEmpty() && inside.isEmpty()
     val byId = sources.associateBy { it.id }
     val onlyEarlier =
         list.waiting.isEmpty() &&
@@ -223,7 +251,7 @@ internal fun HomePane(
     SideEffect(onlyEarlier, whole) {
         if (onlyEarlier && whole && view.earlier == null) view.earlier = true
     }
-    StayAtTop(view.listState, list.all.firstOrNull()?.key)
+    StayAtTop(view.listState, found.first?.key ?: list.all.firstOrNull()?.key)
     val menu = actions.menu
     val swipes = rememberSwipes(view.listState)
     TabPage(
@@ -235,7 +263,7 @@ internal fun HomePane(
             if (search == null)
                 HeaderAction(LineIcons.search, "Search", "search") {
                     start?.toggle(false)
-                    view.search = ""
+                    view.search("")
                 }
             else null,
         ),
@@ -246,7 +274,7 @@ internal fun HomePane(
                     "Search sessions",
                     "session-search",
                     { text ->
-                        view.search = text
+                        view.search(text)
                         view.listState.requestScrollToItem(0)
                     },
                     chips = {
@@ -256,7 +284,7 @@ internal fun HomePane(
                         }
                     },
                 ) {
-                    view.search = null
+                    view.search(null)
                 }
             },
         refresh = actions.refresh,
@@ -271,7 +299,7 @@ internal fun HomePane(
                 ListNotices(notice)
                 if (opening) SlimText("Opening the session…")
                 Box(Modifier.weight(1f).testTag("home").endsAboveUndo()) {
-                    if (list.all.isEmpty() && archived.isEmpty() && inside.isEmpty()) {
+                    if (nothing) {
                         if (words.isEmpty() || further.done(words))
                             HomeEmpty(shown, filter, words, actions)
                         if (words.isNotEmpty()) Column { SearchNotes(further.notes) }
@@ -317,7 +345,13 @@ internal fun HomePane(
                                 if (open) rows(rows)
                             }
                             if (words.isNotEmpty()) {
-                                group("Sessions", searchResults(list.all, archived))
+                                missionResults(
+                                    found,
+                                    view,
+                                    MissionResults(byId, now, selected, several, menu, swipes),
+                                    actions,
+                                )
+                                group("Sessions", sessions)
                                 if (inside.isNotEmpty())
                                     item(contentType = "section") {
                                         SectionHeading("In the conversation")

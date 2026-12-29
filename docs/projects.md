@@ -159,7 +159,8 @@ part with the session that works on it. The threads stand in groups, by what eac
 
 Press a thread to open its session, and the name of a group to fold or open it. A group that you fold
 stays folded in that project, on this phone. **Resolved** and **Archived** are folded again each time
-the app starts. **Go back** from a session leads to where you opened it: the overview or the chat.
+the app starts. **Go back** from a session leads to where you opened it: the overview, the chat or
+the search.
 
 The goal and the progress stand at the top of **Rules**. Once the goal is reached, **Threads** begins
 with how that was checked and what could come next.
