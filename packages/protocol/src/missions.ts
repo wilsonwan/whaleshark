@@ -272,6 +272,10 @@ export type Mission = z.output<typeof missionSchema>;
 export const missionPartStates = ["next", "working", "checking", "done"] as const;
 export type MissionPartState = (typeof missionPartStates)[number];
 
+/** Whether the stored state rules out a suggestion, even if no session remains. */
+export const partHasRun = (state: string) =>
+  state === "working" || state === "checking" || state === "done";
+
 export const missionPartSchema = z.object({
   id: missionIdSchema,
   title: oneLine(missionLimits.partTitle),
@@ -282,6 +286,10 @@ export const missionPartSchema = z.object({
   note: freeText(missionLimits.note),
   /** The session that works on it, or did last. */
   session: entityIdSchema.nullable(),
+  /** For a working part without a session, whether the server is making one. Older servers omit it. */
+  starting: z.boolean().optional().catch(undefined),
+  /** Present only when removing a folder deleted this thread's conversation. */
+  deletedWithFolder: z.literal(true).optional().catch(undefined),
   pullRequests: z.array(pullRequestSummarySchema.pick({ number: true, state: true })).max(50),
   updatedAt: safeCount(),
 });

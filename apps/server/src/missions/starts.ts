@@ -28,12 +28,9 @@ export function withStarts(parts: readonly StoredPart[], starts: Starts): Stored
 }
 
 /** A part as the apps show it while its session is made. One from the line shows that it waits. */
-export function asStarting<T extends Pick<StoredPart, "id" | "state" | "note">>(
-  part: T,
-  starts: Starts,
-): T {
+export function asStarting(part: StoredPart, starts: Starts): StoredPart {
   const start = starts.get(part.id);
-  return start && start.by !== "line" && start.session === undefined
-    ? { ...part, state: "working", note: startedText }
-    : part;
+  const starting = start !== undefined && start.by !== "line" && start.session === undefined;
+  const shown = starting ? { ...part, state: "working", note: startedText } : part;
+  return shown.state === "working" && shown.session === null ? { ...shown, starting } : shown;
 }

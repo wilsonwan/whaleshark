@@ -4,7 +4,7 @@ import { currentView, getHistory, subscribeHistory } from "../history";
 import { areThreadsShown, subscribeLayout, subscribeProjectPanes } from "../layout";
 import { openThread, projectKey, type Session, type SessionSource, useSource } from "../sessions";
 import { openById } from "./act";
-import { threadBoard, type ThreadBoard } from "./thread-board";
+import { threadBoard, type ThreadBoard, useBoardThread } from "./thread-board";
 import type { Thread } from "./threads";
 
 /** What the chat with a coordinator knows of the threads of its project. */
@@ -31,13 +31,9 @@ export function useChatThreads({ machine, mission, parent }: Session): ChatThrea
   );
 }
 
-const nothing = () => () => {};
-
 /** A thread as it is now. Null when the project does not have it, undefined while that is not known. */
 export function useThread(id: string): Thread | null | undefined {
-  const board = useContext(ChatThreadsContext)?.board;
-  const read = () => board?.thread(id);
-  return useSyncExternalStore(board?.subscribe ?? nothing, read, read);
+  return useBoardThread(useContext(ChatThreadsContext)?.board, id);
 }
 
 function subscribePane(listener: () => void) {

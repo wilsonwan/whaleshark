@@ -1,4 +1,10 @@
-import type { MissionPart, MissionThread, ThreadMention } from "@whaleshark/protocol";
+import {
+  type MissionPart,
+  type MissionThread,
+  partHasRun,
+  type ThreadMention,
+} from "@whaleshark/protocol";
+import { partIsStarting } from "./threads";
 
 /** An item of the chat with threads that a person can start. It never changes. */
 export interface SuggestedItem {
@@ -26,10 +32,12 @@ export type Standing =
 
 /** What is known of a suggested thread now. */
 export interface Known {
-  /** What the directory says of it. */
+  /** What the directory says, or the resolved thread from the project. */
   named?: Pick<MissionThread, "state" | "session" | "title" | "about" | "suggestion"> | undefined;
   /** What the plan says of it. */
-  part?: Pick<MissionPart, "session" | "state" | "title"> | undefined;
+  part?:
+    | Pick<MissionPart, "session" | "state" | "title" | "note" | "starting" | "deletedWithFolder">
+    | undefined;
   /** When the plan that was read last had changed, in milliseconds since the epoch. */
   readAt?: number | undefined;
   /** Whether a start of this window is on its way. */
@@ -61,8 +69,10 @@ export function standingOf(thread: string, known: Known, page: CardPage): Standi
   if (isStarting) return "starting";
   if (named?.state === "queued") return named.suggestion?.starting ? "starting" : "waiting";
   if (named?.state === "archived") return "put-away";
-  if (named?.state === "resolved" || (!named && part?.state === "done")) return "resolved";
+  if (named?.state === "resolved") return "resolved";
+  if (part && partIsStarting(part, named)) return "starting";
   if (named && named.state !== "suggested") return "unknown";
+  if (part && partHasRun(part.state)) return "resolved";
   if (named) return named.suggestion?.failed ? "failed" : "open";
   if (part) return "open";
   // The card and its threads are written at once, so an older plan cannot say that one is gone.
@@ -70,19 +80,21 @@ export function standingOf(thread: string, known: Known, page: CardPage): Standi
 }
 
 export const canStart = (standing: Standing) => standing === "open" || standing === "failed";
+export const canOpen = (standing: Standing) => standing === "started" || standing === "resolved";
 
 const lines: Partial<Record<Standing, string>> = {
   started: "Started",
   starting: "Starting",
   waiting: "Starts when there is room",
   "put-away": "Put away",
-  resolved: "Resolved",
   gone: "No longer suggested",
 };
 
 /** The line below the title. */
-export const lineOf = (standing: Standing, { named }: Known, mention: ThreadMention) =>
-  lines[standing] ?? (named?.about || mention.about || "");
+export function lineOf(standing: Standing, { named, part }: Known, mention: ThreadMention) {
+  if (standing === "resolved") return (part?.note ?? named?.about) || "Resolved";
+  return lines[standing] ?? (named?.about || mention.about || "");
+}
 
 export const titleOf = ({ named, part }: Known, mention: ThreadMention) =>
   named?.title ?? part?.title ?? mention.title;

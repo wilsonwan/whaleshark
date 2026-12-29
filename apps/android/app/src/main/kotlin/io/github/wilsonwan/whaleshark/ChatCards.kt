@@ -186,7 +186,7 @@ internal class ChatCards(
         private set
 
     /** Whether the directory says that the coordinator asks for something. */
-    var countsAsks by mutableStateOf(false)
+    var mayHaveAsks by mutableStateOf(false)
         private set
 
     /** Whether the project is read for what the coordinator asks. */
@@ -285,7 +285,7 @@ internal class ChatCards(
         epoch = machine.link.directory.snapshot.value.cursor?.epoch
         val waiting = directory.waitingIn(mission)
         val active = row != null && row.archivedAt == null
-        countsAsks = row != null && active && row.needsYou > waiting.size
+        mayHaveAsks = row != null && active && (row.hasAsks || row.needsYou > waiting.size)
         val detail = desk.detail
         val asks = detail?.asks.orEmpty()
         if (book.unfolds == chat && detail != null && readsAsks) {
@@ -361,7 +361,8 @@ internal class ChatCards(
         row: EntityData.Mission?,
     ) {
         if (!live) return
-        val open = asks?.map { it.id } ?: if (row?.needsYou == 0L) emptyList() else null
+        val none = row?.needsYou == 0L && !mayHaveAsks
+        val open = asks?.map { it.id } ?: if (none) emptyList() else null
         val stays = kept.filter { card ->
             when {
                 card.question -> true
@@ -547,9 +548,9 @@ internal fun rememberChatCards(
             }
             .collect { cards.observe() }
     }
-    LaunchedEffect(cards, cards.countsAsks) {
+    LaunchedEffect(cards, cards.mayHaveAsks) {
         delay(COUNT_SETTLES)
-        cards.readsAsks = cards.countsAsks
+        cards.readsAsks = cards.mayHaveAsks
     }
     val reads = cards.readsAsks && cards.connection != null
     DisposableEffect(cards, reads) {

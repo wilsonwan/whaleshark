@@ -356,6 +356,20 @@ describe("resolving", () => {
     },
   );
 
+  test("Undo goes away when the resolved thread loses its conversation", async () => {
+    const app = await openProject();
+    await resolveRow(app, "names");
+    await screen.findByRole("button", { name: "Undo" });
+    const detail = app.source.missions!.known(missionId)!;
+    detail.parts.find(({ id }) => id === idOf("names"))!.session = null;
+    app.put("names", { archivedAt: Date.now() });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Undo" })).toBeNull());
+    await app.user.click(button(/^Resolved/));
+    await app.user.click(row("names"));
+    expect(await thread().findByText("This thread’s conversation was deleted.")).toBeTruthy();
+    expect(bar()).toBeNull();
+  });
+
   test("with a view that leaves resolved threads out, the row goes and Undo brings it back", async () => {
     const app = await openProject();
     await app.user.click(button("View of the threads"));

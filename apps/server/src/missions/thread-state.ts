@@ -1,4 +1,4 @@
-import type { MissionThreadState } from "@whaleshark/protocol";
+import { type MissionThreadState, partHasRun } from "@whaleshark/protocol";
 
 export interface ThreadSession {
   state: string;
@@ -21,7 +21,7 @@ export interface ThreadFacts {
   isPutAway: boolean;
   /** Whether the coordinator is there, not archived, not paused, not stopped and not failed. */
   canCoordinatorAct: boolean;
-  isPartDone: boolean;
+  partState: string;
   resolvedAt: number;
   createdAt: number;
   /** When the person turned it down, which counts only before it has started. */
@@ -30,7 +30,7 @@ export interface ThreadFacts {
   waitsSince: number | null;
   /** When its start began, until its session runs or did not come about. */
   startedAt: number | null;
-  /** Null before it has started. */
+  /** Null before it has started or when the stored session is gone. */
   session: ThreadSession | null;
   /** What the coordinator asked the person about it. */
   asks: readonly { kind: string; at: number }[];
@@ -46,15 +46,17 @@ export interface Standing {
 }
 
 export function threadState(facts: ThreadFacts): Standing {
-  const { session, waitsSince, startedAt, isPartDone, resolvedAt, createdAt } = facts;
+  const { session, waitsSince, startedAt, partState, resolvedAt, createdAt } = facts;
   const isLive = !facts.isPutAway;
   const isStarting = isLive && startedAt !== null;
   if (session && session.archivedAt !== null && !isStarting)
     return { state: "archived", since: session.archivedAt };
-  if (isPartDone && !isStarting && !(isLive && session && runs(session)))
-    return { state: "resolved", since: resolvedAt };
-  if (!session && facts.dismissedAt !== null)
+  if (!session && facts.dismissedAt !== null && partState !== "done")
     return { state: "archived", since: facts.dismissedAt };
+  const resolved = session
+    ? partState === "done" && !(isLive && runs(session))
+    : partHasRun(partState);
+  if (resolved && !isStarting) return { state: "resolved", since: resolvedAt };
   if (!session && isLive && waitsSince !== null) return { state: "queued", since: waitsSince };
   if (!session && !isStarting) return { state: "suggested", since: createdAt };
   const since = session?.lastActivity ?? createdAt;

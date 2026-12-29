@@ -58,6 +58,22 @@ export function isRemovedProject(db: DatabaseSync, project: string): boolean {
   return row !== undefined && row.removed_at !== null;
 }
 
+/** Parts whose last session deletion came from removing a folder. */
+export function threadsDeletedWithFolder(
+  db: DatabaseSync,
+  mission: string,
+  parts: readonly string[],
+): Set<string> {
+  const rows = db
+    .prepare(
+      `SELECT p.value AS id FROM json_each(?) p JOIN settings s
+        ON s.name = 'mission-deletion:' || ? || '/' || p.value
+        WHERE s.value = 'folder'`,
+    )
+    .all(JSON.stringify(parts), mission);
+  return new Set(rows.map(({ id }) => String(id)));
+}
+
 /**
  * Deletes a project's sessions and every row they own, its commands, word list and variables, and keeps
  * the project's row as removed, with its name. Usage rows stay, and each session that has some is
@@ -78,7 +94,7 @@ export function deleteProjectRecords(
       )
       .get(project)?.n,
   );
-  const files = deleteRecords(db, ofProject, project);
+  const files = deleteRecords(db, ofProject, project, "folder");
   db.prepare("DELETE FROM worktrees WHERE project_id = ?").run(project);
   db.prepare("DELETE FROM settings WHERE name = 'folder-commands:' || ?").run(project);
   db.prepare("DELETE FROM settings WHERE name = 'git-text:' || ?").run(project);
@@ -126,11 +142,17 @@ export function deleteSessionRecords(db: DatabaseSync, id: string) {
   ];
   db.prepare(`UPDATE worktrees SET last_turn_end = max(coalesce(last_turn_end, 0),
     (SELECT last_activity FROM sessions WHERE id = ?1)) WHERE session_id = ?1`).run(id);
-  const files = deleteRecords(db, "SELECT id FROM sessions WHERE id = ?", id, sent);
+  const files = deleteRecords(db, "SELECT id FROM sessions WHERE id = ?", id, "session", sent);
   return { deleted: { sessions: [id], archived: 1, ...files }, linked };
 }
 
-function deleteRecords(db: DatabaseSync, selected: string, key: string, sent: string[] = []) {
+function deleteRecords(
+  db: DatabaseSync,
+  selected: string,
+  key: string,
+  cause: "folder" | "session",
+  sent: string[] = [],
+) {
   const attachments = db
     .prepare(`UPDATE attachments SET state = 'sent', session_id = NULL, entry_id = NULL, position = NULL
       WHERE session_id IN (${selected}) RETURNING id`)
@@ -184,6 +206,10 @@ function deleteRecords(db: DatabaseSync, selected: string, key: string, sent: st
   run(`UPDATE worktrees SET session_id = NULL WHERE session_id IN (${selected})`);
   run(`UPDATE mission_asks SET item = NULL, part = (SELECT part FROM mission_sessions s
     WHERE s.session = mission_asks.session) WHERE part IS NULL AND session IN (${selected})`);
+  db.prepare(`INSERT INTO settings (name, value)
+    SELECT 'mission-deletion:' || mission || '/' || part, ? FROM mission_sessions
+    WHERE part IS NOT NULL AND session IN (${selected})
+    ON CONFLICT(name) DO UPDATE SET value = excluded.value`).run(cause, key);
   run(`DELETE FROM sessions WHERE id IN (${selected})`);
   return { attachments: deleteUnshared(db, [...sent, ...attachments]), pages };
 }

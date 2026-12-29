@@ -23,7 +23,7 @@ const restingSince = `CASE o.state WHEN 'done' THEN coalesce(t.resolved_at, o.up
   ELSE coalesce(t.dismissed_at, o.updated) END`;
 
 /**
- * The parts that made room in the plan of their mission. All of them are done or were turned down.
+ * The parts that made room in the plan of their mission. They were resolved or turned down.
  * What writes runs in the caller's transaction.
  */
 export class OldParts {
@@ -88,8 +88,12 @@ export class OldParts {
     if (known) return known;
     const row = this.#db
       .prepare(
-        `SELECT count(*) AS n, count(*) FILTER (WHERE o.state='done') AS done
-        FROM mission_old_parts o WHERE o.mission=? AND ${isOld}`,
+        `SELECT count(*) AS n, count(*) FILTER (WHERE o.state='done' OR (
+          o.state IN ('working','checking') AND t.dismissed_at IS NULL AND o.id NOT IN (
+            SELECT part FROM mission_sessions WHERE mission=?1 AND part IS NOT NULL))) AS done
+        FROM mission_old_parts o
+        LEFT JOIN mission_threads t ON t.mission=o.mission AND t.part=o.id
+        WHERE o.mission=?1 AND ${isOld}`,
       )
       .get(mission)!;
     const count = { all: Number(row.n), done: Number(row.done) };
@@ -190,7 +194,7 @@ export class OldParts {
   }
 }
 
-/** A thread of the plan that is done with nothing running in it, or that was turned down. */
+/** A thread of the plan that is resolved or was turned down. */
 export interface Resting {
   id: string;
   since: number;

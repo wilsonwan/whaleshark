@@ -458,7 +458,7 @@ export class MissionStore {
       );
   }
 
-  resolveThread(mission: string, part: string, by: string, at: number, now: number): void {
+  resolveThread(mission: string, part: string, by: string | null, at: number, now: number): void {
     this.#db
       .prepare(
         `UPDATE mission_threads SET resolved_at=?, resolved_by=?, dismissed_at=NULL,

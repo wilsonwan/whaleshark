@@ -4,6 +4,7 @@ import {
   isBranchName,
   maxThreadMentions,
   maxTitleLength,
+  partHasRun,
   type ParsedParams,
   type PermissionMode,
   type Result,
@@ -191,7 +192,7 @@ export class Suggestions {
   kept(mission: string, key: string): { task: string; start: StoredStart } | undefined {
     const row = this.#host.store.thread(mission, key);
     const [part] = this.#host.parts(mission, [key]);
-    if (!part || part.session !== null || part.state === "done" || !isSuggested(row))
+    if (!part || part.session !== null || partHasRun(part.state) || !isSuggested(row))
       return undefined;
     return { task: part.detail || part.title, start: readStart(row!.start)! };
   }
@@ -240,7 +241,7 @@ export class Suggestions {
       .filter(
         (part) =>
           part.session === null &&
-          part.state !== "done" &&
+          !partHasRun(part.state) &&
           !named.has(part.id) &&
           !dismissed.has(part.id) &&
           cards.has(part.id) &&
@@ -295,7 +296,9 @@ export class Suggestions {
     if (!("id" in old))
       throw new ActionError(errorCode.notFound, `The project has no thread ${thread}`);
     const row = store.thread(mission, thread);
-    if (session !== null || old.state === "done")
+    if (session === null && partHasRun(old.state))
+      throw refusal(errorCode.notAllowed, old, "has no conversation and cannot be suggested again");
+    if (session !== null)
       throw refusal(errorCode.notAllowed, old, "has started or is resolved. Go on in that thread");
     if (row?.waitsSince != null || isStarting(mission, thread))
       throw refusal(errorCode.notAllowed, old, "is started already, so it stays as it is");
@@ -395,7 +398,7 @@ export class Suggestions {
     const rows = store.threads(id, threads);
     const wanted = threads.flatMap((thread) => {
       const part = parts.get(thread)!;
-      const isOpen = part.session === null && part.state !== "done";
+      const isOpen = part.session === null && !partHasRun(part.state);
       return isOpen && rows.get(thread)?.waitsSince == null ? part : [];
     });
     if (wanted.length) {
@@ -483,7 +486,7 @@ export class Suggestions {
         ? "This thread has started, so its task stays as it is. Write to it instead."
         : row?.waitsSince != null || this.#host.isStarting(id, thread)
           ? "This thread is being started, so its task stays as it is."
-          : part.state === "done"
+          : partHasRun(part.state)
             ? "This thread is resolved, so its task stays as it is."
             : store.dismissed(id, [thread]).has(thread)
               ? "This suggestion was turned down. Bring it back to change its task."

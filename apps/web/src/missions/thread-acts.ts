@@ -16,6 +16,7 @@ import {
 import { openById } from "./act";
 import {
   canTick,
+  canUndoResolution,
   isAtProject,
   isResolved,
   membersOf,
@@ -208,7 +209,7 @@ export async function undo(desk: ThreadDesk, notice: Exclude<ThreadNotice, { kin
     if (!settle(desk, plainText(name), result)) return;
   } else {
     for (const { id, title } of notice.threads) {
-      if (!isResolved(desk, id)) continue;
+      if (!canUndoResolution(desk, id)) continue;
       desk.leaving.delete(id);
       const result = await act(desk, id, () => setResolved(desk, id, false));
       if (result === null || result === "busy") continue;

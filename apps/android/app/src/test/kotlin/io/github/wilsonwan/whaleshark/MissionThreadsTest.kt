@@ -481,6 +481,17 @@ class MissionThreadsTest {
     }
 
     @Test
+    fun aDeletedConversationKeepsTheResolvedSignFromTheServer() {
+        val listed = listed(MissionThreadState.RESOLVED, session = null)
+        for (state in listOf(PartState.WORKING, PartState.CHECKING, PartState.DONE)) {
+            val row = thread(part(state = state, session = null), listed)
+            assertEquals(ThreadState.RESOLVED, row.state)
+            assertEquals(RESOLVED, row.group)
+            assertNull(row.own)
+        }
+    }
+
+    @Test
     fun aThreadThatMergesByItselfStandsBetweenThoseThatWorkAndThoseAtRest() {
         val open = works(SessionState.DONE, at = now).copy(pullRequest = pull("open"))
         val lands = listed(MissionThreadState.LANDING)

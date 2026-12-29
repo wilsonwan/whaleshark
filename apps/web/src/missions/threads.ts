@@ -1,4 +1,4 @@
-import type { Mission, MissionAsk, MissionPart } from "@whaleshark/protocol";
+import { type Mission, type MissionAsk, type MissionPart, partHasRun } from "@whaleshark/protocol";
 import { plainText } from "../git";
 import { families, hidesRequest, ownerOf, requestLabels, type Session, wordsOf } from "../sessions";
 
@@ -22,6 +22,7 @@ export interface Thread {
   state: ThreadState;
   /** The session it opens, by its id on the computer of the project. */
   session: string | null;
+  deletedWithFolder?: true | undefined;
   /** What it says for itself in one line, or empty. */
   line: string;
   failed: boolean;
@@ -38,6 +39,9 @@ export interface Thread {
   since: number | null;
 }
 
+export const canOpenThread = (thread: Thread) =>
+  thread.session !== null || thread.state === "resolved";
+
 /** A thread as a server that knows threads names it. */
 export interface NamedThread {
   mission: string;
@@ -46,9 +50,35 @@ export interface NamedThread {
   state: string;
   since: number;
   session: string | null;
-  /** While it has not started: why it is suggested, or why it could not start. */
+  deletedWithFolder?: true | undefined;
+  /** The reason for a suggestion or a failed start, or the note of a deleted conversation. */
   about: string;
   createdAt: number;
+}
+
+/** On older servers the start note is a fallback when the directory has no suggestion. */
+export const partIsStarting = (
+  part: Pick<MissionPart, "state" | "session" | "starting" | "note" | "deletedWithFolder">,
+  named?: Pick<NamedThread, "state">,
+) =>
+  part.session === null &&
+  part.state === "working" &&
+  !part.deletedWithFolder &&
+  (part.starting ?? (named?.state !== "suggested" && part.note === "Getting started"));
+
+/** Older servers can call a thread a suggestion after its conversation disappears. */
+export function namedInPlan(named: NamedThread, part: MissionPart | undefined): NamedThread {
+  if (named.state !== "suggested" || part?.session !== null || !partHasRun(part.state))
+    return named;
+  return {
+    mission: named.mission,
+    title: part.title,
+    state: partIsStarting(part, named) ? "working" : "resolved",
+    session: null,
+    since: part.updatedAt,
+    about: part.note,
+    createdAt: named.createdAt,
+  };
 }
 
 export interface GivenThreads {
@@ -155,6 +185,10 @@ function landingPull(session: Session | undefined) {
 
 function stateOf(facts: Facts): ThreadState {
   const { part, id, session, members, asked } = facts;
+  if (id === null && part && partHasRun(part.state)) {
+    if (!facts.isAway && partIsStarting(part)) return needsAnswer(facts) ? "waiting" : "working";
+    return "resolved";
+  }
   const isDone = part?.state === "done";
   if (facts.isAway) return isDone ? "resolved" : id === null ? "suggested" : "idle";
   if (id !== null && (session ? session.archivedAt !== null : facts.isRead)) return "archived";
@@ -251,6 +285,7 @@ const isStopped = (state: ThreadState, session: Session | undefined) =>
 
 function lineOf(state: ThreadState, facts: Facts, about = "") {
   const { part, session, members, asked, isCutOff } = facts;
+  if (state === "resolved" && facts.id === null) return part?.note ?? about;
   if (state === "resolved" || state === "archived") return "";
   if (state === "queued") return "Starts when there is room";
   if (state === "suggested") return about || reasonOf(part);
@@ -334,7 +369,8 @@ export function threadsOf(given: GivenThreads, before: readonly Thread[] = []): 
 
   const threads = [...byId.keys(), ...later].map((id): Thread => {
     const part = byId.get(id);
-    const own = named?.get(id);
+    const listed = named?.get(id);
+    const own = listed && namedInPlan(listed, part);
     const opens = own ? own.session : (part?.session ?? null);
     const session = opens === null ? undefined : directory.get(whole(opens));
     const marked = members.get(keyOf(machine, mission.id, id)) ?? none;
@@ -368,6 +404,7 @@ export function threadsOf(given: GivenThreads, before: readonly Thread[] = []): 
       title: own?.title ?? part?.title ?? "",
       state,
       session: opens,
+      deletedWithFolder: part ? part.deletedWithFolder : own?.deletedWithFolder,
       line: restarting && !waitingHere ? "Getting started" : lineOf(state, facts, own?.about),
       failed: state !== "archived" && hasFailed && !restarting,
       stopped: isStopped(state, session),

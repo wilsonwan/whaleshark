@@ -11,7 +11,7 @@ import {
   useFromSource,
   useSource,
 } from "../sessions";
-import { threadBoard, type ThreadBoard } from "./thread-board";
+import { threadBoard, type ThreadBoard, useBoardThread } from "./thread-board";
 import { listOfThreads } from "./thread-groups";
 import { readThreadView, threadFolds } from "./thread-view";
 import { liveSessions, type Thread } from "./threads";
@@ -101,14 +101,19 @@ subscribeHistory(() => {
 export const isResolved = ({ store, mission }: ThreadDesk, id: string) =>
   store.known(mission)?.parts.find((part) => part.id === id)?.state === "done";
 
+export const canUndoResolution = (desk: ThreadDesk, id: string) =>
+  isResolved(desk, id) && !!desk.board.thread(id)?.session;
+
 /** Whether a session, by its whole id, is not in the project any more. */
 export const hasLeft = ({ source, mission }: ThreadDesk, session: string) =>
   source.getState()?.sessions.find(({ id }) => id === session)?.mission?.id !== mission;
 
 function isTrue(desk: ThreadDesk, notice: ThreadNotice) {
   if (notice.kind === "left") return hasLeft(desk, notice.session);
-  if (notice.kind === "resolved") return notice.threads.some(({ id }) => isResolved(desk, id));
-  return desk.board.thread(notice.thread)?.title === notice.name;
+  if (notice.kind === "resolved")
+    return notice.threads.some(({ id }) => canUndoResolution(desk, id));
+  const thread = desk.board.thread(notice.thread);
+  return !!thread?.session && thread.title === notice.name;
 }
 
 function createDesk(
@@ -205,8 +210,7 @@ export function useOnDesk<Value>(
 
 /** A thread and the session it shows, drawn again only when one of the two changes. */
 export function useThreadOf(desk: ThreadDesk | undefined, id: string | undefined) {
-  const read = () => (id === undefined ? undefined : desk?.board.thread(id));
-  const thread = useSyncExternalStore(desk?.board.subscribe ?? nothing, read, read);
+  const thread = useBoardThread(desk?.board, id);
   const find = () => desk && id !== undefined && sessionOf(desk, id);
   return { thread, session: useFromSource(find) || undefined };
 }

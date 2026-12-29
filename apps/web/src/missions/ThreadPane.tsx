@@ -219,6 +219,7 @@ export function ThreadPane({
   const shown = useMission(view.id);
   const arrow = useRef<HTMLButtonElement>(null);
   const desk = useThreadDesk(view.machine, view.id);
+  const { thread } = useThreadOf(desk, view.thread);
   const id = threadSession(source, view);
   useSessionReference(id);
   const session = id === undefined ? undefined : state?.sessions.find((row) => row.id === id);
@@ -228,14 +229,16 @@ export function ThreadPane({
 
   const { store, detail, failure, offline = false } = shown ?? {};
   const part = detail?.parts.find((one) => one.id === view.thread);
-  const isGone = !!detail && !part && !store!.isOutdated(view.id);
+  const withoutSession = id === undefined && thread?.session === null;
+  const deleted = withoutSession && thread.state === "resolved";
+  const isGone =
+    !!detail && !part && thread !== undefined && !deleted && !store!.isOutdated(view.id);
   useEffect(() => {
     if (isGone) dropThread(view);
   }, [isGone, view]);
 
   const hasFailed = !session && id === undefined && !detail && failure !== undefined;
-  const notStarted = id === undefined && !!part;
-  useThreadFocus(view, session, !session && !notStarted && !hasFailed && !offline, arrow);
+  useThreadFocus(view, session, !session && !withoutSession && !hasFailed && !offline, arrow);
 
   const isArchived = typeof shown?.row.data.archivedAt === "number";
   const { machine, id: mission } = view;
@@ -243,7 +246,8 @@ export function ThreadPane({
     () => (isArchived ? <ArchivedBar machine={machine} id={mission} session={id} /> : undefined),
     [isArchived, machine, mission, id],
   );
-  const title = part ? plainText(part.title) : session ? sessionTitle(session) : "";
+  const name = part?.title ?? thread?.title;
+  const title = name ? plainText(name) : session ? sessionTitle(session) : "";
   const reason = part && reasonOf(part);
   return (
     <section
@@ -276,9 +280,17 @@ export function ThreadPane({
                   Try again
                 </Button>
               </div>
-            ) : notStarted ? (
+            ) : deleted ? (
+              <p>
+                {thread.deletedWithFolder
+                  ? "This thread’s conversation was deleted when its folder was removed from Whaleshark."
+                  : "This thread’s conversation was deleted."}
+              </p>
+            ) : withoutSession ? (
               <>
-                <p>This thread has not started yet.</p>
+                {(thread.state === "suggested" || thread.state === "queued") && (
+                  <p>This thread has not started yet.</p>
+                )}
                 {reason && (
                   <p className="wrap-anywhere">
                     <Revealed text={reason} />

@@ -124,7 +124,7 @@ test.each<[string, Thread["state"], Case]>([
   [
     "it has no session, and the coordinator asks about it",
     "suggested",
-    { parts: { session: null }, asks: [ask()] },
+    { parts: { state: "next", session: null }, asks: [ask()] },
   ],
   ["its session asks", "waiting", { sessions: [needing("s", "question", 1, inPart())] }],
   [
@@ -216,7 +216,7 @@ test.each<[string, Thread["state"], Case]>([
   [
     "it never began in an archived project",
     "suggested",
-    { archived: true, parts: { session: null }, sessions: [] },
+    { archived: true, parts: { state: "next", session: null }, sessions: [] },
   ],
   [
     "it was under way in an archived project",
@@ -356,6 +356,61 @@ test("a thread that the server names is shown before its part is read, in its ow
   expect(threads.map(({ id }) => id)).toEqual(["basket", "till"]);
 });
 
+test.each(["working", "checking", "done"])(
+  "a %s part without its conversation stays resolved with its note",
+  (state) => {
+    const parts = { state, session: null, note: "The handle fits", detail: "Make a basket" };
+    const given = { parts, sessions: [], asks: [ask()] };
+    const current = named({ state: "resolved", session: null, about: parts.note });
+    const old = named({ state: "suggested", session: null, about: parts.detail });
+    const kept = {
+      id: "basket",
+      state: "resolved",
+      line: parts.note,
+      session: null,
+      failed: false,
+      unread: false,
+      since: part().updatedAt,
+    };
+    for (const archived of [false, true]) {
+      const project = { ...given, archived };
+      expect(threadIn(project)).toMatchObject({ ...kept, title: "Basket" });
+      expect(threadIn({ ...project, named: new Map([["basket", old]]) })).toMatchObject({
+        ...kept,
+        title: "Basket",
+        created: old.createdAt,
+      });
+      expect(threadIn({ ...project, named: new Map([["basket", current]]) })).toMatchObject({
+        ...kept,
+        title: current.title,
+        since: current.since,
+        created: current.createdAt,
+      });
+    }
+  },
+);
+
+test("a stale suggestion never supplies the line of a deleted conversation", () => {
+  const old = named({ state: "suggested", session: null, about: "Try starting it again" });
+  const parts = { state: "checking", session: null, detail: "Make a basket" };
+  expect(threadIn({ parts, sessions: [], named: new Map([["basket", old]]) }).line).toBe("");
+  const done = { ...old, state: "resolved" };
+  expect(
+    threadIn({
+      parts: { ...parts, state: "done" },
+      sessions: [],
+      named: new Map([["basket", done]]),
+    }).line,
+  ).toBe("");
+  const current = named({ state: "resolved", session: null, about: "The handle fits" });
+  const [thread] = threadsOf({
+    ...given({ named: new Map([["basket", current]]) }),
+    parts: [],
+    sessions: [],
+  });
+  expect(thread).toMatchObject({ state: "resolved", line: current.about, since: current.since });
+});
+
 test("a row says the first thing there is to say", () => {
   const line = (one: Case) => threadIn(one).line;
   const says = (kind: "answer" | "step" | "request", text: string) => ({ line: { kind, text } });
@@ -377,7 +432,7 @@ test("a row says the first thing there is to say", () => {
   expect(line({ sessions: [own({ state: "stopped" })] })).toBe("Stopped");
   expect(line({})).toBe("");
   expect(line({ parts: { state: "done", ...note } })).toBe("");
-  const suggested = { session: null, detail: "\n Three pages.\nWith pictures." };
+  const suggested = { state: "next", session: null, detail: "\n Three pages.\nWith pictures." };
   expect(line({ parts: suggested })).toBe("Three pages.");
   expect(line({ parts: { ...suggested, ...note } })).toBe("Testing");
 });
@@ -438,6 +493,23 @@ test("a thread that works before it has a session shows the note of its part", (
   });
 });
 
+test("the plan distinguishes a start from a deleted thread with the same note", () => {
+  const parts = { session: null, note: "Getting started" };
+  const read = (fields: Partial<MissionPart>, extra: Case = {}) =>
+    threadIn({ parts: { ...parts, ...fields }, sessions: [], ...extra }).state;
+  expect(read({})).toBe("working");
+  expect(read({}, { asks: [ask()] })).toBe("waiting");
+  expect(read({ starting: true, note: "Preparing a folder" })).toBe("working");
+  expect(read({ starting: false })).toBe("resolved");
+  expect(read({ deletedWithFolder: true })).toBe("resolved");
+  expect(read({ state: "checking" })).toBe("resolved");
+  expect(read({}, { archived: true })).toBe("resolved");
+  const suggested = named({ state: "suggested", session: null });
+  const listed = { named: new Map([["basket", suggested]]) };
+  expect(read({}, listed)).toBe("resolved");
+  expect(read({ starting: true }, listed)).toBe("working");
+});
+
 test("the secret that a subagent asks for stays hidden", () => {
   const secret = needing("child", "secret", 1, {
     ...inPart(),
@@ -455,7 +527,7 @@ test("its age counts from what its state began with", () => {
   expect(since({ asks: [ask({ kind: "look", at: 1 }), ask({ at: 8 })] })).toBe(8);
   expect(since({ parts: { state: "done", updatedAt: 9 } })).toBe(9);
   expect(since({ sessions: [own({ lastActivity: 10 })] })).toBe(10);
-  expect(since({ parts: { session: null } })).toBeNull();
+  expect(since({ parts: { state: "next", session: null } })).toBeNull();
 });
 
 test("a thread says its state in words, also a failed one and one to look at", () => {
@@ -677,6 +749,16 @@ describe("a long group", () => {
       "every 12: 12 shown, 0 left",
       "resolved 6: 5 shown, 1 left, long",
     ]);
+  });
+
+  test("the keys reach a deleted conversation and skip a suggestion", () => {
+    const rows = [
+      thread("one", "idle"),
+      thread("idea", "suggested", { session: null }),
+      thread("two", "resolved", { session: null }),
+    ];
+    expect(neighbourOf("one", 1, rows, rows, defaultView, T0)?.id).toBe("two");
+    expect(neighbourOf("two", -1, rows, rows, defaultView, T0)?.id).toBe("one");
   });
 
   test("gives the keys only what is on the screen, and a place to one that is not", () => {

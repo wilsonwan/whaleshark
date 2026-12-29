@@ -13,6 +13,7 @@ import { flushSync } from "react-dom";
 import {
   forwarding,
   isFocusUnmoved,
+  openThread,
   sinceText,
   useMinuteClock,
   useWantedThreadFocus,
@@ -177,7 +178,8 @@ export function ThreadList({
   const latest = useRef<RowHandlers>(null);
   useLayoutEffect(() => {
     latest.current = {
-      open: onOpen,
+      open: ({ id, session }) =>
+        session === null ? openThread(desk.machine, desk.mission, id) : onOpen(session),
       menu: (id) => openMenu({ id, control: "menu" }),
       tick: (id) => toggleTick(desk, id),
       giveName: (id, text, expected) => rename(desk, id, text, expected),

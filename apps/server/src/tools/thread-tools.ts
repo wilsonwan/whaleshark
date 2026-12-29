@@ -4,6 +4,7 @@ import {
   maxWrittenLength,
   missionIdSchema,
   missionLimits,
+  partHasRun,
   withThreadTitles,
   type Attachment,
 } from "@whaleshark/protocol";
@@ -142,7 +143,8 @@ async function start(
   log: (detail: string) => void,
   started: number,
 ) {
-  server.missions.checkMayStart(caller);
+  const hasTask = given.text !== undefined && !given.personsWords;
+  server.missions.checkMayStart(caller, hasTask ? undefined : given.part);
   checkGoesOn(server, caller, given);
   if (given.part !== undefined && server.missions.isInLine(caller, given.part))
     return waiting(given.part);
@@ -162,6 +164,11 @@ async function start(
         const [named, ...others] = words.threads;
         if (!named || others.length || named.id === part) return;
         if (!words.names.some(({ name }) => words.text.trimStart().startsWith(`@${name}`))) return;
+        if (named.session === null && partHasRun(named.state))
+          throw new ActionError(
+            errorCode.notAllowed,
+            "The named thread’s conversation was deleted. It cannot receive messages or be started",
+          );
         throw new ActionError(
           errorCode.notAllowed,
           `The message begins with the name of ${linksTo(server, caller, words)}. Pass it on to that thread with mission_follow_up. If the person wants a new thread, write its task in text, without personsWords`,
@@ -323,7 +330,7 @@ export const threadTools = [
   tool({
     name: "mission_follow_up",
     title: "Go on in a thread",
-    description: `For the coordinator of a project: write to a thread that was started before, also a resolved one. thread is the id in its link, not the one of its session. “@” with the title of a thread in the person's message means that thread. ${personsWordsHelp} When the thread waits with a question, this is the answer. A thread that works reads it after its turn, or with now during it. ${wakeMeHelp}`,
+    description: `For the coordinator of a project: write to a thread that still has a conversation, including a resolved one. thread is the id in its link, not the one of its session. “@” with the title of a thread in the person's message means that thread. ${personsWordsHelp} When the thread waits with a question, this is the answer. A thread that works reads it after its turn, or with now during it. ${wakeMeHelp}`,
     input: followUpInput,
     askFirst: true,
     run: followUp,
