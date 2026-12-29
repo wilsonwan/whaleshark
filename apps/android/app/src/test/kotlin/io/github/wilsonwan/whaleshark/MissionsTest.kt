@@ -221,7 +221,8 @@ class MissionsTest : ShellFixture() {
     @Config(qualifiers = "w1000dp-h800dp")
     fun theProjectsStayBesideTheOpenOneOnAWideScreen() = runTest {
         open()
-        overview()
+        go("place-MISSIONS", "project-${id("shop")}")
+        tag("overview").assertExists()
         tag("project-${id("shop")}").assertIsSelected()
         tag("session-mine").assertDoesNotExist()
         go("project-new")
@@ -505,11 +506,11 @@ class MissionsTest : ShellFixture() {
     @Config(qualifiers = "w1000dp-h500dp")
     fun everyRowCanBePressedInAWideWindow() = runTest {
         open { sixPieces() }
-        overview()
-        everyRowOpensItsSession(1000f)
+        go("place-MISSIONS", "project-${id("shop")}")
+        everyRowOpensItsSession(1000f, beside = true)
     }
 
-    private fun TestScope.everyRowOpensItsSession(width: Float) {
+    private fun TestScope.everyRowOpensItsSession(width: Float, beside: Boolean = false) {
         for (group in sixGroups.values) scrollTo("threads-$group").assertHeightIsAtLeast(48.dp)
         go("threads-${ThreadGroup.RESOLVED}")
         for ((part, session) in
@@ -525,7 +526,7 @@ class MissionsTest : ShellFixture() {
             assertTrue(bounds.left >= 0.dp && bounds.right <= width.dp)
             row.performClick()
             settle()
-            tag("overview").assertDoesNotExist()
+            if (beside) row.assertIsSelected() else tag("overview").assertDoesNotExist()
             assertEquals(session, shell.machines.value!!.single().sessions!!.selected.value)
             systemBack()
             settle()

@@ -36,6 +36,10 @@ import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
@@ -194,6 +198,17 @@ private fun ThreadHeading(group: ThreadItem.Heading, toggle: (() -> Unit)?) {
 
 private val signGap = 12.dp
 
+/** Marks the row of the thread that is open beside the list, as the open project is in its list. */
+private fun openThread(color: Color) = Modifier.drawBehind {
+    val side = 8.dp.toPx()
+    drawRoundRect(
+        color,
+        Offset(side, 0f),
+        Size(size.width - 2 * side, size.height),
+        CornerRadius(rowCorner.toPx()),
+    )
+}
+
 @Composable
 private fun ThreadLine(thread: ThreadFacts, acts: ThreadRowActs) =
     ThreadSwipe(thread, acts) { presses ->
@@ -201,6 +216,7 @@ private fun ThreadLine(thread: ThreadFacts, acts: ThreadRowActs) =
         val colors = LocalWhalesharkColors.current
         Row(
             Modifier.fillMaxWidth()
+                .then(if (thread.isOpen) openThread(fillColor()) else Modifier)
                 .then(presses)
                 .heightIn(min = touchTarget)
                 .then(missionSide)
@@ -291,7 +307,10 @@ private fun ItemRow(
         }
     }
 
-/** The request of a session of the project, which is answered here. */
+/**
+ * The request of a session of the project. It is answered here unless the conversation beside it
+ * shows it.
+ */
 @Composable
 private fun SessionAsks(view: MissionView, item: ThreadItem.Request) {
     val asking = item.asking
@@ -316,7 +335,7 @@ private fun SessionAsks(view: MissionView, item: ThreadItem.Request) {
             view.opens(asking.id),
             missionSide.padding(start = signSize + signGap),
         )
-    if (epoch == null || summary == null || row == null) return
+    if (view.doors.pane != null || epoch == null || summary == null || row == null) return
     val controls = remember(sessions, asking.id, epoch) { sessions.composerFor(asking.id, epoch) }
     DisposableEffect(controls) { onDispose(controls.showBeside()) }
     val request = requestBeside(controls, summary, connection)

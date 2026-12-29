@@ -42,6 +42,9 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.MissionDetail
 import io.github.wilsonwan.whaleshark.protocol.MissionNotices
@@ -93,6 +96,8 @@ internal class MissionDoors(
     val chat: ((String?) -> Unit)?,
     val change: (() -> Unit)?,
     val automation: (String) -> Unit = {},
+    /** Null where the overview is a page of its own. */
+    val pane: OverviewPane? = null,
 )
 
 /** What the parts of the overview share. */
@@ -142,11 +147,15 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
     KeepLibrary(sessions, id, files != null && (inFiles || (row?.library?.files ?: 0) > 0))
     if (sessions != null) DisposableEffect(sessions, id) { onDispose(sessions.missions.open(id)) }
     val own = row?.let { ownChoices(source, id, it) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val visible = lifecycle.currentStateAsState().value == Lifecycle.State.RESUMED
+    LaunchedEffect(tab, detail, visible) {
+        if (tab == MissionTab.DECISIONS && visible) desk?.seen()
+    }
     LaunchedEffect(desk, desk?.wantedTab) {
         chosen = desk?.wantedTab ?: return@LaunchedEffect
         desk.wantedTab = null
     }
-    LaunchedEffect(tab, detail) { if (tab == MissionTab.DECISIONS) desk?.seen() }
     val threads = remember(desk) { desk?.threads }
     val search =
         threads?.search?.takeIf {
@@ -154,10 +163,10 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
         }
     val words = search?.words.orEmpty()
     Page(
-        row?.title?.oneLine() ?: OF_PROJECT,
+        if (doors.pane != null) OVERVIEW_TITLE else row?.title?.oneLine() ?: OF_PROJECT,
         if (files == null) doors.back else files.back(inFiles, doors.back),
         Modifier.testTag("overview"),
-        mark = row?.let(::headerMark),
+        mark = row?.takeIf { doors.pane == null }?.let(::headerMark),
         menu =
             if (row == null || desk == null || own == null) emptyList()
             else
@@ -168,6 +177,10 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
             files?.actions(inFiles).orEmpty() +
                 listOfNotNull(search?.let { searchThreadsAction(it::open) }),
         search = files?.search(inFiles) ?: search?.header(),
+        trailing =
+            doors.pane?.let {
+                { RoundAction(LineIcons.x, "Close overview", "overview-close", onClick = it.close) }
+            },
     ) {
         if (row == null || desk == null || detail == null || threads == null) {
             Unread(source, desk)
