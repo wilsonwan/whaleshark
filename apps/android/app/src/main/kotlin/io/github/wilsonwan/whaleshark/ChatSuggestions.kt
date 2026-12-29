@@ -121,9 +121,12 @@ internal class ChatSuggestions(
                 progress?.answer,
             )
         val session = now?.session ?: part?.session
+        val about =
+            if (now?.suggestion?.failed == true && stand != SuggestionStand.FAILED) null
+            else now?.about
         return SuggestionFace(
             now?.title ?: part?.title ?: thread.title,
-            now?.about?.ifBlank { null } ?: thread.about.orEmpty(),
+            about?.ifBlank { null } ?: thread.about.orEmpty(),
             stand,
             progress?.act,
             session?.takeIf { directory.session(it) != null },

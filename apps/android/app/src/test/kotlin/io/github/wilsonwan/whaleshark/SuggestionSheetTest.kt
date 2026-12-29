@@ -7,6 +7,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.protocol.Missions
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.part
 import kotlinx.coroutines.CompletableDeferred
@@ -189,12 +190,15 @@ class SuggestionSheetTest : SuggestionFixture() {
         tag("suggestion-field").assertIsFocused()
         written(task)
         tag("save-task").assertIsNotEnabled()
-        write("Build the cart well.")
+        val next = "Build the cart well."
+        write(next)
         press("save-task")
-        reads("Build the cart well.")
+        reads(next)
         savedOnce()
-        val sent = fake.sent("changeTask").single()
-        assertEquals(JsonPrimitive(task), sent["ifUnchanged"])
+        assertEquals(
+            Missions.changeTask(id("shop"), id("cart"), next, task).params,
+            fake.sent("changeTask").single(),
+        )
         assertEquals(emptyList<List<String>>(), fake.starts())
         tag("suggestion-sheet").assertExists()
     }

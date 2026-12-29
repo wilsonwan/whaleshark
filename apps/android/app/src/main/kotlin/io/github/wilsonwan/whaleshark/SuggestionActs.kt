@@ -20,13 +20,12 @@ import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.protocol.ThreadSuggestion
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.transformLatest
-import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -101,7 +100,7 @@ internal class SuggestionActs(private val machine: MachineSessions) {
     private val failures = mutableStateListOf<SuggestionFailure>()
     private val started = mutableSetOf<String>()
     private val resumes = mutableStateMapOf<String, String?>()
-    private val watching = mutableMapOf<String, Job>()
+    private val watching = mutableMapOf<String, MutableStateFlow<List<String>>>()
     private val notices = mutableStateListOf<SuggestionNotice>()
 
     var directory by mutableStateOf(machine.shownDirectory())
@@ -166,7 +165,7 @@ internal class SuggestionActs(private val machine: MachineSessions) {
     }
 
     private fun forget(threads: Collection<String>) {
-        for (thread in threads) watching.remove(thread)?.cancel()
+        for (thread in threads) watching.remove(thread)?.let { group -> group.value -= thread }
         notices.removeAll { notice -> notice.threads.any(threads::contains) }
         failures.removeAll { failure -> failure.threads.any(threads::contains) }
     }
@@ -315,26 +314,28 @@ internal class SuggestionActs(private val machine: MachineSessions) {
         before: Map<String, Long?>,
         place: String,
     ) {
-        val report =
-            machine.scope.launch {
-                try {
-                    val words =
-                        withTimeoutOrNull(START_TAKES) {
-                            machine.link.directory.snapshot
-                                .map { it.outcomeOf(mission, threads, before) }
-                                .distinctUntilChanged()
-                                .transformLatest { words ->
-                                    delay(LINE_SETTLES)
-                                    if (words != null) emit(words)
-                                }
-                                .first()
-                        }
-                    if (words != null) say(place, threads, words)
-                } finally {
-                    for (thread in threads) watching.remove(thread, coroutineContext.job)
-                }
+        val remaining = MutableStateFlow(threads)
+        for (thread in threads) watching[thread] = remaining
+        machine.scope.launch {
+            try {
+                val (ids, words) =
+                    withTimeoutOrNull(START_TAKES) {
+                        machine.link.directory.snapshot
+                            .combine(remaining) { directory, ids ->
+                                ids to directory.outcomeOf(mission, ids, before)
+                            }
+                            .distinctUntilChanged()
+                            .transformLatest { (ids, words) ->
+                                if (ids.isNotEmpty()) delay(LINE_SETTLES)
+                                if (words != null) emit(ids to words)
+                            }
+                            .first { (ids, _) -> ids == remaining.value }
+                    } ?: return@launch
+                if (ids.isNotEmpty()) say(place, ids, words)
+            } finally {
+                for (thread in threads) watching.remove(thread, remaining)
             }
-        for (thread in threads) watching[thread] = report
+        }
     }
 
     fun say(place: String, threads: List<String>, words: String) {

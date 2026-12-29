@@ -397,7 +397,16 @@ private fun Words(title: String, line: String, stand: SuggestionStand) {
             normalLines,
             MaterialTheme.typography.bodyLarge,
         )
-        if (failed || line.isNotBlank())
+        if (stand == SuggestionStand.SUGGESTED)
+            Layout({
+                Line(line, colors.onSurfaceVariant, normalLines, quietText)
+                Line(STARTS_LATER, colors.onSurfaceVariant, normalLines, quietText)
+            }) { (about, waiting), constraints ->
+                val words = about.measure(constraints)
+                val room = waiting.measure(constraints).height
+                layout(words.width, maxOf(words.height, room)) { words.place(0, 0) }
+            }
+        else if (failed || line.isNotBlank())
             Line(
                 line,
                 if (failed) colors.error else colors.onSurfaceVariant,

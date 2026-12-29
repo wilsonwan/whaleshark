@@ -150,6 +150,30 @@ class MissionSuggestionsTest : SuggestionFixture() {
     }
 
     @Test
+    @Config(qualifiers = "w320dp-h960dp")
+    fun aWrappedWaitMessageKeepsTheNextStartInPlace() = runTest {
+        RuntimeEnvironment.setFontScale(2f)
+        val fake =
+            shop(
+                listOf(say(2, "Here."), line(3, SUGGESTED_ACT, cart, pay)),
+                listOf(listed(cart, about = "Items."), listed(pay, about = "Pay.")),
+            )
+        openChat()
+        tag(start("pay")).assertIsDisplayed()
+        val next = top(start("pay"))
+        val height = row("cart").getUnclippedBoundsInRoot().height
+        press(start("cart"))
+        fake.change(listed(cart, "queued", about = "Items."))
+        pass(1000)
+        assertEquals("The cart, Starts when there is room", said("cart"))
+        assertEquals(height, row("cart").getUnclippedBoundsInRoot().height)
+        assertEquals(next, top(start("pay")), 1f)
+        fake.change(listed(cart, "working", session = "one"))
+        settle()
+        assertEquals(next, top(start("pay")), 1f)
+    }
+
+    @Test
     fun aLateDirectoryNeverPutsTheStartButtonBack() = runTest {
         val fake = shop()
         openChat()
@@ -200,6 +224,23 @@ class MissionSuggestionsTest : SuggestionFixture() {
         assertEquals("Could not start The cart. The folder is gone.", outcome())
         press(start("cart"))
         assertEquals(listOf(listOf("cart"), listOf("cart")), fake.starts())
+    }
+
+    @Test
+    fun aSuccessfulRetryDoesNotKeepTheFailureAsTheDescription() = runTest {
+        val fake =
+            shop(
+                listOf(say(2, "Here."), line(3, SUGGESTED_ACT, cart)),
+                listOf(listed(cart, why = "Signed out.")),
+            )
+        openChat()
+        assertEquals("The cart, Signed out., could not start", said("cart"))
+        press(start("cart"))
+        assertEquals("The cart, starting", said("cart"))
+        fake.change(listed(cart, "working", session = "one"))
+        settle()
+        assertEquals("The cart, started", said("cart"))
+        assertFalse(has("Signed out."))
     }
 
     @Test
@@ -297,6 +338,28 @@ class MissionSuggestionsTest : SuggestionFixture() {
         pass(500)
         assertEquals("Started 2 threads", outcome())
         tag("project-overview").assertExists()
+    }
+
+    @Test
+    fun retryingOneThreadStillAnnouncesTheOthersThatStartedTogether() = runTest {
+        val fake = shop()
+        openChat()
+        press("start-suggestions")
+        fake.change(listed(mail, why = "Signed out."))
+        fake.change(listed(cart, "working", session = "one"))
+        fake.change(listed(pay, "queued", starting = true))
+        pass(500)
+        assertNull(outcome())
+        press(start("mail"))
+        fake.change(listed(pay, "working", session = "two"))
+        pass(500)
+        assertEquals("Started 2 threads", outcome())
+        fake.change(listed(mail, "queued"))
+        pass(500)
+        compose.onAllNodesWithTag("suggestion-outcome").assertCountEquals(2)
+        compose
+            .onNodeWithContentDescription("The mail after an order starts when there is room")
+            .assertExists()
     }
 
     @Test
