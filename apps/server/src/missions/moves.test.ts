@@ -24,11 +24,13 @@ import {
   approval,
   begin,
   definition,
+  followUp,
   type Harness,
   launchPart,
   question,
   settle,
   setup as plainSetup,
+  start,
   writeParts,
 } from "./test-missions.ts";
 
@@ -1114,6 +1116,36 @@ test("going back in the chat tells again what only its lost turns told", async (
   expect(heard).not.toContain("was written to there");
   expect(heard).not.toContain("[Basket]");
   expect(heard.match(/\[Search\]/g)).toHaveLength(1);
+});
+
+test("a changed message does not go on in a session that was moved in after it", async () => {
+  const { h, id, chief } = await scene();
+  Object.assign(h.agent.adapter, { copies: true });
+  h.report(chief, { type: "reference", reference: "chief" });
+  const talk = talkIn(h, chief);
+  await talk("Wait");
+  const wait = h.chat(chief).at(-1)!.id;
+  const part = await add(h, id, await own(h));
+  await write(h, chief, "Tell it that the basket is red");
+  await followUp(h, chief, { thread: part, text: "Red" });
+  await h.end(chief);
+
+  await write(h, chief, "Start a thread about a lamp", { replaces: wait });
+  expect(turns(h, chief).at(-1)).toContain("was moved in and written to there");
+  h.report(chief, { type: "reference", reference: "lamp" });
+  await start(h, chief, "Lamp");
+  await h.end(chief);
+
+  await write(h, chief, "Tell the basket that it is blue");
+  h.report(chief, { type: "reference", reference: "blue" });
+  h.report(chief, { type: "point", point: { before: "blue" } });
+  await followUp(h, chief, { thread: part, text: "Blue" });
+  await h.end(chief);
+  await write(h, chief, "Start a thread about a chair", {
+    replaces: h.chat(chief).findLast(({ kind }) => kind === "user")!.id,
+  });
+  expect(turns(h, chief).at(-1)).toContain("was written to there");
+  await start(h, chief, "Chair");
 });
 
 test.each(["an edit", "a step back"])(

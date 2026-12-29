@@ -2226,7 +2226,7 @@ export class Missions {
   }
 
   #leftThreads(session: string, id: string): string | undefined {
-    const { left, started } = this.#left.carry(session);
+    const { left, started } = this.#left.carry(session, (part) => this.moves.isMovedIn(id, part));
     if (!left.length) return undefined;
     const ids = new Set(left.map(({ part }) => part));
     const states = this.#threads.states(id, ids);

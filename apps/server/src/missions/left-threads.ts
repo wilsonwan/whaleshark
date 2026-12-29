@@ -112,13 +112,17 @@ export class LeftThreads {
 
   /**
    * Gives a turn of the coordinator all that is to be told, and the threads among them that go on
-   * with the new message, as what had started them is gone. It stays until that turn ended well.
+   * with the new message, as what had started them is gone. No message started one that was moved in.
+   * It stays until that turn ended well.
    */
-  carry(session: string): { left: LeftThread[]; started: ReadonlySet<string> } {
+  carry(
+    session: string,
+    isMovedIn: (part: string) => boolean,
+  ): { left: LeftThread[]; started: ReadonlySet<string> } {
     const left = this.#read(session);
     const standing = left.length ? this.#standing(session) : new Set<string>();
     const works = left.filter(({ act }) => act === "started" || act === "sent").map(partOf);
-    const started = new Set(works.filter((part) => !standing.has(part)));
+    const started = new Set(works.filter((part) => !standing.has(part) && !isMovedIn(part)));
     const others = new Set(left.filter(isMoreThanSuggested).map(partOf));
     this.#carried.set(session, {
       items: new Set(left.map(({ item }) => item)),
