@@ -10,6 +10,7 @@ import {
   type MachineSettings,
   type Model,
   failed,
+  ok,
 } from "../sessions";
 import { createMockSource, sampleAgents, sampleSettings } from "../sessions/mock";
 import { closeSettings, openSettings, resetOverlays } from "../shell/overlays";
@@ -1058,6 +1059,37 @@ describe("an agent's settings and models", () => {
     expect(page.getByText(/Codex and Pi read the whole conversation/)).toBeTruthy();
     await user.click(toggle);
     await waitFor(() => expect(source.getState()?.settings?.quickReplies).toEqual({ codex: true }));
+  });
+
+  test("usage outside Whaleshark is off until it is allowed, and turning it off is a no", async () => {
+    const { user, source } = app();
+    await act(async () => void source.updateSettings({ usageSources: { pi: true } }));
+    const asked = vi.spyOn(source, "usageSources");
+    asked.mockResolvedValue(ok([{ agent: "codex", name: "Codex", history: true, limits: false }]));
+    const page = await codexDetail(user);
+    const toggle = await page.findByRole("switch", { name: "Usage outside Whaleshark" });
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(
+      page.getByText(
+        "Reads the conversations that Codex saved by itself. Sessions in Whaleshark always count.",
+      ),
+    ).toBeTruthy();
+    const update = vi.spyOn(source, "updateSettings").mockClear();
+    await user.click(toggle);
+    await user.click(toggle);
+    expect(update.mock.calls).toEqual(
+      [true, false].map((codex) => [
+        { usageSources: { pi: true, codex }, changed: { usageSources: ["codex"] } },
+      ]),
+    );
+  });
+
+  test("there is no switch for an agent with nothing to read, or with an older server", async () => {
+    const { user, source } = app();
+    vi.spyOn(source, "usageSources").mockResolvedValue(ok([]));
+    const page = await codexDetail(user);
+    await page.findByRole("switch", { name: "Quick replies while it works" });
+    expect(page.queryByRole("switch", { name: "Usage outside Whaleshark" })).toBeNull();
   });
 
   const startsWithClaude = {

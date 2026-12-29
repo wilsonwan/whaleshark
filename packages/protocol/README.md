@@ -3231,6 +3231,20 @@ nor a price. A group with more than one source, including unpriced usage, has
 `priced` set to `mixed`. The optional `priceOverrides` setting holds up to 200
 distinct prices. Missing or empty overrides use the shipped table.
 
+With `scope: "all"` the report also counts what agents saved by themselves on
+that computer, outside Whaleshark. A server that announces `usage-choice` opens
+only the files of agents with a yes in the setting `usageSources`, a record from
+agent id to boolean. An agent that is not in it was not answered, which counts
+as a no. Only a person can change it, with `settings.update`. Send
+`changed.usageSources` with the ids of the agents that were answered, so that two
+devices can answer at once. An older server has no such setting and reads all.
+
+`usage.sources` takes `{}` and lists what can be allowed, in the order of
+`agents.list`. `history` means that a place exists where the agent saves
+conversations, and `limits` that its installed program can report plan limits. An
+agent with neither is left out, and so is one that is turned off and was not
+answered. The call opens no conversation and asks no agent for its limits.
+
 ### Plan limits
 
 `usage.limits` takes an optional boolean `refresh`. Its `agents` follow
@@ -3243,6 +3257,14 @@ windows. Each window has a stable id, a label, an optional scope (null for
 all use), percent used to one decimal place, reset time and length in
 milliseconds. Times are milliseconds since the epoch. Unknown figures and
 plan names are null. Readings stay separate from token and cost reports.
+
+A server that announces `usage-choice` starts an agent's program for this only
+after a yes in `usageSources`, also with `refresh`. Without one the entry has
+`choice`: `open` when nobody answered and `no` after a no. It is then `missing`,
+or `ok` with what running sessions reported by themselves, and never `waiting`.
+`usage.spendReset` is refused with `not_allowed`. A client that does not
+announce the feature gets no `choice`. An entry without an answer and without
+limits is `failed` for it, with a message that asks to update the app.
 
 Only a person can request `usage.spendReset` with an `agent` that offers
 `spendReset`. It returns that agent's refreshed entry. A `failed` entry means

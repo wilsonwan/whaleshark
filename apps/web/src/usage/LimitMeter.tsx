@@ -8,19 +8,29 @@ import { Popover } from "../ui/Popover";
 import { Revealed } from "../ui/Revealed";
 import { windowName } from "./dashboard";
 import { resetTime } from "./LimitStop";
-import { currentLeft, isLow, type useTightestLimit } from "./tightest";
+import { currentLeft, isLow, type TightestLimit } from "./tightest";
 
 const periods = new Map<number | null, string>([
   [18_000_000, "5 hours"],
   [604_800_000, "Week"],
 ]);
 
+function showLimits() {
+  writeSavedSetting("usage.figures", "Limits");
+  showView({ kind: "usage" });
+}
+
+/** Leads to the question whether the limits may be read. */
+export function ChooseLimits() {
+  return (
+    <Button variant="quiet" size="small" className="self-start" onClick={showLimits}>
+      Show plan limits…
+    </Button>
+  );
+}
+
 /** What is left of a limit. Press it for all of them. */
-export function LimitMeter({
-  limit: { tightest, windows, agent },
-}: {
-  limit: NonNullable<ReturnType<typeof useTightestLimit>>;
-}) {
+export function LimitMeter({ limit: { tightest, windows, agent } }: { limit: TightestLimit }) {
   const now = useMinuteClock();
   const [open, setOpen] = useState(false);
   const reset = tightest ? resetTime(tightest.window.resetsAt, now) : undefined;
@@ -70,13 +80,7 @@ export function LimitMeter({
           );
         })}
       </ul>
-      <Button
-        size="small"
-        onClick={() => {
-          writeSavedSetting("usage.figures", "Limits");
-          showView({ kind: "usage" });
-        }}
-      >
+      <Button size="small" onClick={showLimits}>
         Usage
       </Button>
     </Popover>

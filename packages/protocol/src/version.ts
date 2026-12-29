@@ -98,6 +98,7 @@ export const cancelUploadFeature = "cancel-upload";
 export const forgeCheckRunFeature = "forge-check-run";
 export const forgeSinceLookFeature = "forge-since-look";
 export const cliConversationsFeature = "cli-conversations";
+export const usageChoiceFeature = "usage-choice";
 export const resetIdFeature = "reset-id";
 export const archiveAfterMergeFeature = "archive-after-merge";
 export const forgeCommentKindFeature = "forge-comment-kind";
@@ -298,6 +299,7 @@ export const supportedFeatures: readonly string[] = [
   archiveAfterMergeFeature,
   resetIdFeature,
   cliConversationsFeature,
+  usageChoiceFeature,
 ];
 
 /**
@@ -471,6 +473,8 @@ export const androidAppName = "whaleshark-android";
  * `mission-names`: `missions.create` needs only a name. In a mission of a client that announces it, or
  * of one with only a name, the coordinator is silent until the person writes, except in the first one
  * of the computer.
+ * `usage-choice`: it reads usage outside Whaleshark only of the agents that `usageSources` allows,
+ * takes `changed.usageSources`, and lists what can be read with `usage.sources`.
  * `browserPreview`: the desktop can share a page at a chosen size and colour scheme.
  * `browserFilm`: with `browserActions` also in use, it may ask the client to film the browser that is
  * shared for use, with the client method `browser.film`.
@@ -643,6 +647,7 @@ export const serverFeatures: readonly string[] = [
   archiveAfterMergeFeature,
   resetIdFeature,
   cliConversationsFeature,
+  usageChoiceFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

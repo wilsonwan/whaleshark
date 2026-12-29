@@ -256,6 +256,7 @@ object SessionMethods {
     val usageReport = SessionMethod("usage.report", ::readUsageReport)
     val spendReset = SessionMethod("usage.spendReset", ::readAgentLimits)
     val usageLimits = SessionMethod("usage.limits", ::readUsageLimits)
+    val usageSources = SessionMethod("usage.sources", ::readUsageSources)
     val computerUse = SessionMethod("computer.use", ::readComputerUse)
     val recordReport = SessionMethod("record.report", ::readDiagnosticsReport)
     val recordExport = SessionMethod("record.export", ::readExportedRecord)
@@ -561,6 +562,7 @@ object SessionMethods {
                 listPorts,
                 usageReport,
                 usageLimits,
+                usageSources,
                 spendReset,
                 computerUse,
                 recordReport,

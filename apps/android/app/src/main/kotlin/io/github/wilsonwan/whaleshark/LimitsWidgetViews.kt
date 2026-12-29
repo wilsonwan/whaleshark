@@ -10,6 +10,7 @@ import io.github.wilsonwan.whaleshark.theme.ColorTokens
 private const val LOW_LEFT = 15.0
 
 private const val CODE_LIMITS = 12
+private const val CODE_CHOOSE = 15
 
 private val smallSize = SizeF(100f, 40f)
 private val fullSize = SizeF(150f, 110f)
@@ -38,21 +39,35 @@ private fun RemoteViews.show(limit: WidgetLimit, drawing: WidgetDrawing) =
 
 /** The usage widget: every chosen limit, or in a small one the limit with the least left. */
 internal fun WidgetDrawing.limits(known: Known<WidgetLimit>, choice: WidgetChoice): RemoteViews {
-    val chosen = known.filterLimits { it.agent !in choice.withoutAgents }
+    val chosen =
+        known.copy(open = known.open - choice.withoutAgents).filterLimits {
+            it.agent !in choice.withoutAgents
+        }
     return RemoteViews(mapOf(smallSize to tightest(chosen), fullSize to all(chosen)))
 }
 
-private fun WidgetDrawing.open() = activity(Intent(context, MainActivity::class.java), CODE_LIMITS)
+private fun WidgetDrawing.open(asks: Boolean) =
+    if (asks) activity(openLimits(context), CODE_CHOOSE)
+    else activity(Intent(context, MainActivity::class.java), CODE_LIMITS)
+
+/** Whether it has nothing to show because nobody answered what may be read. */
+private val Known<WidgetLimit>.asks
+    get() = items.isEmpty() && open.isNotEmpty()
 
 internal fun WidgetDrawing.tightest(known: Known<WidgetLimit>): RemoteViews {
     val views = RemoteViews(context.packageName, R.layout.widget_limit_small)
     views.tint(android.R.id.background, "setBackgroundTintList", ColorTokens.bgFill)
-    views.setOnClickPendingIntent(android.R.id.background, open())
+    views.setOnClickPendingIntent(android.R.id.background, open(known.asks))
     val limit = known.items.minByOrNull { it.left ?: Double.MAX_VALUE }
     if (limit == null) {
         views.setTextViewText(R.id.widget_name, context.getString(R.string.widget_limits))
         views.color(R.id.widget_name, "setTextColor", ColorTokens.textPrimary)
-        views.setTextViewText(R.id.widget_percent, context.getString(R.string.widget_unavailable))
+        views.setTextViewText(
+            R.id.widget_percent,
+            context.getString(
+                if (known.asks) R.string.widget_choose else R.string.widget_unavailable
+            ),
+        )
         views.color(R.id.widget_percent, "setTextColor", ColorTokens.textMuted)
         views.setViewVisibility(R.id.widget_bar, View.GONE)
         views.setTextViewText(R.id.widget_when, "")
@@ -74,7 +89,12 @@ internal fun WidgetDrawing.all(known: Known<WidgetLimit>): RemoteViews {
             stale = "Last known",
             waiting = R.string.widget_unavailable,
         )
-    views.setOnClickPendingIntent(R.id.widget_header, open())
+    views.setOnClickPendingIntent(R.id.widget_header, open(known.asks))
+    if (known.asks) {
+        views.setTextViewText(R.id.widget_when, "")
+        views.setTextViewText(R.id.widget_empty, context.getString(R.string.widget_choose_limits))
+        views.setOnClickPendingIntent(R.id.widget_empty, open(true))
+    }
     val rows = RemoteViews.RemoteCollectionItems.Builder().setViewTypeCount(1)
     for ((index, limit) in known.items.withIndex()) {
         val row = RemoteViews(context.packageName, R.layout.widget_limit)

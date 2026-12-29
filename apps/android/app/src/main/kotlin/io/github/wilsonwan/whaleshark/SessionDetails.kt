@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.Agent
+import io.github.wilsonwan.whaleshark.protocol.LimitChoice
 import io.github.wilsonwan.whaleshark.protocol.LimitState
 import io.github.wilsonwan.whaleshark.protocol.LimitWindow
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
@@ -45,6 +46,7 @@ internal fun ColumnScope.SessionDetails(
         }
     }
     var limits by remember(sessions, session.agent) { mutableStateOf(emptyList<LimitWindow>()) }
+    var open by remember(sessions, session.agent) { mutableStateOf(false) }
     val reset = limitReset(limits)
     LaunchedEffect(sessions, connection, session.agent, reset) {
         if (sessions == null || connection == null) return@LaunchedEffect
@@ -54,6 +56,7 @@ internal fun ColumnScope.SessionDetails(
             if (read !is SessionResult.Success) break
             val entry = read.value.find { it.agent == session.agent }
             limits = entry?.limits?.windows.orEmpty()
+            open = entry?.choice == LimitChoice.OPEN
             if (entry?.state != LimitState.WAITING) {
                 if (entry?.stillBefore(pendingReset) != true) break
                 pendingReset = null
@@ -75,6 +78,18 @@ internal fun ColumnScope.SessionDetails(
         if (limits.isNotEmpty())
             Part("limits") {
                 for (window in limits) LimitPart(session.agent, window, now, muted)
+            }
+        val chooseLimits = LocalOpenLimits.current
+        if (limits.isEmpty() && open && chooseLimits != null && sessions != null)
+            Box(Modifier.testTag("limits-choice")) {
+                Detail(
+                    "Plan limits",
+                    "Choose whether to read them",
+                    {
+                        close()
+                        chooseLimits(sessions.machineId, session.agent)
+                    },
+                )
             }
         Detail("State", row.status.words)
         val doors = LocalProjectDoors.current

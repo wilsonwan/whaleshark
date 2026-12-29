@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { maxAgentTextLength, maxAgents } from "./agents.ts";
 import { agentIdSchema, entityIdSchema, maxProjectNameLength, modelIdSchema } from "./directory.ts";
 import { boundedText, safeCount } from "./messages.ts";
 import { maxTitleLength } from "./sessions.ts";
@@ -74,3 +75,24 @@ export const usageReportResultSchema = z.object({
   pricesAsOf: z.iso.date().nullable(),
   overridden: safeCount().max(200),
 });
+
+export const usageSourcesParamsSchema = z.object({});
+/**
+ * The agents whose usage outside Whaleshark can be read, in the order of `agents.list`. One with
+ * nothing to read is left out, and so is one that is turned off and was not answered.
+ */
+export const usageSourcesResultSchema = z.object({
+  agents: z
+    .array(
+      z.object({
+        agent: agentIdSchema,
+        name: boundedText(maxAgentTextLength),
+        /** Whether the place where it saves conversations exists. */
+        history: z.boolean(),
+        /** Whether its program is installed and can report plan limits. */
+        limits: z.boolean(),
+      }),
+    )
+    .max(maxAgents),
+});
+export type UsageSource = z.output<typeof usageSourcesResultSchema>["agents"][number];

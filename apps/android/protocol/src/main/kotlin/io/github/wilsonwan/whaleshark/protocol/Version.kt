@@ -13,6 +13,9 @@ const val CHANGED_SETTINGS = "changed-settings"
 
 const val CHANGED_QUICK_REPLIES = "changed-quick-replies"
 
+/** A server that announces it asks which agents it may read for the usage outside Whaleshark. */
+const val USAGE_CHOICE = "usage-choice"
+
 fun compatible(server: Hello): Boolean = server.protocol == PROTOCOL_MAJOR.toLong()
 
 /** The features both sides announced, in the order of [ours]. */

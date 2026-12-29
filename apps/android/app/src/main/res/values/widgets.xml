@@ -8,6 +8,8 @@
     <string name="widget_nothing_running">Nothing running</string>
     <string name="widget_unavailable">Unavailable</string>
     <string name="widget_no_limits">No limits reported</string>
+    <string name="widget_choose_limits">Choose in Usage which agents to read</string>
+    <string name="widget_choose">Choose in Usage</string>
     <string name="widget_no_computers">No computers selected</string>
     <string name="widget_no_sessions">No sessions here</string>
     <string name="widget_new">Start a session</string>

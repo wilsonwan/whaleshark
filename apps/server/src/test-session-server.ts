@@ -125,12 +125,32 @@ export async function databaseAtVersion(version: number): Promise<DatabaseSync> 
   return db;
 }
 
-/** A client subscribed to the directory, so that it sees every change to a session. */
-export async function connect(visualCheck?: ClientOptions["visualCheck"]): Promise<ProtocolClient> {
-  const client = await connectProtocolClient(socketPath, undefined, undefined, visualCheck);
+/**
+ * A client subscribed to the directory, so that it sees every change to a session. `without` is a
+ * feature that it does not announce, as an older app.
+ */
+export async function connect(
+  visualCheck?: ClientOptions["visualCheck"],
+  without?: string,
+): Promise<ProtocolClient> {
+  const client = await connectProtocolClient(
+    socketPath,
+    undefined,
+    undefined,
+    visualCheck,
+    without,
+  );
   clients.push(client);
   await client.client.call("directory.subscribe", {});
   return client;
+}
+
+/** Lets Usage read what these agents did outside Whaleshark, and their plan limits. */
+export async function allowUsage({ client }: ProtocolClient, ...agents: string[]): Promise<void> {
+  await client.call("settings.update", {
+    usageSources: Object.fromEntries(agents.map((agent) => [agent, true])),
+    changed: { usageSources: agents },
+  });
 }
 
 export async function refusal(

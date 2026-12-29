@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -15,17 +16,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -98,6 +104,45 @@ internal fun UsageScreen(frame: Frame, state: UsageState, sources: List<UsageSou
         onPauseOrDispose {}
     }
     val shown = state.shown(sources)
+    val chosen = sources.filter { state.machine == null || it.id == state.machine }
+    val outside = outsideComputers(state, chosen)
+    val asking = outside.waiting()
+    val outsideAnswers = sources.map { key(it.id) { it.sessions.outsideAnswers() } }
+    LifecycleResumeEffect(state, outsideAnswers) {
+        state.observe(sources)
+        onPauseOrDispose {}
+    }
+    var off by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    var said by remember { mutableStateOf("") }
+    val figures = remember { FocusRequester() }
+    var inQuestion by remember { mutableStateOf(false) }
+    LaunchedEffect(asking.isEmpty()) {
+        if (asking.isEmpty() && inQuestion) {
+            inQuestion = false
+            figures.requestFocus()
+        }
+    }
+    var choosing by rememberSaveable { mutableStateOf(false) }
+    val question: LazyListScope.() -> Unit = {
+        if (asking.isNotEmpty())
+            item("usage-question") {
+                OutsideQuestion(
+                    state,
+                    asking,
+                    chosen.size,
+                    off,
+                    { agent, on -> off = if (on) off - agent else off + agent },
+                    { if (it) inQuestion = true },
+                ) {
+                    off = emptyList()
+                    said = "Your choice was saved."
+                }
+            }
+    }
+    val words = if (asking.isEmpty()) outside.countedWords(state.agent) else null
+    val counted: LazyListScope.() -> Unit = {
+        if (words != null) item("usage-outside") { OutsideLine(words) { choosing = true } }
+    }
     val refresh = { state.observe(sources, refresh = true) }
     var pulled by remember { mutableStateOf(false) }
     LaunchedEffect(pulled, state.loading) { if (!state.loading) pulled = false }
@@ -129,7 +174,7 @@ internal fun UsageScreen(frame: Frame, state: UsageState, sources: List<UsageSou
             Segments(
                 UsageMetric.entries.map { Segment(it.label, "usage-${it.name.lowercase()}") },
                 state.metric.ordinal,
-                Modifier.padding(switchRoom()),
+                Modifier.padding(switchRoom()).focusRequester(figures).focusGroup(),
             ) {
                 state.choose(UsageMetric.entries[it])
             }
@@ -137,17 +182,30 @@ internal fun UsageScreen(frame: Frame, state: UsageState, sources: List<UsageSou
     ) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val split = maxWidth >= 600.dp
-            if (state.metric == UsageMetric.LIMITS) Limits(state, shown, split)
+            if (state.metric == UsageMetric.LIMITS)
+                Limits(state, shown, split, asking.isNotEmpty(), question, counted)
             else if (split)
                 Row(Modifier.fillMaxSize()) {
-                    UsageList(Modifier.weight(1f), "usage-main") { overview(state, shown) }
+                    UsageList(Modifier.weight(1f), "usage-main") {
+                        question()
+                        overview(state, shown, asking.isNotEmpty())
+                        counted()
+                    }
                     UsageList(Modifier.weight(1f), "usage-details") { details(state, shown, true) }
                 }
             else
                 UsageList(Modifier.fillMaxSize(), "usage-main") {
-                    overview(state, shown)
+                    question()
+                    overview(state, shown, asking.isNotEmpty())
                     details(state, shown, false)
+                    counted()
                 }
+            Box(
+                Modifier.size(1.dp).semantics {
+                    liveRegion = LiveRegionMode.Polite
+                    contentDescription = said
+                }
+            )
             if (state.loading && !pulled)
                 LinearProgressIndicator(
                     Modifier.align(Alignment.TopCenter)
@@ -159,6 +217,7 @@ internal fun UsageScreen(frame: Frame, state: UsageState, sources: List<UsageSou
         }
     }
     if (state.filtering) UsageFilter(state, sources)
+    if (choosing && words != null) OutsideSheet(outside, chosen.size > 1) { choosing = false }
 }
 
 @Composable
@@ -270,7 +329,11 @@ private fun LazyListScope.status(
 private val List<UsageShown>.reports
     get() = mapNotNull { it.answer as? UsageAnswer.Report }
 
-private fun LazyListScope.overview(state: UsageState, shown: List<UsageShown>) {
+private fun LazyListScope.overview(
+    state: UsageState,
+    shown: List<UsageShown>,
+    asking: Boolean,
+) {
     item {
         Segments(
             usageRanges.map { Segment(rangeLabel(it), "usage-range-$it") },
@@ -283,7 +346,7 @@ private fun LazyListScope.overview(state: UsageState, shown: List<UsageShown>) {
     }
     val reports = shown.reports
     val used = reports.any { it.report.totals.turns > 0 }
-    status(state, shown, !used, "Reading usage…", "No usage in this period")
+    status(state, shown, !used, "Reading usage…", "No usage in this period".takeUnless { asking })
     if (used) item { Headline(state, reports) }
 }
 
@@ -677,7 +740,14 @@ private fun Breakdown(state: UsageState, reports: List<UsageReport>) {
 }
 
 @Composable
-private fun Limits(state: UsageState, shown: List<UsageShown>, split: Boolean) {
+private fun Limits(
+    state: UsageState,
+    shown: List<UsageShown>,
+    split: Boolean,
+    asking: Boolean,
+    question: LazyListScope.() -> Unit,
+    counted: LazyListScope.() -> Unit,
+) {
     var now = clock(if (state.account == null) 60_000 else 1000)
     val all = shown.flatMap { one ->
         val entries = (one.answer as? UsageAnswer.Limits)?.entries.orEmpty()
@@ -704,6 +774,7 @@ private fun Limits(state: UsageState, shown: List<UsageShown>, split: Boolean) {
     val reading = "Reading plan limits…"
     val unread = readings.any { it.entry.state == LimitState.WAITING }
     UsageList(Modifier.fillMaxSize(), "usage-plans") {
+        question()
         status(
             state,
             shown,
@@ -711,7 +782,7 @@ private fun Limits(state: UsageState, shown: List<UsageShown>, split: Boolean) {
             reading,
             when {
                 unread -> reading
-                failures.isNotEmpty() -> null
+                failures.isNotEmpty() || asking -> null
                 else -> "No plan limits reported"
             },
         )
@@ -734,6 +805,7 @@ private fun Limits(state: UsageState, shown: List<UsageShown>, split: Boolean) {
                 if (row.size == 1 && split) Spacer(Modifier.weight(1f))
             }
         }
+        counted()
     }
 }
 
