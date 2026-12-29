@@ -1,13 +1,25 @@
-import { act, createEvent, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { missionNamesFeature, missionsFeature } from "@whaleshark/protocol";
+import {
+  act,
+  createEvent,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { missionLibraryFeature, missionNamesFeature, missionsFeature } from "@whaleshark/protocol";
+import { useState } from "react";
 import { describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { readDesktop } from "../desktop";
-import { failed, MissionError } from "../sessions";
+import { failed, MissionError, SourceProvider } from "../sessions";
 import { currentView, getHistory, renderApp, showView } from "../test/app";
+import { setupUser } from "../test/fast-clock";
 import { friends, missionId } from "../test/missions";
 import { connectedState } from "../test/server";
 import { createMockSource, project, session } from "../test/sessions";
+import { AddContext, noContext, type Context } from "./AddContext";
 import { fromDialog } from "./chosen-files";
+import { FormFiles } from "./form-files";
 import { adderOf } from "./library-add";
 
 type Source = ReturnType<typeof createMockSource>;
@@ -138,6 +150,13 @@ function holdUploads(source: Source) {
 }
 
 describe("the menu", () => {
+  const entriesWithFiles = [
+    "FolderThreads work in it directly.",
+    "Repository",
+    "Files…",
+    "A copy of a folder…Its files are copied into the project.",
+  ];
+  const allEntries = [...entriesWithFiles, "SessionsThey move in as threads."];
   const entries = async () =>
     (await screen.findAllByRole("menuitem")).map((item) => item.textContent);
 
@@ -145,12 +164,7 @@ describe("the menu", () => {
     const { user } = await open();
     act(() => plus().focus());
     await user.keyboard("{Enter}");
-    expect(await entries()).toEqual([
-      "FolderThreads work in it directly.",
-      "Repository",
-      "Files…",
-      "A copy of a folder…Its files are copied into the project.",
-    ]);
+    expect(await entries()).toEqual(allEntries);
     await waitFor(() => expect(focused()?.textContent).toMatch(/^Folder/));
     await user.keyboard("{Escape}");
     await waitFor(() => expect(focused()).toBe(plus()));
@@ -201,35 +215,69 @@ describe("the menu", () => {
     expect(await entries()).toEqual(["Folder", "Repository"]);
   });
 
+  test("a computer that keeps files but cannot move sessions offers four choices", async () => {
+    const { user, source } = await open();
+    sync(source, [missionLibraryFeature]);
+    await user.click(plus());
+    expect(await entries()).toEqual(entriesWithFiles);
+  });
+
   test("files can be chosen while the computer is away", async () => {
     const { user, source } = await open();
     away(source);
     await user.click(plus());
-    expect(await entries()).toHaveLength(4);
+    expect(await entries()).toEqual(allEntries);
     await user.keyboard("{Escape}");
     await choose([text("plan.md")]);
     expect(rows()).toEqual(["plan.md7 bytes"]);
   });
 
-  test("with 20 folders only the entries for folders are grey", async () => {
-    const projects = Array.from({ length: 21 }, (_, index) => trusted(`p${index}`, `f${index}.`));
-    const { user } = await open(createMockSource({ projects, sessions: [session("mine")] }));
-    for (let at = 0; at < 20; at++) {
-      await user.click(plus());
-      await user.click(await screen.findByRole("menuitem", { name: /^Folder/ }));
-      if (at === 0) await user.click(await screen.findByRole("button", { name: "Choose" }));
-      const list = within(await screen.findByRole("dialog", { name: "Add a folder" }));
-      await user.click(list.getByRole("button", { name: `f${at}.` }));
+  function renderNearlyFullContext() {
+    const projects = Array.from({ length: 21 }, (_, i) => trusted(`p${i + 1}`, `Folder ${i + 1}`));
+    const sessions = [session("mine")];
+    const source = createMockSource({ projects, sessions });
+    const files = new FormFiles();
+    const folders = projects.slice(0, 19).map(({ id }) => id);
+    function NearlyFull() {
+      const [value, setValue] = useState<Context>({ ...noContext, folders, isAgreed: true });
+      return (
+        <AddContext
+          value={value}
+          projects={projects}
+          movable={sessions}
+          error={undefined}
+          cloneError={undefined}
+          files={files}
+          takesFiles
+          isBusy={false}
+          onDropped={() => {}}
+          onChange={setValue}
+        />
+      );
     }
-    expect(rows()).toHaveLength(20);
-    await user.click(plus());
-    const items = await screen.findAllByRole("menuitem");
-    expect(items.map((item) => item.getAttribute("aria-disabled"))).toEqual([
-      "true",
-      "true",
-      null,
-      null,
-    ]);
+    render(
+      <SourceProvider source={source}>
+        <NearlyFull />
+      </SourceProvider>,
+    );
+  }
+
+  test("with 20 folders only the entries for folders are grey", async () => {
+    const user = setupUser();
+    renderNearlyFullContext();
+    const add = screen.getByRole("button", { name: "Add context" });
+    const openMenu = async () => {
+      await user.click(add);
+      const items = await screen.findAllByRole("menuitem");
+      expect(items.map((item) => item.textContent)).toEqual(allEntries);
+      return items.map((item) => item.ariaDisabled);
+    };
+    expect(await openMenu()).toEqual([null, null, null, null, null]);
+    await user.click(screen.getByRole("menuitem", { name: /^Folder/ }));
+    const list = within(await screen.findByRole("dialog", { name: "Add a folder" }));
+    await user.click(list.getByRole("button", { name: "Folder 20" }));
+    expect(screen.getAllByRole("button", { name: /^Take out / })).toHaveLength(20);
+    expect(await openMenu()).toEqual(["true", "true", null, null, null]);
   });
 });
 
