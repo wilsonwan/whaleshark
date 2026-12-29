@@ -51,7 +51,7 @@ class MissionSessionsTest {
         assertEquals(listOf("mine"), directory.widgetSessions("m", 0).map { it.target.id })
         assertEquals(listOf("mine"), recentSessions(listOf("m" to directory), 9).map { it.id })
         assertEquals(
-            setOf("mine"),
+            setOf("mine", "chat"),
             directory.forTheList().entities.values.map { it.id }.toSet() - "shop",
         )
     }

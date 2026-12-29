@@ -20,29 +20,42 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private const val VERSION = 2
+private const val VERSION = 3
 private const val WITHOUT_STARTERS = 1
+private const val WITH_MISSIONS = 3
+private const val PROJECT = 0
+private const val SESSION = 1
+private const val MISSION = 2
 private const val MAX_LIST_BYTES = 2 * 1024 * 1024
 private const val MAX_WORDS = 200
 private val WRITE_EVERY = 2.minutes
 
 /**
- * Only what a row of the list shows. What a session asks is left out, and keys are masked. Those
- * that belong to something else are left out, as nothing here tells that they do. The cursor is
- * null, because nothing can be read or answered from it.
+ * Only what a row of the lists shows. What a session asks is left out, and keys are masked. Those
+ * that belong to something else are left out, except the coordinators, which come with their
+ * missions. A mission counts as changed when one of its sessions was active, as those are gone. The
+ * cursor is null, because nothing can be read or answered from it.
  */
-internal fun DirectorySnapshot.forTheList() =
-    DirectorySnapshot(
-        null,
-        entities.values
-            .filter { ownerOf(it.id) == null }
-            .mapNotNull { it.data.forTheList()?.let { data -> it.copy(data = data) } }
-            .associateBy { it.key },
-    )
+internal fun DirectorySnapshot.forTheList(): DirectorySnapshot {
+    val facts = missionFacts()
+    val kept =
+        entities.values.mapNotNull { entity ->
+            val of = (entity.data as? EntityData.Session)?.let { ownerOf(entity.id) }
+            val led = (of as? MissionOf)?.takeIf { it.part == null && it.session == entity.id }
+            if (of != null && led == null) return@mapNotNull null
+            entity.data.forTheList(led?.mission, facts[entity.id]?.active ?: 0)?.let {
+                entity.copy(data = it)
+            }
+        }
+    return DirectorySnapshot(null, kept.associateBy { it.key })
+}
 
 private fun String.words() = hideKeys(this).prefixPoints(MAX_WORDS)
 
-private fun EntityData.forTheList() =
+/**
+ * A session coordinates the mission [led], if any. The sessions of a mission were last [active].
+ */
+private fun EntityData.forTheList(led: String?, active: Long) =
     when (this) {
         is EntityData.Project -> EntityData.Project(name.words(), "", null)
         is EntityData.Session ->
@@ -66,7 +79,24 @@ private fun EntityData.forTheList() =
                             ?.takeIf { it.kind != SessionLineKind.REQUEST }
                             ?.let { it.copy(text = it.text.words()) },
                     startedBy = startedBy?.takeIf { AwaySession.ofStarter(it) != null },
+                    mission = led?.let { SessionMission(it) },
                 )
+        is EntityData.Mission ->
+            EntityData.Mission(
+                title.words(),
+                icon.prefixPoints(MAX_WORDS),
+                reached,
+                session,
+                done = 0,
+                total = 0,
+                needsYou,
+                newDecisions = 0,
+                createdAt,
+                maxOf(updatedAt, active),
+                archivedAt,
+                notify,
+                color,
+            )
         else -> null
     }
 
@@ -87,7 +117,7 @@ internal class KeptLists(folder: () -> File) {
             DataInputStream(file.readBytes().inputStream()).use {
                 val version = it.readInt()
                 require(version in WITHOUT_STARTERS..VERSION)
-                it.snapshot(starters = version > WITHOUT_STARTERS)
+                it.snapshot(version)
             }
         } catch (_: Exception) {
             file.delete()
@@ -174,12 +204,30 @@ private fun DataOutputStream.write(list: DirectorySnapshot) {
     for (entity in list.entities.values) {
         writeUTF(entity.id)
         writeLong(entity.seq)
-        val session = entity.data as? EntityData.Session
-        writeBoolean(session != null)
-        if (session == null) {
-            writeUTF((entity.data as EntityData.Project).name)
-            continue
-        }
+        val session =
+            when (val data = entity.data) {
+                is EntityData.Session -> data
+                is EntityData.Mission -> {
+                    writeByte(MISSION)
+                    writeUTF(data.title)
+                    writeUTF(data.icon)
+                    writeBoolean(data.reached)
+                    optional(data.session, ::writeUTF)
+                    writeLong(data.needsYou)
+                    writeLong(data.createdAt)
+                    writeLong(data.updatedAt)
+                    optional(data.archivedAt, ::writeLong)
+                    optional(data.notify, ::writeUTF)
+                    optional(data.color) { writeUTF(it.wire) }
+                    continue
+                }
+                else -> {
+                    writeByte(PROJECT)
+                    writeUTF((data as EntityData.Project).name)
+                    continue
+                }
+            }
+        writeByte(SESSION)
         writeUTF(session.project)
         writeUTF(session.agent)
         writeUTF(session.title)
@@ -198,19 +246,42 @@ private fun DataOutputStream.write(list: DirectorySnapshot) {
             writeUTF(it.text)
         }
         optional(session.startedBy, ::writeUTF)
+        optional(session.mission) { writeUTF(it.id) }
     }
 }
 
-private fun DataInputStream.snapshot(starters: Boolean): DirectorySnapshot {
-    fun <T> optional(read: () -> T) = if (readBoolean()) read() else null
+private fun DataInputStream.mission() =
+    EntityData.Mission(
+        title = readUTF(),
+        icon = readUTF(),
+        reached = readBoolean(),
+        session = optional(::readUTF),
+        done = 0,
+        total = 0,
+        needsYou = readLong(),
+        newDecisions = 0,
+        createdAt = readLong(),
+        updatedAt = readLong(),
+        archivedAt = optional(::readLong),
+        notify = optional(::readUTF),
+        color =
+            optional { readUTF().let { wire -> MissionColor.entries.first { it.wire == wire } } },
+    )
+
+private fun <T> DataInputStream.optional(read: () -> T) = if (readBoolean()) read() else null
+
+private fun DataInputStream.snapshot(version: Int): DirectorySnapshot {
     val count = readInt()
     require(count in 0..MAX_ENTITIES)
     val entities =
         List(count) {
             val id = readUTF()
             val seq = readLong()
+            val kind = readByte().toInt()
+            require(kind in PROJECT..if (version < WITH_MISSIONS) SESSION else MISSION)
             val data =
-                if (!readBoolean()) EntityData.Project(readUTF(), "", null)
+                if (kind == PROJECT) EntityData.Project(readUTF(), "", null)
+                else if (kind == MISSION) mission()
                 else
                     EntityData.Session(
                         project = readUTF(),
@@ -236,10 +307,21 @@ private fun DataInputStream.snapshot(starters: Boolean): DirectorySnapshot {
                                     readUTF(),
                                 )
                             },
-                        startedBy = if (starters) optional(::readUTF) else null,
+                        startedBy = if (version > WITHOUT_STARTERS) optional(::readUTF) else null,
+                        mission =
+                            if (version < WITH_MISSIONS) null
+                            else optional { SessionMission(readUTF()) },
                     )
             Entity(id, seq, data)
         }
     require(read() == -1)
-    return DirectorySnapshot(null, entities.associateBy { it.key })
+    val missions =
+        entities.mapNotNullTo(HashSet()) { entity ->
+            entity.id.takeIf { entity.data is EntityData.Mission }
+        }
+    val listed = entities.filter { entity ->
+        val of = (entity.data as? EntityData.Session)?.mission
+        of == null || of.id in missions
+    }
+    return DirectorySnapshot(null, listed.associateBy { it.key })
 }

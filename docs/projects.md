@@ -163,6 +163,9 @@ what there is to say:
 
 **New project** is the button at the lower right.
 
+While a computer is not connected, its projects stand in the list as they were last, and the end of the
+list says that it is not connected.
+
 ### Search and filter
 
 Press the magnifying glass and type a part of the name. Capital letters and accents make no
