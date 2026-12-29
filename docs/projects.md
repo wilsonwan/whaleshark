@@ -99,8 +99,18 @@ project is renamed in **Change the project**, and archiving does not ask first.
 ## Follow it
 
 A project opens as a chat with its coordinator. You can write to it at any time. Reports of its
-sessions are one grey line, such as "3 sessions reported · 2 parts merged". Press it to read them.
-The chat also has a line for each thread that the coordinator starts or writes to.
+sessions are one grey line. Press it to read them. On your phone it reads, for example, "3 sessions
+reported · 2 parts merged".
+
+The chat also has a line for each thread that the coordinator starts or writes to. On a computer, the
+line shows how the thread stands now, and a press opens it. See
+[threads in the chat](#threads-in-the-chat).
+
+On a computer, the chat and the conversations of the threads say when things were said: above the
+first message, above the first one of each day, and after a pause of an hour or more. When you open a
+conversation that you have not read, the blue line **New** stands above the first thing you have not
+seen. It goes when you leave the conversation or write in it. Each device keeps for itself what you
+have seen there, so there is no line on a device where you have not read the conversation before.
 
 On your phone, such a line shows the name of the thread and a sign for how it stands now, also in an
 older message. Its name is dark while the thread waits for you. Press the line to open the thread,
@@ -242,6 +252,29 @@ Type in **Search threads** to find one by its name. With the button beside it yo
 threads by date or not at all, sort them by their last activity, and leave out the resolved or
 archived ones. How you group and sort the threads and what you leave out stays on this device and
 counts for all projects. Which groups are folded is kept for each project.
+
+### Threads in the chat
+
+On a computer, a small line in the chat stands for a thread. It has the name of the thread and the
+same sign as its row in the list. Both are always those of now, also in a line from last week. If you
+stopped the thread, the line says **Stopped**. Rest on a line to see the whole name and what the
+thread says for itself. Press the line to open the thread beside the chat. While it is open there,
+its line is darker than the others.
+
+- **Below a message**: these threads were started with it. From the fifth thread on, press **and 2
+  more** to see all of them.
+- **Above a message**: the message is about these threads. For one thread, the arrow behind the line
+  shows what it reported. For several, the line says how many, such as **3 threads**. Press it for a
+  line for each thread, and then the reports and the steps of the coordinator.
+- **By itself**: the coordinator said nothing about it. Reports then stand in one line, such as
+  "3 threads reported · 2 parts merged".
+
+The coordinator can also name a thread in its text as a link. It has a speech bubble before it, or the
+sign of the thread while that waits, failed or is resolved.
+
+In the conversation of a thread, what the coordinator told it is one line: **Task from the
+coordinator** for the first message, and **From the coordinator** for later ones. Press it to read the
+exact words, and **Show the chat** in it to go back to the coordinator.
 
 ## When it needs you
 

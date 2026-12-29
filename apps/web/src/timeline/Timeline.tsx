@@ -2,14 +2,14 @@ import { goOnFeature, installDeviceToolsName, type SessionLinks } from "@whalesh
 import { AgentToolsProgress } from "../devices";
 import { PageHeader } from "../shell";
 import { CitationIcons, cachedIcons } from "../markdown";
-import { PicturesSession } from "../pictures";
+import { PicturesSession, ThreadLinks } from "../pictures";
 import { ReadingSession, ReadingFollower } from "../read-aloud";
 import { useModelList } from "../new-session/models";
 import { GuestEye } from "../guests";
 import { MessageActionsContext, useMessageActions, WentBack } from "../going-back";
 import { composerColumn, machineOf, sessionDraft, SelectionBar, useWordActions } from "../composer";
-import { joinRequests } from "./joined-requests";
-import { readerRows, turnNames, withRequest } from "./reader";
+import { conversationRows } from "./conversation-rows";
+import { readerRows, turnNames } from "./reader";
 import { useSavedSetting } from "../saved-settings";
 import { DockedLimit } from "./FailedEnd";
 import { ActivityLine } from "./ActivityLine";
@@ -32,6 +32,13 @@ import {
   type Ref,
 } from "react";
 import { flushSync } from "react-dom";
+import {
+  ChatThreadsContext,
+  ThreadCard,
+  ThreadLink,
+  useChatThreads,
+  useCoordinator,
+} from "../missions";
 import { recoverAnswers, separateApproval, waitingTogether } from "../requests";
 import {
   arrivedAt,
@@ -53,7 +60,7 @@ import { WayButtons } from "./WayButtons";
 import { ShowRequest } from "./RequestButton";
 import { RequestDock } from "./RequestDock";
 import { SendingMessages, useSendingMessages } from "./SendingMessages";
-import { openedPulls, withPulls } from "./opened-pulls";
+import { openedPulls } from "./opened-pulls";
 import { PullsReader } from "./OpenedPulls";
 import { createRowGrouper, type RowGroup } from "./row-groups";
 import { hasCard, RowGroupView } from "./RowGroupView";
@@ -67,8 +74,11 @@ import {
   rowsBetween,
   rowsOf,
 } from "./rows-on-page";
-import { foldEarlier, groupNews } from "./news";
-import { groupWork, itemsOf, type StepRow } from "./work";
+import { foldEarlier } from "./news";
+import { firstLines } from "./thread-notes";
+import { type Coordinator, CoordinatorContext } from "./CoordinatorMessage";
+import { useNewLine } from "./use-new-line";
+import { itemsOf, type StepRow } from "./work";
 import { useTarget, useQuoteAction, useArrival } from "./use-place";
 import { useFeed, useSubagentStop } from "./use-feed";
 import { pageSize, type TimelineItem } from "./model";
@@ -300,34 +310,13 @@ export function Timeline({
       ),
     [running, names],
   );
-  const rows = useMemo(
-    () =>
-      withRequest(
-        readerRows(
-          joinRequests(running.size ? items.filter((item) => !running.has(item)) : items),
-          mode,
-          active,
-          names,
-          revealed,
-        ),
-        requestSeq,
-      ),
-    [items, running, mode, active, names, requestSeq, revealed],
-  );
   const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [keepRows] = useState(createRowKeeper);
-  const shown = useMemo(
-    () => keepRows(mode === "Balanced" ? groupNews(groupWork(rows)) : rows),
-    [keepRows, mode, rows],
-  );
   const pulls = useMemo(() => (session.links ? openedPulls(items) : []), [session.links, items]);
   const [links, setLinks] = useState<SessionLinks | null>(null);
   const [groupRows] = useState(createRowGrouper);
-  const groups = useMemo(() => groupRows(withPulls(shown, pulls)), [groupRows, shown, pulls]);
   const working = session.state === "working" || session.hold !== null;
   const sending = useSendingMessages(session.id, machineOf(connection), items);
-  const empty = loaded && rows.length === 0 && !view.loadingOlder && sending.length === 0;
-
   const scroller = useRef<HTMLElement>(null);
   const reading = useMemo(
     () => ({ session: session.id, machine: session.machine }),
@@ -352,8 +341,34 @@ export function Timeline({
   useLayoutEffect(() => {
     if (visible && scrollRoot) noteView(scrollRoot);
   }, [visible, scrollRoot, noteView]);
-  const [newestAtStop, setNewestAtStop] = useState<number | null>(null);
   const newest = live.at(-1)?.seq ?? 0;
+  const atLatest = visible && loaded && !place && !gap && endInView;
+  const { seen, clear: clearNew } = useNewLine(session, { visible, isAtEnd: atLatest, newest });
+  const isInProject = !!session.mission;
+  const hasOlder = view.timeline.hasOlder;
+  const moments = useMemo(
+    () => (isInProject ? { earlier: fold ? all.slice(0, fold.from) : [], hasOlder, seen } : null),
+    [isInProject, all, fold, hasOlder, seen],
+  );
+  const shown = useMemo(
+    () =>
+      keepRows(
+        conversationRows({
+          items: running.size ? items.filter((item) => !running.has(item)) : items,
+          mode,
+          active,
+          names,
+          requestSeq,
+          revealed,
+          pulls,
+          moments,
+        }),
+      ),
+    [keepRows, items, running, mode, active, names, requestSeq, revealed, pulls, moments],
+  );
+  const groups = useMemo(() => groupRows(shown), [groupRows, shown]);
+  const empty = loaded && shown.length === 0 && !view.loadingOlder && sending.length === 0;
+  const [newestAtStop, setNewestAtStop] = useState<number | null>(null);
   const newestRef = useRef(newest);
   const anchor = useRef<{ seq: number; offset: number } | null>(null);
   const lastTop = useRef(0);
@@ -413,15 +428,16 @@ export function Timeline({
         ? null
         : (seqs.find((seq) => seq < firstSeq) ?? (notLoaded ? "not-loaded" : null)),
     );
-    const next = entryFrom(cut && nextRow(cut));
-    // A visual that starts above the view may change its height, so what comes after it is kept.
+    let next = entryFrom(cut && nextRow(cut));
+    while (cut?.hasAttribute("data-loose") && next?.hasAttribute("data-loose"))
+      next = entryFrom(nextRow(next));
+    // A visual that starts above the view may change its height, and a line without a sentence may
+    // still move to one, so what comes after them is kept.
+    const isPassed = cut?.querySelector("[data-visual]")
+      ? !cut.contains(document.activeElement) && cut.getBoundingClientRect().top < top
+      : cut?.hasAttribute("data-loose");
     const first =
-      cut &&
-      next &&
-      cut.querySelector("[data-visual]") &&
-      !cut.contains(document.activeElement) &&
-      cut.getBoundingClientRect().top < top &&
-      next.getBoundingClientRect().top < top + element.clientHeight
+      cut && next && isPassed && next.getBoundingClientRect().top < top + element.clientHeight
         ? next
         : cut;
     anchor.current = first ? { seq: Number(first.dataset.seq), offset: topOf(first) - top } : null;
@@ -605,9 +621,8 @@ export function Timeline({
     const entry = sent !== undefined && entryAt(content.current, sent);
     if (before === null || !entry || sent! <= before || !following.current || !element) return;
     motion.rise(content.current, element.getBoundingClientRect(), entry, element.scrollTop - top);
-  }, [settle, rows, view.loadingOlder, working, loaded, sent, motion, sending.length]);
+  }, [settle, shown, view.loadingOlder, working, loaded, sent, motion, sending.length]);
 
-  const atLatest = visible && loaded && !place && !gap && endInView;
   useEffect(() => {
     if (!session.unread) {
       clearOpeningRead(session.id);
@@ -772,12 +787,13 @@ export function Timeline({
       followEnd() {
         if (place) arrivedAt(place);
         feed?.returnToLatest();
+        clearNew();
         follow({ kind: "jump" });
         const element = scroller.current;
         if (element) element.scrollTop = element.scrollHeight;
       },
     }),
-    [follow, feed, place],
+    [follow, feed, place, clearNew],
   );
 
   const machine = machineOf(connection);
@@ -798,6 +814,31 @@ export function Timeline({
       !item.from &&
       !item.automatic,
   )?.id;
+  const chatThreads = useChatThreads(session);
+  const asked = isInProject ? ownMessages(live)[0] : undefined;
+  const askedLast = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (!loaded) return;
+    const seq = asked?.seq ?? 0;
+    if (askedLast.current !== null && seq > askedLast.current) clearNew();
+    askedLast.current = seq;
+  }, [loaded, asked, clearNew]);
+  const isWhole = loaded && !hasOlder && !gap;
+  const { item: firstItem, since: firstSince } = useMemo(
+    () => (chatThreads && firstLines(shown, asked, isWhole)) || { item: null, since: 0 },
+    [chatThreads, shown, asked, isWhole],
+  );
+  const first = useMemo(
+    () => (firstItem === null ? null : { item: firstItem, since: firstSince }),
+    [firstItem, firstSince],
+  );
+  const coordinator = useCoordinator(session);
+  const task =
+    coordinator && !hasOlder ? items.find((item) => item.kind === "user")?.id : undefined;
+  const coordinating = useMemo<Coordinator | null>(
+    () => coordinator && { ...coordinator, task },
+    [coordinator, task],
+  );
   const actions = useMessageActions(session, lastWritten, switched?.id);
   const since = session.workingSince ?? activity.findLast((item) => item.kind === "user")?.time;
   const isInstallingTools = activity.some(
@@ -828,6 +869,7 @@ export function Timeline({
             ? lastWritten
             : null
         }
+        first={first && holds(group, (item) => item.id === first.item) ? first : null}
         session={session.id}
         machine={machine}
         toggled={toggled}
@@ -925,7 +967,15 @@ export function Timeline({
                                             <ShowRequest.Provider
                                               value={request ? showRequest : null}
                                             >
-                                              {groups.map(showGroup)}
+                                              <ChatThreadsContext.Provider value={chatThreads}>
+                                                <CoordinatorContext.Provider value={coordinating}>
+                                                  <ThreadLinks.Provider
+                                                    value={chatThreads ? ThreadLink : undefined}
+                                                  >
+                                                    {groups.map(showGroup)}
+                                                  </ThreadLinks.Provider>
+                                                </CoordinatorContext.Provider>
+                                              </ChatThreadsContext.Provider>
                                             </ShowRequest.Provider>
                                           </CitationIcons.Provider>
                                         </MessageActionsContext.Provider>
@@ -948,6 +998,7 @@ export function Timeline({
             </div>
           )}
         </section>
+        {chatThreads && <ThreadCard chat={chatThreads} list={scroller} />}
         <SelectionBar root={scrollRoot} ask={ask} askAside={askAside} />
         <ReadingFollower scroller={scroller} session={session.id} leaveEnd={leaveEnd} />
         <div aria-live="polite" className="sr-only">

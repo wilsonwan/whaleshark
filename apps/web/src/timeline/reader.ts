@@ -1,6 +1,8 @@
 import type { SavedSettingValue } from "@whaleshark/protocol";
 import { startsTurn, type TimelineItem, type ToolCall, type UserMessage } from "./model";
+import type { ThreadNote } from "../missions";
 import type { EditCall } from "./EditCards";
+import type { RowMark } from "./marks";
 import type { ModelList } from "../new-session/models";
 
 export type Mode = SavedSettingValue<"reader.mode">;
@@ -13,6 +15,11 @@ export type ReaderRow =
       divider?: string;
       /** Whether it is the last part of an answer. */
       closing?: boolean;
+      mark?: RowMark;
+      /** The threads that the message is about. */
+      above?: readonly ThreadNote[];
+      /** The threads that were started with the message. */
+      below?: readonly ThreadNote[];
     }
   | { kind: "files"; calls: FileCall[]; tight: boolean }
   | { kind: "changes"; edits: EditCall[] };

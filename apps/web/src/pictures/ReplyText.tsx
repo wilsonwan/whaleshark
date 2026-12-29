@@ -9,7 +9,7 @@ import {
 } from "../markdown";
 import { PictureButton } from "./PictureButton";
 import { type NamedPicture, PictureViewer } from "./PictureViewer";
-import { PicturesSession } from "./session";
+import { PicturesSession, ThreadLinks } from "./session";
 
 interface Reply {
   session: string;
@@ -101,6 +101,7 @@ export function ReplyText({
         reveal={reveal}
         Picture={reply ? ReplyPicture : undefined}
         FileLink={reply && !streaming ? ReplyFile : undefined}
+        ThreadLink={useContext(ThreadLinks)}
       />
       {opened && <PictureViewer {...opened} close={() => setOpened(null)} />}
     </ReplyContext.Provider>

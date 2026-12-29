@@ -27,6 +27,7 @@ export const StepView = memo(function StepView({
   inWork = false,
   quiet = false,
   target = false,
+  firstSince = null,
 }: RowLook & {
   row: StepRow;
   tight?: boolean;
@@ -38,6 +39,8 @@ export const StepView = memo(function StepView({
   quiet?: boolean;
   /** Marked as the place the person asked to go to. */
   target?: boolean;
+  /** When the person wrote last, where the first threads of a project may stand. */
+  firstSince?: number | null;
 }) {
   const full = mode === "Full" || alone;
   if (row.kind === "files") {
@@ -50,7 +53,7 @@ export const StepView = memo(function StepView({
       </div>
     );
   }
-  const { item, divider, closing } = row;
+  const { item, divider, closing, above, below } = row;
   return (
     <>
       {divider && (
@@ -69,6 +72,9 @@ export const StepView = memo(function StepView({
         reasoning={reasoning}
         target={target}
         closing={closing}
+        above={above}
+        below={below}
+        firstSince={firstSince}
       />
     </>
   );
