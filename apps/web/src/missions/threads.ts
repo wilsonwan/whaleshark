@@ -63,7 +63,7 @@ export interface GivenThreads {
   whole: (id: string) => string;
   /** The sessions that a pause cut off and that did nothing since. */
   cutOff?: readonly string[];
-  /** What the server says of the threads, by their ids. It wins over everything else. */
+  /** What the server says by thread id. A request can take precedence over `working`. */
   named?: ReadonlyMap<string, NamedThread>;
 }
 
@@ -143,6 +143,9 @@ interface Facts {
 }
 
 const looksAt = ({ kind }: MissionAsk) => kind === "look";
+const needsAnswer = ({ members, asked }: Facts) =>
+  members.some(asks) || asked.some((ask) => !looksAt(ask));
+
 const openPull = (part: MissionPart | undefined) =>
   part?.pullRequests.find(({ state }) => state === "open");
 function landingPull(session: Session | undefined) {
@@ -157,12 +160,7 @@ function stateOf(facts: Facts): ThreadState {
   if (id !== null && (session ? session.archivedAt !== null : facts.isRead)) return "archived";
   if (isDone && !members.some((row) => asks(row) || works(row))) return "resolved";
   if (id === null) return "suggested";
-  if (
-    members.some(asks) ||
-    asked.some((ask) => !looksAt(ask)) ||
-    (session !== undefined && failed(session))
-  )
-    return "waiting";
+  if (needsAnswer(facts) || (session !== undefined && failed(session))) return "waiting";
   if (members.some(works)) return "working";
   if (landingPull(session)) return "landing";
   if (openPull(part) || asked.length) return "review";
@@ -358,7 +356,10 @@ export function threadsOf(given: GivenThreads, before: readonly Thread[] = []): 
       isAway: mission.archivedAt !== null,
       isCutOff: opens !== null && cutOff?.includes(opens),
     };
-    const state = own ? knownState(own.state) : stateOf(facts);
+    const waitingHere = own?.state === "working" && needsAnswer(facts);
+    const state = waitingHere ? "waiting" : own ? knownState(own.state) : stateOf(facts);
+    const hasFailed = session !== undefined && failed(session);
+    const restarting = own?.state === "working" && hasFailed;
     const all = session ? [session, ...live] : live;
     const changedAt = part?.updatedAt ?? own?.since ?? 0;
     const active = all.length ? Math.max(...all.map((row) => row.lastActivity)) : changedAt;
@@ -367,15 +368,16 @@ export function threadsOf(given: GivenThreads, before: readonly Thread[] = []): 
       title: own?.title ?? part?.title ?? "",
       state,
       session: opens,
-      line: lineOf(state, facts, own?.about),
-      failed: state !== "archived" && session !== undefined && failed(session),
+      line: restarting && !waitingHere ? "Getting started" : lineOf(state, facts, own?.about),
+      failed: state !== "archived" && hasFailed && !restarting,
       stopped: isStopped(state, session),
       looks: state === "review" && !openPull(part),
       unread: session?.unread ?? false,
       pinned: state !== "archived" && session !== undefined && session.pinnedAt !== null,
       created: own?.createdAt ?? earliest(all.map((row) => row.created)) ?? changedAt,
       active,
-      since: own && state !== "suggested" ? own.since : sinceOf(state, facts, active),
+      since:
+        own && !waitingHere && state !== "suggested" ? own.since : sinceOf(state, facts, active),
     };
     const kept = known.get(id);
     return kept && same(kept, thread) ? kept : thread;
