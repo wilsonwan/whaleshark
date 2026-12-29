@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -16,6 +17,7 @@ import androidx.compose.runtime.retain.retain
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -23,6 +25,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
@@ -41,8 +44,10 @@ import io.github.wilsonwan.whaleshark.hub.SessionAt
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.FoundPlace
 import io.github.wilsonwan.whaleshark.protocol.MachineIcon
+import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.protocol.UNTIL_WOKEN
+import io.github.wilsonwan.whaleshark.protocol.hideKeys
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
@@ -74,6 +79,58 @@ internal data class HomeSource(
 
     val away
         get() = trouble != null && (connected == null || last)
+}
+
+@Composable
+internal fun HomeSource.hasDraft(session: String?, project: String? = null): Boolean {
+    val machine = sessions ?: return false
+    val writing by
+        remember(machine, session, project) {
+            val key = DraftKey(machine.machineId, session)
+            derivedStateOf {
+                machine.drafts.unsentText(key) != null &&
+                    (project == null || machine.drafts.origin(key)?.project == project)
+            }
+        }
+    return writing
+}
+
+internal val HomeSource.draftRowKey
+    get() = "draft-$id"
+
+private fun draftLine(text: String) = noticeText(hideKeys(text), 200)
+
+@Composable
+internal fun StartDraftItem(source: HomeSource, several: Boolean, open: () -> Unit) {
+    val machine = source.sessions ?: return
+    val key = DraftKey(machine.machineId, null)
+    val text = machine.drafts.unsentText(key) ?: return
+    val title =
+        remember(text) {
+            draftLine(text.lineSequence().first { it.isNotBlank() }.trim())
+        }
+    val folder =
+        machine.drafts.origin(key)?.project?.let {
+            if (it == NO_FOLDER) "No folder" else source.directory.project(it)?.name
+        }
+    val computer = source.name.takeIf { several }
+    val detail =
+        remember(folder, computer) {
+            listOfNotNull("Draft", folder, computer).joinToString(" · ", transform = ::draftLine)
+        }
+    RowText(
+        title,
+        Modifier.fillMaxWidth()
+            .padding(horizontal = 8.dp)
+            .clip(RoundedCornerShape(rowCorner))
+            .testTag(source.draftRowKey)
+            .clickable(role = Role.Button, onClickLabel = "Open draft", onClick = open)
+            .heightIn(min = 64.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        detail = detail,
+        titleLines = rowLines(),
+        detailLines = rowLines(),
+    )
 }
 
 private val indent = 24.dp
@@ -173,6 +230,7 @@ internal fun SessionItem(
     open: (String) -> Unit,
 ) {
     val machine = source.sessions
+    val draft = source.hasDraft(row.id)
     val connection = source.connected.takeUnless { source.last }
     val epoch = source.directory.cursor?.epoch
     val away = source.away
@@ -246,6 +304,7 @@ internal fun SessionItem(
             val label = buildString {
                 if (move != null) append("$move, ")
                 if (wakeDescription != null) append("$wakeDescription, ")
+                if (draft) append("Draft, ")
                 append(row.label(agent, watch?.state, showProject))
                 if (showConnection && !away) append(", on ${source.name}")
                 if (starter != null) append(", started by $starter")
@@ -298,6 +357,7 @@ internal fun SessionItem(
                         Sentence(
                             row,
                             listOfNotNull(
+                                "Draft".takeIf { draft },
                                 reason?.let { revealHidden(it).text },
                                 row.belongs,
                                 source.name.takeIf { showConnection && !away },

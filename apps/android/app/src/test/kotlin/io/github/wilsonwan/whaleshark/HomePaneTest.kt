@@ -6,18 +6,29 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import io.github.wilsonwan.whaleshark.connection.MachineState
+import io.github.wilsonwan.whaleshark.protocol.Attachment
+import io.github.wilsonwan.whaleshark.protocol.AttachmentKind
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.MachineIcon
 import io.github.wilsonwan.whaleshark.protocol.MissionThreadState
+import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
+import io.github.wilsonwan.whaleshark.protocol.Question
+import io.github.wilsonwan.whaleshark.protocol.RequestDetails
 import io.github.wilsonwan.whaleshark.protocol.SessionLine
 import io.github.wilsonwan.whaleshark.protocol.SessionLineKind
 import io.github.wilsonwan.whaleshark.protocol.SessionPull
 import io.github.wilsonwan.whaleshark.protocol.SessionState
+import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
 import org.robolectric.annotation.Config
@@ -26,6 +37,7 @@ class HomePaneTest : ShellFixture() {
     private val sources = mutableStateOf(emptyList<HomeSource>())
     private val filter = mutableStateOf(HomeFilter())
     private val numbered = mutableStateOf(false)
+    private val drafts = Drafts()
     private lateinit var view: HomeView
     private val events = mutableListOf<String>()
     private var now = 60000L
@@ -44,6 +56,20 @@ class HomePaneTest : ShellFixture() {
             state,
             snapshot(*entities),
             trouble = trouble(id, state),
+        )
+
+    private fun TestScope.withDrafts(source: HomeSource) =
+        source.copy(
+            sessions =
+                MachineSessions(
+                    FakeMachine(backgroundScope),
+                    source.name,
+                    backgroundScope,
+                    MutableStateFlow(null),
+                    StandardTestDispatcher(testScheduler),
+                    machineId = source.id,
+                    drafts = drafts,
+                )
         )
 
     private fun show(vararg all: HomeSource) {
@@ -69,6 +95,7 @@ class HomePaneTest : ShellFixture() {
                             { events += "add $it" },
                             { events += "connection $it" },
                             Starter(false, { events += "start $it" }) {},
+                            openDraft = { events += "draft $it" },
                             refresh = Refresh(false) { events += "refresh" },
                             openMission = { connection, mission, page ->
                                 events += "project $connection $mission $page"
@@ -97,6 +124,222 @@ class HomePaneTest : ShellFixture() {
     }
 
     private val longTitle = "Move the settings of the project to a page of their own"
+
+    @Test
+    fun onlyOrdinaryWritingMarksASessionEvenWhileEditingAnotherMessage() = runTest {
+        val key = DraftKey("studio", "s")
+        val file = Attachment("f", AttachmentKind.FILE, "notes.txt", 18, null)
+        val question = Question("When?", null, emptyList(), false, true)
+        drafts.answers.keep(
+            AnswerKey("studio", "s", "epoch", "ask", 1),
+            RequestDetails.Questions(listOf(question)),
+            listOf(Response(written = Draft("Now"))),
+        )
+        drafts[key.copy(request = "ask")] = Draft("An answer")
+        drafts[DraftKey("studio", SIDE_CHAT_PREFIX + "s")] = Draft("Aside")
+        drafts.work.follow("studio", "s") { WrittenWork(message = "A file change") }
+        drafts.outbox.change(key) { listOf(UnsentMessage("later", 1, Draft("Waiting").saved())) }
+        drafts[key] = Draft("Put this aside")
+        assertNull(drafts.exchange(key))
+        assertEquals(1, drafts.kept(key).size)
+        show(
+            withDrafts(source("studio", project, "s" to session(SessionState.DONE, title = "Box")))
+        )
+        fun checkMark(marked: Boolean) {
+            val line = if (marked) "Draft · app" else "app"
+            val prefix = if (marked) "Draft, " else ""
+            compose.onNodeWithText(line, useUnmergedTree = true).assertIsDisplayed()
+            tag("session-s")
+                .assertContentDescriptionEquals("${prefix}\u2068Box\u2069, app, agent, Done")
+        }
+        checkMark(false)
+        drafts[key] = Draft(" \t\n ")
+        checkMark(false)
+        drafts[key] = Draft(attachments = listOf(file))
+        checkMark(false)
+        for (sent in listOf(true, false)) {
+            drafts[key] = Draft()
+            assertTrue(drafts.beginEdit(key, "old", Draft("Editing"), sent))
+            drafts[key] = Draft("Revised")
+            checkMark(false)
+            drafts.dropEdit(key)
+            drafts[key] = Draft("Original")
+            checkMark(true)
+            assertTrue(drafts.beginEdit(key, "old", Draft("Editing"), sent))
+            drafts[key] = Draft()
+            checkMark(true)
+            drafts.dropEdit(key)
+            checkMark(true)
+            assertNull(drafts.exchange(key))
+            checkMark(false)
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h900dp")
+    fun theListFollowsTheOpenBoxThroughAFailedSendAndASuccessfulRetry() = runTest {
+        val fake = openList(1)
+        tap("session-s1")
+        flush()
+        val key = DraftKey("m", "s1")
+        val row = tag("session-s1")
+        val mark = hasContentDescription("Draft", substring = true)
+        row.assertIsSelected().assert(!mark)
+        val box = tag("message")
+        box.performTextReplacement("Check this")
+        row.assert(mark)
+        fun send(attempt: Int) {
+            tap("send")
+            compose.waitUntil(10000) {
+                testScheduler.runCurrent()
+                fake.params("sessions.send").size == attempt && app.drafts.outbox[key].isEmpty()
+            }
+        }
+        fake.failNext("sessions.send", "session_busy", "Still busy")
+        send(1)
+        box.assertTextContains("Check this")
+        row.assert(mark)
+        send(2)
+        box.assertTextContains("")
+        row.assert(!mark)
+    }
+
+    @Test
+    fun draftsLeaveGroupsAndKeyboardPlacesAloneAndOnlySessionTitlesMatch() = runTest {
+        val key = DraftKey("studio", "asks")
+        val start = DraftKey("studio", null)
+        show(
+            withDrafts(
+                source(
+                    "studio",
+                    project,
+                    "asks" to session(SessionState.NEEDS_YOU, 10, "approval", longTitle),
+                    "pinned" to session(SessionState.DONE, 0).copy(pinnedAt = 1),
+                    "unread" to session(SessionState.DONE, 30).copy(unread = true),
+                    "done" to session(SessionState.DONE, 40),
+                )
+            )
+        )
+        val before = shown()
+        val places = view.places
+        assertEquals(
+            listOf("session-asks", "session-pinned", "session-done", "session-unread"),
+            before,
+        )
+        for (place in places) drafts[DraftKey("studio", place.session)] = Draft("Giraffe")
+        drafts[start] = Draft("Giraffe sketch")
+        assertEquals(before, shown())
+        val unsent = tag("draft-studio").assertTextEquals("Giraffe sketch", "Draft")
+        val needs = compose.onNode(hasText("Needs you") and isHeading())
+        assertTrue(unsent.getUnclippedBoundsInRoot().bottom <= needs.getUnclippedBoundsInRoot().top)
+        for (name in listOf("row-pin", "row-new", "row-needs")) mark(name).assertIsDisplayed()
+        compose.onNodeWithText("1m", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText(longTitle, useUnmergedTree = true).assertIsDisplayed()
+        compose
+            .onNodeWithText("Draft · app · Asks for an approval", useUnmergedTree = true)
+            .assertIsDisplayed()
+        tag("session-asks")
+            .assertContentDescriptionContains("Draft", substring = true)
+            .assertContentDescriptionContains("Needs you: Approval", substring = true)
+        numbered.value = true
+        assertEquals(listOf("asks 1", "pinned 2", "done 3", "unread 4"), numbers())
+        assertEquals(places, view.places)
+        compose.onAllNodesWithTag("row-place", useUnmergedTree = true).assertCountEquals(4)
+        tap("search")
+        tag("draft-studio").assertDoesNotExist()
+        compose.onNodeWithText("Unsent").assertDoesNotExist()
+        search("settings")
+        tag("session-asks")
+            .assertContentDescriptionContains("Draft", substring = true)
+            .performClick()
+        assertEquals(listOf("open studio asks"), events)
+        drafts[key] = Draft()
+        tag("session-asks").assert(!hasContentDescription("Draft", substring = true))
+        search("Giraffe")
+        tag("sessions").assertDoesNotExist()
+        tap("session-search-close")
+        assertEquals(before, shown())
+        assertEquals(places, view.places)
+    }
+
+    @Test
+    fun unsentRowsFollowFolderAndComputerFiltersWithNoSessions() = runTest {
+        val studio = DraftKey("studio", null)
+        val attic = DraftKey("attic", null)
+        val file = Attachment("f", AttachmentKind.FILE, "notes.txt", 18, null)
+        drafts[studio] = Draft("   \n\t")
+        drafts[attic] = Draft(attachments = listOf(file))
+        val site = "site" to EntityData.Project("Web", "/site", null)
+        show(withDrafts(source("studio", project, site)), withDrafts(source("attic", project)))
+        val heading = compose.onNode(hasText("Unsent") and isHeading())
+        val empty = compose.onNodeWithText("No sessions yet. Start one below.")
+        heading.assertDoesNotExist()
+        empty.assertIsDisplayed()
+        drafts.belongsTo(studio, Origin("site"))
+        drafts[studio] = Draft("Plan a release")
+        drafts.belongsTo(attic, Origin("project"))
+        drafts[attic] = Draft("Edit the docs")
+        heading.assertIsDisplayed()
+        empty.assertDoesNotExist()
+        val first = tag("draft-studio").assertTextEquals("Plan a release", "Draft · Web · studio")
+        val second = tag("draft-attic").assertTextEquals("Edit the docs", "Draft · app · attic")
+        first.assertHeightIsAtLeast(64.dp).assertHasClickAction()
+        val config = first.fetchSemanticsNode().config
+        assertEquals("Open draft", config[SemanticsActions.OnClick].label)
+        assertNull(config.getOrNull(SemanticsActions.OnLongClick))
+        assertNull(config.getOrNull(SemanticsActions.CustomActions))
+        assertTrue(view.places.isEmpty())
+        first.performClick()
+        second.performClick()
+        assertEquals(listOf("draft studio", "draft attic"), events)
+        filter.value = HomeFilter("studio")
+        first.assertIsDisplayed()
+        second.assertDoesNotExist()
+        val folder =
+            ProjectFilter("joined", "app", mapOf("studio" to "project", "attic" to "project"))
+        filter.value = HomeFilter(project = folder)
+        first.assertDoesNotExist()
+        second.assertIsDisplayed()
+        drafts.belongsTo(studio, Origin("project"))
+        first.assertTextEquals("Plan a release", "Draft · app · studio")
+        drafts.belongsTo(attic, Origin(NO_FOLDER))
+        second.assertDoesNotExist()
+        drafts[studio] = Draft()
+        heading.assertDoesNotExist()
+        compose.onNodeWithText("No sessions in app.").assertIsDisplayed()
+        tap("chip-project")
+        second.assertTextEquals("Edit the docs", "Draft · No folder · attic")
+        drafts[attic] = Draft()
+        heading.assertDoesNotExist()
+        empty.assertIsDisplayed()
+    }
+
+    @Test
+    fun aDraftShowsJustTheFirstNonblankLineWithHiddenValuesProtected() = runTest {
+        val key = DraftKey("studio", null)
+        val token = "sk-" + "w".repeat(24)
+        drafts[key] = Draft(" \r\n\t\n  Report $token \u202e  \nLater words")
+        show(withDrafts(source("studio", project)))
+        val row = tag("draft-studio")
+        row.assertTextEquals("Report sk-••••••••wwww hidden character U+202E", "Draft")
+        for (hidden in listOf(token, "Later words")) compose
+            .onNodeWithText(hidden, substring = true, useUnmergedTree = true)
+            .assertDoesNotExist()
+        drafts[key] = Draft(longTitle.repeat(3))
+        val title = compose.onNodeWithText(longTitle.repeat(3), useUnmergedTree = true)
+        assertEquals(
+            16.dp,
+            title.getUnclippedBoundsInRoot().left - row.getUnclippedBoundsInRoot().left,
+        )
+        val layouts = mutableListOf<TextLayoutResult>()
+        title.performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            assertTrue(it(layouts))
+        }
+        assertTrue(layouts.single().isLineEllipsized(0))
+        drafts[key] = Draft("   \n")
+        row.assertDoesNotExist()
+        compose.onNodeWithText("Unsent").assertDoesNotExist()
+    }
 
     @Test
     fun aLongTitleStaysOnOneLine() {
@@ -492,6 +735,15 @@ class HomePaneTest : ShellFixture() {
     private fun inList(name: String): SemanticsNodeInteraction {
         tag("sessions").performScrollToNode(hasTestTag(name))
         return tag(name)
+    }
+
+    @Test
+    fun aThreadWithASessionShowsItsDraftInSearch() = runTest {
+        drafts[DraftKey("studio", "worker")] = Draft("Check measurements")
+        show(withDrafts(source("studio", *shop)))
+        search("shop")
+        inList("session-worker").assertContentDescriptionContains("Draft", substring = true)
+        compose.onNodeWithText("Draft · The new shop", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test

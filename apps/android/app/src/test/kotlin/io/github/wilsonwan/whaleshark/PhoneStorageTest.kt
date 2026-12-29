@@ -1,17 +1,95 @@
 package io.github.wilsonwan.whaleshark
 
+import android.os.Looper
 import androidx.activity.compose.setContent
 import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.connection.Address
+import io.github.wilsonwan.whaleshark.connection.MachineEntry
+import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import org.junit.Assert.*
 import org.junit.Test
+import org.robolectric.Shadows.shadowOf
 
 class PhoneStorageTest : ShellFixture() {
+    @Test
+    fun restartingOfflineShowsDraftsOnTheRightComputerEvenWhenSessionIdsMatch() {
+        val entries =
+            listOf("studio", "attic").map { id ->
+                MachineEntry(id, id, "sam", listOf(Address("$id.example", 22)))
+            }
+        val phone = app.noBackupFilesDir
+        SavedMachines(phone, app.engine.knownHosts).write(entries)
+        for (entry in entries) {
+            val title = if (entry.id == "studio") "Planting" else "Drawing"
+            shell.lists.write(
+                entry.id,
+                snapshot(
+                        "project" to EntityData.Project("Garden", "/garden", null),
+                        "same" to session(SessionState.DONE, title = title),
+                    )
+                    .forTheList(),
+            )
+        }
+        val first = DraftKey("studio", null)
+        val ongoing = DraftKey("studio", "same")
+        val previous = Drafts(DraftFiles { phone })
+        previous[first] = Draft("Check the soil\nWhat grows here?")
+        previous.belongsTo(first, Origin("project"))
+        previous[ongoing] = Draft("Three new trees")
+        runBlocking {
+            assertTrue(previous.saveCurrent(first))
+            assertTrue(previous.saveCurrent(ongoing))
+        }
+        val fresh = ScriptedApp()
+        fresh.restartWith(app)
+        try {
+            compose.waitUntil(10000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                fresh.shell.machines.value != null
+            }
+            compose.runOnUiThread {
+                compose.activity.setContent {
+                    WhalesharkTheme { WindowLayers { ShellScreen(fresh.shell) } }
+                }
+            }
+            awaitTag("draft-studio")
+            fun row(title: String) =
+                compose.onNode(
+                    hasTestTag("session-same") and hasContentDescription(title, substring = true)
+                )
+            val mark = hasContentDescription("Draft", substring = true)
+            row("Planting")
+                .assert(mark)
+                .assertContentDescriptionContains("studio is not connected", substring = true)
+            row("Drawing")
+                .assert(!mark)
+                .assertContentDescriptionContains("attic is not connected", substring = true)
+            tag("draft-attic").assertDoesNotExist()
+            tag("draft-studio")
+                .assertTextEquals("Check the soil", "Draft · Garden · studio")
+                .performClick()
+            tag("message").assertTextContains("Check the soil\nWhat grows here?")
+            tag("start").assertIsNotEnabled()
+            systemBack()
+            row("Planting").performClick()
+            awaitTag("kept-of-conversation")
+            awaitTag("message")
+            tag("message").assertTextContains("Three new trees")
+        } finally {
+            compose.runOnUiThread { compose.activity.setContent {} }
+            compose.waitForIdle()
+            fresh.onTerminate()
+        }
+    }
+
     private fun File.sample(bytes: Int): File = apply {
         parentFile!!.mkdirs()
         writeBytes(ByteArray(bytes) { 42 })
