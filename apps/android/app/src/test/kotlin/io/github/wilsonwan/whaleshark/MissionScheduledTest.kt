@@ -183,11 +183,16 @@ class MissionScheduledRulesTest {
                 null,
                 ProjectAutomation("m/shop", "m/a", null),
                 ProjectAutomation("m/shop", null, "m/"),
+                ProjectAutomation("m/shop", "m/a", null, behind = true),
             )) assertEquals(
             page,
             with(saver) { SaverScope { true }.save(page) }?.let(saver::restore),
         )
         assertNull(saver.restore(listOf(1, 2)))
+        assertEquals(
+            ProjectAutomation("m/shop", "m/a", null),
+            saver.restore(listOf("m/shop", "m/a", null)),
+        )
         assertEquals(
             listOf("${PAGE_IN_PROJECT}m/a", "${FORM_IN_PROJECT}m/a"),
             ProjectAutomation("m/shop", "m/a", "m/a").routes,
@@ -202,6 +207,7 @@ class MissionScheduledTest : ShellFixture(ConversationClock.rule()) {
     private val now = System.currentTimeMillis()
     private val shop = ScriptedMissions.id("shop")
     private val old = ScriptedMissions.id("old")
+    private val school = ScriptedMissions.id("school")
 
     @After
     fun sameRun() {
@@ -710,6 +716,58 @@ class MissionScheduledTest : ShellFixture(ConversationClock.rule()) {
         assertTab()
     }
 
+    private suspend fun TestScope.otherProject() {
+        val fake = open()
+        fake.change(
+            fake.schedules.edit("builds", mapOf("target" to ScriptedSchedules.continues("teacher")))
+        )
+        scheduled()
+        page("builds")
+        tag("automation-page").performScrollToNode(hasTestTag("automation-session"))
+        go("automation-session")
+        assertAt("teacher")
+    }
+
+    private fun assertOverviewOf(name: String) {
+        tag("automation-page").assertDoesNotExist()
+        tag("overview").assertExists()
+        compose
+            .onNode(isHeading() and says(name) and hasAnyAncestor(hasTestTag("overview")))
+            .assertExists()
+    }
+
+    private fun TestScope.otherOverviewLeadsBack() {
+        go("project-overview")
+        assertOverviewOf("Kite school")
+        endApp()
+        settle()
+        assertOverviewOf("Kite school")
+        back()
+        assertAt("teacher")
+        back()
+        assertPage("builds")
+        back()
+        assertTab()
+        assertOverviewOf("New shop")
+        back()
+        assertAt("chat")
+    }
+
+    @Test
+    fun theOverviewOfAnotherProjectOpensFromItsChat() = runTest {
+        otherProject()
+        otherOverviewLeadsBack()
+    }
+
+    @Test
+    @Config(qualifiers = "w1000dp-h800dp")
+    fun aWideWindowMarksTheProjectOfTheOpenChat() = runTest {
+        otherProject()
+        tag("project-$school").assertIsSelected()
+        otherOverviewLeadsBack()
+        tag("project-$shop").assertIsSelected()
+    }
+
     @Test
     fun theChatOpenedFromThePageLeadsToTheList() = runTest {
         open()
@@ -961,6 +1019,27 @@ class MissionScheduledTest : ShellFixture(ConversationClock.rule()) {
         assertTab()
         go("project-$shop")
         assertAt("chat")
+    }
+
+    @Test
+    @Config(qualifiers = "w1000dp-h800dp")
+    fun anotherProjectOfTheListLeavesThePage() = runTest {
+        open()
+        scheduled()
+        page("review")
+        go("project-$school")
+        assertAt("teacher")
+        tag("project-$school").assertIsSelected()
+        go("project-overview")
+        assertOverviewOf("Kite school")
+        back()
+        assertAt("teacher")
+        back()
+        tag("conversation").assertDoesNotExist()
+        tag("automation-page").assertDoesNotExist()
+        tag("projects").assertExists()
+        go("project-$shop", "project-overview")
+        assertOverviewOf("New shop")
     }
 
     @Test

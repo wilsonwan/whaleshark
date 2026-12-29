@@ -215,7 +215,7 @@ internal fun ShellScreen(shell: Shell) {
     fun shownInProject() = inProject?.takeIf {
         it.routes.isNotEmpty() &&
             when (place) {
-                Place.SESSIONS -> over == OVERVIEW
+                Place.SESSIONS -> over == OVERVIEW && !it.behind
                 Place.MISSIONS -> missions.showsOverview && missions.waiting == it.mission
                 else -> false
             }
@@ -295,6 +295,7 @@ internal fun ShellScreen(shell: Shell) {
         threadFrom =
             machine.sessions?.shownDirectory()?.threadFrom(id, on, threadFrom) ?: ThreadFrom.CHAT
         if (threadFrom == ThreadFrom.CHAT || on is OpenedOn.Overview) leaveProjectAutomation()
+        inProject = inProject?.copy(behind = true)
         keepChatPlace()
         leaveLinks()
         fromAutomation = false
@@ -479,7 +480,7 @@ internal fun ShellScreen(shell: Shell) {
         when {
             behind != null && home != null -> {
                 openOverview(home, behind.mission.substringAfterLast('/'), OVERVIEW)
-                inProject = behind
+                inProject = behind.copy(behind = false)
             }
             of == null || machine == null -> {
                 session = null
@@ -822,6 +823,7 @@ internal fun ShellScreen(shell: Shell) {
                             opened != null &&
                                 (over == OVERVIEW || threadFrom == ThreadFrom.OVERVIEW)
                         }
+                    val ofProject = ofMission?.let { "$selected/${it.mission}" }
                     fun frameAt(at: Place) =
                         Frame(
                             at,
@@ -1212,8 +1214,7 @@ internal fun ShellScreen(shell: Shell) {
                             }
                         }
                     val ownProject =
-                        if (place == Place.MISSIONS) missions.waiting
-                        else ledFrom ?: ofMission?.let { "$selected/${it.mission}" }
+                        if (place == Place.MISSIONS) missions.waiting else ledFrom ?: ofProject
                     val leftProject = place == Place.MISSIONS && missions.waiting == null
                     val overviews = rememberSaveableStateHolder()
                     var lastProject by rememberSaveable { mutableStateOf<String?>(null) }
@@ -1250,6 +1251,7 @@ internal fun ShellScreen(shell: Shell) {
                             },
                             { on, id ->
                                 machineOf(on)?.let {
+                                    leaveProjectAutomation()
                                     it.sessions?.place = null
                                     openMission(it, id)
                                 }
@@ -1289,7 +1291,7 @@ internal fun ShellScreen(shell: Shell) {
                         val shown = shownInProject()
                         machineOf(on)?.let {
                             openMission(it, id, page ?: OVERVIEW.takeIf { shown != null })
-                            inProject = shown
+                            inProject = shown?.copy(behind = false)
                         }
                     }
                     creating?.let { start ->
@@ -1371,7 +1373,7 @@ internal fun ShellScreen(shell: Shell) {
                             OVERVIEW.takeIf { over == CHANGE_PROJECT },
                             over.takeIf { !deviceBeside },
                         ) +
-                            inProject?.routes.orEmpty().takeIf { over == OVERVIEW }.orEmpty() +
+                            inProject?.takeIf { over == OVERVIEW && !it.behind }?.routes.orEmpty() +
                             listOfNotNull(
                                 "$place".takeIf { place != Place.SESSIONS },
                                 automation
@@ -1578,13 +1580,8 @@ internal fun ShellScreen(shell: Shell) {
                                             ) {
                                                 ListGround {
                                                     val listed =
-                                                        if (
-                                                            starts ||
-                                                                ofMission != null ||
-                                                                ledFrom != null
-                                                        )
-                                                            ownProject
-                                                        else null
+                                                        if (starts) ownProject
+                                                        else ofProject ?: ledFrom
                                                     if (listed == null) home(frame)
                                                     else
                                                         MissionsScreen(

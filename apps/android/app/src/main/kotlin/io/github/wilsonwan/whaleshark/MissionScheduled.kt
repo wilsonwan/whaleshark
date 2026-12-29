@@ -265,10 +265,15 @@ private fun ScheduledLine(view: MissionView, scheduled: ScheduledRow) {
 
 /**
  * The page of an automation inside the project [mission], over its overview, and the form over that
- * page. All three have the id of their connection in front. The [mission] stays while a session is
- * open that was opened from the page, because Back leads there again.
+ * page. All three have the id of their connection in front. It is [behind] a session that was
+ * opened from the page, because Back leads there again.
  */
-internal data class ProjectAutomation(val mission: String, val page: String?, val form: String?) {
+internal data class ProjectAutomation(
+    val mission: String,
+    val page: String?,
+    val form: String?,
+    val behind: Boolean = false,
+) {
     /** The pages over the overview, from the lowest. */
     val routes
         get() =
@@ -277,13 +282,14 @@ internal data class ProjectAutomation(val mission: String, val page: String?, va
     companion object {
         val saver =
             listSaver<ProjectAutomation?, Any?>(
-                { it?.run { listOf(mission, page, form) }.orEmpty() },
+                { it?.run { listOf(mission, page, form, behind) }.orEmpty() },
                 { saved ->
                     (saved.getOrNull(0) as? String)?.let {
                         ProjectAutomation(
                             it,
                             saved.getOrNull(1) as? String,
                             saved.getOrNull(2) as? String,
+                            saved.getOrNull(3) as? Boolean == true,
                         )
                     }
                 },
