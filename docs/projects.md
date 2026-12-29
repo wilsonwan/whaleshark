@@ -1,7 +1,8 @@
 # Projects
 
-A project is a stream of work that you give to one agent, the **coordinator**. It splits the work into
-parts, starts a session for each part, follows them, and comes to you only when it needs you.
+A project is a stream of work that you give to one agent, the **coordinator**. You talk to it in one
+chat. It gives each subject to a thread, which is a session of its own beside the chat, follows them,
+and comes to you only when it needs you.
 
 Take a project for work with several parts. For one task, a [session](working-in-a-session.md) is
 enough.
@@ -99,8 +100,18 @@ project is renamed in **Change the project**, and archiving does not ask first.
 ## Follow it
 
 A project opens as a chat with its coordinator. You can write to it at any time. Reports of its
-sessions are one grey line, such as "3 sessions reported · 2 parts merged". Press it to read them.
-The chat also has a line for each thread that the coordinator starts or writes to.
+sessions are one grey line. Press it to read them. On your phone it reads, for example, "3 sessions
+reported · 2 parts merged".
+
+The chat also has a line for each thread that the coordinator starts or writes to. On a computer, the
+line shows how the thread stands now, and a press opens it. See
+[threads in the chat](#threads-in-the-chat).
+
+On a computer, the chat and the conversations of the threads say when things were said: above the
+first message, above the first one of each day, and after a pause of an hour or more. When you open a
+conversation that you have not read, the blue line **New** stands above the first thing you have not
+seen. It goes when you leave the conversation or write in it. Each device keeps for itself what you
+have seen there, so there is no line on a device where you have not read the conversation before.
 
 On your phone, such a line shows the name of the thread and a sign for how it stands now, also in an
 older message. Its name is dark while the thread waits for you. Press the line to open the thread,
@@ -117,8 +128,36 @@ A name that the coordinator writes as a link to a thread opens it too.
 
 On your phone, the chat and its threads also show when something was said. When you come back, the
 line **New** stands above the first message that you have not seen on this phone. In a thread, what
-the coordinator told it is one line, "Task from the coordinator" or "From the coordinator". Press it
-to read the words, and **Show the chat** to go to the coordinator.
+the coordinator told it in its own words is one line, "Task from the coordinator" or "From the
+coordinator". Press it to read the words, and **Show the chat** to go to the coordinator.
+
+### What you write in the chat
+
+- **A quick question** is answered in the chat, also while threads work. The coordinator looks into the
+  project's folders and threads for it.
+- **A task** becomes a thread. Several tasks in one message become several threads that work at the
+  same time.
+- **More about something a thread has done or does** goes to that thread. So does your answer to its
+  question. You can also say where something belongs.
+- **Another agent or model** for one task: ask for it, such as "use the large model for this". The
+  choice for the project stays.
+
+When a message is meant for a thread, the coordinator passes it on in your own words, with your files.
+In the thread it looks like a message of yours, with **Passed on from the project chat** below it. If
+the coordinator added something, press **The coordinator added** to read that. Such a message never
+answers a permission for you.
+
+If you go back in the chat or change a message there, the threads that were started after it stay and
+work on. The coordinator hears of them and goes on in them.
+
+### When you hear about finished threads
+
+While other threads work, a finished one waits. When the last one has ended, the coordinator writes
+one message about all of them. It tells you about a failure at once, and brings you what a thread
+needs from you.
+
+To change this, ask for it in the chat: "tell me about each one as soon as it is done", and later "one
+message at the end is enough". This holds until you say otherwise.
 
 When a refresh shows that pending or failed checks have passed on a part’s pull request, the
 coordinator gets the news automatically.
@@ -133,9 +172,10 @@ your phone, press **Overview** above the chat. That button also shows how many t
 - **Context**: what every thread can use: the beginning of your rules, and below it the
   [files of the project](#give-a-project-files). It is on a computer only, and not there while the
   server of the project is too old for it.
-- **Rules**: your rules, and what the coordinator remembers. You can change both. On a computer, press
-  the card **Rules** in **Context**, or open the tab with **+**. The goal of a project without an end
-  stands here too.
+- **Rules**: your rules, and what the coordinator remembers. You can change both. Threads that work
+  hear of changed rules or a changed goal at once if their agent takes messages during a turn, and
+  with their next turn otherwise. On a computer, press the card **Rules** in **Context**, or open the
+  tab with **+**. The goal of a project without an end stands here too.
 - **Scheduled**: the [automations](pull-requests-and-automations.md#automations) of the project, such
   as a check of the dependencies each Monday: when each one runs next, and how it went last. An
   automation stands here when a session of the project made it or gets its messages. To get one, ask
@@ -163,12 +203,27 @@ part with the session that works on it. The threads stand in groups, by what eac
 
 Press a thread to open its session, and the name of a group to fold or open it. A group that you fold
 stays folded in that project, on this phone. **Resolved** and **Archived** are folded again each time
-the app starts. **Go back** from a session leads to where you opened it: the overview or the chat.
+the app starts. **Go back** from a session leads to where you opened it: the overview, the chat or
+the search.
 
-On your phone, the goal and the progress stand at the top of **Rules**. Once the goal is reached, **Threads** begins
-with how that was checked and what could come next.
+On your phone, the goal and the progress stand at the top of **Rules**. Once the goal is reached,
+**Threads** begins with how that was checked and what could come next.
 
-The sessions of a project stand only inside it, not among your own sessions. Search finds them.
+The sessions of a project stand only inside it, not among your own sessions.
+
+### Find a project or a thread
+
+Type a word of its name in the search: Ctrl+K on the computer, or the search above your sessions on
+the phone. **Projects** shows the projects with that name, also archived ones, and **Threads** the
+threads with it, each with the name of its project. A thread is also found by its branch and by the
+title or number of a linked pull request or issue. Add a word of the project to find a thread there:
+`shop window` finds “Fix the window” of “The new shop”.
+
+On the computer you can search in one project only. Choose **Search in “The new shop”** below the
+projects found, or run **Search in a project…** in the command palette. You see all of its threads
+with their states, and what you type looks for threads and for messages in that project only. Press
+Escape to go back to the search. What a thread started on another computer is found by the search
+without a project.
 
 ### The project pane
 
@@ -248,10 +303,12 @@ stays folded in that project, on this device. **Resolved** and **Archived** are 
 again each time the app starts.
 
 The coordinator resolves a thread when nothing is left to do in it, and the thread then says "The
-coordinator resolved this thread." Its session, branch and pull request stay as they are. If the
-thread only waits for the answer to a question, its turn is stopped and the question is closed. A new
-message to a resolved thread opens it again, whether you, the coordinator, another session or an
-automation writes it. If the project had reached its goal, it is at work again.
+coordinator resolved this thread." A small task with nothing to look at can also end by itself, and
+its thread says "This thread resolved itself." A thread with an open pull request never does that.
+The session, branch and pull request of a resolved thread stay as they are. If the thread only waits
+for the answer to a question, its turn is stopped and the question is closed. A new message to a
+resolved thread opens it again, whether you, the coordinator, another session or an automation writes
+it. If the project had reached its goal, it is at work again.
 
 A blue dot means that there is something you have not read.
 
@@ -271,6 +328,29 @@ Type in **Search threads** to find one by its name. With the button beside it yo
 threads by date or not at all, sort them by their last activity, and leave out the resolved or
 archived ones. How you group and sort the threads and what you leave out stays on this device and
 counts for all projects. Which groups are folded is kept for each project.
+
+### Threads in the chat
+
+On a computer, a small line in the chat stands for a thread. It has the name of the thread and the
+same sign as its row in the list. Both are always those of now, also in a line from last week. If you
+stopped the thread, the line says **Stopped**. Rest on a line to see the whole name and what the
+thread says for itself. Press the line to open the thread beside the chat. While it is open there,
+its line is darker than the others.
+
+- **Below a message**: these threads were started with it. From the fifth thread on, press **and 2
+  more** to see all of them.
+- **Above a message**: the message is about these threads. For one thread, the arrow behind the line
+  shows what it reported. For several, the line says how many, such as **3 threads**. Press it for a
+  line for each thread, and then the reports and the steps of the coordinator.
+- **By itself**: the coordinator said nothing about it. Reports then stand in one line, such as
+  "3 threads reported · 2 parts merged".
+
+The coordinator can also name a thread in its text as a link. It has a speech bubble before it, or the
+sign of the thread while that waits, failed or is resolved.
+
+In the conversation of a thread, what the coordinator told it is one line: **Task from the
+coordinator** for the first message, and **From the coordinator** for later ones. Press it to read the
+exact words, and **Show the chat** in it to go back to the coordinator.
 
 ## When it needs you
 
@@ -315,8 +395,9 @@ next. Press a suggestion to go on with it. You can also choose **Change the proj
 goal or turn on **Has no end**. The coordinator starts again without a message from you.
 
 To put a project away, choose **Archive the project** in its menu. On a computer the app asks first.
-Its sessions stop and go with it, an answer in progress is cut off, and the automations that they made
-stop. Nothing is deleted. Under **Projects**, open the archived project to read everything in it, such
-as its rules and memory under **Rules**, which is behind **+** on a computer. There, a bar stands in the place of the message box.
-Press **Bring back** to write, change the rules or answer questions again. That also turns on the
-automations that were on before. Times that passed in the meantime are not made up for.
+Its sessions stop and go with it, an answer in progress is cut off, and the automations that they
+made stop. Nothing is deleted. Under **Projects**, open the archived project to read everything in
+it, such as its rules and memory under **Rules**, which is behind **+** on a computer. There, a bar
+stands in the place of the message box. Press **Bring back** to write, change the rules or answer
+questions again. That also turns on the automations that were on before. Times that passed in the
+meantime are not made up for.

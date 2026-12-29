@@ -45,6 +45,9 @@ export type MissionNoticeLevel = (typeof missionNoticeLevels)[number];
 export const defaultMissionNotices = "coordinator-and-needs-you";
 export const missionLibraryFeature = "mission-library";
 
+/** An app that announces it shows something useful in a mission whose coordinator is silent. */
+export const missionNamesFeature = "mission-names";
+
 export const missionLimits = {
   title: 100,
   icon: 32,
@@ -84,6 +87,13 @@ export const missionLimits = {
   /** The most entries of one page of what was removed. */
   libraryPage: 100,
 } as const;
+
+/** A text for a place that shows no Markdown: each link to a thread is only its title. */
+export const withThreadTitles = (text: string) =>
+  text.replace(
+    /\[((?:\\.|[^[\]\\]|\[(?:\\.|[^[\]\\])*\])+)\]\(thread:[^()\s]*\)/gsu,
+    (_link, title: string) => title.replace(/\\([[\]\\])/gu, "$1"),
+  );
 
 export const defaultMissionSessions = 4;
 /** The file of the memory that every session starts with. */
@@ -152,10 +162,23 @@ const definition = z.object({
 /** `working` or `reached`. A later server may send another: read it as `working`. */
 export const missionStateSchema = z.string().regex(/^[a-z-]{1,32}$/);
 
+const openWord = z.string().regex(/^[a-z-]{1,32}$/);
+
 export const missionSchema = definition.extend({
   id: missionIdSchema,
   folders: z.array(entityIdSchema).max(missionLimits.folders),
   state: missionStateSchema,
+  /**
+   * What the server filled in because the person gave none: `goal`, `folder`. Leave out a word you
+   * do not know. Absent when there is nothing.
+   */
+  standIn: z.array(openWord).optional().catch(undefined),
+  /**
+   * How the mission began, which never changes: `waits` for the first message of the person, or
+   * `begins` with a turn by itself. Read another word as `waits`. Absent when it began at once, as
+   * for an app without `mission-names`.
+   */
+  opening: openWord.optional(),
   /** How the coordinator checked that the goal is reached, and what could come next. */
   reached: z
     .object({
@@ -314,17 +337,26 @@ const edits = definition
 
 export const missionMethods = {
   /**
-   * Makes a mission and its coordinator, which begins at once. Left out, it has an end,
-   * `defaultMissionSessions` and `defaultMissionRules`.
+   * Makes a mission and its coordinator, which begins at once for an app without `mission-names`.
+   * Left out, it has `defaultMissionSessions` and `defaultMissionRules`, and an end only with a goal.
+   * Only a server with `mission-names` takes one without a goal or folders.
    */
   "missions.create": {
-    params: definition.extend({
-      endless: definition.shape.endless.optional(),
-      maxSessions: definition.shape.maxSessions.optional(),
-      rules: definition.shape.rules.optional(),
-      /** The permission mode of the coordinator, and the most that its sessions may have. */
-      mode: permissionModeSchema.optional(),
-    }),
+    params: definition
+      .extend({
+        goal: definition.shape.goal.optional(),
+        folders: definition.shape.folders.optional(),
+        endless: definition.shape.endless.optional(),
+        maxSessions: definition.shape.maxSessions.optional(),
+        rules: definition.shape.rules.optional(),
+        /** The permission mode of the coordinator, and the most that its sessions may have. */
+        mode: permissionModeSchema.optional(),
+      })
+      .refine(
+        ({ title, goal, endless }) =>
+          goal !== undefined || (endless !== false && /\S/u.test(title)),
+        "a mission without a goal needs a name with a letter and has no end",
+      ),
     result,
   },
   /** The agent, model and permission mode of the coordinator are changed on its session. */

@@ -1,7 +1,5 @@
 import {
   errorCode,
-  maxBaseNameBytes,
-  maxBranchNameBytes,
   maxEntityIdLength,
   maxItemIdLength,
   missionFileNameSchema,
@@ -9,21 +7,19 @@ import {
   missionIndexFile,
   missionLimits,
   missionPartStates,
+  withThreadTitles,
 } from "@whaleshark/protocol";
 import { z } from "zod";
 import { cutString } from "../item-size.ts";
+import { givenGoal, noGoal } from "../missions/opening.ts";
 import { newId } from "../missions/store.ts";
 import { maxReportLength, type MarkedPart } from "../missions/words.ts";
-import { ActionError, maxForwardedMessageLength } from "../sessions.ts";
+import { ActionError } from "../sessions.ts";
 import { textInput } from "./catalogue.ts";
 import { missionFile } from "./mission-file.ts";
 import { fitText, pageFrom } from "./session-results.ts";
-import {
-  branchName,
-  startSession,
-  tool as sessionTool,
-  type Conversation,
-} from "./session-tools.ts";
+import { tool as sessionTool, type Conversation } from "./session-tools.ts";
+import { threadTools } from "./thread-tools.ts";
 
 const id = missionIdSchema.length(22);
 const session = textInput(maxEntityIdLength);
@@ -44,11 +40,23 @@ function textFrom(text: string, start: number) {
   }));
 }
 
+/** How often each word is there. */
+const countBy = (words: readonly string[]) =>
+  words.reduce<Record<string, number>>(
+    (counts, word) => ({ ...counts, [word]: (counts[word] ?? 0) + 1 }),
+    {},
+  );
+
+/** What the person reads as plain text, without secrets and with a thread named by its title. */
+const plainText = (server: Conversation, caller: string, text: string, max: number) =>
+  cutString(server.scrub(caller, withThreadTitles(text)), max);
+
 const partRow = ({
   id,
   title,
   detail,
   state,
+  thread,
   note,
   session,
   resolvedBy,
@@ -57,6 +65,7 @@ const partRow = ({
   id,
   title,
   state,
+  ...(thread !== undefined && { thread }),
   ...(note && { note }),
   ...(session && { session }),
   ...(resolvedBy && { resolvedBy }),
@@ -84,7 +93,7 @@ function read(
   const { mission, folders, parts, asks, decisions, files, running, coordinates } = around;
   switch (view) {
     case "goal":
-      return textFrom(mission.goal, offset);
+      return textFrom(givenGoal(mission) ?? noGoal, offset);
     case "rules":
       return textFrom(mission.rules, offset);
     case "parts":
@@ -119,6 +128,7 @@ function read(
                 .length,
             ]),
           ),
+          threads: countBy(parts.flatMap(({ thread }) => thread ?? [])),
           decisions: decisions.length,
           memory: files.map(({ name }) => name),
           openWithThePerson: asks,
@@ -147,7 +157,7 @@ function changeParts(
   { parts }: { parts: z.output<typeof changedPart>[] },
 ) {
   const mission = server.missions.coordinated(caller);
-  const clean = (text: string) => server.scrub(caller, text);
+  const clean = (text: string, max: number) => plainText(server, caller, text, max);
   const result = server.missions.changeParts(mission.id, (known) =>
     parts.map(({ part, state, title, detail, note }) => {
       const id = part ?? newId();
@@ -160,13 +170,10 @@ function changeParts(
       }
       const next = {
         id,
-        title: title === undefined ? old!.title : cutString(clean(title), missionLimits.partTitle),
-        detail:
-          detail === undefined
-            ? (old?.detail ?? "")
-            : cutString(clean(detail), missionLimits.detail),
+        title: title === undefined ? old!.title : clean(title, missionLimits.partTitle),
+        detail: detail === undefined ? (old?.detail ?? "") : clean(detail, missionLimits.detail),
         state: state ?? old?.state ?? "next",
-        note: note === undefined ? (old?.note ?? "") : cutString(clean(note), missionLimits.note),
+        note: note === undefined ? (old?.note ?? "") : clean(note, missionLimits.note),
         updatedAt: server.clock.now(),
       };
       known.set(id, next);
@@ -175,15 +182,6 @@ function changeParts(
   );
   return { parts: result };
 }
-
-const startInput = z.strictObject({
-  part: id,
-  text: words(maxForwardedMessageLength),
-  folder: session.optional(),
-  worktree: z.boolean().optional(),
-  baseBranch: branchName(maxBaseNameBytes).optional(),
-  branch: branchName(maxBranchNameBytes).optional(),
-});
 
 const askInput = z
   .strictObject({
@@ -214,7 +212,7 @@ export const missionTools = [
     name: "mission_read",
     title: "Read the project",
     description:
-      "Read the project that this session coordinates or works in: an overview, its goal, rules, parts, decisions, or the files of its memory. Pass next as offset for more.",
+      "Read the project that this session coordinates or works in: an overview, its goal, rules, parts, decisions, or the files of its memory. Each part is a thread, and thread says how it stands now. Pass next as offset for more.",
     input: readInput,
     run: read,
   }),
@@ -222,7 +220,7 @@ export const missionTools = [
     name: "mission_part",
     title: "Change the parts of the project",
     description:
-      "For the coordinator of a project: add parts with a title, or change parts by id. Detail says what done looks like, and note says how it stands in a few words that the person reads. The state is next, working, checking or done; dropped removes the part.",
+      "For the coordinator of a project: write down work before it starts by adding parts with a title, or change parts by id. A thread that you start with a title needs none of this. Detail says what done looks like, and note says how it stands in a few words that the person reads. The state is next, working, checking or done; dropped removes the part.",
     input: z.strictObject({ parts: z.array(changedPart).min(1).max(20) }),
     run: changeParts,
   }),
@@ -254,7 +252,7 @@ export const missionTools = [
     }),
     run(server, caller, { what, instead = "", undo = "", differs, part }) {
       const mission = server.missions.coordinated(caller);
-      const clean = (text: string) => cutString(server.scrub(caller, text), missionLimits.decision);
+      const clean = (text: string) => plainText(server, caller, text, missionLimits.decision);
       const decision = server.missions.decide(mission.id, {
         what: clean(what),
         instead: clean(instead),
@@ -280,33 +278,7 @@ export const missionTools = [
       return { file, characters: clean === null ? null : Array.from(clean).length };
     },
   }),
-  tool({
-    name: "mission_start_session",
-    title: "Start a session for a part",
-    description:
-      "For the coordinator of a project: start a session for a part, with its task as the first message. It gets the goal, rules and memory by itself. It uses the agent and model that the person chose for the project, and at most your permissions. Refused while as many sessions run as the person allows. You are woken when it ends or needs something.",
-    input: startInput,
-    askFirst: true,
-    async run(server, caller, { part, folder, ...input }, signal, log, started) {
-      const place = server.missions.reserve(caller, part, folder);
-      let sent = false;
-      try {
-        const result = await startSession(
-          server,
-          caller,
-          { ...input, ...place.worker, project: place.folder, title: place.part.title },
-          signal,
-          log,
-          started,
-          { place },
-        );
-        sent = "sent" in result && result.sent;
-        return result;
-      } finally {
-        place.release(sent);
-      }
-    },
-  }),
+  ...threadTools,
   tool({
     name: "mission_ask",
     title: "Ask the person of the project",
@@ -319,7 +291,7 @@ export const missionTools = [
         server.missions.closeAsk(mission.id, close);
         return { closed: close };
       }
-      const clean = (value: string, max: number) => cutString(server.scrub(caller, value), max);
+      const clean = (value: string, max: number) => plainText(server, caller, value, max);
       const ask = server.missions.ask(mission.id, {
         kind,
         text: clean(text!, missionLimits.ask),
@@ -344,7 +316,7 @@ export const missionTools = [
     }),
     run(server, caller, { how, next = [], checked }) {
       const mission = server.missions.coordinated(caller);
-      const clean = (value: string, max: number) => cutString(server.scrub(caller, value), max);
+      const clean = (value: string, max: number) => plainText(server, caller, value, max);
       server.missions.reach(
         mission.id,
         clean(how, missionLimits.reached),
@@ -358,7 +330,7 @@ export const missionTools = [
     name: "mission_tell",
     title: "Tell the coordinator",
     description:
-      "For a session that works on a part of a project: send a short word to the coordinator, such as a question or a finding that others need, without ending your turn. It reads what you write last by itself.",
+      "For a thread of a project: send a short word to the coordinator, such as a question or a finding that others need, without ending your turn. It reads what you write last by itself.",
     input: z.strictObject({ text: words(maxReportLength) }),
     run(server, caller, { text }) {
       server.missions.tell(caller, server.scrub(caller, text));

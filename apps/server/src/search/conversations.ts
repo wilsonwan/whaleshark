@@ -61,6 +61,19 @@ export class Conversations {
     return new Set(rows.map((row) => String(row.id)));
   }
 
+  /** The coordinator and the threads of a mission, with all their subagents. */
+  sessionsOfMission(mission: string): Set<string> {
+    const rows = this.#db
+      .prepare(
+        `WITH RECURSIVE own (id) AS (
+          SELECT session FROM mission_sessions WHERE mission = ?
+          UNION SELECT s.id FROM own JOIN sessions s ON s.parent_id = own.id
+        ) SELECT id FROM own`,
+      )
+      .all(mission);
+    return new Set(rows.map((row) => String(row.id)));
+  }
+
   /** Every session, the most recently active first. */
   sessions(): StoredSession[] {
     return this.#sessions.all().map((row) => ({

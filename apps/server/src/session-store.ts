@@ -26,6 +26,7 @@ import {
   readAwaySession,
   maxPlanSteps,
   worktreeStateSchema,
+  type Forwarded,
   type PermissionMode,
   type PlanStep,
   type SessionContext,
@@ -37,6 +38,7 @@ import {
 
 import type { ConversationPoint } from "./adapter.ts";
 import type { WentBack } from "./going-back/store.ts";
+import { readForwarded } from "./missions/passed-on.ts";
 import { LinkStore, linkColumns, pullSummaries } from "./link-store.ts";
 
 export type EarlierAgent = NonNullable<SessionEntity["data"]["earlierAgents"]>[number];
@@ -166,6 +168,10 @@ export interface QueuedEntry {
   schedule?: string;
   scheduledBy?: string;
   origin?: { session: string; ceiling: PermissionMode; hops: number };
+  /** The coordinator of a project passed on the words of the person. */
+  forwarded?: Forwarded;
+  /** It is only for the turn that runs, and goes when that turn ends without it. */
+  passing?: true;
 }
 
 /** A stored item: its JSON, with what the server reads without parsing it. */
@@ -436,6 +442,9 @@ function queuedEntry(row: Record<string, unknown>): QueuedEntry {
       hops: Number(row.hops),
     };
   }
+  const forwarded = readForwarded(row.forwarded);
+  if (forwarded) entry.forwarded = forwarded;
+  if (row.passing !== null) entry.passing = true;
   return entry;
 }
 
@@ -577,7 +586,9 @@ export class SessionStore {
       "SELECT seq, id, rev, open, body FROM timeline_items WHERE session_id = ? AND id = ?",
     );
     const queueRows = `at, coalesce(sender, sender_away) AS sender, ceiling, hops, schedule_id, job_id, watch_number,
-      (SELECT value FROM settings WHERE name = 'queue-revision:' || json_array(session_id,id)) AS revision
+      (SELECT value FROM settings WHERE name = 'queue-revision:' || json_array(session_id,id)) AS revision,
+      (SELECT value FROM settings WHERE name = 'queue-forwarded:' || json_array(session_id,id)) AS forwarded,
+      (SELECT value FROM settings WHERE name = 'queue-passing:' || json_array(session_id,id)) AS passing
       FROM queue_entries WHERE session_id = ? ORDER BY position`;
     this.#queue = db.prepare(`SELECT id, kind, ${queueRows}`);
     this.#queueTexts = db.prepare(`SELECT id, kind, text, ${queueRows}`);
@@ -1058,6 +1069,17 @@ export class SessionStore {
       entry.job ?? null,
       entry.watch ?? null,
     );
+    if (entry.forwarded)
+      this.#mark(queueForwardedKey(sessionId, entry.id), JSON.stringify(entry.forwarded));
+    if (entry.passing) this.#mark(queuePassingKey(sessionId, entry.id), "true");
+  }
+
+  #mark(name: string, value: string) {
+    this.db.prepare("INSERT OR REPLACE INTO settings (name,value) VALUES (?,?)").run(name, value);
+  }
+
+  #unmark(name: string): boolean {
+    return this.db.prepare("DELETE FROM settings WHERE name = ?").run(name).changes !== 0;
   }
 
   saveQueueLinks(session: string, id: string, links: QuoteLink[]) {
@@ -1115,6 +1137,12 @@ export class SessionStore {
     const links = this.#takeQueueLinks(sessionId, id);
     const kept = links ? editedQuotes(this.entryText(sessionId, id), links, text, quotes) : quotes;
     if (kept?.length) this.saveQueueLinks(sessionId, id, kept);
+    if (this.#unmark(queueForwardedKey(sessionId, id)))
+      this.db
+        .prepare(
+          "UPDATE queue_entries SET sender = NULL, ceiling = NULL, hops = NULL WHERE session_id = ? AND id = ?",
+        )
+        .run(sessionId, id);
     this.db
       .prepare(
         "UPDATE queue_entries SET text = ?, sender = CASE WHEN ceiling IS NOT NULL THEN sender END, schedule_id = NULL, job_id = NULL, watch_number = NULL WHERE session_id = ? AND id = ?",
@@ -1154,7 +1182,9 @@ export class SessionStore {
   removeEntry(sessionId: string, id: string) {
     this.#deleteEntry.run(sessionId, id);
     this.#clearEmptyDelay(sessionId);
-    this.db.prepare("DELETE FROM settings WHERE name = ?").run(queueRevisionKey(sessionId, id));
+    this.#unmark(queueRevisionKey(sessionId, id));
+    this.#unmark(queueForwardedKey(sessionId, id));
+    this.#unmark(queuePassingKey(sessionId, id));
     this.#bumpQueue.run(sessionId);
     return this.#takeQueueLinks(sessionId, id);
   }
@@ -1162,9 +1192,11 @@ export class SessionStore {
   /**
    * Returns steers to the front as follow-ups, holding those still awaiting a receipt, in the order
    * they were sent, and grows its queue version. It returns their ids, and changes nothing when
-   * there are none.
+   * there are none. Those that were only for the turn that ended are removed.
    */
   steersToFront(sessionId: string): string[] {
+    for (const { id, passing } of this.queue(sessionId))
+      if (passing) this.removeEntry(sessionId, id);
     const queue = this.queue(sessionId);
     const steering = (entry: QueuedEntry) => entry.kind === "steer" || entry.kind === "pending";
     const steers = queue.filter(steering);
@@ -1462,6 +1494,14 @@ export class SessionStore {
 
 function queueRevisionKey(session: string, id: string) {
   return "queue-revision:" + JSON.stringify([session, id]);
+}
+
+function queueForwardedKey(session: string, id: string) {
+  return "queue-forwarded:" + JSON.stringify([session, id]);
+}
+
+function queuePassingKey(session: string, id: string) {
+  return "queue-passing:" + JSON.stringify([session, id]);
 }
 
 function queueLinksKey(session: string, id: string) {

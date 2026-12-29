@@ -7,6 +7,7 @@ import {
   type MissionAsk,
   type MissionDecision,
   type MissionPart,
+  type MissionThread,
   type Params,
   type Result,
 } from "@whaleshark/protocol";
@@ -27,6 +28,8 @@ export interface MockMission {
   resolvedByPerson?: readonly string[];
   /** What the project keeps for its threads. */
   library?: readonly MockFile[];
+  /** Names the threads as a server does that knows them, each with what differs from its part. */
+  named?: Readonly<Record<string, Partial<MissionThread>>>;
 }
 
 const plannedParts = ({ parts = [], turnedDown = {} }: MockMission) =>
@@ -57,34 +60,40 @@ function changeThread(
   return { turnedDown: dismissed ? { ...others, [thread]: now } : others };
 }
 
+function threadOf(
+  { mission, turnedDown = {}, resolvedByPerson = [] }: MockMission,
+  part: MissionPart,
+): MissionThread {
+  const isDone = part.state === "done";
+  const turnedDownAt = turnedDown[part.id];
+  return {
+    mission: mission.id,
+    title: part.title,
+    state: isDone
+      ? "resolved"
+      : turnedDownAt !== undefined
+        ? "archived"
+        : part.session === null
+          ? "suggested"
+          : "idle",
+    since: turnedDownAt ?? part.updatedAt,
+    session: part.session,
+    about: part.session === null ? part.detail.slice(0, maxThreadAboutLength) : "",
+    origin: "coordinator",
+    resolvedAt: isDone ? part.updatedAt : null,
+    resolvedBy: isDone ? (resolvedByPerson.includes(part.id) ? "person" : "coordinator") : null,
+    createdAt: part.updatedAt,
+  };
+}
+
 function threadsOf(
-  { mission, parts = [], turnedDown = {}, resolvedByPerson = [] }: MockMission,
-  { before = parts.length + 1, limit = missionLimits.threads }: Params<"missions.threads">,
+  one: MockMission,
+  { before, limit = missionLimits.threads }: Params<"missions.threads">,
 ): Result<"missions.threads"> {
-  const first = Math.max(0, before - 1 - limit);
-  const shown = parts.slice(first, before - 1).map((part) => {
-    const isDone = part.state === "done";
-    const turnedDownAt = turnedDown[part.id];
-    return {
-      id: part.id,
-      mission: mission.id,
-      title: part.title,
-      state: isDone
-        ? "resolved"
-        : turnedDownAt !== undefined
-          ? "archived"
-          : part.session === null
-            ? "suggested"
-            : "idle",
-      since: turnedDownAt ?? part.updatedAt,
-      session: part.session,
-      about: part.session === null ? part.detail.slice(0, maxThreadAboutLength) : "",
-      origin: "coordinator",
-      resolvedAt: isDone ? part.updatedAt : null,
-      resolvedBy: isDone ? (resolvedByPerson.includes(part.id) ? "person" : "coordinator") : null,
-      createdAt: part.updatedAt,
-    };
-  });
+  const parts = one.parts ?? [];
+  const end = before === undefined ? parts.length : before - 1;
+  const first = Math.max(0, end - limit);
+  const shown = parts.slice(first, end).map((part) => ({ id: part.id, ...threadOf(one, part) }));
   return { threads: shown.reverse(), next: first > 0 ? first + 1 : null };
 }
 
@@ -129,6 +138,22 @@ function usedBy(
     others: others ? usageOf(others) : null,
     pricesAsOf: "2026-07-01",
     overridden: 0,
+  };
+}
+
+/** The name stands in for a goal until there is one, and a private folder stays the first. */
+function withStandIns(
+  { standIn, folders: [first] }: Mission,
+  { goal, folders, ...fields }: Partial<Mission>,
+): Partial<Mission> {
+  const name = standIn?.includes("goal") ? fields.title : undefined;
+  const left = goal === undefined ? standIn : standIn?.filter((word) => word !== "goal");
+  const own = standIn?.includes("folder") && first !== undefined ? [first] : [];
+  return {
+    ...fields,
+    ...((goal ?? name) !== undefined && { goal: goal ?? name }),
+    ...(folders && { folders: [...new Set([...own, ...folders])] }),
+    standIn: left?.length ? left : undefined,
   };
 }
 
@@ -230,6 +255,15 @@ export function mockMissions(given: readonly MockMission[] = [], libraries = moc
           library: libraries.of(id)!.state(),
         },
       },
+      ...(one.named ? (one.parts ?? []) : []).map((part) => ({
+        kind: "mission-thread" as const,
+        id: part.id,
+        seq: ++sequence,
+        data:
+          archivedAt === null
+            ? { ...threadOf(one, part), ...one.named![part.id] }
+            : { removed: true as const },
+      })),
     ]);
   }
 
@@ -242,12 +276,17 @@ export function mockMissions(given: readonly MockMission[] = [], libraries = moc
 
   function answer(method: MissionMethod, params: Params<MissionMethod>): object | undefined {
     if (method === "missions.create") {
-      const { mode: _, ...fields } = params as Params<"missions.create">;
+      const { mode: _, goal, folders, ...fields } = params as Params<"missions.create">;
+      const standIn = [...(goal ? [] : ["goal"]), ...(folders ? [] : ["folder"])];
+      const begins = held.size === 0 && standIn.length < 2;
       const mission: Mission = {
-        endless: false,
+        endless: !goal,
         maxSessions: 4,
         rules: "",
         ...fields,
+        goal: goal ?? fields.title,
+        folders: folders ?? ["without-folder"],
+        ...(standIn.length && { standIn, opening: begins ? "begins" : "waits" }),
         id: String(++sequence).padStart(22, "0"),
         notify: defaultMissionNotices,
         state: "working",
@@ -285,7 +324,7 @@ export function mockMissions(given: readonly MockMission[] = [], libraries = moc
         return usedBy(one, params as Params<"missions.usage">);
       case "missions.update": {
         const { id: _, ifUnchanged: __, ...fields } = params as Params<"missions.update">;
-        return change(one, fields);
+        return change(one, withStandIns(one.mission, fields));
       }
       case "missions.archive": {
         const { archived } = params as Params<"missions.archive">;

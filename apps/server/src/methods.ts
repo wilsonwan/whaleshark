@@ -13,9 +13,11 @@ import {
   answerAttachmentsFeature,
   grownItemsFeature,
   quickRepliesFeature,
+  usageChoiceFeature,
   quickReplyDefault,
   maxFilePageBytes,
   sessionSearchFeature,
+  missionNamesFeature,
   privateFilesFeature,
   maxTimelineSubscriptions,
   newProjectsFolder,
@@ -68,6 +70,7 @@ import {
   privateProject,
   privateFiles,
   checkFileDeletion,
+  checkFolderRemoval,
   clearPrivateFolder,
   startWithoutFolder,
   restorePrivateFolder,
@@ -165,6 +168,7 @@ import { planForClient } from "./usage/plan-for-client.ts";
 import { PlanLimits } from "./usage/limits.ts";
 import { usageReport } from "./usage/report.ts";
 import { NativeHistory, conversationRoot } from "./usage/native.ts";
+import { usageSources } from "./usage/sources.ts";
 import { projectPlaces } from "./project-places.ts";
 import { holdsSomethingToTrust } from "./to-trust.ts";
 import { systemFiles } from "./files-system.ts";
@@ -452,6 +456,14 @@ function serverHandlers(
       if (params.updateAgents !== undefined) setups.daily.schedule();
       if (params.keepAwake !== undefined) awake?.update();
       if (params.keepRecord !== undefined) record.keep(params.keepRecord);
+      if (params.usageSources !== undefined) {
+        const after = params.usageSources;
+        for (const agent of Object.keys({ ...before.usageSources, ...after })) {
+          if (after[agent] === true || after[agent] === before.usageSources?.[agent]) continue;
+          sessions.usage.native?.forget(agent);
+          limits.refuse(agent);
+        }
+      }
       parts.machine.setDisplay({ name: params.displayName, icon: params.displayIcon });
       if (params.agentPreferences !== undefined) {
         variables.prune();
@@ -588,7 +600,9 @@ function serverHandlers(
     clock: sessionClock,
     log: parts.log,
   });
+  const usageAnswer = (agent: string) => settings.values.usageSources?.[agent];
   const limits = new PlanLimits({
+    answer: usageAnswer,
     adapters: options.adapters,
     check: (adapter) => checks.get(adapter),
     environment: () => environments.get(),
@@ -822,6 +836,8 @@ function serverHandlers(
     forgetBrief: (id) => missions.forgetBrief(id),
     cancelReopening: (id) => missions.cancelReopening(id),
     finishNews: (id, done) => missions.finishNews(id, done),
+    toldTurn: (id) => missions.toldTurn(id),
+    leaving: (id, from, returns) => missions.leaving(id, from, returns),
     asked: (id, by) => missions.asked(id, by),
     archived: (id) => {
       browser.withdraw(id);
@@ -849,11 +865,17 @@ function serverHandlers(
     }),
   });
   let guests: Guests | undefined;
-  sessions.usage.native = new NativeHistory(parts.home, process.env, async (agent) => {
-    if (!options.adapters.some((a) => a.id === agent && a.cli !== undefined)) return [];
-    const env = { ...(await environments.get()), ...storeVariables(agent).env };
-    return stores(agent, env).locations.keys();
-  });
+  const usageHistory = new NativeHistory(
+    parts.home,
+    process.env,
+    async (agent) => {
+      if (!options.adapters.some((a) => a.id === agent && a.cli !== undefined)) return [];
+      const env = { ...(await environments.get()), ...storeVariables(agent).env };
+      return stores(agent, env).locations.keys();
+    },
+    usageAnswer,
+  );
+  sessions.usage.native = usageHistory;
   const browser = new BrowserShares(sessions, sessionClock);
   const visuals = new VisualChecks(sessionClock);
   const forwards = new PortForwards({
@@ -1681,7 +1703,12 @@ function serverHandlers(
       project: clientProject(
         await (
           params.session
-            ? movePrivateFolder(params.session, params, projects, sessions, folders)
+            ? movePrivateFolder(params.session, params, projects, sessions, folders).then(
+                (project) => {
+                  missions.folderChanged(project.id);
+                  return project;
+                },
+              )
             : createProject(params, {
                 home: parts.home,
                 folders,
@@ -1705,7 +1732,7 @@ function serverHandlers(
         db: parts.db,
         folders,
         usual: projectsFolder(),
-        history: (sessions.usage.native ??= new NativeHistory()),
+        history: usageHistory,
         projects: projects.list(),
       }),
     "projects.toTrust": async ({ project }) => {
@@ -1891,6 +1918,7 @@ function serverHandlers(
       if (
         params.answer.kind === "question" &&
         params.answer.answers?.some((answer) => answer.attachments?.length) &&
+        !activeSender(params) &&
         !call?.features?.includes(answerAttachmentsFeature)
       )
         throw new MethodError(
@@ -1974,7 +2002,12 @@ function serverHandlers(
     "usage.limits": async (params, call) => {
       const { agents } = await limits.list(params.refresh, call.transfers);
       return {
-        agents: agents.map((entry) => planForClient(entry, params.includeScopedCredits)),
+        agents: agents.map((entry) =>
+          planForClient(entry, {
+            includeScopedCredits: params.includeScopedCredits,
+            takesChoice: call.features?.includes(usageChoiceFeature),
+          }),
+        ),
       };
     },
     "usage.spendReset": async (params, call) =>
@@ -1986,8 +2019,18 @@ function serverHandlers(
           params.resetId,
           call.transfers,
         ),
-        params.handle !== undefined,
+        {
+          includeScopedCredits: params.handle !== undefined,
+          takesChoice: call.features?.includes(usageChoiceFeature),
+        },
       ),
+    "usage.sources": () =>
+      usageSources({
+        adapters: options.adapters,
+        settings: settings.values,
+        history: usageHistory,
+        check: (adapter) => checks.get(adapter),
+      }),
     "usage.report": (params) => usageReport(sessions.usage, params, settings.values.priceOverrides),
     "settings.follow": ({ names }) => {
       settings.follow(names);
@@ -2026,6 +2069,7 @@ function serverHandlers(
     },
     "projects.removal": ({ id }) => removals.preview(id),
     "projects.remove": ({ id, sessions }) => {
+      checkFolderRemoval(parts.db, privateProject(parts.dataDir, projects.get(id)));
       transfers?.removeProject(id);
       return removals.remove(id, sessions).finally(() => search.refresh());
     },
@@ -2108,6 +2152,7 @@ function serverHandlers(
     "git.status": (params) => git.status(params),
     "git.diff": (params) => git.diff(params),
     "git.commits": (params) => git.commits(params),
+    "git.whitespaceOnly": (params) => git.whitespaceOnly(params),
     "git.baseFiles": (params) => git.baseFiles(params),
     "git.stage": (params) => gitWriter.stage(params),
     "git.unstage": (params) => gitWriter.unstage(params),
@@ -2227,7 +2272,8 @@ function serverHandlers(
       }
     },
     ...pullWrites,
-    "missions.create": (params) => missions.create(params),
+    "missions.create": (params, call) =>
+      missions.create(params, call.features?.includes(missionNamesFeature)),
     "missions.update": (params) => missions.update(params),
     "missions.get": (params) => missions.get(params),
     "missions.threads": (params) => missions.threads(params),

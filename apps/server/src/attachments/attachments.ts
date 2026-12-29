@@ -351,6 +351,55 @@ export class Attachments implements SessionAttachments {
   }
 
   /**
+   * The ids of files that were sent, for one more message. A file that waits with another message is
+   * copied, as a file waits with one message only. `copies` copies each one, for a message that may
+   * have to wait.
+   */
+  again(
+    files: readonly Pick<Attachment, "id" | "name">[],
+    takes: AdapterCapabilities,
+    copies = false,
+  ): string[] {
+    const found = files.map(({ id, name }) => {
+      const stored = this.#store.get(id);
+      if (!stored || !this.#isStoredFile(stored, true))
+        throw new CopyError(errorCode.notFound, `The file “${name}” is no longer stored`);
+      const isTaken = { image: takes.images, file: takes.files, audio: takes.audio }[stored.kind];
+      if (!isTaken)
+        throw new CopyError(
+          errorCode.unsupported,
+          `The agent does not take files such as “${name}” here`,
+        );
+      return stored;
+    });
+    const ids: string[] = [];
+    try {
+      for (const file of found)
+        ids.push(copies || file.state === "queued" ? this.#copyStored(file) : file.id);
+      return ids;
+    } catch (error) {
+      this.discard(ids);
+      throw error;
+    }
+  }
+
+  #copyStored(attachment: StoredAttachment): string {
+    const copy = { ...this.#described(attachment), id: randomUUID() };
+    const partial = join(this.#folder, copy.id + partialSuffix);
+    this.#makeRoom(copy.size);
+    const fd = this.#createPartial(partial);
+    try {
+      writeBytes(fd, readFileSync(join(this.#folder, attachment.id, attachment.file)), this.#write);
+    } catch (error) {
+      bestEffort(() => closeSync(fd));
+      this.#removePath(partial);
+      throw this.#writeError(error);
+    }
+    this.#storePending(copy, fd, partial);
+    return copy.id;
+  }
+
+  /**
    * Starts an upload: it registers the transfer before it returns, and resolves once all `size`
    * bytes are stored. It fails at once when a limit does not hold or the transfer is open, and
    * later when the bytes break a limit, time runs out or the file cannot be written.

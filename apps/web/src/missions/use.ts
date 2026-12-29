@@ -11,7 +11,8 @@ import {
 import type { ProofItem } from "../timeline";
 import type { MissionDetail, MissionRow, Missions } from "../sessions";
 import { coordinatorOf, projectOf, useProjectActions, type Project } from "./acts";
-import { standingsIn, threadsOf, works, type Thread } from "./threads";
+import { threadBoard } from "./thread-board";
+import { standingsIn, works, type Thread } from "./threads";
 
 export interface ListedMission extends MissionRow {
   machine: string;
@@ -22,7 +23,14 @@ function useStores() {
   const stores = useMachineStores((source) => source.missions);
   const [, changed] = useReducer((count: number) => count + 1, 0);
   useEffect(() => {
-    const stops = stores.map(({ store }) => store.subscribe(changed));
+    const stops = stores.map(({ store }) => {
+      let shown = store.missions();
+      return store.subscribe(() => {
+        if (store.missions() === shown) return;
+        shown = store.missions();
+        changed();
+      });
+    });
     changed();
     return () => {
       for (const stop of stops) stop();
@@ -36,26 +44,31 @@ export type WaitingSession = Session & { state: "needs-you" };
 export const waits = (session: Session): session is WaitingSession =>
   session.state === "needs-you" && session.archivedAt === null;
 
-const keyOf = (machine: string, id: string) => `${machine}/${id}`;
+/** Tells the projects of every computer apart. */
+export const keyOf = (machine: string, id: string) => `${machine}/${id}`;
 
 /**
  * The sessions that wait for the person and that a session of a mission started on another
  * computer, by the computer and the id of the mission. The server of the mission does not count them.
  */
-function useWaitingAway(): ReadonlyMap<string, readonly WaitingSession[]> {
+export function waitingAway(
+  sessions: readonly Session[] = [],
+): ReadonlyMap<string, readonly WaitingSession[]> {
+  const tree = families(sessions);
+  const found = new Map<string, WaitingSession[]>();
+  for (const session of sessions) {
+    if (session.mission || !waits(session)) continue;
+    const owner = ownerOf(session, tree);
+    if (owner?.kind !== "mission") continue;
+    const key = keyOf(owner.session.machine, owner.id);
+    found.set(key, [...(found.get(key) ?? []), session]);
+  }
+  return found;
+}
+
+function useWaitingAway() {
   const sessions = useSourceState()?.sessions;
-  return useMemo(() => {
-    const tree = families(sessions);
-    const found = new Map<string, WaitingSession[]>();
-    for (const session of sessions ?? []) {
-      if (session.mission || !waits(session)) continue;
-      const owner = ownerOf(session, tree);
-      if (owner?.kind !== "mission") continue;
-      const key = keyOf(owner.session.machine, owner.id);
-      found.set(key, [...(found.get(key) ?? []), session]);
-    }
-    return found;
-  }, [sessions]);
+  return useMemo(() => waitingAway(sessions), [sessions]);
 }
 
 const none: readonly WaitingSession[] = [];
@@ -102,8 +115,8 @@ export function useMission(id: string): ShownMission | undefined {
   const store = useSource().missions;
   const snapshot = useSyncExternalStore(
     store?.subscribe ?? nothing,
-    () => store?.snapshot(),
-    () => store?.snapshot(),
+    () => store?.missions(),
+    () => store?.missions(),
   );
   useEffect(() => store?.follow(id), [store, id]);
   const row = snapshot?.rows.get(id);
@@ -193,22 +206,10 @@ export function useSessionsOf(machine: string) {
   }, [whole, sessions, machine]);
 }
 
-/** The threads of a mission. One that did not change stays the same object. */
-export function useThreads(detail: MissionDetail, machine: string): readonly Thread[] {
-  const state = useSourceState();
-  const whole = useWhole(machine);
-  const { sessions, projects } = state ?? {};
-  const isRead =
-    projects?.some((row) => row.machine === machine) ||
-    sessions?.some((row) => row.machine === machine);
-  const [before, keep] = useState<readonly Thread[]>([]);
-  const threads = useMemo(() => {
-    const { mission, parts, asks } = detail;
-    const rows = isRead ? sessions : undefined;
-    return threadsOf({ mission, parts, asks, machine, whole, sessions: rows }, before);
-  }, [detail, machine, whole, sessions, isRead, before]);
-  if (threads !== before) keep(threads);
-  return threads;
+/** The threads of a project. One that did not change stays the same object. */
+export function useThreads(machine: string, mission: string): readonly Thread[] {
+  const board = threadBoard(useSource(), machine, mission);
+  return useSyncExternalStore(board.subscribe, board.threads, board.threads);
 }
 
 /** The card of finished work that an item is, when it is among the newest of its session. */

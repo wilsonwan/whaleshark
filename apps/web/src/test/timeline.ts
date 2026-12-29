@@ -11,6 +11,8 @@ import type {
 import type { TimelineListener } from "../sessions";
 import { T0 } from "./sessions";
 
+export { pageSize } from "../timeline/model";
+
 /*
   Each takes its `seq`, and its `rev` defaults to the same.
 */

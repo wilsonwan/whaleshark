@@ -137,6 +137,7 @@ import io.github.wilsonwan.whaleshark.protocol.SavedSettings
 import io.github.wilsonwan.whaleshark.protocol.SessionMethods
 import io.github.wilsonwan.whaleshark.protocol.TERMINAL_READ
 import io.github.wilsonwan.whaleshark.protocol.TerminalOutput
+import io.github.wilsonwan.whaleshark.protocol.USAGE_CHOICE
 import io.github.wilsonwan.whaleshark.protocol.VisualCheck
 import io.github.wilsonwan.whaleshark.protocol.VisualChecks
 import io.github.wilsonwan.whaleshark.protocol.Webhooks
@@ -278,6 +279,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         AGENT_FIELDS,
         CHANGED_SETTINGS,
         CHANGED_QUICK_REPLIES,
+        USAGE_CHOICE,
         GITHUB_SIGN_IN,
         GITHUB_TOOL,
         "forge-confirmation",

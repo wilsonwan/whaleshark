@@ -117,6 +117,68 @@ test("skips newer texts outside the project before counting search candidates", 
   expect(searcher.find("build", "q").places).toMatchObject([{ session: "older" }]);
 });
 
+const shop = "S".repeat(22);
+const other = "O".repeat(22);
+
+function mission(id: string) {
+  db.prepare("INSERT INTO missions VALUES (?, '{}', 'open', NULL, 0, 0, 1, 1, NULL)").run(id);
+}
+
+function inMission(missionId: string, id: string, part: string | null = null) {
+  session(id);
+  db.prepare(
+    "INSERT INTO mission_sessions (session, mission, part, state) VALUES (?, ?, ?, '')",
+  ).run(id, missionId, part);
+}
+
+function subagent(id: string, parent: string) {
+  session(id);
+  db.prepare("UPDATE sessions SET parent_id = ? WHERE id = ?").run(parent, id);
+}
+
+const inShop = (query: string, project?: string) =>
+  searcher
+    .find(query, project, shop)
+    .places.map((place) => place.session)
+    .sort();
+
+test("finds words in every session of a mission, whatever others said since", () => {
+  mission(shop);
+  mission(other);
+  inMission(shop, "coordinator");
+  inMission(shop, "earlier", "part");
+  inMission(shop, "thread", "part");
+  inMission(shop, "archived", "old part");
+  db.exec("UPDATE sessions SET archived_at = 1 WHERE id = 'archived'");
+  subagent("helper", "thread");
+  subagent("helper of helper", "helper");
+  inMission(other, "elsewhere", "part");
+  const own = ["archived", "coordinator", "earlier", "helper", "helper of helper", "thread"];
+  for (const id of [...own, "elsewhere"]) write(id, user("The price is wrong"));
+  for (let i = 0; i < 60; i++) {
+    session(`person ${i}`);
+    write(`person ${i}`, user("The price is right"));
+  }
+
+  expect(places("price")).toHaveLength(50);
+  expect(inShop("price")).toEqual(own);
+  db.prepare("UPDATE missions SET archived_at = 1 WHERE id = ?").run(shop);
+  expect(inShop("price")).toEqual(own);
+  expect(searcher.find("price", undefined, "N".repeat(22)).places).toEqual([]);
+});
+
+test("finds only what is in both the mission and the project", () => {
+  db.exec("INSERT INTO projects (id, name, path) VALUES ('q', 'other', '/other')");
+  mission(shop);
+  inMission(shop, "here", "one");
+  inMission(shop, "there", "two");
+  session("alone");
+  db.exec("UPDATE sessions SET project_id = 'q' WHERE id IN ('there', 'alone')");
+  for (const id of ["here", "there", "alone"]) write(id, user("price"));
+  expect(inShop("price", "q")).toEqual(["there"]);
+  expect(inShop("price", "nowhere")).toEqual([]);
+});
+
 test("finds the newest place of each session, newest first, archived ones too", () => {
   session("a");
   session("b");

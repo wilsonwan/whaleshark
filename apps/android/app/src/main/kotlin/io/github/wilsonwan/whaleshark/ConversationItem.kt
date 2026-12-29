@@ -98,6 +98,7 @@ internal fun ConversationItem(
         when (val content = item.content) {
             is ItemContent.User -> {
                 UserText(content, item.id, subagents)
+                content.forwarded?.let { PassedOnLine(it.note) }
                 if (quickReply != null)
                     Selectable(Modifier.align(Alignment.End)) { QuickReplyLine(quickReply) }
             }
@@ -274,7 +275,8 @@ internal fun UserText(
     bare: Boolean = false,
 ) {
     val watch = message.watchAuthor()
-    val origin = message.from?.let { senderOf(it, sessions) }
+    val origin =
+        if (message.forwarded == null) message.from?.let { senderOf(it, sessions) } else null
     val sender = origin?.let { revealHidden("From ${it.name}").text }
     val author =
         when (message.automatic) {
@@ -289,7 +291,8 @@ internal fun UserText(
         remember(message, watch == null, author == null) {
             when {
                 watch != null -> SentText(emptyList(), revealHidden(message.text.forgePlain()).text)
-                author != null -> SentText(emptyList(), revealHidden(message.text).text)
+                author != null ->
+                    SentText(emptyList(), revealHidden(message.text.withThreadTitles()).text)
                 notes != null -> SentText(emptyList(), "")
                 else -> message.text.sentText(message.quotes)
             }
@@ -411,8 +414,9 @@ internal fun UserText(
     BoxWithConstraints(Modifier.fillMaxWidth(), Alignment.CenterEnd) {
         Box(Modifier.widthIn(max = maxWidth * WIDEST_MESSAGE)) {
             val actions = LocalMessageActions.current
-            val prompt = author == null && message.automatic == null
-            if (actions != null && id != null && author == null)
+            val own = author == null && message.forwarded == null
+            val prompt = own && message.automatic == null
+            if (actions != null && id != null && own)
                 OwnMessageMenu(id, message, actions, prompt) { Body() }
             else if (message.text.isEmpty()) Body() else Copyable(message.text, prompt) { Body() }
         }

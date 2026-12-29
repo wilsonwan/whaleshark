@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import { basename } from "node:path";
-import { NativeHistory } from "./native.ts";
 import type { DatabaseSync } from "node:sqlite";
 import { setImmediate } from "node:timers/promises";
 import { errorCode, type ParsedParams, type PriceRow, type Result } from "@whaleshark/protocol";
@@ -206,8 +205,7 @@ export async function usageReport(
   if (project && !db.prepare("SELECT 1 FROM projects WHERE id = ?").get(project)) {
     throw new MethodError(errorCode.notFound, "There is no such folder.");
   }
-  const native =
-    params.scope === "all" ? await (history.native ??= new NativeHistory()).snapshot() : undefined;
+  const native = params.scope === "all" ? await history.native?.snapshot() : undefined;
   const deadline = now() + 5000;
   let revision = history.revision;
   const price = prices(overrides);

@@ -1210,6 +1210,7 @@ const settings = (seq: number, defaultPermissionMode: string, defaultProjectTrus
     keepRecord: true,
     updateByItself: true,
     priceOverrides,
+    usageSources: { fake: true, codex: false },
   },
 });
 
@@ -2022,6 +2023,18 @@ const mission = {
   archivedAt: null,
 };
 const { notify: _, ...olderMission } = mission;
+const namedMission = {
+  ...mission,
+  title: "Kites",
+  icon: "",
+  color: undefined,
+  goal: "Kites",
+  endless: true,
+  folders: [apiId],
+  coordinator: missionWorker,
+  standIn: ["goal", "folder"],
+  opening: "waits",
+};
 const missionDecision = {
   id: "Zx8Cv7Bn6Ma5Sd4Fg3Hj2K",
   what: "Orders are kept for ten years",
@@ -2261,8 +2274,9 @@ export const missionExamples = {
         coordinator: missionWorker,
         worker: missionWorker,
       },
+      { title: "Kites", icon: "", coordinator: missionWorker, worker: missionWorker },
     ],
-    result: [{ mission }],
+    result: [{ mission }, { mission: namedMission }],
   },
   "missions.update": {
     params: [
@@ -3594,6 +3608,11 @@ const settingsUpdate = {
     { updateByItself: false },
     { onlyModels: { fake: ["fake-small", "fake-large"], other: [] } },
     { onlyModels: {} },
+    {
+      usageSources: { claudecode: true, pi: false },
+      changed: { usageSources: ["claudecode", "pi"] },
+    },
+    { usageSources: {} },
     { priceOverrides },
     { priceOverrides: [] },
   ],
@@ -3904,7 +3923,7 @@ const goingBackExamples = {
 };
 
 const sessionsSearch = {
-  params: [{ query: "failing test" }, { query: "天気" }],
+  params: [{ query: "failing test" }, { query: "天気" }, { query: "price", mission: missionId }],
   result: [
     {
       epoch,
@@ -4372,6 +4391,21 @@ export const itemExamples: readonly unknown[] = [
   { ...envelope(1), kind: "user", text: "", attachments: [emptyFile] },
   { ...envelope(1), kind: "user", text: "", attachments: [recording] },
   { ...envelope(1), kind: "user", text: "Run the tests", from: { session: otherSessionId } },
+  {
+    ...envelope(1),
+    kind: "user",
+    text: "Make the heading blue",
+    from: { session: otherSessionId },
+    forwarded: {},
+  },
+  {
+    ...envelope(1),
+    kind: "user",
+    text: " As in this picture:\n\n- blue\n- larger ",
+    from: { session: otherSessionId },
+    forwarded: { note: "The heading is in `src/header.ts`." },
+    attachments: [screenshot],
+  },
   { ...envelope(2, 4), kind: "thinking", text: "The browser lists folders.", streaming: false },
   {
     ...envelope(3, 9),
@@ -5174,7 +5208,39 @@ const reading = {
   message: null,
   spendReset: true,
 };
-const usageLimits = { params: [{}, { refresh: true }], result: [{ agents: [reading] }] };
+const usageLimits = {
+  params: [{}, { refresh: true }],
+  result: [
+    { agents: [reading] },
+    {
+      agents: [
+        { ...reading, spendReset: false, choice: "no" },
+        {
+          agent: "codex",
+          state: "missing",
+          limits: null,
+          readAt: null,
+          message: null,
+          spendReset: false,
+          choice: "open",
+        },
+      ],
+    },
+  ],
+};
+const usageSources = {
+  params: [{}],
+  result: [
+    {
+      agents: [
+        { agent: "claudecode", name: "Claude Code", history: true, limits: true },
+        { agent: "pi", name: "Pi", history: true, limits: false },
+        { agent: "copilot", name: "GitHub Copilot", history: false, limits: true },
+      ],
+    },
+    { agents: [] },
+  ],
+};
 const usageSpendReset = {
   params: [{ agent: "fake", accountKey: "a".repeat(64), resetId: "r".repeat(32) }],
   result: [{ ...reading, limits: { ...reading.limits, banked: 1 } }],
@@ -7810,6 +7876,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("usage.limits", 1780, usageLimits.params),
     ...requests("usage.spendReset", 1782, usageSpendReset.params),
     ...requests("usage.report", 1370, usageReport.params),
+    ...requests("usage.sources", 1380, usageSources.params),
     ...requests("sessions.worktree", 1100, sessionsWorktree.params),
     ...requests("worktrees.check", 1110, worktreesCheck.params),
     ...requests("worktrees.remove", 1120, worktreesRemove.params),
@@ -8045,6 +8112,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(1782, usageSpendReset.result),
     refusal(1783, "failed", "The agent has no banked resets"),
     ...replies(1370, usageReport.result),
+    ...replies(1380, usageSources.result),
     refusal(1211, "page_removed", "This page was removed to make room."),
     ...attachmentRefusals,
     ...replies(1100, sessionsWorktree.result),
@@ -8438,6 +8506,17 @@ const gitBaseFiles = {
       more: false,
     },
     { base: null, files: [], more: false },
+  ],
+};
+
+const gitWhitespaceOnly = {
+  params: [
+    { target: { session: sessionId }, side: "unstaged" },
+    { target: { project: apiId }, side: "commit", commit: "a".repeat(40) },
+  ],
+  result: [
+    { paths: ["src/app.ts", "src/logger.ts"], more: false },
+    { paths: [], more: true },
   ],
 };
 
@@ -9153,6 +9232,7 @@ export const methodExamples: Record<
     ],
   },
   "git.baseFiles": gitBaseFiles,
+  "git.whitespaceOnly": gitWhitespaceOnly,
   "git.stage": gitStage,
   "git.unstage": gitUnstage,
   "git.commit": gitCommit,
@@ -9259,6 +9339,7 @@ export const methodExamples: Record<
   "usage.limits": usageLimits,
   "usage.spendReset": usageSpendReset,
   "usage.report": usageReport,
+  "usage.sources": usageSources,
   ...forgeWriteExamples,
   ...oauthExamples,
   "sessions.moveToWorktree": moveToWorktree,

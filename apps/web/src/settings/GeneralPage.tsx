@@ -1,3 +1,4 @@
+import { ChangeSettings } from "./ChangeSettings";
 import { ColourThemes } from "./ColourThemes";
 import { savedSettings } from "@whaleshark/protocol";
 import { useSavedSetting } from "../saved-settings";
@@ -76,6 +77,7 @@ export function GeneralPage() {
         <PixelSetting setting="messageTextSize" name="Message size" />
         <PixelSetting setting="codeTextSize" name="Code size" />
       </SettingsGroup>
+      <ChangeSettings />
       <ConversationSettings />
       <SettingsGroup title="Sidebar">
         <SidebarEntriesSetting />

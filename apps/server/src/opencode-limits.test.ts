@@ -44,6 +44,7 @@ function setup(scenario = "normal") {
   const adapter = openCodeAdapter({ locate: () => openCodeStandIn(scenario), clock });
   const env = { HOME: home, OPENCODE_CONFIG: "private", OPENCODE_PTY_HANDOFF: "private" };
   const cache = new PlanLimits({
+    answer: () => true,
     clock,
     adapters: [adapter],
     environment: async () => env,

@@ -12,6 +12,7 @@ import io.github.wilsonwan.whaleshark.protocol.ForgeTab
 import io.github.wilsonwan.whaleshark.saved.KeptFilter
 import io.github.wilsonwan.whaleshark.saved.Settings
 import io.github.wilsonwan.whaleshark.saved.SharedSettings
+import io.github.wilsonwan.whaleshark.theme.ChangeColours
 import io.github.wilsonwan.whaleshark.theme.ColourThemes
 import io.github.wilsonwan.whaleshark.theme.readTheme
 import kotlinx.coroutines.CoroutineDispatcher
@@ -60,13 +61,28 @@ internal class PhoneSettings(
                     }
                     .toMap()
             },
+            changeColours(),
         )
+
+    private fun changeColours() =
+        ChangeColours.entries.first { it.word == shared[Settings.changesColours] }
 
     var colours by mutableStateOf(themes())
         private set
 
     fun chooseColour(dark: Boolean, id: String) {
         shared[if (dark) Settings.darkTheme else Settings.lightTheme] = id
+    }
+
+    fun choose(changes: ChangeColours) {
+        shared[Settings.changesColours] = changes.word
+    }
+
+    var changesStart by mutableStateOf(shared[Settings.changesStart])
+        private set
+
+    fun startChanges(start: String) {
+        shared[Settings.changesStart] = start
     }
 
     var theme by mutableStateOf(Theme.SYSTEM)
@@ -97,6 +113,8 @@ internal class PhoneSettings(
                 Settings.lightTheme.name ->
                     colours = colours.copy(light = shared[Settings.lightTheme])
                 Settings.darkTheme.name -> colours = colours.copy(dark = shared[Settings.darkTheme])
+                Settings.changesColours.name -> colours = colours.copy(changes = changeColours())
+                Settings.changesStart.name -> changesStart = shared[Settings.changesStart]
                 Settings.issueFilters.name -> issueFilters = shared[Settings.issueFilters]
                 Settings.pullRequestFilters.name ->
                     pullRequestFilters = shared[Settings.pullRequestFilters]

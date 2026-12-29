@@ -11,7 +11,7 @@ import { sampleDirectory, mockMcp, mockDiscovery } from "../mcp/mock";
 import { sampleReport } from "../usage/sample-report";
 import { sampleDiagnostics } from "../diagnostics";
 import { families, runningBelow } from "./subagents";
-import { mockUsage } from "../usage/mock-usage";
+import { mockUsage, sampleUsageSources } from "../usage/mock-usage";
 import { canRun } from "../new-session/choose";
 import { noSwitchMode, switchBlock, switchMode } from "./agent-switch";
 import { mockClones } from "./mock-clones";
@@ -48,6 +48,7 @@ import {
   type ProjectRemoval,
   type Result,
   type SessionLinks,
+  type UsageSource,
   entryPath,
 } from "@whaleshark/protocol";
 import { agentRunning } from "./current";
@@ -114,7 +115,7 @@ import {
 import { moved } from "../ui/reorder";
 import { putBack, removedFrom, type Removed } from "./queue-order";
 import { mockUploads, sampleCommands, sampleMatches, sampleSkills } from "./mock-inputs";
-import type { SearchInside } from "./conversation-search";
+import { placesWithin, type SearchInside } from "./conversation-search";
 import { moving, type ContextFigure, type Project, type Session, type SessionState } from "./model";
 import {
   alreadySentText,
@@ -241,6 +242,8 @@ export interface MockOptions {
   /** The agents a session can be started with. The sample agents unless a test gives its own. */
   agents?: readonly Agent[];
   models?: Readonly<Record<string, readonly Model[]>>;
+  /** What Usage can read outside Whaleshark. */
+  usageSources?: readonly UsageSource[];
   /** Absent, the source cannot sign in to GitHub. */
   forgeSignIn?: ForgeSignInSource;
   /** What GitHub answers about the repositories of the signed-in person. */
@@ -332,6 +335,7 @@ export const sampleSettings: MachineSettings = {
   agentPreferences: {},
   onlyModels: {},
   quickReplies: {},
+  usageSources: Object.fromEntries(sampleUsageSources.map(({ agent }) => [agent, true])),
   promptSuggestions: true,
   archiveAfterMerge: "off",
   keepAwake: true,
@@ -1243,7 +1247,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     return Promise.resolve(options.gate?.("search archived", null)).then(search);
   }
 
-  const searchInside: SearchInside = (text, answer) => {
+  const searchInside: SearchInside = (text, answer, within) => {
     const whose = { computer: "", name: "" };
     const word = text.trim().toLowerCase();
     let stopped = false;
@@ -1251,7 +1255,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     void Promise.resolve(options.gate?.("search inside", null)).then((refused) => {
       if (stopped) return;
       if (refused) return answer({ ...whose, state: "failed" });
-      const places = [...state.sessions, ...allArchived()].flatMap((session) => {
+      const every = [...state.sessions, ...allArchived()];
+      const found = every.flatMap((session) => {
         const item = (timelines.get(session.id)?.items ?? []).findLast(
           (item): item is Extract<TimelineItem, { kind: "user" | "agent" }> =>
             (item.kind === "user" || item.kind === "agent") &&
@@ -1266,6 +1271,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         ].filter((piece) => piece.text);
         return [{ session, seq: item.seq, time: item.time, line }];
       });
+      const places = within ? placesWithin(found, every, within.mission) : found;
       giveOut(places.map((place) => place.session).filter((row) => row.archivedAt !== null));
       answer({ ...whose, state: "found", complete: true, places });
     });
@@ -2392,7 +2398,10 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       return done;
     },
     setAgentSecret,
-    ...mockUsage(agents),
+    ...mockUsage(agents, {
+      sources: options.usageSources,
+      answers: () => state.settings?.usageSources,
+    }),
     computerUse: () =>
       Promise.resolve(ok({ lowDisk: false, lowMemory: false, sessions: [], other: {} })),
     diagnostics: ({ range }) =>

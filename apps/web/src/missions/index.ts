@@ -1,4 +1,14 @@
 export { openById } from "./act";
+export { MissionIcon } from "./Icon";
+export { MissionFound, ThreadFound } from "./SearchRows";
+export { findMissions, findWithin, type KnownMission, type KnownThread } from "./search";
+export {
+  missionChoices,
+  missionIn,
+  type MissionWithin,
+  useMissionSearch,
+  useMissionWithin,
+} from "./use-search";
 export { MissionMenu } from "./MissionMenu";
 export { MissionOf } from "./MissionOf";
 export { MissionTitle } from "./MissionTitle";
@@ -10,3 +20,10 @@ export { ProjectPane } from "./ProjectPane";
 export type { DrawThread } from "./ThreadPane";
 export { type ListedProject, useHasMission, useWaitsInMission } from "./use";
 export { AgentLine, agentIn, unable, useStartingAgent } from "./AgentLine";
+export { ChatThreadsContext, useChatThreads } from "./chat-threads";
+export { FirstThreads } from "./FirstThreads";
+export { ThreadCard } from "./ThreadCard";
+export { Bubble, type CurveTo, lineButton, LineRow, ThreadButton } from "./ThreadLine";
+export { ThreadLink } from "./ThreadLink";
+export { useCoordinator } from "./use-coordinator";
+export type { ThreadNote } from "./thread-note";

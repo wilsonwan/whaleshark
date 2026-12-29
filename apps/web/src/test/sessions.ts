@@ -12,6 +12,7 @@ import type {
 import { requestOf } from "./requests";
 
 export { createMockSource, type ItemDraft };
+export { olderPageDelay } from "../sessions/mock";
 
 export const minute = 60_000;
 export const hour = 60 * minute;

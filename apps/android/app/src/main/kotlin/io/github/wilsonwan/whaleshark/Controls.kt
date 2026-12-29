@@ -219,6 +219,7 @@ internal fun NavRow(
     detailLines: Int = 2,
     detailColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     titleLines: Int = 2,
+    quiet: Boolean = false,
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -230,7 +231,7 @@ internal fun NavRow(
             .testTag(tag)
             .then(if (selected) Modifier.semantics { this.selected = true } else Modifier),
         color = if (selected) colors.surfaceBright else Color.Transparent,
-        contentColor = if (enabled) colors.onSurface else colors.onSurfaceVariant,
+        contentColor = if (enabled && !quiet) colors.onSurface else colors.onSurfaceVariant,
     ) {
         Row(
             Modifier.heightIn(min = 56.dp).padding(horizontal = 12.dp, vertical = 8.dp),

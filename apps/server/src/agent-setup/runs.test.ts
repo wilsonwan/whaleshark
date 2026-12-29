@@ -916,6 +916,7 @@ test("a changed provider reaches every connection and the open sessions, and a l
   const told = () =>
     other.sent.filter((m) => m.type === "event" && m.name === "agents.modelsChanged");
   state = "signed-out";
+  await request(other, "settings.update", { usageSources: { a: true } });
   const usage = () => request(other, "usage.limits", { refresh: true });
   expect((await usage()).agents).toContainEqual(
     expect.objectContaining({ agent: "a", state: "failed" }),
@@ -942,6 +943,9 @@ test.each(["sign-in", "variables", "secret"])(
   async (change) => {
     state = "signed-out";
     const peer = connect();
+    await request(peer, "settings.update", {
+      usageSources: Object.fromEntries(adapters.map((adapter) => [adapter.id, true])),
+    });
     const read = () => request(peer, "usage.limits", { refresh: true });
     expect(await read()).toMatchObject({
       agents: expect.arrayContaining([expect.objectContaining({ agent: "a", state: "failed" })]),

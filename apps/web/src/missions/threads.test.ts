@@ -379,6 +379,7 @@ const thread = (id: string, state: Thread["state"], fields: Partial<Thread> = {}
   session: id,
   line: "",
   failed: false,
+  stopped: false,
   looks: false,
   unread: false,
   pinned: false,

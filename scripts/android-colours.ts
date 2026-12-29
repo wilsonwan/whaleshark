@@ -58,6 +58,7 @@ export function themeExamples() {
         theme,
         builtIn: builtIns.includes(item),
         tokens,
+        blueAndOrange: item === original ? undefined : derive(item, "blue-orange").tokens,
         terminal,
         palette: terminalColours(adjusted, adjusted.background),
       };

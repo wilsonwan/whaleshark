@@ -15,6 +15,7 @@ import { TestClock, MemoryProcesses, testAttachments, testPages } from "./test-s
 import { resolveReset } from "./usage/continuations.ts";
 import { PlanLimits, normaliseLimits, nextLimitObservation } from "./usage/limits.ts";
 import {
+  allowUsage,
   connect,
   dataDir,
   folder,
@@ -56,6 +57,7 @@ function setup(status: AgentCheck = { state: "ready", version: codexStandInVersi
   const env = { HOME: home };
   const adapter = codexAdapter({ clock, locate: () => codexStandIn(codexStandInVersion) });
   const cache = new PlanLimits({
+    answer: () => true,
     clock,
     adapters: [adapter],
     environment: async () => env,
@@ -68,6 +70,7 @@ function setup(status: AgentCheck = { state: "ready", version: codexStandInVersi
 test("reads in isolation alongside a session, spends once and reads afresh", async () => {
   await start("codex", { TMPDIR: home });
   const peer = await connect();
+  await allowUsage(peer, "codex");
   const session = await startSession(peer, "codex");
   await turn(peer, session, "usage");
   const threads = readdirSync(state("threads"));

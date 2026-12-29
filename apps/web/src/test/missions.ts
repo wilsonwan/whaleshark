@@ -83,8 +83,9 @@ export function friends(now = Date.now()) {
     session("mine", { title: "Tidy the settings page", state: "done" }),
   ];
   const thread = (id: string, title: string) => ({ id: idOf(id), session: id, title });
+  const turn = { model: null, effort: null };
   const chat: ItemDraft[] = [
-    { id: "y1", kind: "user", text: "Start with the hub.", time: now - day },
+    { id: "y1", kind: "user", text: "Start with the hub.", turn, time: now - day },
     {
       id: "y2",
       kind: "agent",
@@ -94,7 +95,18 @@ export function friends(now = Date.now()) {
       streaming: false,
       time: now - day + minute,
     },
-    { id: "t1", kind: "user", text: "How far is the hub?", time: ago(50) },
+    {
+      id: "y3",
+      kind: "threads",
+      act: "started",
+      threads: [
+        thread("windows", "Windows installer"),
+        thread("laptop", "Laptop between two networks"),
+        thread("pairing", "Pairing a phone"),
+      ],
+      time: now - day + 2 * minute,
+    },
+    { id: "t1", kind: "user", text: "How far is the hub?", turn, time: ago(50) },
     {
       id: "t2",
       kind: "agent",

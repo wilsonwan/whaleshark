@@ -440,6 +440,7 @@ class DirectoryTest {
                         "worktreeIdleDays":14,
                         "updateByItself":false,
                         "updateAgents":true,
+                        "usageSources":{"codex":true,"pi":false},
                         "onlyHere":["branchPrefix","later"],"later":1}""",
                     )
                 )
@@ -465,6 +466,7 @@ class DirectoryTest {
                 updateByItself = false,
                 updateAgents = true,
                 onlyHere = setOf(FollowedSetting.BRANCH_PREFIX),
+                usageSources = mapOf("codex" to true, "pi" to false),
             ),
             full,
         )

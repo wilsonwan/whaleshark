@@ -137,6 +137,11 @@ describe("Markdown", () => {
     expect(within(unsafe).queryByRole("link")).toBeNull();
     expect(unsafe.textContent).toBe("run docs data");
 
+    const thread = markdown(String.raw`Look at [Blue \[big\]](thread:766izfh9qBxFkaLASMFc1w).`);
+    expect(within(thread).queryByRole("link")).toBeNull();
+    expect(within(thread).queryByRole("button")).toBeNull();
+    expect(thread.textContent).toBe("Look at Blue [big].");
+
     const images = markdown(
       "![A chart](https://example.com/c.png) ![](https://example.com/d.png) ![local](a.png)",
     );

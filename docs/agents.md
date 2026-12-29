@@ -128,6 +128,17 @@ the model could not be set.
 
 What a new session starts with is in **Settings**, then **Sessions**, as **Agent and model**.
 
+## Usage outside Whaleshark
+
+**Usage** can also count what an agent did without Whaleshark, and show the limits of your plan. It
+[asks you first](what-stays-private.md#what-usage-reads-from-your-agents). To change your answer, open
+the agent in **Settings**, then **Agents**, and turn **Usage outside Whaleshark** on or off. On the
+phone it is on the page of the agent too. Each computer has its own switch.
+
+The switch says what Whaleshark would read: saved conversations, plan limits or both. Sessions in
+Whaleshark always count. The switch is not there when the agent has neither, or when the server is an
+older one.
+
 ## Permission modes
 
 The permission mode says how much an agent may do without asking you.

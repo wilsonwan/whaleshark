@@ -48,6 +48,7 @@ const storedButNoSetting = [
   "apps/web/src/sessions/issue-link.ts",
   "apps/web/src/shell/tool-tabs.ts",
   "apps/web/src/timeline/ReaderControls.tsx",
+  "apps/web/src/timeline/seen-places.ts",
 ];
 
 const maxWorkers = resolveCiMaxWorkers(process.env);

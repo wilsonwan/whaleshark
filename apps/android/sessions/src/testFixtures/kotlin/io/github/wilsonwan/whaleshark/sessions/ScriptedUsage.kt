@@ -50,6 +50,19 @@ class ScriptedUsage {
         }
     }
 
+    /** What each agent keeps outside Whaleshark: its id, its name, conversations and limits. */
+    var outside: List<JsonObject> = emptyList()
+
+    fun outside(agent: String, name: String, history: Boolean = true, limits: Boolean = true) =
+        buildJsonObject {
+            put("agent", agent)
+            put("name", name)
+            put("history", history)
+            put("limits", limits)
+        }
+
+    internal fun sources() = buildJsonObject { put("agents", JsonArray(outside)) }
+
     fun figures(
         input: Long = 0,
         output: Long = 0,

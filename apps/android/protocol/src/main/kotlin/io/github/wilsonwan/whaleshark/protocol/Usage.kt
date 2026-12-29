@@ -129,6 +129,12 @@ enum class LimitState {
     WAITING,
 }
 
+/** Why the limits of an agent are not asked for: nobody answered whether they may be, or no. */
+enum class LimitChoice {
+    OPEN,
+    NO,
+}
+
 data class AgentLimits(
     val agent: String,
     val state: LimitState,
@@ -137,6 +143,19 @@ data class AgentLimits(
     val message: String?,
     val spendReset: Boolean = false,
     val resetId: String? = null,
+    /** Null with a yes, for an agent without limits, and from an older server. */
+    val choice: LimitChoice? = null,
+)
+
+/**
+ * What a server could read of an agent outside Whaleshark: the conversations it saved by itself in
+ * [history], and the [limits] of its plan.
+ */
+data class OutsideUsage(
+    val agent: String,
+    val name: String,
+    val history: Boolean,
+    val limits: Boolean,
 )
 
 private val digits = Regex("[1-9][0-9]*")
@@ -280,9 +299,20 @@ internal fun readAgentLimits(f: Fields) =
         f.orNull("message") { v, p -> readText(v, p, 400) },
         "spendReset" in f.json && f.boolean("spendReset"),
         f.optional("resetId", ::readResetId),
+        f.optional("choice") { _, _ -> f.enum<LimitChoice>("choice") },
     )
 
 internal fun readUsageLimits(f: Fields) = f.list("agents", read = ::readAgentLimits)
+
+internal fun readUsageSources(f: Fields) =
+    f.list("agents", max = Limits.MAX_AGENTS) {
+        OutsideUsage(
+            it.agent("agent"),
+            it.text("name", Limits.MAX_AGENT_TEXT_LENGTH),
+            it.boolean("history"),
+            it.boolean("limits"),
+        )
+    }
 
 /**
  * The usage between [since] and [until], in milliseconds since the epoch, with a trend point at
@@ -321,6 +351,9 @@ fun usageLimits(refresh: Boolean = false, scoped: Boolean = false) =
             if (scoped) put("includeScopedCredits", true)
         },
     )
+
+/** What the server could read outside Whaleshark. Only for one that announces [USAGE_CHOICE]. */
+fun usageSources() = SessionCall(SessionMethods.usageSources, buildJsonObject {})
 
 const val RESET_ID = "reset-id"
 

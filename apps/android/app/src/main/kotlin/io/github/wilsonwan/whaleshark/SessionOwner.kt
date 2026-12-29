@@ -26,6 +26,9 @@ internal const val OF_PROJECT = "Project"
 internal fun DirectorySnapshot.ownerOf(id: String): SessionOwner? =
     missionOf(id) ?: runOf(id)?.takeUnless { it.kept }
 
+/** The id of a project is its own only within its connection. */
+internal data class MissionAt(val connection: String, val mission: String)
+
 private const val MAX_COMPUTERS = 8
 
 /**
@@ -65,10 +68,19 @@ internal data class SessionsAcross(
         return null
     }
 
+    private fun eldest(at: SessionAt) = above(at)?.lastOrNull() ?: at
+
     /** What [at] belongs to: that of the eldest session above it, on whatever computer that is. */
     fun ownerOf(at: SessionAt): SessionOwner? {
-        val eldest = above(at)?.lastOrNull() ?: at
+        val eldest = eldest(at)
         return directories[eldest.connection]?.ownerOf(eldest.session)
+    }
+
+    /** The project that [at] belongs to, also through a session of another computer. */
+    fun missionOf(at: SessionAt): MissionAt? {
+        val eldest = eldest(at)
+        val of = directories[eldest.connection]?.missionOf(eldest.session) ?: return null
+        return MissionAt(eldest.connection, of.mission)
     }
 }
 

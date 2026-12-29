@@ -1,8 +1,9 @@
-import { renameSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { renameSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { Folders } from "./folders.ts";
-import { movePrivateFolder, startWithoutFolder } from "./private-folders.ts";
+import { MissionStore, newId } from "./missions/store.ts";
+import { cleanPrivateFolders, movePrivateFolder, startWithoutFolder } from "./private-folders.ts";
 import { sender } from "./sessions.ts";
 import { setup, tick } from "./sessions-test-support.ts";
 import {
@@ -102,6 +103,53 @@ test("a child working in the folder prevents the move until it finishes", async 
   report({ type: "turn-ended", outcome: "done" });
   await tick();
   expect((await move()).path).toBe(join(folder, "Notes"));
+});
+
+test("the cleanup after quiet days leaves the folder of a project alone", async () => {
+  const { session, sessions, projects, db } = moving();
+  const other = startWithoutFolder(dataDir, projects, sessions, {
+    project: "no-folder",
+    agent: "test",
+  });
+  const own = session.data.project;
+  const agent = { agent: "test", model: null, thinkingLevel: null };
+  new MissionStore(db).save({
+    id: newId(),
+    title: "Kites",
+    icon: "",
+    goal: "Kites",
+    endless: true,
+    folders: [own],
+    coordinator: agent,
+    worker: agent,
+    maxSessions: 1,
+    rules: "",
+    state: "working",
+    reached: null,
+    seenAt: 1,
+    toldAt: 1,
+    createdAt: 1,
+    updatedAt: 1,
+    archivedAt: 1,
+  });
+  for (const { id } of [session, other.session])
+    await sessions.archive({ session: id, archived: true });
+  cleanPrivateFolders(db, projects, Number.MAX_SAFE_INTEGER, 14);
+  expect(existsSync(projects.get(own)!.path)).toBe(true);
+  expect(existsSync(projects.get(other.session.data.project)!.path)).toBe(false);
+});
+
+test("a session that cannot start leaves no private folder", () => {
+  const { projects, sessions } = moving();
+  const before = projects.list().length;
+  vi.spyOn(sessions, "start").mockImplementation(() => {
+    throw new Error("The disk is full");
+  });
+  const begin = () =>
+    startWithoutFolder(dataDir, projects, sessions, { project: "no-folder", agent: "test" });
+  expect(begin).toThrow("The disk is full");
+  expect(projects.list()).toHaveLength(before);
+  expect(readdirSync(join(dataDir, "without-folder"))).toHaveLength(1);
 });
 
 vi.setConfig({ testTimeout: 60_000 });

@@ -99,7 +99,8 @@ test("the sessions of a project are only inside it, and it says when it needs th
   await user.click(entry);
   expect(view()).toEqual({ kind: "mission", machine: "local", id: missionId });
   expect(await screen.findByText("14 of 19 done")).toBeTruthy();
-  expect(await screen.findByText("Laptop between two networks")).toBeTruthy();
+  const pane = within(screen.getByRole("complementary", { name: "Project pane" }));
+  expect(await pane.findByText("Laptop between two networks")).toBeTruthy();
 });
 
 test("a large project shows its open parts, and a line of one session leaves the chat alone", async () => {
@@ -176,7 +177,7 @@ test("the chat holds what was said, and folds reports and the days before", asyn
   await user.click(button("Yesterday and before · 2 messages"));
   expect(await screen.findByText("Start with the hub.")).toBeTruthy();
   expect(screen.queryByText(/200 computers joined/)).toBeNull();
-  await user.click(button("3 sessions reported · 2 parts merged · 1 decision"));
+  await user.click(button("2 threads"));
   expect(await screen.findByText(/200 computers joined/)).toBeTruthy();
 });
 
@@ -944,7 +945,7 @@ test("a new line of one session draws one of 200 rows again", async () => {
   expect(signs).toHaveBeenCalledTimes(1);
 });
 
-test("the chat says in plain lines which threads were started and written to", async () => {
+test("the chat has a line for each thread that was started and written to", async () => {
   const { sample, mission } = friends();
   const { chat } = sample.timelines;
   const thread = { id: "hidden".padEnd(22, "_"), session: null, title: "One\u202eTwo" };
@@ -957,11 +958,10 @@ test("the chat says in plain lines which threads were started and written to", a
   } satisfies ItemDraft;
   const timelines = { ...sample.timelines, chat: [...chat, odd] };
   await open({ source: createMockSource({ ...sample, timelines }, { missions: [mission] }) });
-  const started = await screen.findByText("Started a thread: Invite a friend by link");
-  expect(screen.getByText("Wrote to a thread: Laptop between two networks")).toBeTruthy();
-  expect(started.closest("button, a")).toBeNull();
+  await screen.findByRole("button", { name: /^Started the thread Invite a friend by link, / });
+  expect(button("Wrote to the thread Laptop between two networks, Working")).toBeTruthy();
   const mark = document.querySelector("[data-hidden-character='U+202E']");
-  expect(mark?.parentElement?.textContent).toBe("Thread: One\u202eTwo");
+  expect(mark?.parentElement?.textContent).toBe("One\u202eTwo");
 });
 
 test("a project without threads says where they will be", async () => {

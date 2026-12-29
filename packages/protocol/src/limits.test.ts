@@ -104,3 +104,18 @@ test("only the server marks a message automatic and only a failure can have a li
     expect(settingsUpdateParamsSchema.safeParse({ [key]: 1 }).success).toBe(false);
   }
 });
+
+test("an entry says when nobody answered or the answer is no", () => {
+  const entry = {
+    agent: "codex",
+    limits: null,
+    spendReset: false,
+    state: "missing",
+    readAt: null,
+    message: null,
+  };
+  for (const choice of ["open", "no"])
+    expect(agentLimitsSchema.parse({ ...entry, choice })).toEqual({ ...entry, choice });
+  expect(agentLimitsSchema.parse(entry)).toEqual(entry);
+  expect(agentLimitsSchema.safeParse({ ...entry, choice: "yes" }).success).toBe(false);
+});

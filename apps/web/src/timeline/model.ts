@@ -3,6 +3,7 @@ import type {
   QuoteLink,
   MissionNews,
   TimelineItem as ProtocolItem,
+  Forwarded,
 } from "@whaleshark/protocol";
 import type { FileChange } from "../diff";
 import type { RequestRecord } from "../requests/model";
@@ -34,6 +35,8 @@ export interface UserMessage extends ItemFields {
   news?: MissionNews;
   text: string;
   from?: { session: string };
+  /** Present when the coordinator of a project passed on what the person wrote. */
+  forwarded?: Forwarded;
   attachments?: readonly Attachment[];
 }
 

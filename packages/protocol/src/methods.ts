@@ -121,6 +121,8 @@ import {
   gitDiffParamsSchema,
   gitDiffResultSchema,
   gitCommitsParamsSchema,
+  gitWhitespaceOnlyParamsSchema,
+  gitWhitespaceOnlyResultSchema,
   gitCommitsResultSchema,
   gitBaseFilesParamsSchema,
   gitBaseFilesResultSchema,
@@ -243,7 +245,12 @@ import {
   usageLimitsResultSchema,
   usageSpendResetParamsSchema,
 } from "./limits.ts";
-import { usageReportParamsSchema, usageReportResultSchema } from "./usage.ts";
+import {
+  usageReportParamsSchema,
+  usageReportResultSchema,
+  usageSourcesParamsSchema,
+  usageSourcesResultSchema,
+} from "./usage.ts";
 import {
   projectsSetWorktreeSettingsParamsSchema,
   projectsSetWorktreeSettingsResultSchema,
@@ -356,6 +363,7 @@ export const methods = {
   "usage.limits": { params: usageLimitsParamsSchema, result: usageLimitsResultSchema },
   "usage.spendReset": { params: usageSpendResetParamsSchema, result: agentLimitsSchema },
   "usage.report": { params: usageReportParamsSchema, result: usageReportResultSchema },
+  "usage.sources": { params: usageSourcesParamsSchema, result: usageSourcesResultSchema },
   /** Newest first. The ids are valid on the server that listed them. */
   "sessions.cli": {
     params: z.object({}),
@@ -512,6 +520,10 @@ export const methods = {
   "git.diff": { params: gitDiffParamsSchema, result: gitDiffResultSchema },
   "git.commits": { params: gitCommitsParamsSchema, result: gitCommitsResultSchema },
   "git.baseFiles": { params: gitBaseFilesParamsSchema, result: gitBaseFilesResultSchema },
+  "git.whitespaceOnly": {
+    params: gitWhitespaceOnlyParamsSchema,
+    result: gitWhitespaceOnlyResultSchema,
+  },
   /** Stages paths of a working folder's repository, or every change in it. */
   "git.stage": { params: gitPathsParamsSchema, result: gitWriteResultSchema },
   /** Returns staged paths, or every staged path, to what the HEAD holds. */

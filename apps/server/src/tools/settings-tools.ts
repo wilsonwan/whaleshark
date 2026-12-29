@@ -92,6 +92,7 @@ const toolAgent = z.strictObject({
 
 const {
   quickReplies: _quickReplies,
+  usageSources: _usageSources,
   keepRecord: _,
   archiveAfterMerge: _archive,
   ...settingsForAgents

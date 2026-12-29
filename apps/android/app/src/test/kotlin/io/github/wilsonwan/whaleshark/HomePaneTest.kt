@@ -12,6 +12,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.MachineIcon
+import io.github.wilsonwan.whaleshark.protocol.MissionThreadState
 import io.github.wilsonwan.whaleshark.protocol.SessionLine
 import io.github.wilsonwan.whaleshark.protocol.SessionLineKind
 import io.github.wilsonwan.whaleshark.protocol.SessionPull
@@ -66,6 +67,9 @@ class HomePaneTest : ShellFixture() {
                             { events += "connection $it" },
                             Starter(false, { events += "start $it" }) {},
                             refresh = Refresh(false) { events += "refresh" },
+                            openMission = { connection, mission, page ->
+                                events += "project $connection $mission $page"
+                            },
                         ),
                         currentTime = { now },
                     )
@@ -354,5 +358,139 @@ class HomePaneTest : ShellFixture() {
         sources.value = listOf(source("saved", project, *rows(42).toTypedArray()))
         tag("session-s20").assertIsDisplayed()
         tag("session-s42").assertDoesNotExist()
+    }
+
+    private val shop =
+        arrayOf(
+            project,
+            "shop" to mission("The new shop", needsYou = 2),
+            "old" to mission("Old shop", archivedAt = 30).copy(session = null),
+            "chat" to session(SessionState.DONE, 50, title = "Plan").of("shop"),
+            "window" to missionThread("shop", "Fix the shop window", session = "worker"),
+            "rules" to missionThread("shop", "Shop rules", MissionThreadState.SUGGESTED),
+            "worker" to session(SessionState.WORKING, 40, title = "Work").of("shop", "window"),
+            "before" to session(SessionState.DONE, 20, title = "Shop try").of("shop", "window"),
+            "mine" to session(SessionState.DONE, 30, title = "Shop notes"),
+        )
+
+    private fun search(words: String) {
+        if (compose.onAllNodesWithTag("search").fetchSemanticsNodes().isNotEmpty()) tap("search")
+        tag("session-search").performTextReplacement(words)
+        compose.waitForIdle()
+        events.clear()
+    }
+
+    private fun inList(name: String): SemanticsNodeInteraction {
+        tag("sessions").performScrollToNode(hasTestTag(name))
+        return tag(name)
+    }
+
+    @Test
+    fun theSearchFindsProjectsAndTheirThreadsAboveTheSessions() {
+        show(source("studio", *shop))
+        search("shop")
+        val order =
+            compose
+                .onAllNodes(hasAnyAncestor(hasTestTag("sessions")) and hasClickAction())
+                .fetchSemanticsNodes()
+                .sortedBy { it.positionInRoot.y }
+                .mapNotNull { it.config.getOrNull(SemanticsProperties.TestTag) }
+        assertEquals(
+            listOf(
+                "found-project-shop",
+                "found-project-old",
+                "found-thread-rules",
+                "session-worker",
+                "session-mine",
+                "session-before",
+            ),
+            order,
+        )
+        for (title in listOf("Projects", "Threads", "Sessions")) compose
+            .onNode(hasText(title) and isHeading())
+            .assertExists()
+        tag("found-project-shop").assert(hasText("2 for you")).assertHeightIsAtLeast(56.dp)
+        tag("found-project-old").assert(hasText("Archived"))
+        tag("found-thread-rules").assert(hasText("The new shop")).assert(hasText("Suggested"))
+        inList("session-worker")
+            .assertContentDescriptionContains("Fix the shop window", substring = true)
+            .assertContentDescriptionContains(", The new shop, agent, Working", substring = true)
+        inList("session-before").assertContentDescriptionContains("The new shop", substring = true)
+        compose.onNodeWithText("The new shop · app", useUnmergedTree = true).assertExists()
+        inList("session-worker").performClick()
+        for (name in
+            listOf("found-project-shop", "found-project-old", "found-thread-rules")) inList(name)
+            .performClick()
+        assertEquals(
+            listOf(
+                "open studio worker",
+                "project studio shop null",
+                "project studio old null",
+                "project studio shop $OVERVIEW",
+            ),
+            events,
+        )
+    }
+
+    @Test
+    fun fiveShowUntilThePersonAsksForAll() {
+        val projects = (1..8).map { "m$it" to mission("Shop $it").copy(updatedAt = it.toLong()) }
+        show(source("studio", project, *projects.toTypedArray()))
+        search("shop")
+        tag("found-project-m8").assertExists()
+        tag("found-project-m3").assertDoesNotExist()
+        inList("all-projects").assertTextEquals("Show all 8").performClick()
+        tag("all-projects").assertDoesNotExist()
+        inList("found-project-m1").assertExists()
+        search("shop ")
+        tag("found-project-m3").assertDoesNotExist()
+        inList("all-projects").assertExists()
+    }
+
+    @Test
+    fun aFolderHidesProjectsAndThreadsThatHaveNotStarted() {
+        show(source("studio", *shop))
+        search("shop")
+        tap("project-project")
+        tag("found-project-shop").assertDoesNotExist()
+        tag("found-thread-rules").assertDoesNotExist()
+        assertEquals(listOf("session-worker", "session-mine", "session-before"), shown())
+    }
+
+    @Test
+    fun aComputerThatNamesNoThreadsShowsThemByTheirSessions() {
+        show(
+            source("studio", *shop.filter { it.second !is EntityData.MissionThread }.toTypedArray())
+        )
+        search("work")
+        compose.onNodeWithText("Threads").assertExists()
+        compose.onNodeWithText("Sessions").assertDoesNotExist()
+        tag("session-worker").assertContentDescriptionContains("The new shop", substring = true)
+    }
+
+    @Test
+    fun aComputerThatIsAwayShowsWhatThePhoneKnows() {
+        val away = MachineState.Reconnecting(0, "offline")
+        show(source("attic", *shop, state = away), source("studio", project))
+        search("shop")
+        tag("found-project-shop").assert(hasText("attic")).performClick()
+        tag("found-thread-rules").assert(hasText("The new shop · attic"))
+        tag("session-worker")
+            .assertContentDescriptionContains("attic is not connected", substring = true)
+        assertEquals(listOf("project attic shop null"), events)
+        search("garden")
+        compose.onNodeWithText("Nothing has “garden” in it", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    @Config(fontScale = 2f)
+    fun theGroupsCanBeUsedWithTheLargestText() {
+        show(source("studio", *shop), source("attic", project))
+        search("shop")
+        for (name in
+            listOf("found-project-shop", "found-project-old", "found-thread-rules")) inList(name)
+            .assertHeightIsAtLeast(56.dp)
+        inList("session-worker").assertHeightIsAtLeast(56.dp)
+        assertControls()
     }
 }

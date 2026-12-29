@@ -69,12 +69,13 @@ internal data class HomeRow(
 
 private val spaces = Regex("\\s+")
 
+internal fun SearchLink.label() = "#$number ${title.oneLine()}".trimEnd()
+
 internal fun HomeRow.match(query: String, extended: Boolean): HomeRow? {
     if (!extended) return takeIf { row.title.contains(query, ignoreCase = true) }
     val search = row.session.search
     val branch = search?.branch
     val links = search?.links.orEmpty()
-    fun SearchLink.label() = "#$number ${title.oneLine()}".trimEnd()
     val number = query.removePrefix("#")
     links
         .find { it.number.toString() == number }

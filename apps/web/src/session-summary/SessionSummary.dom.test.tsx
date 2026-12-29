@@ -338,6 +338,44 @@ test.each([14.9, 15])(
   },
 );
 
+test.each(["open", "no", undefined] as const)(
+  "without a limit a button leads to the question only while nobody answered: %s",
+  async (choice) => {
+    const { source, user } = showLimits(50, null);
+    act(
+      () =>
+        void source.updateSettings({ usageSources: choice === "no" ? { claudecode: false } : {} }),
+    );
+    const read = vi.spyOn(source, "usageLimits").mockResolvedValue(
+      ok({
+        agents: [
+          {
+            agent: "claudecode",
+            state: "missing",
+            limits: null,
+            readAt: null,
+            message: null,
+            spendReset: false,
+            choice,
+          },
+        ],
+      }),
+    );
+    await openSession("s1");
+    await waitFor(() => expect(read).toHaveBeenCalled());
+    const button = () => within(card()!).queryByRole("button", { name: "Show plan limits…" });
+    if (choice !== "open") {
+      expect(button()).toBeNull();
+      return;
+    }
+    await waitFor(() => expect(button()).toBeTruthy());
+    await user.click(button()!);
+    expect(
+      (await screen.findByRole("button", { name: "Limits" })).getAttribute("aria-pressed"),
+    ).toBe("true");
+  },
+);
+
 test("Undo uses the session wait even when the tightest account limit resets sooner", async () => {
   useFakeClock();
   const reading = deferred<void>();

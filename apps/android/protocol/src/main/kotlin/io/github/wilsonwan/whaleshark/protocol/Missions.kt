@@ -1,8 +1,10 @@
 package io.github.wilsonwan.whaleshark.protocol
 
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -32,6 +34,9 @@ enum class MissionNotices(val wire: String) {
 private val noticesWord = Regex("[a-z-]{1,32}")
 
 private fun Fields.notices() = optional("notify") { _, _ -> match("notify", noticesWord) }
+
+/** Feature of servers that make a mission from only a name, and say how one began. */
+const val MISSION_NAMES = "mission-names"
 
 /** Every length is in Unicode code points. */
 object MissionLimits {
@@ -108,7 +113,10 @@ data class MissionAgent(
     val thinkingLevel: String? = null,
 )
 
-/** The [folders] are ids of projects of the directory, and the coordinator works in the first. */
+/**
+ * The [folders] are ids of projects of the directory, and the coordinator works in the first. A
+ * server with [MISSION_NAMES] makes a mission from an empty [goal] or without folders too.
+ */
 data class MissionPlan(
     val title: String,
     val icon: String,
@@ -126,6 +134,18 @@ data class MissionPlan(
 /** How the coordinator checked that the goal is reached, and what could come [next]. */
 data class MissionReached(val at: Long, val how: String, val next: List<String>)
 
+/** What the server filled in because the person gave none. */
+enum class StandIn(val wire: String) {
+    GOAL("goal"),
+    FOLDER("folder"),
+}
+
+/** How a mission began. A word this version does not know is read as [WAITS]. */
+enum class MissionOpening(val wire: String) {
+    WAITS("waits"),
+    BEGINS("begins"),
+}
+
 /** All times are in milliseconds since the epoch. */
 data class Mission(
     val id: String,
@@ -140,6 +160,9 @@ data class Mission(
     val archivedAt: Long?,
     /** See [EntityData.Mission.notify]. */
     val notify: String? = null,
+    val standIn: Set<StandIn> = emptySet(),
+    /** Null for a mission whose coordinator began at once, or that is older. */
+    val opening: MissionOpening? = null,
 )
 
 /** A state this version does not know is read as [NEXT]. */
@@ -317,6 +340,16 @@ private fun Fields.agent(key: String): MissionAgent {
     )
 }
 
+private fun Fields.standIn(): Set<StandIn> {
+    val words = (json["standIn"] as? JsonArray).orEmpty().map { (it as? JsonPrimitive)?.content }
+    return StandIn.entries.filter { it.wire in words }.toSet()
+}
+
+private fun Fields.opening() =
+    optional("opening", ::readString)?.let { word ->
+        MissionOpening.entries.find { it.wire == word } ?: MissionOpening.WAITS
+    }
+
 private fun readMission(f: Fields) =
     Mission(
         f.id(),
@@ -345,6 +378,8 @@ private fun readMission(f: Fields) =
         f.count("updatedAt"),
         f.nullable("archivedAt", ::readCount),
         f.notices(),
+        f.standIn(),
+        f.opening(),
     )
 
 private fun readPart(f: Fields): MissionPart {
@@ -480,16 +515,19 @@ object Missions {
             writing,
         )
 
-    /** Makes a mission and its coordinator, which begins at once. */
+    /**
+     * Makes a mission and its coordinator, which begins at once. An empty goal and no folders are
+     * left out, which only a server with [MISSION_NAMES] takes. Without a goal it has no end.
+     */
     fun create(plan: MissionPlan) =
         SessionCall(
             creating,
             buildJsonObject {
                 put("title", plan.title)
                 put("icon", plan.icon)
-                put("goal", plan.goal)
-                put("endless", plan.endless)
-                putFolders(plan.folders)
+                if (plan.goal.isNotEmpty()) put("goal", plan.goal)
+                put("endless", plan.endless || plan.goal.isEmpty())
+                if (plan.folders.isNotEmpty()) putFolders(plan.folders)
                 put("coordinator", plan.coordinator.json())
                 put("worker", plan.worker.json())
                 put("maxSessions", plan.maxSessions)

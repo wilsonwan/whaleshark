@@ -100,6 +100,7 @@ function setup(
   });
   settings.load();
   const limits = new PlanLimits({
+    answer: () => true,
     adapters: [test.adapter],
     check: async () => ({ state: "ready", version: null }),
     environment: async () => ({}),

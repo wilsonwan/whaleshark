@@ -3,12 +3,14 @@ import {
   missionEditsFeature,
   missionLibraryFeature,
   missionLooksFeature,
+  missionNamesFeature,
   missionsFeature,
   missionThreadEditsFeature,
   missionThreadsFeature,
   missionUsageFeature,
   type Entity,
   type missionMethods,
+  type MissionThread,
   type Params,
   type Result,
 } from "@whaleshark/protocol";
@@ -30,6 +32,9 @@ export interface MissionRow {
 /** How many files a mission keeps, and when they last changed. */
 export type LibraryState = NonNullable<MissionRow["data"]["library"]>;
 export type MissionDetail = Result<"missions.get">;
+export interface MissionThreadRow extends MissionThread {
+  seq: number;
+}
 
 export class MissionError extends Error {
   readonly code: string;
@@ -48,9 +53,12 @@ type Edits = NonNullable<Params<"missions.update">["ifUnchanged"]>;
 const comparable = (values: { [Key in keyof Edits]: unknown }, key: keyof Edits) =>
   JSON.stringify(key === "color" ? (values.color ?? "") : values[key]);
 
+const isIncomplete = ({ goal, folders }: Params<"missions.create">) => !goal || !folders;
+
 /** The missions of one computer. The rows come with the directory, and the rest is read when shown. */
 export function createMissions(request: Request) {
   let rows: ReadonlyMap<string, MissionRow> = new Map();
+  let threads: ReadonlyMap<string, MissionThreadRow> = new Map();
   let connection: number | undefined;
   let supported = false;
   let checksEdits = false;
@@ -59,8 +67,8 @@ export function createMissions(request: Request) {
   let hasLooks = false;
   let changesThreads = false;
   let hasLibrary = false;
+  let takesOnlyNames = false;
   let generation = 0;
-  const threads = new Map<string, { seq: number; title: string }>();
   const details = new Map<string, MissionDetail>();
   const failures = new Map<string, string>();
   const reading = new Set<string>();
@@ -69,17 +77,24 @@ export function createMissions(request: Request) {
   const libraries = new Map<string, LibraryState>();
   const libraryListeners = new Set<() => void>();
   const read = () => ({ rows, connection, supported, hasLooks, hasLibrary });
-  let snapshot = read();
+  let missions = read();
+  let snapshot = { ...missions, threads };
+
+  function tell() {
+    snapshot = { ...missions, threads };
+    for (const listener of listeners) listener();
+  }
 
   function publish() {
-    snapshot = read();
-    for (const listener of listeners) listener();
+    missions = read();
+    tell();
   }
 
   function sync(status: ConnectionStatus) {
     checksEdits = hasFeature(status, missionEditsFeature);
     hasThreads = hasFeature(status, missionThreadsFeature);
     hasUsage = hasFeature(status, missionUsageFeature);
+    takesOnlyNames = hasFeature(status, missionNamesFeature);
     const looks = hasFeature(status, missionLooksFeature);
     changesThreads = hasFeature(status, missionThreadEditsFeature);
     const next =
@@ -103,22 +118,29 @@ export function createMissions(request: Request) {
     if (next !== undefined) for (const id of wanted.keys()) void load(id);
   }
 
-  function applyThread({ id, seq, data }: Extract<Entity, { kind: "mission-thread" }>) {
-    if ((threads.get(id)?.seq ?? 0) >= seq) return;
-    if ("removed" in data) threads.delete(id);
-    else threads.set(id, { seq, title: data.title });
+  /** Whether a thread changed. */
+  function applyThreads(entities: readonly Entity[], reset: boolean) {
+    let changed: Map<string, MissionThreadRow> | undefined;
+    if (reset && threads.size) changed = new Map();
+    for (const { kind, id, seq, data } of entities) {
+      if (kind !== "mission-thread") continue;
+      const before = (changed ?? threads).get(id);
+      if (before && before.seq >= seq) continue;
+      changed ??= new Map(threads);
+      if ("removed" in data) changed.delete(id);
+      else changed.set(id, { ...data, seq });
+    }
+    if (changed) threads = changed;
+    return !!changed;
   }
 
   function apply(entities: readonly Entity[], reset = false) {
+    const threadsChanged = applyThreads(entities, reset);
     let changed: Map<string, MissionRow> | undefined;
     let changedFiles = false;
     if (reset && rows.size) changed = new Map();
-    if (reset) {
-      threads.clear();
-      libraries.clear();
-    }
+    if (reset) libraries.clear();
     for (const entity of entities) {
-      if (entity.kind === "mission-thread") applyThread(entity);
       if (entity.kind !== "mission" || !missionIdSchema.safeParse(entity.id).success) continue;
       const before = (changed ?? rows).get(entity.id);
       if (before && before.seq >= entity.seq) continue;
@@ -144,7 +166,7 @@ export function createMissions(request: Request) {
       rows = changed;
       publish();
       for (const id of wanted.keys()) if (isOutdated(id)) void load(id);
-    }
+    } else if (threadsChanged) tell();
     if (changedFiles) for (const listener of libraryListeners) listener();
   }
 
@@ -160,7 +182,10 @@ export function createMissions(request: Request) {
       (method === "missions.threads" && !hasThreads) ||
       (method === "missions.usage" && !hasUsage) ||
       (method === "missions.changeThread" && !changesThreads) ||
-      (method.startsWith("missions.library") && !hasLibrary)
+      (method.startsWith("missions.library") && !hasLibrary) ||
+      (method === "missions.create" &&
+        !takesOnlyNames &&
+        isIncomplete(params as Params<"missions.create">))
     )
       throw new MissionError(tooOld, "unknown_method");
     if (method === "missions.update") {
@@ -224,6 +249,8 @@ export function createMissions(request: Request) {
     sync,
     call,
     snapshot: () => snapshot,
+    /** The snapshot without the threads: the same object for as long as only threads change. */
+    missions: () => missions,
     /** The mission as last read, kept while its connection is away. */
     known: (id: string) => details.get(id),
     /** Whether the mission changed since it was read. */

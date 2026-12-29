@@ -1,10 +1,23 @@
 import { banked } from "./usage";
-import type { AgentLimits } from "@whaleshark/protocol";
+import type { AgentLimits, UsageSource } from "@whaleshark/protocol";
 import { type Agent, type SessionSource, failed, ok } from "../sessions";
+
+export const sampleUsageSources: readonly UsageSource[] = [
+  { agent: "sample-ready", name: "Sample agent", history: true, limits: true },
+  { agent: "sample-careful", name: "Sample agent, no auto mode", history: true, limits: true },
+  { agent: "sample-unknown", name: "Sample agent, state unknown", history: true, limits: false },
+];
 
 export function mockUsage(
   agents: readonly Agent[],
-): Pick<SessionSource, "usageLimits" | "spendReset"> {
+  {
+    sources = sampleUsageSources,
+    answers,
+  }: {
+    sources?: readonly UsageSource[];
+    answers: () => Readonly<Record<string, boolean>> | undefined;
+  },
+): Pick<SessionSource, "usageLimits" | "usageSources" | "spendReset"> {
   const now = Date.now();
   const empty = { limits: null, message: null, readAt: null, spendReset: false };
   const readings: AgentLimits[] = [
@@ -54,8 +67,16 @@ export function mockUsage(
       },
     },
   ];
+  function answered(entry: AgentLimits): AgentLimits {
+    const { agent } = entry;
+    const answer = answers()?.[agent];
+    const isAsked = answers() && sources.some((row) => row.agent === agent && row.limits);
+    if (answer || !isAsked) return { ...entry };
+    return { ...empty, agent, state: "missing", choice: answer === false ? "no" : "open" };
+  }
   return {
-    usageLimits: async () => ok({ agents: readings.map((entry) => ({ ...entry })) }),
+    usageSources: async () => ok(sources),
+    usageLimits: async () => ok({ agents: readings.map(answered) }),
     async spendReset({ agent }) {
       const listed = agents.find((row) => row.id === agent);
       const entry = readings.find((row) => row.agent === agent);

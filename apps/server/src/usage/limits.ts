@@ -18,9 +18,12 @@ import { agentEnvironment, scrubbedError } from "../variables.ts";
 import { cutString } from "../item-size.ts";
 import { MethodError } from "../method-error.ts";
 import { isWithin } from "../timeline.ts";
+import type { UsageAnswer } from "./native.ts";
 
 const minute = 60_000;
 const unavailable = "The agent could not report its plan limits";
+const notAllowed =
+  "Whaleshark may not ask this agent for its plan limits. Turn on Usage outside Whaleshark on the page of the agent, in Settings under Agents.";
 
 function display(text: string, max: number) {
   return cutString(text, max).replace(/\p{Cc}/gu, " ");
@@ -96,7 +99,17 @@ export function startsNewWindow(
   );
 }
 
+/** What running sessions said by themselves, which needs no permission to be shown. */
+interface Reported {
+  plan: string | null;
+  banked: number | null;
+  windows: Map<string, { window: LimitWindow; order: number }>;
+  at: number;
+}
+
 interface Reading {
+  refused: AbortController;
+  reported?: Reported;
   lastRead: number;
   fullReadAt: number | null;
   updates: Map<string, number>;
@@ -125,9 +138,15 @@ function providerRequestId(limits: Limits) {
   ].join("-");
 }
 
+export interface PlanLimitsOptions extends AgentModelsOptions {
+  adapters: readonly AgentAdapter[];
+  /** Only an agent with `true` is asked for its limits. */
+  answer: UsageAnswer;
+}
+
 export class PlanLimits {
   #offers = new WeakMap<object, Map<string, string>>();
-  #options: AgentModelsOptions;
+  #options: PlanLimitsOptions;
   #agents: readonly AgentAdapter[];
   #readings = new Map<string, Reading>();
   #spending = new Set<string>();
@@ -137,7 +156,7 @@ export class PlanLimits {
   #closed = false;
   #running = new Set<Promise<void>>();
 
-  constructor(options: AgentModelsOptions & { adapters: readonly AgentAdapter[] }) {
+  constructor(options: PlanLimitsOptions) {
     this.#options = options;
     this.#agents = options.adapters.slice(0, maxAgents);
     for (const adapter of this.#agents) this.#reset(adapter);
@@ -148,8 +167,34 @@ export class PlanLimits {
     if (adapter) this.#reset(adapter, true);
   }
 
+  /** Drops what the agent's program said, and stops asking it. What sessions reported stays. */
+  refuse(agent: string) {
+    const adapter = this.#agents.find((item) => item.id === agent);
+    const reading = this.#readings.get(agent);
+    if (!adapter || !reading) return;
+    reading.refused.abort();
+    this.#reset(adapter);
+    const { reported } = reading;
+    if (!reported) return;
+    const next = this.#readings.get(agent)!;
+    const windows = [...reported.windows.values()];
+    next.reported = reported;
+    next.updates = new Map(windows.map(({ window, order }) => [window.id, order]));
+    next.value = {
+      ...next.value,
+      state: "ok",
+      limits: {
+        plan: reported.plan,
+        banked: reported.banked,
+        windows: windows.map(({ window }) => window),
+      },
+      readAt: reported.at,
+    };
+  }
+
   #reset(adapter: AgentAdapter, needsRead = false) {
     this.#readings.set(adapter.id, {
+      refused: new AbortController(),
       needsRead,
       lastRead: 0,
       fullReadAt: null,
@@ -184,6 +229,12 @@ export class PlanLimits {
     const incoming = normaliseLimits(event, this.#options.log, scrub);
     const old = reading.value.limits;
     const windows = new Map(old?.windows.map((window) => [window.id, window]));
+    const reported: Reported = reading.reported ?? {
+      plan: null,
+      banked: null,
+      windows: new Map(),
+      at: 0,
+    };
     let changed = false;
     for (const window of incoming.windows) {
       const order = event.observations?.get(window.id) ?? nextLimitObservation();
@@ -196,9 +247,17 @@ export class PlanLimits {
         reading.needsRead = true;
       reading.updates.set(window.id, order);
       windows.set(window.id, window);
+      if (reported.windows.size < maxLimitWindows || reported.windows.has(window.id))
+        reported.windows.set(window.id, { window, order });
       changed = true;
     }
     if (!changed && incoming.plan === null && incoming.banked === null) return;
+    reading.reported = {
+      ...reported,
+      plan: incoming.plan ?? reported.plan,
+      banked: incoming.banked ?? reported.banked,
+      at: this.#options.clock.now(),
+    };
     if (incoming.banked !== null && incoming.banked !== old?.banked)
       reading.value = { ...reading.value, resetId: undefined };
     this.#accept(reading, {
@@ -224,6 +283,20 @@ export class PlanLimits {
     };
   }
 
+  #shown({ value }: Reading): AgentLimits {
+    const { capabilities } = this.#agents.find(({ id }) => id === value.agent)!;
+    const answer = this.#options.answer(value.agent);
+    if (answer === true || !capabilities.limits) return value;
+    return {
+      ...value,
+      state: value.limits ? "ok" : "missing",
+      message: null,
+      spendReset: false,
+      resetId: undefined,
+      choice: answer === false ? "no" : "open",
+    };
+  }
+
   async list(refresh = false, client: object = this) {
     const { clock } = this.#options;
     const work = this.#agents.map((adapter) =>
@@ -237,11 +310,12 @@ export class PlanLimits {
     const timer = clock.setTimeout(finish, 10_000);
     try {
       await Promise.race([Promise.all(work), done]);
-      const agents = [...this.#readings.values()].map(({ value }): AgentLimits =>
-        this.#spending.has(value.agent)
+      const agents = [...this.#readings.values()].map((reading): AgentLimits => {
+        const value = this.#shown(reading);
+        return !value.choice && this.#spending.has(value.agent)
           ? { ...value, state: "waiting", spendReset: false, resetId: undefined }
-          : value,
-      );
+          : value;
+      });
       const offers = new Map<string, string>();
       for (const entry of agents)
         if (entry.resetId && entry.state === "ok") offers.set(entry.agent, entry.resetId);
@@ -256,6 +330,7 @@ export class PlanLimits {
   async #request(adapter: AgentAdapter, maxAge?: number) {
     const reading = this.#readings.get(adapter.id)!;
     if (this.#closed || !adapter.capabilities.limits || !adapter.readLimits) return;
+    if (this.#options.answer(adapter.id) !== true) return;
     if (reading.pending) return reading.pending;
     const { clock } = this.#options;
     const now = clock.now();
@@ -293,6 +368,11 @@ export class PlanLimits {
       if (next) next();
       else this.#active--;
     };
+    const { signal } = reading.refused;
+    if (signal.aborted) {
+      release();
+      return;
+    }
     try {
       const { value, limits } = await this.#run(
         adapter,
@@ -301,6 +381,7 @@ export class PlanLimits {
           return { value, limits: normaliseLimits(value, this.#options.log, scrub) };
         },
         release,
+        signal,
       );
       reading.lastRead = value.observed ?? nextLimitObservation();
       const windows = new Map(limits.windows.map((w) => [w.id, w]));
@@ -349,6 +430,8 @@ export class PlanLimits {
         throw new MethodError(errorCode.unknownAgent, "This agent is unknown");
       if (!adapter.capabilities.spendReset || !adapter.spendReset)
         throw new MethodError(errorCode.unsupported, "This agent cannot spend a banked reset");
+      if (this.#options.answer(agent) !== true)
+        throw new MethodError(errorCode.notAllowed, notAllowed);
       if (this.#spending.has(agent))
         throw new MethodError(errorCode.sessionBusy, "A reset is already being spent");
       const limits = reading.value.state === "ok" ? reading.value.limits : null;
@@ -401,7 +484,7 @@ export class PlanLimits {
           await this.#request(adapter);
         }
       }
-      return this.#readings.get(agent)!.value;
+      return this.#shown(this.#readings.get(agent)!);
     } catch (error) {
       const failure =
         error instanceof MethodError ? error : new MethodError(errorCode.failed, diagnostic(error));
@@ -419,6 +502,7 @@ export class PlanLimits {
     adapter: AgentAdapter,
     work: (options: CheckOptions, scrub: (text: string) => string) => Promise<T>,
     release?: () => void,
+    refused?: AbortSignal,
   ) {
     const { check, environment, variables, clock } = this.#options;
     const controller = new AbortController();
@@ -433,6 +517,8 @@ export class PlanLimits {
     };
     const stop = () => abort(new MethodError(errorCode.agentUnavailable, "The server is stopping"));
     this.#stop.add(stop);
+    const refuse = () => abort(new MethodError(errorCode.notAllowed, notAllowed));
+    refused?.addEventListener("abort", refuse, { once: true });
     const timer = clock.setTimeout(
       () =>
         abort(new MethodError(errorCode.timedOut, "The agent did not respond within 30 seconds")),
@@ -465,6 +551,7 @@ export class PlanLimits {
       return await Promise.race([operation, cancelled]);
     } finally {
       this.#stop.delete(stop);
+      refused?.removeEventListener("abort", refuse);
       clock.clearTimeout(timer);
     }
   }
