@@ -30,7 +30,10 @@
   { "html": "<source srcset=\"small.png 1x, big.png 2x\">", "leftOut": true },
   { "html": "<source srcset=\"data:image/png;base64,AA== 1x\">", "leftOut": false },
   { "html": "<video poster=first.png>", "leftOut": true },
-  { "html": "<video poster=\"\"><source src=\"data:video/mp4;base64,AA==\"></video>", "leftOut": false },
+  {
+    "html": "<video poster=\"\"><source src=\"data:video/mp4;base64,AA==\"></video>",
+    "leftOut": false
+  },
   { "html": "<iframe src=other.html></iframe>", "leftOut": true },
   { "html": "<a href=\"other.html\">src=\"a.png\"</a>", "leftOut": false },
   { "html": "</script><p>", "leftOut": false },

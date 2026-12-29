@@ -1,12 +1,15 @@
 import {
   app,
+  BrowserWindow,
   ipcMain,
   nativeTheme,
   session,
-  type BrowserWindow,
   type IpcMainEvent,
   type Rectangle,
 } from "electron";
+import { writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { smokeSteps } from "./smoke-timing";
 import { fromOwnPage } from "./window-controls";
 
@@ -28,8 +31,41 @@ export function coloursIn(bitmap: Buffer) {
   return [...counts].sort(([, a], [, b]) => b - a).map(([colour]) => colour);
 }
 
+/**
+  What Chromium reports in a page that the app only parses, to clean it, though none of it takes
+  effect there: `<base>`, and scripts in attributes.
+*/
+const parserReports = ["base-uri", "script-src-attr"];
+
+/** What reached a small server on this computer, which nothing in the app may ask for anything. */
+export interface Visits {
+  address: string;
+  connections: number;
+  requests: string[];
+}
+
+export async function countVisits(): Promise<Visits> {
+  const visits: Visits = { address: "", connections: 0, requests: [] };
+  const server = createServer((request, response) => {
+    visits.requests.push(request.url ?? "");
+    response.end();
+  });
+  server.on("connection", () => visits.connections++);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  server.unref();
+  visits.address = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  await fetch(`${visits.address}/counted`, { headers: { connection: "close" } });
+  if (visits.connections !== 1 || visits.requests.join() !== "/counted")
+    throw new Error("The server for the closed page does not count");
+  visits.connections = 0;
+  visits.requests = [];
+  return visits;
+}
+
 export interface SmokeOptions {
   project: string;
+  /** The path of the HTML file that the check opens. */
+  pageFile: string;
   machineName: () => string | undefined;
   clientVersion?: string;
   label: string;
@@ -41,7 +77,16 @@ export interface SmokeOptions {
 
 export function installSmokeChecks(
   window: BrowserWindow,
-  { project, machineName, clientVersion, label, ownWindowProblem, fail, pass }: SmokeOptions,
+  {
+    project,
+    pageFile,
+    machineName,
+    clientVersion,
+    label,
+    ownWindowProblem,
+    fail,
+    pass,
+  }: SmokeOptions,
 ) {
   session.defaultSession.webRequest.onBeforeRequest((details, respond) => {
     if (isLocalRequest(details.url)) respond({});
@@ -54,14 +99,18 @@ export function installSmokeChecks(
     !window.isDestroyed() && fromOwnPage(window, event);
   const step = smokeSteps(app.getPath("userData"), fail);
   step("Shell", clientVersion === undefined ? undefined : 120_000);
+  let isCleaning = false;
   ipcMain.on("smoke-step", (event, name: string) => {
-    if (own(event)) step(name);
+    if (!own(event)) return;
+    isCleaning = name === "Files";
+    step(name);
   });
   ipcMain.on("smoke-wait", (event, what: string) => {
     if (own(event)) step.waitFor(what);
   });
-  ipcMain.on("csp-violation", (event, directive, uri) => {
-    if (own(event)) fail(`CSP violation: ${directive} ${uri}`);
+  ipcMain.on("csp-violation", (event, directive: string, uri: string) => {
+    if (own(event) && !(isCleaning && parserReports.includes(directive)))
+      fail(`CSP violation: ${directive} ${uri}`);
   });
   ipcMain.handle("smoke-color-scheme", (event, scheme: unknown) => {
     if (!own(event)) return;
@@ -71,6 +120,28 @@ export function installSmokeChecks(
   ipcMain.handle("smoke-hover", (event, x: unknown, y: unknown) => {
     if (!own(event) || typeof x !== "number" || typeof y !== "number") return;
     window.webContents.sendInputEvent({ type: "mouseMove", x: Math.round(x), y: Math.round(y) });
+  });
+  ipcMain.handle("smoke-press", async (event, x: unknown, y: unknown) => {
+    if (!own(event) || typeof x !== "number" || typeof y !== "number") return;
+    // `sendInputEvent` never gives a press to a frame that has its own process.
+    const { debugger: tools } = window.webContents;
+    if (!tools.isAttached()) tools.attach();
+    for (const type of ["mouseMoved", "mousePressed", "mouseReleased"])
+      await tools.sendCommand("Input.dispatchMouseEvent", {
+        type,
+        x: Math.round(x),
+        y: Math.round(y),
+        ...(type !== "mouseMoved" && { button: "left", clickCount: 1 }),
+      });
+  });
+  let visits: Visits | undefined;
+  ipcMain.handle("smoke-visits", async (event) => {
+    if (!own(event)) return;
+    visits ??= await countVisits();
+    return { ...visits, windows: BrowserWindow.getAllWindows().length };
+  });
+  ipcMain.handle("smoke-page", async (event, text: unknown) => {
+    if (own(event) && typeof text === "string") await writeFile(pageFile, text);
   });
   ipcMain.handle("smoke-colours", async (event, area: Rectangle) => {
     if (!own(event)) return;
@@ -122,7 +193,7 @@ export function installSmokeChecks(
     fail(`Preload failed: ${path}: ${error.message}`),
   );
   contents.on("render-process-gone", (_event, details) => fail(details.reason));
-  contents.on("did-fail-load", (_event, code, description) =>
-    fail(`Load failed: ${code} ${description}`),
-  );
+  contents.on("did-fail-load", (_event, code, description, _url, isMainFrame) => {
+    if (isMainFrame) fail(`Load failed: ${code} ${description}`);
+  });
 }

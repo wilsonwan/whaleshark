@@ -193,7 +193,9 @@ test("empty, binary, plain and oversized files keep their original views", async
 });
 
 const shownPage = (path: string) =>
-  within(viewer(path)).queryByRole("region", { name: `Page ${path}` })?.querySelector("iframe");
+  within(viewer(path))
+    .queryByRole("region", { name: `Page ${path}` })
+    ?.querySelector("iframe");
 const frameOf = (html: string) => closedFrame(cleanPage(html));
 
 test("an HTML file opens as a page, and its choice is its own", async () => {

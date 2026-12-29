@@ -33,7 +33,7 @@ export function hasPartsLeftOut(html: string): boolean {
     if (plainInside.test(tag)) {
       const closing = new RegExp(`</${tag}`, "gi");
       closing.lastIndex = end;
-      if (!closing.exec(html)) return false;
+      if (!closing.test(html)) return false;
       opening.lastIndex = closing.lastIndex;
     }
   }

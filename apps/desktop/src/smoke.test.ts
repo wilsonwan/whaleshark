@@ -1,6 +1,6 @@
 import type { BrowserWindow } from "electron";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
@@ -10,13 +10,15 @@ const getPath = vi.fn<() => string>();
 const ipc = new EventEmitter();
 const handlers = new Map<string, (event: unknown, ...values: unknown[]) => unknown>();
 const nativeTheme = { themeSource: "system" };
+const getAllWindows = vi.fn(() => [{}]);
 vi.mock("electron", () => ({
   app: { getPath },
+  BrowserWindow: { getAllWindows },
   ipcMain: Object.assign(ipc, { handle: handlers.set.bind(handlers) }),
   nativeTheme,
   session: { defaultSession: { webRequest: { onBeforeRequest: vi.fn() } } },
 }));
-const { coloursIn, isLocalRequest, installSmokeChecks } = await import("./smoke");
+const { coloursIn, countVisits, isLocalRequest, installSmokeChecks } = await import("./smoke");
 
 test("only the app's own files count as local requests", () => {
   expect(isLocalRequest("file:///app/web/dist/assets/geist-latin-wght-normal.woff2")).toBe(true);
@@ -33,6 +35,13 @@ test("a picture's colours are listed once each, the most common first", () => {
     "rgb(3, 2, 1)",
     "rgb(4, 2, 1)",
   ]);
+});
+
+test("the server for a closed page counts connections and requests from nothing", async () => {
+  const visits = await countVisits();
+  expect(visits).toMatchObject({ connections: 0, requests: [] });
+  await fetch(`${visits.address}/image.png`, { headers: { connection: "close" } });
+  expect(visits).toMatchObject({ connections: 1, requests: ["/image.png"] });
 });
 
 function smokeProfile(cleanup: (fn: () => void) => void) {
@@ -55,6 +64,9 @@ test("only the main frame of the live smoke window can use the smoke channels", 
   const started = Date.now();
   const executeJavaScript = vi.fn<() => Promise<unknown>>().mockResolvedValue(false);
   const sendInputEvent = vi.fn();
+  let attached = false;
+  const sendCommand = vi.fn(async (_method: string, _params: { type: string }) => {});
+  const tools = { isAttached: () => attached, attach: () => (attached = true), sendCommand };
   const capturePage = vi.fn(async () => ({ toBitmap: () => Buffer.alloc(8) }));
   const sender = Object.assign(new EventEmitter(), {
     mainFrame: {},
@@ -62,6 +74,7 @@ test("only the main frame of the live smoke window can use the smoke channels", 
     sendInputEvent,
     capturePage,
     executeJavaScript,
+    debugger: tools,
   });
   const own = { sender, senderFrame: sender.mainFrame };
   let destroyed = false;
@@ -75,6 +88,7 @@ test("only the main frame of the live smoke window can use the smoke channels", 
   const fail = vi.fn();
   installSmokeChecks(window, {
     project: "project",
+    pageFile: join(profile, "page.html"),
     machineName: () => "studio",
     label: "test",
     ownWindowProblem,
@@ -92,6 +106,8 @@ test("only the main frame of the live smoke window can use the smoke channels", 
     handlers.get("smoke-color-scheme")!(event, "dark");
     void handlers.get("smoke-hover")!(event, 1.6, 2);
     void handlers.get("smoke-colours")!(event);
+    void handlers.get("smoke-page")!(event, "<p>");
+    void handlers.get("smoke-press")!(event, 3.4, 4);
     const name = handlers.get("smoke-machine-name")!(event);
     expect(name).toBe(handlers.get("smoke-project")!(event) && "studio");
     return handlers.get("smoke-project")!(event);
@@ -103,6 +119,8 @@ test("only the main frame of the live smoke window can use the smoke channels", 
   expect(executeJavaScript).not.toHaveBeenCalled();
   expect(sendInputEvent).not.toHaveBeenCalled();
   expect(capturePage).not.toHaveBeenCalled();
+  expect(attached).toBe(false);
+  expect(existsSync(join(profile, "page.html"))).toBe(false);
   expect(pass).not.toHaveBeenCalled();
   expect(fail).not.toHaveBeenCalled();
   expect(nativeTheme.themeSource).toBe("system");
@@ -144,4 +162,56 @@ test("only the main frame of the live smoke window can use the smoke channels", 
     ["Could not check a window that the page opens"],
   ]);
   expect(pass).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(readFileSync(join(profile, "page.html"), "utf8")).toBe("<p>"));
+  await vi.waitFor(() =>
+    expect(sendCommand.mock.calls.map(([, { type }]) => type)).toEqual([
+      "mouseMoved",
+      "mousePressed",
+      "mouseReleased",
+    ]),
+  );
+  expect(sendCommand).toHaveBeenLastCalledWith("Input.dispatchMouseEvent", {
+    type: "mouseReleased",
+    x: 3,
+    y: 4,
+    button: "left",
+    clickCount: 1,
+  });
+});
+
+test("what a closed page reports while the app parses it counts only during that check", ({
+  onTestFinished,
+}) => {
+  const profile = smokeProfile(onTestFinished);
+  const sender = Object.assign(new EventEmitter(), { mainFrame: {} });
+  const own = { sender, senderFrame: sender.mainFrame };
+  const fail = vi.fn();
+  installSmokeChecks(
+    { webContents: sender, isDestroyed: () => false } as unknown as BrowserWindow,
+    {
+      project: "project",
+      pageFile: join(profile, "page.html"),
+      machineName: () => undefined,
+      label: "test",
+      ownWindowProblem: async () => undefined,
+      pass: vi.fn(),
+      fail,
+    },
+  );
+  const report = (directive: string) => ipc.emit("csp-violation", own, directive, "inline");
+  ipc.emit("smoke-step", own, "Files");
+  report("script-src-attr");
+  report("base-uri");
+  expect(fail).not.toHaveBeenCalled();
+  report("script-src-elem");
+  ipc.emit("smoke-step", own, "Terminal");
+  report("base-uri");
+  expect(fail.mock.calls).toEqual([
+    ["CSP violation: script-src-elem inline"],
+    ["CSP violation: base-uri inline"],
+  ]);
+  sender.emit("did-fail-load", {}, -30, "ERR_BLOCKED_BY_CSP", "http://127.0.0.1/", false);
+  expect(fail).toHaveBeenCalledTimes(2);
+  sender.emit("did-fail-load", {}, -6, "ERR_FILE_NOT_FOUND", "file:///index.html", true);
+  expect(fail).toHaveBeenLastCalledWith("Load failed: -6 ERR_FILE_NOT_FOUND");
 });

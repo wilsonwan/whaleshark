@@ -78,7 +78,7 @@ test.each([
   "a",
   "<!doctype html><title>a</title>",
   '<html lang="en"><head id="own"><title>a</title></head><body>b</body></html>',
-  "<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'unsafe-inline'\">a",
+  '<meta http-equiv="Content-Security-Policy" content="script-src \'unsafe-inline\'">a',
   '"></iframe><script>1</script>&quot;',
 ])("both frames are closed and their policies stand first for %s", (html) => {
   const holder = read(closedFrame(html));

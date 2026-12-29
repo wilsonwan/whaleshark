@@ -1,9 +1,30 @@
+import {
+  closedPageColours,
+  hostilePage,
+  pressed,
+  pressHeight,
+  smokePageFile,
+  withPage,
+} from "./closed-page-smoke.ts";
+
+export interface ClosedPageVisits {
+  address: string;
+  connections: number;
+  requests: string[];
+  windows: number;
+}
+
 interface SmokeChannel {
   step: (name: string) => void;
   waitFor(what: string): void;
   setColorScheme(scheme: "light" | "dark"): Promise<void>;
   /** Moves the pointer to a point of the window. */
   hover(x: number, y: number): Promise<void>;
+  press(x: number, y: number): Promise<void>;
+  /** What came to a server on this computer that a closed page tries to reach. */
+  visits(): Promise<ClosedPageVisits>;
+  /** Writes the HTML file that is open in Files. */
+  writePage(text: string): Promise<void>;
   /**
     The colours the window shows in an area, as `rgb(r, g, b)` with the most common first. One alone
     means that nothing can be seen there.
@@ -1559,7 +1580,101 @@ async function checkGitButtons() {
   }
 }
 
-async function checkSession(step: SmokeChannel["step"]) {
+/** Long enough for a request to come to a server on this computer. */
+const visitMs = 300;
+
+/** Draws a page that tries to get out, as the app cleans it and as it is, and presses its links. */
+async function checkClosedPage(channel: SmokeChannel) {
+  document.body.dispatchEvent(
+    new KeyboardEvent("keydown", {
+      key: "E",
+      code: "KeyE",
+      ctrlKey: true,
+      shiftKey: true,
+      bubbles: true,
+    }),
+  );
+  const tools = () => document.querySelector<HTMLElement>('aside[aria-label="Tools"]');
+  const search = () => tools()?.querySelector<HTMLInputElement>("[data-files-search]");
+  await until(() => !!search(), "the search field of Files");
+  typeInto(search()!, smokePageFile);
+  const found = () => tools()?.querySelector<HTMLButtonElement>(`[title="${smokePageFile}"]`);
+  await until(() => !!found(), "the HTML file in Files");
+  (found()!.closest("button") ?? found())!.click();
+  const frame = () => tools()?.querySelector<HTMLIFrameElement>("[data-file-viewer] iframe");
+  await until(() => !!frame()?.srcdoc.includes("Before"), "the HTML file as a page");
+
+  const before = await channel.visits();
+  const told: unknown[] = [];
+  const listen = (event: MessageEvent) => told.push(event.data);
+  window.addEventListener("message", listen);
+  const place = `${location.href} ${document.title}`;
+  const look = () => {
+    const { x, y, width, height } = frame()!.getBoundingClientRect();
+    return channel.coloursIn({
+      x: Math.ceil(x),
+      y: Math.ceil(y),
+      width: Math.floor(width) - 1,
+      height: Math.floor(height) - 1,
+    });
+  };
+  const shows = (colour: string, what: string) => pictured(look, ([most]) => most === colour, what);
+  const press = async (row: (typeof pressed)[number]) => {
+    const { x, y } = frame()!.getBoundingClientRect();
+    await channel.press(x + 100, y + (pressed.indexOf(row) + 0.5) * pressHeight);
+  };
+  const nothingCame = async (what: string, connections: boolean) => {
+    await new Promise((resolve) => setTimeout(resolve, visitMs));
+    const now = await channel.visits();
+    const wrong =
+      now.requests.length > 0
+        ? `asked for ${now.requests.join(", ")}`
+        : connections && now.connections > 0
+          ? "connected to a server"
+          : now.windows !== before.windows
+            ? "opened a window"
+            : told.length > 0 || (await look()).includes(closedPageColours.script)
+              ? "ran a script"
+              : `${location.href} ${document.title}` !== place
+                ? "changed the window of the app"
+                : undefined;
+    if (wrong) throw new Error(`${what} ${wrong}`);
+  };
+  const { top, part } = closedPageColours;
+  const hostile = hostilePage(before.address, location.href);
+
+  await channel.writePage(hostile);
+  window.dispatchEvent(new Event("focus"));
+  await until(() => !!frame()?.srcdoc.includes("about:srcdoc#part"), "the changed page by itself");
+  await shows(top, "the top of the cleaned page");
+  await nothingCame("The cleaned page", true);
+  await press("part");
+  await shows(part, "the part of the cleaned page that a link leads to");
+  for (const row of pressed.slice(1)) {
+    await press(row);
+    await nothingCame(`The cleaned page, at its link "${row}",`, true);
+    await shows(part, `the cleaned page after its link "${row}"`);
+  }
+
+  const app = frame()!.srcdoc;
+  for (const row of pressed) {
+    const drawn = new Promise((resolve) =>
+      frame()!.addEventListener("load", resolve, { once: true }),
+    );
+    frame()!.srcdoc = `${withPage(app, hostile)}<!-- ${row} -->`;
+    await drawn;
+    await nothingCame("The page as it is", false);
+    await press(row);
+    await nothingCame(`The page as it is, at its link "${row}",`, false);
+  }
+  window.removeEventListener("message", listen);
+  document
+    .querySelector<HTMLButtonElement>('button[aria-label="Tools pane"][aria-pressed="true"]')
+    ?.click();
+}
+
+async function checkSession(channel: SmokeChannel) {
+  const { step } = channel;
   step("New session");
   await until(() => newSessionButton(document) !== null, "the sidebar's New session button");
   newSessionButton(document)!.click();
@@ -1623,6 +1738,8 @@ async function checkSession(step: SmokeChannel["step"]) {
   await checkAgentTools();
   step("Git");
   await checkGitButtons();
+  step("Files");
+  await checkClosedPage(channel);
   step("Terminal");
   await checkTerminal();
 }
@@ -1724,7 +1841,7 @@ export async function checkShell(channel: SmokeChannel, packaged = false, client
       throw new Error("The fake microphone did not produce 3,200-sample chunks");
     return capture === "passed";
   }, "two 3,200-sample chunks from the fake microphone");
-  if (!packaged) await checkSession(channel.step);
+  if (!packaged) await checkSession(channel);
   channel.step("Add folder");
   await checkAddProject(channel);
   channel.step("Dictation");
