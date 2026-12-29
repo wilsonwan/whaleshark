@@ -113,6 +113,45 @@ class SessionListTest {
     }
 
     @Test
+    fun aSessionBackFromASnoozeStandsBelowThePinnedOnesUntilItIsRead() {
+        val day = 24 * 60 * 60 * 1000L
+        val now = 10 * day
+        val quiet = session(DONE, day)
+        val back = quiet.copy(unread = true, wokeAt = now - 20)
+        val directory =
+            snapshot(
+                "project" to EntityData.Project("demo", "/demo", null),
+                "pinned" to quiet.copy(pinnedAt = 1),
+                "new" to session(DONE, now - 1).copy(unread = true),
+                "working" to session(WORKING, now - 2),
+                "earlier" to quiet,
+                "back" to back,
+                "latest" to back.copy(wokeAt = now - 10),
+                "read" to back.copy(unread = false, wokeAt = now - 30),
+                "moved" to back.copy(lastActivity = now - 5, wokeAt = now - 6),
+                "asks" to session(NEEDS_YOU, now - 100),
+                "asks-back" to back.copy(state = NEEDS_YOU),
+            )
+        val list = directory.home(now)
+        assertEquals(listOf("asks-back", "asks"), list.waiting.map { it.row.id })
+        assertEquals(
+            listOf("pinned", "latest", "back", "new", "working", "moved", "read"),
+            list.recent.map { it.row.id },
+        )
+        assertEquals(listOf("earlier"), list.earlier.map { it.row.id })
+        val rows = list.all.associate { it.row.id to it.row }
+        assertEquals(RowMark.BACK, rows.getValue("back").mark)
+        assertEquals(RowMark.NEW, rows.getValue("moved").mark)
+        assertEquals(RowMark.NEEDS_YOU, rows.getValue("asks-back").mark)
+        assertEquals(RowMark.TIME, rows.getValue("read").mark)
+        assertEquals(day, rows.getValue("read").at)
+        assertEquals(
+            "\u2068New session\u2069, demo, agent, Done, back from snooze",
+            rows.getValue("back").label("agent"),
+        )
+    }
+
+    @Test
     fun connectionsShareOneOrderAndMayRepeatAnId() {
         fun rows(connection: String, vararg sessions: Pair<String, EntityData.Session>) =
             snapshot(*sessions).sessions().map { HomeRow(connection, it) }

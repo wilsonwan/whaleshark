@@ -1,4 +1,4 @@
-import { orders, sectionOf, type Session } from "./model";
+import { movedAt, orders, sectionOf, type Session } from "./model";
 import type { Families, TreeLine } from "./subagents";
 
 export const withoutFolderGroup = "without-folder";
@@ -73,7 +73,7 @@ export function isQuiet(session: Session, now: number, after: number) {
     !session.hold &&
     !session.unread &&
     session.pinnedAt === null &&
-    now - session.lastActivity >= after
+    now - movedAt(session) >= after
   );
 }
 

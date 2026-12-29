@@ -721,7 +721,6 @@ schedules/source.ts <- palette/automations.ts
 schedules/source.ts <- sessions/data.ts
 schedules/source.ts <- sessions/server-source.ts
 sessions/ActionNotice.tsx <- worktrees/SessionWorktree.tsx
-sessions/RowMenu.tsx <- palette/steps.tsx
 sessions/SessionLists.tsx <- shell/Shell.tsx
 sessions/SessionMenu.tsx <- shell/Shell.tsx
 sessions/agent-switch.ts <- agent-line/AgentPicker.tsx

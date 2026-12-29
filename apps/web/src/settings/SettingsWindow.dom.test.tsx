@@ -6,7 +6,7 @@ import {
   settingsEntityId,
   type Entity,
 } from "@whaleshark/protocol";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { readDesktop } from "../desktop/desktop";
 import { currentView, getHistory } from "../history/history";
@@ -133,6 +133,93 @@ describe("settings window", () => {
     await user.click(choice);
     await user.click(await screen.findByRole("option", { name: "Tell it at once" }));
     expect(readSavedSetting("sessions.waitForEnd")).toBe(false);
+  });
+
+  describe("the snooze choices", () => {
+    async function open() {
+      const { user } = renderApp();
+      act(() => openSettings("sessions", "Snooze choices"));
+      const region = await screen.findByRole("region", { name: "Snooze" });
+      const page = within(region);
+      const row = (number: number) => within(page.getByRole("group", { name: `Choice ${number}` }));
+      const chosen = async (button: HTMLElement, option: string) => {
+        await user.click(button);
+        await user.click(await screen.findByRole("option", { name: option }));
+      };
+      return { user, page, row, chosen, saved: () => readSavedSetting("sessions.snoozeTimes") };
+    }
+    const count = (page: ReturnType<typeof within>) =>
+      page.queryAllByRole("group", { name: /^Choice \d+$/ }).length;
+
+    test("are added, changed, removed and reset", async () => {
+      const { user, page, row, chosen, saved } = await open();
+      const before = saved();
+      expect(count(page)).toBe(before.length);
+      expect(page.queryByRole("button", { name: "Reset" })).toBeNull();
+      await user.click(page.getByRole("button", { name: "Add a choice" }));
+      expect(saved()).toEqual([...before, { after: 30 }]);
+      expect(row(6).getByText("For 30 minutes")).toBeTruthy();
+      await user.click(row(6).getByRole("button", { name: "Choice 6: length: larger" }));
+      expect(saved().at(-1)).toEqual({ after: 35 });
+      await chosen(row(6).getByRole("combobox", { name: "Choice 6: unit" }), "hours");
+      expect(saved().at(-1)).toEqual({ after: 35 * 60 });
+      await chosen(row(6).getByRole("combobox", { name: "Choice 6: when" }), "Thursday");
+      expect(saved().at(-1)).toEqual({ day: "thu", at: "09:00" });
+      fireEvent.change(row(6).getByLabelText("Choice 6: time"), { target: { value: "14:00" } });
+      expect(saved().at(-1)).toEqual({ day: "thu", at: "14:00" });
+      expect(page.getByText(/^In the menu now: .*Thursday/)).toBeTruthy();
+      await user.click(row(1).getByRole("button", { name: "Remove choice 1" }));
+      expect(saved()).toEqual([...before.slice(1), { day: "thu", at: "14:00" }]);
+      expect(document.activeElement).toBe(row(1).getByRole("button", { name: "Remove choice 1" }));
+      await user.click(page.getByRole("button", { name: "Reset" }));
+      expect(saved()).toEqual(before);
+      expect(page.queryByRole("button", { name: "Reset" })).toBeNull();
+    });
+
+    test("a field that cannot be used keeps what it has and saves nothing", async () => {
+      const { page, row, chosen, saved, user } = await open();
+      const before = saved();
+      const time = row(3).getByLabelText<HTMLInputElement>("Choice 3: time");
+      fireEvent.change(time, { target: { value: "" } });
+      expect(row(3).getByRole("alert").textContent).toBe("Enter a time.");
+      expect(time.value).toBe("");
+      expect(saved()).toEqual(before);
+      await user.click(row(1).getByRole("button", { name: "Choice 1: length: larger" }));
+      expect(saved()).toEqual([{ after: 120 }, ...before.slice(1)]);
+      expect(row(3).getByRole("alert")).toBeTruthy();
+      fireEvent.change(time, { target: { value: "20:15" } });
+      expect(saved()[2]).toEqual({ day: "today", at: "20:15" });
+      act(() => writeSavedSetting("sessions.snoozeTimes", [{ after: 400 * 60 }]));
+      expect(count(page)).toBe(1);
+      await chosen(row(1).getByRole("combobox", { name: "Choice 1: unit" }), "days");
+      expect(row(1).getByRole("alert").textContent).toBe("Choose at most 365 days.");
+      expect(saved()).toEqual([{ after: 400 * 60 }]);
+    });
+
+    test("can be none and at most twelve", async () => {
+      const { user, page, saved } = await open();
+      while (count(page)) await user.click(page.getByRole("button", { name: "Remove choice 1" }));
+      expect(saved()).toEqual([]);
+      const add = page.getByRole("button", { name: "Add a choice" });
+      expect(document.activeElement).toBe(add);
+      expect(page.getByText("The menu has only Until I wake it and Choose a time…")).toBeTruthy();
+      for (let added = 0; added < 12; added++) await user.click(add);
+      expect(saved()).toHaveLength(12);
+      expect(add.getAttribute("aria-disabled")).toBe("true");
+      await user.click(add);
+      expect(saved()).toHaveLength(12);
+    });
+
+    test("one of today that passed says so, and the search finds them", async () => {
+      vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 29, 19) });
+      const { page, row } = await open();
+      expect(row(3).getByText("Passed for today")).toBeTruthy();
+      expect(
+        page.getByText("In the menu now: For 1 hour, For 3 hours, Tomorrow, Monday"),
+      ).toBeTruthy();
+      for (const query of ["snooze", "remind", "later", "this evening"])
+        expect(findSettings(query, "linux").map(({ name }) => name)).toContain("Snooze choices");
+    });
   });
 
   test("a page opens at its top, whatever was scrolled on the page before, and so does an agent's page", async () => {

@@ -127,9 +127,19 @@ sealed interface EntityData {
         val limitAction: LimitAction? = null,
         val wentBack: WentBack? = null,
         val move: SessionMove? = null,
+        /** When its snooze last ended by the clock. Null otherwise, and from older servers. */
+        val wokeAt: Long? = null,
     ) : EntityData {
         override val kind: String
             get() = "session"
+
+        /** Its snooze ended and it was not opened since. */
+        val back
+            get() = unread && wokeAt != null && wokeAt >= lastActivity
+
+        /** What the order by activity goes by: the end of a snooze counts too. */
+        val movedAt
+            get() = maxOf(lastActivity, wokeAt ?: 0L)
 
         /** What the agent runs in the background and did not end. */
         val runningBackground
@@ -579,6 +589,7 @@ internal fun readSession(data: Fields): EntityData.Session {
         state = SessionState.entries.firstOrNull { it.wire == state } ?: SessionState.IDLE,
         created = data.count("created"),
         lastActivity = data.count("lastActivity"),
+        wokeAt = data.optional("wokeAt", ::readCount),
         request = data.nullable("request", ::readSessionRequest),
         mode =
             data.optional("mode") { value, path ->

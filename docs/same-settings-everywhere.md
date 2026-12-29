@@ -14,6 +14,7 @@ Someone who only ever used one computer sees no difference.
   [how changed files start](working-in-a-session.md#see-what-changed).
 - What the sidebar shows, including which folders you pin and in which order.
 - What the app asks before it does it.
+- What the [snooze menu](working-in-a-session.md#keep-order) offers.
 - How dictation, voice conversations and **Read aloud** work, and which computer does the work.
 - Your starred models, your saved prompts, and your personal word list for dictation.
 - The agent and model for new sessions, and which models each agent shows.

@@ -38,6 +38,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  useReducer,
 } from "react";
 import { captureStopTarget } from "../composer/StopDialog";
 import {
@@ -414,6 +415,7 @@ export function CommandPalette() {
     key: "",
     groups: new Set(),
   });
+  const [, refresh] = useReducer((count: number) => count + 1, 0);
   const list = useRef<HTMLDivElement>(null);
   const isWithin = !fileMode && within !== null;
   const commandsOnly = !fileMode && !step && !isWithin && query.startsWith(">");
@@ -582,7 +584,7 @@ export function CommandPalette() {
                     },
                   ]
                 : step === "snooze"
-                  ? [{ value: "Snooze", choices: snoozeChoiceList(openedSession()?.source) }]
+                  ? [{ value: "Snooze", choices: snoozeChoiceList(openedSession(), refresh) }]
                   : [{ value: "Connections", choices: connectionChoices(state, machines) }];
     for (const { value, choices } of chosen) {
       const shown = choices.filter((choice) => choiceMatches(choice, text));

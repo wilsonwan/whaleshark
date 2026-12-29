@@ -1039,7 +1039,7 @@ A list holds at most 500 commands, and the server keeps the first 500. A command
 
 Each session has one read mark, on the server, which every client sees: `unread` in the directory.
 
-- **Unread by activity.** A turn's end, whatever its outcome, including a turn the server records as interrupted at start, and the session becoming `needs-you`, make the session unread, in the same transaction. The server remembers the session's timeline `seq` after the change.
+- **Unread by activity.** A turn's end, whatever its outcome, including a turn the server records as interrupted at start, and the session becoming `needs-you`, make the session unread, in the same transaction. The server remembers the session's timeline `seq` after the change. A snooze that ends by the clock does the same with the present `seq`, see [Snoozes](#snoozes).
 - **Unread by the user.** `sessions.markUnread` makes the session unread as the user's own mark. Activity on a session the user marked unread keeps the user's mark.
 - **Read.** `sessions.markRead` without `seq` makes the session read, whatever made it unread. A client sends it when the user opens the session. With `seq`, the `seq` up to which the client has shown the session's timeline, it makes the session read only when activity at or below that `seq` made it unread; it leaves the user's own mark, and activity after the `seq`. A successful `sessions.send` from a person makes the session read. An agent’s message or answer leaves the mark alone.
 - A call that leaves the mark as it was makes no directory change. Starting, archiving, unarchiving, pinning, snoozing and renaming leave the mark as it is.
@@ -1063,6 +1063,8 @@ Each session has one read mark, on the server, which every client sees: `unread`
 - Snoozing an archived session fails with `session_archived`. A session may be snoozed in any state, and while pinned.
 - A snoozed session wakes when the server's clock reaches `snoozedUntil`, when one of its turns ends, when a person’s `sessions.send` succeeds, and when it is woken. Needing the user and starting a turn do not wake it.
 - The server checks snoozes at their time and at least once a minute, so a clock that jumps, or a machine that slept, wakes them within a minute. At start, before it listens, it wakes every session whose time passed while it was stopped; that change is in the snapshot, and no event is sent for it.
+- When a snooze ends by the clock, that same change makes the session unread by activity and sets `wokeAt`, the time it ended, in milliseconds since the epoch. `lastActivity` stays. This is only for sessions in the person's own list: not for one with a `parent` or a `mission`, and for one with a `schedule` only when it is `kept`. Waking a session in any other way sets no `wokeAt`. The field is absent while the session is snoozed or archived, once `lastActivity` is later than it, and from older servers. No notification is sent for it.
+- An app shows a session as back from its snooze while it has a `wokeAt` not before `lastActivity` and is unread. Reading the session ends that, as any [read mark](#read-marks).
 
 ### Archiving
 

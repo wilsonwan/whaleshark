@@ -49,6 +49,7 @@ internal class TimeWords(val zone: ZoneId, val hours24: Boolean) {
     private val weekday = pattern("EEE")
     private val wholeWeekday = pattern("EEEE")
     private val date = pattern("EEE d MMM")
+    private val shortDate = pattern("d MMM")
     private val wholeDate = pattern("d MMM yyyy")
 
     fun clock(time: String) =
@@ -75,6 +76,19 @@ internal class TimeWords(val zone: ZoneId, val hours24: Boolean) {
             at < now || !time.isBefore(today.plusDays(NEAR_DAYS)) -> full(at)
             time.toLocalDate() == today.toLocalDate() -> time.format(clock)
             else -> "${time.format(weekday)} ${time.format(clock)}"
+        }
+    }
+
+    /** The time a snooze ends: with the weekday for the next six days, and then with the date. */
+    fun coming(at: Long, now: Long): String {
+        val time = local(at)
+        val day = time.toLocalDate()
+        val today = local(now).toLocalDate()
+        return when {
+            day == today -> time.format(clock)
+            day.isBefore(today.plusDays(NEAR_DAYS + 1)) ->
+                "${time.format(weekday)} ${time.format(clock)}"
+            else -> "${time.format(shortDate)} ${time.format(clock)}"
         }
     }
 

@@ -4,12 +4,21 @@ import { openedSession } from "./current";
 import { ownerOf } from "./owner";
 import { applicable } from "./selection";
 import type { Outcome } from "./project-actions";
+import { chooseTime, type SnoozeUntil } from "./snooze-times";
 
 export type OpenSessionAction = "archive" | "snooze" | "pin";
 
 interface Handler {
-  /** Acts as the row menu of the session does: asking first and offering Undo. `pin` also unpins. */
-  act: (id: string, action: OpenSessionAction | "suggest", until?: number) => void;
+  /**
+    Acts as the row menu of the session does: asking first and offering Undo. `pin` also unpins.
+    A dialog it opens gives the focus back to `invoker`.
+  */
+  act: (
+    id: string,
+    action: OpenSessionAction | "suggest",
+    until?: SnoozeUntil,
+    invoker?: HTMLElement | null,
+  ) => void;
 }
 
 let handler: Handler | null = null;
@@ -30,16 +39,25 @@ export function canActOnOpenSession(action: OpenSessionAction): boolean {
   return applicable(action, [opened.session], tree, Date.now()).length > 0;
 }
 
-export function actOnOpenSession(action: OpenSessionAction, until?: number) {
+export function actOnOpenSession(
+  action: OpenSessionAction,
+  until?: SnoozeUntil,
+  invoker?: HTMLElement | null,
+) {
   const opened = openedSession();
   if (!handler || !opened || !canActOnOpenSession(action)) return;
-  actAsRow(opened.session.id, action, until);
+  actAsRow(opened.session.id, action, until, invoker);
 }
 
 /** Acts on a session as its row menu does, showing the sidebar so its Undo can be reached. */
-export function actAsRow(id: string, action: OpenSessionAction | "suggest", until?: number) {
-  showSidebar();
-  handler?.act(id, action, until);
+export function actAsRow(
+  id: string,
+  action: OpenSessionAction | "suggest",
+  until?: SnoozeUntil,
+  invoker?: HTMLElement | null,
+) {
+  if (until !== chooseTime) showSidebar();
+  handler?.act(id, action, until, invoker);
 }
 
 /** Shows the sidebar, which holds the notice of a failed action, when the action fails. */

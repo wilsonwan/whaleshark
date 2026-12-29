@@ -223,6 +223,7 @@ function sessionOf(
     pinnedAt: data.pinnedAt ?? null,
     snoozedUntil: data.snoozedUntil ?? null,
     archivedAt: data.archivedAt ?? null,
+    ...(data.wokeAt !== undefined && { wokeAt: data.wokeAt }),
     created: data.created,
     lastActivity: data.lastActivity,
     ...(data.workingSince !== undefined && { workingSince: data.workingSince }),
@@ -587,6 +588,10 @@ export function createServerSource(
     const before = sessions.get(session.id);
     if (JSON.stringify(before) === JSON.stringify(session)) return undefined;
     sessions.set(session.id, session);
+    // A snooze that ends makes the session unread without moving its timeline.
+    const follow = follows.get(session.id);
+    if (follow && session.wokeAt !== undefined && session.wokeAt !== before?.wokeAt)
+      follow.marked = undefined;
     if (before?.request && before.request.id !== session.request?.id) details.delete(session.id);
     return session;
   }

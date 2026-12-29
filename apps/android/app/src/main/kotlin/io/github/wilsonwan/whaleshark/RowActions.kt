@@ -6,44 +6,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.LineIcons
-import java.time.*
-import java.time.temporal.TemporalAdjusters
 import kotlinx.coroutines.launch
-
-internal enum class Snooze {
-    HOUR,
-    THREE,
-    TOMORROW,
-    MONDAY,
-    MANUAL;
-
-    fun label(words: TimeWords) =
-        when (this) {
-            HOUR -> "For 1 hour"
-            THREE -> "For 3 hours"
-            TOMORROW -> "Until tomorrow at ${words.clock(MORNING)}"
-            MONDAY -> "Until Monday at ${words.clock(MORNING)}"
-            MANUAL -> "Until I wake it"
-        }
-
-    fun until(now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()): Long {
-        val date = now.atZone(zone).toLocalDate()
-        return when (this) {
-            MANUAL -> return UNTIL_WOKEN
-            HOUR -> now.plusSeconds(3600)
-            THREE -> now.plusSeconds(10800)
-            TOMORROW -> date.plusDays(1).atTime(MORNING).atZone(zone).toInstant()
-            MONDAY ->
-                date
-                    .with(TemporalAdjusters.next(DayOfWeek.MONDAY))
-                    .atTime(MORNING)
-                    .atZone(zone)
-                    .toInstant()
-        }.toEpochMilli()
-    }
-}
-
-private val MORNING = LocalTime.of(9, 0)
 
 internal enum class RowAction(override val label: String, override val icon: ImageVector) :
     SwipeChoice {

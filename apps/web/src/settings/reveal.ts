@@ -7,6 +7,8 @@ export const getModelSetting = "Get a model";
 export const foundMs = 1600;
 /** How many frames to wait for the setting's row, while its page renders. */
 const waitFrames = 60;
+/** For how many frames the row is kept in view: a narrow window lays a new page out again. */
+const settleFrames = 10;
 const control =
   "button:not(:disabled), input:not(:disabled), textarea:not(:disabled), [tabindex='0']";
 
@@ -42,7 +44,11 @@ export function revealSetting(container: () => HTMLElement | null, name: string)
       if (++frame < waitFrames) request = requestAnimationFrame(look);
       return;
     }
-    row.scrollIntoView?.({ block: "center" });
+    const center = (left: number) => {
+      row?.scrollIntoView?.({ block: "center" });
+      if (left > 0) request = requestAnimationFrame(() => center(left - 1));
+    };
+    center(settleFrames);
     const moved = document.activeElement !== focused && document.activeElement !== document.body;
     if (!moved) row.querySelector<HTMLElement>(control)?.focus({ preventScroll: true });
     row.setAttribute(foundMark, "");

@@ -1066,7 +1066,12 @@ export class Sessions implements ToolSessions {
     const now = this.#clock.now();
     const due = this.#store.snoozesDue(now);
     if (due.length > 0) {
-      inTransaction(this.#options.db, () => this.#store.wakeSnoozes(now));
+      inTransaction(this.#options.db, () => {
+        for (const id of due) {
+          const record = this.#store.session(id)!;
+          this.#store.updateSession({ ...record, ...this.#woken(record, now) });
+        }
+      });
       for (const id of due) this.#logWoken(id);
     }
     for (const record of this.#store.sessions()) {
@@ -2420,7 +2425,7 @@ export class Sessions implements ToolSessions {
       );
     }
     this.#refuseArchived(live, "snoozed");
-    return { snoozedUntil: until };
+    return { snoozedUntil: until, wokeAt: undefined };
   }
 
   /**
@@ -3919,6 +3924,7 @@ export class Sessions implements ToolSessions {
         unread: null,
         pinnedAt: null,
         snoozedUntil: null,
+        wokeAt: undefined,
         continueAt: null,
         continueCount: 0,
         archivedAt: null,
@@ -4442,11 +4448,28 @@ export class Sessions implements ToolSessions {
 
   #wakeDue(): void {
     this.#wakeTimer = undefined;
-    for (const id of this.#store.snoozesDue(this.#clock.now())) {
-      this.#change(this.#get(id), { snoozedUntil: null });
+    const now = this.#clock.now();
+    for (const id of this.#store.snoozesDue(now)) {
+      const live = this.#get(id);
+      this.#change(live, this.#woken(live.record, now));
       this.#logWoken(id);
     }
     this.#scheduleWake();
+  }
+
+  /** What the end of a snooze by the clock changes. Only what stands in the person's own list is marked. */
+  #woken(record: SessionRecord, now: number): Partial<SessionRecord> {
+    const isListed =
+      !record.parent &&
+      (!record.schedule || record.kept) &&
+      record.archivedAt === null &&
+      !this.#options.mission?.(record.id, record.parent);
+    if (!isListed) return { snoozedUntil: null };
+    return {
+      snoozedUntil: null,
+      wokeAt: now,
+      unread: afterActivity(record.unread, record.seq),
+    };
   }
 
   #logWoken(id: string): void {

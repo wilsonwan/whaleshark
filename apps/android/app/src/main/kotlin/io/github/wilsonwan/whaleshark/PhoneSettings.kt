@@ -94,6 +94,9 @@ internal class PhoneSettings(
     var waitForEnd by mutableStateOf(false)
         private set
 
+    var snoozeTimes by mutableStateOf(shared[Settings.snoozeTimes])
+        private set
+
     var fetchBeforeWorktree by mutableStateOf(true)
         private set
 
@@ -121,6 +124,7 @@ internal class PhoneSettings(
                 Settings.theme.name -> showTheme()
                 Settings.askArchive.name -> askArchive = shared[Settings.askArchive]
                 Settings.waitForEnd.name -> waitForEnd = shared[Settings.waitForEnd]
+                Settings.snoozeTimes.name -> snoozeTimes = shared[Settings.snoozeTimes]
                 Settings.fetchFirst.name -> fetchBeforeWorktree = shared[Settings.fetchFirst]
                 else -> if (name.startsWith("colourTheme/")) colours = themes()
             }

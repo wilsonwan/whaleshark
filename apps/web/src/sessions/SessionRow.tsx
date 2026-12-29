@@ -13,7 +13,7 @@ import type { SourceMachine } from "./data";
 import { useIssueLink } from "./issue-link";
 import { Dot, rowSentence, stateText, TitleText, type Sentence } from "./look";
 import { TitleField } from "./TitleField";
-import { requestLabels, type Section, type Session } from "./model";
+import { isBack, requestLabels, type Section, type Session } from "./model";
 import { useOrigin } from "./Origin";
 import { pullRequestLook, pullRequestMark } from "./pull-request-look";
 import type { SelectKey } from "./selection";
@@ -28,7 +28,7 @@ export function rowName(session: Session, project: string): string {
     session.agentName,
     stateText(session),
     session.hold && `working in the background: ${session.hold.reason}`,
-    session.unread && "unread",
+    session.unread && (isBack(session) ? "back from snooze" : "unread"),
     session.pinnedAt !== null && "pinned",
   ]
     .filter(Boolean)
@@ -73,6 +73,16 @@ function StateMark({ session, waiting, section, now, sidebar }: RowLookProps) {
       );
     if (session.state === "working" || session.hold)
       return <Dot look="working" title={stateText(session)} />;
+    if (isBack(session))
+      return (
+        <span
+          data-mark="back"
+          title="Back from snooze"
+          className="text-meta font-medium text-working"
+        >
+          Back
+        </span>
+      );
     if (session.unread) return <Dot look="unread" title="New" />;
     if (sidebar) return null;
   }

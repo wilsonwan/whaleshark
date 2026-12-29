@@ -68,6 +68,7 @@ function setup(
     limit?: number;
     maxQueued?: number;
     presence?: { present: () => Promise<boolean> };
+    mission?: string;
   } = {},
 ) {
   const db = options.db ?? memoryDatabase();
@@ -141,6 +142,7 @@ function setup(
     }),
     clock,
     ...(options.presence && { presence: options.presence }),
+    mission: (id) => (id === options.mission ? { id: "mission" } : undefined),
     archivedCount: (count) => machine.setArchivedSessions(count),
     closeTerminals: (id) => {
       closedTerminals.push(id);
@@ -614,6 +616,144 @@ describe("snoozing", () => {
     next.sessions.snooze({ session: manual, until: clock.now() + minute });
     clock.advance(minute);
     expect(next.data(manual).snoozedUntil).toBeNull();
+  });
+});
+
+describe("back from a snooze", () => {
+  test("the clock marks the session in one change, and leaves its last activity", async () => {
+    const { sessions, startAndRunTurn, clock, data, changed, changes, sessionSeq } = setup();
+    const id = await startAndRunTurn();
+    sessions.markRead({ session: id });
+    const { lastActivity } = data(id);
+    sessions.snooze({ session: id, until: clock.now() + minute });
+    expect(data(id)).not.toHaveProperty("wokeAt");
+    const from = changes.length;
+    clock.advance(minute);
+    expect(changed(from)).toEqual([
+      expect.objectContaining({
+        id,
+        data: expect.objectContaining({
+          snoozedUntil: null,
+          wokeAt: clock.now(),
+          unread: true,
+          unreadRevision: sessionSeq(id),
+          lastActivity,
+        }),
+      }),
+    ]);
+    sessions.markRead({ session: id, seq: sessionSeq(id) });
+    expect(data(id)).toMatchObject({ unread: false, wokeAt: clock.now() });
+  });
+
+  test("a mark the person set stays theirs", () => {
+    const { sessions, start, clock, data, sessionSeq } = setup();
+    const id = start();
+    sessions.markUnread({ session: id });
+    sessions.snooze({ session: id, until: clock.now() + minute });
+    clock.advance(minute);
+    sessions.markRead({ session: id, seq: sessionSeq(id) });
+    expect(data(id)).toMatchObject({ unread: true, wokeAt: clock.now() });
+  });
+
+  test("a time that passed while the server was stopped is marked at load, and stays after another restart", async () => {
+    const first = setup();
+    const id = await first.startAndRunTurn();
+    first.sessions.markRead({ session: id });
+    const { lastActivity } = first.data(id);
+    first.sessions.snooze({ session: id, until: first.clock.now() + minute });
+    const clock = new TestClock();
+    clock.time = first.clock.now() + day;
+    const wokeAt = clock.now();
+    const next = setup({ db: first.db, clock });
+    expect(next.data(id)).toMatchObject({ snoozedUntil: null, wokeAt, unread: true, lastActivity });
+    clock.advance(minute);
+    const last = setup({ db: first.db, clock });
+    expect(last.data(id)).toMatchObject({ wokeAt, unread: true });
+  });
+
+  test("waking by hand, by a message and by the end of a turn sets no time", async () => {
+    const { sessions, start, startAndRunTurn, report, clock, data } = setup();
+    const id = await startAndRunTurn();
+    const until = () => clock.now() + day;
+    sessions.snooze({ session: id, until: until() });
+    clock.advance(minute);
+    sessions.snooze({ session: id, until: null });
+    expect(data(id)).not.toHaveProperty("wokeAt");
+    sessions.snooze({ session: id, until: until() });
+    sessions.send({ session: id, text: "more" });
+    expect(data(id)).not.toHaveProperty("wokeAt");
+    const other = start();
+    sessions.send({ session: other, text: "go" });
+    await tick();
+    sessions.snooze({ session: other, until: until() });
+    report({ type: "turn-ended", outcome: "done" });
+    expect(data(other).snoozedUntil).toBeNull();
+    expect(data(other)).not.toHaveProperty("wokeAt");
+  });
+
+  test("a new snooze, archiving and a later turn take the time away", async () => {
+    const { sessions, startAndRunTurn, clock, data, db } = setup();
+    const id = await startAndRunTurn();
+    const wake = () => {
+      sessions.snooze({ session: id, until: clock.now() + minute });
+      clock.advance(minute);
+      expect(data(id).wokeAt).toBe(clock.now());
+    };
+    wake();
+    sessions.snooze({ session: id, until: clock.now() + day });
+    expect(data(id)).not.toHaveProperty("wokeAt");
+    sessions.snooze({ session: id, until: null });
+    expect(data(id)).not.toHaveProperty("wokeAt");
+    wake();
+    await sessions.archive({ session: id, archived: true });
+    expect(data(id)).not.toHaveProperty("wokeAt");
+    await sessions.archive({ session: id, archived: false });
+    clock.advance(1);
+    sessions.send({ session: id, text: "more" });
+    expect(data(id)).not.toHaveProperty("wokeAt");
+    await tick();
+    expect(setup({ db, clock }).data(id)).not.toHaveProperty("wokeAt");
+  });
+
+  test.each(["a subagent", "a session of a mission", "a run of an automation"])(
+    "%s wakes without the time and without a mark",
+    async (kind) => {
+      const first = setup();
+      const parent = first.start();
+      const id = await first.startAndRunTurn();
+      first.sessions.markRead({ session: id });
+      if (kind === "a subagent")
+        first.db.prepare("UPDATE sessions SET parent_id = ? WHERE id = ?").run(parent, id);
+      if (kind === "a run of an automation")
+        first.db.prepare("UPDATE sessions SET schedule_id = 'nightly' WHERE id = ?").run(id);
+      const scene = setup({
+        db: first.db,
+        clock: first.clock,
+        ...(kind === "a session of a mission" && { mission: id }),
+      });
+      const wake = () => {
+        scene.sessions.snooze({ session: id, until: scene.clock.now() + minute });
+        scene.clock.advance(minute);
+      };
+      wake();
+      expect(scene.data(id)).toMatchObject({ snoozedUntil: null, unread: false });
+      expect(scene.data(id)).not.toHaveProperty("wokeAt");
+      if (kind !== "a run of an automation") return;
+      scene.sessions.keep({ session: id, kept: true });
+      wake();
+      expect(scene.data(id)).toMatchObject({ unread: true, wokeAt: scene.clock.now() });
+    },
+  );
+
+  test("the end of a snooze until a usage limit resets is marked too", async () => {
+    const { settings, sessions, start, clock, report, data } = setup();
+    settings.update("person", { snoozeUntilLimit: true });
+    const id = start();
+    sessions.send({ session: id, text: "go" });
+    await tick();
+    report(limitStop(clock.now() + day));
+    clock.advance(day);
+    expect(data(id)).toMatchObject({ snoozedUntil: null, wokeAt: clock.now(), unread: true });
   });
 });
 

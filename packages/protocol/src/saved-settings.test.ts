@@ -102,3 +102,48 @@ test.each(["forge.issueFilters", "forge.pullRequestFilters"] as const)(
     expect(read(pulls)).toEqual(key === "forge.issueFilters" ? undefined : pulls);
   },
 );
+
+describe("the snooze choices", () => {
+  const { read, initial, belongs } = savedSettings["sessions.snoozeTimes"];
+
+  test("are the same everywhere, and begin with five", () => {
+    expect(belongs).toBe("everywhere");
+    expect(initial).toEqual([
+      { after: 60 },
+      { after: 180 },
+      { day: "today", at: "18:00" },
+      { day: "tomorrow", at: "09:00" },
+      { day: "mon", at: "09:00" },
+    ]);
+  });
+
+  test("hold up to twelve lengths and times of a day", () => {
+    const times = [
+      { after: 1 },
+      { after: 525_600 },
+      { day: "today", at: "00:00" },
+      { day: "sun", at: "23:59" },
+    ];
+    expect(read(times)).toEqual(times);
+    expect(read([])).toEqual([]);
+    expect(read(Array.from({ length: 12 }, () => ({ after: 5 })))).toHaveLength(12);
+    expect(read(Array.from({ length: 13 }, () => ({ after: 5 })))).toBeUndefined();
+  });
+
+  test.each([
+    { after: 0 },
+    { after: 525_601 },
+    { after: 1.5 },
+    { after: "60" },
+    { day: "monday", at: "09:00" },
+    { day: "mon", at: "24:00" },
+    { day: "mon", at: "9:00" },
+    { day: "mon", at: "09:60" },
+    { day: "mon" },
+    { after: 60, day: "mon", at: "09:00" },
+    { after: 60, name: "Soon" },
+    null,
+  ])("with %j among them are not read", (time) => {
+    expect(read([{ after: 60 }, time])).toBeUndefined();
+  });
+});

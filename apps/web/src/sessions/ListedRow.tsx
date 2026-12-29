@@ -7,6 +7,7 @@ import type { Section, Session } from "./model";
 import type { SessionFacts } from "./session-facts";
 import type { SelectKey } from "./selection";
 import { SessionActions } from "./SessionActions";
+import type { SnoozeUntil } from "./snooze-times";
 import { RenamingRow, SessionRow } from "./SessionRow";
 
 const firstIndent = 22;
@@ -24,7 +25,7 @@ export interface RowHandlers {
   toggle: (session: Session, open: boolean, next: boolean) => void;
   suggest: (session: Session) => void;
   pin: (session: Session) => void;
-  snooze: (session: Session, section: Section, until: number) => void;
+  snooze: (session: Session, section: Section, until: SnoozeUntil) => void;
   archive: (session: Session, section: Section) => void;
   open: (session: Session) => void;
   canDrop: (session: Session, items: DataTransferItemList) => boolean | Promise<boolean>;
