@@ -1,7 +1,7 @@
 import { QuickReply } from "../sessions";
 import { useScheduleLabel } from "../schedules/Links";
 import { OriginLine, useOrigin } from "../sessions";
-import type { SessionHold } from "@whaleshark/protocol";
+import { withThreadTitles, type SessionHold } from "@whaleshark/protocol";
 import { useDesktop } from "../connection";
 import { BuildCard } from "../devices";
 import { Revealed } from "../ui/Revealed";
@@ -33,6 +33,7 @@ import {
   type TurnOutcome,
   type UserMessage,
 } from "./model";
+import { PassedOn } from "./PassedOn";
 import { FailedEnd, LimitEnd } from "./FailedEnd";
 import { offerPrompt, sourceOf } from "../composer";
 import { FirstThreads, type ThreadNote } from "../missions";
@@ -104,7 +105,7 @@ function SentMessage({ item }: { item: UserMessage }) {
 
 function UserMessageView({ item, now, target }: MessageProps<UserMessage> & { target: boolean }) {
   const coordinator = useContext(CoordinatorContext);
-  const sender = useOrigin(item.from?.session);
+  const sender = useOrigin(item.forwarded ? null : item.from?.session);
   const scheduled = item.automatic === "schedule";
   const schedule = useScheduleLabel(scheduled ? item.automaticId : undefined);
   const automatic =
@@ -117,7 +118,12 @@ function UserMessageView({ item, now, target }: MessageProps<UserMessage> & { ta
           : item.automatic === "limit-reset"
             ? "Sent by Whaleshark after the limit reset"
             : null;
-  if (coordinator && !item.automatic && item.from?.session === coordinator.session)
+  if (
+    coordinator &&
+    !item.automatic &&
+    !item.forwarded &&
+    item.from?.session === coordinator.session
+  )
     return (
       <CoordinatorMessage
         isTask={item.id === coordinator.task}
@@ -125,7 +131,7 @@ function UserMessageView({ item, now, target }: MessageProps<UserMessage> & { ta
         onShowChat={coordinator.showChat}
       >
         <p data-quote-body="" className="max-w-full whitespace-pre-wrap text-primary wrap-anywhere">
-          <Revealed text={item.text} controls />
+          <Revealed text={withThreadTitles(item.text)} controls />
         </p>
         {item.attachments && <SentFiles item={item.id} files={item.attachments} />}
         <QuickReply message={item.id} />
@@ -146,7 +152,7 @@ function UserMessageView({ item, now, target }: MessageProps<UserMessage> & { ta
         <div data-quote-body="">
           {sender ? (
             <p className="whitespace-pre-wrap wrap-anywhere">
-              <Revealed text={item.text} controls />
+              <Revealed text={withThreadTitles(item.text)} controls />
             </p>
           ) : notes ? (
             <SentNotes sent={notes} />
@@ -156,6 +162,7 @@ function UserMessageView({ item, now, target }: MessageProps<UserMessage> & { ta
         </div>
         {item.attachments && <SentFiles item={item.id} files={item.attachments} />}
       </div>
+      {item.forwarded && <PassedOn forwarded={item.forwarded} />}
       <QuickReply message={item.id} />
       <MessageMeta item={item} now={now} />
     </article>

@@ -19,7 +19,8 @@ import { migrations } from "../migrations.ts";
 import { memoryDatabase } from "../test-connection.ts";
 import { tick } from "../tools/test-secrets.ts";
 import { project, setup as sessionSetup } from "../tools/test-session-tools.ts";
-import { longestQuietMs, quietMs } from "./missions.ts";
+import { longestNewsQuietMs } from "./hold.ts";
+import { quietMs } from "./missions.ts";
 import { changed, firstTurn, givenGoal, noGoal } from "./opening.ts";
 import { MissionStore, type StoredMission } from "./store.ts";
 import { beginText } from "./words.ts";
@@ -176,9 +177,9 @@ test("a name is enough, and the project costs nothing until the person writes", 
   });
   expect(entities.find((entity) => entity.kind === "mission")?.data).not.toHaveProperty("opening");
 
-  await h.wait(longestQuietMs);
+  await h.wait(longestNewsQuietMs);
   const after = h.again();
-  await after.wait(longestQuietMs);
+  await after.wait(longestNewsQuietMs);
   for (const server of [h, after]) {
     expect(server.agent.opened).toEqual([]);
     expect(server.items(chief)).toEqual([]);
@@ -262,8 +263,8 @@ test("only the first project of a computer gets a turn, five seconds after it wa
     expect.objectContaining({ kind: "user", news: { reported: 0, merged: 0, decided: 0 } }),
   ]);
   await h.end(first.chief, "I suggest three pieces of work.");
-  await h.wait(longestQuietMs);
-  await h.again().wait(longestQuietMs);
+  await h.wait(longestNewsQuietMs);
+  await h.again().wait(longestNewsQuietMs);
   expect(h.turns(first.chief)).toHaveLength(1);
   expect(h.turns(second.chief)).toEqual([]);
   expect((await h.mission(first.id)).opening).toBe("begins");
@@ -275,7 +276,7 @@ test("a project with only a name is the first one too, also when it is archived"
   await h.ask("missions.archive", { id, archived: true });
   const { mission, chief } = await h.create(whole);
   expect(mission.opening).toBe("waits");
-  await h.wait(longestQuietMs);
+  await h.wait(longestNewsQuietMs);
   expect(h.turns(chief)).toEqual([]);
 });
 
@@ -302,7 +303,7 @@ test("an app without the word sees what it saw before, and its project counts as
   expect(await h.startPart(chief, await h.addPart(chief))).toEqual(expect.any(String));
   const later = await h.create({ ...name, goal });
   expect(later.mission).toMatchObject({ standIn: ["folder"], opening: "waits" });
-  await h.wait(longestQuietMs);
+  await h.wait(longestNewsQuietMs);
   expect(h.turns(later.chief)).toEqual([]);
 });
 
@@ -314,7 +315,7 @@ test("the turn that was still due comes once after a restart", async () => {
   expect(after.turns(chief)).toHaveLength(1);
   await after.end(chief, "I suggest two.");
   const last = after.again();
-  await last.wait(longestQuietMs);
+  await last.wait(longestNewsQuietMs);
   expect(last.turns(chief)).toEqual([]);
 });
 
@@ -326,7 +327,7 @@ test.each([0, quietMs - 1, quietMs])(
     if (ms) h.clock.advance(ms);
     h.peer.request(801, "sessions.send", { session: chief, text: "Hello", delivery: "steer" });
     await settle();
-    await h.wait(longestQuietMs);
+    await h.wait(longestNewsQuietMs);
     expect(h.turns(chief)).toHaveLength(1);
     if (ms === quietMs) return;
     const [turn] = h.turns(chief);
@@ -335,7 +336,7 @@ test.each([0, quietMs - 1, quietMs])(
     expect(turn).toContain("in the same answer");
     expect(turn).not.toContain(firstTurn);
     await h.end(chief, "Shall I begin?");
-    await h.wait(longestQuietMs);
+    await h.wait(longestNewsQuietMs);
     expect(h.turns(chief)).toHaveLength(1);
   },
 );
@@ -364,7 +365,7 @@ test("an archived project starts nothing until it is back", async () => {
   const h = setup();
   const { id, chief } = await h.create(whole);
   await h.ask("missions.archive", { id, archived: true });
-  await h.wait(longestQuietMs);
+  await h.wait(longestNewsQuietMs);
   expect(h.agent.opened).toEqual([]);
   await h.ask("missions.archive", { id, archived: false });
   await h.wait(quietMs);
@@ -400,7 +401,7 @@ test("a session that takes the place of the first coordinator gets no turn by it
   await h.wait(quietMs);
   const { session } = await h.mission(id);
   expect(session).not.toBe(chief);
-  await h.wait(longestQuietMs);
+  await h.wait(longestNewsQuietMs);
   expect(h.turns(session!)).toEqual([]);
 });
 
@@ -420,7 +421,7 @@ test("the first message of a later project brings the goal, the folders and how 
   expect(steered?.text).toBe("Make it red");
   h.report(chief, { type: "message-taken", key: steered!.key });
   await h.end(chief, "Shall I begin?");
-  await h.wait(longestQuietMs);
+  await h.wait(longestNewsQuietMs);
   expect(h.turns(chief)).toHaveLength(1);
 
   expect(await h.sessions.startAfresh(chief)).toBe(true);
@@ -521,7 +522,7 @@ test("the goal follows the name until the person gives one, which wakes nobody",
   );
   const given = await h.ask("missions.update", { id, goal });
   expect(given.mission).toMatchObject({ goal, endless: true, standIn: ["folder"] });
-  await h.wait(longestQuietMs);
+  await h.wait(longestNewsQuietMs);
   expect(turns()).toHaveLength(2);
   await h.say(chief, "Go on");
   expect(turns().at(-1)).toContain(`--- goal, written by the person ---\n${goal}`);

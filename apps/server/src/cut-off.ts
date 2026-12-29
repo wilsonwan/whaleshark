@@ -2,10 +2,12 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   maxMessageLength,
   maxNoticeLength,
+  type Forwarded,
   type SessionBackground,
   type SessionState,
 } from "@whaleshark/protocol";
 import { cutString } from "./item-size.ts";
+import { passedOnText } from "./missions/passed-on.ts";
 import type { Reporter } from "./report-words.ts";
 
 /**
@@ -111,6 +113,7 @@ interface CutItem {
   text?: string;
   startsTurn?: boolean;
   outcome?: string;
+  forwarded?: Forwarded;
   attachments?: readonly { id: string }[];
 }
 
@@ -149,7 +152,8 @@ export function lastTurn(
     );
   if (!message || isAnswered) return { asked };
   const attachments = message.attachments?.map(({ id }) => id) ?? [];
-  const text = message.text ?? "";
+  const words = message.text ?? "";
+  const text = message.forwarded ? passedOnText(message.forwarded, words) : words;
   if (recovery && "seq" in recovery && recovery.seq === message.seq) {
     if ("accepted" in recovery) return { asked };
     const { prefix } = recovery;

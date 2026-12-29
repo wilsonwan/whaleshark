@@ -6,6 +6,7 @@ import {
   missionMethods,
   missionNoticeLevels,
   missionSchema,
+  withThreadTitles,
 } from "./missions.ts";
 
 const [{ mission }] = missionExamples["missions.create"].result;
@@ -69,4 +70,18 @@ test("results and the directory may have a word of a later server, or none", () 
     expect(missionSchema.safeParse({ ...mission, notify }).success).toBe(isRead);
     expect(entityKinds.mission.data.safeParse({ ...row, notify }).success).toBe(isRead);
   }
+});
+
+test("a link to a thread is reduced to its title, and other links stay", () => {
+  const to = "(thread:766izfh9qBxFkaLASMFc1w)";
+  for (const [text, words] of [
+    [
+      `The thread [Order form]${to} (session s1) ended.`,
+      "The thread Order form (session s1) ended.",
+    ],
+    [String.raw`[A \[b\] \\ c\](d]${to}, [Two]${to}`, String.raw`A [b] \ c](d, Two`],
+    [`[One [two]]${to}`, "One [two]"],
+    ["[Order form](https://example.com) and [x] (thread:a)", undefined],
+  ] as const)
+    expect(withThreadTitles(text)).toBe(words ?? text);
 });

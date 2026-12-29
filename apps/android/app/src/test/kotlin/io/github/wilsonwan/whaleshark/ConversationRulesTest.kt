@@ -122,6 +122,15 @@ class ConversationRulesTest {
         )
     }
 
+    @Test
+    fun aLinkToAThreadShowsItsWordsAlone() = runTest {
+        val link = "[Blue \\[big\\] a\\\\b, **bold**](thread:766izfh9qBxFkaLASMFc1w)"
+        val body = parseMarkdown("Look at $link.")
+        val text = (body.single() as MarkdownBlock.Prose).text
+        assertEquals("Look at Blue [big] a\\b, bold.", text.text)
+        assertEquals(0, text.getStringAnnotations("address", 0, text.length).size)
+    }
+
     private fun source(i: Int, rev: Long = 1) =
         MarkdownSource("$i", listOf("$i" to rev), "body $i", true)
 

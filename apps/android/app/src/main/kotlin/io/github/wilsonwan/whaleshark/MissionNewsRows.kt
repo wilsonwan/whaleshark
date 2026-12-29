@@ -103,7 +103,7 @@ internal fun ConversationRow.newsTogether() =
 @Composable
 internal fun NewsText(text: String) =
     Text(
-        remember(text) { revealHidden(text) },
+        remember(text) { revealHidden(text.withThreadTitles()) },
         Modifier.fillMaxWidth().padding(start = 12.dp, bottom = 8.dp).testTag("news-text"),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         inlineContent = marks,

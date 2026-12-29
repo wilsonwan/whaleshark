@@ -1,5 +1,6 @@
 import type { NewsDelivery } from "./missions/link.ts";
 import type {
+  Forwarded,
   QuoteLink,
   Result,
   SessionContext,
@@ -43,6 +44,8 @@ export type GivenInput =
       key?: string;
       replacingDenial?: boolean;
       quotes?: QuoteLink[];
+      /** The coordinator of a project passed on the words of the person. */
+      forwarded?: Forwarded;
       text: string;
       attachments: readonly StoredAttachment[];
     }
@@ -92,6 +95,8 @@ export interface Turn {
   firstSeq: number;
   messageSeq?: number;
   compact: boolean;
+  /** The agent is given what it has to know of its project with the message that began the turn. */
+  briefed?: true;
   firstChildTurn: boolean;
   firstTitle?: { title: string; message?: string };
   stop?: { done: Promise<void>; resolve: () => void; timer: unknown };

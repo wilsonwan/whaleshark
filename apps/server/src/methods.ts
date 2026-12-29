@@ -836,6 +836,8 @@ function serverHandlers(
     forgetBrief: (id) => missions.forgetBrief(id),
     cancelReopening: (id) => missions.cancelReopening(id),
     finishNews: (id, done) => missions.finishNews(id, done),
+    toldTurn: (id) => missions.toldTurn(id),
+    leaving: (id, from, returns) => missions.leaving(id, from, returns),
     asked: (id, by) => missions.asked(id, by),
     archived: (id) => {
       browser.withdraw(id);
@@ -1916,6 +1918,7 @@ function serverHandlers(
       if (
         params.answer.kind === "question" &&
         params.answer.answers?.some((answer) => answer.attachments?.length) &&
+        !activeSender(params) &&
         !call?.features?.includes(answerAttachmentsFeature)
       )
         throw new MethodError(
