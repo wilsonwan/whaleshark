@@ -60,7 +60,7 @@ import type { OfferedMode, PermissionMode, ProjectTrust } from "../permissions";
 import type { Answer, Request } from "../requests/model";
 import type { EditsPage, TimelineItem, TimelinePage } from "../timeline/model";
 import type { SearchInside } from "./conversation-search";
-import type { Project, Session } from "./model";
+import type { MadeProject, Project, Session } from "./model";
 import type { Failure, FolderListing, ListFolderParams, Outcome } from "./project-actions";
 
 export interface MachineSettings {
@@ -824,7 +824,11 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   ) => Promise<Outcome<ListedRepository>>;
   addProject: (...args: [...T, path: string]) => Promise<Outcome<Project>>;
   /** Makes a folder and adds it as a project. Without a parent the server chooses where it goes. */
-  createProject: (...args: [...T, input: Params<"projects.create">]) => Promise<Outcome<Project>>;
+  createProject: (
+    ...args: [...T, input: Params<"projects.create">]
+  ) => Promise<Outcome<MadeProject>>;
+  /** The name itself, or the first with a number that nothing has where the folder would go. */
+  freeName: (...args: [...T, input: Params<"projects.freeName">]) => Promise<Outcome<string>>;
   /** Gives the computer a project of another one: it is there, or the clone that brings it. */
   bringProject: (
     ...args: [...T, what: Params<"projects.bring">]

@@ -34,6 +34,27 @@ internal fun readProjectResult(result: Fields): Project {
     return Project(project.text("id", Limits.MAX_ENTITY_ID_LENGTH), readProject(project))
 }
 
+/** Why a new folder has no first commit. [message] is Git's own reason. */
+data class NoCommit(val reason: String, val message: String?)
+
+/** A project that was just added. [noCommit] is null unless its new folder has no first commit. */
+data class AddedProject(val project: Project, val noCommit: NoCommit?)
+
+internal fun readAddedProject(result: Fields) =
+    AddedProject(
+        readProjectResult(result),
+        result.optional("noCommit") { value, path ->
+            val fields = Fields(readObject(value, path), path)
+            NoCommit(
+                fields.text("reason", MAX_REASON),
+                fields.optional("message") { text, at -> readText(text, at, MAX_GIT_MESSAGE) },
+            )
+        },
+    )
+
+private const val MAX_REASON = 32
+private const val MAX_GIT_MESSAGE = 500
+
 private fun Fields.projectId() =
     optional("project") { value, path -> readText(value, path, Limits.MAX_ENTITY_ID_LENGTH) }
 
@@ -114,6 +135,9 @@ fun addProject(path: String) =
 const val NO_FOLDER = "no-folder"
 const val NEW_FOLDER = "new-folder"
 
+/** Feature of servers that give a new folder a first commit, and say which names are free. */
+const val NEW_FOLDER_COMMIT = "first-commit"
+
 /** Where a server makes a folder that names no parent. */
 const val NEW_PROJECTS_FOLDER = "~/projects"
 
@@ -148,6 +172,25 @@ fun createProject(name: String, parent: String? = null, session: String? = null)
             }
         },
     )
+
+/** Asks for [name], or the first with a number, that nothing has in [NEW_PROJECTS_FOLDER]. */
+fun freeFolderName(name: String, parent: String? = null) =
+    SessionCall(
+        SessionMethods.freeFolderName,
+        buildJsonObject {
+            put("name", requireNotNull(folderName(name)))
+            if (parent != null) {
+                require(validClientPath(parent))
+                put("parent", parent)
+            }
+        },
+    )
+
+internal fun readFreeName(result: Fields): String {
+    val name = result.string("name")
+    return folderName(name)?.takeIf { it == name }
+        ?: invalid(result.at("name"), "expected the name of a folder")
+}
 
 fun renameProject(id: String, name: String) =
     SessionCall(

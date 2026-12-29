@@ -99,6 +99,7 @@ export {
   folderOwner,
   orders,
   type PlanStep,
+  type MadeProject,
   type Project,
   type RequestKind,
   requestLabels,

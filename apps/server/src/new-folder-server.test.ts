@@ -1,7 +1,9 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -10,7 +12,7 @@ import {
 import { join } from "node:path";
 import { encodeMessage, type Params } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
-import { testGitEnvironment, writeGitWrapper } from "./git-test-support.ts";
+import { commitAll, git, testGitEnvironment, writeGitWrapper } from "./git-test-support.ts";
 import {
   connect,
   dataDir,
@@ -32,6 +34,10 @@ useSessionServers();
 
 const create = async (client: ProtocolClient, params: Params<"projects.create">) =>
   (await client.client.call("projects.create", params)).project;
+const freeName = async (client: ProtocolClient, params: Params<"projects.freeName">) =>
+  (await client.client.call("projects.freeName", params)).name;
+const usualPlace = (name: string) => join(home, "projects", name);
+const readmeOf = (path: string) => readFileSync(join(path, "README.md"), "utf8");
 const refused = async (client: ProtocolClient, params: Params<"projects.create">) =>
   refusal(client.client.call("projects.create", params));
 
@@ -40,16 +46,27 @@ async function connected(setup = "sessions", env = testGitEnvironment(root)) {
   return connect();
 }
 
-test("a name alone makes the folder in ~/projects, with a Git repository a session can work in", async () => {
-  const client = await connected();
+test("a name alone makes the folder in ~/projects, with a README and one commit that a worktree can start from", async () => {
+  const env = testGitEnvironment(root);
+  const client = await connected("sessions", env);
   const project = await create(client, { name: "My first app" });
   const path = join(home, "projects", "My first app");
   expect(project).toMatchObject({ name: "My first app", path, trust: "trusted" });
-  expect(readdirSync(path)).toEqual([".git"]);
+  expect(readdirSync(path).sort()).toEqual([".git", "README.md"]);
+  expect(readmeOf(path)).toBe("# My first app\n");
+  expect(git(env, path, "log", "--format=%an <%ae>|%s")).toBe(
+    "Ada Test <ada@example.com>|First commit\n",
+  );
+  expect(git(env, path, "status", "--porcelain")).toBe("");
   const bases = await client.client.call("worktrees.bases", { project: project.id });
-  expect(bases.current.commit).toBeNull();
-  const status = await client.client.call("git.status", { target: { project: project.id } });
-  expect(status.repository).toMatchObject({ head: null });
+  expect(bases.current.commit).toBeTruthy();
+  const { session } = await client.client.call("sessions.start", {
+    project: project.id,
+    agent: "fake",
+    worktree: { base: { kind: "current" }, branch: "notes" },
+  });
+  const { worktree } = await entityData(client, "session", session.id);
+  expect(worktree).toEqual({ branch: "notes", state: "ready" });
 
   expect((await create(client, { name: "Zweites Spiel 🐋" })).path).toBe(
     join(home, "projects", "Zweites Spiel 🐋"),
@@ -57,6 +74,62 @@ test("a name alone makes the folder in ~/projects, with a Git repository a sessi
   expect((await create(client, { name: "elsewhere", parent: folder })).path).toBe(
     join(folder, "elsewhere"),
   );
+});
+
+test.each([
+  ["Paper Boats & Co!", "# Paper Boats & Co!\n"],
+  ["纸船计划", "# 纸船计划\n"],
+  ["my_app", "# my_app\n"],
+  ["_boats_ *new* [draft]", "# \\_boats\\_ \\*new\\* \\[draft]\n"],
+])("a folder named %s has exactly that name, and its README reads as it", async (name, readme) => {
+  const client = await connected();
+  const { path } = await create(client, { name });
+  expect(path).toBe(usualPlace(name));
+  expect(readmeOf(path)).toBe(readme);
+});
+
+test("without a name and address for Git the folder is added with a README that nobody committed", async () => {
+  const env = testGitEnvironment(root);
+  mkdirSync(join(home, "work"));
+  writeFileSync(join(home, "work.inc"), "[user]\n\tname = Ada\n\temail = ada@work.example\n");
+  const configure = (text: string) => writeFileSync(join(home, ".gitconfig"), text);
+  configure(`[includeIf "gitdir:${home}/work/"]\n\tpath = ${home}/work.inc\n`);
+  const client = await connected("sessions", env);
+  const make = (params: Params<"projects.create">) => client.client.call("projects.create", params);
+
+  const { project, noCommit } = await make({ name: "site" });
+  expect(noCommit).toEqual({ reason: "identity" });
+  expect(project).toMatchObject({ path: usualPlace("site"), trust: "trusted" });
+  expect(git(env, project.path, "status", "--porcelain")).toBe("?? README.md\n");
+  expect(git(env, project.path, "rev-list", "--all")).toBe("");
+
+  const there = await make({ name: "site", parent: join(home, "work") });
+  expect(there.noCommit).toBeUndefined();
+  expect(git(env, there.project.path, "log", "--format=%ae")).toBe("ada@work.example\n");
+
+  configure("[user]\n\tname = Ada\n");
+  expect((await make({ name: "half" })).noCommit).toEqual({ reason: "identity" });
+});
+
+test("the person's hooks and ignore file count: a refusal is told, and an ignored README is committed", async () => {
+  const hooks = join(root, "hooks");
+  mkdirSync(hooks);
+  const env = testGitEnvironment(
+    root,
+    `[core]\n\thooksPath = ${hooks}\n\texcludesFile = ${join(root, "ignored")}\n`,
+  );
+  writeFileSync(join(root, "ignored"), "README.md\n");
+  const client = await connected("sessions", env);
+  expect((await client.client.call("projects.create", { name: "ignored" })).noCommit).toBe(
+    undefined,
+  );
+  writeFileSync(join(hooks, "pre-commit"), "#!/bin/sh\necho 'error: not today' >&2\nexit 1\n");
+  chmodSync(join(hooks, "pre-commit"), 0o755);
+  const { project, noCommit } = await client.client.call("projects.create", { name: "refused" });
+  expect(noCommit).toEqual({ reason: "failed", message: "error: not today" });
+  rmSync(join(hooks, "pre-commit"));
+  commitAll(env, project.path);
+  expect(git(env, project.path, "status", "--porcelain")).toBe("");
 });
 
 test("only the folder that the request makes is trusted, and its trust can be changed", async () => {
@@ -90,8 +163,10 @@ test("without a Git that works the project is a plain folder", async () => {
   mkdirSync(bin);
   writeGitWrapper(bin, env, 'case " $* " in *" init "*) mkdir .git; exit 1;; esac');
   const client = await connected("sessions", { ...env, PATH: `${bin}:${env.PATH}` });
-  const { id, path } = await create(client, { name: "plain" });
-  expect(readdirSync(path)).toEqual([]);
+  const { project, noCommit } = await client.client.call("projects.create", { name: "plain" });
+  const { id, path } = project;
+  expect(noCommit).toEqual({ reason: "no-git" });
+  expect(readdirSync(path)).toEqual(["README.md"]);
   expect((await client.client.call("folders.list", { path })).project).toBeDefined();
   writeFileSync(join(path, "notes"), "keep");
   expect((await refusal(client.client.call("git.init", { target: { project: id } }))).code).toBe(
@@ -139,6 +214,54 @@ test("a name in use, a name that is no folder name and a place that takes no fol
   expect(statSync(join(folder, "taken")).isDirectory()).toBe(true);
 });
 
+test("a free name is the typed one or the next with a number, and asking for it makes nothing", async () => {
+  const client = await connected();
+  expect(await freeName(client, { name: "site" })).toBe("site");
+  expect(existsSync(join(home, "projects"))).toBe(false);
+
+  mkdirSync(join(folder, "taken"));
+  mkdirSync(join(folder, "taken-2"));
+  writeFileSync(join(folder, "file"), "");
+  symlinkSync("missing", join(folder, "broken"));
+  const long = "é".repeat(127) + "x";
+  mkdirSync(join(folder, long));
+  const before = readdirSync(folder);
+  for (const [name, free] of [
+    ["new", "new"],
+    ["taken", "taken-3"],
+    ["file", "file-2"],
+    ["broken", "broken-2"],
+    [long, `${"é".repeat(126)}-2`],
+  ] as const)
+    expect(await freeName(client, { name, parent: folder }), name).toBe(free);
+  expect(readdirSync(folder)).toEqual(before);
+
+  const refusedName = async (params: Params<"projects.freeName">) =>
+    (await refusal(client.client.call("projects.freeName", params))).code;
+  expect(await refusedName({ name: "site", parent: join(root, "absent") })).toBe("not_found");
+  expect(await refusedName({ name: "site", parent: join(folder, "file") })).toBe("not_a_folder");
+  expect(await refusedName({ name: "a/b" })).toBe("invalid_params");
+  mkdirSync(join(folder, "full"));
+  for (let number = 2; number <= 99; number++) mkdirSync(join(folder, `full-${number}`));
+  expect(await refusedName({ name: "full", parent: folder })).toBe("already_exists");
+});
+
+test("a name that a folder of the list has is refused as taken, also when that folder is gone", async () => {
+  const client = await connected();
+  const linked = join(root, "linked");
+  symlinkSync(folder, linked);
+  for (const parent of [undefined, folder, linked]) {
+    const params = { name: parent === linked ? "linked site" : "site", ...(parent && { parent }) };
+    const { path } = await create(client, params);
+    expect((await refused(client, params)).code, parent).toBe("already_exists");
+    expect(readmeOf(path), parent).toBe(`# ${params.name}\n`);
+    rmSync(path, { recursive: true });
+    expect((await refused(client, params)).code, parent).toBe("already_exists");
+    expect(existsSync(path), parent).toBe(false);
+    expect(await freeName(client, params), parent).toBe(`${params.name}-2`);
+  }
+});
+
 test("two requests for one name make one project, and a full server makes no folder", async () => {
   const client = await connected("few-projects");
   const replies = await Promise.allSettled([
@@ -146,9 +269,13 @@ test("two requests for one name make one project, and a full server makes no fol
     create(client, { name: "same" }),
   ]);
   expect(replies.map((reply) => reply.status).sort()).toEqual(["fulfilled", "rejected"]);
+  expect(replies.find((reply) => reply.status === "rejected")?.reason).toMatchObject({
+    failure: { code: "already_exists" },
+  });
   await create(client, { name: "second" });
   await create(client, { name: "third" });
-  expect((await refused(client, { name: "fourth" })).code).toBe("too_many_projects");
+  for (const name of ["fourth", "same"])
+    expect((await refused(client, { name })).code, name).toBe("too_many_projects");
   expect(readdirSync(join(home, "projects")).sort()).toEqual(["same", "second", "third"]);
 });
 
@@ -178,9 +305,10 @@ test("each session without a folder has its own empty place and can move into an
   expect(existsSync(path)).toBe(false);
   expect(readdirSync(destination)).toEqual([".notes"]);
   expect((await refused(client, params)).code).toBe("invalid_params");
-  expect((await create(client, { session: second.id, name: "New" })).path).toBe(
-    join(home, "projects", "New"),
-  );
+  const promoted = await client.client.call("projects.create", { session: second.id, name: "New" });
+  expect(promoted.project.path).toBe(usualPlace("New"));
+  expect(promoted.noCommit).toBeUndefined();
+  expect(readdirSync(usualPlace("New"))).toEqual([]);
 });
 
 test("deleting a session without a folder removes its empty place and keeps one with files", async () => {

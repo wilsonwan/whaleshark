@@ -372,6 +372,7 @@ export const attributes = {
     "symbolic-ref",
     "update-index",
     "update-ref",
+    "var",
     "worktree",
     "write-tree",
   ]),

@@ -92,6 +92,7 @@ import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_EDITS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_ITEMS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_USAGE
 import io.github.wilsonwan.whaleshark.protocol.NEW_FOLDER
+import io.github.wilsonwan.whaleshark.protocol.NEW_FOLDER_COMMIT
 import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.OtherServerException
 import io.github.wilsonwan.whaleshark.protocol.PORT_FAMILY
@@ -296,6 +297,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         "forge-issue-version",
         GITHUB_REVERT,
         NEW_FOLDER,
+        NEW_FOLDER_COMMIT,
         "review-requests",
         "pull-chains",
         "forge-check-run",

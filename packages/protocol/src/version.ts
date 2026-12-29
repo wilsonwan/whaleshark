@@ -120,6 +120,7 @@ export const portForwardFamilyFeature = "portForwardFamily";
 export const phoneDoorFeature = "phoneDoor";
 export const noFolderFeature = "no-folder";
 export const newFolderFeature = "new-folder";
+export const firstCommitFeature = "first-commit";
 export const gitStatusPagesFeature = "git-status-pages";
 export const gitInitFeature = "git-init";
 export const gitCommitIndexFeature = "git-commit-index";
@@ -189,6 +190,7 @@ export const supportedFeatures: readonly string[] = [
   savedSettingsFeature,
   keptFiltersFeature,
   newFolderFeature,
+  firstCommitFeature,
   noFolderFeature,
   otherComputersFeature,
   gitSwitchFeature,
@@ -454,6 +456,8 @@ export const androidAppName = "whaleshark-android";
  * `file-names`: it says which files the names in a text mean with `files.locate`.
  * `cancel-upload`: `attachments.cancelUpload` discards an unfinished transfer on this connection.
  * `media`: it gives parts of files and attachments with `media.read`.
+ * `first-commit`: a new folder gets a README and a first commit, `projects.create` says why when it
+ * has none, and `projects.freeName` gives a name that is not taken.
  * `project-places`: it says where projects may come from with `projects.places`, looks up one
  * repository with `forge.repository`, has the setting `projectsFolder`, and asks about trust only
  * for a folder that holds something an agent reads by itself.
@@ -564,6 +568,7 @@ export const serverFeatures: readonly string[] = [
   savedSettingsFeature,
   keptFiltersFeature,
   newFolderFeature,
+  firstCommitFeature,
   noFolderFeature,
   otherComputersFeature,
   gitSwitchFeature,

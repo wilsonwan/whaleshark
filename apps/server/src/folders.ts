@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import {
   entryPath,
   maxPathLength,
+  maxNewFolderNameBytes,
   controlCharacter,
   errorCode,
   newProjectsFolder,
@@ -15,6 +16,7 @@ import { isStagingFolder } from "./clone-staging.ts";
 import { systemClock, type Clock } from "./connection.ts";
 import { findGitFolders } from "./git-folders.ts";
 import { MethodError } from "./method-error.ts";
+import { suffixed } from "./worktree-names.ts";
 
 /** The most entries of every type the server reads from one folder. */
 export const maxEntriesRead = 20_000;
@@ -330,8 +332,7 @@ export class Folders {
   make(name: string, parentPath?: string): Promise<string> {
     return this.#limited("Making the folder", async (abandon) => {
       const place = parentPath ?? (await this.#makeProjectsFolder(abandon));
-      const { parent } = await this.#checkParent(place, name, [], abandon);
-      const folder = entryPath(parent, name);
+      const folder = await this.#untaken(place, name, abandon);
       try {
         await call(abandon, () => mkdir(folder));
       } catch (error) {
@@ -343,6 +344,29 @@ export class Folders {
         await rmdir(folder).catch(() => {});
         throw error;
       }
+    });
+  }
+
+  /**
+   * The first of a name, and the same with `-2` to `-99`, that nothing has where `make` would make
+   * the folder. It makes nothing.
+   */
+  freeName(name: string, parentPath?: string): Promise<string> {
+    return this.#limited("Looking for a free name", async (abandon) => {
+      const place = parentPath ?? this.#projectsFolder();
+      const folder = expandHome(place, this.#home);
+      if (parentPath === undefined && !(await call(abandon, () => this.#reader.exists(folder))))
+        return name;
+      for (const candidate of suffixed(name, maxNewFolderNameBytes)) {
+        try {
+          await this.#untaken(place, candidate, abandon);
+          return candidate;
+        } catch (error) {
+          if (!(error instanceof MethodError) || error.code !== errorCode.alreadyExists)
+            throw error;
+        }
+      }
+      throw folderExists(name);
     });
   }
 
@@ -363,6 +387,18 @@ export class Folders {
       if (errorCodeOf(error) !== "EEXIST") throw makingFailure(error, folder);
     }
     return place;
+  }
+
+  /** The path for a new folder. No entry has it, and no project, not even one whose folder is gone. */
+  async #untaken(place: string, name: string, abandon: Abandon): Promise<string> {
+    const { parent } = await this.#checkParent(place, name, [], abandon);
+    const folder = entryPath(parent, name);
+    if (this.#projectAt(folder) !== undefined)
+      throw new MethodError(
+        errorCode.alreadyExists,
+        `${folder} is still in the list of folders, but the folder is gone.`,
+      );
+    return folder;
   }
 
   async #checkParent(

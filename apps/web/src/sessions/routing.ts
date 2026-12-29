@@ -470,8 +470,10 @@ export function routed(
         if (input.session && (!session || session.machine !== machine))
           return failed(missingMachine);
         const result = await s.createProject(session ? { ...input, session: session.id } : input);
-        return result.ok ? ok(target.translate.project(result.value)) : result;
+        if (!result.ok) return result;
+        return ok({ ...result.value, project: target.translate.project(result.value.project) });
       }),
+    freeName: (machine, input) => call(machine, (s) => s.freeName(input)),
     bringProject: (machine, what) =>
       call(machine, async (s, { translate }) => {
         const brought = await s.bringProject(what);
@@ -549,6 +551,7 @@ export function bind(source: Explicit, machine: string): SessionSource {
     readRepository: (repository) => source.readRepository(machine, repository),
     addProject: (path) => source.addProject(machine, path),
     createProject: (input) => source.createProject(machine, input),
+    freeName: (input) => source.freeName(machine, input),
     bringProject: (what) => source.bringProject(machine, what),
     updateSettings: (change) => source.updateSettings(machine, change),
     followSharedSettings: (names) => source.followSharedSettings(machine, names),

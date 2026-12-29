@@ -2875,7 +2875,21 @@ const projectsCreate = {
       },
     },
     { project: { id: apiId, name: "api", path: "/home/ada/code/api", trust: "ask" } },
+    ...[
+      { reason: "identity" },
+      { reason: "no-git" },
+      { reason: "failed", message: "fatal: The hook allows no commit here." },
+      { reason: "later-reason" },
+    ].map((noCommit) => ({
+      project: { id: apiId, name: "api", path: "/home/ada/code/api", trust: "trusted" },
+      noCommit,
+    })),
   ],
+};
+
+const projectsFreeName = {
+  params: [{ name: "My first app" }, { name: "api", parent: "/home/ada/code" }],
+  result: [{ name: "My first app" }, { name: "api-2" }],
 };
 
 const projectsRename = {
@@ -7900,7 +7914,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("notifications.subscribe", 150, notificationsSubscribe.params),
     ...requests("folders.list", 200, foldersList.params),
     ...requests("projects.add", 220, projectsAdd.params),
-    ...requests("projects.create", 248, projectsCreate.params),
+    ...requests("projects.create", 98251, projectsCreate.params),
+    ...requests("projects.freeName", 98241, projectsFreeName.params),
     ...requests("folders.repositories", 215, foldersRepositories.params),
     ...requests("server.activity", 216, serverActivity.params),
     ...requests("projects.clone", 225, projectsClone.params),
@@ -8132,7 +8147,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(150, notificationsSubscribe.result),
     ...replies(200, foldersList.result),
     ...replies(220, projectsAdd.result),
-    ...replies(248, projectsCreate.result),
+    ...replies(98251, projectsCreate.result),
+    ...replies(98241, projectsFreeName.result),
     ...replies(215, foldersRepositories.result),
     ...replies(216, serverActivity.result),
     ...replies(225, projectsClone.result),
@@ -9255,6 +9271,7 @@ export const methodExamples: Record<
   "folders.list": foldersList,
   "projects.add": projectsAdd,
   "projects.create": projectsCreate,
+  "projects.freeName": projectsFreeName,
   "folders.repositories": foldersRepositories,
   "server.activity": serverActivity,
   "forge.repositories": forgeRepositories,

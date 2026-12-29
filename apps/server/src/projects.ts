@@ -238,11 +238,13 @@ export class Projects {
         `${realPath} is already added, as ${existing.name}`,
       );
     }
+    if (!withoutFolder) this.checkRoom(realPath);
+  }
+
+  /** Refuses a folder when the server holds its most projects. */
+  checkRoom(realPath: string): void {
     const { limit } = this.#options;
-    if (
-      !withoutFolder &&
-      this.inOrder().filter((project) => !project.withoutFolder).length >= limit
-    ) {
+    if (this.inOrder().filter((project) => !project.withoutFolder).length >= limit) {
       throw new MethodError(
         errorCode.tooManyProjects,
         `The server already holds ${limit} folders, its most, so ${realPath} cannot be added`,

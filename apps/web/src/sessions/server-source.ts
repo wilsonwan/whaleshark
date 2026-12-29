@@ -2538,7 +2538,12 @@ export function createServerSource(
       if (invalid) return Promise.resolve({ ok: false, failure: invalid });
       return call("projects.add", { path }, addedProject);
     },
-    createProject: (input) => call("projects.create", input, addedProject),
+    createProject: (input) =>
+      call("projects.create", input, ({ project, noCommit }) => ({
+        project: addedProject({ project }),
+        ...(noCommit && { noCommit }),
+      })),
+    freeName: (input) => call("projects.freeName", input, ({ name }) => name),
     bringProject: (what) => call("projects.bring", what, (brought) => brought, 60_000),
     setProjectApart: (project, apart) => call("projects.setApart", { project, apart }, done),
     renameProject: (id, name) => {

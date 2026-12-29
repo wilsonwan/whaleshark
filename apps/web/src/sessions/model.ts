@@ -5,6 +5,7 @@ import type {
   SessionSearch,
   LinksSummary,
   NewSessionAgent,
+  NoCommit,
   SessionBackground,
   SessionEntity,
   PullRequestSummary,
@@ -18,6 +19,12 @@ import type { RequestSummary } from "../requests/model";
 /*
   Times are milliseconds since the epoch.
 */
+
+/** A project whose folder was just made, and why that has no first commit when it has none. */
+export interface MadeProject {
+  project: Project;
+  noCommit?: NoCommit;
+}
 
 export interface Project {
   machine: string;
