@@ -150,6 +150,7 @@ internal class UsageShown(
     val failure: String?,
     val scanning: Boolean,
     val old: Boolean = false,
+    val refreshing: Boolean = false,
 ) {
     /** Whether the answer came over the connection there is now. */
     val current
@@ -316,14 +317,19 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
             val connection = source.connection
             val entry = memory[question]?.takeIf { known(source.sessions) }
             val failure = entry?.failure?.takeIf { it.connection === connection }
+            val read =
+                reads[source.sessions]?.takeIf {
+                    it.question == question && it.connection === connection
+                }
             UsageShown(
                 source,
                 connection,
                 entry?.answer,
                 failure?.message,
-                reads[source.sessions]?.takeIf { it.question == question }?.scanning == true ||
+                read?.scanning == true ||
                     (entry?.answer as? UsageAnswer.Report)?.report?.scanning == true,
                 old = failure?.old == true,
+                refreshing = read != null && entry?.answer != null,
             )
         }
     }

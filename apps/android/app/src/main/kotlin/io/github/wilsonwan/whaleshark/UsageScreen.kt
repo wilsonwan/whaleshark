@@ -381,6 +381,7 @@ internal class UsageProgress(
     val partial: Boolean
 
     init {
+        val several = shown.size > 1
         val waiting = mutableListOf<String>()
         val scanning = mutableListOf<String>()
         val rows = mutableListOf<String>()
@@ -392,6 +393,8 @@ internal class UsageProgress(
                 one.scanning || part?.scanning == true -> scanning += name
                 part == null || part.pending.any { agent == null || it == agent } -> waiting += name
                 part.moreRows -> rows += name
+                several && (one.refreshing || part.revision !== one.answer?.revision) ->
+                    waiting += name
             }
         }
         partial =
@@ -399,7 +402,6 @@ internal class UsageProgress(
                 scanning.isNotEmpty() ||
                 rows.isNotEmpty() ||
                 shown.any { it.troubled || it.connection == null }
-        val several = shown.size > 1
         val words = buildList {
             if (waiting.isNotEmpty())
                 add(

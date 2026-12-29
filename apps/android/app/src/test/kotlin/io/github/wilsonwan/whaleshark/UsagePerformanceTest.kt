@@ -1,16 +1,17 @@
 package io.github.wilsonwan.whaleshark
 
 import io.github.wilsonwan.whaleshark.protocol.UsageGroup
-import io.github.wilsonwan.whaleshark.protocol.UsageRow
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedUsage
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.measureTime
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -26,6 +27,7 @@ class UsagePerformanceTest {
     private suspend fun TestScope.computer(
         id: String,
         worker: CoroutineDispatcher = StandardTestDispatcher(testScheduler),
+        ui: CoroutineScope = backgroundScope,
     ): Computer {
         val fake = FakeMachine(backgroundScope)
         fake.connect()
@@ -33,7 +35,7 @@ class UsagePerformanceTest {
             MachineSessions(
                 fake,
                 id,
-                backgroundScope,
+                ui,
                 MutableStateFlow(null),
                 worker,
                 clock = testScheduler.timeSource,
@@ -228,16 +230,24 @@ class UsagePerformanceTest {
         assertSame(full, page(sources))
     }
 
-    private class Worker(private val dispatcher: CoroutineDispatcher) : CoroutineDispatcher() {
+    private class TimedDispatcher(private val dispatcher: CoroutineDispatcher) :
+        CoroutineDispatcher() {
         var running = false
         var runs = 0
+        var nanos = 0L
+        var onTurn: () -> Unit = {}
 
         override fun dispatch(context: CoroutineContext, block: Runnable) {
             dispatcher.dispatch(context) {
                 running = true
                 runs++
                 try {
-                    block.run()
+                    nanos +=
+                        measureTime {
+                            block.run()
+                            onTurn()
+                        }
+                            .inWholeNanoseconds
                 } finally {
                     running = false
                 }
@@ -247,8 +257,9 @@ class UsagePerformanceTest {
 
     @Test
     fun twoThousandRowsArePreparedOnTheWorkerForBothMetrics() = runTest {
-        val worker = Worker(StandardTestDispatcher(testScheduler))
-        val office = computer("office", worker)
+        val worker = TimedDispatcher(StandardTestDispatcher(testScheduler))
+        val drawing = TimedDispatcher(StandardTestDispatcher(testScheduler))
+        val office = computer("office", worker, backgroundScope + drawing)
         val sources = listOf(office.source)
         val usage = office.fake.usage
         val figures = usage.figures(input = 2_001_000, cost = 20_010_000_000L)
@@ -279,11 +290,34 @@ class UsagePerformanceTest {
             )
         after(office)
         state.observe(sources, labels = labels)
-        pass(300)
+        pass(299)
+        assertNull(page(sources))
+        val publications = mutableListOf<Pair<Int, Boolean>>()
+        var displayed: UsageSummary? = null
+        var amounts = emptyList<String>()
+        drawing.onTurn = {
+            val shown = state.shown(sources)
+            val page = state.page(shown)
+            if (page?.summary != null && page.summary !== displayed) {
+                val answer = shown.single().answer as UsageAnswer.Report
+                val progress = UsageProgress(shown, page, false, null)
+                publications += answer.report.rows.size to progress.partial
+                displayed = page.summary
+                amounts = page.summary.cost.rows.map { it.amount }
+            }
+        }
+        val start = drawing.nanos
+        pass(1)
+        val elapsed = drawing.nanos - start
+        drawing.onTurn = {}
+        assertEquals(listOf(200 to true, 2000 to false), publications)
+        assertTrue(elapsed > 0)
+        println("Usage, 2,000 rows, drawing dispatcher receipt through publication in ns: $elapsed")
         val answer = state.shown(sources).single().answer as UsageAnswer.Report
         assertEquals(2000, answer.report.rows.size)
         assertEquals(10, office.fake.params("usage.report").size)
-        val summary = checkNotNull(page(sources)?.summary)
+        val summary = checkNotNull(displayed)
+        assertSame(summary, page(sources)?.summary)
         assertEquals("model-1999", summary.cost.rows.first().label)
         assertEquals("$20.00", summary.cost.rows.first().amount)
         assertEquals("model-0", summary.tokens.rows.first().label)
@@ -299,27 +333,9 @@ class UsagePerformanceTest {
         }
         assertEquals(prepared, worker.runs)
         assertEquals(10, office.fake.params("usage.report").size)
-        val old = {
-            answer.report.rows
-                .filterIsInstance<UsageRow.Model>()
-                .groupBy { it.agent to it.model }
-                .values
-                .map { it.first() }
-                .sortedByDescending { it.figures.costMicros }
-                .take(100)
-                .map { amount(it.figures, false) }
-        }
-        val current = { checkNotNull(page(sources)?.summary).cost.rows.map { it.amount } }
-        assertEquals(old(), current())
-        fun median(read: () -> List<String>): Long {
-            repeat(3) { check(read().size == 100) }
-            return List(15) { measureTime { check(read().size == 100) }.inWholeNanoseconds }
-                .sorted()[7]
-        }
-        val before = median(old)
-        val after = median(current)
-        println(
-            "Usage, 2,000 rows, median drawing-thread data work in ns: $before before, $after after"
+        assertEquals(
+            answer.report.rows.takeLast(100).asReversed().map { amount(it.figures, false) },
+            amounts,
         )
     }
 }

@@ -109,7 +109,9 @@ internal suspend fun MachineSessions.readUsageLimits(
             is SessionResult.Success -> {
                 val entries =
                     result.value.map { entry ->
-                        if (entry.choice == LimitChoice.NO)
+                        if (entry.choice == LimitChoice.NO) {
+                            if (entry.state == LimitState.OK)
+                                return@map entry.copy(spendReset = false, resetId = null)
                             return@map entry.copy(
                                 state = LimitState.MISSING,
                                 limits = null,
@@ -117,6 +119,7 @@ internal suspend fun MachineSessions.readUsageLimits(
                                 spendReset = false,
                                 resetId = null,
                             )
+                        }
                         if (
                             entry.state != LimitState.WAITING ||
                                 entry.limits != null ||

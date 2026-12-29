@@ -8,6 +8,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import io.github.wilsonwan.whaleshark.connection.*
 import io.github.wilsonwan.whaleshark.protocol.RESET_ID
+import io.github.wilsonwan.whaleshark.protocol.USAGE_CHOICE
 import io.github.wilsonwan.whaleshark.sessions.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -627,6 +628,29 @@ class UsageScreenTest : ShellFixture() {
     }
 
     @Test
+    fun aNoKeepsTheWindowReportedByTheRunningSession() = runTest {
+        val fake = usage { features = listOf(USAGE_CHOICE, RESET_ID) }
+        tap("usage-limits")
+        settle()
+        holds("usage-plan-claudecode", "Weekly")
+        val window = fake.usage.window("five", "5h", 18_000_000, 60.0, null)
+        val session =
+            fake.usage.agentLimits("claudecode", null, window).changed {
+                put("choice", "no")
+            }
+        fake.usage.limits = buildJsonObject { put("agents", JsonArray(listOf(session))) }
+        tap("usage-refresh")
+        settle()
+        holds("usage-plan-claudecode", "40% left")
+        text("Weekly").assertDoesNotExist()
+        text("No plan limits reported").assertDoesNotExist()
+        tap("usage-plan-claudecode")
+        settle()
+        text("Resets unavailable for this agent").assertExists()
+        assertTrue(fake.params(reset).isEmpty())
+    }
+
+    @Test
     fun failedLimitsShowTheReasonInsteadOfAnEmptyPlanList() = runTest {
         usage {
             usage.limits = buildJsonObject {
@@ -856,6 +880,37 @@ class UsageScreenTest : ShellFixture() {
         settle()
         total("19K")
         text("The history is busy").assertDoesNotExist()
+    }
+
+    @Test
+    fun aReopenedTotalNamesTheComputerStillRefreshingItsSavedShare() = runTest {
+        val office = FakeMachine(backgroundScope).apply { connect() }
+        val laptop = FakeMachine(backgroundScope).apply { connect() }
+        openBoth(mapOf("m" to office, "n" to laptop))
+        total("$5.00")
+        tap("place-SESSIONS")
+        settle()
+        office.usage.costs(4_000_000)
+        laptop.usage.costs(9_000_000)
+        val slow = laptop.hold("usage.report")
+        backgroundScope.launch {
+            kotlinx.coroutines.delay(3000)
+            slow.complete(Unit)
+        }
+        tap("place-USAGE")
+        settle()
+        total("$6.50")
+        text("Estimated API cost so far").assertIsDisplayed()
+        tag("usage-status").assertTextEquals("Waiting for laptop…")
+        tag("usage-reading").assertDoesNotExist()
+        kotlinx.coroutines.delay(2999)
+        settle()
+        tag("usage-status").assertTextEquals("Waiting for laptop…")
+        kotlinx.coroutines.delay(1)
+        settle()
+        total("$13.00")
+        tag("usage-status").assertDoesNotExist()
+        text("so far").assertDoesNotExist()
     }
 
     @Test
