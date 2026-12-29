@@ -54,6 +54,10 @@ const main = () => screen.queryByRole("main", { name: "Main" });
 const tools = () => screen.queryByRole("complementary", { name: "Tools" });
 const toggle = (name: string | RegExp = /^Project pane/) => screen.getByRole("button", { name });
 const tab = (name: string | RegExp) => inPane().getByRole("tab", { name });
+async function openTab(user: Awaited<ReturnType<typeof open>>["user"], name: string) {
+  await user.click(toggle("Open a tab"));
+  await user.click(await screen.findByRole("menuitem", { name }));
+}
 const message = () => screen.getByRole("textbox", { name: "Message" });
 const focused = () => document.activeElement;
 const shortcut = "{Control>}{Alt>}b{/Alt}{/Control}";
@@ -122,7 +126,7 @@ describe("opening and closing", () => {
     await user.click(toggle());
     await user.click(toggle());
     expect(search()).toHaveProperty("value", "phone");
-    await user.click(tab("Rules"));
+    await openTab(user, "Rules");
     await user.click(inPane().getByRole("button", { name: "Change Rules" }));
     await user.type(inPane().getByRole("textbox", { name: "Rules" }), " Ask first.");
     await user.click(toggle());
@@ -444,7 +448,7 @@ describe("a window of 600 px", () => {
 describe("the tabs", () => {
   test("each project keeps its tab", async () => {
     const { user } = await open();
-    await user.click(tab("Rules"));
+    await openTab(user, "Rules");
     go(gardenId);
     expect(tab("Threads").getAttribute("aria-selected")).toBe("true");
     reload();
@@ -463,6 +467,23 @@ describe("the tabs", () => {
     expect(tab("Threads, 2 for you").getAttribute("aria-selected")).toBe("true");
   });
 
+  test("Rules stands behind the button after the tabs, and has an X once it is open", async () => {
+    const { user } = await open();
+    await screen.findByText("14 of 19 done");
+    const names = () =>
+      inPane()
+        .getAllByRole("tab")
+        .map((one) => one.textContent);
+    expect(names()).toEqual(["Threads 2", "Context", "Scheduled", "Decisions 1"]);
+    await openTab(user, "Rules");
+    expect(names()).toEqual(["Threads 2", "Context", "Rules", "Scheduled", "Decisions 1"]);
+    await vi.waitFor(() => expect(focused()).toBe(tab("Rules")));
+    expect(screen.queryByRole("button", { name: "Open a tab" })).toBeNull();
+    await user.click(toggle("Close Rules"));
+    expect(names()).toHaveLength(4);
+    expect(tab(/^Threads/).getAttribute("aria-selected")).toBe("true");
+  });
+
   test("Decisions opens with the button after the tabs, closes while it is empty, and comes by itself", async () => {
     const source = twoProjects((mission) => (mission.decisions = []));
     const { user } = await open({ source });
@@ -471,14 +492,12 @@ describe("the tabs", () => {
         .getAllByRole("tab")
         .map((one) => one.getAttribute("aria-label"));
     await screen.findByText("14 of 19 done");
-    expect(names()).toEqual(["Threads, 2 for you", "Rules", "Scheduled"]);
-    await user.click(toggle("Open a tab"));
-    await user.click(await screen.findByRole("menuitem", { name: "Decisions" }));
+    expect(names()).toEqual(["Threads, 2 for you", "Context", "Scheduled"]);
+    await openTab(user, "Decisions");
     expect(tab("Decisions").getAttribute("aria-selected")).toBe("true");
     await vi.waitFor(() => expect(focused()).toBe(tab("Decisions")));
-    expect(screen.queryByRole("button", { name: "Open a tab" })).toBeNull();
     await user.click(toggle("Close Decisions"));
-    expect(names()).toEqual(["Threads, 2 for you", "Rules", "Scheduled"]);
+    expect(names()).toEqual(["Threads, 2 for you", "Context", "Scheduled"]);
     await vi.waitFor(() => expect(focused()).toBe(tab("Threads, 2 for you")));
   });
 
@@ -498,7 +517,6 @@ describe("the tabs", () => {
       await source.missions!.call("missions.update", { id: missionId, title });
     });
     expect(await inPane().findByRole("tab", { name: "Decisions, 1 new" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Open a tab" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Close Decisions" })).toBeNull();
   });
 });
@@ -511,7 +529,7 @@ describe("the goal", () => {
     expect(await inPane().findByText(goal)).toBeTruthy();
     expect(inPane().getByText("14 of 19 done")).toBeTruthy();
     expect(inPane().queryByRole("button", { name: "Show all" })).toBeNull();
-    await user.click(tab("Rules"));
+    await openTab(user, "Rules");
     expect(inPane().queryByText(goal)).toBeNull();
   });
 
@@ -531,7 +549,7 @@ describe("the goal", () => {
     });
     await inPane().findByRole("searchbox", { name: "Search threads" });
     expect(inPane().queryByText(goal)).toBeNull();
-    await user.click(tab("Rules"));
+    await openTab(user, "Rules");
     expect(inPane().getByText(goal)).toBeTruthy();
   });
 

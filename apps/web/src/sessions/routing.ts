@@ -404,6 +404,10 @@ export function routed(
     upload: (machine, ...args) => call(machine, (s) => s.upload(...args)),
     uploadRecording: (machine, ...args) => call(machine, (s) => s.uploadRecording(...args)),
     readRecording: (machine, id) => call(machine, (s) => s.readRecording(id)),
+    readMedia: (machine, source, part) =>
+      "session" in source
+        ? entity(source.session, (s, session) => s.readMedia({ ...source, session }, part))
+        : call(machine, (s) => s.readMedia(source, part)),
     openMedia: (machine, source, ...args) =>
       "session" in source
         ? entity(source.session, (s, session) => s.openMedia({ ...source, session }, ...args))
@@ -533,6 +537,7 @@ export function bind(source: Explicit, machine: string): SessionSource {
     upload: (...args) => source.upload(machine, ...args),
     uploadRecording: (...args) => source.uploadRecording(machine, ...args),
     readRecording: (id) => source.readRecording(machine, id),
+    readMedia: (...args) => source.readMedia(machine, ...args),
     openMedia: (...args) => source.openMedia(machine, ...args),
     listFolder: (params) => source.listFolder(machine, params),
     findGitFolders: (place) => source.findGitFolders(machine, place),

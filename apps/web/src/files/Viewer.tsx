@@ -33,14 +33,22 @@ const isQuotable = (file: OpenFile) =>
   !file.changed &&
   !file.truncated;
 
-function Lines({ file, store }: { file: OpenFile; store: FilesStore }) {
+/** The text of a file with its line numbers and colours. */
+export function Lines({
+  file,
+  store,
+  quotable,
+}: {
+  file: OpenFile;
+  store: Pick<FilesStore, "more">;
+  quotable: boolean;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(400);
   const [, redraw] = useState(0);
   const first = Math.max(0, Math.floor(file.scroll / lineHeight) - 10);
   const end = Math.min(file.lines, Math.ceil((file.scroll + height) / lineHeight) + 10);
   const lines = Array.from({ length: end - first }, (_, i) => file.visibleLine(first + i + 1));
-  const quotable = isQuotable(file);
   const lang = file.large ? null : languageForPath(file.path);
   const text = lang ? lines.join("\n") : "";
   const tokens = lang ? highlightedNow(lang, text) : null;
@@ -193,7 +201,7 @@ export function Viewer({
     ) : (
       <>
         {file.large ? <p className="px-2 text-muted">Too large to highlight</p> : null}
-        <Lines file={file} store={store} />
+        <Lines file={file} store={store} quotable={isQuotable(file)} />
         {file.truncated ? (
           <p className="p-2">The rest of this file is not shown ({fileSize(file.size)})</p>
         ) : null}

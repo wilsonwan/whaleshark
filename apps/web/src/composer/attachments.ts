@@ -132,6 +132,31 @@ export async function withUploadSlot(
   }
 }
 
+/** Uploads a file when one of the places for uploads on the connection is free. */
+export async function sendFile(
+  source: SessionSource,
+  { name, file, size = file.size }: { name: string; file: File; size?: number },
+  signal: AbortSignal,
+  asFile?: boolean,
+): Promise<Outcome<Attachment>> {
+  const connection = connectionOf(source);
+  return withUploadSlot(source, signal, async () => {
+    let bytes: Uint8Array | File;
+    try {
+      bytes = file.size > maxDataBytes ? file : new Uint8Array(await file.arrayBuffer());
+    } catch {
+      return failed(asFile ? unreadable : `${unreadable} Attach it again.`);
+    }
+    if (signal.aborted || connectionOf(source) !== connection)
+      return failed(appFailures.connection_lost);
+    if ("byteLength" in bytes && bytes.byteLength !== size)
+      return failed("The file changed while it was being read.");
+    return asFile ? source.upload(name, bytes, signal, true) : source.upload(name, bytes, signal);
+  });
+}
+
+const unreadable = "The file could not be read.";
+
 async function upload(
   source: SessionSource,
   draft: Draft,
@@ -142,20 +167,7 @@ async function upload(
     controller: { signal },
     file: info,
   } = chip;
-  const connection = connectionOf(source);
-  const outcome = await withUploadSlot(source, signal, async () => {
-    let bytes: Uint8Array | File;
-    try {
-      bytes = file.size > maxDataBytes ? file : new Uint8Array(await file.arrayBuffer());
-    } catch {
-      return failed("The file could not be read. Attach it again.");
-    }
-    if (signal.aborted || connectionOf(source) !== connection)
-      return failed(appFailures.connection_lost);
-    if ("byteLength" in bytes && bytes.byteLength !== info.size)
-      return failed("The file changed while it was being read.");
-    return source.upload(info.name, bytes, signal);
-  });
+  const outcome = await sendFile(source, { name: info.name, file, size: info.size }, signal);
   if (signal.aborted) return;
   if (!outcome.ok)
     return draft.finish(chip, { state: "failed", file: info, message: outcome.failure.message });

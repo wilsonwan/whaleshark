@@ -8,8 +8,9 @@ import { momentText, TimeLine } from "../ui/TimeLine";
 import type { Playback } from "../media";
 
 type Props = (
-  | { session: string; path: string; attachment?: never }
-  | { session?: never; path?: never; attachment: string }
+  | { session: string; path: string; attachment?: never; mission?: never; file?: never }
+  | { session?: never; path?: never; attachment: string; mission?: never; file?: never }
+  | { session?: never; path?: never; attachment?: never; mission: string; file: string }
 ) & {
   version?: string;
   name: string;
@@ -33,6 +34,8 @@ export function MediaFile(props: Props) {
         props.session,
         props.path,
         props.attachment,
+        props.mission,
+        props.file,
         props.version,
       ])}
       {...props}
@@ -40,7 +43,7 @@ export function MediaFile(props: Props) {
   );
 }
 
-function Player({ session, path, name, version, attachment, children }: Props) {
+function Player({ session, path, name, version, attachment, mission, file, children }: Props) {
   const source = useSource();
   const [stream, setStream] = useState<Playback>();
   const [failed, setFailed] = useState(false);
@@ -55,8 +58,13 @@ function Player({ session, path, name, version, attachment, children }: Props) {
   useEffect(() => {
     let closed = false;
     let current: Playback | undefined;
-    const file = attachment !== undefined ? { attachment } : { session, path };
-    void source.openMedia(file, name, version).then((reply) => {
+    const from =
+      attachment !== undefined
+        ? { attachment }
+        : mission !== undefined
+          ? { mission, file }
+          : { session, path };
+    void source.openMedia(from, name, version).then((reply) => {
       if (!reply.ok) {
         if (!closed) setFailed(true);
         return;
@@ -69,7 +77,7 @@ function Player({ session, path, name, version, attachment, children }: Props) {
       closed = true;
       current?.close();
     };
-  }, [source, session, path, name, version, attachment]);
+  }, [source, session, path, name, version, attachment, mission, file]);
   async function save() {
     if (!stream) return;
     setSaving(true);

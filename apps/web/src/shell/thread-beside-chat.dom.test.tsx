@@ -248,7 +248,7 @@ test("a notice about the thread is held back only while it is on the screen", as
     return show.mock.calls.length > 0;
   };
   expect(comes()).toBe(false);
-  await user.click(screen.getByRole("tab", { name: /^Rules/ }));
+  await user.click(screen.getByRole("tab", { name: "Context" }));
   expect(comes()).toBe(true);
   act(() => press("local/laptop"));
   await waitFor(() => expect(comes()).toBe(false));
@@ -272,7 +272,7 @@ test("a thread and a chat at their end are both seen once the window has the foc
     return seen.mock.calls.map(([id]) => id).sort();
   };
   expect(focus()).toEqual(["chat", "laptop"]);
-  fireEvent.click(screen.getByRole("tab", { name: /^Rules/ }));
+  fireEvent.click(screen.getByRole("tab", { name: "Context" }));
   await waitFor(() => expect(focus()).toEqual(["chat"]));
   fireEvent.click(screen.getByRole("tab", { name: /^Threads/ }));
   await waitFor(() => expect(focus()).toEqual(["chat", "laptop"]));

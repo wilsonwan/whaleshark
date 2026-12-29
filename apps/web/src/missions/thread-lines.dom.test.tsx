@@ -334,7 +334,7 @@ describe("a press on a line", () => {
     expect(current()).toEqual(["true", null]);
     await user.click(invite);
     expect(current()).toEqual([null, "true"]);
-    await user.click(screen.getByRole("tab", { name: /^Rules/ }));
+    await user.click(screen.getByRole("tab", { name: /^Context/ }));
     expect(current()).toEqual([null, null]);
     await user.click(screen.getByRole("tab", { name: /^Threads/ }));
     expect(current()).toEqual([null, "true"]);

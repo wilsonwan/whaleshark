@@ -292,6 +292,7 @@ export const supportedFeatures: readonly string[] = [
   missionThreadItemsFeature,
   missionThreadNamesFeature,
   missionNoticesFeature,
+  missionLibraryFeature,
   missionPauseFeature,
   mcpAppsFeature,
   mcpEditsFeature,

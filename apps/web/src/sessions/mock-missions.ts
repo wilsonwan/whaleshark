@@ -12,6 +12,7 @@ import {
   type Result,
 } from "@whaleshark/protocol";
 import type { RequestOutcome } from "../desktop";
+import { isLibraryMethod, mockLibraries, type MockFile, type Refusal } from "./mock-library";
 import { createMissions, type MissionDetail, type MissionMethod } from "./mission-store";
 
 export interface MockMission {
@@ -25,6 +26,8 @@ export interface MockMission {
   turnedDown?: Readonly<Record<string, number>>;
   /** The parts that the person resolved, and not the coordinator. */
   resolvedByPerson?: readonly string[];
+  /** What the project keeps for its threads. */
+  library?: readonly MockFile[];
   /** Names the threads as a server does that knows them, each with what differs from its part. */
   named?: Readonly<Record<string, Partial<MissionThread>>>;
   cutOff?: string[];
@@ -157,8 +160,9 @@ function withStandIns(
 }
 
 /** Missions that are kept in the page, for the app without a server. */
-export function mockMissions(given: readonly MockMission[] = []) {
+export function mockMissions(given: readonly MockMission[] = [], libraries = mockLibraries()) {
   const held = new Map(given.map((one) => [one.mission.id, { ...one }]));
+  for (const { mission, library } of given) libraries.add(mission.id, library);
   const versions = new Map<string, number>();
   const version = (mission: Mission, name: string) =>
     versions.get(mission.id + "/" + name) ?? mission.createdAt;
@@ -192,6 +196,12 @@ export function mockMissions(given: readonly MockMission[] = []) {
           change(one, isOpening ? { state: "working", reached: null } : {}, more);
         return { outcome: "result", connection: 0, result: {} as Result<M> };
       }
+      if (isLibraryMethod(method)) {
+        const reply = answerLibrary(method, params as Params<typeof method>);
+        return "code" in reply
+          ? { outcome: "error", ...reply }
+          : { outcome: "result", connection: 0, result: reply as Result<M> };
+      }
       const isRefused = method === "missions.goOn" || method === "missions.tellNews";
       if (isRefused && held.get((params as { id: string }).id)?.mission.pausedAt)
         return {
@@ -207,6 +217,23 @@ export function mockMissions(given: readonly MockMission[] = []) {
   );
   store.sync({ source: "sample" });
   const now = () => Date.now();
+
+  function answerLibrary(
+    method: Extract<MissionMethod, `missions.library${string}`>,
+    params: Params<typeof method>,
+  ): object | Refusal {
+    const one = held.get(params.id);
+    const library = libraries.of(params.id);
+    if (!one || !library) return { code: "not_found", message: "No such project" };
+    const isReading = method === "missions.library" || method === "missions.libraryRemoved";
+    if (!isReading && one.mission.archivedAt !== null)
+      return { code: "session_archived", message: "The project is archived." };
+    const before = library.changedAt;
+    const reply = library.answer(method, params);
+    if (library.changedAt !== before) publish(one);
+    return reply;
+  }
+  libraries.changed = (id) => publish(held.get(id)!);
 
   function publish(one: MockMission) {
     held.set(one.mission.id, one);
@@ -234,6 +261,7 @@ export function mockMissions(given: readonly MockMission[] = []) {
           createdAt,
           updatedAt,
           archivedAt,
+          library: libraries.of(id)!.state(),
           pausedAt: one.mission.pausedAt ?? null,
           cutOff: archivedAt === null ? (one.cutOff ?? []) : [],
           newsWaiting: archivedAt === null ? (one.newsWaiting ?? 0) : 0,
@@ -281,6 +309,7 @@ export function mockMissions(given: readonly MockMission[] = []) {
         updatedAt: now(),
         archivedAt: null,
       };
+      libraries.add(mission.id);
       publish({ mission });
       return { mission };
     }

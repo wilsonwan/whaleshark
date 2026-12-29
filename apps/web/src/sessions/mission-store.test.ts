@@ -1,9 +1,11 @@
 import { expect, test, vi } from "vite-plus/test";
 import {
+  missionLibraryFeature,
   missionMethods,
   missionNamesFeature,
   missionSchema,
   missionsFeature,
+  supportedFeatures,
   type Entity,
 } from "@whaleshark/protocol";
 import type { RequestOutcome } from "../desktop";
@@ -330,6 +332,50 @@ test("the titles of threads follow the directory", () => {
   store.apply([thread(4, { title: "Back" })]);
   store.apply([], true);
   expect(store.threadTitle("p")).toBeUndefined();
+});
+
+test("a change of the files alone tells only those who show the files", () => {
+  const { store } = setup();
+  const withFiles = (seq: number, updatedAt: number, changedAt: number) => {
+    const entity = row(seq, updatedAt);
+    return { ...entity, data: { ...entity.data, library: { files: 1, changedAt } } } as Entity;
+  };
+  store.sync(live(1, [missionsFeature, missionLibraryFeature]));
+  store.apply([withFiles(1, 10, 5)]);
+  const shown = store.snapshot();
+  const changed = vi.fn();
+  const files = vi.fn();
+  store.subscribe(changed);
+  store.subscribeLibrary(files);
+  store.apply([withFiles(2, 10, 6)]);
+  expect(store.snapshot()).toBe(shown);
+  expect(changed).not.toHaveBeenCalled();
+  expect(files).toHaveBeenCalledOnce();
+  expect(store.library(missionId)).toEqual({ files: 1, changedAt: 6 });
+  store.apply([withFiles(1, 10, 4)]);
+  expect(store.library(missionId)?.changedAt).toBe(6);
+  store.apply([withFiles(3, 20, 6)]);
+  expect(changed).toHaveBeenCalledOnce();
+  expect(files).toHaveBeenCalledOnce();
+  store.apply([row(4, 20, true)]);
+  expect(store.library(missionId)).toBeUndefined();
+});
+
+test("files are asked for only from a server that keeps them, also while it is away", async () => {
+  const { store, request } = setup();
+  expect(supportedFeatures).toContain(missionLibraryFeature);
+  store.sync(live(1));
+  expect(store.snapshot().hasLibrary).toBe(false);
+  await expect(store.call("missions.library", { id: missionId })).rejects.toThrow(/too old/);
+  await expect(
+    store.call("missions.libraryPin", { id: missionId, entry: missionId, pinned: true }),
+  ).rejects.toThrow(/too old/);
+  expect(request).not.toHaveBeenCalled();
+  store.sync(live(2, [missionsFeature, missionLibraryFeature]));
+  void store.call("missions.library", { id: missionId });
+  expect(request).toHaveBeenCalledOnce();
+  store.sync({ ...live(2), live: false });
+  expect(store.snapshot().hasLibrary).toBe(true);
 });
 
 const thread = (seq: number, title: string | null, id = "t1") =>

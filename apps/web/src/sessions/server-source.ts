@@ -1897,6 +1897,13 @@ export function createServerSource(
     }
   }
 
+  const readMedia: SessionSource["readMedia"] = (source, part) =>
+    call("media.read", { source, ...part }, ({ data, size, version }) => ({
+      bytes: Uint8Array.from(atob(data), (char) => char.charCodeAt(0)),
+      size,
+      version,
+    }));
+
   return {
     forge: (project) => ({
       ...createForgeServerSource(server, project, announces),
@@ -2040,13 +2047,10 @@ export function createServerSource(
     listCommands: (session) => call("sessions.commands", { session }, (result) => result),
     listSkills: (agent, target) => call("skills.list", { agent, target }, (result) => result),
     findFiles: (target, query) => call("files.find", { target, query }, (result) => result),
-    upload: async (name, bytes, signal) => {
+    upload: async (name, bytes, signal, asFile) => {
+      const size = "size" in bytes ? bytes.size : bytes.byteLength;
       const outcome = await onMachine<"attachments.upload">(() =>
-        server.upload(
-          { name, size: "size" in bytes ? bytes.size : bytes.byteLength },
-          bytes,
-          signal,
-        ),
+        server.upload({ name, size, ...(asFile && { asFile }) }, bytes, signal),
       );
       return outcome.outcome === "result"
         ? ok(outcome.result.attachment)
@@ -2060,15 +2064,16 @@ export function createServerSource(
         ? ok(outcome.result.attachment)
         : { ok: false, failure: failureOf(outcome) };
     },
+    readMedia,
     openMedia: async (source, name, known) => {
       if (state.state !== "connected" || !announces("media"))
         return failed("This file is not available.");
       const { machine, connection } = state;
-      const first = await call(
-        "media.read",
-        { source, offset: 0, length: 1, ...(known && { version: known }) },
-        (result) => result,
-      );
+      const first = await readMedia(source, {
+        offset: 0,
+        length: 1,
+        ...(known && { version: known }),
+      });
       if (!first.ok) return first;
       const { size, version } = first.value;
       try {
@@ -2080,14 +2085,10 @@ export function createServerSource(
             async (offset, length) => {
               if (state.state !== "connected" || state.connection !== connection)
                 throw new Error("The connection changed.");
-              const page = await call(
-                "media.read",
-                { source, offset, length, version },
-                (result) => result,
-              );
+              const page = await readMedia(source, { offset, length, version });
               if (!page.ok || page.value.version !== version || page.value.size !== size)
                 throw new Error("Could not read the file.");
-              return Uint8Array.from(atob(page.value.data), (char) => char.charCodeAt(0));
+              return page.value.bytes;
             },
           ),
         );

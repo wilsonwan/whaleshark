@@ -486,6 +486,14 @@ export interface MessagePicture {
   id: string;
 }
 
+export type MediaSource = Params<"media.read">["source"];
+export interface MediaPart {
+  bytes: Uint8Array<ArrayBuffer>;
+  /** Of the whole file, in bytes. */
+  size: number;
+  version: string;
+}
+
 export type ProjectChoices = Omit<Params<"projects.setChoices">, "project">;
 
 export interface IconChoice {
@@ -625,7 +633,14 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   listSkills: (agent: string, target: GitTarget) => Promise<Outcome<SkillsListResult>>;
   findFiles: (target: GitTarget, query: string) => Promise<Outcome<FilesFindResult>>;
   upload: (
-    ...args: [...T, name: string, bytes: Uint8Array | File, signal: AbortSignal]
+    ...args: [
+      ...T,
+      name: string,
+      bytes: Uint8Array | File,
+      signal: AbortSignal,
+      /** Stores it as a `file` whatever its bytes are. Only for a server with `mission-library`. */
+      asFile?: boolean,
+    ]
   ) => Promise<Outcome<Attachment>>;
   /** Uploads a WAV recording as an attachment of the kind `audio`. */
   uploadRecording: (
@@ -633,8 +648,12 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   ) => Promise<Outcome<Attachment>>;
   /** The bytes of a stored recording. */
   readRecording: (...args: [...T, id: string]) => Promise<Outcome<Uint8Array>>;
+  /** A part of a file, of at most `mediaPageBytes`. Fails with `changed` when it has another version. */
+  readMedia: (
+    ...args: [...T, source: MediaSource, part: { offset: number; length: number; version?: string }]
+  ) => Promise<Outcome<MediaPart>>;
   openMedia: (
-    ...args: [...T, source: Params<"media.read">["source"], name: string, version?: string]
+    ...args: [...T, source: MediaSource, name: string, version?: string]
   ) => Promise<Outcome<Playback>>;
   /** A picture of a message, as a `data:` URL. */
   favicon: (session: string, host: string) => Promise<Outcome<string | null>>;

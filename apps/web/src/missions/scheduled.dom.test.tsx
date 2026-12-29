@@ -84,18 +84,17 @@ async function withoutSample(source: Source) {
 }
 
 describe("the tab", () => {
-  test("comes with the first automation, between Rules and Decisions", async () => {
+  test("comes with the first automation, between Context and Decisions", async () => {
     const source = twoProjects();
     await withoutSample(source);
     await open(missionId, source);
     await screen.findByText("14 of 19 done");
-    expect(tabs()).toEqual(["Threads", "Rules", "Decisions"]);
+    expect(tabs()).toEqual(["Threads", "Context", "Decisions"]);
     await make(source, { createdBy: madeBy("mine"), target: continues("mine") });
-    expect(tabs()).toEqual(["Threads", "Rules", "Decisions"]);
+    expect(tabs()).toEqual(["Threads", "Context", "Decisions"]);
     await make(source, { createdBy: madeBy("chat"), target: continues("chat") });
-    await waitFor(() => expect(tabs()).toEqual(["Threads", "Rules", "Scheduled", "Decisions"]));
+    await waitFor(() => expect(tabs()).toEqual(["Threads", "Context", "Scheduled", "Decisions"]));
     expect(isChosen("Threads, 2 for you")).toBe(true);
-    expect(screen.queryByRole("button", { name: "Open a tab" })).toBeNull();
   });
 
   test("opened from the plus has an X that leads to Threads", async () => {
@@ -103,10 +102,10 @@ describe("the tab", () => {
     await user.click(button("Open a tab"));
     await user.click(await screen.findByRole("menuitem", { name: "Scheduled" }));
     expect(isChosen("Scheduled")).toBe(true);
-    await user.click(tab("Rules"));
+    await user.click(tab("Context"));
     expect(tabs()).toContain("Scheduled");
     await user.click(button("Close Scheduled"));
-    expect(tabs()).toEqual(["Threads", "Rules"]);
+    expect(tabs()).toEqual(["Threads", "Context"]);
     await user.click(button("Open a tab"));
     await user.click(await screen.findByRole("menuitem", { name: "Scheduled" }));
     await user.click(button("Close Scheduled"));
@@ -121,8 +120,8 @@ describe("the tab", () => {
     expect(isChosen("Scheduled")).toBe(true);
     expect(button("Close Scheduled")).toBeTruthy();
     expect(inPane().getByText(/^Ask the coordinator for work/)).toBeTruthy();
-    await user.click(tab("Rules"));
-    expect(tabs()).toEqual(["Threads", "Rules", "Decisions"]);
+    await user.click(tab("Context"));
+    expect(tabs()).toEqual(["Threads", "Context", "Decisions"]);
   });
 
   test("is still chosen when the app starts with it, also without any", async () => {
@@ -358,7 +357,7 @@ describe("without anything to list", () => {
     source.schedules!.sync({ source: "server", state, machine: null, live: true, tooOld: false });
     const { user } = await open(missionId, source);
     await screen.findByText("14 of 19 done");
-    expect(tabs()).toEqual(["Threads", "Rules", "Decisions"]);
+    expect(tabs()).toEqual(["Threads", "Context", "Decisions"]);
     await user.click(button("Open a tab"));
     await user.click(await screen.findByRole("menuitem", { name: "Scheduled" }));
     expect(

@@ -258,7 +258,7 @@ describe("several at once", () => {
     await app.user.click(button("Back to the threads"));
     expect(tickedOnes()).toEqual([]);
     await tick(app, "names");
-    await app.user.click(pane().getByRole("tab", { name: /^Rules/ }));
+    await app.user.click(pane().getByRole("tab", { name: "Context" }));
     await app.user.click(pane().getByRole("tab", { name: /^Threads/ }));
     expect(tickedOnes()).toEqual([]);
   });
