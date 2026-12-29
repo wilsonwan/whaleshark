@@ -145,10 +145,24 @@ function isJson(contentType: string | undefined): boolean {
   return contentType?.split(";")[0]?.trim().toLowerCase() === "application/json";
 }
 
+/** Keeps the names of the tools that sessions loaded. A call that throws only loses the names. */
+export interface LoadedToolNames {
+  /** In the order in which they were first loaded. */
+  of(session: string): readonly string[];
+  /** Keeps the names that are there already. */
+  add(session: string, names: readonly string[]): void;
+}
+
+export interface ServeOptions extends Omit<ToolCallsOptions, "log"> {
+  /** Without it, every connection starts with the core tools only. */
+  loaded?: LoadedToolNames;
+}
+
 interface Served {
   catalogue: Catalogue;
   calls: ToolCalls;
   fullList: ListedTool[];
+  names?: LoadedToolNames;
 }
 
 /** The MCP library passes data of a request to its handlers only in `req.auth`, so these travel in its `extra`. */
@@ -247,7 +261,7 @@ export class ToolsEndpoint {
    * Serves a catalogue to the sessions that its answer grants. Another call serves another
    * catalogue beside it. Before the first, no token is live, so every call is refused.
    */
-  serve(options: Omit<ToolCallsOptions, "log">): SessionTools {
+  serve(options: ServeOptions): SessionTools {
     const calls = new ToolCalls({ ...options, log: this.#options.log });
     const { catalogue } = options;
     const fullList = [...catalogue.entries.keys()].map((name) => {
@@ -255,7 +269,7 @@ export class ToolsEndpoint {
       return name === "find_tools" ? { ...tool, description: searchOnlyDescription } : tool;
     });
     const listBytes = encodedBytes({ tools: fullList });
-    const served = { catalogue, calls, fullList };
+    const served = { catalogue, calls, fullList, names: options.loaded };
     const withoutDesktops = catalogue.entries.has("desktop_look")
       ? this.serve({
           ...options,
@@ -503,6 +517,23 @@ export class ToolsEndpoint {
     return this.#tokens.find(authorization.slice(prefix.length));
   }
 
+  #loadedBefore(session: string, { catalogue, names }: Served): string[] {
+    try {
+      return (names?.of(session) ?? []).filter((name) => catalogue.entries.has(name));
+    } catch {
+      this.#options.log("Cannot read which tools a session loaded before");
+      return [];
+    }
+  }
+
+  #keepLoaded(session: string, added: readonly string[], { names }: Served): void {
+    try {
+      names?.add(session, added);
+    } catch {
+      this.#options.log("Cannot keep which tools a session loaded");
+    }
+  }
+
   async #link(grant: Grant): Promise<McpLink | undefined> {
     const served = this.#served.get(grant);
     if (served === undefined) return undefined;
@@ -527,7 +558,12 @@ export class ToolsEndpoint {
         grant.links.set(id, link);
       },
     });
-    const loaded = listsOnce ? undefined : new Set(catalogue.core.map((entry) => entry.name));
+    const loaded = listsOnce
+      ? undefined
+      : new Set([
+          ...catalogue.core.map((entry) => entry.name),
+          ...this.#loadedBefore(grant.session, served),
+        ]);
     const link: McpLink = {
       handle: (req, res, body) => transport.handleRequest(req, res, body),
       initialised: () => transport.sessionId !== undefined,
@@ -553,9 +589,10 @@ export class ToolsEndpoint {
           ...(ends && { answered: ends.answered, scrubGrant: ends.scrubGrant }),
           load: (names) => {
             if (!loaded) return;
-            const previous = loaded.size;
-            for (const name of names) if (catalogue.entries.has(name)) loaded.add(name);
-            if (loaded.size === previous) return;
+            const added = names.filter((name) => catalogue.entries.has(name) && !loaded.has(name));
+            if (added.length === 0) return;
+            for (const name of added) loaded.add(name);
+            this.#keepLoaded(grant.session, added, served);
             void extra.sendNotification({ method: "notifications/tools/list_changed" });
           },
         });

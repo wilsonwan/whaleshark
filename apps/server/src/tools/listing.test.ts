@@ -1,20 +1,27 @@
+import type { DatabaseSync } from "node:sqlite";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { TestClock } from "../test-sessions.ts";
 import { FakeTools } from "../fake-tool-scripts.ts";
 import { tooManyRunningText, waitText } from "./calls.ts";
-import { ToolsEndpoint } from "./endpoint.ts";
+import { ToolsEndpoint, type LoadedToolNames } from "./endpoint.ts";
 import { firstTools } from "./first-tools.ts";
 import { catalogueOf } from "./find-tools.ts";
+import { LoadedTools } from "./loaded-tools.ts";
 import { testOnlyTools, lookupResult } from "./test-catalogue.ts";
 import { project, setup } from "./test-session-tools.ts";
 import { callsPerMinute, maxRunningCalls } from "./tokens.ts";
 
-async function fixture() {
-  const h = setup();
+async function fixture(db?: DatabaseSync, loaded?: LoadedToolNames) {
+  const h = setup({ db });
   const clock = new TestClock();
-  const endpoint = await ToolsEndpoint.open({ version: "1", log: () => {}, clock });
+  const logs: string[] = [];
+  const endpoint = await ToolsEndpoint.open({
+    version: "1",
+    log: (line) => logs.push(line),
+    clock,
+  });
   onTestFinished(() => endpoint.stop());
   const catalogue = catalogueOf([
     ...firstTools(),
@@ -28,7 +35,7 @@ async function fixture() {
       },
     },
   ]);
-  const server = endpoint.serve({ ...h.optionsForTools, catalogue });
+  const server = endpoint.serve({ ...h.optionsForTools, catalogue, ...(loaded && { loaded }) });
   const connect = async (session: string, once = true, agentDesktops = false) => {
     const grant = server.grant(session, undefined, false, agentDesktops);
     if (once) grant.tools.listToolsOnce!();
@@ -37,8 +44,18 @@ async function fixture() {
     onTestFinished(() => client.close());
     return { revoke: grant.revoke, tools, client, access: grant.tools };
   };
-  return { h, clock, server, connect };
+  return { h, clock, logs, server, connect };
 }
+
+const coreNames = [
+  "find_tools",
+  "show_message",
+  "keep_working",
+  "show_page",
+  "check_page",
+  "show_proof",
+];
+const load = (tools: FakeTools, query: string) => tools.call("find_tools", { query });
 
 test.skipIf(process.platform !== "linux" || !["arm64", "x64"].includes(process.arch))(
   "agents with fixed and refreshable listings can both find desktop tools",
@@ -66,18 +83,26 @@ test.skipIf(process.platform !== "linux" || !["arm64", "x64"].includes(process.a
   },
 );
 
+test.skipIf(process.platform !== "linux" || !["arm64", "x64"].includes(process.arch))(
+  "a loaded desktop tool is listed only while the session may use desktops",
+  async () => {
+    const { connect, h } = await fixture();
+    const session = h.start();
+    const desktopNames = async (agentDesktops: boolean) =>
+      (await (await connect(session, false, agentDesktops)).tools.names()).filter((name) =>
+        name.startsWith("desktop_"),
+      );
+    await load((await connect(session, false, true)).tools, "desktop");
+    expect(await desktopNames(false)).toEqual([]);
+    expect(await desktopNames(true)).toContain("desktop_look");
+  },
+);
+
 test("the first connection fixes the listing choice even after it closes", async () => {
   const { connect, h } = await fixture();
   const { client, access, tools } = await connect(h.caller, false);
   const core = await tools.names();
-  expect(core).toEqual([
-    "find_tools",
-    "show_message",
-    "keep_working",
-    "show_page",
-    "check_page",
-    "show_proof",
-  ]);
+  expect(core).toEqual(coreNames);
   expect(() => access.listToolsOnce!()).toThrow(/already/i);
   expect(await tools.names()).toEqual(core);
   await client.close();
@@ -207,4 +232,93 @@ test("list-once connections share a grant's call rate and concurrency limits", a
   for (let i = 0; i < callsPerMinute; i++)
     expect(await next.tools.call("test_lookup")).toMatchObject({ text: lookupResult });
   expect(await sibling.call("test_lookup")).toMatchObject({ isError: true, text: waitText(1) });
+});
+
+test("a later connection of a session lists what it loaded from the start", async () => {
+  const { connect, h } = await fixture();
+  const session = h.start();
+  const first = await connect(session, false);
+  await load(first.tools, "lookup");
+  const beside = new FakeTools(first.access);
+  const peer = await beside.client();
+  onTestFinished(() => peer.close());
+  expect(await beside.names()).toEqual([...coreNames, "test_lookup"]);
+  first.revoke();
+
+  const { client, tools } = await connect(session, false);
+  const notice = vi.fn();
+  client.setNotificationHandler(ToolListChangedNotificationSchema, notice);
+  expect(await tools.names()).toEqual([...coreNames, "test_lookup"]);
+  expect(await tools.call("test_lookup")).toMatchObject({ isError: false, text: lookupResult });
+  await load(tools, "lookup");
+  expect(notice).not.toHaveBeenCalled();
+});
+
+test("loaded tools outlive the server, in the order in which they came", async () => {
+  const old = await fixture();
+  const [session, another] = [old.h.start(), old.h.start()];
+  const before = await old.connect(session, false);
+  await load(before.tools, "outside");
+  await load(before.tools, "lookup");
+
+  const { connect } = await fixture(old.h.db);
+  expect(await (await connect(session, false)).tools.names()).toEqual([
+    ...coreNames,
+    "test_outside",
+    "test_lookup",
+  ]);
+  expect(await (await connect(another, false)).tools.names()).toEqual(coreNames);
+});
+
+test("two connections of a session add to what it loaded and take nothing away", async () => {
+  const { connect, h } = await fixture();
+  const session = h.start();
+  const { tools, access } = await connect(session, false);
+  const beside = new FakeTools(access);
+  const peer = await beside.client();
+  onTestFinished(() => peer.close());
+  await load(tools, "outside");
+  await load(beside, "lookup");
+  expect(await beside.names()).toEqual([...coreNames, "test_lookup"]);
+  expect(await (await connect(session, false)).tools.names()).toEqual([
+    ...coreNames,
+    "test_outside",
+    "test_lookup",
+  ]);
+});
+
+test("a loaded tool that the catalogue does not have is kept and not listed", async () => {
+  const { connect, h } = await fixture();
+  const session = h.start();
+  const names = new LoadedTools(h.db);
+  names.add(session, ["renamed_tool", "test_lookup"]);
+  expect(await (await connect(session, false)).tools.names()).toEqual([
+    ...coreNames,
+    "test_lookup",
+  ]);
+  expect(names.of(session)).toEqual(["renamed_tool", "test_lookup"]);
+});
+
+test("an agent that lists once leaves nothing behind", async () => {
+  const { connect, h } = await fixture();
+  const session = h.start();
+  await load((await connect(session)).tools, "lookup");
+  expect(new LoadedTools(h.db).of(session)).toEqual([]);
+  expect(await (await connect(session, false)).tools.names()).toEqual(coreNames);
+});
+
+test("tools load for the connection when what a session loaded cannot be read or written", async () => {
+  const fail = () => {
+    throw new Error("disk I/O error at /private/path");
+  };
+  const { connect, h, logs } = await fixture(undefined, { of: fail, add: fail });
+  const { tools } = await connect(h.start(), false);
+  expect(await tools.names()).toEqual(coreNames);
+  expect(await load(tools, "lookup")).toMatchObject({ isError: false });
+  expect(await tools.names()).toEqual([...coreNames, "test_lookup"]);
+  expect(logs.filter((line) => line.includes("loaded"))).toEqual([
+    "Cannot read which tools a session loaded before",
+    "Cannot keep which tools a session loaded",
+  ]);
+  expect(logs.join("\n")).not.toContain("disk");
 });
