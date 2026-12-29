@@ -187,9 +187,10 @@ export function ownApproval(subject: ApprovalSubject, names: OwnNames) {
 
 /** What an approval asks, as one question that never says less than what a yes allows. */
 export function askWords(
-  { subject, title }: Pick<Approval, "subject" | "title">,
+  { subject, title, message }: Pick<Approval, "subject" | "title" | "message">,
   { folder, more, replacesFile }: RequestContext = {},
 ): string {
+  if (message) return title;
   if (more) return subject.kind === "command" ? plainCommandWords : "Allow this?";
   if (replacesFile && subject.kind === "edit")
     return `Replace all of ${fileName(subject.changes[0]?.path ?? "") ?? "this file"}?`;

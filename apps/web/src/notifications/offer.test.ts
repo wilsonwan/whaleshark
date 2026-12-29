@@ -1,7 +1,7 @@
 import { hiddenKeyExamples } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
 import { type ApprovalSubject, approvalChoices, type Request } from "../requests";
-import { toolsRequest } from "../test/requests";
+import { messageRequest, toolsRequest } from "../test/requests";
 import { answerGiven, offerOf } from "./offer";
 
 const usual = approvalChoices([
@@ -47,6 +47,14 @@ test("a command that is shown completely can be allowed once or denied", () => {
 test("a yes that allows more than the command is not given in a notice", () => {
   const wider = { ...command("pnpm test"), more: "Runs outside the sandbox" } as Request;
   expect(offerOf(wider)).toEqual(denyOnly);
+});
+
+test("a message to another project is only allowed where it is shown", () => {
+  for (const words of ["It is live.", "{}", '{"a":1}'])
+    expect(offerOf(messageRequest(words))).toEqual({
+      buttons: [{ text: "Deny", choice: "deny" }],
+      reply: false,
+    });
 });
 
 test("a tool is allowed with its name and every input in the notice", () => {

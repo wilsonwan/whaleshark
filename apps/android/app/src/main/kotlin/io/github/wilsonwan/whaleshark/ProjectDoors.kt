@@ -8,6 +8,8 @@ internal class ProjectDoors(
     val session: (connection: String, session: String) -> Unit,
     val place: (connection: String, session: SessionRow, place: SessionView) -> Unit,
     val addFolder: (connection: String) -> Unit = {},
+    /** Opens a mission, or null for one that this app does not have. */
+    val mission: (connection: String, mission: String) -> (() -> Unit)? = { _, _ -> null },
 )
 
 internal val LocalProjectDoors = staticCompositionLocalOf<ProjectDoors?> { null }

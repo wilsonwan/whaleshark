@@ -306,6 +306,7 @@ export function tool<Input, Output>(entry: {
         ) {
           checkValues(server, session, [input.session]);
           const row = server.session(input.session);
+          refuseElsewhere(server, session, [row.id]);
           resolved(row.id);
           if (entry.area === "subagents" && row.data.parent !== session)
             throw new ActionError(
@@ -380,6 +381,19 @@ export function checkValues(
 ) {
   if (values.some((value) => value != null && server.scrub(caller, value) !== value))
     throw new ActionError("invalid_input", "Give a different identifier or choice");
+}
+
+/** A session of a project reaches no session of another one. */
+function refuseElsewhere(
+  { missions }: Pick<Conversation, "missions">,
+  caller: string,
+  sessions: readonly string[],
+) {
+  if (sessions.some((one) => missions.isElsewhere(caller, one)))
+    throw new ActionError(
+      errorCode.notAllowed,
+      "This session belongs to another project. The coordinator of your project can write to that project with mission_message, if the person wants that",
+    );
 }
 
 /** Room for 20 names and ids, within what one tool answers. */
@@ -1048,7 +1062,8 @@ export const sessionTools = [
       const rows = server
         .active()
         .filter(
-          ({ data }) =>
+          ({ id, data }) =>
+            !server.missions.isElsewhere(caller, id) &&
             (project === undefined || project === data.project) &&
             (!states || states.includes(data.state)) &&
             (!startedByMe || data.startedBy === caller),
@@ -1100,8 +1115,10 @@ export const sessionTools = [
         .meta({ uniqueItems: true }),
       timeoutMs: z.int().min(1000).max(60_000).optional(),
     }),
-    run: (server, caller, { sessions, timeoutMs = 30_000 }, signal) =>
-      waitForSessions(server, caller, sessions, timeoutMs, signal),
+    run(server, caller, { sessions, timeoutMs = 30_000 }, signal) {
+      refuseElsewhere(server, caller, sessions);
+      return waitForSessions(server, caller, sessions, timeoutMs, signal);
+    },
   }),
   tool({
     name: "session_send",

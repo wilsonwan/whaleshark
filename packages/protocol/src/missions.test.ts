@@ -152,3 +152,13 @@ test("a text is cut where the links to threads in it begin and end", () => {
     expect(pieces.map((piece) => piece.text).join("")).toBe(withThreadTitles(text));
   }
 });
+
+test("whether a mission takes messages of others can be changed, and is absent from an older server", () => {
+  expect(update({ projectMessages: false })).toBe(true);
+  expect(update({ projectMessages: true, ifUnchanged: { projectMessages: false } })).toBe(true);
+  expect(update({ projectMessages: "no" })).toBe(false);
+  expect(update({ title: "Shop", ifUnchanged: { projectMessages: true } })).toBe(false);
+  const { projectMessages, ...older } = mission;
+  expect(projectMessages).toBe(true);
+  expect(missionSchema.parse(older)).toEqual(older);
+});

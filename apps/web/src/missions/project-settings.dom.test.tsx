@@ -154,6 +154,39 @@ describe("saving at once", () => {
     expect(limit().getAttribute("aria-checked")).toBe("false");
   });
 
+  test("messages with other projects are turned off and on again at once", async () => {
+    const { user, source, call } = await open(sourceWith({ projectMessages: true }));
+    const messages = () => dialog().getByRole("switch", { name: "Messages with other projects" });
+    dialog().getByText(
+      "You are asked before a message is sent. Turning this off also forgets what you always allowed.",
+    );
+    for (const next of [false, true]) {
+      await user.click(messages());
+      expect(updates(call).at(-1)).toEqual({
+        id: missionId,
+        projectMessages: next,
+        ifUnchanged: { projectMessages: !next },
+      });
+      await waitFor(async () => expect((await missionOf(source)).projectMessages).toBe(next));
+      expect(messages().getAttribute("aria-checked")).toBe(String(next));
+    }
+    call.mockRejectedValueOnce(new Error("The disk is full."));
+    await user.click(messages());
+    expect(await dialog().findByText("The disk is full.")).toBeTruthy();
+    expect(messages().getAttribute("aria-checked")).toBe("true");
+  });
+
+  test("a server that knows no messages between projects has no switch for them", async () => {
+    const source = sourceWith({ projectMessages: true, continueAfterLimit: true });
+    const known = source.missions!.missions();
+    const { user } = await open(source);
+    vi.spyOn(source.missions!, "missions").mockReturnValue({ ...known, hasMessages: false });
+    await user.click(dialog().getByRole("tab", { name: "Memory" }));
+    await user.click(dialog().getByRole("tab", { name: "General" }));
+    expect(dialog().getByRole("switch", { name: "Go on after a usage limit" })).toBeTruthy();
+    expect(dialog().queryByRole("switch", { name: "Messages with other projects" })).toBeNull();
+  });
+
   test("a change on another device shows at once", async () => {
     const { source } = await open();
     await change(source, { title: "Second release", maxSessions: 9 });
@@ -395,6 +428,7 @@ describe("notifications", () => {
     expect(dialog().queryByRole("tab", { name: "Advanced" })).toBeNull();
     await user.click(dialog().getByRole("tab", { name: "General" }));
     expect(dialog().queryByRole("switch", { name: /usage limit/ })).toBeNull();
+    expect(dialog().queryByRole("switch", { name: /other projects/ })).toBeNull();
   });
 });
 

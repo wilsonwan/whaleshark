@@ -71,7 +71,7 @@ export function useChoice<Value>(
   return { value: early ? early.value : value, failure, isSaving: early !== undefined, choose };
 }
 
-type Field = "maxSessions" | "endless" | "continueAfterLimit" | "worker";
+type Field = "maxSessions" | "endless" | "continueAfterLimit" | "projectMessages" | "worker";
 
 /** A field of the project that is saved as soon as it is chosen. */
 export function useField<Key extends Field>(key: Key, onSaved?: (value: Mission[Key]) => void) {

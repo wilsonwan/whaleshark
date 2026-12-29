@@ -345,6 +345,7 @@ test.each([
   ["missions.goOn", { id: missionId, sessions: ["s"] }, "mission-pause"],
   ["missions.tellNews", { id: missionId }, "mission-pause"],
   ["missions.update", { id: missionId, continueAfterLimit: false }, "mission-limits"],
+  ["missions.update", { id: missionId, projectMessages: false }, "mission-messages"],
 ] as const)("%s is only sent to a server that announces it", async (method, params, feature) => {
   const { store, request } = setup();
   store.sync(live(1, [missionsFeature, "mission-threads"]));

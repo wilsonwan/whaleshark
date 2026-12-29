@@ -226,7 +226,12 @@ import {
   tooManyOpenRequestsText,
   tooManySecretsText,
 } from "./tools/ask-for-secret.ts";
-import { characters, type ToolOutcome, type ToolSessions } from "./tools/catalogue.ts";
+import {
+  characters,
+  type ApprovalAnswer,
+  type ToolOutcome,
+  type ToolSessions,
+} from "./tools/catalogue.ts";
 import type { PlanLimits } from "./usage/limits.ts";
 import {
   ContinueTimer,
@@ -9012,6 +9017,21 @@ export class Sessions implements ToolSessions {
     Timeline.commitAll([timeline], rewrite, true);
   }
 
+  /**
+   * Adds a notice to several chats in one transaction, in which `accepted` runs too and has to
+   * succeed. False, with nothing written, when one of the chats takes none now.
+   */
+  addNotices(notices: readonly { session: string; text: string }[], accepted: () => void): boolean {
+    return this.#addItems(
+      notices.map(({ session, text }) => ({
+        live: this.#get(session),
+        content: { kind: "notice", text },
+      })),
+      accepted,
+      true,
+    );
+  }
+
   #notice(live: Live, text: string, report?: string, accepted?: () => void) {
     this.#addItem(live, { kind: "notice", text }, () => {
       accepted?.();
@@ -9020,15 +9040,30 @@ export class Sessions implements ToolSessions {
   }
 
   #addItem(live: Live, content: ItemContent, accepted?: () => void): boolean {
-    if (this.#claims.get(live.record.id)?.computer) return false;
-    const next: SessionRecord = { ...live.record };
-    live.timeline.commit(() => {
-      accepted?.();
-      live.timeline.addNow(randomUUID(), content, this.#clock.now());
-      next.seq = live.timeline.seq;
-      this.#store.updateSession(next);
-    });
-    live.record = next;
+    return this.#addItems([{ live, content }], accepted);
+  }
+
+  /** At most one item for each session. */
+  #addItems(
+    items: readonly { live: Live; content: ItemContent }[],
+    accepted?: () => void,
+    durable = false,
+  ): boolean {
+    if (items.some(({ live }) => this.#claims.get(live.record.id)?.computer)) return false;
+    const written = items.map(({ live, content }) => ({ live, content, next: { ...live.record } }));
+    Timeline.commitAll(
+      items.map(({ live }) => live.timeline),
+      () => {
+        accepted?.();
+        for (const { live, content, next } of written) {
+          live.timeline.addNow(randomUUID(), content, this.#clock.now());
+          next.seq = live.timeline.seq;
+          this.#store.updateSession(next);
+        }
+      },
+      durable,
+    );
+    for (const { live, next } of written) live.record = next;
     return true;
   }
 
@@ -9115,14 +9150,16 @@ export class Sessions implements ToolSessions {
       throw new MethodError(errorCode.sessionBusy, needsTurnText);
     if (turn.requests.size >= maxOpenRequests)
       throw new MethodError(errorCode.limitReached, tooManyOpenRequestsText);
-    return new Promise<{ request: string; allows: boolean }>((resolve, reject) => {
+    return new Promise<ApprovalAnswer>((resolve, reject) => {
       this.#openApproval(live, turn, details, signal, undefined, (request, _withdraw, closing) => {
         if (!closing) {
           reject(new MethodError(errorCode.sessionBusy, cancelledText));
           return;
         }
         this.#closeRequests(live, turn, [request], closing);
-        resolve({ request: request.id, allows: closing.choice.allows });
+        const { label, allows } = closing.choice;
+        const chosen = details.choices.find((one) => one.label === label && one.allows === allows)!;
+        resolve({ request: request.id, choice: chosen.id, allows });
       });
     });
   }

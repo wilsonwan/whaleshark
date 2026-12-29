@@ -837,7 +837,7 @@ test("only a thread can resolve itself, and a restart forgets it", async () => {
 test("the instructions are short, and a title stays whole in a link", async () => {
   const title = "x".repeat(200);
   for (const endless of [true, false])
-    expect(instructions({ title, maxSessions: 32, endless }).length).toBeLessThanOrEqual(4820);
+    expect(instructions({ title, maxSessions: 32, endless }).length).toBeLessThanOrEqual(5020);
   const h = setup();
   const { chief, threads } = await working(h, "A [b] \\ c](d");
   await h.end(threads[0]!.session);

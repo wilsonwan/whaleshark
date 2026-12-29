@@ -261,7 +261,7 @@ test("a client that lists once sees exactly the offered tools on every connectio
     turnRunning: vi.fn(() => false),
     setHold,
     addNotice: vi.fn(),
-    askForApproval: vi.fn(async () => ({ request: "request", allows: false })),
+    askForApproval: vi.fn(async () => ({ request: "request", choice: "deny", allows: false })),
     askForSecret: vi.fn(),
     findPage: vi.fn(),
     readPage: vi.fn(),

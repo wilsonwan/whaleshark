@@ -4,6 +4,7 @@ import {
   missionKeptFilesFeature,
   missionLibraryFeature,
   missionLimitsFeature,
+  missionMessagesFeature,
   missionLooksFeature,
   missionNamesFeature,
   missionPauseFeature,
@@ -87,6 +88,7 @@ export function createMissions(request: Request) {
   let hasPause = false;
   let hasLimits = false;
   let keepsFiles = false;
+  let hasMessages = false;
   let generation = 0;
   const details = new Map<string, MissionDetail>();
   const made = new Map<string, Mission>();
@@ -104,6 +106,8 @@ export function createMissions(request: Request) {
     connection,
     supported,
     hasLooks,
+    /** Whether projects can write to each other here, kept while the connection is away. */
+    hasMessages,
     takesOnlyNames,
     /** Whether threads can be resolved and get a name here, kept while the connection is away. */
     editsThreads,
@@ -142,6 +146,7 @@ export function createMissions(request: Request) {
           ? status.state.connection
           : undefined;
     const looks = next === undefined ? hasLooks : hasFeature(status, missionLooksFeature);
+    const messages = next === undefined ? hasMessages : hasFeature(status, missionMessagesFeature);
     const names = next === undefined ? takesOnlyNames : hasFeature(status, missionNamesFeature);
     const has =
       hasFeature(status, missionsFeature) || (next === undefined && supported && rows.size > 0);
@@ -159,6 +164,7 @@ export function createMissions(request: Request) {
       next === connection &&
       has === supported &&
       looks === hasLooks &&
+      messages === hasMessages &&
       names === takesOnlyNames &&
       edits === editsThreads &&
       threadNames === namesThreads &&
@@ -171,6 +177,7 @@ export function createMissions(request: Request) {
     connection = next;
     supported = has;
     hasLooks = looks;
+    hasMessages = messages;
     takesOnlyNames = names;
     editsThreads = edits;
     namesThreads = threadNames;
@@ -256,7 +263,8 @@ export function createMissions(request: Request) {
         !takesOnlyNames &&
         isIncomplete(params as Params<"missions.create">)) ||
       (pauseMethods.has(method) && !hasPause) ||
-      ("continueAfterLimit" in params && !hasLimits)
+      ("continueAfterLimit" in params && !hasLimits) ||
+      ("projectMessages" in params && !hasMessages)
     )
       throw new MissionError(tooOld, "unknown_method");
     if (method === "missions.update") {

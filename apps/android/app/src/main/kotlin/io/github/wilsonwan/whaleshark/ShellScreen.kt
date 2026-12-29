@@ -735,6 +735,11 @@ internal fun ShellScreen(shell: Shell) {
                     machineOf(connection)?.sessions?.projects?.add(opensSession = false)
                     show("projects", connection = connection)
                 },
+                { connection, id ->
+                    machineOf(connection)
+                        ?.takeIf { it.sessions?.shownDirectory()?.mission(id) != null }
+                        ?.let { { openMission(it, id) } }
+                },
             ),
         LocalOpenAgent provides { machine, agent -> show("agents/$agent", connection = machine) },
         LocalOpenLimits provides

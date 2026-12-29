@@ -177,3 +177,10 @@ test("our own tools are found in the names that agents give them, and no others"
     "Use create_issue from whaleshark-notes?",
   );
 });
+
+test("a message to another project is asked in the words of its title, however long", () => {
+  const title = `Allow messages between this project and “${"Garden ".repeat(14)}”?`;
+  const subject = { kind: "tool", name: "Message to “Garden”", input: "It is live." } as const;
+  const message = { mission: "garden".padEnd(22, "_"), title: "Garden" };
+  expect(askWords({ subject, title, message })).toBe(title);
+});

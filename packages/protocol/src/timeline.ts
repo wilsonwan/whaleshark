@@ -11,7 +11,7 @@ import { buildItemSchema } from "./builds.ts";
 import { proofItemSchema } from "./proofs.ts";
 import { maxMachineNameLength, serverIdSchema } from "./server-id.ts";
 import { boundedText, safeCount } from "./messages.ts";
-import { entityIdSchema, linkWordSchema, missionIdSchema } from "./names.ts";
+import { entityIdSchema, linkWordSchema, missionIdSchema, missionTitleSchema } from "./names.ts";
 import { maxNamedThreads, maxThreadNameLength } from "./thread-names.ts";
 import { gitPathSchema, maxPathLength } from "./paths.ts";
 
@@ -249,6 +249,11 @@ export const approvalSchema = z
      * older servers, and when this version does not know what is installed.
      */
     installs: z.literal("device-tools").optional().catch(undefined),
+    /** The mission that a yes writes to. Then `subject.input` is the message, to the letter. */
+    message: z
+      .object({ mission: missionIdSchema, title: missionTitleSchema })
+      .optional()
+      .catch(undefined),
     choices: z.array(approvalChoiceSchema).min(minChoices).max(maxChoices),
   })
   .superRefine((approval, context) => {

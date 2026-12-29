@@ -76,6 +76,8 @@ export interface ApprovalDetails {
   outside?: true | undefined;
   /** A yes accepts the terms of the maker of these tools and installs them. */
   installs?: "device-tools" | undefined;
+  /** The project that a yes writes to. The input of `subject` is then the message to it. */
+  message?: { mission: string; title: string } | undefined;
   choices: ApprovalChoices;
 }
 
@@ -263,6 +265,7 @@ export function requestGist(details: RequestDetails): string | null {
     case "approval": {
       const { subject } = details;
       if (details.installs) return null;
+      if (details.message && subject.kind === "tool") return subject.input;
       if (subject.kind === "command") return subject.command;
       if (subject.kind === "tool") return subject.name;
       return subject.changes.map((change) => change.path).join(", ");
@@ -308,8 +311,9 @@ export function carefulFirst(choices: ApprovalChoices) {
   return { careful: choices.filter((choice) => !choice.allows), lasting, usual };
 }
 
-function approvalWords({ subject, installs }: ApprovalDetails) {
+function approvalWords({ subject, installs, message }: ApprovalDetails) {
   if (installs) return "the Android tools";
+  if (message) return `the message to ${message.title}`;
   if (subject.kind === "command") return "a command";
   return subject.kind === "edit" ? "an edit" : "a tool";
 }
@@ -326,6 +330,18 @@ const choiceWords: ReadonlyArray<readonly [label: RegExp, words: string]> = [
 function choiceEnd(label: string) {
   const known = choiceWords.find(([pattern]) => pattern.test(label.trim()));
   return known ? known[1] : `: “${label}”`;
+}
+
+/** How a request to write to another project was answered. */
+function messageWords(
+  { message, choices }: ApprovalDetails,
+  { label, allows }: Omit<ApprovalChoice, "id">,
+) {
+  const name = message!.title;
+  if (!allows) return `You did not allow the message to ${name}`;
+  const { id } = choices.find((choice) => choice.allows && choice.label === label) ?? {};
+  if (id === "always") return `You allowed messages with ${name} for good`;
+  return `You allowed the message to ${name}${id === "once" ? " once" : choiceEnd(label)}`;
 }
 
 /** How a request that no longer waits ended, as one sentence. A question another session answered has no name in it. */
@@ -353,6 +369,10 @@ export function endedWords(record: Exclude<RequestRecord, { outcome: "open" }>):
     const label = withoutEcho(record.choice);
     if (record.details.installs)
       return allows ? "You accepted the Android tools" : "You did not want the Android tools now";
+    if (record.details.message) {
+      const words = messageWords(record.details, record.choice);
+      return record.instead ? `${words}: “${record.instead}”` : words;
+    }
     if (record.instead) return `You denied ${approvalWords(record.details)}: “${record.instead}”`;
     return `You ${allows ? "allowed" : "denied"} ${approvalWords(record.details)}${choiceEnd(label)}`;
   }

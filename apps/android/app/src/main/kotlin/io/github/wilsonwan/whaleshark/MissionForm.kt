@@ -117,6 +117,7 @@ internal fun ChangeMission(
         missionBack(draft, close, desk.busy),
         desk.busy,
         desk.problem,
+        more = { MessagesSwitch(source, desk) },
     ) { next ->
         desk.change(checkNotNull(draft.before), next, close)
     }
@@ -151,6 +152,7 @@ private fun MissionForm(
     failure: String?,
     computers: List<HomeSource> = emptyList(),
     move: (String) -> Unit = {},
+    more: @Composable () -> Unit = {},
     send: (MissionPlan) -> Unit,
 ) {
     val directory = source.directory
@@ -239,7 +241,10 @@ private fun MissionForm(
             ) {
                 draft.showsMore = !draft.showsMore
             }
-            if (draft.showsMore) MissionMore(source, sessions, draft, start, enabled, names)
+            if (draft.showsMore) {
+                MissionMore(source, sessions, draft, start, enabled, names)
+                more()
+            }
         }
     }
 }

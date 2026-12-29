@@ -89,6 +89,7 @@ import { ScheduledThreads } from "./scheduled.ts";
 import { type Place, Suggestions } from "./suggestions.ts";
 import { Library, type LibraryOptions } from "./library.ts";
 import { fileList, fileNews, type ToldFiles } from "./library-words.ts";
+import { maxUnreadMessages, Messages, takesMessages, unreadMessages } from "./messages.ts";
 import { Moves } from "./moves.ts";
 import { isPaused, Pauses, refusePaused } from "./pause.ts";
 import {
@@ -229,6 +230,7 @@ export class Missions {
   readonly scheduled: ScheduledThreads;
   /** Called when room may have come free in a project, or it was paused or archived. */
   onRoom?: () => void;
+  readonly messages: Messages;
   #options: Options;
   #store: MissionStore;
   #threads: Threads;
@@ -367,6 +369,19 @@ export class Missions {
       },
       worker: (mission) => this.#worker(mission, {}),
       noteStarted: (coordinator, session) => this.noteThread(coordinator, session, "started"),
+    });
+    this.messages = new Messages({
+      db: options.db,
+      store: this.#store,
+      sessions: options.sessions,
+      now: () => options.clock.now(),
+      coordinated: (session) => this.coordinated(session),
+      coordinator: (id) => this.#coordinator(id)?.session,
+      isOpen: ({ id, archivedAt }) => archivedAt === null && !this.#archiving.has(id),
+      told: (id) => {
+        this.#publishWaiting(id);
+        this.#arm(id);
+      },
     });
     this.#threads = new Threads({
       suggestions: this.suggestions,
@@ -1313,6 +1328,13 @@ export class Missions {
     return owner;
   }
 
+  /** Whether a session of one project looks at a session of another. */
+  isElsewhere(caller: string, session: string): boolean {
+    const own = this.#owner(caller)?.mission;
+    const other = own === undefined ? undefined : this.#owner(session)?.mission;
+    return other !== undefined && other !== own;
+  }
+
   /** The mission that an agent works in. */
   around(session: string) {
     const owner = this.memberOf(session);
@@ -1343,13 +1365,10 @@ export class Missions {
         errorCode.notAllowed,
         "Only a session of a part can write to the coordinator this way",
       );
-    const today = this.#store
-      .news(member.mission)
-      .filter(({ kind, session }) => kind === "told" && session !== null).length;
-    if (today >= 20)
+    if (unreadMessages(this.#store.news(member.mission)) >= maxUnreadMessages)
       throw new SessionLimitError(
         errorCode.limitReached,
-        "The coordinator has 20 messages that it did not read yet",
+        `The coordinator has ${maxUnreadMessages} messages that it did not read yet`,
       );
     this.#tell(member, "told", text);
   }
@@ -2745,6 +2764,8 @@ export class Missions {
     const parts = new Map(this.#store.partsOf(id, ids).map((part) => [part.id, part.title]));
     const links = new Map([...parts].map(([id, title]) => [id, threadLink({ id, title })]));
     const about = (about: string) => {
+      const sender = this.#senderOf(id, about);
+      if (sender) return { name: `The project “${sender.title}” (${sender.id})`, isProject: true };
       const part = this.#members.get(about)?.part;
       const link = part ? links.get(part) : undefined;
       return part && link !== undefined
@@ -2770,7 +2791,9 @@ export class Missions {
       named.some(({ id }) => id === thread),
     );
     const counts: MissionNews = {
-      reported: new Set(entries.flatMap(({ session }) => session ?? [])).size,
+      reported: new Set(
+        entries.flatMap(({ session }) => (session && !this.#senderOf(id, session) ? session : [])),
+      ).size,
       merged: entries.filter(({ kind }) => kind === "merged").length,
       decided: this.#store.decisions(id).filter(({ at }) => at > this.#store.get(id).toldAt).length,
       ...(named.length && { threads: named }),
@@ -2792,6 +2815,12 @@ export class Missions {
       const thread = this.#members.get(session)?.part;
       return thread == null || runs(this.#data(session)?.state) ? [] : { session, thread };
     });
+  }
+
+  /** The other project that a session writes for. */
+  #senderOf(mission: string, session: string): StoredMission | undefined {
+    const from = this.#members.get(session)?.mission;
+    return from === undefined || from === mission ? undefined : this.#store.find(from);
   }
 
   async #send(session: string, text: string, news: MissionNews, accepted = () => {}) {
@@ -2934,7 +2963,8 @@ export class Missions {
       ...rest
     } = stored;
     const { pausedAt = null, continueAfterLimit = true } = stored;
-    const mission = { ...rest, pausedAt, continueAfterLimit };
+    const projectMessages = takesMessages(stored);
+    const mission = { ...rest, pausedAt, continueAfterLimit, projectMessages };
     const session = this.#coordinator(id)?.session ?? null;
     const [entity] = session ? this.#options.sessions.read({ sessions: [session] }).sessions : [];
     const data = entity?.data;
@@ -3008,6 +3038,7 @@ export class Missions {
         color: current.color ?? "",
         notify: noticeLevel(current.notify),
         continueAfterLimit: current.continueAfterLimit ?? true,
+        projectMessages: takesMessages(current),
         folders: this.#folders(current).map((folder) => folder.id),
       };
       for (const key of Object.keys(ifUnchanged) as (keyof typeof ifUnchanged)[]) {
@@ -3033,6 +3064,7 @@ export class Missions {
     this.#durable(() => {
       this.#store.save(next);
       if (changes.continueAfterLimit === false) this.#store.cancelContinues(id);
+      if (changes.projectMessages === false) this.messages.forget(id);
       if (current.state === "reached" && next.state === "working")
         this.#store.addNews(id, {
           kind: "reopened",

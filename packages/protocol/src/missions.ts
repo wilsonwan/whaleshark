@@ -18,6 +18,7 @@ import {
 import { fileVersionSchema } from "./files.ts";
 import { boundedText, safeCount } from "./messages.ts";
 import { realPathSchema } from "./paths.ts";
+import { maxMissionTitleLength, missionTitleSchema } from "./names.ts";
 import { permissionModeSchema } from "./permissions.ts";
 import { itemIdSchema } from "./timeline.ts";
 import { usageFiguresSchema } from "./usage.ts";
@@ -56,12 +57,14 @@ export const missionLimitsFeature = "mission-limits";
 export const missionMovesFeature = "mission-moves";
 /** A server that announces it keeps a memory file that is removed. An older one deletes it for good. */
 export const missionKeptFilesFeature = "mission-kept-files";
+/** A server that announces it takes, sends and applies `projectMessages`. An app shows and changes it. */
+export const missionMessagesFeature = "mission-messages";
 
 /** An app that announces it shows something useful in a mission whose coordinator is silent. */
 export const missionNamesFeature = "mission-names";
 
 export const missionLimits = {
-  title: 100,
+  title: maxMissionTitleLength,
   icon: 32,
   goal: 4000,
   rules: 8000,
@@ -174,7 +177,7 @@ export const missionColors = [
 export type MissionColor = (typeof missionColors)[number];
 
 const definition = z.object({
-  title: oneLine(missionLimits.title),
+  title: missionTitleSchema,
   /** An emoji, or empty for none. One of `missionIcons` followed by U+FE0E is that line icon. */
   icon: freeText(missionLimits.icon),
   /** One of `missionColors`, or a word of a later app. Absent and empty are both none. */
@@ -251,6 +254,11 @@ export const missionSchema = definition.extend({
    * `mission-limits`.
    */
   continueAfterLimit: z.boolean().optional(),
+  /**
+   * Whether it and other missions may write to each other, each time after a yes of the person.
+   * Absent from a server without `mission-messages`.
+   */
+  projectMessages: z.boolean().optional(),
 });
 export type Mission = z.output<typeof missionSchema>;
 
@@ -387,7 +395,11 @@ const missionUsageFigures = usageFiguresSchema.extend({
 });
 const edits = definition
   .omit({ coordinator: true })
-  .extend({ notify: z.enum(missionNoticeLevels), continueAfterLimit: z.boolean() })
+  .extend({
+    notify: z.enum(missionNoticeLevels),
+    continueAfterLimit: z.boolean(),
+    projectMessages: z.boolean(),
+  })
   .partial();
 
 export const missionMethods = {

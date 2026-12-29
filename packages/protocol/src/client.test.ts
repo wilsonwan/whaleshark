@@ -230,6 +230,7 @@ describe("client connection", () => {
           "mission-pause",
           "mission-limits",
           "mission-kept-files",
+          "mission-messages",
           "mission-names",
           "mcp-apps",
           "mcp-edits",

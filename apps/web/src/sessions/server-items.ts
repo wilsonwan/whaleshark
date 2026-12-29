@@ -150,6 +150,7 @@ export function requestDetails(server: ServerRequestDetails): RequestDetails | u
         ...(server.edits && { edits: server.edits }),
         ...(server.outside && { outside: server.outside }),
         ...(server.installs && { installs: server.installs }),
+        ...(server.message && { message: server.message }),
         choices: approvalChoices(choices),
       };
     }

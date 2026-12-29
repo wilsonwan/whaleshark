@@ -26,11 +26,13 @@ import {
 import { agentWith, deferred, done } from "../test/agents";
 import {
   approvalRequest,
+  messageRequest,
   questionRequest,
   secretRequest,
   toolsRequest,
   trustRequest,
 } from "../test/requests";
+import { friends, missionId } from "../test/missions";
 import { minute, needing, openItem, project, session, T0 } from "../test/sessions";
 import { approvalChoices, requestClosedText, type Request } from "./model";
 
@@ -173,6 +175,80 @@ describe("an approval", () => {
     expect(buttonNames(region)).toEqual(["Not now", "Accept and install"]);
     await user.click(within(region).getByRole("button", { name: "Accept and install" }));
     expect(answer).toHaveBeenCalledWith("a", "r1", { kind: "approval", choice: "accept" });
+  });
+
+  test.each([
+    "The new address is live.\nYou can link to it now.",
+    '{"text":"The new address is live."}',
+    "# Done\n**You** can [link](https://example.com) to it.",
+  ])("shows a message to another project to the letter: %j", async (words) => {
+    const { user, source } = start([asking(messageRequest(words))]);
+    const answer = vi.spyOn(source, "answer");
+    await open();
+    const region = card("Allow messages between this project and “The website”?");
+    const box = within(region).getByRole("figure");
+    within(box).getByText("Message");
+    expect(box.querySelector("p")!.textContent).toBe(words);
+    within(region).getByText(/^What is shared stays in both projects/);
+    expect(region.textContent).not.toContain("Message to “");
+    expect(within(region).queryByRole("link", { name: "The website" })).toBeNull();
+    expect(buttonNames(region)).toEqual(["Deny", "Always allow", "Allow once"]);
+    await user.click(within(region).getByRole("button", { name: "Always allow" }));
+    expect(answer).toHaveBeenCalledWith("a", "r1", { kind: "approval", choice: "always" });
+  });
+
+  test("marks hidden characters in a message to another project", async () => {
+    start([asking(messageRequest("Pay\u202E now"))]);
+    await open();
+    const box = within(queryCard()!).getByRole("figure");
+    expect(box.querySelector('[data-hidden-character="U+202E"]')).not.toBeNull();
+  });
+
+  test("leads to the project that a message is for, and folds at the rest of its title", async () => {
+    const source = createMockSource(
+      {
+        projects: [project("p1")],
+        sessions: [asking(messageRequest("It is live.", missionId))],
+        timelines: { a: [openItem(messageRequest("It is live.", missionId))] },
+      },
+      { ...quietAgent, missions: [friends().mission] },
+    );
+    const answer = vi.spyOn(source, "answer");
+    const { user } = renderApp({ source });
+    await open();
+    const composer = screen.getByRole("textbox", { name: "Message" });
+    await user.type(composer, "Say it kindly");
+    const name = "Allow messages between this project and “The website”?";
+    const title = within(card(name)).getByRole("button", { name });
+    await user.click(title);
+    expect(title.getAttribute("aria-expanded")).toBe("false");
+    await user.click(title);
+    await user.click(within(card(name)).getByRole("link", { name: "The website" }));
+    expect(currentView(getHistory())).toEqual({
+      kind: "mission",
+      machine: "local",
+      id: missionId,
+    });
+    await open();
+    expect(card(name)).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "Message" }).textContent).toBe("Say it kindly");
+    expect(answer).not.toHaveBeenCalled();
+  });
+
+  test("the title of a message makes room for the way to the next request", async () => {
+    const { source } = start([asking(messageRequest("It is live."))]);
+    source.write("a", openItem(messageRequest("Orders are open.", undefined, "r2")));
+    await open();
+    const region = queryCard()!;
+    const next = within(region).getByRole("button", { name: "1 of 2 · Next request" });
+    const title = next.previousElementSibling!;
+    expect(title.textContent).toContain("Allow messages between this project");
+    const kept = [...region.classList].flatMap((name) => {
+      const inside = /^\[&(.+)\]:shrink-0$/.exec(name)?.[1];
+      return inside ? [...region.querySelectorAll(`:scope${inside}`)] : [];
+    });
+    expect(kept).toContain(title.parentElement);
+    expect(kept).not.toContain(title);
   });
 
   test("shows file changes as diffs, every line of each file", async () => {

@@ -120,7 +120,9 @@ private fun RequestDetails.Approval.preview(): NoticePreview {
         listOfNotNull(asks) +
             when (val subject = subject) {
                 is ApprovalSubject.Command -> listOf(subject.command)
-                is ApprovalSubject.ToolCall -> listOf(subject.name) + inputLines(subject.input)
+                is ApprovalSubject.ToolCall ->
+                    if (message != null) listOfNotNull(subject.input)
+                    else listOf(subject.name) + inputLines(subject.input)
                 is Tool.Edit ->
                     buildList {
                         val total = subject.changes.size + subject.changesOmitted

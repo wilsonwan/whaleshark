@@ -127,6 +127,10 @@ internal class MissionDesk(private val machine: MachineSessions, val id: String)
         }
     }
 
+    /** Lets the project write to others and they to it, or not. */
+    fun allowMessages(allowed: Boolean) =
+        act(Missions.messages(id, allowed)) { detail = detail?.copy(mission = it) }
+
     private val said = mutableMapOf<String, String>()
     private val unsent = mutableMapOf<String, String>()
 
