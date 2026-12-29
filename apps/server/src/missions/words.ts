@@ -132,10 +132,11 @@ export function threadNews(acts: readonly Told[]): string {
     acts.filter((one) => one.act === act && one.by === by).map(({ part }) => part);
   const started = (changed: boolean) =>
     acts
-      .filter((one) => one.act === "started" && !!one.changed === changed)
+      .filter((one) => one.act === "started" && one.by === "person" && !!one.changed === changed)
       .map(({ part }) => part);
   const read = " mission_read shows the task as it is now.";
   const lines: [string, readonly StoredPart[], string?][] = [
+    ["An automation started", parts("started", "schedule")],
     ["The person started", started(false), " They work, or begin when there is room."],
     ["The person changed the task of these and started them", started(true), read],
     [

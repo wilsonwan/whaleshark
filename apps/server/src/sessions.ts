@@ -8849,7 +8849,10 @@ export interface SentBy {
     forwarded?: Forwarded;
     /** The text is the task of a suggestion, which a thread of the coordinator begins with. */
     suggestion?: StartedSuggestion;
-    /** A person wants it now, so messages between sessions are counted anew from here. */
+    /**
+     * A person wants it, now or each time an automation runs, so messages between sessions are
+     * counted anew from here.
+     */
     isPersonsWish?: true;
   };
 }

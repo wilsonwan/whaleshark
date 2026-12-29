@@ -291,8 +291,11 @@ your phone, press **Overview** above the chat. That button also shows how many t
   tab with **+**. The goal of a project without an end stands here too.
 - **Scheduled**: the [automations](pull-requests-and-automations.md#automations) of the project, such
   as a check of the dependencies each Monday: when each one runs next, and how it went last. An
-  automation stands here when a session of the project made it or gets its messages. To get one, ask
-  the coordinator in the chat. On a computer, press an automation to open it on the **Automations**
+  automation stands here when a session of the project made it or gets its messages. For work that
+  comes again, ask the coordinator in the chat: "Check the dependencies every Monday." Each run is then
+  a thread of its own, and the coordinator hears of it when the thread ends or needs something. A run
+  waits when as many threads work as the project may have at once, for up to 12 hours. It is skipped
+  while the project is paused. On a computer, press an automation to open it on the **Automations**
   page, where you can change it or turn it off. The tab comes with the first automation. Before that,
   open it with **+**. On your phone the tab is always there. Press an automation to open its page
   inside the project, where you can run it now, change it and read its runs. **Go back** leads to the
@@ -432,7 +435,8 @@ session or an automation writes it. If the project had reached its goal, it is a
 
 A thread that you started from a suggestion waits in line when as many threads work as the project may
 have at once. It then says "Starts when there is room". The threads in line start by themselves, in
-their order, also when the server was restarted in between.
+their order, also when the server was restarted in between. Runs of [automations](#follow-it) that
+wait for room come after them.
 
 A blue dot means that there is something you have not read.
 

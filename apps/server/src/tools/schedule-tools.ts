@@ -3,6 +3,7 @@ import {
   errorCode,
   maxAgentTextLength,
   maxBaseNameBytes,
+  maxEntityIdLength,
   maxModelIdLength,
   maxNoticeLength,
   maxThinkingLevelIdLength,
@@ -79,6 +80,7 @@ const createInput = z.strictObject({
     z.literal("self").meta({ maxLength: 4 }),
     z.strictObject({
       new: z.strictObject({
+        folder: textInput(maxEntityIdLength).optional(),
         agent: agentIdSchema.optional(),
         model: modelIdSchema.max(maxModelIdLength).optional(),
         thinkingLevel: thinkingLevelIdSchema.max(maxThinkingLevelIdLength).optional(),
@@ -116,13 +118,24 @@ function targetFor(
   const { data } = server.session(caller);
   if (data.parent)
     throw new ActionError(errorCode.notAllowed, "A subagent cannot make an automation");
-  if (target !== "self" || data.mission?.part) server.missions.refuseStart(caller);
+  if (data.mission?.part) server.missions.refuseStart(caller);
   if (target === "self") return { kind: "self", session: caller };
-  const { agent = data.agent, model, thinkingLevel } = target.new;
-  const { worktree, base } = resolveWorktree(server, data.project, target.new);
+  const { folder } = target.new;
+  if (folder !== undefined && !data.mission)
+    throw new ActionError(
+      "invalid_input",
+      "Only the coordinator of a project chooses a folder. Leave folder out: the sessions work in yours",
+    );
+  checkValues(server, caller, [folder]);
+  if (data.mission) server.missions.checkMayStart(caller);
+  const own = data.mission
+    ? server.missions.scheduled.choices(caller, folder)
+    : { folder: data.project, agent: data.agent };
+  const { agent = own.agent, model, thinkingLevel } = target.new;
+  const { worktree, base } = resolveWorktree(server, own.folder, target.new);
   return {
     kind: "new",
-    project: data.project,
+    project: own.folder,
     agent,
     model,
     thinkingLevel,
@@ -151,9 +164,26 @@ function agentName(server: Conversation, agent: string) {
   }
 }
 
-function recipient(server: Conversation, target: Schedule["target"], caller: string) {
+function recipient(
+  server: Conversation,
+  { target, createdBy }: Pick<Schedule, "target" | "createdBy">,
+  caller: string,
+) {
   if (target.kind === "self")
     return target.session === caller ? "this session" : "another session in this project";
+  const { scheduled } = server.missions;
+  const mission = scheduled.missionOf({ target, createdBy });
+  if (mission !== undefined) {
+    const folder = scheduled.folderName(mission, target);
+    return [
+      server.session(caller).data.mission?.id === mission
+        ? "a new thread of this project"
+        : "a new thread of another project",
+      `with ${agentName(server, target.agent)}`,
+      ...(folder === undefined ? [] : [`in the folder ${folder}`]),
+      ...(target.worktree ? ["in a new worktree"] : []),
+    ].join(", ");
+  }
   return (
     "a new " +
     agentName(server, target.agent) +
@@ -205,7 +235,10 @@ async function askPerson(
     title: string;
     allow: string;
     newName?: string;
-    schedule: Pick<Schedule, "enabled" | "nextDueAt" | "trigger" | "target" | "prompt" | "check">;
+    schedule: Pick<
+      Schedule,
+      "enabled" | "nextDueAt" | "trigger" | "target" | "createdBy" | "prompt" | "check"
+    >;
   },
 ) {
   const { schedule, tool, title, allow, newName } = question;
@@ -213,7 +246,7 @@ async function askPerson(
   const input = [
     ...(newName === undefined ? [] : [`New name: ${newName}`]),
     `When: ${whenWords(schedule)}`,
-    `Where: ${recipient(server, schedule.target, session)}`,
+    `Where: ${recipient(server, schedule, session)}`,
     ...(check ? [`Script that runs first, on this computer:\n${check.script}`] : []),
     `Message to the agent:\n${schedule.prompt}`,
   ].join("\n\n");
@@ -275,7 +308,7 @@ function notice(
   sessions.addNotice(
     caller,
     clean(
-      `${action} the automation "${schedule.name}": ${describe(schedule.trigger.time)}, ${recipient(server, schedule.target, caller)}.`,
+      `${action} the automation "${schedule.name}": ${describe(schedule.trigger.time)}, ${recipient(server, schedule, caller)}.`,
       maxNoticeLength,
     ),
   );
@@ -283,7 +316,7 @@ function notice(
 
 function own(server: Conversation, caller: string, id: string) {
   checkValues(server, caller, [id]);
-  const row = server.schedules.visible(server.session(caller).data.project, id)[0];
+  const row = server.schedules.visible(server.session(caller).data.project, id, caller)[0];
   if (!row) throw new ActionError(errorCode.notFound, "No such automation");
   const { createdBy } = row.schedule;
   if (createdBy.kind !== "agent" || createdBy.session !== caller)
@@ -331,10 +364,11 @@ export const scheduleTools = [
     asksPerson: true,
     title: "Create an automation",
     description:
-      "Create an automation, which sends a prompt on a schedule to this session or a new session in this project. Give at as an ISO date and time with seconds and its offset (Z or ±HH:MM). An optional check is a shell script that runs first each time: exit 0 sends the prompt with its output, exit 1 means there is no work. Returns the automation id and next due time.",
+      "Create an automation, which sends a prompt on a schedule to this session or a new session in this project. Give at as an ISO date and time with seconds and its offset (Z or ±HH:MM). An optional check is a shell script that runs first each time: exit 0 sends the prompt with its output, exit 1 means there is no work. For the coordinator of a project, a new session is a new thread of it, in the folder with the id in folder; agent and model left out follow the project. Returns the automation id and next due time.",
     input: createInput,
     async run(server, caller, input, signal, _log, _started, sessions) {
       const target = targetFor(server, caller, input.target);
+      const createdBy = { kind: "agent", session: caller } as const;
       const time = triggerTime(input.when);
       const validate = () => {
         checkValues(server, caller, [
@@ -355,7 +389,7 @@ export const scheduleTools = [
       const params = validate();
       const { schedule } = await server.schedules.create(
         params,
-        { kind: "agent", session: caller },
+        createdBy,
         {
           [sender]: {
             session: caller,
@@ -378,6 +412,7 @@ export const scheduleTools = [
               allow: "Make it",
               schedule: {
                 ...params,
+                createdBy,
                 nextDueAt: nextTime(time, server.clock.now()),
                 check: scriptCheck(input.check),
               },
@@ -458,7 +493,8 @@ export const scheduleTools = [
       "List automations in this project with their next due time, last run and whether this session made them. Pass next as offset for another page.",
     input: z.strictObject({ offset: z.int().min(0).max(100).optional() }),
     run(server, caller, { offset = 0 }) {
-      const rows = server.schedules.visible(server.session(caller).data.project);
+      const { project } = server.session(caller).data;
+      const rows = server.schedules.visible(project, undefined, caller);
       const end = offset + 25;
       return pageFrom(
         rows.slice(0, end),
@@ -473,7 +509,7 @@ export const scheduleTools = [
             madeByThisSession: createdBy.kind === "agent" && createdBy.session === caller,
             enabled,
             trigger: clean(describe(schedule.trigger.time), 300),
-            target: clean(recipient(server, schedule.target, caller), 300),
+            target: clean(recipient(server, schedule, caller), 300),
             nextDueAt,
             lastRun,
           };

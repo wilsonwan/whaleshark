@@ -833,7 +833,7 @@ test("only a thread can resolve itself, and a restart forgets it", async () => {
 test("the instructions are short, and a title stays whole in a link", async () => {
   const title = "x".repeat(200);
   for (const endless of [true, false])
-    expect(instructions({ title, maxSessions: 32, endless }).length).toBeLessThanOrEqual(4150);
+    expect(instructions({ title, maxSessions: 32, endless }).length).toBeLessThanOrEqual(4420);
   const h = setup();
   const { chief, threads } = await working(h, "A [b] \\ c](d");
   await h.end(threads[0]!.session);
@@ -898,6 +898,16 @@ test("the instructions say how to propose, and that a wish to say yes first stay
     "use mission_suggest and start nothing",
     "holds for all work from then on, until they say otherwise: write it into the memory",
     "Never start a suggestion without a yes",
+  ])
+    expect(text).toContain(words);
+});
+
+test("the instructions say how to do work that comes again", () => {
+  const text = instructions({ title: "Shop", maxSessions: 4, endless: true });
+  for (const words of [
+    "at a later time becomes an automation: schedule_create with target new",
+    "Each run is a new thread, so its prompt says all that a fresh thread must know",
+    "Make none that nobody asked for",
   ])
     expect(text).toContain(words);
 });
