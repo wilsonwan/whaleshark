@@ -34,6 +34,7 @@ import {
   type Result,
   maxArchivedPageSessions,
   type PermissionMode,
+  type PullRequestSummary,
 } from "@whaleshark/protocol";
 import { takenKinds } from "../adapter.ts";
 import { z } from "zod";
@@ -124,7 +125,13 @@ export interface ToolComputers {
   ): Promise<ToolOutcome | AtHome> | undefined;
   list(caller: string, signal: AbortSignal): Promise<ToolOutcome>;
   /** The subagents of a session on other computers, the latest first. */
-  childrenOf(starter: string): { id: string; computer: string; title: string; state: string }[];
+  childrenOf(starter: string): {
+    id: string;
+    computer: string;
+    title: string;
+    state: string;
+    pullRequest?: Pick<PullRequestSummary, "number" | "state">;
+  }[];
 }
 
 export type Conversation = ConversationMethods &
