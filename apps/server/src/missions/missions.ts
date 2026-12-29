@@ -56,6 +56,7 @@ import { LeftThreads, type AskedStart } from "./left-threads.ts";
 import { hasLeftToSee, saysNothingOfFiles, staysOpen } from "./left-to-see.ts";
 import { Members } from "./members.ts";
 import { modelLine, type ModelChoice } from "./model-line.ts";
+import { allowedNotice, FolderAsks, type ComputerFolders } from "./folder-asks.ts";
 import { filesNamed, namedNote, namesIn, threadsNamed, type SentWords } from "./named.ts";
 import { folderNamed } from "./named-folder.ts";
 import { NewsFiles, type ToldSession } from "./news-files.ts";
@@ -113,6 +114,7 @@ import {
   projectUpdate,
   threadNews,
   uncheckedText,
+  type Folder,
   type MarkedPart,
 } from "./words.ts";
 
@@ -152,11 +154,10 @@ interface Options {
   clock: SessionClock;
   log: (line: string) => void;
   fail: (error: unknown) => void;
-  project: (
-    id: string,
-  ) => { id: string; name: string; path: string; withoutFolder?: true } | undefined;
+  project: (id: string) => Folder | undefined;
   /** A folder that was removed from this server. */
   goneProject: (id: string) => { id: string; name: string; path: string } | undefined;
+  folders: ComputerFolders;
   check: (params: ParsedParams<"sessions.start">) => Promise<void>;
   start: (
     params: ParsedParams<"sessions.start"> & { [missionLink]: MissionLink },
@@ -165,7 +166,7 @@ interface Options {
     params: ParsedParams<"sessions.send"> & {
       [missionNews]?: NewsDelivery;
       [missionAnswer]?: () => void;
-    },
+    } & Partial<SentBy>,
   ) => Result<"sessions.send"> | Promise<Result<"sessions.send">>;
   notify: (session: string, notice: MissionNotice) => void;
   /** The id of the request that the standing notice about a session is of. */
@@ -231,6 +232,7 @@ export class Missions {
   /** Called when room may have come free in a project, or it was paused or archived. */
   onRoom?: () => void;
   readonly messages: Messages;
+  readonly folderAsks: FolderAsks;
   #options: Options;
   #store: MissionStore;
   #threads: Threads;
@@ -329,7 +331,7 @@ export class Missions {
         this.#refreshThreads(id, new Set([part]));
         return place;
       },
-      folder: (mission, folder) => this.#folder(mission, folder),
+      folder: (mission, folder, thread) => this.#folder(mission, folder, thread),
       worker: (mission, start) => this.#worker(mission, start),
       mention: (coordinator, part, session) => this.#mention(coordinator, part, session),
       noteEdit: (id, part, act) =>
@@ -359,7 +361,7 @@ export class Missions {
       },
       isArchiving: (id) => this.#archiving.has(id),
       room: (id) => this.#freePlaces(id) - this.suggestions.waiting(id),
-      folder: (mission, folder) => this.#folder(mission, folder),
+      folder: (mission, folder) => this.#folder(mission, folder, undefined),
       folders: (mission) => this.#folders(mission),
       newPart: (mission, title) => this.#newPart(mission, title),
       hold: (id, part, joined) => {
@@ -382,6 +384,19 @@ export class Missions {
         this.#publishWaiting(id);
         this.#arm(id);
       },
+    });
+    this.folderAsks = new FolderAsks({
+      ...options,
+      store: this.#store,
+      suggestions: this.suggestions,
+      computer: options.folders,
+      active: (id) => this.#activeMission(id),
+      parts: (id, ids) => this.#parts(id, ids),
+      folders: (mission) => this.#folders(mission),
+      folder: options.project,
+      ask: (id, ask, kept) => this.ask(id, ask, kept),
+      noteSent: (coordinator, session) => this.noteThread(coordinator, session, "sent"),
+      say: (session, notice) => this.#say([session], notice),
     });
     this.#threads = new Threads({
       suggestions: this.suggestions,
@@ -419,6 +434,7 @@ export class Missions {
       isHeld: (session) => this.pauseHook.of(session) !== undefined,
       forget: (id, part, sessions) => {
         this.#telling.forget(id, part);
+        this.folderAsks.forget(id, part);
         for (const session of sessions) this.#pauses.removed(session);
         return this.#untold.forget(id, part);
       },
@@ -1046,7 +1062,7 @@ export class Missions {
       source.delivery = { delivery: "queued", entry: newId() };
       return true;
     }
-    if (to.part !== null && !this.#holdsPlace(to)) {
+    if (to.part !== null && !source.isPersonsWish && !this.#holdsPlace(to)) {
       const { check } = source;
       const part = to.part;
       source.check = () => {
@@ -1077,10 +1093,13 @@ export class Missions {
       if (from?.part !== null || to?.mission !== from.mission) return;
       if (wakeMe && to.part !== null) this.#telling.wake(to.mission, to.part);
       const part = to.part === null ? undefined : this.#store.part(to.mission, to.part);
-      if (part)
-        this.#options.sessions.addThreads(coordinator, act, [
-          this.#mention(coordinator, part, session),
-        ]);
+      if (!part) return;
+      this.#options.sessions.addThreads(coordinator, act, [
+        this.#mention(coordinator, part, session),
+      ]);
+      const { project } = this.#options.sessions.scheduleTarget(session);
+      const [home] = act === "started" ? this.folderAsks.ofThread(to.mission, part.id) : [];
+      if (home?.isHome && home.id === project) this.#say([session], allowedNotice(home.path));
     });
   }
 
@@ -1399,17 +1418,38 @@ export class Missions {
     return part;
   }
 
-  /** The folder with that id, or the one that a thread without a choice gets. */
-  #folder(mission: StoredMission, folder: string | undefined) {
+  /**
+   * The folder with that id, or the one that the thread gets without a choice. A folder outside of
+   * the project is found only for the thread that the person gave it to.
+   */
+  #folder(
+    mission: StoredMission,
+    folder: string | undefined,
+    thread: string | undefined,
+  ): Folder | undefined {
+    if (folder !== undefined)
+      return this.#foldersFor(mission, thread).find(({ id }) => id === folder);
     const folders = this.#folders(mission);
-    return folder === undefined
-      ? (folders.find(({ withoutFolder }) => !withoutFolder) ?? folders[0])
-      : folders.find(({ id }) => id === folder);
+    const own = thread === undefined ? [] : this.folderAsks.ofThread(mission.id, thread);
+    return (
+      own.find(({ isHome }) => isHome) ??
+      folders.find(({ withoutFolder }) => !withoutFolder) ??
+      folders[0]
+    );
   }
 
-  /** The id of the folder that an agent names in its own way. */
-  folderNamed(id: string, given: string | undefined): string | undefined {
-    return given === undefined ? undefined : folderNamed(this.#folders(this.#store.get(id)), given);
+  /** The folders of the project, and those that the person gave only this thread. */
+  #foldersFor(mission: StoredMission, thread: string | undefined): Folder[] {
+    const folders = this.#folders(mission);
+    const own = thread === undefined ? [] : this.folderAsks.ofThread(mission.id, thread);
+    return [...folders, ...own.filter(({ id }) => !folders.some((one) => one.id === id))];
+  }
+
+  /** The id of the folder that an agent names in its own way, for the thread that it names. */
+  folderNamed(id: string, given: string | undefined, thread?: string): string | undefined {
+    return given === undefined
+      ? undefined
+      : folderNamed(this.#foldersFor(this.#store.get(id), thread), given);
   }
 
   /** The project's choice for threads, or what is wanted in its place. */
@@ -1435,7 +1475,7 @@ export class Missions {
     const mission = this.coordinated(session);
     const isNew = wanted.title !== undefined;
     const part = this.#partToStart(mission, wanted);
-    const at = this.#folder(mission, wanted.folder);
+    const at = this.#folder(mission, wanted.folder, wanted.part);
     if (!at) throw new ActionError(errorCode.notFound, "The project has no folder with that id");
     this.#checkRoom(mission.id, true);
     const worker = this.#worker(mission, wanted);
@@ -1480,7 +1520,7 @@ export class Missions {
     const find = () => this.#partToStart(this.#activeMission(mission.id), wanted);
     find();
     this.#conversation.checkMessage(session, { session });
-    const checked = await this.suggestions.check(mission.id, session, start);
+    const checked = await this.suggestions.check(mission.id, session, start, wanted.part);
     const takes = takenKinds(this.#conversation.adapter(this.#worker(mission, wanted).agent));
     const from: SentBy = { [sender]: { session, signal } };
     await withPassedFiles(this.#options, from, start.message?.files, takes, false, () => {});
@@ -2065,6 +2105,7 @@ export class Missions {
       for (const key of dropped) {
         this.#store.removePart(id, key);
         this.#telling.forget(id, key);
+        this.folderAsks.forget(id, key);
       }
       this.#room.make(id, size);
       const saved = [...parts.values()].filter((part) => changed.has(part.id));
@@ -2099,7 +2140,12 @@ export class Missions {
     return made.id;
   }
 
-  ask(id: string, ask: Omit<MissionAsk, "id" | "at">): string {
+  /** `kept` runs in the transaction that keeps the ask. */
+  ask(
+    id: string,
+    ask: Omit<MissionAsk, "id" | "at" | "folder">,
+    kept: (ask: string) => void = () => {},
+  ): string {
     if (this.#store.openAsks(id).length >= missionLimits.asks)
       throw new ActionError(
         errorCode.limitReached,
@@ -2110,7 +2156,10 @@ export class Missions {
     if (ask.item !== null && (!ask.session || !this.#options.items.itemKind(ask.session, ask.item)))
       throw new ActionError(errorCode.notFound, "The session has no item with that id");
     const made = { ...ask, id: newId(), at: this.#options.clock.now() };
-    this.#durable(() => this.#store.addAsk(id, made));
+    this.#durable(() => {
+      this.#store.addAsk(id, made);
+      kept(made.id);
+    });
     this.#touch(id);
     return made.id;
   }
@@ -2364,7 +2413,12 @@ export class Missions {
       library,
     };
     if (part !== null)
-      return partBrief({ ...around, part: this.#store.part(mission.id, part), isMovedIn });
+      return partBrief({
+        ...around,
+        part: this.#store.part(mission.id, part),
+        isMovedIn,
+        ownFolders: this.folderAsks.ofThread(mission.id, part),
+      });
     return coordinatorBrief({
       ...around,
       parts: this.#markedParts(mission.id),
@@ -3124,7 +3178,7 @@ export class Missions {
             .slice(-50),
         })),
       decisions: this.#store.decisions(id),
-      asks: this.#store.openAsks(id),
+      asks: this.folderAsks.shown(id, this.#store.openAsks(id)),
       files: this.#store.files(id),
     };
   }
@@ -3206,11 +3260,14 @@ export class Missions {
     return { mission: this.#read(id) };
   }
 
-  async answer({ id, ask, text }: ParsedParams<"missions.answer">) {
+  async answer({ id, ask, folder, ...given }: ParsedParams<"missions.answer">) {
     refusePaused(this.#store.find(id));
     this.#checkAnswer(ask);
     const coordinator = this.#coordinator(id);
     const open = this.#openAsk(id, ask);
+    const said = this.folderAsks.read(id, open, { ...given, folder });
+    const { allowed } = said;
+    let { text } = said;
     if (
       text === undefined &&
       open.kind === "look" &&
@@ -3221,7 +3278,7 @@ export class Missions {
           this.#options.items.itemKind(open.session, open.item) === "proof"))
     )
       text = "Looks good";
-    if (text !== undefined) {
+    if (allowed || text !== undefined) {
       if (!coordinator)
         throw new MethodError(
           errorCode.notFound,
@@ -3229,16 +3286,18 @@ export class Missions {
         );
       this.#answering.add(ask);
       try {
-        await this.#options.send({
-          session: coordinator.session,
-          text: `“${open.text}”\n\n${text}`,
-          delivery: "queue",
-          [missionAnswer]: () => {
-            requireDurableWrite(this.#options.db);
-            this.#openAsk(id, ask);
-            this.#store.removeAsk(id, ask);
-          },
-        });
+        if (allowed) await this.folderAsks.allow(id, open, allowed, coordinator.session);
+        else
+          await this.#options.send({
+            session: coordinator.session,
+            text: `“${open.text}”\n\n${text}`,
+            delivery: "queue",
+            [missionAnswer]: () => {
+              requireDurableWrite(this.#options.db);
+              this.#openAsk(id, ask);
+              this.#store.removeAsk(id, ask);
+            },
+          });
       } finally {
         this.#answering.delete(ask);
       }

@@ -173,6 +173,14 @@ export function expandHome(path: string, home: string): string {
   return path;
 }
 
+/** A folder that an agent named, by its real path. */
+export interface NamedFolder {
+  path: string;
+  git: boolean;
+  /** Whether it is the home folder of the person, or a folder above it. */
+  holdsHome: boolean;
+}
+
 export interface FoldersOptions {
   reader?: FolderReader;
   /** The server's home folder, as the operating system gives it. */
@@ -312,6 +320,15 @@ export class Folders {
     return this.#limited(`Checking ${expandHome(path, this.#home)}`, (abandon) =>
       this.#checkProjectFolder(path, abandon),
     );
+  }
+
+  /** The same checks for a folder that an agent named. */
+  checkNamedFolder(path: string): Promise<NamedFolder> {
+    return this.#limited(`Checking ${expandHome(path, this.#home)}`, async (abandon) => {
+      const real = await this.#checkProjectFolder(path, abandon);
+      const git = await call(abandon, () => this.#reader.exists(entryPath(real, ".git")));
+      return { path: real, git, holdsHome: isInside(await this.#realHome(abandon), real) };
+    });
   }
 
   /**

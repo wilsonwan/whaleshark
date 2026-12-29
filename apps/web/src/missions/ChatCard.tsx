@@ -47,7 +47,14 @@ import { openById } from "./act";
 import { AnsweredCard } from "./AnsweredCard";
 import { AskCard } from "./AskCard";
 import type { CardSlots } from "./card-slots";
-import type { AskCardFacts, CardState, ChatCard, ChatCards, RequestCardFacts } from "./chat-cards";
+import {
+  type AskCardFacts,
+  type CardState,
+  type ChatCard,
+  type ChatCards,
+  isFolderCard,
+  type RequestCardFacts,
+} from "./chat-cards";
 import type { ChatThreads } from "./chat-threads";
 import { useThread } from "./chat-threads";
 import { Bubble, lineButton, LineRow, ThreadButton } from "./ThreadLine";
@@ -95,7 +102,8 @@ const asksAs: Record<string, string> = {
 };
 
 /** What the card is, for whom sees neither its place nor its colours. */
-function nameOf(card: ChatCard, thread: string | undefined) {
+export function nameOf(card: ChatCard, thread: string | undefined) {
+  if (isFolderCard(card)) return `Folder for the thread ${plainText(card.ask.folder.title)}`;
   if (card.about === "ask") return "The coordinator asks";
   const words = asksAs[card.asking?.request.kind ?? "question"] ?? "Request from";
   const title = plainText(thread ?? card.asking?.title ?? "");
@@ -118,7 +126,7 @@ function gistOf(card: ChatCard, details: RequestDetails | undefined): string {
 }
 
 /** Keeps the focus with the card while it changes, and gives it to the message box when it goes. */
-function useCardFocus(
+export function useCardFocus(
   root: RefObject<HTMLElement | null>,
   {
     key,
@@ -278,12 +286,24 @@ function OpenAsk({
   );
 }
 
-function AwayCard({ text, open }: { text: string; open: () => void }) {
+export function AwayCard({
+  text,
+  isWide = false,
+  open,
+}: {
+  text: string;
+  isWide?: boolean;
+  open: () => void;
+}) {
   return (
     <button
       type="button"
       onClick={open}
-      className={cx(lineButton, "mx-0 w-full max-w-140 bg-fill px-3 text-small text-muted")}
+      className={cx(
+        lineButton,
+        "mx-0 w-full bg-fill px-3 text-small text-muted",
+        !isWide && "max-w-140",
+      )}
     >
       <span className="shrink-0 font-medium">Later</span>
       <span className="min-w-0 truncate">
@@ -457,19 +477,21 @@ export type PlacedCards = readonly { card: { key: string }; isNamed: boolean }[]
 function useWanted(
   { threads, cards, slots, visible }: CardPlaceFacts,
   placed: PlacedCards,
-  state: CardState | undefined,
+  target: ChatCard | undefined,
   reveal: (card: string) => boolean,
 ) {
   const wanted = useWantedCard();
   const project = projectKey({ machine: threads.machine, id: threads.mission });
   const mine = wanted?.project === project ? wanted : null;
   const isPlaced = placed.some(({ card }) => card.key === mine?.card);
+  const state = target?.state;
+  const isElsewhere = target !== undefined && isFolderCard(target);
   const show = useRef(reveal);
   useLayoutEffect(() => {
     show.current = reveal;
   });
   useEffect(() => {
-    if (!mine || !visible) return;
+    if (!mine || !visible || isElsewhere) return;
     const { card } = mine;
     const finish = () => {
       if (wantedCard() === mine) wantCard(null);
@@ -489,7 +511,7 @@ function useWanted(
       finish,
       { focusVisible: true },
     );
-  }, [mine, visible, isPlaced, state, threads, cards, slots]);
+  }, [mine, visible, isElsewhere, isPlaced, state, threads, cards, slots]);
   useEffect(
     () => () => {
       if (wantedCard()?.project === project) wantCard(null);
@@ -512,7 +534,7 @@ export function ChatCardsView({
   const all = useSyncExternalStore(cards.subscribe, cards.cards, cards.cards);
   const byKey = useMemo(() => new Map(all.map((card) => [card.place.key, card])), [all]);
   const wanted = useWantedCard();
-  useWanted(facts, placed, wanted ? byKey.get(wanted.card)?.state : undefined, reveal);
+  useWanted(facts, placed, wanted ? byKey.get(wanted.card) : undefined, reveal);
   return placed.map(({ card: { key }, isNamed }) => {
     const card = byKey.get(key);
     return card && <InSlot key={key} card={card} isNamed={isNamed} {...facts} />;

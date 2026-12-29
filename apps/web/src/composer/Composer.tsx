@@ -112,6 +112,7 @@ export function Composer({
   timeline,
   FolderDialog,
   answer,
+  addsAlso,
   children,
 }: {
   session: Session;
@@ -128,6 +129,8 @@ export function Composer({
   FolderDialog: typeof FolderList;
   /** Answers a question with what is sent from the box, instead of sending a message. */
   answer?: BoxAnswer | undefined;
+  /** More entries of the plus menu, after those for files. */
+  addsAlso?: ReactNode;
   children?: ReactNode;
 }) {
   const source = useSource();
@@ -668,6 +671,7 @@ export function Composer({
         }}
         name={name}
         threads={threads}
+        addsAlso={addsAlso}
         placeholder={placeholder ?? `Message ${session.agentName}`}
         prediction={
           predicted === undefined

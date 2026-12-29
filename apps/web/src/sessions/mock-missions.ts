@@ -65,6 +65,18 @@ function startThreads(
   };
 }
 
+/** The thread that begins once a folder is allowed for it. */
+function startIn(
+  { parts = [], queued = [] }: MockMission,
+  id: string,
+  { title, starts }: NonNullable<MissionAsk["folder"]>,
+  now: number,
+): Partial<MockMission> {
+  if (!starts) return {};
+  const fields = { detail: "", state: "next", note: "", session: null, pullRequests: [] };
+  return { parts: [...parts, { id, title, ...fields, updatedAt: now }], queued: [...queued, id] };
+}
+
 function changeTask(
   { parts = [], queued = [], turnedDown = {} }: MockMission,
   { thread, task, ifUnchanged }: Params<"missions.changeTask">,
@@ -500,9 +512,11 @@ export function mockMissions(
         publish({ ...one, newsWaiting: 0 });
         return {};
       case "missions.answer": {
-        const { ask } = params as Params<"missions.answer">;
+        const { ask, folder } = params as Params<"missions.answer">;
         const asks = one.asks?.filter(({ id }) => id !== ask);
-        change(one, {}, { asks, needsYou: Math.max(0, (one.needsYou ?? one.asks!.length) - 1) });
+        const needsYou = Math.max(0, (one.needsYou ?? one.asks!.length) - 1);
+        const allowed = folder?.path && one.asks?.find(({ id }) => id === ask)?.folder;
+        change(one, {}, { asks, needsYou, ...(allowed && startIn(one, ask, allowed, now())) });
         return {};
       }
       case "missions.keepDecision": {
@@ -560,6 +574,12 @@ export function mockMissions(
     }
   }
 
+  /** The coordinator asks the person for something more. */
+  function wants(mission: string, ask: MissionAsk) {
+    const one = held.get(mission)!;
+    change(one, {}, { asks: [...(one.asks ?? []), ask], needsYou: (one.needsYou ?? 0) + 1 });
+  }
+
   for (const one of held.values()) publish(one);
-  return Object.assign(store, { asked, named });
+  return Object.assign(store, { asked, named, wants });
 }

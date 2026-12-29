@@ -24,7 +24,7 @@ import {
   type StoredFiles,
 } from "../tools/session-tools.ts";
 import { missionLink, type MissionLink } from "./link.ts";
-import type { PlanRoom } from "./old-parts.ts";
+import { type PlanRoom, TooManyThreads } from "./old-parts.ts";
 import {
   newId,
   type MissionStore,
@@ -68,8 +68,12 @@ interface Host {
   isStarting: (mission: string, part: string) => boolean;
   freePlaces: (mission: string) => number;
   hold: (mission: string, part: string) => Place;
-  /** The folder with that id, or the one that a thread without a choice gets. */
-  folder: (mission: StoredMission, folder: string | undefined) => { id: string } | undefined;
+  /** The folder with that id, or the one that the thread gets without a choice. */
+  folder: (
+    mission: StoredMission,
+    folder: string | undefined,
+    thread: string | undefined,
+  ) => { id: string } | undefined;
   worker: (
     mission: StoredMission,
     start: StoredStart,
@@ -221,7 +225,8 @@ export class Suggestions {
     const checked: SuggestedThread[] = [];
     for (const { thread, ...one } of threads) {
       const { start } = this.#planned(mission, { thread, ...one });
-      checked.push({ thread, ...one, start: await this.check(mission, coordinator, start) });
+      const checkedStart = await this.check(mission, coordinator, start, thread);
+      checked.push({ thread, ...one, start: checkedStart });
     }
     const made = checked.map((one) => ({ ...this.#planned(mission, one), isNew: !one.thread }));
     const added = made.filter(({ isNew }) => isNew).map(({ part }) => part.id);
@@ -305,7 +310,12 @@ export class Suggestions {
   }
 
   /** Refuses what a start would refuse for good. Gives the choices as they are to be kept. */
-  async check(id: string, coordinator: string, start: StoredStart): Promise<StoredStart> {
+  async check(
+    id: string,
+    coordinator: string,
+    start: StoredStart,
+    thread: string | undefined,
+  ): Promise<StoredStart> {
     const mission = this.#host.active(id);
     const conversation = this.#host.sessions.conversation();
     const { agent, model, thinkingLevel, baseBranch, branch } = start;
@@ -317,7 +327,7 @@ export class Suggestions {
       baseBranch,
       branch,
     ]);
-    const folder = this.#host.folder(mission, start.folder);
+    const folder = this.#host.folder(mission, start.folder, thread);
     if (!folder)
       throw new ActionError(errorCode.notFound, "The project has no folder with that id");
     for (const name of [baseBranch, branch])
@@ -411,6 +421,51 @@ export class Suggestions {
     return { threads: threads.map((thread) => ({ id: thread, state: states.get(thread)! })) };
   }
 
+  /** Refuses a new thread that the plan has no room for. */
+  checkPlan(id: string): void {
+    try {
+      this.#host.room.check(id, { adds: 1 });
+    } catch (error) {
+      if (!(error instanceof TooManyThreads)) throw error;
+      throw new MethodError(
+        errorCode.limitReached,
+        "This project has too many open threads. Resolve some of them first.",
+      );
+    }
+  }
+
+  /** Makes a thread as a person's wish and puts it into the line. `alongside` commits with it. */
+  startNew(
+    id: string,
+    { title, task, start }: SuggestedThread,
+    alongside: (part: string) => void,
+  ): void {
+    this.checkPlan(id);
+    const { store, clock } = this.#host;
+    const mission = this.#host.active(id);
+    const now = clock.now();
+    const part = {
+      id: newId(),
+      title,
+      detail: task,
+      state: "next",
+      note: "",
+      updatedAt: now,
+    } as const;
+    const settle = this.#host.durable(() => {
+      this.#host.room.make(id, { adds: 1 });
+      store.savePart(id, part);
+      store.keepThread(id, part, now);
+      this.#store.setStart(id, part.id, start, now);
+      this.#store.enter(id, part.id, now);
+      alongside(part.id);
+      this.#host.save(mission, true);
+      return this.#host.noteEdit(id, part.id, "started");
+    });
+    settle();
+    this.#host.changed(id, [part.id], [part.id]);
+  }
+
   changeTask({
     id,
     thread,
@@ -501,7 +556,7 @@ export class Suggestions {
         throw new MethodError(errorCode.sessionBusy, "The project has no coordinator now.");
       const conversation = this.#host.sessions.conversation();
       const start = readStart(this.#host.store.thread(id, key)?.start) ?? {};
-      const folder = this.#host.folder(mission, start.folder);
+      const folder = this.#host.folder(mission, start.folder, key);
       if (!folder)
         throw new MethodError(errorCode.notFound, "Its folder no longer belongs to the project.");
       const worker = this.#host.worker(mission, start);

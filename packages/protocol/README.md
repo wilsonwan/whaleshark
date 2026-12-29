@@ -3413,6 +3413,8 @@ and `endless` for one without an end.
 - `missions.answer` closes an ask. With a `text`, the coordinator gets the ask
   and the answer as a message of the person. An ask that is closed already, or
   that rests in a resolved thread, gives `not_found`.
+  An ask with `folder` takes `folder` in place of `text`, see
+  [Folders for one thread](#folders-for-one-thread).
 - `missions.keepDecision` clears `differs` of a decision, and `missions.seen`
   moves `seenAt`.
 - `missions.readFile` and `missions.writeFile` read and change a file of the
@@ -3911,6 +3913,41 @@ session comes back later, its thread has its old id, unless another one has it.
 The timeline of the session gets a `notice`, and that of the coordinator an item
 `threads` with the act `moved` or `left`. Neither starts a turn. The two agents
 are told with their next message, whoever it comes from.
+
+#### Folders for one thread
+
+With `mission-folder-asks`, the coordinator can ask whether one thread may work in
+a folder that the mission does not have. The ask has the kind `folder` and
+`blocks`, and counts like any other. A client that does not know it shows its
+`text` and `choices` as a question, and the server takes `Allow once` and `No` as
+the answers. Its field `folder` says:
+
+- `title`: the title of the thread.
+- `starts`: with `true` a yes starts a new thread. It is not in the plan before
+  that, and `part` is `null`. With `false`, `part` gets one more folder.
+- `places`: one to five folders, the best first, each with its real `path` and
+  whether it has Git. The person allows one of them. With several there is no
+  choice `Allow once`.
+- `worktree`: whether the thread is to get a worktree of its own.
+
+`missions.answer` takes `folder` with the `path` of one of the `places`, or `null`
+for a no. `worktree` changes what was proposed. It counts only for a new thread in
+a folder with Git. Send `folder` only for an ask that has it.
+
+A yes holds for this one thread, also for its later sessions. The `folders` of the
+mission stay as they are, and every other thread is refused there. The folder
+becomes one of the folders of the computer, with its usual trust. A new thread
+joins the line of [`missions.startThreads`](#suggestions). Another thread gets a
+message of the coordinator. After a no, the coordinator is told and nothing else
+happens. A text that is neither `Allow once` nor `No` closes the ask without a yes.
+
+| Refused, and the ask stays open                             | Code             |
+| ----------------------------------------------------------- | ---------------- |
+| `folder` for an ask without it, or a path not in its places | `invalid_params` |
+| The folder is gone, or its path leads elsewhere now         | `not_found`      |
+| The plan is full, for a new thread                          | `limit_reached`  |
+| Another answer is being taken                               | `conflict`       |
+| The mission is paused                                       | `project_paused` |
 
 #### Notifications of a mission
 

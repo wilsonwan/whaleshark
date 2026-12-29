@@ -721,6 +721,32 @@ projects, and then to the next. In an open project, what waits there comes first
 that you put away with **Later**. You can change the key in **Settings**, under **Keyboard
 shortcuts**.
 
+### Let one thread work in another folder
+
+Threads work only in the folders of the project. When something you ask for is in another folder, name
+it, for example "list the files in ~/work/tea-notes". The coordinator then asks you for that folder in
+a card directly above the message box, and starts nothing before you answer. When it does not know
+where the folder is, it asks you for the full path. It has to be a folder on the computer of the
+project.
+
+- **Allow once** starts the thread in that folder. If several folders fit, choose one first.
+- **In a worktree of its own** gives the thread a separate copy of a Git folder. Without the check
+  mark it works in the folder itself.
+- **No** starts nothing. **Later** folds the card into one line.
+
+A thread that works already can get one more folder in the same way.
+
+What a yes means and what it does not:
+
+- Only this thread gets the folder, also when it goes on in a new session later. The folders of the
+  project stay as they are, and every other thread has to ask.
+- The thread may read and change files there and run commands, as far as its permissions allow. Its
+  permissions stay the same, so it may still ask you.
+
+To give a folder to all threads, press **+** in the message box of the chat and choose **Work in a
+folder…**. You read what that means, choose the folder, and it joins the folders of the project. The
+beginning of a message about it then stands in the box.
+
 ### What it tells you
 
 You get a notification when the coordinator writes to you, when something waits for you, and when the
