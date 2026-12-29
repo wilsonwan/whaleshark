@@ -16,6 +16,7 @@ import {
 import { MissionStore, newId } from "./store.ts";
 import { addParts, begin, type Harness, launchPart, settle, setup } from "./test-missions.ts";
 import { question } from "./test-pauses.ts";
+import { gatherMs, togetherNote } from "./together.ts";
 
 describe("the edits", () => {
   const change = (rules: string, ...edits: RuleEdit[]) => editedRules(rules, edits);
@@ -301,6 +302,41 @@ describe("the person asks", () => {
     expect(await rulesOf(h, id)).toBe(longer);
   });
 
+  test("in the first of two messages that went together, once", async () => {
+    const { h, id, chief } = await project({ gatherMs });
+    await write(h, chief);
+    await write(h, chief, "And how are you?", { delivery: "steer" });
+    await h.wake(gatherMs);
+    expect(lastTurn(h, chief)).toContain(togetherNote);
+    await change(h, chief);
+    expect(await rulesOf(h, id)).toBe(longer);
+    expect(rows(h)).toMatchObject([{ message: h.chat(chief).at(-2)!.id }]);
+    expect(await refused(h, chief)).toMatch(/^not_allowed: This message has already changed/);
+    expect(rows(h)).toHaveLength(1);
+  });
+
+  test("in each of two messages that went together", async () => {
+    const { h, id, chief } = await project({ gatherMs });
+    await write(h, chief);
+    await write(h, chief, "Also as a rule: no jokes", { delivery: "steer" });
+    await h.wake(gatherMs);
+    await change(h, chief);
+    await change(h, chief, { asked: "also as a rule", edits: [{ new: "- No jokes." }] });
+    expect(await rulesOf(h, id)).toBe(`${longer}\n- No jokes.`);
+    const [first, second] = h.chat(chief).slice(-2);
+    expect(rows(h)).toMatchObject([{ message: first!.id }, { message: second!.id }]);
+  });
+
+  test("again after a turn that could not start", async () => {
+    const { h, id, chief } = await project();
+    await write(h, chief);
+    h.report(chief, { type: "turn-ended", outcome: "failed", error: "No connection" });
+    await settle();
+    await write(h, chief, "Try again");
+    await change(h, chief);
+    expect(await rulesOf(h, id)).toBe(longer);
+  });
+
   test("and the work goes on after a limit was reset", async () => {
     const { h, id, chief } = await project({ limitStop: true });
     await h.ask("settings.update", { continueAfterLimit: true });
@@ -314,6 +350,25 @@ describe("the person asks", () => {
     expect(await rulesOf(h, id)).toBe(longer);
   });
 });
+
+test.each(["an answer", "a message of another session"])(
+  "a request counts no longer after %s, whatever the person writes then",
+  async (what) => {
+    const { h, id, chief } = await project({ mode: "auto" });
+    await write(h, chief);
+    if (what === "an answer") h.say(chief, "Shall I?");
+    await h.end(chief);
+    if (what === "a message of another session") {
+      await h.result("session_send", { session: chief, text: "Hello" }, h.caller);
+      await settle();
+      h.report(chief, { type: "turn-ended", outcome: "interrupted" });
+      await settle();
+    }
+    await write(h, chief, "How are you?");
+    expect(await refused(h, chief)).toMatch(/^invalid_input: The words in asked are not/);
+    expect(await rulesOf(h, id)).toBe(rules);
+  },
+);
 
 const nothing = () => {};
 /** What came after the last message of the person. */

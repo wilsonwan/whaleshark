@@ -6,6 +6,14 @@ import type { ModelChoice } from "./missions/model-line.ts";
 import type { SentWords } from "./missions/named.ts";
 import { markedText } from "./missions/passed-on.ts";
 import { withoutQuietWords } from "./missions/quiet-words.ts";
+import {
+  beforeTheLast,
+  beforeTheNext,
+  takesMore,
+  Together,
+  togetherText,
+  type Words,
+} from "./missions/together.ts";
 import { join } from "node:path";
 import { existsSync, realpathSync, rmSync } from "node:fs";
 import { osReason } from "./exit.ts";
@@ -166,7 +174,7 @@ import {
 } from "./timeline.ts";
 import { filesOnly } from "./files-only.ts";
 import { filesLine, requestFiles } from "./files-together.ts";
-import { askWords, startApproval, type RequestContext } from "./request-words.ts";
+import { askWords, ownApproval, startApproval, type RequestContext } from "./request-words.ts";
 import { placedBefore, RemovedEntries } from "./removed-entries.ts";
 import { LineFeed, RestingLines } from "./session-line.ts";
 import {
@@ -280,7 +288,13 @@ import {
   lateSwitch,
 } from "./session-errors.ts";
 import { type TurnOutcome, settlement, failureCode } from "./turn-outcome.ts";
-import { itemEvents, cutByStop, besideTheTurn, mayChangeFiles } from "./reported-events.ts";
+import {
+  itemEvents,
+  cutByStop,
+  besideTheTurn,
+  mayChangeFiles,
+  showsTaken,
+} from "./reported-events.ts";
 
 /** The most sessions that are not archived the production server holds. */
 export const maxSessions = 2000;
@@ -373,6 +387,10 @@ export interface SessionsOptions {
   /** The name of this computer that people see. */
   computerName?: () => string | undefined;
   linkedName?: (id: string) => string | undefined;
+  /** What a tool of our own server is called, when there is one of that name. */
+  toolTitle?: (tool: string) => string | undefined;
+  /** The name of a thread, by the id that an agent of the session gives for its project. */
+  threadTitle?: (session: string, thread: string) => string | undefined;
   titleWriter?: () => TitleWriter | null | undefined;
   writerChecks?: Pick<AgentChecks, "get">;
   /** Whether an agent can start a session now. Rejects for one that is turned off. */
@@ -414,6 +432,8 @@ export interface SessionsOptions {
   fail: (error: unknown) => void;
   processes: AgentProcessRecorder;
   idleCloseMs: number;
+  /** How long after a message to a coordinator its agent gets it at the earliest. */
+  gatherMs?: number;
   maxQueued: number;
   models: Pick<AgentModels, "checkChoice">;
   clock?: SessionClock;
@@ -2955,6 +2975,7 @@ export class Sessions implements ToolSessions {
       const done = new Promise<void>((settled) => (resolve = settled));
       const timer = this.#clock.setTimeout(() => this.#stopTimedOut(live, turn), stopTimeoutMs);
       turn.stop = { done, resolve, timer, by };
+      turn.together?.endWait();
       this.#options.quickReplies?.()?.end(live.record.id);
       try {
         live.adapter?.interrupt();
@@ -4066,6 +4087,7 @@ export class Sessions implements ToolSessions {
         if (request.kind === "approval" && "settle" in request) request.settle();
       closing.push(this.#closeWithLastItems(live));
       if (live.turn?.stop) this.#clock.clearTimeout(live.turn.stop.timer);
+      live.turn?.together?.endWait();
       this.#clock.clearTimeout(live.forgetTimer);
       this.#guard(() => live.timeline.flushAll());
       this.#guard(() => this.#writeContext(live));
@@ -5250,6 +5272,7 @@ export class Sessions implements ToolSessions {
           pendingHandover: giveSummary === false ? undefined : item.seq,
         });
         removed = this.#points.forgetLeft(session);
+        this.#cutOff.clearMissed(session);
         for (const child of changes) this.#store.setMode(child.id, child.mode ?? child.limit);
       });
       if (latest.record.wentBack) this.#files?.discarded(session);
@@ -5547,7 +5570,110 @@ export class Sessions implements ToolSessions {
     }
   }
 
+  #isCoordinator(id: string): boolean {
+    const mission = this.#options.mission?.(id, null);
+    return mission !== undefined && mission.part === undefined;
+  }
+
+  /** Gives the person a moment to send more. False when the agent does not get the turn any more. */
+  async #gather(live: Live, turn: Turn): Promise<boolean> {
+    const { together } = turn;
+    if (!together || together.isOver(this.#clock)) return true;
+    await turn.record.step("more_messages", () => together.wait(this.#clock));
+    if (this.#closed || live.turn !== turn) return false;
+    if (!turn.stop) return true;
+    this.#guard(() => this.#settle(live, { kind: "stopped" }));
+    return false;
+  }
+
+  /** Puts what the person sent since into the chat, for the agent to get it with `first`. */
+  #join(live: Live, turn: Turn, adapter: AgentAdapter, first: Words): void {
+    const { together } = turn;
+    if (!together) return;
+    const { id } = live.record;
+    const waiting = together.among(live.queue, first, adapter.capabilities.steer, (entry) => {
+      const attachments = this.#entryAttachments(live, entry);
+      try {
+        this.#options.attachments.requireFiles(attachments);
+      } catch (error) {
+        if (!(error instanceof MethodError)) throw error;
+        return undefined;
+      }
+      return { text: this.#text(live, entry), attachments };
+    });
+    if (!waiting.length) return;
+    const joined = waiting.map(({ entry, text, attachments }) => {
+      const names = this.#options.names?.(id, text);
+      turn.names.set(entry.id, names);
+      return { text, attachments, aside: this.#options.aside?.(id, { text, names }) };
+    });
+    const all = [...together.joined, ...joined];
+    const now = this.#clock.now();
+    const next: SessionRecord = { ...live.record };
+    const save = () => {
+      const sent = turn.mayMiss ? this.#cutOff.missed(id) : [turn.messageSeq ?? turn.firstSeq];
+      for (const { entry, text, attachments } of waiting) {
+        this.#addTaken(live, turn, entry, text, attachments, now);
+        sent.push(live.timeline.seq);
+      }
+      this.#cutOff.saveMissed(id, sent);
+      next.seq = live.timeline.seq;
+      this.#cutOff.saveRecovery(id, { seq: next.seq, prefix: beforeTheLast(first, all) });
+      this.#store.updateSession(next);
+    };
+    try {
+      Timeline.commitAll([live.timeline], save, true);
+    } catch (error) {
+      if (!(error instanceof MethodError)) throw error;
+      this.#options.log(`Kept messages of session ${id} in its queue: ${error.code}`);
+      return;
+    }
+    together.joined = all;
+    turn.mayMiss = true;
+    turn.messageSeq = next.seq;
+    live.record = next;
+    for (const { entry, attachments } of waiting) {
+      this.#options.attachments.hold(turn, ids(attachments));
+      turn.quickMessages?.delete(entry.id);
+      this.#options.log(`Joined the queued message ${entry.id} of session ${id} to its turn`);
+    }
+    this.#changeQueue(live);
+    this.#put(live);
+  }
+
+  /**
+   * What the person sent and no agent got, for a turn that begins with `input`, which can be the
+   * last of it sent again. Run it in the caller's transaction.
+   */
+  #missed(id: string, input: Words) {
+    const noted = this.#cutOff.missed(id);
+    if (!noted.length) return undefined;
+    const sent = this.#store.messagesAt(id, noted);
+    const last = sent.at(-1);
+    if (!last) {
+      this.#cutOff.clearMissed(id);
+      return undefined;
+    }
+    const files = ({ attachments = [] }: (typeof sent)[number]) => attachments.map(({ id }) => id);
+    const isLastAgain =
+      last.text === input.text && isDeepStrictEqual(files(last), ids(input.attachments));
+    const [first, ...others] = (isLastAgain ? sent.slice(0, -1) : sent).map((message) => ({
+      text: message.text,
+      aside: this.#options.aside?.(id, message),
+      attachments: files(message),
+    }));
+    return {
+      seqs: sent.map(({ seq }) => seq),
+      isLastAgain,
+      before: first && {
+        text: beforeTheNext(first, others),
+        attachments: [first, ...others].flatMap(({ attachments }) => attachments),
+      },
+    };
+  }
+
   async #begin(live: Live, turn: Turn, adapter: AgentAdapter, input: GivenInput): Promise<void> {
+    if (live.adapter && !live.adapter.closing && !(await this.#gather(live, turn))) return;
     if (live.opening) {
       const { opening } = live;
       await turn.record.step("earlier_agent", () => opening);
@@ -5641,9 +5767,7 @@ export class Sessions implements ToolSessions {
           this.#endHold(live, generation);
         };
         const report = (event: AdapterEvent) => this.#report(live, generation, event);
-        const mission = this.#options.mission?.(id, null);
-        const isCoordinator = mission !== undefined && mission.part === undefined;
-        const take = isCoordinator ? withoutQuietWords(report) : report;
+        const take = this.#isCoordinator(id) ? withoutQuietWords(report) : report;
         const opening = turn.record
           .step("open_agent", () =>
             adapter.open({
@@ -5739,6 +5863,7 @@ export class Sessions implements ToolSessions {
           return;
         }
         live.adapter = opened;
+        if (!(await this.#gather(live, turn))) return;
       }
       if (live.turn !== turn) return;
       if (turn.stop) outcome = { kind: "stopped" };
@@ -5756,6 +5881,7 @@ export class Sessions implements ToolSessions {
         const message = markedText(input, input.text, aside);
         let prompt = person ? this.#withNote(live, turn, "start", message) : message;
         if (person && aside !== undefined) prompt = aside + "\n\n" + prompt;
+        if (turn.missed) prompt = turn.missed.text + "\n\n" + prompt;
         const { pendingHandover, id, agent } = live.record;
         if (pendingHandover !== undefined) {
           const handover = this.#store.handover(id, pendingHandover, agent);
@@ -5770,10 +5896,21 @@ export class Sessions implements ToolSessions {
         const brief = deferBrief ? undefined : this.#options.brief?.(id, isNew);
         turn.briefed = true;
         if (brief !== undefined) prompt = brief + "\n\n" + prompt;
-        const attachments = [...(turn.cutOff?.attachments ?? []), ...input.attachments];
+        const attachments = [
+          ...(turn.cutOff?.attachments ?? []),
+          ...(turn.missed?.attachments ?? []),
+          ...input.attachments,
+        ];
+        const lead = [turn.cutOff?.text, turn.missed?.text, aside, message].filter(
+          (part) => part !== undefined,
+        );
+        this.#join(live, turn, adapter, { text: lead.join("\n\n"), attachments });
+        const joined = turn.together?.joined ?? [];
+        const files = this.#handed([...attachments, ...joined.flatMap((one) => one.attachments)]);
+        const messageStart = prompt.length - message.length;
         const taker = opened;
         await turn.record.step("send_message", async () =>
-          taker.startTurn(prompt, this.#handed(attachments), prompt.length - message.length),
+          taker.startTurn(togetherText(prompt, joined), files, messageStart),
         );
         if (live.turn !== turn || live.adapter !== opened) return;
         turn.startedIn = opened;
@@ -5831,6 +5968,10 @@ export class Sessions implements ToolSessions {
     const event = turn?.stop ? cutByStop(reported) : reported;
     const untaken = turn?.untaken;
     if (turn && !besideTheTurn(event)) turn.untaken = undefined;
+    if (turn?.mayMiss && showsTaken(event)) {
+      turn.mayMiss = false;
+      this.#cutOff.clearMissed(live.record.id);
+    }
     switch (event.type) {
       case "exited": {
         if (event.notice) this.#notice(live, live.secrets.scrub(event.notice));
@@ -6212,7 +6353,15 @@ export class Sessions implements ToolSessions {
           projectName: (id) => this.#options.projects.get(id)?.name,
           computerName: (id) => this.#options.linkedName?.(id),
         });
-    const asks = live.secrets.scrub(start?.asks ?? askWords(details, context));
+    const own = context?.more
+      ? undefined
+      : ownApproval(details.subject, {
+          toolTitle: (tool) => this.#options.toolTitle?.(tool),
+          threadTitle: (id) => this.#options.threadTitle?.(live.record.id, id),
+          scrub: (text) => live.secrets.scrub(text),
+        });
+    const shown = start ?? own;
+    const asks = live.secrets.scrub(start?.asks ?? own?.asks ?? askWords(details, context));
     const { kind, title, ...rest } = details;
     const files = filesOnly(details, this.#folder(live), context);
     const hidden = files.reads !== undefined && live.secrets.scrub(files.reads) !== files.reads;
@@ -6221,7 +6370,7 @@ export class Sessions implements ToolSessions {
       title,
       ...(context?.more && { more: context.more }),
       ...rest,
-      ...(start && { subject: start.subject }),
+      ...(shown && { subject: shown.subject }),
       asks,
       ...(!hidden && files),
     };
@@ -6738,6 +6887,8 @@ export class Sessions implements ToolSessions {
       if (next.state === "needs-you") this.#cutOff.saveRecovery(next.id, { resting: state });
       else this.#cutOff.clearRecovery(next.id);
       if (turn.compact) this.#cutOff.endCompaction(next.id);
+      const hasIt = outcome.kind === "done" || (outcome.kind !== "failed" && turn.startedIn);
+      if (turn.mayMiss && hasIt) this.#cutOff.clearMissed(next.id);
       this.#releaseWatch(live, turn.firstSeq);
       if (this.#keepsPoints(live)) {
         const { reference } = next;
@@ -7200,6 +7351,8 @@ export class Sessions implements ToolSessions {
     let run: Turn["run"];
     let removed: string[] = [];
     let cutOff: Turn["cutOff"];
+    let missed: Turn["missed"];
+    let mayMiss = false;
     let queuedMessage: Turn["queuedMessage"];
     let messageSeq: number | undefined;
     let names: NamedThreads | undefined;
@@ -7258,6 +7411,21 @@ export class Sessions implements ToolSessions {
           };
           if (lost) recoveryPrefix = { text: cutOff.text, attachments: ids(cutOff.attachments) };
         }
+      }
+      const holdsMissed = !!told && left.turn === "goes-on" && left.message?.combined === true;
+      const noted =
+        input.kind === "message" && (goesOn ? holdsMissed : !startsWithCommand(input.text))
+          ? this.#missed(next.id, input)
+          : undefined;
+      mayMiss = noted !== undefined;
+      if (input.kind === "message" && noted?.before && !holdsMissed) {
+        const beside = [...(cutOff?.attachments ?? []), ...input.attachments];
+        const { text, attachments } = noted.before;
+        missed = { text, attachments: this.#stillStored(live, attachments, beside) };
+        recoveryPrefix = {
+          text: cutOff ? cutOff.text + "\n\n" + text : text,
+          attachments: ids([...(cutOff?.attachments ?? []), ...missed.attachments]),
+        };
       }
       if (!told || left.turn !== "goes-on") this.#options.finishNews?.(next.id, false);
       if (replacing) this.#cutOff.consumeInstead(next.id);
@@ -7348,6 +7516,10 @@ export class Sessions implements ToolSessions {
       next.seq = live.timeline.seq;
       if (input.kind === "message") messageSeq = goesOn ? left?.message?.seq : next.seq;
       if (next.state === "needs-you") this.#cutOff.clearRecovery(next.id);
+      if (noted) {
+        const isNew = takesMore(input) && !noted.isLastAgain;
+        this.#cutOff.saveMissed(next.id, isNew ? [...noted.seqs, next.seq] : noted.seqs);
+      }
       if (recoveryPrefix)
         this.#cutOff.saveRecovery(next.id, { seq: next.seq, prefix: recoveryPrefix });
       this.#store.updateSession(next);
@@ -7389,6 +7561,13 @@ export class Sessions implements ToolSessions {
       names: new Map([["start", names]]),
       filesNewer: next.wentBack?.filesNewer === true,
       cutOff,
+      missed,
+      mayMiss,
+      ...(!queued &&
+        takesMore(input) &&
+        this.#isCoordinator(next.id) && {
+          together: new Together(now + (this.#options.gatherMs ?? 0), live.queue),
+        }),
       record: new TurnRecord({
         session: live.record.id,
         project: live.record.project,
@@ -7404,7 +7583,7 @@ export class Sessions implements ToolSessions {
     if (input.kind === "message") {
       this.#options.attachments.hold(
         turn,
-        ids([...(cutOff?.attachments ?? []), ...input.attachments]),
+        ids([...(cutOff?.attachments ?? []), ...(missed?.attachments ?? []), ...input.attachments]),
       );
       if (adapter.id === "opencode" && next.reference === undefined && !next.copyOf) {
         if (this.#options.titleWriter?.())
@@ -7859,6 +8038,36 @@ export class Sessions implements ToolSessions {
     return text;
   }
 
+  /** Moves a message from the queue into the conversation. Run it in the caller's transaction. */
+  #addTaken(
+    live: Live,
+    turn: Turn,
+    entry: QueuedEntry,
+    text: string,
+    attachments: readonly StoredAttachment[],
+    now: number,
+  ): void {
+    const { id } = live.record;
+    const links = this.#store.removeEntry(id, entry.id);
+    if (entry.watch) this.#releaseWatch(live, entry.id, turn.firstSeq);
+    this.pages.told(turn.told.get(entry.id));
+    this.#options.attachments.send(ids(attachments), now);
+    live.timeline.addNow(
+      entry.id,
+      {
+        ...userContent(
+          text,
+          attachments.map(publicAttachment),
+          entry.origin?.session ?? entry.scheduledBy,
+          this.#store.quoteLinks(id, text, links),
+          { ...entry, names: turn.names.get(entry.id) },
+        ),
+        ...automaticInput(entry),
+      },
+      now,
+    );
+  }
+
   #taken(live: Live, key: unknown): void {
     const { turn } = live;
     if (turn === undefined) return this.#drop(live, "a taken message while no turn runs");
@@ -7875,24 +8084,7 @@ export class Sessions implements ToolSessions {
     live.timeline.commit(() => {
       const { db } = this.#options;
       if (db instanceof PatientDatabase) db.saveReceipt(live.record.id, entry.id);
-      const links = this.#store.removeEntry(live.record.id, entry.id);
-      if (entry.watch) this.#releaseWatch(live, entry.id, turn.firstSeq);
-      this.pages.told(turn.told.get(entry.id));
-      this.#options.attachments.send(ids(attachments), now);
-      live.timeline.addNow(
-        entry.id,
-        {
-          ...userContent(
-            text,
-            attachments.map(publicAttachment),
-            entry.origin?.session ?? entry.scheduledBy,
-            this.#store.quoteLinks(next.id, text, links),
-            { ...entry, names: turn.names.get(entry.id) },
-          ),
-          ...automaticInput(entry),
-        },
-        now,
-      );
+      this.#addTaken(live, turn, entry, text, attachments, now);
       next.seq = live.timeline.seq;
       this.#cutOff.saveRecovery(next.id, { seq: next.seq, accepted: true });
       this.#store.updateSession(next);

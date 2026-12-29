@@ -22,6 +22,7 @@ import type { QueuedEntry, SessionRecord } from "./session-store.ts";
 import { Timeline } from "./timeline.ts";
 import type { RequestFiles } from "./files-together.ts";
 import { LineFeed } from "./session-line.ts";
+import type { Together, Words } from "./missions/together.ts";
 import { StepText } from "./session-line-text.ts";
 import type { Head, WentBack } from "./going-back/store.ts";
 import { TimelineFeed } from "./timeline-feed.ts";
@@ -83,6 +84,8 @@ export interface Switch {
 export interface Turn {
   queuedMessage?: { text: string; files: string[]; quotes?: QuoteLink[] };
   quickMessages?: Set<string>;
+  /** Where the person writes to the coordinator of a project: what goes with the first message. */
+  together?: Together;
   /** The messages that automations sent into it before its agent started. */
   joined?: Set<string>;
   browserActions?: AbortController;
@@ -95,6 +98,10 @@ export interface Turn {
   filesNewer: boolean;
   /** What a restart cut off, for an agent that is told with the message of someone else. */
   cutOff?: { text: string; attachments: StoredAttachment[] };
+  /** What the person sent before and no agent got, which stands before the message of this turn. */
+  missed?: Words | undefined;
+  /** What the person sent stays noted as missed until the agent shows that it has it. */
+  mayMiss?: boolean;
   /** The go-backs the agent was told of in this turn, by the queued message that told it or `start`. */
   told: Map<string, GoBack[]>;
   /** The threads that its messages name, found when each was handed over: `start` or a queue id. */

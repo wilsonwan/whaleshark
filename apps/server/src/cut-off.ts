@@ -256,6 +256,27 @@ export class CutOffStore {
     this.#db.prepare("DELETE FROM settings WHERE name = ?").run("turn-recovery:" + session);
   }
 
+  /**
+   * The `seq` of each message that the person sent to a coordinator and that no agent is known to
+   * have, once several went together. They go before the next message.
+   */
+  missed(session: string): number[] {
+    const value = this.#db
+      .prepare("SELECT value FROM settings WHERE name = ?")
+      .get("missed-messages:" + session)?.value;
+    return typeof value === "string" ? (JSON.parse(value) as number[]) : [];
+  }
+
+  saveMissed(session: string, messages: readonly number[]): void {
+    this.#db
+      .prepare("INSERT OR REPLACE INTO settings (name,value) VALUES (?,?)")
+      .run("missed-messages:" + session, JSON.stringify(messages));
+  }
+
+  clearMissed(session: string): void {
+    this.#db.prepare("DELETE FROM settings WHERE name = ?").run("missed-messages:" + session);
+  }
+
   /** Reads what the last run of the server left. */
   load(): void {
     for (const row of this.#db

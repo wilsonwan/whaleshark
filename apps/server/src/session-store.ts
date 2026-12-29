@@ -1446,6 +1446,18 @@ export class SessionStore {
       return item.handover;
   }
 
+  /** The messages of these `seq` that are still in the conversation, oldest first. */
+  messagesAt(session: string, seqs: readonly number[]) {
+    return this.db
+      .prepare(`SELECT ${boundedItem} FROM timeline_items
+        WHERE session_id = ? AND seq IN (SELECT value FROM json_each(?)) ORDER BY seq`)
+      .all(session, JSON.stringify(seqs))
+      .flatMap((row) => {
+        const item = readItem(row);
+        return item?.kind === "user" ? [item] : [];
+      });
+  }
+
   #firstUser(session: string) {
     return this.db
       .prepare(`SELECT ${boundedItem} FROM timeline_items

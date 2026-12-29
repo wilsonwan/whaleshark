@@ -17,6 +17,7 @@ export function setup(
     dataDir?: string;
     home?: string;
     maxQueued?: number;
+    gatherMs?: number;
     isFolder?: () => Promise<boolean>;
     worktreeMark?: () => string;
     limit?: number;
@@ -77,6 +78,7 @@ export function setup(
     ...(options.runGit && { runGit: options.runGit }),
     ...(options.library && { library: options.library }),
     maxQueued: options.maxQueued,
+    gatherMs: options.gatherMs,
     log,
     adapters: [
       agent.adapter,

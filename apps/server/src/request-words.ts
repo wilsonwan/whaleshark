@@ -1,12 +1,15 @@
 import {
   maxRequestTitleLength,
   plainCommandWords,
+  withThreadTitles,
   type ApprovalSubject,
   type FileChange,
   type RequestDetails,
 } from "@whaleshark/protocol";
 import { commandSentence } from "./command-words.ts";
 import { toolFields } from "./files-only.ts";
+import { cutString } from "./item-size.ts";
+import { ownToolName } from "./own-tools.ts";
 import { pushTarget } from "./push-target.ts";
 
 type Approval = Extract<RequestDetails, { kind: "approval" }>;
@@ -129,6 +132,57 @@ export function startApproval(subject: ApprovalSubject, names: StartNames) {
     subject: { ...subject, input: JSON.stringify(fields) },
     asks: isPlain(words, maxRequestTitleLength) ? words : undefined,
   };
+}
+
+interface OwnNames {
+  /** The title of a tool of ours, or undefined when we have none with that name. */
+  toolTitle(tool: string): string | undefined;
+  /** The name of a thread of the project that the asking session belongs to. */
+  threadTitle(id: string): string | undefined;
+  /** Replaces secrets, of which a cut name would show a part. */
+  scrub(text: string): string;
+}
+
+/** The field with the id of a thread, and the question for its name. */
+const threadTools: Record<string, { field: string; words: (name: string) => string }> = {
+  mission_start_session: { field: "part", words: (name) => `Start the thread “${name}”?` },
+  mission_follow_up: { field: "thread", words: (name) => `Write to the thread “${name}”?` },
+};
+
+const shownName = (name: string | undefined) =>
+  name !== undefined && isPlain(name, Infinity) ? cutString(name, maxName) : undefined;
+
+/** The input with another value in one field. All else stays to the letter, with its escapes. */
+function withField(input: string, key: string, old: string, value: string): string {
+  const field = (text: string) => `${JSON.stringify(key)}:${JSON.stringify(text)}`;
+  return input.includes(field(old))
+    ? input.replace(field(old), () => field(value))
+    : JSON.stringify({ ...toolFields(input), [key]: value });
+}
+
+/** What one of our own tools does, in plain words, and its input with the name of a thread. */
+export function ownApproval(subject: ApprovalSubject, names: OwnNames) {
+  if (subject.kind !== "tool") return;
+  const tool = ownToolName(subject.name);
+  const title = tool && names.toolTitle(tool);
+  if (!tool || !title) return;
+  const general = `${title}?`;
+  const about = Object.hasOwn(threadTools, tool) ? threadTools[tool] : undefined;
+  if (!about || subject.input === null) return { subject, asks: general };
+  const { [about.field]: id, title: wanted } = toolFields(subject.input);
+  if (typeof id === "string") {
+    const title = names.threadTitle(id);
+    if (title === undefined) return { subject, asks: general };
+    const thread = names.scrub(title);
+    const name = shownName(thread);
+    return {
+      subject: { ...subject, input: withField(subject.input, about.field, id, thread) },
+      asks: name === undefined ? general : about.words(name),
+    };
+  }
+  const isNew = tool === "mission_start_session" && id === undefined && typeof wanted === "string";
+  const name = isNew ? shownName(names.scrub(withThreadTitles(wanted))) : undefined;
+  return { subject, asks: name === undefined ? general : `Start a new thread, “${name}”?` };
 }
 
 /** What an approval asks, as one question that never says less than what a yes allows. */

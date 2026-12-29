@@ -113,6 +113,7 @@ test("deleting one archived conversation keeps the folder, branch, worktree and 
     ["instead:" + session, "Another way"],
     ["turn-recovery:" + session, "{}"],
     ["compact-again:" + session, "{}"],
+    ["missed-messages:" + session, "[]"],
     ["restored/" + session, "0"],
     ["merged/" + session, "0"],
     ["autoArchive/" + session, "null"],

@@ -1477,6 +1477,12 @@ export class Missions {
     };
   }
 
+  /** What a thread is called in the project that a session belongs to. */
+  threadTitle(session: string, thread: string): string | undefined {
+    const owner = this.#owner(session);
+    return owner && this.#store.parts(owner.mission).find(({ id }) => id === thread)?.title;
+  }
+
   /** The threads that a message of the person names, when it is written in the chat of a project. */
   names(session: string, text: string): NamedThreads | undefined {
     const member = this.#members.get(session);

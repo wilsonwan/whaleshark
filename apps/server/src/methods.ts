@@ -289,6 +289,8 @@ export interface HandlerOptions {
   maxSessions: number;
   /** The production limit when absent. */
   maxQueued?: number;
+  /** How long a message to the coordinator of a project waits for more of the person. Not at all when absent. */
+  gatherMs?: number;
   /** What stands in for the links to other computers in a test. */
   linkedWork?: (work: LinkedWork) => Pick<ComputerLinks, "computers" | "awaySessions">;
   /** What runs Git. A runner of the server's own unless a test gives a fake. */
@@ -767,8 +769,9 @@ function serverHandlers(
     readSettings: (from, names) => settings.read(sessions.settingsScrub(from), names),
     updateSettings: (from, values) => settings.update(sessions.settingsCaller(from), values),
   });
+  const catalogue = catalogueOf(options.tools);
   const sessionTools = parts.tools.serve({
-    catalogue: catalogueOf(options.tools),
+    catalogue,
     browser: () => browser,
     visuals: () => visuals,
     forge: () => toolForge,
@@ -795,6 +798,8 @@ function serverHandlers(
     limitSettings: (session) => missions.limitSettings(session, settings.values),
     computerName: () => parts.machine.shown.name,
     linkedName: (id) => linkedWork.computers.nameOf?.(id),
+    toolTitle: (tool) => catalogue.entries.get(tool)?.title,
+    threadTitle: (session, thread) => missions.threadTitle(session, thread),
     titleWriter: () => settings.values.titleWriter,
     titleApi,
     writerChecks: checks,
@@ -833,6 +838,7 @@ function serverHandlers(
     processes: parts.processes,
     idleCloseMs: options.idleCloseMs,
     maxQueued: options.maxQueued ?? maxQueued,
+    gatherMs: options.gatherMs,
     models,
     clock: sessionClock,
     attachments,
