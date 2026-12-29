@@ -1,0 +1,282 @@
+import { expect, test } from "vite-plus/test";
+import { agentItem, toolItem, turnEndItem, userItem } from "../test/timeline";
+import { conversationRows, type ConversationParts } from "./conversation-rows";
+import type { ThreadsItem, TimelineItem } from "./model";
+import type { Mode } from "./reader";
+import type { TimelineRow } from "./work";
+
+const modes = ["Minimal", "Balanced", "Full"] as const;
+const mention = (title: string) => ({ id: title, session: null, title });
+
+let place = 0;
+type Make = (seq: number) => TimelineItem;
+const turn = { model: null, effort: null };
+const asks: Make = (seq) => userItem(seq, "Ask", { turn });
+const steers: Make = (seq) => userItem(seq, "Also");
+const says =
+  (text: string, streaming = false): Make =>
+  (seq) =>
+    agentItem(seq, text, { streaming });
+const works: Make = (seq) =>
+  toolItem(seq, { kind: "command", command: "ls", output: "", exitCode: 0 } as never);
+const ends =
+  (outcome: "stopped" | "failed" = "stopped"): Make =>
+  (seq) =>
+    turnEndItem(seq, outcome);
+const about =
+  (act: string, ...titles: string[]): Make =>
+  (seq) =>
+    ({
+      id: `i${seq}`,
+      kind: "threads",
+      seq,
+      rev: seq,
+      time: 1,
+      act,
+      threads: titles.map(mention),
+    }) as ThreadsItem;
+const news =
+  (...titles: string[]): Make =>
+  (seq) =>
+    userItem(seq, "News", {
+      turn,
+      automatic: "mission",
+      news: {
+        reported: titles.length,
+        merged: 0,
+        decided: 0,
+        ...(titles.length && { threads: titles.map(mention) }),
+      },
+    });
+const itemsOf = (makes: readonly Make[]) => makes.map((make) => make(++place));
+
+const named = (notes: readonly { act: string; thread: { title: string } }[] = []) =>
+  notes.map(({ act, thread }) => `${act} ${thread.title}`).join(", ");
+
+/** Each row in short words: what stands above a sentence, the sentence, and what is below it. */
+function words(row: TimelineRow): string {
+  if (row.kind === "news")
+    return `${row.leads ? "leads" : "news"} [${named(row.notes)}]${row.rows.length > 1 ? " +" + (row.rows.length - 1) : ""}`;
+  if (row.kind !== "entry") return row.kind;
+  const { item, above, below } = row;
+  if (item.kind === "threads") return `alone ${item.act} ${item.threads[0]!.title}`;
+  const text = item.kind === "agent" || item.kind === "user" ? item.text : item.kind;
+  return `${above ? `[${named(above)}] ` : ""}${text}${below ? ` [${named(below)}]` : ""}`;
+}
+
+const show = (items: readonly TimelineItem[], mode: Mode, more: Partial<ConversationParts> = {}) =>
+  conversationRows({ items, mode, active: false, ...more }).map(words);
+
+interface Case {
+  name: string;
+  items: Make[];
+  /** Without the steps, in the reader modes that show every sentence. */
+  rows: string[];
+  /** In the mode that shows only the last sentence of a turn. */
+  minimal?: string[];
+}
+
+const cases: Case[] = [
+  {
+    name: "a thread hangs below the sentence that came before it",
+    items: [asks, says("One."), about("started", "A"), ends()],
+    rows: ["Ask", "One. [started A]"],
+  },
+  {
+    name: "a thread that started first hangs below the sentence after it",
+    items: [asks, about("started", "A"), works, says("One."), ends()],
+    rows: ["Ask", "One. [started A]"],
+  },
+  {
+    name: "several starts stand below one sentence in their order, and each thread once",
+    items: [
+      asks,
+      says("One."),
+      about("started", "A", "B"),
+      works,
+      about("started", "C"),
+      about("started", "A"),
+    ],
+    rows: ["Ask", "One. [started A, started B, started C]"],
+    minimal: ["Ask", "alone started A", "alone started C", "alone started A"],
+  },
+  {
+    name: "a start after a message sent into the turn hangs where it was announced",
+    items: [asks, says("One."), about("started", "A"), steers, about("started", "B"), says("Two.")],
+    rows: ["Ask", "One. [started A, started B]", "Also", "Two."],
+  },
+  {
+    name: "a start after a sentence that followed the sent message hangs below that one",
+    items: [asks, says("One."), steers, says("Two."), about("started", "A")],
+    rows: ["Ask", "One.", "Also", "Two. [started A]"],
+  },
+  {
+    name: "a start in the next turn does not hang on a sentence of the last one",
+    items: [asks, says("One."), ends(), asks, about("started", "A"), ends(), asks, says("Two.")],
+    rows: ["Ask", "One.", "Ask", "alone started A", "Ask", "Two."],
+  },
+  {
+    name: "without a sentence the line stands where it is",
+    items: [asks, about("sent", "A"), about("started", "B"), ends()],
+    rows: ["Ask", "alone sent A", "alone started B"],
+  },
+  {
+    name: "an empty sentence is none",
+    items: [asks, says(" "), about("started", "A"), says("One.")],
+    rows: ["Ask", " ", "One. [started A]"],
+    minimal: ["Ask", "One. [started A]"],
+  },
+  {
+    name: "a message to a thread stands above the sentence before it",
+    items: [asks, says("One."), about("sent", "A"), says("Two.")],
+    rows: ["Ask", "[sent A] One.", "Two."],
+    minimal: ["Ask", "[sent A] Two."],
+  },
+  {
+    name: "a message to a thread stands above the sentence after it when there is none before",
+    items: [asks, about("sent", "A"), says("One.")],
+    rows: ["Ask", "[sent A] One."],
+  },
+  {
+    name: "a message to a thread does not go back over a message of the person",
+    items: [asks, says("One."), steers, about("sent", "A"), says("Two.")],
+    rows: ["Ask", "One.", "Also", "[sent A] Two."],
+  },
+  {
+    name: "several messages to threads are above one sentence, each thread once",
+    items: [asks, about("sent", "A"), about("sent", "B"), about("sent", "A"), says("One.")],
+    rows: ["Ask", "[sent A, sent B] One."],
+  },
+  {
+    name: "a message sent after news stands above the next sentence",
+    items: [news("A"), says("One."), about("sent", "B"), says("Two.")],
+    rows: ["leads [news A]", "One.", "[sent B] Two."],
+    minimal: ["leads [news A, sent B]", "Two."],
+  },
+  {
+    name: "a message sent after news and its only sentence stands alone",
+    items: [news("A"), says("One."), about("sent", "B")],
+    rows: ["leads [news A]", "One.", "alone sent B"],
+  },
+  {
+    name: "a message sent before the first sentence joins the news above it",
+    items: [news("A"), about("sent", "B", "A"), says("One.")],
+    rows: ["leads [news A, sent B]", "One."],
+  },
+  {
+    name: "news without threads stays apart from the line above the sentence",
+    items: [news(), about("sent", "B"), says("One.")],
+    rows: ["news []", "[sent B] One."],
+  },
+  {
+    name: "news stays quiet while no sentence follows",
+    items: [news("A", "B"), ends(), asks],
+    rows: ["news [news A, news B]", "Ask"],
+  },
+  {
+    name: "an unknown word keeps its place",
+    items: [asks, says("One."), about("put-aside", "A"), says("Two.")],
+    rows: ["Ask", "One.", "alone put-aside A", "Two."],
+    minimal: ["Ask", "alone put-aside A", "Two."],
+  },
+  {
+    name: "a word that every object knows keeps its place",
+    items: [asks, says("One."), about("constructor", "A")],
+    rows: ["Ask", "One.", "alone constructor A"],
+  },
+];
+
+for (const { name, items: makes, rows, minimal = rows } of cases)
+  test(name, () => {
+    const items = itemsOf(makes);
+    const isStep = (word: string) => ["tool", "work", "files", "turn-end"].includes(word);
+    for (const mode of modes) {
+      const shown = show(items, mode).filter((word) => !isStep(word));
+      expect(
+        shown.map((word) => word.replace(/ \+\d+$/, "")),
+        mode,
+      ).toEqual(mode === "Minimal" ? minimal : rows);
+    }
+  });
+
+test("a failed turn in between ends the search", () => {
+  const items = itemsOf([asks, says("One."), ends("failed"), about("started", "A"), says("Two.")]);
+  for (const mode of modes)
+    expect(show(items, mode)).toEqual(["Ask", "One.", "turn-end", "Two. [started A]"]);
+});
+
+test("a line that moved away does not cut the steps in two", () => {
+  const items = itemsOf([asks, says("One."), works, works, about("started", "A"), works, works]);
+  expect(show(items, "Balanced")).toEqual(["Ask", "One. [started A]", "work"]);
+  const run = itemsOf([news("A"), works, about("sent", "B"), works, says("One.")]);
+  expect(show(run, "Balanced")).toEqual(["leads [news A, sent B] +1", "One."]);
+});
+
+test("runs of news are one row only where the reader joins them", () => {
+  const items = itemsOf([news("A", "B"), works, news("B", "C"), says("One.")]);
+  expect(show(items, "Balanced")).toEqual(["leads [news A, news B, news C] +2", "One."]);
+  expect(show(items, "Full")).toEqual([
+    "news [news A, news B]",
+    "tool",
+    "leads [news B, news C]",
+    "One.",
+  ]);
+  expect(show(items, "Minimal")).toEqual([
+    "news [news A, news B]",
+    "leads [news B, news C]",
+    "One.",
+  ]);
+});
+
+test("a time between news and a sentence keeps them apart", () => {
+  const items = itemsOf([news("A"), about("sent", "B"), says("One.")]).map((item, index) => ({
+    ...item,
+    time: 1 + index * 60 * 60 * 1000,
+  }));
+  const moments = { earlier: [], hasOlder: false, seen: null };
+  expect(show(items, "Balanced", { moments })).toEqual(["news [news A]", "[sent B] One."]);
+});
+
+test("a sentence keeps its lines while it grows and when others follow", () => {
+  const first = itemsOf([asks, about("started", "A"), says("O", true)]);
+  const parts = { active: true };
+  expect(show(first, "Balanced", parts)).toEqual(["Ask", "O [started A]"]);
+  const grown = first.map((item) => (item.kind === "agent" ? { ...item, text: "One." } : item));
+  const later = [...grown, ...itemsOf([says("Two."), about("started", "B"), says("Three.")])];
+  expect(show(later, "Balanced", parts)).toEqual([
+    "Ask",
+    "One. [started A]",
+    "Two. [started B]",
+    "Three.",
+  ]);
+});
+
+test("a line whose sentence is not on the page stands alone until that comes", () => {
+  const items = itemsOf([asks, says("One."), about("started", "A"), ends()]);
+  expect(show(items.slice(2), "Balanced")).toEqual(["alone started A", "turn-end"]);
+  expect(show(items, "Balanced")).toEqual(["Ask", "One. [started A]", "turn-end"]);
+});
+
+test("the numbers of the rows rise, also when lines moved", () => {
+  const items = itemsOf([
+    asks,
+    about("started", "A"),
+    works,
+    says("One."),
+    news("A"),
+    about("sent", "B"),
+    says("Two."),
+    about("started", "C"),
+  ]);
+  for (const mode of modes) {
+    const seqs = conversationRows({ items, mode, active: false }).flatMap((row) =>
+      row.kind === "entry"
+        ? [row.item.seq]
+        : row.kind === "news" && row.rows[0]?.kind === "entry"
+          ? [row.rows[0].item.seq]
+          : [],
+    );
+    expect(seqs).toEqual(seqs.toSorted((a, b) => a - b));
+    expect(new Set(seqs).size).toBe(seqs.length);
+  }
+});

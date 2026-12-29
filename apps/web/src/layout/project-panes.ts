@@ -79,7 +79,8 @@ function announce() {
   for (const listener of listeners) listener();
 }
 
-function subscribe(listener: () => void) {
+/** Calls back after each change to the pane of a project, but not to the window. */
+export function subscribeProjectPanes(listener: () => void) {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
@@ -144,8 +145,8 @@ export function useProjectFolds(project: string) {
   const readFolded = () => projectPaneOf(project).folded;
   const readOpened = () => openedIn(project);
   return {
-    folded: useSyncExternalStore(subscribe, readFolded, readFolded),
-    opened: useSyncExternalStore(subscribe, readOpened, readOpened),
+    folded: useSyncExternalStore(subscribeProjectPanes, readFolded, readFolded),
+    opened: useSyncExternalStore(subscribeProjectPanes, readOpened, readOpened),
   };
 }
 
@@ -242,10 +243,10 @@ export function useProjectPane(project: string | null, onPage: boolean) {
     [project, narrow],
   );
   const read = project === null ? none : () => projectPaneOf(project);
-  const choice = useSyncExternalStore(subscribe, read, read);
-  const share = useSyncExternalStore(subscribe, projectPaneShare, projectPaneShare);
+  const choice = useSyncExternalStore(subscribeProjectPanes, read, read);
+  const share = useSyncExternalStore(subscribeProjectPanes, projectPaneShare, projectPaneShare);
   const isCovering = useSyncExternalStore(
-    subscribe,
+    subscribeProjectPanes,
     () => project !== null && covers(project),
     () => false,
   );

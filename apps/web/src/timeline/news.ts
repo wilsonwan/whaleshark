@@ -1,6 +1,9 @@
-import type { MissionNews, ThreadMention } from "@whaleshark/protocol";
+import { maxThreadMentions, type MissionNews, type ThreadMention } from "@whaleshark/protocol";
 import { counted } from "../links";
-import type { ThreadsItem, TimelineItem, UserMessage } from "./model";
+import type { ThreadNote } from "../missions";
+import type { RowMark } from "./marks";
+import type { TimelineItem, UserMessage } from "./model";
+import { isNewsItem, notesOf, oncePerThread } from "./thread-notes";
 import type { TimelineRow } from "./work";
 
 type EntryRow = Extract<TimelineRow, { kind: "entry" }>;
@@ -11,10 +14,14 @@ export interface NewsRow {
   kind: "news";
   news: MissionNews;
   rows: readonly TimelineRow[];
+  /** Its threads, each once. */
+  notes: readonly ThreadNote[];
+  /** Whether it stands as the line above the sentence that comes next. */
+  leads?: boolean;
+  mark?: RowMark;
 }
 
-const isNews = (row: TimelineRow): row is NewsEntry =>
-  row.kind === "entry" && row.item.kind === "user" && row.item.news !== undefined;
+const isNews = (row: TimelineRow): row is NewsEntry => row.kind === "entry" && isNewsItem(row.item);
 
 const isQuiet = (row: TimelineRow) =>
   row.kind === "work" || row.kind === "files" || row.kind === "changes" || isNews(row);
@@ -31,16 +38,22 @@ function add(a: MissionNews, b: MissionNews): MissionNews {
   };
 }
 
-/** Puts each run of news, and the work between them, in one row. */
-export function groupNews(rows: readonly TimelineRow[]): readonly TimelineRow[] {
+/**
+ * Puts each run of news, and the work between them, in one row. Unless `joins`, every message of
+ * news has a row of its own.
+ */
+export function groupNews(rows: readonly TimelineRow[], joins = true): readonly TimelineRow[] {
   if (!rows.some(isNews)) return rows;
   const grouped: TimelineRow[] = [];
-  let open: { kind: "news"; news: MissionNews; rows: TimelineRow[] } | undefined;
+  let open: (Omit<NewsRow, "rows"> & { rows: TimelineRow[] }) | undefined;
   for (const row of rows) {
     if (isNews(row)) {
-      if (open) open.news = add(open.news, row.item.news);
-      else grouped.push((open = { kind: "news", news: row.item.news, rows: [] }));
-    } else if (!open || !isQuiet(row)) {
+      const notes = notesOf(row.item);
+      if (open && joins) {
+        open.news = add(open.news, row.item.news);
+        open.notes = oncePerThread([...open.notes, ...notes]);
+      } else grouped.push((open = { kind: "news", news: row.item.news, rows: [], notes }));
+    } else if (!open || !joins || !isQuiet(row)) {
       open = undefined;
       grouped.push(row);
       continue;
@@ -50,27 +63,25 @@ export function groupNews(rows: readonly TimelineRow[]): readonly TimelineRow[] 
   return grouped;
 }
 
-export function newsWords({ reported, merged, decided }: MissionNews): string {
+/** Whether one of its messages names as many threads as one can, so that there may be more. */
+export const mayHaveMore = ({ rows }: Pick<NewsRow, "rows">) =>
+  rows.some((row) => isNews(row) && row.item.news.threads?.length === maxThreadMentions);
+
+/** "3 threads", or "20 or more threads". */
+export const threadCount = (count: number, isMore = false) =>
+  isMore ? `${count} or more threads` : counted(count, "thread");
+
+export function newsWords(
+  { reported, merged, decided, threads }: MissionNews,
+  isMore = false,
+): string {
+  const from = threads?.length ? threadCount(threads.length, isMore) : counted(reported, "session");
   const words = [
-    reported && `${counted(reported, "session")} reported`,
+    reported && `${from} reported`,
     merged && `${counted(merged, "part")} merged`,
     decided && counted(decided, "decision"),
   ].filter(Boolean);
   return words.join(" · ") || "Update for the coordinator";
-}
-
-export function threadsWords({ act, threads }: Pick<ThreadsItem, "act" | "threads">): string {
-  const one = threads.length === 1;
-  const several = counted(threads.length, "thread");
-  const what =
-    act === "started"
-      ? `Started ${one ? "a thread" : several}`
-      : act === "sent"
-        ? `Wrote to ${one ? "a thread" : several}`
-        : one
-          ? "Thread"
-          : "Threads";
-  return `${what}: ${threads.map(({ title }) => title).join(", ")}`;
 }
 
 export interface Fold {

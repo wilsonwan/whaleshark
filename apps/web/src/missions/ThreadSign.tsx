@@ -47,12 +47,25 @@ const signs = {
 } as const satisfies Record<ThreadState | "looks" | "failed", unknown>;
 
 /** How a thread stands, as a form of its own for each state. Its words show on hover. */
-export function ThreadSign(thread: Pick<Thread, "state" | "failed" | "looks">) {
+export function ThreadSign({
+  size = "size-4",
+  isTold = false,
+  ...thread
+}: Pick<Thread, "state" | "failed" | "looks"> & {
+  size?: string;
+  /** Whether a card says the same words on hover. */
+  isTold?: boolean;
+}) {
   const sign = thread.failed ? "failed" : thread.looks ? "looks" : thread.state;
   const [Icon, look] = signs[sign];
   return (
-    <span aria-hidden title={threadWords(thread)} data-sign={sign} className="flex shrink-0">
-      <Icon className={cx("size-4 stroke-2", look)} />
+    <span
+      aria-hidden
+      title={isTold ? undefined : threadWords(thread)}
+      data-sign={sign}
+      className="flex shrink-0"
+    >
+      <Icon className={cx(size, "stroke-2", look)} />
     </span>
   );
 }

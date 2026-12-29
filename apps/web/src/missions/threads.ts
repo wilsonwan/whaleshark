@@ -25,6 +25,8 @@ export interface Thread {
   /** What it says for itself in one line, or empty. */
   line: string;
   failed: boolean;
+  /** Whether the person stopped it and nothing went on in it since. */
+  stopped: boolean;
   /** In review only for something to look at, without an open pull request. */
   looks: boolean;
   unread: boolean;
@@ -270,6 +272,8 @@ function sinceOf(state: ThreadState, facts: Facts, active: number): number | nul
   }
 }
 
+const restingStates: ReadonlySet<ThreadState> = new Set(["review", "landing", "idle"]);
+
 const knownState = (state: string): ThreadState =>
   threadStates.find((known) => known === state) ?? "idle";
 
@@ -331,6 +335,7 @@ export function threadsOf(given: GivenThreads, before: readonly Thread[] = []): 
       session: opens,
       line: lineOf(state, facts, own?.about),
       failed: state !== "archived" && session !== undefined && failed(session),
+      stopped: session?.state === "stopped" && restingStates.has(state),
       looks: state === "review" && !openPull(part),
       unread: session?.unread ?? false,
       pinned: state !== "archived" && session !== undefined && session.pinnedAt !== null,
@@ -363,6 +368,10 @@ export function threadWords({ state, failed, looks }: Pick<Thread, "state" | "fa
   const words = looks ? "Something to look at" : stateWords[state];
   return failed ? `Failed, ${words.toLowerCase()}` : words;
 }
+
+/** Everything the card of a thread says, in words. */
+export const cardWords = (thread: Thread) =>
+  [threadWords(thread), plainText(thread.title), plainText(thread.line)].filter(Boolean).join(". ");
 
 /** Everything a row says, in words. */
 export const threadName = (thread: Thread, age: string) =>

@@ -63,7 +63,14 @@ export interface FileLinkProps {
   children: ReactNode;
 }
 
+/** Words that lead to a thread of a project. Whether that has it is for the component to find out. */
+export interface ThreadLinkProps {
+  id: string;
+  children: ReactNode;
+}
+
 interface Options {
+  ThreadLink: ComponentType<ThreadLinkProps> | undefined;
   previews?: Map<string, FileName>;
   FileLink: ComponentType<FileLinkProps> | undefined;
   Picture: ComponentType<PictureProps> | undefined;
@@ -132,6 +139,17 @@ function inlines(nodes: readonly Inline[], options: Options, linked = false): Re
             {inlines(node.children, options, true)}
           </Link>
         );
+      case "thread": {
+        const { ThreadLink } = options;
+        const children = inlines(node.children, options, true);
+        return ThreadLink ? (
+          <ThreadLink key={index} id={node.id}>
+            {children}
+          </ThreadLink>
+        ) : (
+          <Fragment key={index}>{children}</Fragment>
+        );
+      }
       case "file": {
         if (mediaTypeFor(node.file.name)) options.previews?.set(node.file.name, node.file);
         const children = inlines(node.children, options, true);
@@ -339,6 +357,7 @@ export const Markdown = memo(function Markdown({
   reveal = false,
   Picture,
   FileLink,
+  ThreadLink,
 }: {
   text: string;
   formulas?: boolean;
@@ -351,6 +370,8 @@ export const Markdown = memo(function Markdown({
   Picture?: ComponentType<PictureProps>;
   /** Draws the words that may name a file. Without it, they are plain words. */
   FileLink?: ComponentType<FileLinkProps>;
+  /** Draws the words that lead to a thread. Without it, they are plain words. */
+  ThreadLink?: ComponentType<ThreadLinkProps>;
 }) {
   const tree = useMemo(() => parseMarkdown(text, formulas, streaming), [text, formulas, streaming]);
   const [arriving, setArriving] = useState(text.length <= firstWords);
@@ -358,7 +379,14 @@ export const Markdown = memo(function Markdown({
   return (
     <ArrivingContext.Provider value={arriving}>
       <div className="flex min-w-0 flex-col gap-2.5 text-prose wrap-anywhere">
-        {blocks(tree, { breaks, reveal, streaming: streaming && !reveal, Picture, FileLink })}
+        {blocks(tree, {
+          breaks,
+          reveal,
+          streaming: streaming && !reveal,
+          Picture,
+          FileLink,
+          ThreadLink,
+        })}
       </div>
     </ArrivingContext.Provider>
   );

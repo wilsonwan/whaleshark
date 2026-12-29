@@ -6,6 +6,8 @@ import type { Session } from "../sessions";
 import { EditCards } from "./EditCards";
 import { rowKey } from "./keep-rows";
 import { RequestButton } from "./RequestButton";
+import { RowMarks } from "./RowMarks";
+import { mayHaveMore } from "./news";
 import { NewsLine, NewsText } from "./NewsLine";
 import { OpenedPulls } from "./OpenedPulls";
 import { placeOf, type RowGroup } from "./row-groups";
@@ -17,6 +19,14 @@ export interface CardFacts {
   links: SessionLinks | null;
 }
 
+/** The lines of what may be the first threads of a project. */
+export interface FirstLines {
+  /** The id of the item that they stand at. */
+  item: string;
+  /** When the person wrote last before them, in milliseconds since the epoch. */
+  since: number;
+}
+
 export const hasCard = ({ rows }: RowGroup) =>
   rows.some((row) => row.kind === "request" || row.kind === "pulls");
 
@@ -25,6 +35,7 @@ export const RowGroupView = memo(function RowGroupView({
   cards,
   target,
   written,
+  first,
   session,
   machine,
   toggled,
@@ -38,6 +49,8 @@ export const RowGroupView = memo(function RowGroupView({
   target: number | null;
   /** The id of the last message the person wrote, when it is in this group. */
   written: string | null;
+  /** The lines of what may be the first threads of the project, when they are in this group. */
+  first: FirstLines | null;
   session: string;
   machine: string;
   toggled: ReadonlyMap<string, boolean>;
@@ -77,23 +90,27 @@ export const RowGroupView = memo(function RowGroupView({
         );
       case "news":
         return (
-          <div
-            key={rowKey(row)}
-            data-seq={placeOf(row) ?? undefined}
-            className="flex min-w-0 flex-col gap-3"
-          >
-            <NewsLine news={row.news}>
-              {() =>
-                row.rows.map((inner) =>
-                  inner.kind === "entry" && inner.item.kind === "user" ? (
-                    <NewsText key={rowKey(inner)} text={inner.item.text} />
-                  ) : (
-                    show(inner)
-                  ),
-                )
-              }
-            </NewsLine>
-          </div>
+          <Fragment key={rowKey(row)}>
+            {row.mark && <RowMarks mark={row.mark} now={look.now} />}
+            <div data-seq={placeOf(row) ?? undefined} className="flex min-w-0 flex-col gap-3">
+              <NewsLine
+                news={row.news}
+                notes={row.notes}
+                leads={row.leads}
+                isMore={mayHaveMore(row)}
+              >
+                {() =>
+                  row.rows.map((inner) =>
+                    inner.kind === "entry" && inner.item.kind === "user" ? (
+                      <NewsText key={rowKey(inner)} text={inner.item.text} />
+                    ) : (
+                      show(inner)
+                    ),
+                  )
+                }
+              </NewsLine>
+            </div>
+          </Fragment>
         );
       case "pulls":
         return (
@@ -106,7 +123,13 @@ export const RowGroupView = memo(function RowGroupView({
       case "entry":
         return (
           <Fragment key={rowKey(row)}>
-            <StepView row={row} {...look} target={row.item.seq === target} />
+            {row.mark && <RowMarks mark={row.mark} now={look.now} />}
+            <StepView
+              row={row}
+              {...look}
+              target={row.item.seq === target}
+              firstSince={row.item.id === first?.item ? first.since : null}
+            />
             {row.item.id === written && (
               <Suggestion
                 key={JSON.stringify([machine, session])}

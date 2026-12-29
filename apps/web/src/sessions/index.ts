@@ -103,9 +103,11 @@ export {
   showSessionPage,
   shownAs,
   clearOpeningRead,
+  wasOpenedUnread,
+  placeVisit,
 } from "./open";
 export { leaveThread, openMission, openThread, showOpenThread } from "./open-thread";
-export { coordinatorOf, projectKey, threadOf, threadSession } from "./thread-session";
+export { coordinatorOf, missionsOf, projectKey, threadOf, threadSession } from "./thread-session";
 export {
   isFocusUnmoved,
   type ThreadFocus,

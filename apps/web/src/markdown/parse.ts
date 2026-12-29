@@ -1,4 +1,4 @@
-import { mediaTypeFor } from "@whaleshark/protocol";
+import { mediaTypeFor, missionIdSchema } from "@whaleshark/protocol";
 import MarkdownIt from "markdown-it";
 import type { Token } from "markdown-it";
 import { type FileName, linkedFile } from "./file-names";
@@ -21,6 +21,8 @@ export type Inline =
   | { type: "link"; href: string; children: Inline[] }
   /** A link to a file on the computer of the session. */
   | { type: "file"; file: FileName; children: Inline[] }
+  /** A link to a thread of the project that the text is about. */
+  | { type: "thread"; id: string; children: Inline[] }
   /** An image, which is never loaded. Its text is the alt text, or else its address. */
   | { type: "image"; href: string | null; text: string }
   /** A picture file by itself in a paragraph. Its `address` is as the source gives it. */
@@ -64,6 +66,28 @@ export function linkTarget(href: string): string | null {
   } catch {
     return null;
   }
+}
+
+const threadScheme = "thread:";
+
+/** The id of the thread that the address of a link names, or null for any other address. */
+function linkedThread(address: string): string | null {
+  if (!address.startsWith(threadScheme)) return null;
+  const { success, data } = missionIdSchema.safeParse(address.slice(threadScheme.length));
+  return success ? data : null;
+}
+
+/** Text that still arrives, without the start of a link to a thread at its end. */
+function withoutHalfThreadLink(text: string): string {
+  const half = /\]\((?:t|th|thr|thre|threa|thread|thread:[^()\n]*)$/.exec(text);
+  if (!half) return text;
+  let depth = 0;
+  for (let at = half.index; at >= 0 && text[at] !== "\n"; at--) {
+    if (text[at] === "]") depth++;
+    else if (text[at] === "[" && --depth === 0)
+      return text.slice(0, at) + text.slice(at + 1, half.index);
+  }
+  return text;
 }
 
 function plainText(children: readonly Token[] | null): string {
@@ -129,8 +153,10 @@ function inlines(tokens: readonly Token[], paragraph = false): Inline[] {
           !/^(?:[a-z][a-z0-9+.-]*:|www\.)/i.test(text);
         const target = bare ? null : linkTarget(href);
         const file = bare || target ? null : linkedFile(attr(token, "href"));
+        const thread = linkedThread(attr(token, "href"));
         open((children) => {
-          if (target) push({ type: "link", href: target, children });
+          if (thread !== null) push({ type: "thread", id: thread, children });
+          else if (target) push({ type: "link", href: target, children });
           else if (file) push({ type: "file", file, children });
           else children.forEach(push);
         });
@@ -318,7 +344,8 @@ function table(cursor: Cursor, source: string): Block {
 }
 
 export function parseMarkdown(text: string, formulas = true, streaming = false): Block[] {
-  const tokens = parser.parse(text, { formulas, streaming });
+  const shown = streaming ? withoutHalfThreadLink(text) : text;
+  const tokens = parser.parse(shown, { formulas, streaming });
   // The parser reads any line ending as a new line, and so do the fence checks.
-  return blocks({ tokens, index: 0, lines: text.split(/\r\n?|\n/) }, null);
+  return blocks({ tokens, index: 0, lines: shown.split(/\r\n?|\n/) }, null);
 }
