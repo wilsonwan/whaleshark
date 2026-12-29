@@ -46,6 +46,7 @@ export const withFolder = (context: Context, folder: string): Context =>
 
 export function AddContext({
   value,
+  filledIn,
   projects,
   error,
   cloneError,
@@ -53,6 +54,8 @@ export function AddContext({
   onChange,
 }: {
   value: Context;
+  /** The folder that is there by itself, because it is the only one. It cannot be taken out. */
+  filledIn?: string | undefined;
   /** The folders on its computer. */
   projects: readonly Project[];
   error: string | undefined;
@@ -147,17 +150,19 @@ export function AddContext({
               <li key={id} className="flex min-h-8.5 items-center gap-2.5">
                 <ProjectIcon project={id} name={name} />
                 <span className="min-w-0 flex-1 truncate">{name}</span>
-                <IconButton
-                  label={`Take out ${name}`}
-                  icon={<X />}
-                  onClick={() => {
-                    onChange((before) => ({
-                      ...before,
-                      folders: before.folders.filter((folder) => folder !== id),
-                    }));
-                    plus.current?.focus();
-                  }}
-                />
+                {id !== filledIn && (
+                  <IconButton
+                    label={`Take out ${name}`}
+                    icon={<X />}
+                    onClick={() => {
+                      onChange((before) => ({
+                        ...before,
+                        folders: before.folders.filter((folder) => folder !== id),
+                      }));
+                      plus.current?.focus();
+                    }}
+                  />
+                )}
               </li>
             );
           })}

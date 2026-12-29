@@ -1,5 +1,5 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { currentView, getHistory, renderApp } from "../test/app";
 import { friendsSource, missionId } from "../test/missions";
 import { failed } from "../sessions";
@@ -40,13 +40,14 @@ async function open(source = friendsSource()) {
   return { ...app, source, menu, key, coordinator, mission };
 }
 
-test("the menu has the items of the chat first, and an archived project only two of its own", async () => {
+test("the menu has the items of the chat first, and an archived project only three of its own", async () => {
   const { user, menu, key } = await open();
   await menu();
   expect(names()).toEqual([
     "Your messages",
     "Pin",
     "Mark as unread",
+    "Copy link",
     "Rename",
     "Icon and colour",
     "Project settings",
@@ -60,7 +61,13 @@ test("the menu has the items of the chat first, and an archived project only two
   await user.click(await screen.findByRole("button", { name: "Archive" }));
   await screen.findByText("This project is archived.");
   await menu();
-  expect(names()).toEqual(["Your messages", "Project settings", "Notifications", "Bring back"]);
+  expect(names()).toEqual([
+    "Your messages",
+    "Copy link",
+    "Project settings",
+    "Notifications",
+    "Bring back",
+  ]);
   await user.keyboard("p");
   expect(screen.getByRole("menu")).toBeTruthy();
   await user.keyboard("a");
@@ -182,8 +189,55 @@ test("while the computer is away the entries are off and the name is only text",
   await menu();
   for (const item of screen.getAllByRole("menuitem").slice(1))
     expect(item.getAttribute("aria-disabled") === "true").toBe(
-      !item.textContent.startsWith("Project settings"),
+      !/^(Copy link|Project settings)/.test(item.textContent),
     );
   await user.keyboard("a");
   expect(screen.queryByRole("dialog")).toBeNull();
+  await user.keyboard("c");
+  await waitFor(() => expect(copyEntry().textContent).toBe("CopiedC"));
+  expect(await navigator.clipboard.readText()).toBe(link);
 });
+
+const link = `whaleshark://project/${missionId}`;
+const copyEntry = () => screen.getByRole("menuitem", { name: "Copy link" });
+
+test("the link is copied as text, and the menu stays open and says so once", async () => {
+  const { user, menu, key } = await open();
+  await key("c");
+  const said = within(copyEntry()).getByRole("status");
+  await waitFor(() => expect(said.textContent).toBe("Copied"));
+  expect(await navigator.clipboard.readText()).toBe(link);
+  expect(screen.getAllByText("Copied")).toHaveLength(1);
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  await menu();
+  expect(copyEntry().textContent).toBe("Copy linkC");
+});
+
+test("the link of an archived project is copied too", async () => {
+  const source = friendsSource();
+  const { user, menu } = await open(source);
+  await act(() => source.missions!.call("missions.archive", { id: missionId, archived: true }));
+  await menu();
+  await user.click(copyEntry());
+  await waitFor(() => expect(copyEntry().textContent).toBe("CopiedC"));
+  expect(await navigator.clipboard.readText()).toBe(link);
+});
+
+test.each(["refused", "missing"])(
+  "a clipboard that is %s closes the menu and says why",
+  async (how) => {
+    const { key, menu } = await open();
+    const own = Object.getOwnPropertyDescriptor(navigator, "clipboard")!;
+    const value =
+      how === "missing" ? undefined : { writeText: () => Promise.reject(new Error("Denied")) };
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value });
+    onTestFinished(() => void Object.defineProperty(navigator, "clipboard", own));
+    await key("c");
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    expect(screen.getByText("Could not copy the link.").closest("[role=alert]")).not.toBeNull();
+    expect(document.activeElement).toBe(button("Project menu"));
+    await menu();
+    expect(copyEntry().textContent).toBe("Copy linkC");
+  },
+);

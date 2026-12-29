@@ -90,6 +90,9 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
   On the web and desktop, you can choose up to ten files at once. Four upload at a time.
   If you reopen the app after an upload failed or stopped, remove the failed attachment before
   sending. To include the file, attach it again.
+  You can also drop files anywhere on the conversation: on its messages, in the empty space or on the
+  message box. A frame shows that they will be attached. In a project, the chat and the thread beside
+  it each take their own. If a file cannot be attached, the reason is under the message box.
   On the desktop, drop files on a session in the sidebar to open it with the files in the message box.
 - Press **+**, then **A folder on the computer** to name a folder outside the folder of the session.
   Only its path goes into the message, and the agent reads the folder where it is. Nothing is copied

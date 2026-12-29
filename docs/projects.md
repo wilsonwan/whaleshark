@@ -100,6 +100,17 @@ at the end of an entry does the same as pressing it.
 
 - **Pin** (P) and **Mark as unread** (U) are the pin and the mark of the chat with the coordinator, so
   they are the same on every device.
+- **Copy link** (C) puts a link to the project on the clipboard. The link holds no name and no address,
+  only the id of the project. It works inside Whaleshark, in two places:
+  - in a message, of yours or of an agent, in every conversation. It shows the icon and the name of the
+    project, or the words you gave it, as in `[the shop](whaleshark://project/…)`. Press it to open the
+    project;
+  - in the search. Paste it there and press Enter, also for an archived project.
+
+  The link does nothing but open the project, and only for someone whose app reaches the computer that
+  has it. Otherwise it says so when you press it. Other programs cannot open it, and the phone app shows
+  it as text.
+
 - **Rename** (R) turns the name into a field. Pressing the name above an open project does the same,
   and so does F2 on a card or a row. Enter saves, and Escape gives the old name back. If the name
   changed on another device meanwhile, yours stays in the field with the new one beside it, and Enter

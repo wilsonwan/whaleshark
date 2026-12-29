@@ -2,8 +2,10 @@ import { mediaTypeFor, type NamedThreads } from "@whaleshark/protocol";
 import { Square, SquareCheck } from "lucide-react";
 import {
   type ComponentType,
+  createContext,
   Fragment,
   memo,
+  useContext,
   useEffect,
   useMemo,
   useState,
@@ -72,6 +74,19 @@ export interface ThreadLinkProps {
   children: ReactNode;
 }
 
+/** Words that lead to a project. Whether the app knows it is for the component to find out. */
+export interface ProjectLinkProps {
+  id: string;
+  /** Whether the words are only the address, so that the name of the project can stand there. */
+  isBare: boolean;
+  children: ReactNode;
+}
+
+/** Draws the links to projects in every text inside it. Without it, they are plain words. */
+export const ProjectLinkContext = createContext<ComponentType<ProjectLinkProps> | undefined>(
+  undefined,
+);
+
 /** A paragraph in an entry of a list that is about a thread. */
 export interface ThreadEntryProps {
   id: string;
@@ -80,6 +95,7 @@ export interface ThreadEntryProps {
 }
 
 interface Options {
+  ProjectLink: ComponentType<ProjectLinkProps> | undefined;
   ThreadLink: ComponentType<ThreadLinkProps> | undefined;
   ThreadEntry: ComponentType<ThreadEntryProps> | undefined;
   /** The thread that the entry around these blocks is about. */
@@ -162,6 +178,17 @@ function inlines(nodes: readonly Inline[], options: Options, linked = false): Re
           </ThreadLink>
         ) : (
           <Fragment key={index}>{plain}</Fragment>
+        );
+      }
+      case "project": {
+        const { ProjectLink } = options;
+        const children = inlines(node.children, options, true);
+        return ProjectLink ? (
+          <ProjectLink key={index} id={node.id} isBare={node.isBare}>
+            {children}
+          </ProjectLink>
+        ) : (
+          <Fragment key={index}>{children}</Fragment>
         );
       }
       case "file": {
@@ -407,6 +434,7 @@ export const Markdown = memo(function Markdown({
     () => parseMarkdown(text, formulas, streaming, names),
     [text, formulas, streaming, names],
   );
+  const ProjectLink = useContext(ProjectLinkContext);
   const [arriving, setArriving] = useState(text.length <= firstWords);
   useEffect(() => setArriving(true), []);
   return (
@@ -420,6 +448,7 @@ export const Markdown = memo(function Markdown({
           FileLink,
           ThreadLink,
           ThreadEntry,
+          ProjectLink,
         })}
       </div>
     </ArrivingContext.Provider>

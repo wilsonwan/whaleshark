@@ -62,6 +62,7 @@ function ModelChoice({
         <ComposerPicker
           list={from.list}
           agent={agent}
+          chosen={value.agent}
           models={models.list}
           model={value.model}
           level={value.thinkingLevel}

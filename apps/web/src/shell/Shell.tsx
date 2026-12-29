@@ -24,6 +24,7 @@ import {
   MissionView,
   MissionTitle,
   NewProject,
+  ProjectLinks,
   ProjectPane,
   ProjectSettings,
   SidebarMissions,
@@ -1172,7 +1173,9 @@ export function Shell({
       </SourceProvider>
       <GettingStarted gitFor={gitFor} />
       <WorktreeDialogs gitFor={gitFor} view={shown?.session.id}>
-        <MoveDialogs source={directory ?? scope}>{layout}</MoveDialogs>
+        <ProjectLinks source={directory ?? scope}>
+          <MoveDialogs source={directory ?? scope}>{layout}</MoveDialogs>
+        </ProjectLinks>
       </WorktreeDialogs>
     </PageProvider>
   );

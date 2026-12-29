@@ -18,6 +18,7 @@ import { activeRecording, dictate, hearsMicrophone } from "./dictate";
 import { DictationBar } from "./DictationBar";
 import type { Draft } from "./drafts";
 import { DictationControls } from "./DictationControls";
+import { takesFiles } from "./drop-sign";
 import { LiveWords, useLiveWords } from "./LiveWords";
 import { useBox } from "./ongoing";
 import { stopRecording, useEscapeToCancel } from "./recording";
@@ -100,6 +101,7 @@ export function DictatedField({
 
   return (
     <div
+      {...(canAttach && { [takesFiles]: "" })}
       className="flex min-w-0 flex-col gap-1.5"
       onDragOver={(event) => {
         if (!canAttach || !event.dataTransfer.types.includes("Files")) return;

@@ -2228,14 +2228,34 @@ test("the row takes no drop while dictation listens or writes the last words", a
     expect(row.textContent).not.toContain("Drop to attach");
     fireEvent.drop(row, drag);
     expect(upload).not.toHaveBeenCalled();
+    expect(screen.getByText(why)).toBeTruthy();
   };
+  let why = /the box is recording\. Drop the file again/;
   await click("Dictate");
   hearing();
   refused();
   await click("Stop dictation");
   writing();
+  why = /the box is still writing down what you said\. Drop the file again/;
   refused();
   await tick();
   fireEvent.dragOver(row, drag);
   expect(row.textContent).toContain("Drop to attach");
+});
+
+test("why a drop was refused while the words went out stays until the next message", async () => {
+  const { user, send, tick } = await setup();
+  const why = /a message is being sent\. Drop the file again/;
+  await click("Dictate");
+  await tick();
+  await click("Send");
+  fireEvent.drop(field(), {
+    dataTransfer: { types: ["Files"], files: [new File(["abc"], "notes.txt")] },
+  });
+  expect(screen.getByText(why)).toBeTruthy();
+  await tick(3);
+  await waitFor(() => expect(send).toHaveBeenCalledOnce());
+  expect(screen.getByText(why)).toBeTruthy();
+  await user.type(field(), "Next");
+  expect(screen.queryByText(why)).toBeNull();
 });

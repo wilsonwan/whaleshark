@@ -724,11 +724,43 @@ describe("an older server", () => {
     expect(app.made()).toEqual([]);
   });
 
-  test("one without names alone gets the only folder by itself", async () => {
+  const context = () => within(form().getByRole("region", { name: /^Context/ }));
+  const inContext = () =>
+    context()
+      .queryAllByRole("listitem")
+      .map((one) => one.textContent);
+
+  test("one without names alone gets the only folder by itself, which has no cross", async () => {
     const source = createMockSource({ projects: [trusted("p1", "whale")], sessions: [] });
-    await open(source);
-    expect(rows()).toEqual([]);
+    const { user, made } = await open(source);
+    expect(inContext()).toEqual([]);
     features(source);
+    expect(inContext()).toEqual(["whale"]);
+    expect(rows()).toEqual([]);
+
+    await openChoice({ user }, "Folder");
+    await user.keyboard("{Escape}");
+    expect(inContext()).toEqual(["whale"]);
+    expect(rows()).toEqual([]);
+
+    await user.type(name(), "Kites");
+    await user.type(goal(), "Sell kites.");
+    await user.click(button("Create project"));
+    await isShown();
+    expect(made()).toMatchObject([{ title: "Kites", folders: ["p1"] }]);
+  });
+
+  test("a folder that the person added can be taken out, also as the only one", async () => {
+    const source = empty();
+    const { user } = await open(source);
+    features(source);
+    await addFolder({ user }, "whale");
+    expect(rows()).toEqual(["whale"]);
+    act(() => source.remove({ projects: ["p2"] }));
+    expect(rows()).toEqual(["whale"]);
+    await user.click(form().getByRole("button", { name: "Take out whale" }));
+    expect(inContext()).toEqual([]);
+    await addFolder({ user }, "whale");
     expect(rows()).toEqual(["whale"]);
   });
 

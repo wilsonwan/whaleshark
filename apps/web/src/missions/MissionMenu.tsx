@@ -100,6 +100,7 @@ function Items({ project, children }: { project: Project; children: ReactNode })
             look: () => leaveTo(() => doInHeader({ doing: "look", key })),
             notices: (level) => run(chooseNotices(project, level), () => setOpen(false)),
             settings: () => leaveTo(() => openProjectSettings(project, {}, () => opener.current)),
+            copies: (work) => run(work, () => setOpen(false)),
             pause: (isPaused) => run(pause(project, isPaused)),
             archive: () => leaveTo(() => setLayer({ kind: "archive", from: opener })),
             bringBack: () => run(archive(project, false)),

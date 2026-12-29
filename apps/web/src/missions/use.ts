@@ -39,6 +39,15 @@ function useStores() {
   return stores;
 }
 
+/** A project by its id, on whichever computer it is. Undefined when the app knows none. */
+export function useKnownProject(id: string): { machine: string; row: MissionRow } | undefined {
+  for (const { machine, store } of useStores()) {
+    const row = store.snapshot().rows.get(id);
+    if (row) return { machine, row };
+  }
+  return undefined;
+}
+
 export type WaitingSession = Session & { state: "needs-you" };
 
 export const waits = (session: Session): session is WaitingSession =>

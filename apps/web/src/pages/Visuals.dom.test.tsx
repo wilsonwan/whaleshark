@@ -1,13 +1,17 @@
 import { createAgentSource, deferred } from "../test/agents";
 import { writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, expect, test, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { useFastClock } from "../test/fast-clock";
 import { readDesktop } from "../desktop/desktop";
 import { showView } from "../history/history";
+import { uncoverChat } from "../layout";
 import { getLayout } from "../layout/layout";
+import { openThread } from "../sessions";
+import { getToolsTab, selectToolsTab } from "../shell";
 import { createMockSource } from "../sessions/mock";
-import { renderApp } from "../test/app";
+import { renderApp, setWindowSize } from "../test/app";
+import { friends, missionId } from "../test/missions";
 import { openSession } from "../test/git";
 import { project, session } from "../test/sessions";
 import type { PageEvent, PageKey, PageStatus } from "./desktop";
@@ -36,6 +40,26 @@ type Report =
   | { state: "attach"; url: string }
   | { state: "height"; height: number };
 
+function fakePages() {
+  const listeners = new Set<(value: PageEvent) => void>();
+  return {
+    tell: (event: PageEvent) => {
+      for (const listener of listeners) listener(event);
+    },
+    open: vi.fn<(key: PageKey) => void>(),
+    close: vi.fn<(key: PageKey) => void>(),
+    whole: vi.fn<(key: PageKey, whole: boolean) => void>(),
+    style: vi.fn(),
+    shortcuts: vi.fn(),
+    capture: vi.fn(),
+    element: vi.fn(),
+    onChange: (listener: (value: PageEvent) => void) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+  };
+}
+
 async function setup(
   items = [page()],
   browser = false,
@@ -46,22 +70,7 @@ async function setup(
   }),
 ) {
   const subscriptions = vi.spyOn(source, "subscribeTimeline");
-  let update: (value: PageEvent) => void = () => {};
-  const desktop = {
-    open: vi.fn<(key: PageKey) => void>(),
-    close: vi.fn<(key: PageKey) => void>(),
-    whole: vi.fn<(key: PageKey, whole: boolean) => void>(),
-    style: vi.fn(),
-    shortcuts: vi.fn(),
-    capture: vi.fn(),
-    element: vi.fn(),
-    onChange: (listener: typeof update) => {
-      update = listener;
-      return () => {
-        update = () => {};
-      };
-    },
-  };
+  const desktop = fakePages();
   const { user } = renderApp({ source, desktop: browser ? {} : readDesktop({ pages: desktop }) });
   await openSession("s1");
   await screen.findAllByRole("figure");
@@ -69,7 +78,7 @@ async function setup(
   const current = (id = "a") => opened().findLast((key) => key.page === id)!;
   const loaded = (count: number) => waitFor(() => expect(opened()).toHaveLength(count));
   const report = (event: Report | { state: "shortcut"; shortcut: "escape" | number }, id = "a") =>
-    act(() => update({ ...event, load: current(id).load } as PageEvent));
+    act(() => desktop.tell({ ...event, load: current(id).load } as PageEvent));
   /** Shows a page as the desktop does, and gives the element it runs in. */
   const show = async (height = 300, id = "a") => {
     report({ state: "attach", url: "whaleshark-page://" + id }, id);
@@ -781,4 +790,146 @@ test.each([
   expect(screen.getByRole("group", { name: "Words from the page “Chart”" }).textContent).toContain(
     "River",
   );
+});
+
+describe("in a project", () => {
+  const thread = { kind: "mission", machine: "local", id: missionId } as const;
+  const part = (name: string) => name.padEnd(22, "_");
+  const inside = (id: string) =>
+    within(document.querySelector<HTMLElement>(`[data-conversation="${id}"]`)!);
+  const show = (id: string) => fireEvent.click(inside(id).getAllByText("Show here")[0]!);
+
+  /** Keeps what runs as the desktop does, which ends the pages of every other session. */
+  async function open(
+    chat: ReturnType<typeof page>[],
+    laptop: ReturnType<typeof page>[],
+    { sample, mission } = friends(),
+  ) {
+    const source = createMockSource(
+      { ...sample, timelines: { ...sample.timelines, chat, laptop } },
+      { missions: [mission] },
+    );
+    const desktop = fakePages();
+    const running = new Map<string, PageKey>();
+    let opened = 0;
+    desktop.open.mockImplementation((key) => {
+      opened++;
+      for (const [id, other] of running) if (other.session !== key.session) running.delete(id);
+      running.set(key.page, key);
+      expect(running.size).toBeLessThanOrEqual(maxLive);
+    });
+    desktop.close.mockImplementation((key) => {
+      if (running.get(key.page)?.load === key.load) running.delete(key.page);
+    });
+    const { user } = renderApp({ source, desktop: readDesktop({ pages: desktop }) });
+    act(() => showView({ ...thread, thread: part("laptop") }));
+    await waitFor(() =>
+      expect(screen.getAllByRole("figure")).toHaveLength(chat.length + laptop.length),
+    );
+    const settled = async (session: string, count: number) => {
+      await waitFor(() =>
+        expect([...running.values()].map((key) => key.session)).toEqual(
+          Array.from({ length: count }, () => session),
+        ),
+      );
+      const before = opened;
+      await act(async () => void vi.advanceTimersByTime(1000));
+      expect(opened).toBe(before);
+    };
+    return { user, source, desktop, running, settled };
+  }
+
+  test("a visual in a chat and one in a thread run, and the tools pane stays as it was", async () => {
+    const { settled, running } = await open([], [page("b", "Plan")]);
+    selectToolsTab("changes");
+    const { tools } = getLayout().state;
+    await settled("laptop", 1);
+    expect(running.get("b")).toMatchObject({ machine: "local", session: "laptop", page: "b" });
+    act(() => showView(thread));
+    act(() => showView({ kind: "missions" }));
+    expect(running.size).toBe(0);
+    expect([getToolsTab(), getLayout().state.tools]).toEqual(["changes", tools]);
+  });
+
+  test("Show all and the full view work, and nothing opens beside", async () => {
+    const { user, desktop, running, settled } = await open([page()], []);
+    await settled("chat", 1);
+    const tell = (event: Report) =>
+      act(() => desktop.tell({ ...event, load: running.get("a")!.load } as PageEvent));
+    tell({ state: "attach", url: "whaleshark-page://a" });
+    tell({ state: "ready", height: 900 });
+    await user.click(await screen.findByRole("button", { name: "Show all" }));
+    const dialog = await screen.findByRole("dialog", { name: "Visual: Chart" });
+    expect(dialog.querySelector("webview")).toBeTruthy();
+    await user.click(button("Close", dialog));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await user.click(button("More about this visual"));
+    const names = (await screen.findAllByRole("menuitem")).map((item) => item.textContent);
+    expect(names).toEqual(["Reload"]);
+  });
+
+  test("two conversations with many visuals settle, and the other one has its turn on a press", async () => {
+    const some = (name: string) => many(8).map((item) => ({ ...item, page: name + item.page }));
+    const { settled, user } = await open(some("c"), some("t"));
+    await settled("chat", maxLive);
+    expect(
+      inside("laptop").getAllByText("Visuals run in one conversation at a time."),
+    ).toHaveLength(8);
+    expect(inside("chat").queryByText("Show here")).toBeNull();
+    show("laptop");
+    await settled("laptop", maxLive);
+    expect(inside("laptop").queryByText("Show here")).toBeNull();
+    await user.click(inside("chat").getAllByRole("button", { name: "Full screen" })[0]!);
+    await user.click(button("Close", await screen.findByRole("dialog")));
+    await settled("chat", maxLive);
+    act(() => showView({ kind: "missions" }));
+  });
+
+  test.each(["the chat", "a project that has no chat"])(
+    "Look in %s asks for the prototype of the thread that made it",
+    async (place) => {
+      const inChat = place === "the chat";
+      const { sample, mission } = friends();
+      const [card] = sample.timelines.pairing;
+      const pairing = [{ ...card!, shows: { kind: "prototype", page: "p" } } as typeof card & {}];
+      if (!inChat) mission.mission.session = null;
+      const { user, desktop, running, settled } = await open([], [page("b", "Plan")], {
+        sample: { ...sample, timelines: { ...sample.timelines, pairing } },
+        mission,
+      });
+      await settled("laptop", 1);
+      if (!inChat) act(() => showView(thread));
+      await user.click(await screen.findByRole("button", { name: "Look" }));
+      const dialog = await screen.findByRole("dialog", { name: "Pairing a phone" });
+      await settled("pairing", 1);
+      const key = running.get("p")!;
+      expect(key).toMatchObject({ machine: "local", session: "pairing", page: "p" });
+      act(() => desktop.tell({ load: key.load, state: "attach", url: "whaleshark-page://p" }));
+      expect(dialog.querySelector('webview[src="whaleshark-page://p"]')).toBeTruthy();
+      await user.click(button("Close", dialog));
+      await (inChat ? settled("laptop", 1) : waitFor(() => expect(running.size).toBe(0)));
+    },
+  );
+
+  test("in a narrow window the visuals of the conversation that shows run", async () => {
+    const { settled } = await open([page("a")], [page("b", "Plan")]);
+    await settled("chat", 1);
+    act(() => setWindowSize(600));
+    act(() => openThread("local", missionId, part("laptop")));
+    await settled("laptop", 1);
+    act(uncoverChat);
+    await settled("chat", 1);
+  });
+
+  test("the browser says where visuals show, as in a session", async () => {
+    const { sample, mission } = friends();
+    const source = createMockSource(
+      { ...sample, timelines: { chat: [page()] } },
+      { missions: [mission] },
+    );
+    renderApp({ source, desktop: {} });
+    act(() => showView(thread));
+    const line = await screen.findByRole("figure", { name: "Visual: Chart" });
+    expect(line.textContent).toContain("Visuals show in the desktop app and on the phone.");
+  });
 });

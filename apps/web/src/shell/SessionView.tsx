@@ -1,5 +1,6 @@
 import { useVisibleSession } from "../notifications";
-import { useThreadsToName } from "../missions";
+import { ProjectLinkContext } from "../markdown";
+import { ProjectLink, useThreadsToName } from "../missions";
 import { QuickReplies } from "../sessions";
 import { MoveStatus } from "../session-move";
 import { FolderDialog } from "../projects";
@@ -14,6 +15,7 @@ import { useReadAloud, PlayerBar } from "../read-aloud";
 import { useConversationSession } from "../conversation";
 import { useListAgentsWhenShown } from "../new-session/agents";
 import { visitedProject } from "../new-session/memory";
+import { VisualsInProject } from "../pages";
 import { arrivalWords, NextPill } from "../requests";
 import {
   ConversationProject,
@@ -26,6 +28,7 @@ import {
 import { Timeline, type TimelineHandle } from "../timeline/Timeline";
 import { SummaryPage } from "../session-summary";
 import { useAnswerLock } from "../ui/AnswerLock";
+import { ConversationDrop, DropRefusal } from "./ConversationDrop";
 import { ToolsPaneBeside } from "./tools-tab";
 
 const announcementsKept = 3;
@@ -67,6 +70,16 @@ export const SessionView = memo(function SessionView({
   useDrawnConversation({ session: id, visible, coordinates: as === "chat" });
   const use = () => noteConversationUsed(id);
   const devicesSession = useMemo(() => ({ machine, id }), [machine, id]);
+  const conversation = (
+    <ProjectLinkContext.Provider value={ProjectLink}>
+      <Conversation
+        session={session}
+        as={as}
+        visible={visible}
+        inPlaceOfComposer={inPlaceOfComposer}
+      />
+    </ProjectLinkContext.Provider>
+  );
   return (
     <ConversationProject.Provider value={session.project}>
       <DevicesSession.Provider value={devicesSession}>
@@ -76,21 +89,22 @@ export const SessionView = memo(function SessionView({
           <QuickReplies key={id} session={id}>
             <ConversationSession.Provider value={id}>
               <ToolsPaneBeside.Provider value={as === "page"}>
-                <div
-                  data-conversation={id}
-                  className="contents"
-                  onFocusCapture={use}
-                  onPointerDownCapture={use}
-                >
-                  <SessionPauseLock session={session}>
-                    <Conversation
-                      session={session}
-                      as={as}
-                      visible={visible}
-                      inPlaceOfComposer={inPlaceOfComposer}
-                    />
-                  </SessionPauseLock>
-                </div>
+                <SessionPauseLock session={session}>
+                  <ConversationDrop
+                    session={session}
+                    hasBox={!inPlaceOfComposer}
+                    onFocusCapture={use}
+                    onPointerDownCapture={use}
+                  >
+                    {as === "page" ? (
+                      conversation
+                    ) : (
+                      <VisualsInProject session={session} visible={visible}>
+                        {conversation}
+                      </VisualsInProject>
+                    )}
+                  </ConversationDrop>
+                </SessionPauseLock>
               </ToolsPaneBeside.Provider>
             </ConversationSession.Provider>
           </QuickReplies>
@@ -153,6 +167,7 @@ function Conversation({
             {inPlaceOfComposer ? (
               <>
                 {conversing ? null : <PlayerBar session={session.id} />}
+                <DropRefusal />
                 {inPlaceOfComposer}
               </>
             ) : (

@@ -109,6 +109,19 @@ describe("projects", () => {
     expect(findMissions(index, query).missions).toHaveLength(isFound ? 1 : 0);
   });
 
+  test("a link finds the one project alone, archived or on another computer too", () => {
+    const id = "Qa2Ws3Ed4Rf5Tg6Yh7Uj8K";
+    const index = indexOf([
+      shelf([mission("a", `The new shop ${id}`)]),
+      { ...shelf([mission(id, "Old shop", { archivedAt: 5 })]), machine: "attic" },
+    ]);
+    const link = `whaleshark://project/${id}`;
+    const found = { missions: ["Old shop"], threads: [] };
+    expect(names(index, link)).toEqual(found);
+    expect(names(index, `${link}/`, "elsewhere")).toEqual(found);
+    expect(names(index, link.toLowerCase()).missions).toEqual([]);
+  });
+
   test("come last active first, then archived ones, the last archived first", () => {
     const index = indexOf(
       [

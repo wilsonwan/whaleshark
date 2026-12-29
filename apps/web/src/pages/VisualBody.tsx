@@ -12,16 +12,19 @@ import { UpdateHere } from "../connection";
 export const removedMessage = "This visual was removed to make room.";
 export const elsewhereMessage = "Visuals show in the desktop app and on the phone.";
 
-function useNotice({
-  status,
-  removed,
-}: Visual): { text: string; again?: boolean; old?: boolean } | null {
+function useNotice(
+  { isWaiting }: Visuals,
+  { status, removed }: Visual,
+): { text: string; again?: string; old?: boolean } | null {
   const connection = useConnection();
   const machine = useNoticeMachine(connection.source === "server" ? connection.state : undefined);
   if (removed) return { text: removedMessage };
   switch (status.state) {
-    case "ready":
     case "idle":
+      return isWaiting
+        ? { text: "Visuals run in one conversation at a time.", again: "Show here" }
+        : null;
+    case "ready":
     case "evicted":
     case "loading":
       return null;
@@ -34,12 +37,12 @@ function useNotice({
     case "blocked":
     case "stopped":
     case "unresponsive":
-      return { text: "This visual did not load.", again: true };
+      return { text: "This visual did not load.", again: "Try again" };
     case "error":
       if (status.code === "page_removed") return { text: removedMessage };
       if (status.code === "unknown_method")
         return { text: "The server is too old to show visuals.", old: true };
-      return { text: "This visual did not load.", again: true };
+      return { text: "This visual did not load.", again: "Try again" };
   }
 }
 
@@ -64,7 +67,7 @@ export function VisualBody({
   /** Goes around the page's room, for a place that sizes or cuts it. */
   children: (room: ReactNode) => ReactNode;
 }) {
-  const notice = useNotice(visual);
+  const notice = useNotice(visuals, visual);
   if (notice)
     return (
       <div
@@ -77,7 +80,7 @@ export function VisualBody({
         <TriangleAlert aria-hidden className="size-4 shrink-0 stroke-[1.75]" />
         <span className="min-w-0 flex-1">{notice.text}</span>
         {notice.old && <UpdateHere updated={() => visuals.load(visual)} />}
-        {notice.again && <Button onClick={() => visuals.load(visual)}>Try again</Button>}
+        {notice.again && <Button onClick={() => visuals.load(visual)}>{notice.again}</Button>}
       </div>
     );
   return children(<Room visuals={visuals} visual={visual} place={place} close={close} />);

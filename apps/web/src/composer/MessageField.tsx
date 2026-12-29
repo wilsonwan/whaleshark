@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import {
   useCallback,
+  useContext,
   useLayoutEffect,
   useRef,
   useState,
@@ -36,9 +37,11 @@ import { AttachmentChips } from "./AttachmentChips";
 import { KeyDialog, type PastedKey } from "./KeyDialog";
 import { retryRecording } from "./recording";
 import { addFiles } from "./attachments";
+import { busyReason } from "./busy";
 import { ongoingSound, useUnheard } from "../dictation";
 import { activeRecording, hearsMicrophone, micBusy } from "./dictate";
 import { archivedText, type Chip, type Draft } from "./drafts";
+import { HasDropSignAround } from "./drop-sign";
 import { ExcerptChips } from "./ExcerptChips";
 import { LiveWords, useLiveWords } from "./LiveWords";
 import { NamedWords } from "./NamedWords";
@@ -131,6 +134,7 @@ export function MessageField({
   const restore = useRef<typeof insertion>(undefined);
   const chooser = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
+  const hasSignAround = useContext(HasDropSignAround);
   const connection = useConnection();
   const lists = hasFeature(connection, skillsFeature);
   const startsLine = useReturnStartsLine();
@@ -189,8 +193,11 @@ export function MessageField({
     caret.current = start.length;
     onChange(start + (/^\S/u.test(after) ? "\n" : "") + after, undefined, element.selectionStart);
   };
-  const add = (files: FileList | null) => {
-    if (!files?.length || readOnly || taking !== null) return;
+  const add = (files: FileList | null, verb?: Parameters<typeof busyReason>[2]) => {
+    if (!files?.length) return;
+    const busy = busyReason(draft, files.length, verb);
+    if (busy) return draft.update({ failure: busy });
+    if (readOnly) return;
     const error = offline
       ? `${offline}. Attach files when it is.`
       : addFiles(source, draft, files, capabilities);
@@ -322,7 +329,7 @@ export function MessageField({
         onDragOver={(event) => {
           if (!event.dataTransfer.types.includes("Files")) return;
           event.preventDefault();
-          setDragging(canAttach && !readOnly);
+          setDragging(canAttach && !readOnly && !hasSignAround);
         }}
         onDragLeave={(event) => {
           if (!(
@@ -391,7 +398,7 @@ export function MessageField({
               if (paste.paste(event)) return;
               if (event.clipboardData.files.length) {
                 event.preventDefault();
-                add(event.clipboardData.files);
+                add(event.clipboardData.files, "Paste");
                 return;
               }
               const text = event.clipboardData.getData("text/plain");
@@ -456,7 +463,7 @@ export function MessageField({
               multiple
               disabled={readOnly}
               onChange={(event) => {
-                add(event.currentTarget.files);
+                add(event.currentTarget.files, "Choose");
                 event.currentTarget.value = "";
               }}
             />

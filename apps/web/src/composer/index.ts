@@ -58,6 +58,7 @@ export { useModifiedReturn, useSendKey } from "./return-key";
 export { useUndoTime } from "./removals";
 export { canDropFiles } from "./attach";
 export { dropFiles } from "./attach";
+export { HasDropSignAround, takesFiles } from "./drop-sign";
 export { SelectionArea, SelectionBar, useWordActions } from "./SelectionBar";
 export { sourceOf } from "./selection";
 export {

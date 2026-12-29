@@ -76,4 +76,55 @@ describe("parsing Markdown", () => {
     expect(shown("a](thread:")).toContain("](thread:");
     expect(JSON.stringify(inline("[a](thread:"))).toContain("](thread:");
   });
+
+  const project = "_a2Ws3Ed4Rf5Tg6Yh7Uj8_";
+  const link = `whaleshark://project/${project}`;
+  const other = `whaleshark://project/${thread}`;
+
+  test("a link to a project is one with words, by itself, or in angle brackets", () => {
+    expect(inline(`See [the *new* shop](${link}/).`)).toMatchObject([
+      { type: "text", value: "See " },
+      {
+        type: "project",
+        id: project,
+        isBare: false,
+        children: [{ value: "the " }, { type: "emphasis" }, { value: " shop" }],
+      },
+      { type: "text", value: "." },
+    ]);
+    const bare = { type: "project", id: project, isBare: true, children: [{ value: link }] };
+    expect(inline(link)).toMatchObject([bare]);
+    expect(inline(`(${link}), then`)).toMatchObject([{ value: "(" }, bare, { value: "), then" }]);
+    expect(inline(`**${link}**`)[1]).toMatchObject({ type: "strong", children: [bare] });
+    expect(inline(`<${link}>`)).toMatchObject([bare]);
+    expect(inline(`[${other}](${other})`)).toMatchObject([{ id: thread, isBare: true }]);
+    expect(linkTarget(link)).toBeNull();
+  });
+
+  test("any other address of the app and one in code stay text", () => {
+    for (const text of [
+      `${other}x`,
+      `${other}/threads`,
+      `${other}?a=1`,
+      "whaleshark://project/",
+      `whaleshark://thread/${thread}`,
+      `whaleshark:${thread}`,
+      `WHALESHARK://project/${thread}`,
+      "whaleshark://example.com/a",
+    ])
+      expect(inline(text), text).toEqual([{ type: "text", value: text }]);
+    for (const text of [`[words](${link}?a)`, "[words](whaleshark://settings)", `\`${link}\``])
+      expect(JSON.stringify(inline(text)), text).not.toMatch(/"type":"(project|link|file)"/);
+    expect(code(`\`\`\`\n${link}\n\`\`\``)).toMatchObject({ text: link + "\n" });
+  });
+
+  test("half a link to a project never shows its address while the text arrives", () => {
+    const whole = `See **[the shop](${link})**`;
+    for (let end = whole.indexOf("](") + 3; end <= whole.length; end++) {
+      const part = JSON.stringify(inline(whole.slice(0, end), true));
+      expect(part, whole.slice(0, end)).not.toMatch(/\]\(|whaleshark:/);
+      expect(part).toContain("the shop");
+    }
+    expect(JSON.stringify(inline("[a](whale.md", true))).toContain("](whale.md");
+  });
 });

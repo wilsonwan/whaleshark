@@ -11,6 +11,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { currentAgent, useCapabilities } from "../new-session";
+import { VisualsOf } from "../pages";
 import { agentRunning, useConnection, useSource, type Session } from "../sessions";
 import type { ProofItem } from "../timeline";
 import { Button } from "../ui/Button";
@@ -200,14 +201,16 @@ export function ProofReview({
             )}
             <div className="[container-type:size] flex min-h-0 w-full flex-1 items-center justify-center">
               {shows.kind === "prototype" ? (
-                <PrototypeStage
-                  close={close}
-                  {...stage}
-                  page={shows.page}
-                  chosen={chosen}
-                  onMark={(mark) => review.mark(mark)}
-                  onElement={(note, element) => review.nameElement(note, element)}
-                />
+                <VisualsOf session={session}>
+                  <PrototypeStage
+                    close={close}
+                    {...stage}
+                    page={shows.page}
+                    chosen={chosen}
+                    onMark={(mark) => review.mark(mark)}
+                    onElement={(note, element) => review.nameElement(note, element)}
+                  />
+                </VisualsOf>
               ) : shows.kind === "video" ? (
                 <VideoStage
                   {...stage}
