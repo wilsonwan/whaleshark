@@ -1351,6 +1351,19 @@ class ShellTest : ShellFixture() {
     }
 
     @Test
+    fun ctrlAndANumberKeepTheOrderWhenTheActivityStartsAgain() = runTest {
+        val fake = openList(3)
+        tap("session-s1")
+        loaded("message")
+        compose.activityRule.scenario.recreate()
+        loaded("message")
+        tag("sessions").assertDoesNotExist()
+        ctrlWith(2)
+        testScheduler.runCurrent()
+        assertEquals("s2", fake.opened().last())
+    }
+
+    @Test
     @Config(qualifiers = "w840dp-h900dp")
     fun besideAConversationTheNumbersStayFromOneToTheNext() = runTest {
         openList(3)

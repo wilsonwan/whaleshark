@@ -11,6 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
@@ -69,6 +70,7 @@ internal class HomeView(
     search: MutableState<String?>,
     allMissions: MutableState<Boolean>,
     allThreads: MutableState<Boolean>,
+    places: MutableState<List<SessionAt>>,
 ) {
     /** Null until the person opens or closes it, or until it opened as the only group. */
     var earlier by earlier
@@ -82,7 +84,7 @@ internal class HomeView(
     var allThreads by allThreads
 
     /** The sessions of the list as it showed last without a search, from top to bottom. */
-    var places = emptyList<SessionAt>()
+    var places by places
 
     fun search(words: String?) {
         search = words
@@ -101,8 +103,9 @@ internal fun rememberHomeView(): HomeView {
     val search = rememberSaveable { mutableStateOf<String?>(null) }
     val missions = rememberSaveable { mutableStateOf(false) }
     val threads = rememberSaveable { mutableStateOf(false) }
+    val places = retain { mutableStateOf(emptyList<SessionAt>()) }
     return remember(listState) {
-        HomeView(listState, earlier, snoozed, search, missions, threads)
+        HomeView(listState, earlier, snoozed, search, missions, threads, places)
     }
 }
 
