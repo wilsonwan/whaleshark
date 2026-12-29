@@ -783,9 +783,22 @@ test("the same run id and settings on different machines stay with their bound s
   expect(there.getState()?.settings?.branchPrefix).toBe("remote/");
   expect(here.getState()?.settings?.branchPrefix).toBe("local/");
   expect(source.getState()?.settings).toBe(there.getState()?.settings);
-  const write = there.updateSettings({ branchPrefix: "remote/" });
+  const write = there.updateSettings({ branchPrefix: "changed/" });
+  b.changed(1, "e1", 2, 3, [
+    {
+      kind: "settings",
+      id: "machine",
+      seq: 3,
+      data: {
+        defaultPermissionMode: "default",
+        defaultProjectTrust: "ask",
+        branchPrefix: "changed/",
+      },
+    },
+  ]);
   b.replyTo("settings.update", result({}));
   expect(await write).toEqual(ok(undefined));
+  expect(there.getState()?.settings?.branchPrefix).toBe("changed/");
   expect(a.waiting()).toEqual([]);
   off();
   leave();

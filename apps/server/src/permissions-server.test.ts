@@ -107,6 +107,7 @@ const defaultSettings = {
   agentAnswerScope: "started",
   agentPreferences: {},
   onlyModels: {},
+  agentDetails: {},
   onlyHere: [],
   quickReplies: {},
   usageSources: {},

@@ -1,4 +1,10 @@
 import { z } from "zod";
+import {
+  agentLookSchema,
+  maxDetailedAgents,
+  type AgentDetail,
+  type AgentDetails,
+} from "./agent-details.ts";
 import { agentIdSchema } from "./agent-identity.ts";
 import {
   agentPreferenceSchema,
@@ -77,6 +83,27 @@ const onlyModels: Followed<OnlyModels | undefined> = {
     ),
 };
 
+/** How an agent is called and drawn. That it was removed stays with its computer. */
+const agentDetails: Followed<AgentDetails | undefined> = {
+  parts: (agents = {}) =>
+    new Map(
+      Object.entries(agents).flatMap(([agent, { name, colour }]): [string, unknown][] =>
+        name || colour ? [[agent, { ...(name && { name }), ...(colour && { colour }) }]] : [],
+      ),
+    ),
+  value: (parts, now = {}) => {
+    const known = [...parts].filter(([key]) => agentIdSchema.safeParse(key).success);
+    const looks = new Map(inOrder(known, [], agentLookSchema));
+    const agents = [...new Set([...Object.keys(now), ...looks.keys()])]
+      .map((agent): [string, AgentDetail] => [
+        agent,
+        { ...looks.get(agent), ...(now[agent]?.removed && { removed: true }) },
+      ])
+      .filter(([, own]) => Object.keys(own).length > 0);
+    return Object.fromEntries(agents.slice(0, maxDetailedAgents));
+  },
+};
+
 const pickerSchema = agentPreferenceSchema.pick({ hidden: true, order: true });
 const addedSchema = addedModelSchema.omit({ id: true });
 
@@ -142,6 +169,7 @@ export const followedSettings = {
   priceOverrides: prices,
   onlyModels,
   agentPreferences,
+  agentDetails,
 } satisfies { [Name in keyof SettingsValues]?: Followed<SettingsValues[Name]> };
 
 export type FollowedSetting = keyof typeof followedSettings;

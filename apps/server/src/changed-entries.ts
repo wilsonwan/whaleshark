@@ -93,6 +93,12 @@ export function withChangedSettings(
     );
   if (changed.onlyModels && sent.onlyModels)
     lists.onlyModels = withChangedMap(now.onlyModels ?? {}, sent.onlyModels, changed.onlyModels);
+  if (changed.agentDetails && sent.agentDetails)
+    lists.agentDetails = withChangedMap(
+      now.agentDetails ?? {},
+      sent.agentDetails,
+      changed.agentDetails,
+    );
   if (changed.quickReplies && sent.quickReplies)
     lists.quickReplies = withChangedMap(
       now.quickReplies ?? {},

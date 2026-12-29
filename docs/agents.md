@@ -36,7 +36,7 @@ offers that choice so the turn can continue.
 A program that cannot reopen conversations stays open while idle. If it stops,
 start a new session.
 If a program stops offering models, choose **Agent's default** to clear a saved model.
-Stop any running turns before removing a program.
+Stop any running turns before [removing](#remove-an-agent) a program.
 
 The registry lists versions that run with `npx` or `uvx`. If the computer is offline, you can
 browse the last saved list. Open **Add agent** again to see newer versions and check the command
@@ -95,6 +95,36 @@ Pi and OpenCode can use several companies. They first ask which provider you use
 A sign-in page of OpenAI for OpenCode ends at an address that starts with `http://127.0.0.1`. If the
 agent runs on another computer, that page does not open. Copy its address and paste it into
 Whaleshark.
+
+## Name and colour
+
+You can call an agent what you like and give it a colour, so that you can tell sessions apart at a
+glance. Open the agent in **Settings**, then **Agents**. On a phone, open **Agents** in the side menu.
+
+- **Name** is saved when you leave the field or press Enter. Empty it to go back to the usual name,
+  which then stands in small text below the title of the page while you use your own.
+- **Colour** has twelve colours, and you can choose any other. The mark of the agent is then drawn in
+  it, and so are its lines and bars in **Usage**. A colour that would be hard to see is shown a little
+  lighter or darker. **Usual colour** takes your choice away.
+
+Both show wherever the agent does, and they are the same on all your computers. A computer with an
+older server shows the usual name until you update that server. Widgets on the home screen of your
+phone keep the usual names and colours.
+
+## Remove an agent
+
+**Remove** on the page of an agent takes it out of the list and out of all pickers on that computer,
+and nothing new starts with it. With several computers, each has its own button.
+
+- An agent that **Whaleshark knows by itself** stays installed and signed in. Its settings, name and
+  colour stay too. You find it at the end of the list, under **Removed**. Press **Add back** to have it
+  again as it was. While new sessions start with an agent, choose another in **Settings**, then
+  **Sessions**, before you remove it.
+- For an agent that **you added**, its command, its variables and your settings for it are removed from
+  that computer. Its program stays. To have it back, add it again.
+
+Your conversations stay in both cases. To keep an agent in the list and only stop using it, turn it off
+instead.
 
 ## Choose a model
 

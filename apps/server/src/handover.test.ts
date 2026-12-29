@@ -52,6 +52,16 @@ const note = { kind: "notice", text: "note" };
 const sample = (kind: KnownItem["kind"]) =>
   (itemExamples as KnownItem[]).find((item) => item.kind === kind)!;
 
+test("a model reads the usual names of the agents, not those a person gave them", () => {
+  const { add, store, secrets } = scene();
+  const from = { id: "a", name: "Reef" };
+  add({ ...sample("agent-switch"), from, to: { id: "gone", name: "Kelp" } });
+  const { handover } = buildHandover(store, "s", secrets, (id) =>
+    id === "a" ? "Alpha" : undefined,
+  );
+  expect(handover).toBe(header + '["Switch","Alpha","Kelp"]\n</record>');
+});
+
 test("the record quotes selected values in order, including revised items and no private fields", () => {
   const { add, build, store } = scene();
   expect(build()).toEqual({ handover: empty, leftOut: 0, kept: 0 });

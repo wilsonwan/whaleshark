@@ -49,6 +49,38 @@ internal fun terminalInk(value: Int, background: Int): Int {
     return value.readable(if (level >= 0.175) 0 else RGB_BITS, level)
 }
 
+private val markGrounds =
+    with(ColorTokens) {
+        listOf(
+            bgWindow,
+            bgSheet,
+            bgFloat,
+            bgWindowHover,
+            bgWindowChosen,
+            bgFill,
+            bgFillStrong,
+            barTrack,
+            accentSoft,
+        )
+    }
+
+/**
+ * A [colour] a person chose, as six hexadecimal digits after a sign, as a mark in it is drawn: made
+ * darker in the light theme and lighter in the dark one, only as far as it takes to stand out from
+ * every ground.
+ */
+internal fun WhalesharkColors.mark(colour: String, look: LookColors): Color {
+    val grounds =
+        markGrounds.map { this[it] } +
+            with(look) { listOfNotNull(page, sheet, button, quiet, group, track, raised, box) }
+    val levels = grounds.map { (it.toArgb() and RGB_BITS).level() }
+    return colour
+        .drop(1)
+        .toInt(16)
+        .readable(if (dark) RGB_BITS else 0, if (dark) levels.max() else levels.min(), 3.0)
+        .color()
+}
+
 internal fun WhalesharkColors.terminalPalette(ground: Color): List<Color> {
     val background = ground.toArgb() and RGB_BITS
     val text = plain[ColorTokens.textPrimary].toArgb() and RGB_BITS

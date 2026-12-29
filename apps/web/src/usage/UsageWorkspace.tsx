@@ -26,13 +26,13 @@ import { machineSettings } from "./PriceOverrides";
 import { UsageCharts, UsageChartsPending } from "./UsageCharts";
 import {
   accounts,
-  agentName,
   limitRefreshDelay,
   providers,
   range,
   type Metric,
   type Reading,
 } from "./dashboard";
+import { useAgentNames } from "./looks";
 import { connectionId } from "./usage";
 import { UsageQuestion } from "./UsageQuestion";
 import { keptSources, useUsageSources } from "./sources";
@@ -215,7 +215,8 @@ function Panel({
   );
   const data = held ? empty : read;
   const readings = data.readings.filter((r) => !agent || r.entry.agent === agent);
-  const plans = accounts(readings);
+  const nameOf = useAgentNames();
+  const plans = accounts(readings, nameOf);
   const failures = readings.filter((r) => r.entry.state === "failed");
   const waiting = data.pending || readings.some((r) => r.entry.state === "waiting");
   const scanning = data.reports.some((r) => r.scanning);
@@ -244,7 +245,7 @@ function Panel({
             role="alert"
             className="text-small text-error"
           >
-            {name} · {agentName(entry.agent)} · {entry.message || "Could not read plan limits."}
+            {name} · {nameOf(entry.agent)} · {entry.message || "Could not read plan limits."}
           </p>
         ))}
       {!filled && (waiting || (!unread && !asking)) && (
@@ -423,10 +424,11 @@ export function UsageWorkspace() {
       ? [{ id: single, name: name ?? single, connection }]
       : machines.filter((row) => row.active);
   const { key, ids, away } = split(shown, machine);
-  const options = [...providers].map(([value, label]) => ({ value, label }));
+  const nameOf = useAgentNames();
+  const options = [...providers.keys()].map((value) => ({ value, label: nameOf(value) }));
   for (const session of state?.sessions ?? [])
     if (!options.some((o) => o.value === session.agent))
-      options.push({ value: session.agent, label: session.agentName || agentName(session.agent) });
+      options.push({ value: session.agent, label: session.agentName || nameOf(session.agent) });
   const agentLabel = options.find(({ value }) => value === agent)?.label ?? agent;
   const active = useMemo(
     () =>

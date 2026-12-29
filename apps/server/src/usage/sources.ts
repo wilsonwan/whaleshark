@@ -11,7 +11,7 @@ import type { NativeHistory } from "./native.ts";
 
 interface Options {
   adapters: readonly AgentAdapter[];
-  settings: Pick<SettingsValues, "agentPreferences" | "usageSources">;
+  settings: Pick<SettingsValues, "agentDetails" | "agentPreferences" | "usageSources">;
   history: Pick<NativeHistory, "exists">;
   check: (adapter: AgentAdapter) => Promise<Pick<AgentCheck, "state">>;
 }
@@ -29,9 +29,8 @@ export async function usageSources(options: Options): Promise<Result<"usage.sour
         capabilities.limits && check(adapter).then(({ state }) => state !== "missing"),
       ]);
       if (!hasHistory && !limits) return [];
-      return [
-        { agent: id, name: cutString(name, maxAgentTextLength), history: hasHistory, limits },
-      ];
+      const shown = settings.agentDetails?.[id]?.name ?? cutString(name, maxAgentTextLength);
+      return [{ agent: id, name: shown, history: hasHistory, limits }];
     }),
   );
   return { agents: found.flat() };

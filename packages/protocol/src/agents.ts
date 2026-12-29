@@ -114,7 +114,10 @@ export const agentSchema = z.object({
     })
     .optional(),
   id: agentIdSchema,
+  /** The person's own name for it, if there is one. */
   name: agentText,
+  /** Its name without the person's choice. Present only while `name` is their own. */
+  usualName: agentText.optional(),
   state: agentStateSchema,
   /**
    * Only with `ready`: the server could not learn whether anyone is signed in. The agent may still

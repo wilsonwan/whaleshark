@@ -198,6 +198,8 @@ sealed interface EntityData {
          * answered. Null for an older server.
          */
         val usageSources: Map<String, Boolean>? = null,
+        /** What the person chose for agents by their ids. Null for an older server. */
+        val agentDetails: Map<String, AgentDetail>? = null,
     ) : EntityData {
         override val kind: String
             get() = "settings"
@@ -487,6 +489,8 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                             ?.limitedTo(data.optional("onlyModels", ::readOnlyModels).orEmpty()),
                     quickReplies = data.optional("quickReplies", ::readAgentSwitches),
                     usageSources = data.optional("usageSources", ::readAgentSwitches),
+                    agentDetails =
+                        data.optional("agentDetails") { value, _ -> readAgentDetails(value) },
                     onlyHere =
                         data.optional("onlyHere") { value, path ->
                             readArray(value, path)

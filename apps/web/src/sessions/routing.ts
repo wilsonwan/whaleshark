@@ -437,15 +437,17 @@ export function routed(
     setTitleKey: (machine, params) => call(machine, (source) => source.setTitleKey(params)),
     removeTitleKey: (machine) => call(machine, (source) => source.removeTitleKey()),
     updateSettings: (machine, change) =>
-      call(machine, (source) => {
+      call(machine, async (source) => {
         if ("priceOverrides" in change) {
           const shown = directory.getState()?.machines.find((row) => row.id === machine);
           if (!shown?.settings || !source.getState()?.settings || !currentPrices(shown, source))
-            return Promise.resolve(
-              failed("The connection or prices changed. Check the latest prices before saving."),
+            return failed(
+              "The connection or prices changed. Check the latest prices before saving.",
             );
         }
-        return source.updateSettings(change);
+        const outcome = await source.updateSettings(change);
+        flush();
+        return outcome;
       }),
     followSharedSettings: (machine, names) =>
       call(machine, (source) => source.followSharedSettings(names)),

@@ -95,7 +95,9 @@ internal fun AgentColumn(choices: AgentChoices, listed: String?, browse: (String
             val name = revealHidden(agent.displayName.oneLine()).text
             AgentItem(
                 name,
-                (shortNames[agent.id] ?: name).takeIf { named != null },
+                (shortNames[agent.id]?.takeIf { agent.usualName == null } ?: name).takeIf {
+                    named != null
+                },
                 "agent-${agent.id}",
                 agent.id == listed,
                 agent.reason.takeUnless { agent.state == AgentState.READY },

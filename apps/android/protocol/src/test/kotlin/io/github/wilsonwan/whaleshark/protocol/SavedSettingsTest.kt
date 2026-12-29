@@ -40,12 +40,18 @@ class SavedSettingsTest {
     fun thePartsOfASettingMakeTheValueTheyMakeInEveryOtherApp() {
         for (example in examples.objects("ofParts")) {
             val setting = checkNotNull(FollowedSetting.of(example.str("setting")))
-            val preferences =
-                example["preferences"]?.let { readAgentPreferences(it, "preferences") }
+            val now = example["now"]
+            val details = now?.takeIf { setting == FollowedSetting.AGENT_DETAILS }
+            val preferences = now?.takeIf { details == null }
             assertEquals(
                 example.str("setting"),
                 example["value"],
-                settingOfParts(setting, example.obj("parts"), preferences.orEmpty()),
+                settingOfParts(
+                    setting,
+                    example.obj("parts"),
+                    preferences?.let { readAgentPreferences(it, "now") }.orEmpty(),
+                    details?.let(::readAgentDetails).orEmpty(),
+                ),
             )
         }
     }

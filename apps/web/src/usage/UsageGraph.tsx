@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { cx } from "../ui/classes";
-import { agentColor, agentDash, agentName } from "./dashboard";
+import { agentDash } from "./dashboard";
+import { useAgentNames, useLineColours } from "./looks";
 
 export type Line = [agent: string, values: number[]];
 
@@ -18,13 +19,14 @@ function points(values: number[]) {
 }
 
 export function LineMark({ agent }: { agent: string }) {
+  const colourOf = useLineColours();
   return (
     <svg aria-hidden viewBox="0 0 24 4" className="h-1 w-6 shrink-0">
       <line
         x2="24"
         y1="2"
         y2="2"
-        stroke={agentColor(agent)}
+        stroke={colourOf(agent)}
         strokeWidth="2"
         strokeDasharray={agentDash(agent)}
       />
@@ -64,6 +66,8 @@ export function UsageGraph({
   dates: number[];
   amount: (value: number) => string;
 }) {
+  const nameOf = useAgentNames();
+  const colourOf = useLineColours();
   const [cursor, point] = useState<number>();
   const chart = useRef<SVGSVGElement>(null);
   const previous = useRef(new Map<string, number[]>());
@@ -135,7 +139,7 @@ export function UsageGraph({
         aria-valuetext={
           label(shown ?? last) +
           ": " +
-          lines.map(([id, v]) => agentName(id) + " " + amount(v[shown ?? last]!)).join(", ")
+          lines.map(([id, v]) => nameOf(id) + " " + amount(v[shown ?? last]!)).join(", ")
         }
         className="relative h-full cursor-crosshair rounded-mark"
         onKeyDown={onKeyDown}
@@ -172,10 +176,10 @@ export function UsageGraph({
         >
           {lines.map(([id]) => (
             <g key={id}>
-              <path fill={agentColor(id)} opacity=".08" />
+              <path fill={colourOf(id)} opacity=".08" />
               <path
                 fill="none"
-                stroke={agentColor(id)}
+                stroke={colourOf(id)}
                 strokeWidth="2"
                 strokeLinejoin="round"
                 strokeDasharray={agentDash(id)}
@@ -211,7 +215,7 @@ export function UsageGraph({
               <span
                 key={id}
                 className="absolute size-2.5 -translate-1/2 rounded-full border-2 border-sheet"
-                style={{ top: (100 * y(v[shown]!)) / height + "%", background: agentColor(id) }}
+                style={{ top: (100 * y(v[shown]!)) / height + "%", background: colourOf(id) }}
               />
             ))}
             <div
@@ -224,7 +228,7 @@ export function UsageGraph({
               {lines.map(([id, v]) => (
                 <span key={id} className="flex items-center gap-2">
                   <LineMark agent={id} />
-                  <span className="mr-2">{agentName(id)}</span>
+                  <span className="mr-2">{nameOf(id)}</span>
                   <span className="ml-auto font-medium">{amount(v[shown]!)}</span>
                 </span>
               ))}

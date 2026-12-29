@@ -25,6 +25,25 @@ interface AgentStore {
 }
 
 const stores = new WeakMap<SessionSource, AgentStore>();
+const followed = new WeakSet<SessionSource>();
+
+/** Lists the agents of a source again when the person's choices for them change on its computer. */
+function followDetails(source: SessionSource) {
+  if (followed.has(source)) return;
+  followed.add(source);
+  const read = () => {
+    const settings = source.getState()?.settings;
+    return settings && JSON.stringify(settings.agentDetails);
+  };
+  let last = read();
+  source.subscribe(() => {
+    const details = read();
+    if (details === last || details === null) return;
+    const isFirst = last === undefined || last === null;
+    last = details;
+    if (!isFirst && storeOf(source).known) void relistAgents(source, false, true, true);
+  });
+}
 
 function storeOf(source: SessionSource): AgentStore {
   let store = stores.get(source);
@@ -33,6 +52,7 @@ function storeOf(source: SessionSource): AgentStore {
   if (store?.machine !== machine) {
     store = { machine, list: { status: "loading" }, known: null, latest: 0, listeners: new Set() };
     stores.set(source, store);
+    followDetails(source);
   }
   return store;
 }

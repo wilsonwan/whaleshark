@@ -203,6 +203,10 @@ class CustomAcpTest : ComputersFixture() {
             fake.params(method).drop(beforeConfirm + 1),
         )
         tap("acp-remove")
+        compose
+            .onNodeWithText("Its program and your conversations stay.", substring = true)
+            .assertTextContains("its variables and your settings", substring = true)
+            .assertTextContains("You can add it again.", substring = true)
         tap("confirm")
         flush()
         assertEquals(json("""{"action":"remove","id":"acp123"}"""), fake.params(method).last())

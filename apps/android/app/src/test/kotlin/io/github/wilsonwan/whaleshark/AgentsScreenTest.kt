@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.AgentState
+import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
@@ -71,6 +72,36 @@ class AgentsScreenTest : ShellFixture() {
         assertControls()
         tag("agent-list").performScrollToIndex(63)
         tag("agent-a63").assertIsDisplayed()
+    }
+
+    @Test
+    fun aRemovedAgentStandsAtTheEndWithoutItsStateUntilItIsAddedBack() = runTest {
+        val fake = openList()
+        testScheduler.runCurrent()
+        fake.agents = agents(3)
+        val away = """{"a0":{"off":true,"startWith":"m"}}"""
+        fake.change(
+            FakeMachine.settings(
+                "agentPreferences" to Json.parseToJsonElement(away),
+                "agentDetails" to Json.parseToJsonElement("""{"a0":{"removed":true}}"""),
+            )
+        )
+        openSettings("agents")
+        flush()
+        loaded("agent-add-back-a0")
+        compose.onNodeWithText("Turned off").assertDoesNotExist()
+        compose.onNodeWithText("Ready", useUnmergedTree = true).assertDoesNotExist()
+        fun top(name: String) = tag(name).getBoundsInRoot().top
+        assertTrue(top("agent-a2") < top("agent-a0"))
+        tap("agent-add-back-a0")
+        flush()
+        val sent = fake.params("settings.update").single()
+        assertEquals("""{"a0":{"startWith":"m"}}""", sent["agentPreferences"].toString())
+        assertEquals("{}", sent["agentDetails"].toString())
+        assertEquals("""["a0"]""", sent["changed"]!!.jsonObject["agentDetails"].toString())
+        compose.onNodeWithText("Removed").assertDoesNotExist()
+        assertTrue(top("agent-a0") < top("agent-a2"))
+        assertControls()
     }
 
     @Test

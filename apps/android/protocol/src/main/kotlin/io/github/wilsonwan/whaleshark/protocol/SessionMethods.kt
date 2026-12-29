@@ -63,6 +63,8 @@ data class Agent(
     /** Whether a session of it can have a side chat. */
     val sideChat: Boolean = false,
     val acp: AcpDetails? = null,
+    /** The name without the person's choice, only where [name] is their own. */
+    val usualName: String? = null,
 )
 
 class ListedAgents(private val offered: List<Agent>, val removed: Map<String, String>) :
@@ -123,6 +125,7 @@ private fun readAgent(f: Fields): Agent {
         caps?.optional("relayedServers", ::readBoolean),
         offers("sideChat"),
         f.optional("acp", ::readAcp),
+        f.optional("usualName") { _, _ -> text("usualName") },
     )
 }
 

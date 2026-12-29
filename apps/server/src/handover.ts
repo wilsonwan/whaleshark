@@ -38,7 +38,9 @@ function check(text: string, secrets: GivenSecrets) {
   return text;
 }
 
-function entry(item: TimelineItem, secrets: GivenSecrets) {
+type NameOf = (agent: string) => string | undefined;
+
+function entry(item: TimelineItem, secrets: GivenSecrets, usualName: NameOf) {
   function message(text: string) {
     const points = Array.from(check(text, secrets));
     if (points.length <= 4000) return text;
@@ -83,7 +85,10 @@ function entry(item: TimelineItem, secrets: GivenSecrets) {
     case "subagent":
       return quoted(["Subagent", item.status]);
     case "agent-switch":
-      return quoted(["Switch", short(item.from.name), short(item.to.name)]);
+      return quoted([
+        "Switch",
+        ...[item.from, item.to].map(({ id, name }) => short(usualName(id) ?? name)),
+      ]);
     case "request": {
       switch (item.details.kind) {
         case "secret":
@@ -111,9 +116,15 @@ function entry(item: TimelineItem, secrets: GivenSecrets) {
   }
 }
 
-export function buildHandover(store: SessionStore, session: string, secrets: GivenSecrets) {
+/** `usualName` gives the name of an agent without the person's choice, which is not for a model. */
+export function buildHandover(
+  store: SessionStore,
+  session: string,
+  secrets: GivenSecrets,
+  usualName: NameOf = () => undefined,
+) {
   const first = store.firstMessage(session);
-  const reserved = first && entry(first, secrets);
+  const reserved = first && entry(first, secrets, usualName);
   const kept: { seq: number; line: string; size: number }[] = [];
   let room =
     maxHandoverLength - header.length - end.length - 1 - (reserved ? characters(reserved) + 1 : 0);
@@ -123,7 +134,7 @@ export function buildHandover(store: SessionStore, session: string, secrets: Giv
   for (const { seq, item } of store.recentItems(session)) {
     before = seq;
     if (!item || seq === first?.seq) continue;
-    const line = entry(item, secrets);
+    const line = entry(item, secrets, usualName);
     if (!line) continue;
     const size = characters(line) + 1;
     if (leftOut || size > room) {

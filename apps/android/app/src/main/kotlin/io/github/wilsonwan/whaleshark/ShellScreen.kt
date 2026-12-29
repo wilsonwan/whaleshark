@@ -622,6 +622,7 @@ internal fun ShellScreen(shell: Shell) {
             (app?.let { Sharers(it.shared, machines.orEmpty().size > 1) } ?: LocalSharers.current),
         LocalHub provides app?.hub,
         LocalServers provides machines.orEmpty(),
+        LocalAgentDetails provides machines.orEmpty().agentDetails(currentMachine ?: working),
         LocalConnectSpeech provides
             { wanted ->
                 val saved = machines.orEmpty().forSpeech(wanted)

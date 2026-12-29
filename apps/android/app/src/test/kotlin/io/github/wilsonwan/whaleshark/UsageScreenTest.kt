@@ -347,7 +347,7 @@ class UsageScreenTest : ShellFixture() {
         tag("usage-reset-fable").assertDoesNotExist()
     }
 
-    private suspend fun TestScope.usage(prepare: FakeMachine.() -> Unit = {}): FakeMachine {
+    private suspend fun TestScope.usage(prepare: suspend FakeMachine.() -> Unit = {}): FakeMachine {
         val fake =
             FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s")))
         fake.prepare()
@@ -428,6 +428,56 @@ class UsageScreenTest : ShellFixture() {
         awaitTag("usage-total")
         tag("usage-total").assertTextEquals("9.5K")
         text("Tokens processed").assertExists()
+    }
+
+    @Test
+    fun anOwnNameStandsInTheRowsTheChartTheFilterAndTheLimits() = runTest {
+        val fake = usage {
+            change(
+                FakeMachine.settings(
+                    "agentPreferences" to buildJsonObject {},
+                    "agentDetails" to
+                        Json.parseToJsonElement("""{"codex":{"name":"Lamp","colour":"#2e9457"}}"""),
+                )
+            )
+            usage.report = {
+                usage.report(
+                    usage.figures(input = 21000, cost = 3500000),
+                    listOf("codex" to List(7) { 2000L to 100000L }),
+                    emptyList(),
+                )
+            }
+            usage.limits = buildJsonObject {
+                putJsonArray("agents") {
+                    add(
+                        usage.agentLimits(
+                            "codex",
+                            "pro",
+                            usage.window(
+                                "five",
+                                "5h",
+                                18000000,
+                                64.0,
+                                7200000,
+                                System.currentTimeMillis(),
+                            ),
+                        )
+                    )
+                }
+            }
+        }
+        awaitTag("usage-total")
+        text("Lamp").assertExists()
+        text("Codex").assertDoesNotExist()
+        tag("usage-day-0").assert(hasContentDescription("Lamp", substring = true))
+        tap("usage-filter")
+        holds("usage-agent-codex", "Lamp")
+        dismissSheet("Show usage for")
+        tap("usage-limits")
+        settle()
+        holds("usage-plan-codex", "Lamp")
+        holds("usage-plan-codex", "Pro 200")
+        assertTrue(fake.params("settings.update").isEmpty())
     }
 
     @Test

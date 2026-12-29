@@ -362,6 +362,7 @@ export class CustomAcp {
     env: AgentEnvironment,
     variables: Variables,
     changed: (id: string) => void,
+    ownName: (id: string) => string | undefined,
   ): Promise<AcpResult> {
     if (change.action === "registry") {
       const { entries, cached } = await registry(this.#dir);
@@ -431,7 +432,7 @@ export class CustomAcp {
             this.#db
               .prepare(`INSERT OR REPLACE INTO removed_acp (session, id, name)
                 SELECT id, agent, ? FROM sessions WHERE agent = ?`)
-              .run(old!.name, id);
+              .run(ownName(id) ?? old!.name, id);
             this.#save(rows);
           });
         }

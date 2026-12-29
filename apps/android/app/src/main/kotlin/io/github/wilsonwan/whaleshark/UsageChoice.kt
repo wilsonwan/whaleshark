@@ -78,12 +78,15 @@ private fun List<OutsideAgent>.named(others: List<OutsideAgent>) = map { agent -
  * Says which agents are read outside Whaleshark, or whether the one of a [filter] is. Null when
  * there is nothing to read.
  */
-internal fun List<OutsideComputer>.countedWords(filter: String?): String? {
+internal fun List<OutsideComputer>.countedWords(
+    filter: String?,
+    named: (String) -> String = ::usageAgentName,
+): String? {
     if (all { it.listed.isEmpty() }) return null
     val read = agents { it == true }.filter { filter == null || it.id == filter }
     val refused = agents { it != true }.filter { filter == null || it.id == filter }
     if (filter != null && read.isEmpty()) {
-        val name = refused.firstOrNull()?.name?.marked() ?: usageAgentName(filter)
+        val name = refused.firstOrNull()?.name?.marked() ?: named(filter)
         return "$name is not read outside Whaleshark. Its sessions in Whaleshark count."
     }
     val counted =

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { titleApiSchema, type TitleApi } from "./title-api.ts";
+import { agentDetailsSchema, type AgentDetails } from "./agent-details.ts";
 import {
   archiveAfterMergeSchema,
   type ArchiveAfterMerge,
@@ -91,6 +92,7 @@ export type SettingsValues = {
   agentAnswerScope?: z.output<typeof agentAnswerScopeSchema>;
   agentPreferences?: AgentPreferences;
   onlyModels?: OnlyModels;
+  agentDetails?: AgentDetails;
   quickReplies?: Record<string, boolean>;
   usageSources?: Record<string, boolean>;
   promptSuggestions?: boolean;
@@ -115,14 +117,16 @@ const entryNames = z.array(z.string().max(512)).max(500).optional();
  * taken from the list, one that the list leaves out is removed, and every other entry stays as the
  * server has it. A list that is not named here is replaced whole. A server that takes it announces
  * `changed-settings`. Entries of `priceOverrides` are named as `priceEntryName` does, and those of
- * `onlyModels`, `quickReplies` and `usageSources` by the agent. `quickReplies` requires
- * `changed-quick-replies`, and `usageSources` requires `usage-choice`.
+ * `onlyModels`, `agentDetails`, `quickReplies` and `usageSources` by the agent. `quickReplies`
+ * requires `changed-quick-replies`, `usageSources` requires `usage-choice`, and `agentDetails` a
+ * server that gives that setting.
  * An entry of `agentPreferences` is one field of an agent,
  * `<agent>/<field>`, or one of its variables, `<agent>/env/<name>`.
  */
 export const changedEntriesSchema = z.strictObject({
   priceOverrides: entryNames,
   onlyModels: entryNames,
+  agentDetails: entryNames,
   quickReplies: entryNames,
   usageSources: entryNames,
   agentPreferences: entryNames,
@@ -165,6 +169,8 @@ export const settingsUpdateParamsSchema = z
     agentPreferences: agentPreferencesSchema.optional(),
     /** Replaces the lists of every agent. */
     onlyModels: onlyModelsSchema.optional(),
+    /** Replaces the details of every agent. Only for a server that gives this setting. */
+    agentDetails: agentDetailsSchema.optional(),
     quickReplies: quickRepliesSchema.optional(),
     /** Replaces the answers of every agent. Requires `usage-choice`. */
     usageSources: usageSourcesSchema.optional(),
@@ -204,6 +210,7 @@ export const settingsUpdateParamsSchema = z
       params.agentAnswerScope !== undefined ||
       params.agentPreferences !== undefined ||
       params.onlyModels !== undefined ||
+      params.agentDetails !== undefined ||
       params.quickReplies !== undefined ||
       params.usageSources !== undefined ||
       params.promptSuggestions !== undefined ||

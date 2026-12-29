@@ -481,6 +481,13 @@ internal class AgentList(private val machine: MachineSessions, private val clock
             refresh(connection)
         } else if (
             snapshot !== previous &&
+                previous.settings()?.agentDetails.let {
+                    it != null && it != snapshot.settings()?.agentDetails
+                }
+        ) {
+            update(connection)
+        } else if (
+            snapshot !== previous &&
                 nextExtra.hasPassedNow() &&
                 snapshot.entities.any { (key, entity) ->
                     val row = entity.data as? EntityData.Session

@@ -196,11 +196,12 @@ internal fun Disc(
 @Composable
 internal fun AgentIcon(agent: String, modifier: Modifier = Modifier, size: Dp = 20.dp) {
     val mark = agentMarks[agent]
+    val own = ownColor(agent)
     Icon(
-        mark?.image ?: LineIcons.bot,
+        (if (own == null) mark?.image else mark?.plain) ?: LineIcons.bot,
         contentDescription = null,
         modifier.size(size).testTag("agent-icon-$agent"),
-        tint = if (mark?.tinted == false) Color.Unspecified else LocalContentColor.current,
+        tint = own ?: if (mark?.tinted == false) Color.Unspecified else LocalContentColor.current,
     )
 }
 

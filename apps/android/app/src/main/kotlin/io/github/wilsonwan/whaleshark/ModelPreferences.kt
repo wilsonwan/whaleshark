@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.wilsonwan.whaleshark.protocol.AddedModel
 import io.github.wilsonwan.whaleshark.protocol.Agent
+import io.github.wilsonwan.whaleshark.protocol.AgentDetail
 import io.github.wilsonwan.whaleshark.protocol.AgentModel
 import io.github.wilsonwan.whaleshark.protocol.AgentPreference
 import io.github.wilsonwan.whaleshark.protocol.AgentPreferenceLimits
@@ -13,6 +14,7 @@ import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.SettingsChange
 import io.github.wilsonwan.whaleshark.protocol.SettingsScope
 import io.github.wilsonwan.whaleshark.protocol.changedEntries
+import io.github.wilsonwan.whaleshark.protocol.checkAgentDetails
 import io.github.wilsonwan.whaleshark.protocol.checkAgentPreferences
 import io.github.wilsonwan.whaleshark.protocol.checkOnlyModels
 import io.github.wilsonwan.whaleshark.protocol.onlyModels
@@ -215,12 +217,19 @@ internal fun modelsSummary(models: Int, shown: Int, favourites: Int) =
         )
         .joinToString(", ")
 
+internal enum class AgentPower {
+    ON,
+    OFF,
+    REMOVED,
+}
+
 /**
  * How the agents of one connection are set up, which the server keeps for every device. Changes
  * show at once and are saved in order; a change made before the last one is saved builds on it.
  */
 internal class AgentPreferenceStore(private val machine: MachineSessions) {
     private var pending by mutableStateOf<Map<String, AgentPreference>?>(null)
+    private var pendingDetails by mutableStateOf<Map<String, AgentDetail>?>(null)
     private var sent = 0
 
     var failure by mutableStateOf<String?>(null)
@@ -231,6 +240,38 @@ internal class AgentPreferenceStore(private val machine: MachineSessions) {
         get() = pending ?: machine.serverSettings.current?.agentPreferences
 
     fun of(agent: String) = current?.get(agent) ?: AgentPreference()
+
+    /** Names, colours and what was removed. Null for a server that keeps none. */
+    val details: Map<String, AgentDetail>?
+        get() = pendingDetails ?: machine.serverSettings.current?.agentDetails
+
+    fun detail(agent: String) = details?.get(agent) ?: AgentDetail()
+
+    /** Whether the person took the agent out of the list on this computer. */
+    fun removed(agent: String) = detail(agent).removed && current.off(agent)
+
+    /** Saves another name or colour for all of the person's computers. */
+    fun look(agent: String, change: (AgentDetail) -> AgentDetail) =
+        change(agent, detail = change) { it }
+
+    /**
+     * Turns the agent on or off, or removes it, which is off too. Turned on or off, it is no
+     * removed one any more, also where an older app had turned a removed one on.
+     */
+    fun turn(
+        agent: String,
+        to: AgentPower,
+        scope: SettingsScope? = null,
+        onSaved: () -> Unit = {},
+    ) =
+        change(
+            agent,
+            scope,
+            onSaved,
+            detail = { it.copy(removed = to == AgentPower.REMOVED) },
+        ) {
+            it.copy(off = to != AgentPower.ON)
+        }
 
     val name
         get() = machine.name
@@ -243,6 +284,7 @@ internal class AgentPreferenceStore(private val machine: MachineSessions) {
         scope: SettingsScope? = null,
         onSaved: () -> Unit = {},
         onFailure: (String) -> Unit = { failure = it },
+        detail: ((AgentDetail) -> AgentDetail)? = null,
         change: (AgentPreference) -> AgentPreference?,
     ) {
         val all = current ?: return
@@ -254,7 +296,18 @@ internal class AgentPreferenceStore(private val machine: MachineSessions) {
         val before = all[agent] ?: AgentPreference()
         val next = change(before) ?: return
         val preferences = if (next.empty) all - agent else all + (agent to next)
+        val looks = details
+        val nextDetail = detail(agent).let { detail?.invoke(it) ?: it }
+        val details =
+            looks
+                ?.takeIf { nextDetail != detail(agent) }
+                ?.let {
+                    if (nextDetail == AgentDetail()) it - agent else it + (agent to nextDetail)
+                }
+        val changesModels = next != before || detail == null
+        if (!changesModels && details == null) return onSaved()
         try {
+            details?.let(::checkAgentDetails)
             checkAgentPreferences(preferences)
             checkOnlyModels(onlyModels(preferences))
         } catch (_: IllegalArgumentException) {
@@ -263,6 +316,7 @@ internal class AgentPreferenceStore(private val machine: MachineSessions) {
         }
         failure = null
         pending = preferences
+        if (details != null) pendingDetails = details
         val lists = onlyModels(preferences).takeIf { it != onlyModels(all) }
         val mine = ++sent
         machine.scope.launch {
@@ -271,13 +325,19 @@ internal class AgentPreferenceStore(private val machine: MachineSessions) {
                     changeSettings(
                         SettingsChange(
                             scope =
-                                scope.takeIf { machine.serverSettings.current?.onlyHere != null },
-                            agentPreferences = preferences,
-                            onlyModels = lists,
-                            changed =
-                                changedEntries(agent, before, next).takeIf {
-                                    CHANGED_SETTINGS in connection.features
+                                scope.takeIf {
+                                    details == null &&
+                                        machine.serverSettings.current?.onlyHere != null
                                 },
+                            agentPreferences = preferences.takeIf { changesModels },
+                            onlyModels = lists,
+                            agentDetails = details,
+                            changed = buildMap {
+                                    if (changesModels && CHANGED_SETTINGS in connection.features)
+                                        putAll(changedEntries(agent, before, next))
+                                    if (details != null) put("agentDetails", listOf(agent))
+                                }
+                                    .ifEmpty { null },
                         )
                     )
                 }
@@ -286,7 +346,10 @@ internal class AgentPreferenceStore(private val machine: MachineSessions) {
                     (result as? SessionResult.Failure)?.displayMessage()
                         ?: "Not connected to ${machine.name}."
                 )
-            if (mine == sent) pending = null
+            if (mine == sent) {
+                pending = null
+                pendingDetails = null
+            }
             if (result is SessionResult.Success) onSaved()
         }
     }

@@ -2315,6 +2315,7 @@ private val changeKeys =
         "updateByItself",
         "allowPortForwardStreams",
         "usageSources",
+        "agentDetails",
         "changed",
         "scope",
     )
@@ -2367,6 +2368,7 @@ private fun settingsChange(p: JsonObject): SettingsChange? {
         updateByItself = flag("updateByItself"),
         allowPortForwardStreams = flag("allowPortForwardStreams"),
         usageSources = p["usageSources"]?.jsonObject?.mapValues { it.value.jsonPrimitive.boolean },
+        agentDetails = p["agentDetails"]?.let(::readAgentDetails),
         changed =
             changed?.mapValues { (_, names) -> names.jsonArray.map { it.jsonPrimitive.content } },
         scope = text("scope")?.let { wire -> SettingsScope.entries.first { it.wire == wire } },

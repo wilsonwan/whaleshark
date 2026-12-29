@@ -203,11 +203,19 @@ function Showing() {
       name: machine.name,
       icon: <ConnectionIcon machine={machine.id} />,
     })),
-    agents: byName(listed, ({ agent, agentName }) => ({
-      value: agentName,
-      name: agentName,
-      icon: <AgentMark agent={agent} />,
-    })),
+    agents: byName(
+      [
+        ...listed,
+        ...[...only.agents]
+          .filter((name) => !listed.some((row) => row.agentName === name))
+          .map((agentName) => ({ agent: "", agentName })),
+      ],
+      ({ agent, agentName }) => ({
+        value: agentName,
+        name: agentName,
+        icon: <AgentMark agent={agent} />,
+      }),
+    ),
   };
   const kinds = [
     ["projects", "Folders"],

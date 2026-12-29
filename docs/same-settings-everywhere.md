@@ -17,6 +17,7 @@ Someone who only ever used one computer sees no difference.
 - How dictation, voice conversations and **Read aloud** work, and which computer does the work.
 - Your starred models, your saved prompts, and your personal word list for dictation.
 - The agent and model for new sessions, and which models each agent shows.
+- The [name and colour](agents.md#name-and-colour) you give an agent.
 - The names of your [folders](get-started.md#one-folder-on-several-computers), and whether their
   sessions start in a worktree.
 - How branches are named, and when worktrees are cleaned up.

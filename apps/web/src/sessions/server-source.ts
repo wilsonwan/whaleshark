@@ -265,6 +265,7 @@ function agentOf({
   acp,
   id,
   name,
+  usualName,
   state,
   signInUnknown,
   version,
@@ -279,6 +280,7 @@ function agentOf({
     ...(acp && { acp }),
     id,
     name,
+    ...(usualName !== undefined && { usualName }),
     state: Object.hasOwn(agentStates, state) ? agentStates[state]! : "unknown",
     ...(signInUnknown && { signInUnknown }),
     version,
@@ -688,6 +690,7 @@ export function createServerSource(
           snoozeUntilLimit,
           agentPreferences,
           onlyModels,
+          agentDetails,
           quickReplies,
           usageSources,
           promptSuggestions,
@@ -724,6 +727,7 @@ export function createServerSource(
           ...(continueAfterLimit !== undefined && { continueAfterLimit }),
           ...(agentPreferences !== undefined && { agentPreferences }),
           ...(onlyModels !== undefined && { onlyModels }),
+          ...(agentDetails !== undefined && { agentDetails }),
           ...(snoozeUntilLimit !== undefined && { snoozeUntilLimit }),
           ...(quickReplies && announces(quickRepliesFeature) && { quickReplies }),
           ...(usageSources && announces(usageChoiceFeature) && { usageSources }),
@@ -735,7 +739,11 @@ export function createServerSource(
           ...(onlyHere !== undefined && { onlyHere }),
         };
         if (JSON.stringify(settings) !== JSON.stringify(next)) changedSettings = next;
+        const isRenamed =
+          settings !== null &&
+          JSON.stringify(settings.agentDetails) !== JSON.stringify(next.agentDetails);
         settings = next;
+        if (isRenamed) void listAgents(true);
       }
     }
     if (entities.some(({ kind }) => kind === "schedule"))
@@ -2437,9 +2445,10 @@ export function createServerSource(
       if ("usageSources" in change && !announces(usageChoiceFeature))
         return failed("Update the server to choose what Usage reads.", errorCode.unsupported);
       const feature = changed?.quickReplies ? changedQuickRepliesFeature : changedSettingsFeature;
+      const takesChanged = changed?.agentDetails ? settings?.agentDetails : announces(feature);
       return error
         ? failed(error, "invalid_params")
-        : call("settings.update", changed && announces(feature) ? change : values, done);
+        : call("settings.update", changed && takesChanged ? change : values, done);
     },
     followSharedSettings: (names) => call("settings.follow", { names }, done),
     setAgentSecret: (agent, name, value, replace) => {

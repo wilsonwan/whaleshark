@@ -215,6 +215,32 @@ test("switching away from a removed command preserves its name after restart", a
   expect((await entityData(next, "session", session)).earlierAgents).toEqual([from]);
 }, 60000);
 
+test("removing a command drops its details, and its conversations keep the name it was given", async () => {
+  const { server, peer, agent } = await added(true);
+  const session = await startSession(peer, agent, undefined, "auto");
+  await peer.client.call("settings.update", {
+    agentPreferences: { [agent]: { hidden: ["a"] } },
+    agentDetails: { [agent]: { name: "Reef", colour: "#d14343" }, copilot: { name: "Helper" } },
+  });
+  const listed = await peer.client.call("agents.list", {});
+  expect(listed.agents.find(({ id }) => id === agent)).toMatchObject({
+    name: "Reef",
+    usualName: "Pebble",
+  });
+  await peer.client.call("agents.acp", { action: "remove", id: agent });
+  const { agentDetails, agentPreferences } = await entityData(peer, "settings", settingsEntityId);
+  expect(agentDetails).toEqual({ copilot: { name: "Helper" } });
+  expect(agentPreferences).toEqual({});
+  expect(await peer.client.call("agents.list", {})).toMatchObject({ removed: { [agent]: "Reef" } });
+  await peer.client.call("sessions.switchAgent", { session, agent: "copilot" });
+  await stop(server);
+  await begin();
+  const next = await connect();
+  const from = { id: agent, name: "Reef (removed)" };
+  const to = { id: "copilot", name: "Helper" };
+  expect(await timeline(next, session)).toMatchObject([{ kind: "agent-switch", from, to }]);
+}, 60000);
+
 test("a program without permission controls decides when to ask", async () => {
   await begin();
   const peer = await connect();

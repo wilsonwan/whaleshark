@@ -70,7 +70,11 @@ internal class AgentComputer(
     val result = sessions.agents.current(connection)
     val supportsUpdates = AGENT_UPDATES in connection.features
     val automatic = current?.updateAgents.takeIf { supportsUpdates }
-    val updates = if (supportsUpdates) setups.updates(listed.orEmpty()) else emptyList()
+    val preferences = sessions.agentPreferences
+    val updates =
+        if (supportsUpdates)
+            setups.updates(listed.orEmpty().filterNot { preferences.removed(it.id) })
+        else emptyList()
     val own = current?.onlyHere?.any { it in modelSettings } == true
 
     fun refresh() = sessions.agents.refresh(connection, fresh = true)
@@ -88,11 +92,20 @@ internal class AgentCopy(val computer: AgentComputer, val agent: Agent) {
 
     val setups
         get() = computer.setups
+
+    val removed
+        get() = computer.preferences.removed(agent.id)
 }
 
 private fun summary(copies: List<AgentCopy>): String {
     val groups = copies.groupBy {
-        if (it.agent.state == AgentState.OUTDATED) "Update" else it.agent.status().words
+        when {
+            !it.agent.isInstalled() -> it.agent.status().words
+            it.removed -> "Removed"
+            it.computer.preferences.current.off(it.agent.id) -> "Turned off"
+            it.agent.state == AgentState.OUTDATED -> "Update"
+            else -> it.agent.status().words
+        }
     }
     if (groups.keys == setOf("Ready"))
         return copies.singleOrNull()?.let { "Ready on ${it.name}" }
@@ -286,7 +299,8 @@ internal fun AgentsScreen(machines: List<Machine>, back: (() -> Unit)?, first: S
                             c.setups.updateAll(c.connection, c.updates)
                     }
                 }
-            items(rows.values.toList(), key = { it.first().agent.id }) { group ->
+            val (removed, present) = rows.values.partition { it.isRemoved() }
+            items(present, key = { it.first().agent.id }) { group ->
                 val copy = group.first()
                 val agent = copy.agent
                 if (several) CombinedAgent(group) { open(agent.id) }
@@ -300,13 +314,19 @@ internal fun AgentsScreen(machines: List<Machine>, back: (() -> Unit)?, first: S
                         open(agent.id)
                     }
             }
+            if (removed.isNotEmpty()) {
+                item(key = "removed:") { Group("Removed") }
+                items(removed, key = { "removed:${it.first().agent.id}" }) { group ->
+                    RemovedAgent(group, several) { open(group.first().agent.id) }
+                }
+            }
         }
     }
 }
 
 @Composable
 private fun CombinedAgent(copies: List<AgentCopy>, open: () -> Unit) {
-    val agent = copies.first().agent
+    val agent = copies.shownAgent()
     Row(
         Modifier.fillMaxWidth()
             .clickable(role = Role.Button, onClick = open)

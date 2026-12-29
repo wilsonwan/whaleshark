@@ -99,8 +99,9 @@ internal class Meetings(private val kept: Kept) {
     }
 
     /**
-     * Notes what differs between here and a computer met now. Call it before the device takes any
-     * of the computer's settings. [wins] says whether one of them replaces the one here.
+     * Notes what differs between here and a computer met now, but not the names and colours of
+     * agents, which no computer has for itself. Call it before the device takes any of the
+     * computer's settings. [wins] says whether one of them replaces the one here.
      */
     fun note(
         computer: String,
@@ -110,7 +111,9 @@ internal class Meetings(private val kept: Kept) {
     ) {
         val differing = settings.filter { setting ->
             val mine = kept[setting.name]?.value
-            ServerSettingName.of(setting.name)?.followed != null &&
+            val followed = ServerSettingName.of(setting.name)?.followed
+            followed != null &&
+                followed != FollowedSetting.AGENT_DETAILS &&
                 isMet(setting) &&
                 mine != null &&
                 !mine.removed &&

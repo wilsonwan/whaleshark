@@ -101,8 +101,9 @@ export function createMeetings(kept: Kept, storage: () => Storage) {
 
   return {
     /**
-     * Notes what differs between here and a computer met now. Call it before the app takes any of
-     * the computer's settings. `wins` says whether one of them replaces the one here.
+     * Notes what differs between here and a computer met now, but not the names and colours of
+     * agents, which no computer has for itself. Call it before the app takes any of the computer's
+     * settings. `wins` says whether one of them replaces the one here.
      */
     note(
       computer: string,
@@ -116,6 +117,7 @@ export function createMeetings(kept: Kept, storage: () => Storage) {
         return (
           own &&
           isFollowedSetting(own.setting) &&
+          own.setting !== "agentDetails" &&
           isMet(setting) &&
           mine !== null &&
           setting.value !== null &&

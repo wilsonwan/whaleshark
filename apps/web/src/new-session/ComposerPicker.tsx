@@ -67,7 +67,7 @@ import type { AgentChoice } from "./starting";
 export const sessionAgentLabel = "Each session's agent";
 
 function agentName(agent: Agent) {
-  return agent.id === "copilot" ? "GitHub Copilot" : agent.name;
+  return agent.id === "copilot" && agent.usualName === undefined ? "GitHub Copilot" : agent.name;
 }
 
 const iconButton =

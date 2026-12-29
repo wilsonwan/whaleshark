@@ -224,6 +224,7 @@ private val followedNames =
         FollowedSetting.PRICE_OVERRIDES to "prices",
         FollowedSetting.ONLY_MODELS to "models shown",
         FollowedSetting.AGENT_PREFERENCES to "models shown",
+        FollowedSetting.AGENT_DETAILS to "names and colours of agents",
     )
 
 @Composable

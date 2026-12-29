@@ -396,6 +396,8 @@ export interface SessionsOptions {
   /** The environment an agent's process starts with. It never rejects. */
   environment: () => Promise<AgentEnvironment>;
   removedAgent?: (agent: string) => string | undefined;
+  /** The name a person gave the agent. */
+  ownAgentName?: (agent: string) => string | undefined;
   /** The environment variables set for an agent in its preferences. It may throw to refuse a start. */
   variables?: (agent: string) => AgentVariableValues;
   /**
@@ -5119,7 +5121,10 @@ export class Sessions implements ToolSessions {
         return {};
       }
       const seq = live.timeline.seq;
-      const previousName = this.#findAdapter(old)?.name;
+      const usualName = (id: string) => this.#findAdapter(id)?.name;
+      const shownName = (id: string) =>
+        usualName(id) && (this.#options.ownAgentName?.(id) ?? usualName(id));
+      const previousName = shownName(old);
       const removedName = previousName ? undefined : this.#options.removedAgent?.(old);
       const from = {
         id: old,
@@ -5128,7 +5133,10 @@ export class Sessions implements ToolSessions {
           maxAgentTextLength,
         ),
       };
-      const to = { id: agent, name: cutString(adapter.name, maxAgentTextLength) };
+      const to = {
+        id: agent,
+        name: cutString(shownName(agent) ?? adapter.name, maxAgentTextLength),
+      };
       let record;
       try {
         active();
@@ -5137,7 +5145,7 @@ export class Sessions implements ToolSessions {
         record =
           giveSummary === false
             ? { handover: noHandover, leftOut: 0, kept: 0 }
-            : buildHandover(this.#store, session, live.secrets);
+            : buildHandover(this.#store, session, live.secrets, usualName);
       } catch (error) {
         active();
         if (isStorageError(error)) throw error;
