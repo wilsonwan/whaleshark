@@ -9,6 +9,7 @@ import {
   type MissionPart,
   type MissionThread,
 } from "@whaleshark/protocol";
+import { z } from "zod";
 import type { AwayThreadsHook, AwayWork, LinkedComputer } from "../computer-links/away-work.ts";
 import { AwayStore, isWorking, type AwaySessionRow } from "../computer-links/away-store.ts";
 import type { News } from "../computer-links/wire.ts";
@@ -110,6 +111,22 @@ const placeOf = ({ computer, name, id }: AwayThread) => ({
 
 const waits = ({ state }: News) => state === "needs-you";
 
+const historySchema = z.object({
+  items: z.array(z.object({ seq: z.int(), kind: z.string(), from: z.unknown().optional() })),
+});
+
+function showsLaterTurn(text: string, starterEnd: number | undefined): boolean | undefined {
+  const items = historySchema.safeParse(JSON.parse(text)).data?.items;
+  if (!items) return undefined;
+  if (starterEnd !== undefined)
+    return items.some(
+      ({ seq, kind }) =>
+        seq > starterEnd && (kind === "user" || kind === "agent" || kind === "turn-end"),
+    );
+  const message = items.findLast(({ kind }) => kind === "user");
+  return message && message.from === undefined;
+}
+
 const withoutStop = /[.\s]+$/u;
 
 /** The refusal in the answer of another computer, which has its code in front. */
@@ -148,8 +165,6 @@ export class AwayThreads implements AwayThreadsHook {
       else this.neverBegan(startId!, true);
     }
   }
-
-  // What is stored.
 
   #read(where: string, ...values: (string | number | null)[]): AwayThread[] {
     return this.#host.db
@@ -217,8 +232,6 @@ export class AwayThreads implements AwayThreadsHook {
       part,
     );
   }
-
-  // How they stand.
 
   #works({ id, startId }: AwayThread): boolean {
     if (startId !== null) return true;
@@ -301,8 +314,6 @@ export class AwayThreads implements AwayThreadsHook {
       return goesOn(session) && !on.unreachable && !this.#isDone(thread) ? thread.part : [];
     });
   }
-
-  // Starting one.
 
   /** The computer that a thread is to run on. Undefined when it is this one. */
   computerFor(wanted: string): LinkedComputer | undefined {
@@ -446,8 +457,6 @@ export class AwayThreads implements AwayThreadsHook {
     changed(mission, [key], true);
   }
 
-  // What comes of them.
-
   changed(row: AwaySessionRow, news: News): boolean {
     const thread = this.#with(row.id);
     if (!thread) return false;
@@ -460,19 +469,27 @@ export class AwayThreads implements AwayThreadsHook {
     if (hasAsked) this.#set(thread, { asked_at: news.request ? clock.now() : null });
     const stopPending = thread.stops && !this.#stopping.has(row.id);
     if (stopPending && waits(news)) this.#set(thread, { cut_at: null, cut_told_at: null });
-    const lastTurn = news.starterTurn?.ended?.turn;
+    const starterEnd = news.starterTurn?.ended;
+    const starterEnded =
+      starterEnd !== undefined && starterEnd.turn !== before.starterTurn?.ended?.turn;
+    const anotherTurn =
+      starterEnded &&
+      before.starterTurn?.runs &&
+      (news.state !== starterEnd.state ||
+        (news.report !== undefined &&
+          starterEnd.report !== undefined &&
+          news.report !== starterEnd.report));
     const ended = !works && (wasWorking || (news.at > before.at && news.state !== "idle"));
     const started = works
-      ? !wasWorking ||
-        news.at > before.at ||
-        (lastTurn !== undefined && lastTurn !== before.starterTurn?.ended?.turn)
-      : ended && !wasWorking;
+      ? !wasWorking || news.at > before.at || starterEnded
+      : ended && (!wasWorking || anotherTurn);
     if (started) {
       if (works && !thread.stops) this.#set(thread, { cut_at: null, cut_told_at: null });
       forgetEnd(mission, row.id);
       if (this.#isDone(thread) && !isPutAway(mission))
         reopen(mission, part, isStarting(mission, part) ? "coordinator" : "message");
-    }
+    } else if (ended && before.hops !== news.hops && !isPutAway(mission) && this.#isDone(thread))
+      this.#host.background(this.#checkLastMessage(thread, row, news));
     if (hasAsked && !news.request) store.forgetStand(mission, row.id);
     if (!isPutAway(mission)) {
       if (news.request && hasAsked)
@@ -503,6 +520,24 @@ export class AwayThreads implements AwayThreadsHook {
     }
     changed(mission, [part], started || ended);
     return true;
+  }
+
+  async #checkLastMessage({ mission, part }: AwayThread, row: AwaySessionRow, news: News) {
+    const { store, reopen } = this.#host;
+    const resolved = store.thread(mission, part)?.resolvedAt;
+    const signal = new AbortController().signal;
+    const result = await this.#ask(row.starter, row.id, "session_read", signal, { itemChars: 200 });
+    const later =
+      "text" in result ? showsLaterTurn(result.text, news.starterTurn?.ended?.turn) : undefined;
+    const shouldReopen = later ?? news.state === "error";
+    if (!shouldReopen) return;
+    const now = this.#sessions.get(row.id)?.news;
+    if (
+      now?.at === news.at &&
+      now.state === news.state &&
+      store.thread(mission, part)?.resolvedAt === resolved
+    )
+      reopen(mission, part, "message");
   }
 
   ended(row: AwaySessionRow, why: string): boolean {
@@ -577,8 +612,6 @@ export class AwayThreads implements AwayThreadsHook {
           ),
         );
   }
-
-  // Writing to one.
 
   #message(thread: AwayThread, text: string) {
     const mission = this.#host.store.get(thread.mission);
@@ -685,8 +718,6 @@ export class AwayThreads implements AwayThreadsHook {
   ) {
     return this.#work!.askThread(readAwaySession(id)!, caller, tool, input, signal);
   }
-
-  // Pausing and archiving.
 
   /**
    * Asks each computer to stop what works there, now or when it can be reached again. In a pause,

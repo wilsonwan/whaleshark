@@ -15,6 +15,7 @@ import {
   approval,
   begin,
   definition,
+  fail,
   failed,
   holdNextSession,
   launchPart,
@@ -516,6 +517,88 @@ test.each(["done", "failed"] as const)(
     expect(await h.news()).toEqual([]);
   },
 );
+
+test.each([
+  { older: false, restarts: false, fails: true },
+  { older: true, restarts: false, fails: true },
+  { older: true, restarts: false, fails: true, lost: true },
+  { older: false, restarts: true, fails: true },
+  { older: true, restarts: true, fails: true },
+  { older: false, restarts: false, fails: false },
+])(
+  "only a second turn on Desk reopens a thread resolved while working offline: %o",
+  async ({ older, restarts, fails, lost = false }) => {
+    let h = await world();
+    h.link.hidesTurns = older;
+    if (older) h.link.claim = ({ hearsTurns: _, ...claim }) => claim;
+    const first = await h.start("Prices");
+    const { part, session } = await h.start("Tests");
+    h.breaks();
+    await h.lamp.wake(awayMs);
+    await h.lamp.result(
+      "mission_resolve",
+      { threads: [first.part, part], resolved: true },
+      h.chief,
+    );
+    expect((await h.thread(part)).state).toBe("resolved");
+    h.desk.clock.advance(awayMs);
+    await fail(h.desk, first.session);
+    await h.desk.end(session, "Tests passed");
+    h.desk.sessions.send({ session, text: "Run the tests again" });
+    await settle();
+    const report = fails ? "The second run failed" : "Tests passed";
+    h.desk.say(session, report);
+    h.desk.report(session, fails ? failed : { type: "turn-ended", outcome: "done" });
+    await settle();
+    if (restarts) h = await restarted(h);
+    h.link.hidesTurns = older;
+    h.link.isAnswerLost = lost;
+    h.comesBack();
+    await settle();
+    if (!older && !restarts && fails)
+      expect(h.link.asked.map(({ tool }) => tool)).not.toContain("session_read");
+    expect((await h.thread(first.part)).state).toBe("resolved");
+    expect(await h.thread(part)).toMatchObject({
+      state: fails ? "waiting" : "idle",
+      resolvedAt: null,
+    });
+    expect(await h.needsYou()).toBe(fails ? 1 : 0);
+    expect(await h.news()).toEqual([expect.stringContaining(report)]);
+    h.link.isAnswerLost = false;
+    h.breaks();
+    h.comesBack();
+    expect(await h.news()).toEqual([]);
+  },
+);
+
+test("a late answer about turns on Desk cannot undo a newer resolution", async () => {
+  const h = await world();
+  const { part, session } = await h.start();
+  const resolve = (resolved: boolean) =>
+    h.lamp.result("mission_resolve", { threads: [part], resolved }, h.chief);
+  h.breaks();
+  await h.lamp.wake(awayMs);
+  await resolve(true);
+  await h.desk.end(session);
+  h.desk.sessions.send({ session, text: "Try again" });
+  await settle();
+  await h.desk.end(session);
+  let release!: () => void;
+  const waiting = new Promise<void>((resolve) => (release = resolve));
+  h.link.answer = async (answer) => {
+    await waiting;
+    return answer;
+  };
+  h.comesBack();
+  await settle();
+  expect(h.link.asked.at(-1)?.tool).toBe("session_read");
+  h.lamp.clock.advance(1000);
+  await resolve(false);
+  await resolve(true);
+  release();
+  await settle();
+  expect((await h.thread(part)).state).toBe("resolved");
+});
 
 test("an idle session seen before Desk takes the first message is still starting", async () => {
   const h = await world();
