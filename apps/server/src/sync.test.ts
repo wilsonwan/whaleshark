@@ -135,6 +135,7 @@ describe("on the real server", () => {
           agentAnswerScope: "started",
           agentPreferences: {},
           onlyModels: {},
+          agentDetails: {},
           onlyHere: [],
           quickReplies: {},
           usageSources: {},

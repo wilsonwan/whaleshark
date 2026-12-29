@@ -1211,6 +1211,10 @@ const settings = (seq: number, defaultPermissionMode: string, defaultProjectTrus
     updateByItself: true,
     priceOverrides,
     usageSources: { fake: true, codex: false },
+    agentDetails: {
+      fake: { name: "Night shift", colour: "#7757dc" },
+      codex: { colour: "#2e9457", removed: true },
+    },
   },
 });
 
@@ -3221,7 +3225,21 @@ const agentsList = {
   result: [
     {
       agents: [
-        { id: "claudecode", name: "Claude Code", state: "ready", version: "2.1.4", message: null },
+        {
+          id: "claudecode",
+          name: "Claude Code",
+          state: "ready",
+          version: "2.1.4",
+          message: null,
+        },
+        {
+          id: "copilot",
+          name: "Night shift",
+          usualName: "GitHub Copilot",
+          state: "ready",
+          version: "1.0.4",
+          message: null,
+        },
         {
           id: "codex",
           name: "Codex",
@@ -3711,6 +3729,12 @@ const settingsUpdate = {
     { updateByItself: false },
     { onlyModels: { fake: ["fake-small", "fake-large"], other: [] } },
     { onlyModels: {} },
+    {
+      agentPreferences: { codex: { off: true } },
+      agentDetails: { codex: { name: "Second pair of eyes", colour: "#1c9488", removed: true } },
+      changed: { agentPreferences: ["codex/off"], agentDetails: ["codex"] },
+    },
+    { agentDetails: {} },
     {
       usageSources: { claudecode: true, pi: false },
       changed: { usageSources: ["claudecode", "pi"] },

@@ -196,13 +196,14 @@ test("usage.sources only looks whether there is something to read", async () => 
     settings: {
       agentPreferences: { codex: { off: true }, pi: { off: true } },
       usageSources: { pi: true },
+      agentDetails: { grok: { name: "Reef" } },
     },
     history: native,
     check: async ({ id }) => ({ state: states[id] ?? "ready" }),
   });
   expect(sources).toEqual({
     agents: [
-      { agent: "grok", name: "Agent grok", history: false, limits: true },
+      { agent: "grok", name: "Reef", history: false, limits: true },
       { agent: "claudecode", name: "Agent claudecode", history: true, limits: false },
       { agent: "antigravity", name: "Agent antigravity", history: true, limits: false },
       { agent: "opencode", name: "Agent opencode", history: true, limits: true },

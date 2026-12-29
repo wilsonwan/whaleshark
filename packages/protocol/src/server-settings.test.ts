@@ -8,6 +8,7 @@ import {
   splitServerSettingName,
   type FollowedSetting,
 } from "./server-settings.ts";
+import { agentDetailsSchema, maxDetailedAgents } from "./agent-details.ts";
 import type { SettingsValues } from "./settings.ts";
 
 const price = { agent: null, model: "Large", input: 1, output: 2, cacheRead: 0, cacheWrite: 0 };
@@ -27,6 +28,11 @@ const values: Pick<SettingsValues, FollowedSetting> = {
   onlyModels: { fake: ["b", "a"], other: [] },
   agentPreferences: {
     fake: { hidden: ["x"], order: ["b"], added: [{ id: "a/b" }, { id: "c", name: "C" }] },
+  },
+  agentDetails: {
+    fake: { name: "Night shift", colour: "#7757dc", removed: true },
+    other: { removed: true },
+    third: { colour: "#d14343" },
   },
 };
 
@@ -56,6 +62,63 @@ test("entries that make no sense are left out", () => {
   expect(
     settingOfParts("onlyModels", new Map<string, unknown>([["not an id", ["a"]]]), {}),
   ).toEqual({});
+});
+
+test("the name and colour of an agent travel, and that it was removed stays", () => {
+  const parts = partsOfSetting("agentDetails", values.agentDetails);
+  expect([...parts]).toEqual([
+    ["fake", { name: "Night shift", colour: "#7757dc" }],
+    ["third", { colour: "#d14343" }],
+  ]);
+  const now = {
+    second: { removed: true as const },
+    third: { name: "Old", removed: true as const },
+    gone: { name: "Gone" },
+  };
+  expect(settingOfParts("agentDetails", parts, now)).toEqual({
+    fake: { name: "Night shift", colour: "#7757dc" },
+    second: { removed: true },
+    third: { colour: "#d14343", removed: true },
+  });
+  const later = new Map<string, unknown>([
+    ["fake", { name: "Night shift", colour: "#7757dc", icon: "moon", removed: true }],
+    ["other", { icon: "moon" }],
+    ["third", { colour: "Red" }],
+  ]);
+  expect(settingOfParts("agentDetails", later, {})).toEqual({
+    fake: { name: "Night shift", colour: "#7757dc" },
+  });
+});
+
+test("the most agents fit, also with those that another computer names", () => {
+  const agents = (letter: string) =>
+    Object.fromEntries(
+      Array.from({ length: maxDetailedAgents }, (_, index) => [letter + index, { name: letter }]),
+    );
+  const parts = partsOfSetting("agentDetails", { ...agents("a"), ...agents("b") });
+  const value = settingOfParts("agentDetails", parts, agents("b"));
+  expect(Object.keys(value as object).sort()).toEqual(Object.keys(agents("b")).sort());
+});
+
+test("a reader of the details of agents ignores what it does not know and refuses the rest", () => {
+  const read = (own: object) => agentDetailsSchema.safeParse({ fake: own });
+  expect(read({ name: "Night shift", icon: "moon" }).data).toEqual({
+    fake: { name: "Night shift" },
+  });
+  expect(read({ icon: "moon" }).data).toEqual({});
+  expect(read({ name: "🐋".repeat(40) }).success).toBe(true);
+  for (const name of ["", " Fake", "Fake ", "Fa\nke", "a".repeat(41), "\u00a0Fake"])
+    expect(read({ name }).success, JSON.stringify(name)).toBe(false);
+  for (const colour of ["", "red", "#D14343", "#d14", "d14343", "#d14343ff"])
+    expect(read({ colour }).success, colour).toBe(false);
+  expect(read({ removed: false }).success).toBe(false);
+  const many = Array.from({ length: maxDetailedAgents + 1 }, (_, index) => ["a" + index, {}]);
+  expect(agentDetailsSchema.safeParse(Object.fromEntries(many)).success).toBe(false);
+  const long = Array.from({ length: maxDetailedAgents }, (_, index) => [
+    "a" + index,
+    { name: "🐋".repeat(40) },
+  ]);
+  expect(agentDetailsSchema.safeParse(Object.fromEntries(long)).success).toBe(false);
 });
 
 test("a name says which setting and part it is of", () => {

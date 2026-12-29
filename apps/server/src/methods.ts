@@ -627,6 +627,20 @@ function serverHandlers(
     limits.forget(agent);
     setups.modelsChanged(agent);
   }
+  const ownName = (agent: string) => settings.values.agentDetails?.[agent]?.name;
+  const usualName = (id: string) => options.adapters.find((adapter) => adapter.id === id)?.name;
+  const wasRemoved = (agent: string) =>
+    settings.values.agentDetails?.[agent]?.removed === true &&
+    settings.values.agentPreferences?.[agent]?.off === true;
+  const agentsByUsualName = async (): Promise<Result<"agents.list">> => ({
+    agents: (await checks.list()).map((agent) =>
+      custom.describe(
+        agent,
+        settings.values.agentPreferences?.[agent.id]?.env?.map(({ name }) => name) ?? [],
+      ),
+    ),
+    removed: custom.removed(),
+  });
   function refuseTurnedOff(agent: string) {
     if (settings.values.agentPreferences?.[agent]?.off === true)
       throw new ActionError(errorCode.agentUnavailable, turnedOffText);
@@ -718,6 +732,7 @@ function serverHandlers(
         signal: AbortSignal.any([stopCli.signal, AbortSignal.timeout(20000)]),
       };
     },
+    ownName,
   );
   const attachments = new Attachments({
     db: parts.db,
@@ -734,7 +749,7 @@ function serverHandlers(
     schedules,
     missions,
     projects,
-    agents: conversation()["agents.list"],
+    agents: agentsByUsualName,
     models: conversation()["agents.models"],
     start: conversation()["sessions.start"],
     send: conversation()["sessions.send"],
@@ -770,6 +785,7 @@ function serverHandlers(
   let folderFiles: FolderFiles | undefined;
   const sessions: Sessions = new Sessions({
     removedAgent: (id) => custom.removedName(id),
+    ownAgentName: ownName,
     restoreFolder: (id) => restorePrivateFolder(projects.get(id)),
     moves: {
       preflight: (project, signal, started) => moves.preflight(project, signal, started),
@@ -1449,7 +1465,8 @@ function serverHandlers(
   };
   const packing = options.movePacking?.({
     choose,
-    agentName: (id) => options.adapters.find((adapter) => adapter.id === id)?.name,
+    agentName: (id) => ownName(id) ?? usualName(id),
+    usualAgentName: usualName,
     log: parts.log,
     git: pointsGit,
     db: parts.db,
@@ -1538,6 +1555,7 @@ function serverHandlers(
     db: parts.db,
     adapters: options.adapters,
     enabled: () => settings.values.updateAgents === true,
+    removed: wasRemoved,
     signInEnvironment,
     limits,
     models,
@@ -1909,28 +1927,38 @@ function serverHandlers(
           errorCode.invalidParams,
           "Stop the running turn before removing this agent.",
         );
-      return custom.change(params, env, variables, (id) => {
-        if (params.action === "remove") {
-          const agentPreferences = { ...settings.values.agentPreferences };
-          delete agentPreferences[id];
-          settings.update("person", {
-            agentPreferences,
-            ...(settings.values.newSessionAgent?.agent === id && { newSessionAgent: null }),
-          });
-        }
-        recheck(id);
-        reopenAgentSessions(id);
-      });
+      return custom.change(
+        params,
+        env,
+        variables,
+        (id) => {
+          if (params.action === "remove") {
+            const agentPreferences = { ...settings.values.agentPreferences };
+            delete agentPreferences[id];
+            const agentDetails = { ...settings.values.agentDetails };
+            delete agentDetails[id];
+            settings.update("person", {
+              agentPreferences,
+              agentDetails,
+              ...(settings.values.newSessionAgent?.agent === id && { newSessionAgent: null }),
+            });
+          }
+          recheck(id);
+          reopenAgentSessions(id);
+        },
+        ownName,
+      );
     },
-    "agents.list": async () => ({
-      agents: (await checks.list()).map((agent) =>
-        custom.describe(
-          agent,
-          settings.values.agentPreferences?.[agent.id]?.env?.map(({ name }) => name) ?? [],
-        ),
-      ),
-      removed: custom.removed(),
-    }),
+    "agents.list": async () => {
+      const { agents, removed } = await agentsByUsualName();
+      return {
+        agents: agents.map((agent) => {
+          const name = ownName(agent.id);
+          return name ? { ...agent, name, usualName: agent.name } : agent;
+        }),
+        removed,
+      };
+    },
     "agents.models": async (params) => ({
       models: await models.list(sessions.adapter(params.agent), params.refresh),
     }),

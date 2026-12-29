@@ -153,7 +153,12 @@ test("continue a terminal transcript once, keeping its messages and resume id", 
   const { conversations } = await list();
   expect(conversations).toMatchObject([{ agent: "claudecode", folder, title: "Find the tide" }]);
   expect(JSON.stringify(conversations)).not.toContain(dir);
+  await client.client.call("settings.update", {
+    agentDetails: { claudecode: { name: "Reef" } },
+    changed: { agentDetails: ["claudecode"] },
+  });
   const again = (await list()).conversations[0]!;
+  expect([conversations[0]!.name, again.name]).toEqual(["Claude Code", "Reef"]);
   expect(again.key).toBeTruthy();
   expect(again.key).toBe(conversations[0]!.key);
   expect(again.id).not.toBe(conversations[0]!.id);

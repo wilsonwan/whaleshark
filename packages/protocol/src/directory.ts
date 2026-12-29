@@ -2,6 +2,7 @@ import { entityIdSchema, linkWordSchema, maxEntityIdLength, missionIdSchema } fr
 import { sessionMoveSchema } from "./session-move.ts";
 import { mcpDirectorySchema } from "./mcp.ts";
 import { agentVariablesSchema } from "./agent-variables.ts";
+import { agentDetailsSchema } from "./agent-details.ts";
 import { agentIdSchema, agentText } from "./agent-identity.ts";
 import { folderCommandsSchema } from "./folder-commands.ts";
 import { z } from "zod";
@@ -810,6 +811,8 @@ export const entityKinds = {
       agentPreferences: agentPreferencesSchema.optional(),
       /** Absent from older servers. */
       onlyModels: onlyModelsSchema.optional(),
+      /** Absent from older servers. */
+      agentDetails: agentDetailsSchema.optional(),
       /**
        * The settings that follow the person and have a value for this computer only. Absent from
        * older servers, whose settings do not follow.

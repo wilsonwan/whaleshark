@@ -237,7 +237,9 @@ export function cliConversations(
   ) => { locations: Map<string, CliOptions["env"]>; forFolder: (path: string) => string },
   checkFolder: (folder: string) => Promise<string>,
   check: (adapter: AgentAdapter, choice?: Choice) => Promise<CliOptions>,
+  ownName: (agent: string) => string | undefined,
 ) {
+  const nameOf = ({ id, name }: AgentAdapter) => ownName(id) ?? name;
   const command = (adapter: AgentAdapter) => adapter.cliCommand ?? adapter.id;
   const choices = new Map<string, Choice>();
   const owned = db.prepare(
@@ -295,7 +297,10 @@ export function cliConversations(
           return results;
         }),
     );
-    const notices = Array.from(problems, ([{ name }, reason]) => ({ name, reason }));
+    const notices = Array.from(problems, ([adapter, reason]) => ({
+      name: nameOf(adapter),
+      reason,
+    }));
     const programs = await cliProcesses(
       groups.flatMap((group) => {
         const unchecked = group.find(({ row }) => row.active === undefined);
@@ -346,7 +351,7 @@ export function cliConversations(
               .update(JSON.stringify([key, scope, folder, path]))
               .digest("base64url"),
             agent: adapter.id,
-            name: adapter.name,
+            name: nameOf(adapter),
             folder: path,
             title,
             updated,

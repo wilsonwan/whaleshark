@@ -3,6 +3,7 @@ export * from "./away-sessions.ts";
 export * from "./access.ts";
 export * from "./access-examples.ts";
 export * from "./agents.ts";
+export * from "./agent-details.ts";
 export * from "./agent-variables.ts";
 export * from "./build-files.ts";
 export * from "./builds.ts";

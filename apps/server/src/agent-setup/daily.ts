@@ -25,6 +25,8 @@ interface Options {
   clock: SessionClock;
   adapters: readonly AgentAdapter[];
   enabled: () => boolean;
+  /** Whether the person took the agent out of the list. */
+  removed: (agent: string) => boolean;
   busy: () => boolean;
   attempt: (agent: string) => Promise<boolean>;
 }
@@ -105,20 +107,18 @@ export class DailyUpdates {
   async #check() {
     this.#running = true;
     try {
-      const { clock, adapters, attempt } = this.#options;
+      const { clock, adapters, attempt, removed } = this.#options;
+      const updates = (a: AgentAdapter) => !!a.setup?.install?.command && !removed(a.id);
       if (!this.idle) return;
       if (!this.#history.remaining.length) {
         this.#history.last = clock.now();
-        this.#history.remaining = adapters
-          .filter((a) => a.setup?.install?.command)
-          .map((a) => a.id);
+        this.#history.remaining = adapters.filter(updates).map((a) => a.id);
         this.#save();
       }
       while (this.#history.remaining.length && this.idle) {
         const agent = this.#history.remaining[0]!;
         const started =
-          adapters.some((a) => a.id === agent && a.setup?.install?.command) &&
-          (await attempt(agent));
+          adapters.some((a) => a.id === agent && updates(a)) && (await attempt(agent));
         if (!started && !this.idle) return;
         this.#history.remaining.shift();
         this.#save();

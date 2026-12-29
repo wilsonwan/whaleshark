@@ -160,7 +160,8 @@ const price = { agent: null, model: "Large", input: 1, output: 2, cacheRead: 0, 
 export const settingOfPartsExamples: readonly {
   setting: FollowedSetting;
   parts: Readonly<Record<string, unknown>>;
-  preferences?: Readonly<Record<string, object>>;
+  /** What the server has before, or none. */
+  now?: Readonly<Record<string, object>>;
   value: unknown;
 }[] = [
   { setting: "branchPrefix", parts: { "": "feat/" }, value: "feat/" },
@@ -172,9 +173,24 @@ export const settingOfPartsExamples: readonly {
   },
   { setting: "onlyModels", parts: { fake: ["b", "a"] }, value: { fake: ["b", "a"] } },
   {
+    setting: "agentDetails",
+    parts: {
+      codex: { name: "Second", colour: "#3a6fe0", later: 1 },
+      fake: { name: "First" },
+      bad: { colour: "blue" },
+      none: { removed: true },
+      "fake/x": { name: "Other" },
+    },
+    now: { fake: { colour: "#d14343", removed: true }, other: { name: "Gone" } },
+    value: {
+      fake: { name: "First", removed: true },
+      codex: { name: "Second", colour: "#3a6fe0" },
+    },
+  },
+  {
     setting: "agentPreferences",
     parts: { fake: { hidden: ["b"] }, "fake/a/new": { name: "New" }, "other/x": {} },
-    preferences: {
+    now: {
       fake: { off: true, hidden: ["a"], order: ["a"], startWith: "a", env: [] },
       third: { hidden: ["c"] },
     },

@@ -34,6 +34,7 @@ interface Options {
   db: DatabaseSync;
   adapters: readonly AgentAdapter[];
   enabled: () => boolean;
+  removed: (agent: string) => boolean;
   sessions: Pick<Sessions, "adapter" | "hasRunningTurn" | "reopenAgents">;
   checks: Pick<AgentChecks, "get" | "forget" | "saw">;
   signInEnvironment: SignInEnvironment;
