@@ -92,7 +92,7 @@ export function SideConversation({
   }, [scroller, asked, newest, view.timeline, feed, place]);
   const [target, setTarget] = useTarget();
   const { quoteAction } = useQuoteAction(chat, view);
-  const retryArrival = useArrival(chat, view, loadTo, false, (seq) => {
+  const retryArrival = useArrival(chat, view, loadTo, {}, (seq) => {
     const row = scroller?.querySelector<HTMLElement>(`[data-seq="${seq}"]`);
     if (!row || !scroller) return;
     scroller.scrollTop +=

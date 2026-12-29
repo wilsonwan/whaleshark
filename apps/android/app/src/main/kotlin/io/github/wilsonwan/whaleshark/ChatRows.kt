@@ -20,6 +20,8 @@ internal data class ChatView(
     val older: Boolean = false,
     /** The first item from which on none is missing. */
     val boundary: Long? = null,
+    /** Whether the chat with a coordinator shows what it thinks and does. */
+    val steps: Boolean = true,
 )
 
 private const val LONG_PAUSE = 3_600_000L
@@ -43,6 +45,7 @@ internal fun List<ConversationRow>.asChat(
     val whole = if (near.firstOrNull()?.part == RowPart.EARLIER) from(0) else near
     return near
         .withFirstStarted(this, view)
+        .run { if (view.steps) this else withoutSteps() }
         .opened(view)
         .withMarks(view, timed(view), whole)
         .withNews(view.opened)

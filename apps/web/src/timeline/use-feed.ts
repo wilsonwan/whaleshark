@@ -1,13 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { capabilitiesOf, useCapabilities } from "../new-session/agents";
 import { useConnection, useSource, type SessionSource, type Session } from "../sessions";
-import { openFeed, type Feed, type FeedView } from "./feed";
+import { commandFailed, openFeed, type Feed, type FeedView } from "./feed";
 import { emptyTimeline, type HeldTimeline } from "./merge";
 import type { SubagentItem } from "./model";
 
 const announcementsKept = 3;
 
-export function useFeed(session: string) {
+export function useFeed(session: string, hidesSteps = false) {
   const source = useSource();
   const [held, setHeld] = useState<{
     source: SessionSource;
@@ -17,11 +17,19 @@ export function useFeed(session: string) {
   } | null>(null);
   const [said, setSaid] = useState<ReadonlyArray<{ key: number; text: string }>>([]);
 
+  const isSilent = useRef(hidesSteps);
+  useLayoutEffect(() => {
+    if (hidesSteps && !isSilent.current)
+      setSaid((list) => list.filter(({ text }) => text !== commandFailed));
+    isSilent.current = hidesSteps;
+  }, [hidesSteps]);
+
   useEffect(() => {
     let key = 0;
     const opened = openFeed(source, session, {
       announce: (text) =>
         setSaid((list) => [...list, { key: ++key, text }].slice(-announcementsKept)),
+      hidesSteps: () => isSilent.current,
     });
     const update = () => setHeld({ source, session, feed: opened, view: opened.getView() });
     const unsubscribe = opened.subscribe(update);

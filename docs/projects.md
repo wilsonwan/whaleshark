@@ -218,6 +218,11 @@ A project opens as a chat with its coordinator. You can write to it at any time.
 sessions are one grey line. Press it to read them. On your phone it reads, for example, "3 sessions
 reported · 2 parts merged".
 
+The chat shows what you and the coordinator say, not each step it takes. To see the steps too, turn on
+**Show the steps** in the menu of the chat. The choice is for the chats of all projects on that
+computer or phone. When something did not work and the coordinator did not get it done afterwards, a
+grey sentence says so, such as "A thread could not be started." Press it to see what happened.
+
 The chat also has a line for each thread that the coordinator starts or writes to. On a computer, the
 line shows how the thread stands now, and a press opens it. See
 [threads in the chat](#threads-in-the-chat). What waits for you stands there too, as a card that you
@@ -619,7 +624,8 @@ its line is darker than the others.
   more** to see all of them.
 - **Above a message**: the message is about these threads. For one thread, the arrow behind the line
   shows what it reported. For several, the line says how many, such as **3 threads**. Press it for a
-  line for each thread, and then the reports and the steps of the coordinator.
+  line for each thread, and then the reports. The steps of the coordinator stand there too while
+  **Show the steps** is on.
 - **By itself**: the coordinator said nothing about it. Reports then stand in one line, such as
   "3 threads reported · 2 parts merged".
 

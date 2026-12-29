@@ -74,6 +74,7 @@ internal fun QuietLine(
     problem: Boolean = false,
     endsWithPath: Boolean = false,
     opened: Boolean? = null,
+    lines: Int = lineLimit,
     end: @Composable RowScope.() -> Unit = {},
     open: (() -> Unit)?,
 ) {
@@ -100,8 +101,8 @@ internal fun QuietLine(
             Modifier.weight(1f, fill = false),
             color = if (problem) MaterialTheme.colorScheme.error else muted,
             inlineContent = marks,
-            maxLines = lineLimit,
-            overflow = cutOf(endsWithPath),
+            maxLines = lines,
+            overflow = cutOf(endsWithPath, lines),
             style = quietText,
         )
         end()

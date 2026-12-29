@@ -64,24 +64,25 @@ private val places: Map<String, (Around) -> Stand?> =
             },
     )
 
-internal val ConversationRow.endsTurn
+internal val ItemContent.endsTurn
     get() =
-        part == RowPart.ITEM &&
-            when (item.content) {
-                is ItemContent.TurnEnd,
-                is ItemContent.AgentSwitch,
-                is ItemContent.SessionMove -> true
-                else -> false
-            }
+        this is ItemContent.TurnEnd ||
+            this is ItemContent.AgentSwitch ||
+            this is ItemContent.SessionMove
+
+internal val ItemContent.opensTurn
+    get() =
+        when (this) {
+            is ItemContent.User -> startsTurn || news != null
+            is ItemContent.Notice -> startsTurn
+            else -> false
+        }
+
+internal val ConversationRow.endsTurn
+    get() = part == RowPart.ITEM && item.content.endsTurn
 
 private val ConversationRow.opensTurn
-    get() =
-        part == RowPart.ITEM &&
-            when (val content = item.content) {
-                is ItemContent.User -> content.startsTurn || content.news != null
-                is ItemContent.Notice -> content.startsTurn
-                else -> false
-            }
+    get() = part == RowPart.ITEM && item.content.opensTurn
 
 /**
  * The turn of each row by a number, or null outside of one. What comes before the first beginning

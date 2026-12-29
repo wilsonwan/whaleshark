@@ -4,6 +4,10 @@ import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
 
@@ -42,16 +46,22 @@ private val movingKinds =
 
 /**
  * Keeps what is read in the [list] at its place when the first row on the page is gone or moves
- * away from it. The list itself only follows its first row.
+ * away from it. The list itself only follows its first row, and loses it when about a hundred rows
+ * come or go above it. When the [steps] go or come and the first row goes with them, the next one
+ * takes its place.
  */
 @Composable
 internal fun KeepReadingPlace(
     list: LazyListState,
     rows: List<ConversationRow>,
+    steps: Boolean,
     atEnd: () -> Boolean,
 ) {
-    SideEffect(list, rows) {
+    var stood by remember(list) { mutableStateOf(steps) }
+    SideEffect(list, rows, steps) {
         Snapshot.withoutReadObservation {
+            val changed = stood != steps
+            stood = steps
             val first = list.firstVisibleItemIndex
             val seen = list.layoutInfo.visibleItemsInfo.filter { it.index >= first }
             val top = seen.firstOrNull()
@@ -59,6 +69,12 @@ internal fun KeepReadingPlace(
             val places = HashMap<Any, Int>()
             rows.forEachIndexed { index, row -> places[row.key] = index }
             val staying = seen.filter { it.key in places }
+            if (changed) {
+                val next = staying.firstOrNull() ?: return@withoutReadObservation
+                val offset = if (next === top) top.offset else maxOf(top.offset, 0)
+                list.requestScrollToItem(places.getValue(next.key), -offset)
+                return@withoutReadObservation
+            }
             val read =
                 staying.firstOrNull { it.contentType !in movingKinds }
                     ?: staying.firstOrNull()
