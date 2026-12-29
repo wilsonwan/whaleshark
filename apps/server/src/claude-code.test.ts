@@ -248,6 +248,30 @@ test("a rejection inside the event interval and an assistant limit error apply o
   });
 });
 
+test("closing before the SDK spawns a process ends the query and reports one exit", async () => {
+  const stream = new PassThrough({ objectMode: true });
+  const close = vi.fn(() => stream.end());
+  const version = vi
+    .spyOn(versions, "readProgramVersion")
+    .mockResolvedValue(versions.minimumVersions.claudecode);
+  const query = vi.spyOn(sdk, "query").mockReturnValue({
+    [Symbol.asyncIterator]: () => stream[Symbol.asyncIterator](),
+    close,
+  } as unknown as sdk.Query);
+  try {
+    const run = await openSession("auto");
+    const closing = Promise.all([run.session.close(), run.session.close()]);
+    await setImmediate();
+    expect(close).toHaveBeenCalledOnce();
+    await closing;
+    expect(ofType(run, "exited")).toEqual([{ type: "exited", code: null, signal: null }]);
+  } finally {
+    stream.end();
+    query.mockRestore();
+    version.mockRestore();
+  }
+});
+
 test.each(["starts", "refuses", "fails"])("startup waits until Claude Code %s", async (how) => {
   const stream = new PassThrough({ objectMode: true });
   const version = vi

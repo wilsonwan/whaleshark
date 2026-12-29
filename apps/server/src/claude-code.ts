@@ -1108,8 +1108,11 @@ class ClaudeCodeSession implements AdapterSession {
     this.#endPending();
     this.#input.end();
     await this.#agent?.close();
+    // Query.close() discards unread SDK messages, including a final session_writes_lost warning.
+    const drainOutput = this.#exit !== undefined;
+    if (!drainOutput) this.#query.close();
     await this.#finished;
-    this.#query.close();
+    if (drainOutput) this.#query.close();
     this.#output.flush();
   }
 
