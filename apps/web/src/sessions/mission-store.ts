@@ -42,7 +42,7 @@ export const tooOld = "The server on this connection is too old for projects.";
 
 type Edits = NonNullable<Params<"missions.update">["ifUnchanged"]>;
 
-const comparable = (values: Edits, key: keyof Edits) =>
+const comparable = (values: { [Key in keyof Edits]: unknown }, key: keyof Edits) =>
   JSON.stringify(key === "color" ? (values.color ?? "") : values[key]);
 
 /** The missions of one computer. The rows come with the directory, and the rest is read when shown. */
@@ -56,6 +56,7 @@ export function createMissions(request: Request) {
   let hasLooks = false;
   let changesThreads = false;
   let generation = 0;
+  const threads = new Map<string, { seq: number; title: string }>();
   const details = new Map<string, MissionDetail>();
   const failures = new Map<string, string>();
   const reading = new Set<string>();
@@ -92,10 +93,18 @@ export function createMissions(request: Request) {
     if (next !== undefined) for (const id of wanted.keys()) void load(id);
   }
 
+  function applyThread({ id, seq, data }: Extract<Entity, { kind: "mission-thread" }>) {
+    if ((threads.get(id)?.seq ?? 0) >= seq) return;
+    if ("removed" in data) threads.delete(id);
+    else threads.set(id, { seq, title: data.title });
+  }
+
   function apply(entities: readonly Entity[], reset = false) {
     let changed: Map<string, MissionRow> | undefined;
     if (reset && rows.size) changed = new Map();
+    if (reset) threads.clear();
     for (const entity of entities) {
+      if (entity.kind === "mission-thread") applyThread(entity);
       if (entity.kind !== "mission" || !missionIdSchema.safeParse(entity.id).success) continue;
       const before = (changed ?? rows).get(entity.id);
       if (before && before.seq >= entity.seq) continue;
@@ -188,6 +197,8 @@ export function createMissions(request: Request) {
     snapshot: () => snapshot,
     /** The mission as last read, kept while its connection is away. */
     known: (id: string) => details.get(id),
+    /** The title of a thread that the directory tells of. */
+    threadTitle: (part: string) => threads.get(part)?.title,
     failure: (id: string) => failures.get(id),
     retry: (id: string) => void load(id),
     /** Reads the mission now and after each change, until the returned function is called. */

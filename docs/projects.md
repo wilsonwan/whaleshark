@@ -78,6 +78,7 @@ at the end of an entry does the same as pressing it.
   saves it.
 - **Icon and colour** is described below.
 - **Change the project** (S) opens the title, the goal, the folders and the limits.
+- **Notifications** is described in [Choose how much it notifies](#choose-how-much-it-notifies).
 - **Archive the project** (A) puts it away, see [When it is done](#when-it-is-done).
 
 ### Icon and colour

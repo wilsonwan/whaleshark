@@ -956,3 +956,103 @@ test("a project without threads says where they will be", async () => {
   expect(screen.queryByText("No threads yet")).toBeNull();
   expect(screen.queryByRole("searchbox", { name: "Search threads" })).toBeNull();
 });
+
+const noticeRow = () => screen.findByRole("menuitem", { name: /^Notifications/ });
+const levels = () => screen.findAllByRole("menuitemradio");
+const chosen = async () =>
+  (await levels())
+    .filter((level) => level.getAttribute("aria-checked") === "true")
+    .map((level) => level.getAttribute("aria-label"));
+
+/** The menu of the project, whose server sends this level. */
+async function noticeMenu(notify?: string) {
+  const { mission } = friends();
+  const source = friendsSource({
+    missions: [{ ...mission, mission: { ...mission.mission, notify } }],
+  });
+  const { user } = await open({ source });
+  await user.click(await screen.findByRole("button", { name: "Project menu" }));
+  return { user, source, call: vi.spyOn(source.missions!, "call") };
+}
+
+test("the level of notices is chosen with the keys and saved alone", async () => {
+  const { user, call } = await noticeMenu("needs-you");
+  const row = await noticeRow();
+  expect(row.textContent).toBe("NotificationsOnly what needs you");
+  act(() => row.focus());
+  await user.keyboard("{ArrowRight}");
+  const shown = await levels();
+  expect(shown.map((level) => level.getAttribute("aria-label"))).toEqual([
+    "Everything",
+    "Coordinator and what needs you",
+    "Coordinator only",
+    "Only what needs you",
+    "Nothing",
+  ]);
+  const described = document.getElementById(shown[2]!.getAttribute("aria-describedby")!);
+  expect(described?.textContent).toBe("Not when a thread waits for you");
+  expect(await chosen()).toEqual(["Only what needs you"]);
+  await waitFor(() => expect(document.activeElement).toBe(shown[0]));
+  await user.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+  expect(call.mock.calls.filter(([method]) => method === "missions.update")).toEqual([
+    ["missions.update", { id: missionId, notify: "coordinator" }],
+  ]);
+  await waitFor(async () => expect(await chosen()).toEqual(["Coordinator only"]));
+  expect((await noticeRow()).textContent).toBe("NotificationsCoordinator only");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("menuitemradio")).toBeNull());
+});
+
+test("another device changes the level that is shown", async () => {
+  const { user, source } = await noticeMenu("all");
+  await user.click(await noticeRow());
+  expect(await chosen()).toEqual(["Everything"]);
+  await act(async () => {
+    await source.missions!.call("missions.update", { id: missionId, notify: "nothing" });
+  });
+  await waitFor(async () => expect(await chosen()).toEqual(["Nothing"]));
+});
+
+test("a level that could not be saved says so and keeps the old one", async () => {
+  const { user, call } = await noticeMenu("all");
+  call.mockRejectedValueOnce(new Error("The disk is full."));
+  await chooseIn(user, /^Notifications/, "menuitemradio", "Nothing");
+  expect((await screen.findByText("The disk is full.")).closest("[role=alert]")).toBeTruthy();
+  await waitFor(() => expect(screen.queryByRole("menuitemradio")).toBeNull());
+  await user.click(button("Project menu"));
+  expect((await noticeRow()).textContent).toBe("NotificationsEverything");
+});
+
+test("a level of a later server is none of the choices", async () => {
+  const { user } = await noticeMenu("at-night");
+  expect((await noticeRow()).textContent).toBe("Notifications");
+  await user.click(await noticeRow());
+  expect(await chosen()).toEqual([]);
+});
+
+test("a server that sends no level has no choice of notices", async () => {
+  await noticeMenu();
+  expect(await screen.findByRole("menuitem", { name: "Change the project" })).toBeTruthy();
+  expect(screen.queryByRole("menuitem", { name: /^Notifications/ })).toBeNull();
+});
+
+test("an archived project can still be made quiet", async () => {
+  const { user, call } = await noticeMenu("all");
+  await user.click(await screen.findByRole("menuitem", { name: "Archive the project" }));
+  await user.click(await screen.findByRole("button", { name: "Archive" }));
+  await screen.findByText("This project is archived.");
+  await user.click(await screen.findByRole("button", { name: "Project menu" }));
+  await screen.findByRole("menuitem", { name: "Bring back" });
+  await chooseIn(user, /^Notifications/, "menuitemradio", "Nothing");
+  expect(call).toHaveBeenCalledWith("missions.update", { id: missionId, notify: "nothing" });
+  await waitFor(async () => expect(await chosen()).toEqual(["Nothing"]));
+});
+
+test("the level cannot be changed while the computer is away", async () => {
+  const { user, source } = await noticeMenu("all");
+  await user.click(await noticeRow());
+  await levels();
+  act(() => source.missions!.sync({ source: "server", live: false, state: {} } as never));
+  for (const level of await levels()) expect(level.getAttribute("aria-disabled")).toBe("true");
+  expect((await noticeRow()).getAttribute("aria-disabled")).toBe("true");
+});

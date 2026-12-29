@@ -7,7 +7,7 @@ import { projectName, type SessionSource, type Session, openSession } from "../s
 import { type Asked, askedBy, endedWith, filesAsked, readRequest } from "./asked";
 import type { Request } from "../requests";
 import type { DesktopNotifications, Given } from "../desktop";
-import { automationLines, changeLines, display, guestLines, lines } from "./display";
+import { automationLines, changeLines, display, guestLines, lines, type Named } from "./display";
 import { answerGiven, type Offer, offerOf } from "./offer";
 import { noticeField } from "./receive";
 import type { Missions } from "../sessions";
@@ -113,6 +113,18 @@ export function watchNotifications(
     return (source?.forMachine?.(machine) ?? source)?.missions;
   }
 
+  /** The project that a session works for, when its computer has told of it. */
+  const projectOf = ({ mission, machine }: Session) =>
+    mission && missions(machine)?.snapshot().rows.get(mission.id);
+
+  function named(session: Session): Named {
+    const project = projectOf(session);
+    if (!project) return session;
+    const part = session.mission?.part;
+    const thread = part && (missions(session.machine)?.threadTitle(part) ?? session.title);
+    return { title: project.data.title, thread };
+  }
+
   function stillOpen(
     session: Session | undefined,
     request: string | undefined,
@@ -191,7 +203,7 @@ export function watchNotifications(
     const project = projectName(source.getState(), session.project);
     void desktop.show({
       key,
-      ...lines(session.title, { text: `Not sent: ${why}` }, undefined, project),
+      ...lines(named(session), { text: `Not sent: ${why}` }, undefined, project),
       silent: true,
       urgency: "normal",
     });
@@ -294,6 +306,8 @@ export function watchNotifications(
           : undefined,
     };
     shown.set(key, delivery);
+    const isMessage = (session: Session) =>
+      item.cause === "finished" && !session.mission?.part && !!projectOf(session);
     let revision = 0;
     function show(asked?: Asked, read?: Request) {
       if (shown.get(key) !== delivery) return;
@@ -304,7 +318,8 @@ export function watchNotifications(
       function forget() {
         if (shown.get(key) === delivery && version === revision) forgetShown(key);
       }
-      const { words, silent, urgency } = choice;
+      const { silent, urgency } = choice;
+      const words = isMessage(session) ? "New message" : choice.words;
       const project = projectName(source.getState(), session.project);
       const files = read && filesAsked(session);
       const answers = answerable(key, files ? undefined : read);
@@ -312,7 +327,7 @@ export function watchNotifications(
       void desktop
         .show({
           key,
-          ...lines(session.title, said, shownName(machine), project),
+          ...lines(named(session), said, shownName(machine), project),
           silent: version > 1 || silent,
           urgency: version > 1 ? "low" : urgency,
           ...(answers && {
@@ -327,7 +342,7 @@ export function watchNotifications(
     }
     if (!readSavedSetting("notify.asked")) show();
     else if (request === undefined || request !== session.request?.id)
-      show(endedWith(session, choice.words));
+      show(endedWith(session, isMessage(session) ? undefined : choice.words));
     else {
       const current = () =>
         shown.get(key) === delivery && resolve(key).session?.request?.id === request;

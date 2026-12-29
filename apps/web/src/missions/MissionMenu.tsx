@@ -5,7 +5,7 @@ import { currentView, useHistory } from "../history";
 import { panesInMenu, projectOverlay, useLayout } from "../layout";
 import { IconButton } from "../ui/IconButton";
 import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
-import { archive, markUnread, pin, type Project } from "./acts";
+import { archive, chooseNotices, markUnread, pin, type Project } from "./acts";
 import { doInHeader } from "./in-header";
 import { ProjectItems } from "./ProjectItems";
 import { ProjectLayer, type LayerKind } from "./ProjectLayer";
@@ -28,6 +28,7 @@ export function MissionMenu({ children }: { children?: ReactNode }) {
 
 function Items({ project, children }: { project: Project; children: ReactNode }) {
   const { window } = useLayout();
+  const [open, setOpen] = useState(false);
   const bottomPane = commandById("layout.bottom");
   const opener = useRef<HTMLButtonElement>(null);
   const gear = useRef<HTMLButtonElement>(null);
@@ -35,9 +36,12 @@ function Items({ project, children }: { project: Project; children: ReactNode })
   const [failure, setFailure] = useState("");
   const isElsewhere = useRef(false);
   const { key } = project;
-  const run = (work: Promise<string>) => {
+  const run = (work: Promise<string>, onFailure?: () => void) => {
     setFailure("");
-    void work.then(setFailure);
+    void work.then((text) => {
+      setFailure(text);
+      if (text) onFailure?.();
+    });
   };
   /** Does what takes the focus itself, so that the closing menu leaves it alone. */
   const leaveTo = (next: () => void) => {
@@ -58,12 +62,14 @@ function Items({ project, children }: { project: Project; children: ReactNode })
         />
       )}
       <Menu
+        open={open}
         trigger={
           <IconButton ref={opener} label="Project menu" icon={<Ellipsis />} className="order-3" />
         }
         finalFocus={() => !isElsewhere.current}
-        onOpenChange={(open) => {
-          if (open) isElsewhere.current = false;
+        onOpenChange={(next) => {
+          setOpen(next);
+          if (next) isElsewhere.current = false;
         }}
       >
         {panesInMenu(window) && (
@@ -84,6 +90,7 @@ function Items({ project, children }: { project: Project; children: ReactNode })
             markUnread: (unread) => run(markUnread(project, unread)),
             rename: () => leaveTo(() => doInHeader({ doing: "rename", key })),
             look: () => leaveTo(() => doInHeader({ doing: "look", key })),
+            notices: (level) => run(chooseNotices(project, level), () => setOpen(false)),
             change: () => leaveTo(() => setLayer({ kind: "change", from: opener })),
             archive: () => leaveTo(() => setLayer({ kind: "archive", from: opener })),
             bringBack: () => run(archive(project, false)),

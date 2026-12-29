@@ -1,3 +1,4 @@
+import type { MissionNoticeLevel } from "@whaleshark/protocol";
 import { useSyncExternalStore } from "react";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings";
 import {
@@ -189,6 +190,15 @@ export const archive = (project: Project, archived: boolean) =>
   act(project, {}, async () => {
     await project.store.call("missions.archive", { id: project.id, archived });
   });
+
+export async function chooseNotices({ store, id }: Project, notify: MissionNoticeLevel) {
+  try {
+    await store.call("missions.update", { id, notify });
+    return "";
+  } catch (problem) {
+    return words(problem);
+  }
+}
 
 /** Gives a project a name. An empty one, or the same, changes nothing. */
 export async function rename({ store, id, data }: Project, text: string, expected: string) {
