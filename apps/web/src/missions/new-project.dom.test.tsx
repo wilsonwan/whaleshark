@@ -1,9 +1,27 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
-import { missionsFeature, missionLooksFeature, missionNamesFeature } from "@whaleshark/protocol";
+import {
+  missionLooksFeature,
+  missionMovesFeature,
+  missionNamesFeature,
+  missionsFeature,
+} from "@whaleshark/protocol";
+import { createMachinesStore } from "../machines";
 import { getMemory, selectTarget } from "../new-session";
-import { currentView, file, folder, getHistory, type MockOptions, renderApp } from "../test/app";
+import { MissionError } from "../sessions";
+import { mergedSource } from "../sessions/merged-source";
+import {
+  currentView,
+  file,
+  folder,
+  getHistory,
+  type MockOptions,
+  renderApp,
+  showView,
+} from "../test/app";
+import { machinesConnected } from "../test/connections";
 import { useFastClock } from "../test/fast-clock";
+import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
 import { friendsSource } from "../test/missions";
 import { connectedState } from "../test/server";
 import { createMockSource, project, session } from "../test/sessions";
@@ -727,6 +745,270 @@ describe("the context", () => {
     const app = await open(empty({ repositories: { account: "signed-out" } }));
     const choice = await openChoice(app, "Repository");
     expect(await choice.findByText(/gh auth login/)).toBeTruthy();
+  });
+});
+
+describe("sessions", () => {
+  const now = Date.now();
+  const daysAgo = (days: number) => now - days * 24 * 60 * 60_000;
+  const withSessions = (more: ReturnType<typeof session>[] = []) =>
+    createMockSource({
+      projects: [trusted("p1", "whale"), trusted("p2", "website")],
+      sessions: [
+        session("tidy", { title: "Tidy the settings page", lastActivity: daysAgo(40) }),
+        session("menu", {
+          title: "A menú for the café",
+          project: "p2",
+          mode: "auto",
+          lastActivity: daysAgo(1),
+        }),
+        session("badges", { title: "Order the badges", lastActivity: daysAgo(3) }),
+        session("gone", { title: "Archived", archivedAt: now }),
+        ...more,
+      ],
+    });
+  const chooser = () => within(dialog("Add sessions"));
+  const field = () => chooser().getByRole<HTMLInputElement>("textbox", { name: "Search sessions" });
+  const shown = () =>
+    chooser()
+      .queryAllByRole("listitem")
+      .map((one) => one.textContent);
+  const box = (label: string) => chooser().getByRole("checkbox", { name: label });
+  const sessionsEntry = () => screen.queryByRole("menuitem", { name: /^Sessions/ });
+
+  async function openChooser(user: App["user"]) {
+    await user.click(plus());
+    await user.click(await screen.findByRole("menuitem", { name: /^Sessions/ }));
+    await waitFor(() => expect(focused()).toBe(field()));
+  }
+
+  async function choose(user: App["user"], ...titles: string[]) {
+    await openChooser(user);
+    for (const title of titles) await user.click(box(title));
+    await user.click(chooser().getByRole("button", { name: `Add ${titles.length}` }));
+    await waitFor(() => expect(focused()).toBe(plus()));
+  }
+
+  const isChat = async () => {
+    const message = await screen.findByRole("textbox", { name: "Message" });
+    await waitFor(() => expect(focused()).toBe(message));
+  };
+  const missionOf = (source: Source, id: string) =>
+    source.getState()!.sessions.find((one) => one.id === id)!.mission;
+
+  test("the entry is last, and only for a computer that can move one, also while it is away", async () => {
+    const source = withSessions();
+    const { user } = await open(source);
+    await user.click(plus());
+    await waitFor(() => expect(sessionsEntry()).toBeTruthy());
+    const entries = screen.getAllByRole("menuitem");
+    expect(entries.at(-1)!.textContent).toBe("SessionsThey move in as threads.");
+    away(source);
+    expect(sessionsEntry()).toBeTruthy();
+    features(source, missionNamesFeature);
+    await waitFor(() => expect(sessionsEntry()).toBeNull());
+    features(source, missionNamesFeature, missionMovesFeature);
+    await waitFor(() => expect(sessionsEntry()).toBeTruthy());
+    act(() => source.put({ sessions: [session("tidy", { archivedAt: now })] }));
+    act(() => source.put({ sessions: [session("menu", { archivedAt: now })] }));
+    expect(sessionsEntry()).toBeTruthy();
+    act(() => source.put({ sessions: [session("badges", { archivedAt: now })] }));
+    await waitFor(() => expect(sessionsEntry()).toBeNull());
+  });
+
+  test("they are found by title and folder, and ticks stay while the search changes", async () => {
+    const { user, made } = await open(withSessions());
+    await openChooser(user);
+    expect(shown()).toEqual([
+      expect.stringMatching(/^A menú for the caféwebsite · yesterday$/),
+      expect.stringMatching(/^Order the badgeswhale · 3 days ago$/),
+      expect.stringMatching(/^Tidy the settings pagewhale · \d+ [A-Z]/),
+    ]);
+    const add = () => chooser().getByRole<HTMLButtonElement>("button", { name: /^Add/ });
+    expect([add().textContent, add().disabled]).toEqual(["Add", true]);
+    await user.keyboard("menu for the CAFE");
+    expect(shown()).toHaveLength(1);
+    await user.click(box("A menú for the café"));
+    await user.click(chooser().getByRole("button", { name: "Clear the search" }));
+    expect([focused(), field().value]).toEqual([field(), ""]);
+    expect(chooser().queryByRole("button", { name: "Clear the search" })).toBeNull();
+    await user.keyboard("whale");
+    expect(shown()).toHaveLength(2);
+    expect(add().textContent).toBe("Add 1");
+    await user.keyboard("{ArrowDown}");
+    await waitFor(() => expect(focused()).toBe(box("Order the badges")));
+    await user.keyboard(" ");
+    expect(add().textContent).toBe("Add 2");
+    await user.type(field(), " song");
+    expect(chooser().getByRole("status").textContent).toBe("No session is called “whale song”.");
+    await user.click(add());
+    expect(rows()).toEqual(["A menú for the café", "Order the badges"]);
+    await waitFor(() => expect(focused()).toBe(plus()));
+    await openChooser(user);
+    expect(shown()).toHaveLength(1);
+    await user.click(box("Tidy the settings page"));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(focused()).toBe(plus()));
+    expect(rows()).toEqual(["A menú for the café", "Order the badges"]);
+    await user.click(button("Take out Order the badges"));
+    expect(rows()).toEqual(["A menú for the café"]);
+    expect(made()).toEqual([]);
+  });
+
+  test("a thousand sessions draw a few rows, and the keys reach the last one", async () => {
+    const many = Array.from({ length: 1000 }, (_, index) =>
+      session(`many-${index}`, { title: `Number ${index}`, lastActivity: daysAgo(50 + index) }),
+    );
+    const { user } = await open(withSessions(many));
+    await openChooser(user);
+    expect(shown().length).toBeLessThan(25);
+    await user.keyboard("{ArrowDown}{End}");
+    await waitFor(() => expect(focused()).toBe(box("Number 999")));
+    expect(shown().length).toBeLessThan(25);
+    await user.keyboard("{ArrowUp}");
+    await waitFor(() => expect(focused()).toBe(box("Number 998")));
+    await user.keyboard("{Home}{ArrowUp}");
+    await waitFor(() => expect(focused()).toBe(field()));
+  });
+
+  test("they count as something to lose", async () => {
+    const { user } = await open(withSessions());
+    await choose(user, "Order the badges");
+    await user.keyboard("{Escape}");
+    expect(await screen.findByRole("dialog", { name: "Discard this project?" })).toBeTruthy();
+  });
+
+  test("another computer takes them out of the form", async () => {
+    const serverId = "22222222-0000-4000-8000-000000000000";
+    const machines = fakeMachines([
+      localSummary(),
+      sshSummary(forgeId, "Forge", undefined, { serverId }),
+    ]);
+    const store = createMachinesStore(machines.part);
+    const [here, there] = [withSessions(), withSessions()];
+    const source = mergedSource(store, (row) => (row.id === forgeId ? there : here));
+    const stop = store.start();
+    onTestFinished(() => {
+      stop();
+      source.close();
+    });
+    const { user } = renderApp({ source: source.root });
+    await machinesConnected(source.root, 2);
+    await user.click(screen.getByRole("button", { name: "Projects" }));
+    await user.click(await screen.findByRole("button", { name: "New project" }));
+    await screen.findByRole("dialog", { name: "New project" });
+    await user.keyboard("Kites");
+    await choose(user, "Order the badges");
+    expect(rows()).toEqual(["Order the badges"]);
+    await user.click(form().getByRole("combobox", { name: "Computer" }));
+    await user.click(await screen.findByRole("option", { name: "Forge" }));
+    expect(rows()).toEqual([]);
+    await choose(user, "Tidy the settings page");
+    await user.click(button("Create project"));
+    await isShown();
+    await waitFor(() => expect(missionOf(there, "tidy")).toBeTruthy());
+    expect([missionOf(there, "badges"), missionOf(here, "tidy")]).toEqual([undefined, undefined]);
+  });
+
+  test("they move in one after the other, also when the person leaves the page", async () => {
+    const source = withSessions();
+    const real = source.missions!.call;
+    const { user, call } = await open(source);
+    const answers: (() => void)[] = [];
+    call.mockImplementation((async (method: never, params: never) => {
+      if (method === "missions.addSession") await new Promise<void>((go) => answers.push(go));
+      return real.call(source.missions, method, params as never);
+    }) as never);
+    const moves = () => call.mock.calls.filter(([method]) => method === "missions.addSession");
+    await user.keyboard("Kites");
+    await choose(user, "Tidy the settings page", "Order the badges");
+    await user.click(button("Create project"));
+    await isShown();
+    await isChat();
+    expect(screen.getByText("Moving 1 of 2 sessions…")).toBeTruthy();
+    expect(moves()).toHaveLength(1);
+    act(() => showView({ kind: "session", id: "menu" }));
+    expect(screen.queryByText("Moving 1 of 2 sessions…")).toBeNull();
+    await act(async () => answers.shift()!());
+    await waitFor(() => expect(moves()).toHaveLength(2));
+    await act(async () => answers.shift()!());
+    await waitFor(() => expect(missionOf(source, "badges")).toBeTruthy());
+    expect(missionOf(source, "tidy")!.id).toBe(missionOf(source, "badges")!.id);
+  });
+
+  test("one that fails stops no other, and Try again moves only that one", async () => {
+    const source = withSessions();
+    const real = source.missions!.call;
+    const { user, call } = await open(source);
+    let isRefused = true;
+    call.mockImplementation((async (method: never, params: { session?: string }) => {
+      if (method === "missions.addSession" && params.session === "badges" && isRefused)
+        throw new MissionError("This computer has no space left.", "storage_full");
+      return real.call(source.missions, method, params as never);
+    }) as never);
+    await user.keyboard("Kites");
+    await choose(user, "Order the badges", "Tidy the settings page", "A menú for the café");
+    await user.click(button("Create project"));
+    await isShown();
+    const failed = async () =>
+      within(await screen.findByRole("group", { name: "Sessions that did not move" }));
+    expect((await failed()).getByRole("alert").textContent).toBe(
+      "Not moved: “Order the badges”. This computer has no space left.",
+    );
+    expect(missionOf(source, "tidy")).toBeTruthy();
+    await isChat();
+    isRefused = false;
+    await user.click((await failed()).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(missionOf(source, "badges")).toBeTruthy());
+    expect(screen.queryByRole("group", { name: "Sessions that did not move" })).toBeNull();
+    await isChat();
+  });
+
+  test("those that may do more move only after a press on their button", async () => {
+    const source = withSessions([
+      session("sound", { title: "Fix the sound", mode: "auto", lastActivity: daysAgo(2) }),
+    ]);
+    const real = source.missions!.call;
+    const { user, call } = await open(source);
+    call.mockImplementation((async (method: never, params: { lowerMode?: boolean }) => {
+      if (method === "missions.addSession" && !params.lowerMode)
+        throw new MissionError(
+          "This session may do more than the project allows.",
+          "mode_too_high",
+        );
+      return real.call(source.missions, method, params as never);
+    }) as never);
+    await user.keyboard("Kites");
+    await choose(user, "A menú for the café", "Fix the sound");
+    await user.click(button("Create project"));
+    await isShown();
+    const group = async () =>
+      within(
+        await screen.findByRole("group", { name: "Sessions that may do more than the project" }),
+      );
+    expect((await group()).getByRole("alert").textContent).toContain(
+      "they may do more than the project allows: “A menú for the café”, “Fix the sound”.",
+    );
+    const lowered = () =>
+      call.mock.calls.filter(([, params]) => "lowerMode" in params && params.lowerMode);
+    expect(lowered()).toHaveLength(0);
+    await user.click((await group()).getByRole("button", { name: "Move and lower them" }));
+    await waitFor(() => expect(missionOf(source, "sound")).toBeTruthy());
+    expect(missionOf(source, "menu")).toBeTruthy();
+    expect(lowered()).toHaveLength(2);
+    expect(screen.queryByRole("group", { name: /may do more/ })).toBeNull();
+  });
+
+  test("when no project was made, nothing moves and they are still in the form", async () => {
+    const source = withSessions();
+    const { user, call } = await open(source);
+    await user.keyboard("Kites");
+    await choose(user, "Order the badges");
+    call.mockRejectedValueOnce(new Error("The disk is full."));
+    await user.click(button("Create project"));
+    expect((await form().findByRole("alert")).textContent).toBe("The disk is full.");
+    expect(rows()).toEqual(["Order the badges"]);
+    expect(call.mock.calls.map(([method]) => method)).not.toContain("missions.addSession");
   });
 });
 

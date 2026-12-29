@@ -172,7 +172,9 @@ private fun ThreadNow.with(members: List<EntityData.Session>?): ThreadNow {
 internal fun MissionThread.now(
     mission: String,
     members: Map<String, List<EntityData.Session>> = emptyMap(),
-) = ThreadNow(mission, id, title, state, own, session, origin?.let { it == MOVED_IN }).with(members[id])
+) =
+    ThreadNow(mission, id, title, state, own, session, origin?.let { it == MOVED_IN })
+        .with(members[id])
 
 /** The thread as the server lists it, without its other sessions. Null when it lists none. */
 internal fun DirectorySnapshot.listedThread(mission: String, id: String): ThreadNow? =
@@ -367,7 +369,8 @@ internal class ThreadActs(private val machine: MachineSessions) {
         val connection = machine.connection
         if (connection == null) return fail(act, now, NOT_CONNECTED)
         if (hold != null) return fail(act, now, hold.words)
-        if (act == ThreadAct.TAKE_OUT && now.movedIn != true) return fail(act, now, STAYS_IN_PROJECT)
+        if (act == ThreadAct.TAKE_OUT && now.movedIn != true)
+            return fail(act, now, STAYS_IN_PROJECT)
         failure = null
         run(thread) {
             val result = send(act, now, connection)

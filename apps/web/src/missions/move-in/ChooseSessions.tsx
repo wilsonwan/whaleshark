@@ -1,5 +1,6 @@
 import { Search, X } from "lucide-react";
 import { useId, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
+import { flushSync } from "react-dom";
 import { dayText, sessionTitle, useMinuteClock, type Project, type Session } from "../../sessions";
 import { Button } from "../../ui/Button";
 import { Checkbox } from "../../ui/Checkbox";
@@ -83,15 +84,12 @@ export function ChooseSessions({
     });
   }
 
-  /** Reached also for a row that is not drawn yet, as the list draws the one that the keys are on. */
   function goTo(index: number) {
     if (index < 0) return search.current?.focus();
     const next = Math.min(index, found.length - 1);
     if (next < 0) return;
-    setCurrent(next);
-    requestAnimationFrame(() =>
-      list.current?.querySelector<HTMLElement>(`[data-row="${next}"] [role=checkbox]`)?.focus(),
-    );
+    flushSync(() => setCurrent(next));
+    list.current?.querySelector<HTMLElement>(`[data-row="${next}"] [role=checkbox]`)?.focus();
   }
 
   function onListKey(event: KeyboardEvent) {
