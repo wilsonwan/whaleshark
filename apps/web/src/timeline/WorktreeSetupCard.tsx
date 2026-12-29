@@ -23,7 +23,7 @@ import {
   type Outcome,
   type WorktreeDetails,
 } from "../sessions";
-import { ProjectCommands } from "../settings/ProjectCommands";
+import { ProjectCommands } from "../settings";
 import { showTerminal } from "../terminals";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";

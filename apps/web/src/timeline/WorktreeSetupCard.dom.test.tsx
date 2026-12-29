@@ -2,13 +2,12 @@ import type { WorktreeSetup } from "@whaleshark/protocol";
 import { act, screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
 import { failed, ok, type ConnectionStatus } from "../sessions";
-import { createMockSource } from "../sessions/mock";
 import * as terminals from "../terminals";
 import { openSession } from "../test/agents";
 import { renderApp } from "../test/app";
 import { useFastClock } from "../test/fast-clock";
 import { connectedState } from "../test/server";
-import { project, session, T0 } from "../test/sessions";
+import { createMockSource, project, session, T0 } from "../test/sessions";
 
 beforeEach(useFastClock);
 
