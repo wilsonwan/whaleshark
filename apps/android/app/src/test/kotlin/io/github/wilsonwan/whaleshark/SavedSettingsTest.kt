@@ -2,11 +2,13 @@ package io.github.wilsonwan.whaleshark
 
 import io.github.wilsonwan.whaleshark.protocol.cloudProviders
 import io.github.wilsonwan.whaleshark.saved.SettingNames
+import io.github.wilsonwan.whaleshark.saved.Settings
 import io.github.wilsonwan.whaleshark.saved.SnoozeDay
 import io.github.wilsonwan.whaleshark.saved.SnoozeTime
 import io.github.wilsonwan.whaleshark.theme.ChangeColours
 import java.time.LocalTime
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -21,6 +23,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 private val sharedSettings: JsonObject by lazy {
@@ -117,6 +120,8 @@ private val stateNames =
                 "changesStart" to setOf("changes.start"),
                 "askArchive" to setOf("ask.archive"),
                 "waitForEnd" to setOf("sessions.waitForEnd"),
+                "returnKey" to setOf("composer.returnKey"),
+                "openAtLastMessage" to setOf("sessions.openAtLastMessage"),
                 "showSkillsInSlash" to setOf("composer.showSkillsInSlash"),
                 "snoozeTimes" to setOf("sessions.snoozeTimes"),
                 "fetchBeforeWorktree" to setOf("newSession.fetchFirst"),
@@ -193,6 +198,9 @@ class SavedSettingsTest {
                     ),
                 "ask.archive" to compared(phone.askArchive),
                 "sessions.waitForEnd" to compared(phone.waitForEnd),
+                "composer.returnKey" to
+                    compared(returnKeys.associate { it.id to it.id }, phone.returnKey),
+                "sessions.openAtLastMessage" to compared(phone.openAtLastMessage),
                 "composer.showSkillsInSlash" to compared(phone.showSkillsInSlash),
                 "newSession.fetchFirst" to compared(phone.fetchBeforeWorktree),
                 "conversation.pause" to
@@ -276,6 +284,28 @@ class SavedSettingsTest {
             ReadWith.entries.map { JsonPrimitive(it.word) }.toSet() + JsonNull,
             sharedValues("readAloud.with"),
         )
+    }
+
+    @Test
+    fun openingAndReturnSurviveRestartAndReturnTracksSharedChanges() = runTest {
+        val app = RuntimeEnvironment.getApplication()
+        val storage = NewestFirst()
+        val first = PhoneSettings(backgroundScope, app, storage)
+        assertEquals(false, first.openAtLastMessage)
+        assertEquals("send", first.returnKey)
+        first.openAtLastMessage(true)
+        first.returnKey("newline")
+        storage.runAll()
+        val shared = sharedSettings(null, app)
+        val again = PhoneSettings(null, app, shared = shared)
+        again.load()
+        assertEquals(true, again.openAtLastMessage)
+        assertEquals("newline", again.returnKey)
+        shared[Settings.returnKey] = "send"
+        assertEquals("send", again.returnKey)
+        again.returnKey("newline")
+        assertEquals("newline", shared[Settings.returnKey])
+        assertEquals(true, shared[Settings.openAtLastMessage])
     }
 
     @Test

@@ -192,7 +192,9 @@ internal fun Conversation(
 ) {
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    val threshold = with(LocalDensity.current) { 48.dp.roundToPx() }
+    val density = LocalDensity.current
+    val keyboard = WindowInsets.ime
+    val threshold = with(density) { 48.dp.roundToPx() }
     var page by remember(store) { mutableStateOf(Page(TimelineSnapshot())) }
     var opened by rememberSaveable { mutableStateOf<String?>(null) }
     fun showsWork(next: Page) =
@@ -303,6 +305,21 @@ internal fun Conversation(
     var returning by rememberSaveable { mutableStateOf(false) }
     var shownAtEnd by remember(store) { mutableStateOf<Page?>(null) }
     val going by rememberUpdatedState(machine.place?.session == store.session)
+    val phone = LocalPhoneSettings.current
+    var opening by rememberSaveable {
+        mutableStateOf(
+            phone.openAtLastMessage && following && !going && !store.snapshot.value.detached
+        )
+    }
+    val findingMessage = opening && !going
+    LaunchedEffect(store, findingMessage) {
+        if (!findingMessage) return@LaunchedEffect
+        snapshotFlow {
+            keyboard.getBottom(density) != 0 || machine.composer?.input?.focused == true
+        }
+            .first { it }
+        opening = false
+    }
     LaunchedEffect(store, list, chat) {
         store.snapshot
             .runningFold(Page(TimelineSnapshot())) { previous, snapshot ->
@@ -361,9 +378,22 @@ internal fun Conversation(
     val shownRows by rememberUpdatedState(rows)
     var retryPlace by remember(store) { mutableIntStateOf(0) }
     val source = machine.link.state.collectAsState().value as? Connected
-    LaunchedEffect(store, machine.place, retryPlace, source) {
+    LaunchedEffect(store, machine.place, retryPlace, source, findingMessage) {
+        val requested = machine.place?.takeIf { it.session == store.session }
+        if (requested != null || source == null) opening = false
         if (source == null) return@LaunchedEffect
-        val place = machine.place?.takeIf { it.session == store.session } ?: return@LaunchedEffect
+        val place =
+            requested ?: if (findingMessage) store.lastOwnMessage() else return@LaunchedEffect
+        if (findingMessage && !opening) return@LaunchedEffect
+        if (place == null) {
+            if (store.snapshot.value.detached) {
+                returning = true
+                store.returnToLatest()
+            }
+            opening = false
+            return@LaunchedEffect
+        }
+        val through = store.snapshot.value.cursor
         showsEarlier = true
         withFrameNanos {}
         var loaded = store.loadPlace(place.seq) { shownSnapshot }
@@ -373,20 +403,29 @@ internal fun Conversation(
             loaded = store.loadPlace(first - 1) { shownSnapshot }
             index = shownRows.indexOf(place.item, place.seq)
         }
-        if (!loaded && store.snapshot.value.problem?.retry == TimelineRetry.PAGE)
+        if (!loaded && store.snapshot.value.problem?.retry == TimelineRetry.PAGE) {
+            opening = false
             return@LaunchedEffect
+        }
         val found =
             !place.mark ||
                 shownSnapshot.items.any {
                     it.seq == place.seq && it.id == place.item && it.content is ItemContent.Agent
                 }
         if (loaded && index >= 0 && found) {
-            following = false
             val told = shownRows[index]
             if (place.above == null && told.opensWords && !told.opened) {
                 openedRows = openedRows + told.key
                 withFrameNanos {}
             }
+            if (
+                findingMessage &&
+                    (!opening || store.snapshot.value.cursor != through || machine.place != null)
+            ) {
+                opening = false
+                return@LaunchedEffect
+            }
+            following = false
             var row = index
             while (row >= 0) {
                 list.scrollToItem(row, place.above ?: 0)
@@ -404,7 +443,9 @@ internal fun Conversation(
             }
             if (place.mark) marked = place.item
         }
-        if (machine.link.state.value === source) machine.place = null
+        opening = false
+        if (requested != null && machine.place === requested && machine.link.state.value === source)
+            machine.place = null
     }
     LaunchedEffect(store, list, machine) {
         snapshotFlow {
@@ -492,6 +533,7 @@ internal fun Conversation(
             source != null &&
             phase == Lifecycle.State.RESUMED &&
             session.unread &&
+            !opening &&
             (latest || cameBackInView.value) &&
             state.current &&
             !state.detached &&
@@ -520,6 +562,7 @@ internal fun Conversation(
                 uncovered() &&
                 phase == Lifecycle.State.RESUMED &&
                 !session.unread &&
+                !opening &&
                 latest &&
                 state.current &&
                 !state.detached
@@ -529,6 +572,7 @@ internal fun Conversation(
     }
     val canFetch =
         connected &&
+            !opening &&
             state.older &&
             !state.restoringHistory &&
             rows.take(2).none { it.part == RowPart.EARLIER } &&
@@ -542,7 +586,8 @@ internal fun Conversation(
                 .collect { if (it) store.loadOlder() }
         }
     }
-    val canReadNewer = connected && state.newerUntil != null && state.cursor?.epoch == epoch
+    val canReadNewer =
+        connected && !opening && state.newerUntil != null && state.cursor?.epoch == epoch
     val newestLoaded = state.items.lastOrNull()?.seq
     LaunchedEffect(canReadNewer, state.problem, state.loadingOlder, newestLoaded, end, going) {
         if (canReadNewer && !going && state.problem == null && !state.loadingOlder) {
@@ -594,6 +639,7 @@ internal fun Conversation(
             }
     }
     fun jumpToLatest() {
+        opening = false
         if (going) machine.place = null
         if (state.detached || going) scope.launch { store.returnToLatest() }
         if (state.detached) returning = true else list.requestScrollToItem(counted(page))
@@ -687,6 +733,7 @@ internal fun Conversation(
         var before = list.firstVisibleItemIndex
         snapshotFlow { Triple(near, list.isScrollInProgress, list.firstVisibleItemIndex) }
             .collect { (atEnd, moves, first) ->
+                if (moves || !atEnd && first < before) opening = false
                 if (atEnd || moves || first < before) resting = atEnd
                 before = first
             }
@@ -733,8 +780,6 @@ internal fun Conversation(
             switched?.id,
         )
     if (!archived) goingBack.question?.let { LostFilesDialog(it, goingBack::dismissQuestion) }
-    val density = LocalDensity.current
-    val keyboard = WindowInsets.ime
     val side = LocalSideChat.current?.sheet
     Box(
         Modifier.fillMaxSize().pullsUp(side) {

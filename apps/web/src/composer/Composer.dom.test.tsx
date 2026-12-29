@@ -42,9 +42,9 @@ import {
   startApp,
 } from "../test/agents";
 import { newSessionView, renderApp } from "../test/app";
-import { requestOf } from "../test/requests";
+import { approvalRequest, requestOf } from "../test/requests";
 import { needing, openItem, project, session } from "../test/sessions";
-import { agentItem, userItem } from "../test/timeline";
+import { agentItem, turnEndItem, userItem } from "../test/timeline";
 import { hoverForTooltip } from "../test/tooltip";
 import { removePrompt, savedPrompts, savePrompt } from "./saved-prompts";
 import { mostSavedCharacters, readDraft } from "./draft-store";
@@ -206,6 +206,185 @@ describe("sending", () => {
     await user.type(field(), "G{Enter}");
     expect(source.send).toHaveBeenLastCalledWith("a", "G", "start");
     expect(source.send).toHaveBeenCalledTimes(7);
+  });
+});
+
+describe("resuming stopped work", () => {
+  const stopped = session("a", { state: "stopped" });
+  const end = turnEndItem(2, "interrupted");
+  const explanation = {
+    id: "why",
+    kind: "notice" as const,
+    text: "The computer restarted.",
+    time: 3,
+  };
+
+  test("stopping and resuming once shows the continuation in the same conversation", async () => {
+    const { source, user } = start([session("a", { state: "working" })]);
+    const send = vi.spyOn(source, "send");
+    await openSession();
+    await user.click(button("Stop")!);
+    const resume = await screen.findByRole("button", { name: "Resume" });
+    await hoverForTooltip(resume);
+    expect(screen.getByText("Resume", { selector: ".floating-layer" })).toBeTruthy();
+    await user.dblClick(resume);
+    expect(send).toHaveBeenCalledExactlyOnceWith("a", "Continue where you stopped.", "start");
+    await waitFor(() => expect(userMessages().join(" ")).toContain("Continue where you stopped."));
+    expect(button("Resume")).toBeNull();
+    expect(field().value).toBe("");
+  });
+
+  test("an interrupted turn on an older server keeps the queue and retries a failed send", async () => {
+    const { source, user } = startApp({
+      sessions: [stopped],
+      features: [],
+      timelines: {
+        a: [
+          userItem(1),
+          end,
+          explanation,
+          {
+            id: "ask",
+            kind: "request",
+            request: "ask",
+            details: approvalRequest("ask"),
+            outcome: "cancelled",
+            time: 4,
+          },
+        ],
+      },
+    });
+    source.setQueue("a", [queueEntry("later", "follow-up", "Still waiting")]);
+    const result = deferred<Outcome<void>>();
+    source.send.mockReturnValueOnce(result.promise);
+    await openSession();
+    await screen.findByRole("list", { name: "Queued messages" });
+    await user.type(field(), "{Enter}{Control>}{Enter}{/Control}");
+    expect(source.send).not.toHaveBeenCalled();
+    const resume = await screen.findByRole("button", { name: "Resume" });
+    await user.dblClick(resume);
+    expect(resume.hasAttribute("disabled")).toBe(true);
+    expect(source.send).toHaveBeenCalledExactlyOnceWith(
+      "a",
+      "Continue where you stopped.",
+      "start",
+    );
+    await act(async () => result.resolve(failure("The computer is busy.")));
+    expect(
+      (await screen.findByText("The computer is busy.")).closest('[aria-live="polite"]'),
+    ).toBeTruthy();
+    expect(field().value).toBe("");
+    await user.click(button("Resume")!);
+    expect(source.send).toHaveBeenCalledTimes(2);
+    expect(source.send).toHaveBeenLastCalledWith("a", "Continue where you stopped.", "start");
+    expect(button("Resume")).toBeNull();
+    expect(screen.getByRole("list", { name: "Queued messages" }).textContent).toContain(
+      "Still waiting",
+    );
+    expect(source.unqueue).not.toHaveBeenCalled();
+    expect(source.sendQueued).not.toHaveBeenCalled();
+  });
+
+  test("a draft, files, quotes, dictation and losing the connection take precedence", async () => {
+    const { source, user } = startApp({ sessions: [stopped], timelines: { a: [end] } });
+    await openSession();
+    await screen.findByRole("button", { name: "Resume" });
+    await user.type(field(), "A different plan");
+    expect(button("Resume")).toBeNull();
+    expect(button("Send")).toBeTruthy();
+    await user.clear(field());
+    expect(button("Resume")).toBeTruthy();
+    const draft = sessionDraft(source, "a");
+    const chips = uploaded([{ id: "f", kind: "file", name: "log.txt", mediaType: null, size: 3 }]);
+    act(() => draft.update({ chips }));
+    expect(button("Resume")).toBeNull();
+    act(() =>
+      draft.update({ chips: [], excerpts: [{ kind: "quote", source: "Reply", text: "Here" }] }),
+    );
+    expect(button("Resume")).toBeNull();
+    act(() =>
+      draft.update({
+        excerpts: [],
+        dictation: { kind: "recording", since: Date.now(), stop: vi.fn(), cancel: vi.fn() },
+      }),
+    );
+    expect(button("Resume")).toBeNull();
+    act(() => draft.update({ dictation: undefined }));
+    expect(button("Resume")).toBeTruthy();
+    act(() => draft.update({ replaces: { item: "u1", text: "Before" } }));
+    expect(button("Resume")).toBeNull();
+    act(() => draft.update({ replaces: undefined }));
+    expect(button("Resume")).toBeTruthy();
+    act(() => source.disconnect());
+    expect(button("Resume")).toBeNull();
+    await act(async () => source.reconnect());
+    expect(button("Resume")).toBeTruthy();
+    act(() => source.put({ sessions: [session("a", { state: "working" })] }));
+    expect(button("Stop")).toBeTruthy();
+    expect(button("Resume")).toBeNull();
+    expect(source.send).not.toHaveBeenCalled();
+  });
+
+  test("a successful send leaves new typing alone and cannot repeat until another turn stops", async () => {
+    const { source, user } = startApp({ sessions: [stopped], timelines: { a: [end] } });
+    const result = deferred<Outcome<void>>();
+    source.send.mockReturnValueOnce(result.promise);
+    await openSession();
+    await user.click(await screen.findByRole("button", { name: "Resume" }));
+    await user.type(field(), "A follow-up");
+    await act(async () => result.resolve(done()));
+    expect(field().value).toBe("A follow-up");
+    await user.clear(field());
+    expect(button("Resume")).toBeNull();
+    act(() => {
+      source.write("a", userItem(3, "Continue where you stopped."));
+      source.write("a", turnEndItem(4, "stopped"));
+    });
+    await user.click(await screen.findByRole("button", { name: "Resume" }));
+    expect(source.send).toHaveBeenCalledTimes(2);
+  });
+
+  test("archived work, a missing folder and a restart hold keep Resume out of the box", async () => {
+    const { source } = startApp({ sessions: [stopped], timelines: { a: [end] } });
+    await openSession();
+    await screen.findByRole("button", { name: "Resume" });
+    for (const session of [
+      { ...stopped, worktree: { branch: "test", state: "missing" as const } },
+      { ...stopped, hold: { reason: "Goes on after a restart", until: Date.now() + 60_000 } },
+      { ...stopped, archivedAt: Date.now() },
+    ]) {
+      act(() => source.put({ sessions: [session] }));
+      expect(button("Resume")).toBeNull();
+    }
+    expect(source.send).not.toHaveBeenCalled();
+  });
+
+  test("a recovery notice starts a turn even before the directory catches up", async () => {
+    const { source } = startApp({ sessions: [stopped], timelines: { a: [end, explanation] } });
+    await openSession();
+    const resume = await screen.findByRole("button", { name: "Resume" });
+    fireEvent.pointerDown(resume, { button: 0 });
+    act(() => {
+      source.write("a", { ...explanation, id: "restart", startsTurn: true });
+    });
+    fireEvent.pointerUp(resume);
+    fireEvent.click(resume, { detail: 1 });
+    await waitFor(() => expect(button("Resume")).toBeNull());
+    expect(source.send).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["paused", { id: "pause", time: 3, kind: "turn-end", outcome: "stopped", stoppedBy: "pause" }],
+    ["failed", turnEndItem(3, "failed")],
+    ["an open request", openItem(requestOf("approval", "open"))],
+    ["a newer turn", userItem(3, "Something else")],
+    ["automatic recovery", userItem(3, "Going on", { automatic: "restart" })],
+  ] as const)("no continuation after %s", async (_, last) => {
+    const { source } = startApp({ sessions: [stopped], timelines: { a: [end, last] } });
+    await openSession();
+    await screen.findByText("Interrupted");
+    expect(button("Resume")).toBeNull();
+    expect(source.send).not.toHaveBeenCalled();
   });
 });
 

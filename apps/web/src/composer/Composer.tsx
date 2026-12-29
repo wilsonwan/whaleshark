@@ -39,9 +39,12 @@ import { DictationBar } from "./DictationBar";
 import { useCapabilities } from "../new-session/agents";
 import { agentRunning, listedSession } from "../sessions/current";
 import {
+  appFailures,
+  failed,
   mayHaveArrived,
   folderBlocked,
   useFolderRecovery,
+  moving,
   ready,
   newKey,
   useConnection,
@@ -100,6 +103,16 @@ const sendLabels: Record<Delivery, SendLabel> = {
   queue: "Send when done",
 };
 
+function canContinue(session: Session) {
+  return (
+    session.state === "stopped" &&
+    !session.hold &&
+    session.archivedAt === null &&
+    !moving(session) &&
+    (!session.worktree || session.worktree.state === "ready")
+  );
+}
+
 /**
   Alt+Enter takes the other delivery when
   both are possible. What the user typed and has not sent is kept per
@@ -113,6 +126,7 @@ export function Composer({
   threads,
   usageRing,
   timeline,
+  stoppedEnd,
   FolderDialog,
   answer,
   addsAlso,
@@ -129,6 +143,7 @@ export function Composer({
   usageRing?: ReactNode;
   /** The conversation above the box, for the messages sent before and the folder it is about. */
   timeline?: RefObject<TimelineHandle | null>;
+  stoppedEnd?: string | undefined;
   /** Shows the folders of the computer, to name one in the message. */
   FolderDialog: typeof FolderList;
   /** Answers a question with what is sent from the box, instead of sending a message. */
@@ -192,9 +207,10 @@ export function Composer({
   const running = agentRunning(session);
   const conversing = useConversationSession() === id;
   const earlier = useEarlierMessages({ session: id, draft, field, timeline, blocked: conversing });
-  const hasFolder = useFromSource(
-    (state) => !state?.projects.find((row) => row.id === session.project)?.withoutFolder,
+  const project = useFromSource((state) =>
+    state?.projects.find((row) => row.id === session.project),
   );
+  const hasFolder = !project?.withoutFolder;
   const startConversation = useStartConversation(id);
   const hasRunningBelow = useFromSource(
     (state) => runningBelow(families(state?.sessions), id).length > 0,
@@ -547,9 +563,63 @@ export function Composer({
   };
 
   const sendable = !!message || commented || chips.length > 0 || speaking;
+  const [queueBusy, setQueueBusy] = useState(false);
+  const [heldBusy, setHeldBusy] = useState(false);
   const isAnswering = taking === "send" && sendable;
   const stoppable = ready(connection) && (running || hasRunningBelow);
   const stopLabel = hasRunningBelow ? "Stop the agent and running subagents" : "Stop";
+  const stoppedResume = draft.read().resume;
+  const mayResume =
+    stoppedEnd !== undefined &&
+    canContinue(session) &&
+    !blocked &&
+    !resume &&
+    !project?.archived &&
+    ready(connection) &&
+    !stoppable &&
+    !draft.occupied &&
+    !replaces &&
+    !dictation &&
+    !conversing &&
+    !queueBusy &&
+    !heldBusy &&
+    (stoppedResume?.end !== stoppedEnd || stoppedResume.pending);
+  const carryOn = async () => {
+    const latest = draft.read();
+    if (
+      !mayResume ||
+      draft.occupied ||
+      latest.replaces ||
+      latest.dictation ||
+      latest.resume?.pending ||
+      latest.resume?.end === stoppedEnd ||
+      recovery.read() !== recovering ||
+      !canSend()
+    )
+      return;
+    const state = source.getState();
+    const current = state?.sessions.find((item) => item.id === id);
+    if (
+      !current ||
+      !canContinue(current) ||
+      state?.projects.find((row) => row.id === current.project)?.archived ||
+      !ready(source.getConnection())
+    )
+      return;
+    const sent = timeline?.current?.resume(stoppedEnd);
+    if (!sent) return;
+    const attempt = { end: stoppedEnd, pending: true };
+    draft.update({ resume: attempt, failure: null });
+    field.current?.focus();
+    const result = await sent.catch(() => failed(appFailures.connection_lost));
+    if (draft.read().resume !== attempt) return;
+    if (!result.ok) {
+      draft.update({ resume: undefined, failure: result.failure.message });
+      return;
+    }
+    draft.update({ resume: { end: stoppedEnd, pending: false } });
+    if (field.current) onSent();
+  };
   const talks =
     !!startConversation &&
     !(
@@ -566,22 +636,24 @@ export function Composer({
   const end: EndAction =
     stoppable && !sendable && !resume
       ? { kind: "stop", label: stopLabel }
-      : talks
-        ? { kind: "voice" }
-        : {
-            kind: "send",
-            label: resume ? "Resume" : answers ? "Answer" : sendLabels[enterDelivery],
-            ...(retryTurn && {
-              hint: "Send the message that could not start. Your draft stays here.",
-            }),
-            ...(answers
-              ? { alternate: sendLabels[enterDelivery] }
-              : canChoose && { alternate: sendLabels[alternate] }),
-            ...(reason && { reason }),
-            ...(speaking && { hint: sendHints[active ? "words" : "recording"] }),
-            ...(sending && { working: sendWaits[active ? "words" : "recording"] }),
-            ...(isAnswering && { working: sendWaits.answer }),
-          };
+      : mayResume
+        ? { kind: "resume", pending: !!stoppedResume?.pending }
+        : talks
+          ? { kind: "voice" }
+          : {
+              kind: "send",
+              label: resume ? "Resume" : answers ? "Answer" : sendLabels[enterDelivery],
+              ...(retryTurn && {
+                hint: "Send the message that could not start. Your draft stays here.",
+              }),
+              ...(answers
+                ? { alternate: sendLabels[enterDelivery] }
+                : canChoose && { alternate: sendLabels[alternate] }),
+              ...(reason && { reason }),
+              ...(speaking && { hint: sendHints[active ? "words" : "recording"] }),
+              ...(sending && { working: sendWaits[active ? "words" : "recording"] }),
+              ...(isAnswering && { working: sendWaits.answer }),
+            };
   const sendNext = commandById("session.sendNext");
   const showMenu = !resume && end.kind === "send" && !reason && !sending && !taking;
   useLayoutEffect(() => {
@@ -590,6 +662,7 @@ export function Composer({
   });
   const press = (kind: EndAction["kind"]) => {
     if (kind === "stop") return stop();
+    if (kind === "resume") return void carryOn();
     if (kind === "send") {
       field.current?.focus();
       return submit(enterDelivery, false, null);
@@ -601,8 +674,6 @@ export function Composer({
     field.current?.focus();
     submit(enterDelivery);
   });
-  const [queueBusy, setQueueBusy] = useState(false);
-  const [heldBusy, setHeldBusy] = useState(false);
   const [expanded, setExpanded] = useState<string>();
   const request = session.state === "needs-you" ? session.request.id : undefined;
   const local = heldRows(held, entries);

@@ -15,7 +15,7 @@ import { DockedLimit, FailedEnd } from "./FailedEnd";
 import { FolderRecoveryCard } from "../projects";
 import { ActivityLine } from "./ActivityLine";
 import { ClockAhead, clockAhead } from "./Jobs";
-import { SendAgainProvider, sendAgain } from "./send-again";
+import { goOnText, resumableEnd, SendAgainProvider, sendAgain } from "./send-again";
 import { createMotion } from "./motion";
 import { SessionAgentProvider } from "./session-agent";
 import { SessionFolderProvider, useSessionFolder } from "./session-folder";
@@ -60,6 +60,7 @@ import {
   useConnection,
   useShownPlace,
   useSource,
+  type Outcome,
   type Session,
 } from "../sessions";
 import { SubagentStopContext } from "./SubagentLine";
@@ -155,6 +156,8 @@ function seqShown(column: HTMLElement | null, seq: number) {
 export interface TimelineHandle {
   /** Goes to the end at once, and follows it. */
   followEnd(): void;
+  /** Sends only while this turn end is still current in the live conversation. */
+  resume(end: string): Promise<Outcome<void>> | undefined;
   /** What the person wrote in the newest part of the conversation that is loaded. */
   written(): WrittenMessages;
   readonly ownMessages: typeof ownMessages;
@@ -173,6 +176,7 @@ export interface WrittenMessages {
 export function Timeline({
   session,
   handle,
+  onStoppedChange,
   visible = false,
   foldsEarlier = false,
   keepsPlace = false,
@@ -180,6 +184,7 @@ export function Timeline({
 }: {
   session: Session;
   handle?: Ref<TimelineHandle>;
+  onStoppedChange?: (end: string | undefined) => void;
   visible?: boolean;
   /** Shows the days before today as one line that opens. */
   foldsEarlier?: boolean;
@@ -198,6 +203,13 @@ export function Timeline({
   );
   const stop = useSubagentStop(session, feed, view.reloads);
   const { items: all, loaded, gap, versions } = view.timeline;
+  const resumable =
+    session.state === "stopped" && loaded && !gap && !view.catchingUp
+      ? resumableEnd(all)
+      : undefined;
+  useLayoutEffect(() => {
+    onStoppedChange?.(resumable);
+  }, [onStoppedChange, resumable]);
   const live = useMemo(
     () =>
       gap
@@ -965,6 +977,10 @@ export function Timeline({
         const element = scroller.current;
         if (element) element.scrollTop = element.scrollHeight;
       },
+      resume(end) {
+        if (resumable !== end || !feed?.isCurrent(view.timeline)) return;
+        return source.send(session.id, goOnText, "start");
+      },
       written: () => ({
         messages: ownMessages(live),
         from: gap?.tail ?? view.timeline.from,
@@ -973,7 +989,19 @@ export function Timeline({
       ownMessages,
       folder,
     }),
-    [follow, feed, place, clearNew, live, gap, view.timeline, folder],
+    [
+      follow,
+      feed,
+      place,
+      clearNew,
+      live,
+      gap,
+      view.timeline,
+      folder,
+      resumable,
+      source,
+      session.id,
+    ],
   );
 
   const machine = machineOf(connection);

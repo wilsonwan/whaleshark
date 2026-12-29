@@ -55,6 +55,10 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
 - On the desktop, Return sends the message and Shift+Return always starts a new line. To start a
   new line with Return, choose **Settings** → **Sessions** → **Return key** → **Starts a new line**
   and press Ctrl+Return (Cmd+Return on a Mac) to send.
+- On Android, **Settings → Sessions → Return key** applies to a physical keyboard, including
+  Enter on the number pad. Choose **Send message** (the default) or **Insert new line**.
+  Shift+Return starts a new line. Ctrl+Return or Meta+Return sends, using the same choice as
+  the button while the agent works. Return on the screen keyboard always starts a new line.
 - On the web and desktop, press Ctrl+Shift+Enter, or choose **Send and start another** from the menu
   beside Send, to start the session and write the next message at once. The folder, agent and other
   choices stay for it. A row under the box says what became of each message. One that could not
@@ -159,6 +163,10 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
 - **Your message** takes you back to what you asked, when it has scrolled away.
   **Jump to latest** takes you to the end, and so does sending a message. If you’re reading older
   messages, new replies stay unread until you reach the end.
+- On Android, turn on **Settings → Sessions → Open at my last message** to start with the
+  last message you sent at the top and the answer below it. This takes effect the next time
+  you open a session on this phone. A search result, a link or a saved reading position takes
+  you straight there. If the phone can’t find your message, it shows the latest reply.
 - On the desktop, answers and Markdown files show formulas like `\(x^2\)` or `$x^2$` in a line
   and `\[x^2\]` or `$$x^2$$` on their own. **Copy** keeps the formula as the agent wrote it.
 - Under the last part of an answer you find **Copy**. On the desktop, point at that part to see it.
@@ -318,6 +326,14 @@ Here is what Send does by default.
 | Correct it now                     | **Send now** | **Send now**                               |
 | Send a message when it is finished | Alt+Enter    | Hold **Send now**, then **Send when done** |
 | Stop it                            | **Stop**     | **Stop**                                   |
+
+After **Stop**, leave the message box empty and press the play button **Resume** to send
+“Continue where you stopped.” in the same session. Waiting messages keep their order. To give
+different instructions, write them in the box. Clear the box to bring **Resume** back.
+
+If a restart interrupted the agent, look for **Interrupted** and the explanation in the
+conversation. If the agent has already started again, there’s nothing to press. Otherwise,
+**Resume** is available once you’re connected. A paused project has its own controls.
 
 In **Settings → Sessions → Messages while the agent works**, choose **Wait for the end** or
 **Tell it at once** for Send and its keyboard shortcut. For the other choice, press Alt+Enter or

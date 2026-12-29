@@ -15,6 +15,8 @@ Someone who only ever used one computer sees no difference.
 - What the sidebar shows, including which folders you pin and in which order.
 - What the app asks before it does it.
 - What the [snooze menu](working-in-a-session.md#keep-order) offers.
+- Whether [Return sends a message or starts a new line](working-in-a-session.md#ask) on a
+  physical keyboard.
 - How dictation, voice conversations and **Read aloud** work, and which computer does the work.
 - Your starred models, your saved prompts, and your personal word list for dictation.
 - The agent and model for new sessions, and which models each agent shows.
@@ -76,6 +78,7 @@ change colours a program sets by RGB value or by number from 16 to 255.
 ## What stays on each device
 
 - Whether the phone uses **Wallpaper** for its light theme, its dark theme or both.
+- Whether the phone [opens a session at your last message](working-in-a-session.md#read-a-long-answer).
 - Sizes: the zoom, the text sizes and the width of each part of the window.
 - How fast panels move. Set it on the web or desktop in **Settings → General → Look → Panel movement**,
   from none to 400 ms. If your system asks for less movement, panels never move, whatever you choose.

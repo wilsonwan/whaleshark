@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -63,6 +64,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -389,6 +392,41 @@ private fun KeyboardAway(act: () -> Unit) {
     }
 }
 
+private fun MessageInput.returnPressed(
+    key: KeyEvent,
+    choice: String,
+    send: (() -> Unit)?,
+): Boolean {
+    if (key.flags and KeyEvent.FLAG_SOFT_KEYBOARD != 0) return false
+    if (value.composition != null) return true
+    val plain = key.hasNoModifiers()
+    val shift = key.hasModifiers(KeyEvent.META_SHIFT_ON)
+    val shortcut =
+        key.hasModifiers(KeyEvent.META_CTRL_ON) || key.hasModifiers(KeyEvent.META_META_ON)
+    if (!plain && !shift && !shortcut) return false
+    val list = suggestions
+    if (!shift && list?.loading == true) return true
+    if (plain && list?.title == SKILLS_TITLE) {
+        val row = list.rows.getOrNull(list.active)
+        if (list.failure != null) {
+            if (key.repeatCount == 0) retry(list)
+            return true
+        }
+        if (row?.kind == SuggestionKind.SKILL) {
+            if (key.repeatCount == 0) pick(list, row)
+            return true
+        }
+    }
+    if (send != null && (shortcut || plain && choice == "send")) {
+        if (key.repeatCount == 0) send()
+        return true
+    }
+    if (key.keyCode != KeyEvent.KEYCODE_NUMPAD_ENTER || shortcut) return false
+    val at = value.selection
+    change(TextFieldValue(value.text.replaceRange(at.min, at.max, "\n"), TextRange(at.min + 1)))
+    return true
+}
+
 /** A screen reader hears the [placeholder], of which [seen] is shown. */
 @Composable
 internal fun DraftField(
@@ -420,6 +458,7 @@ internal fun DraftField(
     DisposableEffect(input) { onDispose { input.focus(false) } }
     val prompts by LocalSharers.current.settings.prompts.all.collectAsState()
     val showSkillsInSlash = LocalPhoneSettings.current.showSkillsInSlash
+    val returnKey = LocalPhoneSettings.current.returnKey
     SideEffect {
         input.prompts = prompts
         input.showSkillsInSlash = showSkillsInSlash
@@ -465,28 +504,10 @@ internal fun DraftField(
                             input.dismiss()
                             return@onPreviewKeyEvent true
                         }
-                        val enter = event.key == Key.Enter || event.key == Key.NumPadEnter
-                        if (enter && list?.loading == true) return@onPreviewKeyEvent true
-                        if (enter && list?.title == SKILLS_TITLE && key.hasNoModifiers()) {
-                            val row = list.rows.getOrNull(list.active)
-                            if (list.failure != null) {
-                                if (key.repeatCount == 0) input.retry(list)
-                                return@onPreviewKeyEvent true
-                            }
-                            if (row?.kind == SuggestionKind.SKILL) {
-                                if (key.repeatCount == 0) input.pick(list, row)
-                                return@onPreviewKeyEvent true
-                            }
-                        }
-                        if (
-                            onReturn != null &&
-                                enter &&
-                                key.hasNoModifiers() &&
-                                key.flags and android.view.KeyEvent.FLAG_SOFT_KEYBOARD == 0
-                        ) {
-                            if (key.repeatCount == 0) onReturn()
-                            return@onPreviewKeyEvent true
-                        }
+                        if (event.key == Key.Enter || event.key == Key.NumPadEnter)
+                            return@onPreviewKeyEvent enabled &&
+                                !readOnly &&
+                                input.returnPressed(key, returnKey, onReturn)
                         if (list == null) return@onPreviewKeyEvent false
                         when (event.key) {
                             Key.DirectionUp -> list.move(-1)

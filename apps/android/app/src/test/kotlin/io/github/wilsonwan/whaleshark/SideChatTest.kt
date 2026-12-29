@@ -9,6 +9,7 @@ import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -303,6 +304,21 @@ class SideChatTest : ConversationFixture() {
         settle()
         sheet.assertDoesNotExist()
         timeline.assertIsDisplayed()
+    }
+
+    @Test
+    fun physicalReturnSendsTheSideQuestionAndNeverStopsTheReply() = runTest {
+        val fake = show()
+        openFromMenu()
+        box().performClick().performTextInput("Which port?")
+        box().performKeyInput { pressKey(Key.Enter) }
+        repeat(3) { settle() }
+        tag("stop-side-chat").assertExists()
+        box().assertIsFocused().performKeyInput { pressKey(Key.Enter) }
+        settle()
+        assertEquals(JsonPrimitive("Which port?"), fake.params("sideChats.send").single()["text"])
+        assertEquals(0, fake.count("sideChats.stop"))
+        assertEquals(0, fake.count("sessions.send"))
     }
 
     @Test

@@ -156,7 +156,7 @@ internal fun ServerPage(
     back: (() -> Unit)?,
     forAll: Boolean = false,
     actions: List<HeaderAction> = emptyList(),
-    onPhone: @Composable () -> Unit = {},
+    onPhone: @Composable (sharesSettings: Boolean) -> Unit = {},
     content: @Composable ColumnScope.(SettingsTargets) -> Unit,
 ) {
     var one by rememberSaveable { mutableStateOf(!forAll) }
@@ -215,7 +215,9 @@ internal fun ServerPage(
                     )
                 }
             }
-            onPhone()
+            onPhone(
+                if (all) connected.any { it.sharesSettings } else target?.sharesSettings == true
+            )
         }
     }
 }
@@ -275,6 +277,22 @@ internal fun UpdateByItself(on: Boolean, enabled: Boolean, change: (Boolean) -> 
 
 internal fun onOff(on: Boolean?) = if (on == true) "On" else "Off"
 
+internal val returnKeys =
+    listOf(PickEntry("send", "Send message"), PickEntry("newline", "Insert new line"))
+
+@Composable
+private fun ReturnKey(phone: PhoneSettings) {
+    PickRow(
+        "Return key",
+        "return-key",
+        returnKeys,
+        phone.returnKey,
+        detail =
+            "On a physical keyboard. Shift+Return inserts a new line. Ctrl+Return or Meta+Return sends.",
+        choose = phone::returnKey,
+    )
+}
+
 @Composable
 internal fun NewSessionsPage(
     machine: Machine?,
@@ -301,8 +319,20 @@ internal fun NewSessionsPage(
         pick,
         back,
         forAll = true,
-        onPhone = {
+        onPhone = { sharesSettings ->
+            if (!sharesSettings) {
+                Group("Sending")
+                ReturnKey(phone)
+            }
             Group("Messages", "On this phone")
+            SwitchRow(
+                "Open at my last message",
+                "open-at-last-message",
+                phone.openAtLastMessage,
+                "Open a session with the last message you sent at the top and the answer below.",
+            ) {
+                phone.openAtLastMessage(it)
+            }
             SwitchRow(
                 "Show skills in slash suggestions",
                 "show-skills-in-slash",
@@ -389,6 +419,7 @@ internal fun NewSessionsPage(
             ) {
                 phone.waitForEnd(it == "queue")
             }
+            ReturnKey(phone)
         }
         if (!all)
             settings.archiveAfterMerge?.let { choice ->

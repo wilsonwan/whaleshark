@@ -451,6 +451,7 @@ private fun Question(state: SideChatState, link: MachineState?, room: Dp) {
         focus = focus,
         busy = state.sending,
         textOnly = true,
+        onReturn = end::sendOnReturn,
     ) {
         EndButton(end)
     }

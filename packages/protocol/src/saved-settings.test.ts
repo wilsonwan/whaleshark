@@ -14,6 +14,7 @@ describe("a value that is not allowed", () => {
   test.each<[SavedSettingName, unknown[]]>([
     ["composer.returnKey", ["unknown", null, true]],
     ["composer.showSkillsInSlash", ["true", 0, null]],
+    ["sessions.openAtLastMessage", ["true", 0, null]],
     ["reader.mode", ["Compact", null, 1]],
     ["reader.expandReasoning", ["true", 1]],
     ["theme", ["sepia", null, 1]],
@@ -44,6 +45,15 @@ test("the colours of changes and how files start are the same everywhere, and Ig
     expect(savedSettings["changes.colours"].read(value)).toBe(value);
   for (const value of ["auto", "open", "folded"])
     expect(savedSettings["changes.start"].read(value)).toBe(value);
+});
+
+test("Return sends by default across devices and opening at the last message is local and opt-in", () => {
+  const key = savedSettings["composer.returnKey"];
+  expect([key.belongs, key.initial]).toEqual(["everywhere", "send"]);
+  expect(key.values).toEqual(["send", "newline"]);
+  for (const value of key.values) expect(key.read(value)).toBe(value);
+  const opening = savedSettings["sessions.openAtLastMessage"];
+  expect([opening.belongs, opening.initial, opening.read(true)]).toEqual(["device", false, true]);
 });
 
 test("skills in slash suggestions start on and stay on this device", () => {

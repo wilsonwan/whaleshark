@@ -207,6 +207,23 @@ class SharedSettingsTest {
     }
 
     @Test
+    fun returnIsSharedButOpeningAtMyMessageStaysOnThisPhone() = runTest {
+        val phone = phone()
+        val kiln = computer()
+        meet(phone, "kiln", kiln)
+        phone[Settings.openAtLastMessage] = true
+        phone[Settings.returnKey] = "newline"
+        quiet()
+        assertEquals(listOf(mapOf("composer.returnKey" to text("newline"))), kiln.puts())
+        kiln.savedSettings.keep("sessions.openAtLastMessage", JsonPrimitive(false), NOW + 60_000)
+        kiln.savedSettings.keep("composer.returnKey", text("send"), NOW + 60_000)
+        kiln.emit(kiln.savedSettings.changed("sessions.openAtLastMessage", "composer.returnKey"))
+        runCurrent()
+        assertTrue(phone[Settings.openAtLastMessage])
+        assertEquals("send", phone[Settings.returnKey])
+    }
+
+    @Test
     fun whatStaysWithADeviceIsNeitherTakenNorCarried() = runTest {
         val storage = MemoryStorage()
         val phone = phone(storage)

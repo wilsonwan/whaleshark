@@ -183,6 +183,7 @@ interface DraftState {
   text: string;
   uncertainRemoval?: true;
   taking: "edit" | "send" | null;
+  resume?: { end: string; pending: boolean };
   chips: readonly Chip[];
   returnedOnArchive?: true;
   failure: string | null;

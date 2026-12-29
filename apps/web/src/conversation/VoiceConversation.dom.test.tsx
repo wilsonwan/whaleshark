@@ -195,6 +195,18 @@ async function windows(model: "ready" | "absent" = "ready") {
   return { ...app, close };
 }
 
+test("Resume takes the place of the idle voice button on a stopped turn", async () => {
+  const { source, start } = await setup();
+  expect(talk()).toBeTruthy();
+  act(() => {
+    source.write("a", { id: "end", time: 1, kind: "turn-end", outcome: "stopped" });
+    source.put({ sessions: [session("a", { state: "stopped" })] });
+  });
+  await screen.findByRole("button", { name: "Resume" });
+  expect(screen.queryByRole("button", { name: "Voice conversation" })).toBeNull();
+  expect(start).not.toHaveBeenCalled();
+});
+
 test("a voice conversation cannot start while the app restarts", async () => {
   const { user, start } = await setup();
   setRestarting(true);
