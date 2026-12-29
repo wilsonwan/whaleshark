@@ -18,6 +18,7 @@ describe("compatibility", () => {
       "clientRequests",
       "browserActions",
       "browserFilm",
+      "browserOpen",
       "browserPreview",
       "project-icons",
       "favicons",

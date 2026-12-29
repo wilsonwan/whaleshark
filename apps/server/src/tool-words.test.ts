@@ -38,6 +38,7 @@ test.each([
 ])("%s is not a tool of ours", (name) => expect(toolWords(name)).toBeUndefined());
 
 test("one that asks for more than its family has words of its own", () => {
+  expect(toolWords("whaleshark.browser_open")).toBe("Opening a page in the browser");
   expect(toolWords("whaleshark.device_read")).toBe("Using a device");
   expect(toolWords("whaleshark.device_install_tools")).toBe("Installing the Android tools");
   expect(toolWords("tool_search_tool")).toBe("Getting ready");

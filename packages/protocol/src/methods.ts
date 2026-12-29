@@ -3,7 +3,7 @@ import { webhookMethods } from "./webhooks.ts";
 import { sessionMoveMethods } from "./session-move-methods.ts";
 import { mediaMethods } from "./media.ts";
 import { browserEndFilm, browserFilmEnded } from "./browser-film.ts";
-import { browserAnnounce, browserCancel } from "./client-methods.ts";
+import { browserAnnounce, browserCancel, browserRelease } from "./client-methods.ts";
 import { setupMethods, setupEvents } from "./agent-setup.ts";
 import { forgeSignInEvents, forgeSignInMethods } from "./forge-sign-in.ts";
 import { gitHubRepositoryMethods } from "./github-repositories.ts";
@@ -744,6 +744,7 @@ export interface EventSpec {
 /** A client checks each event's data against its entry, and ignores an event that is not here. */
 export const events = {
   "browser.cancel": browserCancel,
+  "browser.release": browserRelease,
   "browser.endFilm": browserEndFilm,
   ...setupEvents,
   ...forgeSignInEvents,

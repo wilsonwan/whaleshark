@@ -165,6 +165,15 @@ export const replaceVariableFeature = "replace-variable";
 export const voiceRepliesFeature = "voice-replies";
 export const questionFieldStartFeature = "question-field-start";
 export const queueActionsFeature = "queue-actions";
+export const browserOpenFeature = "browserOpen";
+
+export function browserOpenInUse(features: readonly string[]) {
+  return (
+    features.includes(browserOpenFeature) &&
+    features.includes("clientRequests") &&
+    features.includes("browserActions")
+  );
+}
 
 /**
  * The features this client supports. It announces them in its hello except for
@@ -343,6 +352,7 @@ export const supportedFeatures: readonly string[] = [
   usageChoiceFeature,
   scheduleDeliveryFeature,
   gitTextRulesFeature,
+  browserOpenFeature,
 ];
 
 /**
@@ -560,6 +570,8 @@ export const androidAppName = "whaleshark-android";
  * `browserPreview`: the desktop can share a page at a chosen size and colour scheme.
  * `browserFilm`: with `browserActions` also in use, it may ask the client to film the browser that is
  * shared for use, with the client method `browser.film`.
+ * `browserOpen`: with `browserActions`, the app can open an isolated page for the session's agent
+ * with `browser.open` and release control of it with `browser.release`.
  */
 export const serverFeatures: readonly string[] = [
   customAcpFeature,
@@ -576,6 +588,7 @@ export const serverFeatures: readonly string[] = [
   "clientRequests",
   "browserActions",
   browserFilmFeature,
+  browserOpenFeature,
   browserPreviewFeature,
   "project-icons",
   faviconFeature,

@@ -6,7 +6,7 @@ import {
   type BrowserReadResult,
 } from "@whaleshark/protocol";
 import type { FilmedLine } from "./shares";
-import { ServerConnection } from "../server-connection";
+import { ServerConnection, type OpenBrowser } from "../server-connection";
 import { FakeSocket } from "../fake-socket";
 
 const session = "🐋".repeat(200);
@@ -21,11 +21,17 @@ afterEach(() => vi.useRealTimers());
 async function setup(
   features = ["clientRequests", "portForwardStreams"],
   machine = "aaaaaaaaaaaa",
+  knownSession = true,
 ) {
   vi.useFakeTimers();
   let socket!: FakeSocket;
+  const openBrowser = vi.fn<OpenBrowser>(async () => ({
+    url: "http://127.0.0.1/",
+    title: "Preview",
+  }));
   const connection = new ServerConnection({
     machine,
+    openBrowser,
     socket: "test",
     app: { name: "test", version: "1" },
     portForwardStreams: true,
@@ -56,9 +62,11 @@ async function setup(
   const last = () => socket.requests().at(-1)!;
   const reply = (result: Record<string, unknown>, id = last().id) =>
     socket.send({ type: "reply", id, result });
-  connection.directory.watch();
-  reply({ epoch: "e", seq: 1, reset: true, entities: [entity] });
-  await settle();
+  if (knownSession) {
+    connection.directory.watch();
+    reply({ epoch: "e", seq: 1, reset: true, entities: [entity] });
+    await settle();
+  }
   const agents = async (tools?: boolean) => {
     const result = connection.request("agents.list", {});
     reply({
@@ -92,6 +100,7 @@ async function setup(
   };
   return {
     hello,
+    openBrowser,
     connection,
     socket,
     last,
@@ -105,6 +114,135 @@ async function setup(
     result,
   };
 }
+
+test("open uses the connected session and agent, and a release can retire only its own generation", async () => {
+  const peer = await setup(["clientRequests", "browserActions", "browserOpen"]);
+  const generation = "a".repeat(32);
+  const params = { session, generation, page: "c".repeat(32), url: "http://localhost/" };
+  peer.socket.send({ type: "request", id: 1, method: "browser.open", params });
+  await settle();
+  expect(peer.openBrowser).toHaveBeenCalledExactlyOnceWith(
+    peer.connection.machine,
+    peer.connection.liveConnection!,
+    "fixture",
+    params,
+    expect.any(AbortSignal),
+  );
+  expect(peer.socket.received.at(-1)).toMatchObject({ id: 1, result: { title: "Preview" } });
+  const act = vi.fn(async () => ({ url: peer.result.url, title: "", changed: false }));
+  const start = () =>
+    peer.connection.browser?.(
+      session,
+      "fixture",
+      peer.read,
+      peer.update,
+      act,
+      undefined,
+      generation,
+    );
+  const stop = start();
+  expect(stop).toBeDefined();
+  expect(peer.update).toHaveBeenCalledExactlyOnceWith("shared");
+  expect(start()).toBeUndefined();
+  expect(peer.socket.requests().some((r) => r.method === "browser.announce")).toBe(false);
+  peer.socket.send({
+    type: "event",
+    name: "browser.release",
+    data: { session, generation: "b".repeat(32) },
+  });
+  expect(await peer.request(2, generation)).toMatchObject({ result: { text: "visible" } });
+  peer.socket.send({ type: "event", name: "browser.release", data: { session, generation } });
+  expect(await peer.request(3, generation)).toMatchObject({
+    error: { code: "browser_not_shared" },
+  });
+  expect(peer.update).toHaveBeenLastCalledWith("stopped");
+  expect(peer.socket.requests().some((r) => r.method === "browser.announce")).toBe(false);
+  peer.connection.close();
+});
+
+test.each([true, false])(
+  "an agent open waits for the directory and honours cancellation (%s)",
+  async (cancel) => {
+    const peer = await setup(["clientRequests", "browserActions", "browserOpen"], "local", false);
+    const params = {
+      session,
+      generation: "a".repeat(32),
+      page: "b".repeat(32),
+      url: "http://localhost/",
+    };
+    peer.socket.send({ type: "request", id: 1, method: "browser.open", params });
+    await settle();
+    expect(peer.last().method).toBe("directory.subscribe");
+    expect(peer.openBrowser).not.toHaveBeenCalled();
+    if (cancel) peer.socket.send({ type: "event", name: "browser.cancel", data: { id: 1 } });
+    peer.reply({ epoch: "e", seq: 1, reset: true, entities: [entity] });
+    await settle();
+    expect(peer.openBrowser).toHaveBeenCalledTimes(cancel ? 0 : 1);
+    peer.connection.close();
+  },
+);
+
+test("a new agent generation never reads from the personal share it replaces", async () => {
+  const peer = await setup(["clientRequests", "browserActions", "browserOpen"]);
+  await peer.agents(true);
+  peer.start();
+  const personal = peer.params().generation;
+  peer.reply({});
+  await settle();
+  const generation = "9".repeat(32);
+  const update = vi.fn();
+  const read = vi.fn(async () => ({ ...peer.result, text: "Agent page" }));
+  const stop = peer.connection.browser?.(
+    session,
+    "fixture",
+    read,
+    update,
+    vi.fn(),
+    undefined,
+    generation,
+  );
+  expect(update).toHaveBeenCalledExactlyOnceWith("shared");
+  expect(await peer.request(1, generation)).toMatchObject({ result: { text: "Agent page" } });
+  peer.socket.send({
+    type: "event",
+    name: "browser.release",
+    data: { session, generation: personal },
+  });
+  expect(peer.update).toHaveBeenLastCalledWith("stopped");
+  expect(await peer.request(2, personal)).toMatchObject({ error: { code: "browser_not_shared" } });
+  expect(await peer.request(3, generation)).toMatchObject({ result: { text: "Agent page" } });
+  expect(peer.read).not.toHaveBeenCalled();
+  stop!();
+  expect(await peer.request(4, generation)).toMatchObject({
+    error: { code: "browser_not_shared" },
+  });
+  peer.connection.close();
+});
+
+test("a person can stop an agent page even without visiting the list of agents", async () => {
+  const peer = await setup(["clientRequests", "browserActions", "browserOpen"]);
+  const generation = "e".repeat(32);
+  const stop = peer.connection.browser?.(
+    session,
+    "fixture",
+    peer.read,
+    peer.update,
+    vi.fn(),
+    undefined,
+    generation,
+  );
+  expect(stop).toBeDefined();
+  const close = stop!("retained");
+  expect(peer.params()).toEqual({ session, generation, shared: false, retained: true });
+  expect(await peer.request(1, generation)).toMatchObject({
+    error: { code: "browser_not_shared" },
+  });
+  expect(close).toBeTypeOf("function");
+  if (close) close(true);
+  expect(peer.params()).toEqual({ session, generation, shared: false });
+  expect(peer.update.mock.calls).toEqual([["shared"], ["stopped"]]);
+  peer.connection.close();
+});
 
 test("a desktop negotiates streams independently and only the owning generation reads after acknowledgement", async () => {
   const old = await setup(["portForwardStreams"]);

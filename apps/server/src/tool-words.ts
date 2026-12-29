@@ -12,6 +12,7 @@ const wordsOfTools = new Map([
   ["check_page", "Looking at its visual"],
   ["read_page", "Looking at its visual"],
   ["show_proof", "Showing finished work"],
+  ["browser_open", "Opening a page in the browser"],
 
   ["device_install_tools", "Installing the Android tools"],
   ["device_offer_build", "Offering you a build"],

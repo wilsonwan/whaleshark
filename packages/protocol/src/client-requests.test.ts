@@ -3,6 +3,7 @@ import { ClientConnection, maxUploadUnsentBytes, type ClientOptions } from "./cl
 import {
   BrowserReadError,
   clientMethods,
+  checkedBrowserOpenResult,
   checkedBrowserResult,
   type BrowserReadResult,
 } from "./client-methods.ts";
@@ -11,6 +12,7 @@ import { encodeDataFrame, preamble } from "./frame.ts";
 import { encodeMessage, type Message } from "./messages.ts";
 import { MessageReader } from "./reader.ts";
 import { concat } from "./test-random.ts";
+import { supportedFeatures } from "./version.ts";
 import { visualCheckDeadlineMs, type VisualCheckResult } from "./visual-check.ts";
 
 function deferredPage<T = BrowserReadResult>() {
@@ -604,6 +606,90 @@ const filmHandlers = {
   browserRead: async () => page,
   browserAct: async () => actionResult,
 };
+
+test("only a desktop that can open, read and act agrees to open an agent page", async () => {
+  const features = ["clientRequests", "browserActions", "browserOpen"];
+  const { session, generation } = params;
+  const target = { session, generation };
+  const input = { ...target, page: "8".repeat(32), url: "http://localhost:3000/start?test=1" };
+  const open = { type: "request", method: "browser.open", params: input, id: 1 } as const;
+  const release = { type: "event", name: "browser.release", data: target } as const;
+  const result = { url: "http://127.0.0.1:3000/start", title: "Demo" };
+  const browserOpen = {
+    open: vi.fn(async () => ({ ...result, extra: "private" })),
+    release: vi.fn(),
+  };
+  expect(supportedFeatures).toContain("browserOpen");
+  for (const partial of [filmHandlers, { browserRead: filmHandlers.browserRead, browserOpen }]) {
+    const older = setup(partial, false, features);
+    expect(older.client.hello.features).not.toContain("browserOpen");
+    older.send(open, release);
+    expect(older.messages.at(-1)).toMatchObject({ error: { code: "unsupported" } });
+  }
+  const handlers = { ...filmHandlers, browserOpen };
+  const olderServer = setup(handlers, false, features.slice(0, 2));
+  olderServer.send(open, release);
+  expect(olderServer.messages.at(-1)).toMatchObject({ error: { code: "unsupported" } });
+  expect(browserOpen.open).not.toHaveBeenCalled();
+  expect(browserOpen.release).not.toHaveBeenCalled();
+  const both = setup(handlers, false, features);
+  both.send(open);
+  await vi.waitFor(() => expect(both.messages.at(-1)).toEqual({ type: "reply", id: 1, result }));
+  expect(browserOpen.open).toHaveBeenCalledExactlyOnceWith(input, expect.any(AbortSignal));
+  both.send({ ...release, data: { session } }, release);
+  expect(browserOpen.release).toHaveBeenCalledExactlyOnceWith(target);
+  expect(both.onEvent).not.toHaveBeenCalled();
+});
+
+test("opening accepts only absolute loopback addresses and returns bounded page metadata", () => {
+  const spec = clientMethods["browser.open"];
+  const { session, generation } = params;
+  const target = { session, generation, page: "8".repeat(32), url: page.url };
+  for (const url of [page.url, "https://[::1]:443/path", "http://localhost:3000/?test#here"])
+    expect(spec.params.safeParse({ ...target, url }).success).toBe(true);
+  for (const url of [
+    "https://example.test/",
+    "http://127.0.0.1.example.test",
+    "http://127.1/",
+    "http://localhost@127.0.0.1/",
+    "http://127.0.0.1:0",
+    "http://[::1]:65536/",
+    "http://127.0.0.1:000080",
+    "http://127.0.0.1\\@other",
+    "file:///test",
+    "localhost:3000",
+    "//127.0.0.1/",
+    "/page",
+    page.url + " ".repeat(4),
+    page.url + "x".repeat(2048),
+  ])
+    expect(spec.params.safeParse({ ...target, url }).success).toBe(false);
+  expect(spec.params.safeParse({ ...target, document: generation }).success).toBe(false);
+  for (const patch of [
+    { url: page.url + "?private" },
+    { url: page.url + "#private" },
+    { url: "https://example.test/" },
+    { title: "x".repeat(121) },
+    { title: "\u202e" },
+    { extra: "x".repeat(8192) },
+  ])
+    expect(spec.result.safeParse({ ...page, ...patch }).success).toBe(false);
+});
+
+test("the opened page can redirect within its origin and localhost can resolve to either loopback", () => {
+  const requested = "http://localhost:5050/start?private";
+  const ipv4 = { url: "http://127.0.0.1:5050/end", title: "Demo" };
+  const ipv6 = { ...ipv4, url: "http://[::1]:5050/end" };
+  for (const result of [ipv4, ipv6]) {
+    expect(checkedBrowserOpenResult(result, requested)).toEqual(result);
+    expect(checkedBrowserOpenResult(result, result.url)).toEqual(result);
+    expect(checkedBrowserOpenResult(result, "http://localhost:4040/")).toBeUndefined();
+    expect(checkedBrowserOpenResult(result, "https://localhost:5050/")).toBeUndefined();
+    expect(checkedBrowserOpenResult(result, "https://example.test/")).toBeUndefined();
+  }
+  expect(checkedBrowserOpenResult(ipv4, ipv6.url)).toBeUndefined();
+  expect(checkedBrowserOpenResult(ipv6, ipv4.url)).toBeUndefined();
+});
 
 test("a film needs its own feature on both sides", async () => {
   const all = ["clientRequests", "browserActions", "browserFilm"];

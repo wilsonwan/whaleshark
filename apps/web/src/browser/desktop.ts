@@ -193,6 +193,9 @@ export function readBrowser(value: unknown): DesktopBrowser | undefined {
   };
 }
 
+export const forwardingNotice =
+  "Any program on this computer, including one running under another account, can use the port while it is open. There is no sign-in on the listener.";
+
 export const windowsNotice =
   "The server on that computer opens the port itself, so SSH rules there that forbid port forwarding do not stop it.";
 
@@ -211,6 +214,7 @@ export const messages = {
   timeout: "The server did not load within 30 seconds.",
 };
 export interface View extends Target {
+  agentPage?: string;
   preview?: BrowserPreview;
   scale?: number;
   scheme?: "light" | "dark";
@@ -258,6 +262,7 @@ interface Pane {
     target: Target,
     bindings: unknown[] | undefined,
     listener: (view: View) => void,
+    agent?: boolean,
   ): () => void;
   load(target: Target, connection: number, text: string): Promise<boolean>;
   control(view: View, action: Control): void;
@@ -277,6 +282,8 @@ function isView(value: unknown, target: Target): value is View {
     v.machine === target.machine &&
     v.route === target.route &&
     v.session === target.session &&
+    (v.agentPage === undefined ||
+      (typeof v.agentPage === "string" && /^[a-f0-9]{32}$/.test(v.agentPage))) &&
     (v.preview === undefined || browserPreview.safeParse(v.preview).success) &&
     (v.scale === undefined || (Number.isFinite(v.scale) && v.scale > 0 && v.scale <= 1)) &&
     (v.scheme === undefined || v.scheme === "light" || v.scheme === "dark") &&
@@ -324,6 +331,17 @@ function readPane(
     });
   }
   const subscribers = new Set<(value: unknown) => void>();
+  const pendingAgentSnapshots = new Map<string, Promise<unknown>>();
+  function agentSnapshot(target: Target) {
+    const key = JSON.stringify(target);
+    const waiting = pendingAgentSnapshots.get(key);
+    if (waiting) return waiting;
+    const answer = send({ ...target, action: "agentPage" }).finally(() =>
+      pendingAgentSnapshots.delete(key),
+    );
+    pendingAgentSnapshots.set(key, answer);
+    return answer;
+  }
   let off: unknown;
   return {
     async find(v, text, direction) {
@@ -397,7 +415,7 @@ function readPane(
       if (
         !target ||
         !isView(v, target) ||
-        (agent !== null && !agentIdSchema.safeParse(agent).success)
+        (agent !== null && (v.agentPage !== undefined || !agentIdSchema.safeParse(agent).success))
       )
         return;
       void send({
@@ -409,13 +427,21 @@ function readPane(
           : { action: "share", agent, ...(actions && { actions: true }) }),
       });
     },
-    watch(target, bindings, listener) {
-      let active = true,
-        latest = 0;
-      if (!scope(target)) return () => {};
-      const deliver = (value: unknown) => {
-        if (active && isView(value, target) && value.load >= latest) {
-          latest = value.load;
+    watch(target, bindings, listener, agent = false) {
+      let active = true;
+      const latest = new Map<string | undefined, number>();
+      const address = scope(target);
+      if (!address) return () => {};
+      const deliver = (value: unknown, initial = false) => {
+        if (
+          active &&
+          isView(value, target) &&
+          !!value.agentPage === agent &&
+          (initial
+            ? !latest.has(value.agentPage)
+            : value.load >= (latest.get(value.agentPage) ?? 0))
+        ) {
+          latest.set(value.agentPage, value.load);
           listener(value);
         }
       };
@@ -429,8 +455,13 @@ function readPane(
         return () => {};
       }
       if (bindings) void send({ action: "bindings", bindings });
-      void send({ ...scope(target), action: bindings ? "status" : "peek" }).then((value) => {
-        if (!latest) deliver(value);
+      const snapshot = agent
+        ? agentSnapshot(address)
+        : send({ ...address, action: bindings ? "status" : "peek" });
+      void snapshot.then((value) => {
+        if (agent && Array.isArray(value)) {
+          for (const page of value) deliver(page, true);
+        } else deliver(value, true);
       });
       return () => {
         active = false;

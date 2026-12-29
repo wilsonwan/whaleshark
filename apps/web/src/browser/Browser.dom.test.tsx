@@ -13,13 +13,14 @@ import { readDesktop } from "../desktop/desktop";
 import { currentView, getHistory, showView } from "../history/history";
 import { MachinesProvider } from "../machines";
 import { createWorkspace, type Workspace } from "../machines/workspace";
-import { ok, SourceProvider, useSourceState } from "../sessions";
-import { showToolsTab } from "../shell/tools-tab";
+import { ConversationSession, ok, SourceProvider, useSourceState } from "../sessions";
+import { getToolsTab, selectToolsTab, showToolsTab, ToolsPaneBeside } from "../shell/tools-tab";
 import { deferred } from "../test/agents";
 import { renderApp } from "../test/app";
 import { Popover } from "../ui/Popover";
 import { TooltipProvider } from "../ui/Tooltip";
 import { Browser } from "./Browser";
+import { ShowAgentPage } from "./AgentPage";
 import { forwardAddress } from "./forward-address";
 import { reasons, type Snapshot } from "./desktop";
 
@@ -69,12 +70,18 @@ function PaneOf({ id }: { id: string }) {
   return <Browser session={state?.sessions.find((session) => session.id === id) ?? null} />;
 }
 
-const paneOf = (workspace: Workspace, browser: unknown, session: string) => (
+const paneOf = (workspace: Workspace, browser: unknown, session: string, page?: string) => (
   <SourceProvider source={workspace.source}>
     <MachinesProvider store={workspace.store}>
       <SetupProvider desktop={readDesktop({ browser })}>
         <TooltipProvider>
           <SourceProvider source={workspace.source.forMachine!(target.machine)}>
+            {page && (
+              <ConversationSession.Provider value={target.machine + "/" + session}>
+                <ShowAgentPage page={page} />
+                <ShowAgentPage page={"d".repeat(32)} />
+              </ConversationSession.Provider>
+            )}
             <PaneOf id={target.machine + "/" + session} />
           </SourceProvider>
         </TooltipProvider>
@@ -326,6 +333,204 @@ async function startView(
   return { user, request, emit, field: addressField(), bindings };
 }
 
+const agentPage = {
+  ...shown,
+  view: 7,
+  load: 8,
+  agentPage: "b".repeat(32),
+  address: "http://127.0.0.1:42368/preview",
+  title: "Preview",
+  sharing: "shared",
+  actions: true,
+};
+
+test("an agent page waits behind its tab, keeps the address draft and has one Stop", async () => {
+  const { user, emit, field, request } = await startView();
+  emit(shown);
+  await user.click(field);
+  fireEvent.change(field, { target: { value: "5050" } });
+  emit(agentPage);
+  expect(document.activeElement).toBe(field);
+  expect(field.value).toBe("5050");
+  expect(button("Your page").getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByText("Shop")).toBeTruthy();
+  expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ view: 7, action: "place" }));
+  expect(
+    screen.getByRole("switch", { name: "Share with agent" }).hasAttribute("data-disabled"),
+  ).toBe(true);
+  await user.click(button("Agent page"));
+  expect(field.value).toBe(agentPage.address);
+  expect(field.readOnly).toBe(true);
+  expect(screen.getByText("The agent opened this page and is using it.")).toBeTruthy();
+  expect(screen.queryByRole("switch", { name: "Share with agent" })).toBeNull();
+  await user.click(field);
+  await user.keyboard("{Enter}");
+  expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ action: "load" }));
+  await user.click(button("Stop agent access"));
+  expect(request).toHaveBeenCalledWith({ ...views, view: 7, load: 8, action: "unshare" });
+  emit({ ...agentPage, sharing: "stopped", actions: undefined });
+  expect(screen.getByText(/Its access has stopped/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Stop agent access" })).toBeNull();
+  await user.click(button("Close agent page"));
+  expect(request).toHaveBeenCalledWith({ ...views, view: 7, load: 8, action: "dismiss" });
+  emit({ ...agentPage, state: "empty", load: 9 });
+  expect(field.value).toBe("5050");
+  expect(field.readOnly).toBe(false);
+  expect(screen.queryByRole("button", { name: "Agent page" })).toBeNull();
+});
+
+test("an agent opening and filming a page leaves the active tool in front", async () => {
+  const { emit, request } = await startView(start);
+  act(() => showToolsTab("files"));
+  const files = screen.getByRole("tab", { name: "Files", selected: true });
+  files.focus();
+  request.mockClear();
+  emit(agentPage);
+  expect(
+    screen.getByRole("tab", { name: /Browser .*Agent is using a page/, selected: false }),
+  ).toBeTruthy();
+  emit({ ...agentPage, filming: true });
+  expect(
+    screen.getByRole("tab", { name: /Browser .*Agent is recording a page/, selected: false }),
+  ).toBeTruthy();
+  expect(document.activeElement).toBe(files);
+  expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ action: "focus" }));
+  expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ action: "place", view: 7 }));
+  emit({ ...agentPage, state: "empty", sharing: "stopped", load: 9 });
+  expect(screen.getByRole("tab", { name: "Browser", selected: false })).toBeTruthy();
+  expect(files.getAttribute("aria-selected")).toBe("true");
+});
+
+test("a forwarded agent page explains who can use the port even after Stop", async () => {
+  const { user, emit } = await startView();
+  emit(agentPage);
+  await user.click(button("Agent page"));
+  expect(screen.getByText(/another account/)).toBeTruthy();
+  emit({ ...agentPage, sharing: "stopped", actions: undefined });
+  expect(screen.getByText(/another account/)).toBeTruthy();
+  await user.click(button("Your page"));
+  expect(screen.queryByText(/another account/)).toBeNull();
+});
+
+test("a fresh preview leaves the stopped tab in front and Stop targets the new page", async () => {
+  const { user, emit, field, request } = await startView();
+  emit(agentPage);
+  await user.click(button("Agent page"));
+  const kept = { ...agentPage, sharing: "stopped", actions: undefined };
+  emit(kept);
+  const next = {
+    ...agentPage,
+    agentPage: "c".repeat(32),
+    address: agentPage.address + "/next",
+    view: 9,
+    load: 10,
+  };
+  emit(next);
+  expect(field.value).toBe(kept.address);
+  expect(screen.getByText(/Its access has stopped/)).toBeTruthy();
+  await user.click(button("Stop agent access"));
+  expect(request).toHaveBeenCalledWith({ ...views, view: 9, load: 10, action: "unshare" });
+  await user.click(button("Agent page"));
+  expect(field.value).toBe(next.address);
+  await user.click(button("Stopped page 1"));
+  emit({ ...kept, title: "Still here" });
+  expect(screen.getByText("Still here")).toBeTruthy();
+  await user.click(button("Close agent page"));
+  expect(request).toHaveBeenCalledWith({ ...views, view: 7, load: 8, action: "dismiss" });
+  emit({ ...kept, state: "empty", load: 11 });
+  await user.click(button("Agent page"));
+  expect(field.value).toBe(next.address);
+});
+
+test("the person can stop recording or access on the agent page without leaving their own", async () => {
+  const { user, emit, request, field } = await startView();
+  emit(shown);
+  emit({ ...agentPage, filming: true });
+  expect(screen.getByText("Recording agent page")).toBeTruthy();
+  await user.click(button("Stop recording"));
+  expect(request).toHaveBeenCalledWith({ ...views, view: 7, load: 8, action: "stopFilm" });
+  emit(agentPage);
+  expect(screen.queryByRole("button", { name: "Stop recording" })).toBeNull();
+  await user.click(button("Stop agent access"));
+  expect(request).toHaveBeenCalledWith({ ...views, view: 7, load: 8, action: "unshare" });
+  expect(field.value).toBe(shown.address);
+  expect(button("Your page").getAttribute("aria-pressed")).toBe("true");
+});
+
+test("only the notice for the live page can show it, without loading a URL into the person's tab", async () => {
+  const workspace = createWorkspace({});
+  onTestFinished(() => workspace.close());
+  onTestFinished(workspace.store.start());
+  const user = setupUser();
+  let emit!: (event: unknown) => void;
+  const request = vi.fn(async ({ action }: { action: string }) => {
+    if (action === "list") return { ...snapshot, ...views };
+    if (action === "agentPage") return agentPage;
+    if (action === "status") return shown;
+  });
+  const browser = {
+    request,
+    onChange: () => {},
+    onView(fn: typeof emit) {
+      emit = fn;
+    },
+  };
+  render(paneOf(workspace, browser, views.session, agentPage.agentPage));
+  const show = await screen.findByRole("button", { name: "Show in Browser" });
+  await waitFor(() => expect(addressField().value).toBe(shown.address));
+  expect(request.mock.calls.filter(([call]) => call.action === "agentPage")).toHaveLength(1);
+  await user.click(show);
+  expect(button("Agent page").getAttribute("aria-pressed")).toBe("true");
+  expect(addressField().value).toBe(agentPage.address);
+  expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ action: "load" }));
+  act(() => emit({ ...shown, load: 10, title: "Personal update" }));
+  expect(addressField().value).toBe(agentPage.address);
+  act(() => emit({ ...agentPage, state: "empty", load: 9 }));
+  expect(screen.queryByRole("button", { name: "Show in Browser" })).toBeNull();
+  expect(screen.getByText("Personal update")).toBeTruthy();
+  expect(addressField().value).toBe(shown.address);
+});
+
+test.each(["coordinator", "thread"])(
+  "a project notice opens the session's Browser from the %s",
+  async (place) => {
+    const workspace = createWorkspace({});
+    onTestFinished(() => workspace.close());
+    onTestFinished(workspace.store.start());
+    const user = setupUser();
+    const request = vi.fn(async ({ action }: { action: string }) => {
+      if (action === "list") return { ...snapshot, ...views };
+      if (action === "agentPage")
+        return [
+          agentPage,
+          { ...agentPage, view: 4, load: 5, agentPage: "a".repeat(32), sharing: "stopped" },
+        ];
+    });
+    const browser = { request, onChange: () => {}, onView: () => {} };
+    selectToolsTab("files");
+    const thread = place === "thread" ? "thread" : undefined;
+    showView({ kind: "mission", machine: target.machine, id: "project", thread });
+    render(
+      <ToolsPaneBeside.Provider value={false}>
+        {paneOf(workspace, browser, views.session, agentPage.agentPage)}
+      </ToolsPaneBeside.Provider>,
+    );
+    await screen.findByRole("button", { name: "Agent page" });
+    expect(button("Stopped page 1")).toBeTruthy();
+    expect(currentView(getHistory()).kind).toBe("mission");
+    await user.click(button("Show in Browser"));
+    expect(currentView(getHistory())).toEqual({
+      kind: "session",
+      id: views.machine + "/" + views.session,
+    });
+    expect(getToolsTab()).toBe("browser");
+    expect(addressField().value).toBe(agentPage.address);
+    await user.click(button("Stop agent access"));
+    expect(request).toHaveBeenCalledWith({ ...views, view: 7, load: 8, action: "unshare" });
+    await user.click(button("Your page"));
+  },
+);
+
 test("the toolbar is off without a page, and shows a page's title with its hidden characters marked", async () => {
   const { user, request, emit, field } = await startView();
   expect(button("Reload").disabled).toBe(true);
@@ -546,6 +751,8 @@ test("view updates are scoped and bounded and hidden views cannot dispatch comma
     { title: "x".repeat(121) },
     { shortcut: -1 },
     { shortcut: "key" },
+    { agentPage: false },
+    { agentPage: "bad" },
     { forward: null },
   ])
     emit({ ...view, ...invalid });
@@ -1119,6 +1326,79 @@ test("a full message keeps the mark and comment until there is room", async () =
   await screen.findByRole("button", { name: "Remove Keep this" });
   expect(screen.queryByRole("textbox", { name })).toBeNull();
 });
+
+test("each Browser tab keeps its own picture and unfinished comment", async () => {
+  const { current, user, emit, request } = await startMark();
+  act(() => emit({ ...current, pointing: true }));
+  const name = "What should be different here?";
+  async function comment(text: string) {
+    await user.click(button("Point at something"));
+    fireEvent.click(button("Mark a place"));
+    await user.type(await screen.findByRole("textbox", { name }), text);
+  }
+  await comment("My draft");
+  act(() => emit({ ...agentPage, session: current.session, pointing: true }));
+  await user.click(button("Agent page"));
+  expect(screen.queryByAltText("Page to mark")).toBeNull();
+  expect(button("Focus browser").disabled).toBe(false);
+  expect(request).toHaveBeenCalledWith(
+    expect.objectContaining({ view: agentPage.view, action: "place", rect: expect.any(Object) }),
+  );
+  await comment("Preview draft");
+  await user.click(button("Your page"));
+  expect(screen.getByDisplayValue("My draft")).toBeTruthy();
+  await user.click(button("Cancel"));
+  await user.click(button("Agent page"));
+  expect(screen.getByDisplayValue("Preview draft")).toBeTruthy();
+  await user.click(button("Cancel"));
+  await user.click(button("Your page"));
+});
+
+test.each(["a disconnect", "another origin"])(
+  "an agent picture note survives %s",
+  async (reason) => {
+    const { current, user, emit, upload, send } = await startMark();
+    const page = { ...agentPage, session: current.session, pointing: true };
+    act(() => emit(page));
+    await user.click(button("Agent page"));
+    await user.click(button("Point at something"));
+    fireEvent.click(button("Mark a place"));
+    const name = "What should be different here?";
+    await user.type(await screen.findByRole("textbox", { name }), "Keep the picture");
+    if (reason === "a disconnect") act(() => showToolsTab("files"));
+    act(() => emit({ ...page, state: "empty", address: "", load: 9 }));
+    if (reason === "a disconnect") act(() => showToolsTab("browser"));
+    else
+      act(() =>
+        emit({
+          ...page,
+          agentPage: "c".repeat(32),
+          view: 10,
+          load: 11,
+          address: "http://127.0.0.1:5051/",
+        }),
+      );
+    expect(screen.queryByDisplayValue("Keep the picture")).toBeTruthy();
+    expect(screen.getByAltText("Page to mark").getAttribute("src")).toBe(
+      "data:image/jpeg;base64,AAAA",
+    );
+    await user.click(button(reason === "a disconnect" ? "Your page" : "Agent page"));
+    expect(screen.queryByAltText("Page to mark")).toBeNull();
+    await user.click(button("Picture note"));
+    if (reason === "a disconnect") {
+      await user.keyboard("{Escape}");
+      expect(upload).not.toHaveBeenCalled();
+    } else {
+      await user.keyboard("{Enter}");
+      await screen.findByRole("button", { name: "Remove Keep the picture" });
+      await user.click(button("Send"));
+      await waitFor(() => expect(send).toHaveBeenCalledOnce());
+      expect(send.mock.calls[0]![1]).toContain(page.address);
+      expect(upload).toHaveBeenCalledOnce();
+    }
+    expect(screen.queryByRole("button", { name: "Picture note" })).toBeNull();
+  },
+);
 
 test("a browser mark stays with its picture in the remote session until removed or sent", async () => {
   const { current, user, emit, request, hit, upload, send } = await startMark();

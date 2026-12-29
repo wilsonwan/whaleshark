@@ -533,6 +533,22 @@ class ConversationTest : ConversationFixture() {
     }
 
     @Test
+    fun anAgentPageAndTheEndOfAccessAppearAsOrdinaryNotices() {
+        val opened = "The agent opened a page on port 5050 in Browser."
+        val ended = "The agent stopped using its browser page."
+        val item = examples.first()
+        var words by mutableStateOf(opened)
+        show { key(words) { Shown(item.copy(content = ItemContent.Notice(words))) } }
+        for (line in listOf(opened, ended)) {
+            compose.runOnIdle { words = line }
+            await(hasText(line))
+            text(line).assertIsDisplayed()
+            compose.onNodeWithContentDescription("Message from fake").assertIsDisplayed()
+            text("Show in Browser").assertDoesNotExist()
+        }
+    }
+
+    @Test
     fun theEndOfAThreadIsOneQuietLine() {
         val item = examples.first()
         val ends =

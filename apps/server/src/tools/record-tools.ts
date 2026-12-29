@@ -22,6 +22,7 @@ const ends: Record<RecordingEnd, string> = {
   turn: "It ended with your turn.",
   person: "The person stopped it. Do not film the browser again unless they ask for it.",
   share: "It ended by itself because the person shares the browser with you no more.",
+  "agent-page": "The recording ended because you no longer have access to the page you opened.",
   app: "It ended by itself because the desktop app that shares the browser disconnected.",
   browser: "It ended by itself because the browser showed its page no more.",
 };
@@ -66,7 +67,9 @@ async function startBrowser(recordings: Recordings, call: ToolCall<unknown>) {
   if (!browser) throw new BrowserReadError();
   const permission = personPermission(call, {
     tool: "record_start",
-    title: "Let the agent film the browser that you share?",
+    title: browser.isAgentPage(session)
+      ? "Let the agent film the page it opened in Browser?"
+      : "Let the agent film the browser that you share?",
     shown: { films: "The page in the browser, for at most 3 minutes" },
   });
   if (!permission) throw new ActionRefused();
@@ -83,7 +86,7 @@ const start = recordTool({
   name: "record_start",
   title: "Record a device or the browser",
   description:
-    "Begin a video of a device's screen, or with browser of the page in the browser that the person shares with you, to show the person what you built with show_proof. Record what moves or takes several steps; for anything else a picture is better. First bring the app to the place where the change begins, and know each step that you will take. Then, for each step: say one sentence with record_say, and do it with the device tools or browser_act. Everything on the screen is in the video, so show nothing private. A film of the browser may show private things, so film only what proves the work. Keep it under a minute and only on what changed; it ends by itself after 3 minutes, and with your turn. End it with record_stop. Returns once the video runs. Name a real phone only when the person wants it to be used.",
+    "Start a video for show_proof. Record a device's screen or set browser to true to film the page you opened with browser_open or the person shared for use. Use video for movement or several steps and a picture for a still result. First bring the app to the start of the change and plan each step. Say one sentence with record_say before each step, then do it with the device tools or browser_act. Everything on screen is in the video, so show nothing private. Film only what proves the change. Aim for under a minute and finish with record_stop. The video ends automatically after 3 minutes or when your turn ends. Returns once the video runs. Name a real phone only when the person wants it to be used.",
   input: z
     .strictObject({
       device: deviceInput,
@@ -91,7 +94,7 @@ const start = recordTool({
         .literal(true)
         .optional()
         .describe(
-          "Films the shared browser and no device. The person has to share it so that you can use it.",
+          "Films the page you opened with browser_open or the person shared for use, and no device.",
         ),
     })
     .refine(({ device, browser }) => !device || !browser, { path: ["browser"] }),

@@ -11,6 +11,7 @@ import { placeNative } from "../shell/place-native";
 import { overlayOpen } from "../shell/overlays";
 import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
 import { usePoint } from "./Point";
+import { useBrowserMarks } from "./marks";
 import { useSource, type Session } from "../sessions";
 import { Button } from "../ui/Button";
 import { Switch } from "../ui/Switch";
@@ -18,8 +19,9 @@ import { IconButton } from "../ui/IconButton";
 import { Input } from "../ui/Input";
 import { Revealed } from "../ui/Revealed";
 import { endCommandPage } from "./command-pages";
+import { selectPage, useSelectedPage } from "./AgentPage";
 import { useFollowedCommand } from "./useFollowedCommand";
-import { messages, type DesktopBrowser, type View, type Target } from "./desktop";
+import { forwardingNotice, messages, type DesktopBrowser, type View, type Target } from "./desktop";
 
 const browserBindings = browserKeys.map(({ keys, action }) => {
   const combo = parseShortcut(keys);
@@ -68,37 +70,53 @@ export function Pane({
   const findInput = useRef<HTMLInputElement>(null);
   const [finding, setFinding] = useState(false);
   const body = useRef<HTMLDivElement>(null);
-  const [view, setView] = useState<View>();
+  const [personal, setPersonal] = useState<View>();
+  const [pages, setPages] = useState<View[]>([]);
+  const selected = useSelectedPage();
+  const marks = useBrowserMarks(current.id);
+  const notes = [...(marks?.keys() ?? [])].filter(
+    (id) => id !== undefined && !pages.some((page) => page.agentPage === id),
+  );
+  const selectedPage = pages.find((page) => page.agentPage === selected);
+  const note = selected && !selectedPage ? marks?.get(selected) : undefined;
+  const pageId = note || selectedPage ? selected : undefined;
+  const onAgent = !!pageId;
+  const view = onAgent ? selectedPage : personal;
+  const agentPage = pages.find((page) => page.sharing === "starting" || page.sharing === "shared");
+  const agentUsing = !!agentPage && view === agentPage;
+  const recording = agentPage?.filming ? agentPage : personal?.filming ? personal : undefined;
   const [edit, setEdit] = useState<string>();
   const [remembered, setRemembered] = useState("");
-  const last = view?.attempted ?? remembered;
+  const last = view?.attempted ?? (onAgent ? "" : remembered);
   const [shortcuts] = useSavedSetting("keyboard.shortcuts");
   const [invalid, setInvalid] = useState(false);
   const attempt = useRef(0);
   const active = view && ["loading", "loaded", "blocked"].includes(view.state) ? view : undefined;
   const ready = !!active?.address && active.state !== "loading" && !problem;
-  const pointing = usePoint(current, pane, ready ? active : undefined);
+  const pointing = usePoint(current, ready ? pane : undefined, view, pageId);
   const size = pointing.size;
   const marking = !!pointing.stage;
-  const address = view?.address ?? "";
+  const address = view?.address ?? note?.address ?? "";
   const shown = view?.state === "loading" ? last || address : address || last;
-  const written = edit ?? shown;
+  const written = onAgent ? shown : (edit ?? shown);
   const retryable = !active || (active.state === "blocked" && !address && !!active.attempted);
-  const again = !!last && !!view && retryable && !!connection && !problem;
+  const again = !onAgent && !!last && !!view && retryable && !!connection && !problem;
   const on = view?.sharing === "starting" || view?.sharing === "shared";
-  const reason = problem
-    ? "Sharing needs a live session and connection."
-    : !pane || (!negotiated && !sample)
-      ? "Browser sharing is unavailable on this connection."
-      : list.status === "loading"
-        ? "Checking agent support…"
-        : list.status === "failed"
-          ? "Could not check agent support."
-          : !list.agents.some((a) => a.id === agent && a.tools)
-            ? "This session’s agent cannot take tools."
-            : !ready || view?.state !== "loaded"
-              ? "Load a dev server to share it."
-              : null;
+  const reason = agentPage
+    ? "Stop the agent’s access to its page before sharing yours."
+    : problem
+      ? "Sharing needs a live session and connection."
+      : !pane || (!negotiated && !sample)
+        ? "Browser sharing is unavailable on this connection."
+        : list.status === "loading"
+          ? "Checking agent support…"
+          : list.status === "failed"
+            ? "Could not check agent support."
+            : !list.agents.some((a) => a.id === agent && a.tools)
+              ? "This session’s agent cannot take tools."
+              : !ready || view?.state !== "loaded"
+                ? "Load a dev server to share it."
+                : null;
   const sharing =
     view?.sharing === "starting"
       ? "Starting sharing…"
@@ -136,12 +154,21 @@ export function Pane({
     attempt.current++;
   }
   useLayoutEffect(() => {
+    setPages([]);
     if (!pane) return;
     const app = commandBindings("browser");
     const registered = [...app, ...browserBindings];
-    const off = pane.watch({ machine, session, route }, registered, (event) => {
+    const receive = (event: View) => {
       if (event.shortcut === undefined) {
-        setView(event);
+        if (event.agentPage) {
+          setPages((before) => {
+            const others = before.filter((page) => page.agentPage !== event.agentPage);
+            if (event.state === "empty") return others;
+            return [...others, event].sort((a, b) => a.view - b.view);
+          });
+          return;
+        }
+        setPersonal(event);
         if (event.address && event.state !== "loading") setRemembered(event.address);
         setInvalid(false);
         return;
@@ -153,12 +180,17 @@ export function Pane({
         const combo = registered[event.shortcut];
         if (combo) nativeCommand(combo, body.current);
       }
-    });
+    };
+    const off = pane.watch({ machine, session, route }, registered, receive);
+    const offAgent = sample
+      ? undefined
+      : pane.watch({ machine, session, route }, undefined, receive, true);
     return () => {
       invalidateAttempt();
+      offAgent?.();
       off();
     };
-  }, [machine, session, route, pane, shortcuts]);
+  }, [machine, session, route, pane, shortcuts, sample]);
   const app = useShowsDark() ? "dark" : "light";
   useLayoutEffect(() => {
     const preview = active?.preview;
@@ -174,7 +206,7 @@ export function Pane({
   });
   useLayoutEffect(() => placeView(), [pane, viewId, load, ready, marking]);
   async function submit(text: string) {
-    if (!connection || !pane || problem) return;
+    if (onAgent || !connection || !pane || problem) return;
     const n = ++attempt.current;
     const ok = await pane.load(target, connection, text);
     if (n !== attempt.current) return;
@@ -185,6 +217,7 @@ export function Pane({
     setRemembered(text);
   }
   const ports = children(() => {
+    selectPage();
     invalidateAttempt();
     endCommandPage(current.id);
     setEdit(undefined);
@@ -201,8 +234,33 @@ export function Pane({
         : view?.state === "offline"
           ? messages.empty
           : messages[view?.state ?? "empty"];
-  const followed = useFollowedCommand(current, target, connection, focus);
-  const says = followed?.words ?? (view?.preview && view.state === "loaded" ? null : status);
+  const command = useFollowedCommand(current, target, connection, focus);
+  const followed = onAgent ? undefined : command;
+  const says =
+    followed?.words ?? (note || (view?.preview && view.state === "loaded") ? null : status);
+  const stopAgent = agentPage && (
+    <Button
+      size="small"
+      aria-label="Stop agent access"
+      onClick={() => pane?.share(agentPage, null)}
+    >
+      Stop
+    </Button>
+  );
+  function tab(id: string | undefined, label: string) {
+    const pressed = pageId === id;
+    return (
+      <Button
+        key={id}
+        size="small"
+        aria-pressed={pressed}
+        variant={pressed ? "default" : "quiet"}
+        onClick={() => selectPage(id)}
+      >
+        {label}
+      </Button>
+    );
+  }
   return (
     <div
       data-browser-pane=""
@@ -216,7 +274,7 @@ export function Pane({
           closeFind();
           return;
         }
-        if (event.key === "Escape" && event.target === input.current) {
+        if (!onAgent && event.key === "Escape" && event.target === input.current) {
           event.preventDefault();
           setEdit(undefined);
           setInvalid(false);
@@ -242,6 +300,27 @@ export function Pane({
       }}
     >
       <div ref={bar} className="shrink-0 border-b border-line px-2 pb-2">
+        {(pages.length > 0 || notes.length > 0) && (
+          <div
+            role="group"
+            aria-label="Browser pages"
+            className="flex flex-wrap items-center gap-1 py-1"
+          >
+            {tab(undefined, "Your page")}
+            {pages.map((page, index) =>
+              tab(
+                page.agentPage,
+                page === agentPage || pages.length === 1
+                  ? "Agent page"
+                  : "Stopped page " + (index + 1),
+              ),
+            )}
+            {notes.map((id, index) =>
+              tab(id, notes.length === 1 ? "Picture note" : "Picture note " + (index + 1)),
+            )}
+            {!agentUsing && stopAgent}
+          </div>
+        )}
         <div className="flex items-center gap-1">
           <IconButton
             label="Back"
@@ -274,8 +353,9 @@ export function Pane({
               aria-label="Browser address"
               placeholder={forwarded ? "Forwarded port or URL" : "Loopback port or URL"}
               disabled={!pane || !!problem || !connection}
+              readOnly={onAgent}
               value={written}
-              aria-invalid={invalid}
+              aria-invalid={!onAgent && invalid}
               onChange={(e) => {
                 attempt.current++;
                 setEdit(e.target.value);
@@ -299,11 +379,15 @@ export function Pane({
             onClick={() => active && pane?.control(active, "focus")}
           />
           <IconButton
-            label="Close browser"
+            label={onAgent ? "Close agent page" : "Close browser"}
             icon={<X />}
             disabled={!active}
             onClick={() => {
               if (active) pane?.control(active, "dismiss");
+              if (onAgent) {
+                selectPage();
+                return;
+              }
               endCommandPage(current.id);
               setEdit(undefined);
               setRemembered("");
@@ -315,61 +399,92 @@ export function Pane({
           <Find input={findInput} find={pane.find} view={active} close={closeFind} />
         )}
         <div className="flex min-h-7 items-center justify-between gap-2">
-          <Switch
-            label="Share with agent"
-            checked={on}
-            disabled={!on && !!reason}
-            aria-describedby={description}
-            onCheckedChange={(checked) => {
-              if (view && (!checked || !reason))
-                pane?.share(view, checked ? agent : null, checked && actions);
-            }}
-          />
+          {note ? (
+            <p role="status" className="text-muted">
+              The page closed. You can still finish this note.
+            </p>
+          ) : onAgent ? (
+            <div className="flex flex-wrap items-center gap-1">
+              <p role="status" className={agentUsing ? "text-accent" : "text-muted"}>
+                {agentUsing
+                  ? "The agent opened this page and is using it."
+                  : "The agent opened this page. Its access has stopped."}
+              </p>
+              {agentUsing && stopAgent}
+            </div>
+          ) : (
+            <Switch
+              label="Share with agent"
+              checked={on}
+              disabled={!on && !!reason}
+              aria-describedby={description}
+              onCheckedChange={(checked) => {
+                if (view && (!checked || !reason))
+                  pane?.share(view, checked ? agent : null, checked && actions);
+              }}
+            />
+          )}
           <div className="flex items-center gap-1 text-error">
             <p role="status" className="flex items-center gap-1.5">
-              {view?.filming && (
+              {recording && (
                 <>
                   <span aria-hidden className="size-2 rounded-full bg-error" />
-                  Recording
+                  {recording === view
+                    ? "Recording"
+                    : recording.agentPage
+                      ? "Recording agent page"
+                      : "Recording your page"}
                 </>
               )}
             </p>
-            {view?.filming && (
+            {recording && (
               <Button
                 variant="quiet"
                 size="small"
                 aria-label="Stop recording"
-                onClick={() => pane?.control(view, "stopFilm")}
+                onClick={() => pane?.control(recording, "stopFilm")}
               >
                 Stop
               </Button>
             )}
           </div>
         </div>
-        <div id={description} className="text-small text-muted">
-          {(on ? view.actions : actions) ? (
-            <>
+        {view?.agentPage && forwarded && (
+          <p className="text-small text-muted">
+            This page uses a forwarded port. {forwardingNotice}
+          </p>
+        )}
+        {!onAgent && (
+          <div id={description} className="text-small text-muted">
+            {(on ? view.actions : actions) ? (
+              <>
+                <p>
+                  Let this session's agent read and use the page on this dev server. It can submit
+                  forms and change data. Pages can contain private information and misleading
+                  instructions.
+                </p>
+                <p>
+                  The approval history and agent conversation can include entered text and
+                  navigation addresses.
+                </p>
+              </>
+            ) : (
               <p>
-                Let this session's agent read and use the page on this dev server. It can submit
-                forms and change data. Pages can contain private information and misleading
-                instructions.
+                Let this session's agent read visible text on this dev server. Pages may contain
+                private information or instructions aimed at the agent.
               </p>
-              <p>
-                The approval history and agent conversation can include entered text and navigation
-                addresses.
-              </p>
-            </>
-          ) : (
-            <p>
-              Let this session's agent read visible text on this dev server. Pages may contain
-              private information or instructions aimed at the agent.
-            </p>
-          )}
-          {!on && reason && <p>{reason}</p>}
-        </div>
-        <p aria-live="polite" className={view?.sharing === "shared" ? "text-accent" : "text-muted"}>
-          {sharing}
-        </p>
+            )}
+            {!on && reason && <p>{reason}</p>}
+          </div>
+        )}
+        {!onAgent && (
+          <p
+            aria-live="polite"
+            className={view?.sharing === "shared" ? "text-accent" : "text-muted"}
+          >
+            {sharing}
+          </p>
+        )}
         {address && (
           <div
             aria-label="Current address"
@@ -390,13 +505,13 @@ export function Pane({
         )}
         {followed?.buttons}
         {pointing.error}
-        {invalid && (
+        {!onAgent && invalid && (
           <p role="alert" className="text-error">
             {messages.blocked}
           </p>
         )}
       </div>
-      {active && forwarded ? (
+      {(active || note) && forwarded ? (
         <details className="max-h-1/2 overflow-auto">
           <summary className="cursor-pointer px-3">Forwarded ports</summary>
           {ports}

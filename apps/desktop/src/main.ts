@@ -65,7 +65,7 @@ import {
 } from "./server-bridge";
 import { Background, backgroundSwitch } from "./background";
 import { checkWhenBack, networkOf } from "./back";
-import { ServerConnection, connectionNumbers } from "./server-connection";
+import { ServerConnection, connectionNumbers, type OpenBrowser } from "./server-connection";
 import { installSmokeChecks } from "./smoke";
 import { recoverPage, tellStopped } from "./page-recovery";
 import { platformFor } from "./platform";
@@ -121,6 +121,18 @@ const drawVisual: DrawVisual = async (...request) => {
   if (!pages) throw new Error("The app's window is not open.");
   return pages.draw(...request);
 };
+const openBrowser: OpenBrowser = async (machine, connection, agent, params, signal) => {
+  const target = registry.target(machine);
+  if (!panes || !target?.active || target.connection.liveConnection !== connection)
+    throw new Error("The browser is unavailable.");
+  return panes.openAgent(
+    { machine, route: target.route, session: params.session },
+    connection,
+    agent,
+    params,
+    signal,
+  );
+};
 function localConnection() {
   const socketPath = socketPathFor(dataDir);
   const shownSocket = displayPath(socketPath, home);
@@ -130,6 +142,7 @@ function localConnection() {
     app: { name: "whaleshark-desktop", version: app.getVersion() },
     log,
     drawVisual,
+    openBrowser,
     nextConnection,
   });
 }
@@ -240,6 +253,7 @@ const linux =
         app: { name: "whaleshark-desktop", version: app.getVersion() },
         log,
         drawVisual,
+        openBrowser,
         nextConnection,
         stayAwake: () => {
           const id = powerSaveBlocker.start("prevent-app-suspension");
@@ -359,6 +373,7 @@ const links = sshLinks({
   env: process.env,
   log,
   drawVisual,
+  openBrowser,
   nextConnection,
 });
 const commands = {
@@ -395,6 +410,7 @@ const forwards = new Forwards({
   commands: links.commands,
   log,
   open: (target, connection, text) => panes?.open(target, connection, text),
+  usesLocalPort: (port) => panes?.usesLocalPort(port) ?? false,
   changed: (revision) => {
     panes?.sync();
     browserChanged?.(revision);

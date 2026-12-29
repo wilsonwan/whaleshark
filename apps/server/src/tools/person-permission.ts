@@ -35,9 +35,16 @@ export function personPermission(
   {
     tool,
     title,
+    reason = null,
     shown,
     command,
-  }: { tool: string; title: string; shown: Record<string, unknown>; command?: string },
+  }: {
+    tool: string;
+    title: string;
+    reason?: string | null;
+    shown: Record<string, unknown>;
+    command?: string;
+  },
 ): PersonPermission | undefined {
   const turn = conversation?.browserTurn(session);
   if (!conversation || !turn) return undefined;
@@ -78,7 +85,7 @@ export function personPermission(
         {
           kind: "approval",
           title,
-          reason: null,
+          reason,
           subject:
             command === undefined
               ? { kind: "tool", name: tool, input: preview }

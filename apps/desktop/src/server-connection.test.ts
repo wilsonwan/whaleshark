@@ -45,6 +45,7 @@ function setup({
     app: { name: "whaleshark-desktop", version: "0.0.0" },
     random,
     drawVisual,
+    openBrowser: vi.fn(),
     log: (line) => log.push(line),
     openCarrier: (carrierEvents) => {
       const socket = new FakeSocket(carrierEvents);

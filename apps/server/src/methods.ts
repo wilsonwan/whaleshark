@@ -888,13 +888,14 @@ function serverHandlers(
     toldTurn: (id) => missions.toldTurn(id),
     leaving: (id, from, returns) => missions.leaving(id, from, returns),
     asked: (id, by) => missions.asked(id, by),
+    personWrote: (id) => browser.personWrote(id),
     named: (id, title) => missions.named(id, title),
     pause: {
       of: (id) => missions.pauseHook.of(id),
       refuse: (id) => missions.pauseHook.refuse(id),
     },
     archived: (id) => {
-      browser.withdraw(id);
+      browser.archive(id);
       forwards.cancel(id);
       sideChats?.forget(id);
     },
@@ -1333,6 +1334,7 @@ function serverHandlers(
     return sessions.start(params);
   }
   function send(params: ParsedParams<"sessions.send">, call?: Call) {
+    browser.apps.used(call?.requester);
     if (missions.toldInstead(params)) return {};
     const deliver = sessions.beforeStop(
       params.session,
@@ -1940,7 +1942,10 @@ function serverHandlers(
       shared.appConnected();
       const disconnect = setups.connect(peer);
       const leaveSignIn = gitHubSignIn.connect(peer.transfers);
-      if (peer.requester) visuals.connect(peer.requester, peer.app ?? "");
+      if (peer.requester) {
+        visuals.connect(peer.requester, peer.app ?? "");
+        browser.apps.connect(peer.requester, peer.app ?? "", peer.phone);
+      }
       peer.forwards?.((open, request) => {
         if (open.type === "open-computer") hub.connect(open.computer, request);
         else forwards.open(open, request);
@@ -2045,6 +2050,7 @@ function serverHandlers(
     "sessions.stopSubagent": (params) => sessions.stopSubagent(params),
     "sessions.stopBackground": (params) => sessions.stopBackground(params),
     "sessions.answer": (params, call?: Call) => {
+      browser.apps.used(call?.requester);
       if (
         params.answer.kind === "question" &&
         params.answer.answers?.some((answer) => answer.attachments?.length) &&
@@ -2130,7 +2136,10 @@ function serverHandlers(
       missions.checkArchive(params);
       return sessions.archive(params);
     },
-    "sessions.markRead": (params) => sessions.markRead(params),
+    "sessions.markRead": (params, call?: Call) => {
+      browser.apps.used(call?.requester);
+      return sessions.markRead(params);
+    },
     "sessions.markUnread": (params) => sessions.markUnread(params),
     "sessions.archived": (params, call) =>
       sessions.archivedPage(params, call.features?.includes(sessionSearchFeature)),
@@ -2265,7 +2274,9 @@ function serverHandlers(
               call.sendEvent("quickReplies.changed", data),
             )
           : undefined;
+      const leave = ofSideChat ? undefined : browser.apps.showing(params.session, call.requester);
       call.subscribe(stream, () => {
+        leave?.();
         stop?.();
         subscription.unsubscribe();
       });

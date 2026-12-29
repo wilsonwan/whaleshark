@@ -689,6 +689,10 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("notice"),
     text: boundedText(maxNoticeLength),
+    browserPage: z
+      .string()
+      .regex(/^[a-f0-9]{32}$/)
+      .optional(),
     /** Present when a turn that the agent began by itself starts here, as at a user message. */
     startsTurn: z.literal(true).optional(),
     /** Present on the line about a change that the coordinator made to the rules of its mission. */

@@ -496,6 +496,7 @@ export interface SessionsOptions {
    * it returns is for after the commit.
    */
   asked?: (id: string, by: Writer) => (() => void) | undefined;
+  personWrote?: (id: string) => void;
   /**
    * Told in the transaction in which a person names a session. What it returns is for after the
    * commit.
@@ -1943,6 +1944,7 @@ export class Sessions implements ToolSessions {
         undefined,
         cut,
       );
+      if (asks === "person") this.#options.personWrote?.(params.session);
       if (source) source.delivery = { delivery: "started" };
       source?.accepted?.();
       if (naming) this.#writeTitle(live, text);
@@ -1999,6 +2001,7 @@ export class Sessions implements ToolSessions {
       return archived ? this.#schedules?.unarchive([live.record.id]) : undefined;
     });
     publishSchedules?.();
+    if (asks === "person") this.#options.personWrote?.(params.session);
     const cancelled = live.record.continueAt !== null;
     this.#changeQueue(live, written);
     if (cancelled) this.#continues.schedule();
@@ -9315,10 +9318,17 @@ export class Sessions implements ToolSessions {
   }
 
   /** Ordered after every version still waiting in a running turn. */
-  addNotice(sessionId: string, text: string, source: "tool" | "cleanup" = "tool"): void {
+  addNotice(
+    sessionId: string,
+    text: string,
+    source: "tool" | "cleanup" | "browser-end" | { browserPage: string } = "tool",
+  ): void {
     const live = this.#get(sessionId);
-    if (source === "tool" && live.record.archivedAt !== null) return;
-    this.#notice(live, text);
+    if ((source === "tool" || typeof source === "object") && live.record.archivedAt !== null)
+      return;
+    if (typeof source === "object")
+      this.#addItem(live, { kind: "notice", text, browserPage: source.browserPage });
+    else this.#notice(live, text);
   }
 
   jobNotice(id: string, text: string, accepted: () => void) {

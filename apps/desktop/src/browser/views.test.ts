@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
 import { EventEmitter, once } from "node:events";
+import { duplexPair, PassThrough } from "node:stream";
 import { setImmediate as tick } from "node:timers/promises";
 import type { BrowserActInput } from "@whaleshark/protocol";
 import type { BrowserWindow } from "electron";
@@ -7,11 +8,14 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 import { browsers } from "./views";
 import { address } from "./address";
 import { Forwards, type Target } from "./forwards";
-import type { Server } from "node:net";
+import { Socket, type Server } from "node:net";
 import { platformFor } from "../platform";
 import type { ServerConnection } from "../server-connection";
 import type { BrowserShares, FilmedLine, Filmer } from "./shares";
+import { sshTransport, type SshCarrierDeps } from "../ssh/carrier";
+import type { SshLinks } from "../ssh/link";
 import type { MachineRegistry } from "../ssh/machines";
+import { entry, fakeSpawn } from "../ssh/test-support";
 
 const origin = "http://127.0.0.1:5050";
 const target = { machine: "local", session: "abc", route: 1 };
@@ -29,6 +33,7 @@ class Guest extends EventEmitter {
   setWindowOpenHandler = vi.fn();
   setWebRTCIPHandlingPolicy = vi.fn();
   setZoomMode = vi.fn();
+  setBackgroundThrottling = vi.fn();
   setZoomFactor = vi.fn();
   enableDeviceEmulation = vi.fn();
   disableDeviceEmulation = vi.fn();
@@ -162,6 +167,7 @@ function sharing() {
   let act: BrowserShares["act"] | undefined;
   let film: Filmer | undefined;
   const withdraw = vi.fn();
+  const closed = vi.fn();
   const browser: NonNullable<ServerConnection["browser"]> = (
     _session,
     _agent,
@@ -174,14 +180,16 @@ function sharing() {
     film = filmer;
     read = handler;
     queueMicrotask(() => update("shared"));
-    return () => {
+    return (state) => {
       withdraw();
       update("stopped");
+      if (state === "retained") return closed;
     };
   };
   return {
     browser,
     withdraw,
+    closed,
     act: (input: BrowserActInput, signal = new AbortController().signal) =>
       act?.({ input, generation: "1".repeat(32), session: target.session }, signal),
     film: (line: FilmedLine, signal = new AbortController().signal) => film?.(line, signal),
@@ -193,14 +201,18 @@ function setup(browser?: ServerConnection["browser"], preview = true) {
   const win = fakeWindow();
   const route = new AbortController();
   let connected = true;
+  const select = vi.fn((_target: Target, c: number, text: string) => {
+    const url = address(text, true);
+    if (url && c === 1)
+      return { browser, preview, url, current: () => connected, signal: route.signal };
+  });
   const forwards = {
     watch: vi.fn(),
     request: vi.fn(),
-    select: vi.fn((_target: Target, c: number, text: string) => {
-      const url = address(text, true);
-      if (url && c === 1)
-        return { browser, preview, url, current: () => connected, signal: route.signal };
-    }),
+    select,
+    selectAgent: vi.fn<Forwards["selectAgent"]>(async (scope, connection, text) =>
+      select(scope, connection, text),
+    ),
   };
   const b = browsers(win as unknown as BrowserWindow, forwards, 4000);
   cleanups.push(b.close);
@@ -574,8 +586,287 @@ test("showing another native view hides the focused one and restores UI focus", 
 });
 
 const latePage = { text: "later", next: null, truncated: false };
+const opened = {
+  session: target.session,
+  generation: "1".repeat(32),
+  page: "3".repeat(32),
+  url: origin + "/preview",
+};
 
-function sessionBrowser(local = false) {
+test("a background agent tab reads, acts and films without touching the person's page or storage", async () => {
+  const shared = sharing();
+  const offer = vi.fn(shared.browser);
+  const b = setup(offer);
+  await b.request(load);
+  await tick();
+  const personal = contents[0]!;
+  personal.finish();
+  personal.executeJavaScriptInIsolatedWorld.mockClear();
+  await b.command("place", { rect });
+  await b.command("focus");
+  const previous = b.last();
+  const signal = new AbortController().signal;
+  const result = b.openAgent(target, 1, "fixture", opened, signal);
+  await tick();
+  const page = contents[1]!;
+  page.title = "Preview";
+  page.finish();
+  await expect(result).resolves.toEqual({ url: opened.url, title: "Preview" });
+  expect(offer).toHaveBeenCalledOnce();
+  expect(offer.mock.calls[0]![6]).toBe(opened.generation);
+  expect(b.last()).toMatchObject({ agentPage: opened.page, actions: true, sharing: "shared" });
+  expect(b.last().view).not.toBe(previous.view);
+  expect(await b.request({ ...target, action: "status" })).toMatchObject({
+    view: previous.view,
+    address: previous.address,
+    load: previous.load,
+  });
+  expect(await b.request({ ...target, action: "agentPage" })).toMatchObject({
+    address: opened.url,
+    agentPage: opened.page,
+  });
+  expect(b.win.contentView.addChildView.mock.calls[0]![0].setVisible).toHaveBeenLastCalledWith(
+    true,
+  );
+  expect(b.win.contentView.addChildView.mock.calls[1]![0].setVisible).not.toHaveBeenCalledWith(
+    true,
+  );
+  expect(b.win.webContents.focus).not.toHaveBeenCalled();
+  expect(page.focus).not.toHaveBeenCalled();
+  expect(page.startup).toMatchObject({ width: 1280, height: 720 });
+  expect(fromPartition).toHaveBeenCalledTimes(2);
+  expect(fromPartition.mock.calls[0]![0]).not.toBe(fromPartition.mock.calls[1]![0]);
+  page.executeJavaScriptInIsolatedWorld.mockResolvedValueOnce(latePage);
+  const read = await shared.read();
+  expect(read).toMatchObject({ text: "later", url: opened.url });
+  page.executeJavaScriptInIsolatedWorld.mockResolvedValueOnce(true);
+  const url = origin + "/next";
+  const navigation = shared.act({ document: read.document!, action: "navigate", url });
+  await tick();
+  page.finish();
+  await expect(navigation).resolves.toMatchObject({ url, changed: true });
+  const { page: film, line } = mockFilm();
+  await shared.film(line);
+  expect(filmPage.mock.calls[0]![0]).toBe(page);
+  expect(film.hold).toHaveBeenLastCalledWith(false);
+  expect(personal.executeJavaScriptInIsolatedWorld).not.toHaveBeenCalled();
+  expect(personal.loadURL).toHaveBeenCalledOnce();
+  await b.command("dismiss");
+  await tick();
+  expect(shared.withdraw).toHaveBeenCalledOnce();
+  expect(film.close).toHaveBeenCalledOnce();
+  expect(page.dead).toBe(true);
+  expect(personal.dead).toBe(false);
+  expect(fromPartition.mock.results[0]!.value.clearStorageData).not.toHaveBeenCalled();
+  expect(fromPartition.mock.results[1]!.value.clearStorageData).toHaveBeenCalledOnce();
+  expect(await b.request({ ...target, action: "agentPage" })).toBeUndefined();
+  await expect(shared.read()).rejects.toMatchObject({ code: "browser_not_shared" });
+});
+
+test("a localhost agent page keeps its successful IPv6 origin and storage on a second open", async () => {
+  const ipv6 = "http://[::1]:5050";
+  fromPartition.mockReturnValueOnce(partition(origin, ipv6));
+  const shared = sharing();
+  const b = setup(shared.browser);
+  const signal = new AbortController().signal;
+  const url = "http://localhost:5050/start";
+  const pending = b.openAgent(target, 1, "fixture", { ...opened, url }, signal);
+  await tick();
+  const first = contents[0]!;
+  expect(first.url).toBe(origin + "/start");
+  first.emit("did-fail-load", {}, -102, "", first.url, true);
+  await tick();
+  const page = contents[1]!;
+  page.finish();
+  await expect(pending).resolves.toMatchObject({ url: ipv6 + "/start" });
+  const again = b.openAgent(target, 1, "fixture", { ...opened, url: url + "/next" }, signal);
+  await tick();
+  page.finish();
+  await expect(again).resolves.toMatchObject({ url: ipv6 + "/start/next" });
+  expect(contents).toHaveLength(2);
+  expect(fromPartition.mock.results[0]!.value.clearData).toHaveBeenCalledOnce();
+  expect(shared.withdraw).toHaveBeenCalledOnce();
+});
+
+test("switching a local preview from IPv6 to IPv4 preserves a pending stop by the person", async () => {
+  const ipv6 = "http://[::1]:5050";
+  fromPartition.mockReturnValueOnce(partition(origin, ipv6));
+  const shared = sharing();
+  const b = setup(shared.browser);
+  const signal = new AbortController().signal;
+  const open = (url: string) => b.openAgent(target, 1, "fixture", { ...opened, url }, signal);
+  const first = open(ipv6 + "/start");
+  await tick();
+  const page = contents[0]!;
+  page.finish();
+  await first;
+  const { line, flushed } = mockFilm();
+  await shared.film(line);
+  const next = open("http://localhost:5050/next");
+  await tick();
+  expect(page.url).toBe(ipv6 + "/next");
+  await b.command("stopFilm");
+  expect(line.stopped).toHaveBeenCalledOnce();
+  page.emit("did-fail-load", {}, -102, "", page.url, true);
+  await tick();
+  contents[1]!.finish();
+  await expect(next).resolves.toMatchObject({ url: origin + "/next" });
+  flushed();
+  await tick();
+  expect(line.ended).toHaveBeenCalledExactlyOnceWith("person");
+  expect(b.last().sharing).toBe("shared");
+});
+
+test("only an active agent tab with the same generation can be used again", async () => {
+  const shared = sharing();
+  const b = setup(shared.browser);
+  const signal = new AbortController().signal;
+  const first = b.openAgent(target, 1, "fixture", opened, signal);
+  await tick();
+  const page = contents[0]!;
+  page.finish();
+  await first;
+  const url = origin + "/new";
+  const second = b.openAgent(target, 1, "fixture", { ...opened, url }, signal);
+  await tick();
+  page.finish();
+  await expect(second).resolves.toMatchObject({ url });
+  expect(contents).toHaveLength(1);
+  await b.command("unshare");
+  expect(page.dead).toBe(false);
+  await expect(shared.read()).rejects.toMatchObject({ code: "browser_not_shared" });
+  await b.command("share", { agent: "fixture", actions: true });
+  expect(b.last().sharing).toBe("stopped");
+  await expect(b.openAgent(target, 1, "fixture", opened, signal)).rejects.toMatchObject({
+    code: "browser_not_shared",
+  });
+  expect(page.loadURL).toHaveBeenCalledTimes(2);
+  const kept = b.last();
+  const next = { ...opened, generation: "2".repeat(32), page: "4".repeat(32) };
+  const again = b.openAgent(target, 1, "fixture", next, signal);
+  await tick();
+  expect(page.dead).toBe(false);
+  expect(fromPartition).toHaveBeenCalledTimes(2);
+  expect(fromPartition.mock.results[0]!.value.clearData).not.toHaveBeenCalled();
+  contents[1]!.finish();
+  await again;
+  expect(await b.request({ ...target, action: "agentPage" })).toMatchObject([
+    { agentPage: opened.page, sharing: "stopped", address: url },
+    { agentPage: next.page, sharing: "shared", address: opened.url },
+  ]);
+  await b.command("dismiss", { view: kept.view, load: kept.load });
+  await tick();
+  expect(shared.closed).toHaveBeenCalledExactlyOnceWith(true);
+  expect(page.dead).toBe(true);
+  expect(fromPartition.mock.results[0]!.value.clearData).toHaveBeenCalledOnce();
+  expect(fromPartition.mock.results[1]!.value.clearData).not.toHaveBeenCalled();
+  expect(await b.request({ ...target, action: "agentPage" })).toMatchObject({
+    agentPage: next.page,
+    sharing: "shared",
+  });
+  await b.request({ ...target, route: target.route + 1, action: "closeTab" });
+  expect(contents[1]!.dead).toBe(false);
+  await b.request({ ...target, action: "closeTab" });
+  expect(contents[1]!.dead).toBe(true);
+  expect(shared.withdraw).toHaveBeenCalledTimes(2);
+  await expect(shared.read()).rejects.toMatchObject({ code: "browser_not_shared" });
+});
+
+test("closing Browser closes both pages and withdraws just the agent's access", async () => {
+  const shared = sharing();
+  const b = setup(shared.browser);
+  await b.request(load);
+  await tick();
+  contents[0]!.finish();
+  const pending = b.openAgent(target, 1, "fixture", opened, new AbortController().signal);
+  await tick();
+  contents[1]!.finish();
+  await pending;
+  await b.request({ ...target, action: "closeTab" });
+  await tick();
+  expect(contents.every((wc) => wc.dead)).toBe(true);
+  expect(shared.withdraw).toHaveBeenCalledOnce();
+  for (const result of fromPartition.mock.results)
+    expect(result.value.clearStorageData).toHaveBeenCalledOnce();
+  expect(await b.request({ ...target, action: "peek" })).toBeUndefined();
+  expect(await b.request({ ...target, action: "agentPage" })).toBeUndefined();
+});
+
+test.each(["cancel", "disconnect", "close", "stop"])(
+  "an agent load cannot outlive %s",
+  async (reason) => {
+    const shared = sharing();
+    const b = setup(shared.browser);
+    const controller = new AbortController();
+    const result = b.openAgent(target, 1, "fixture", opened, controller.signal);
+    const refused = expect(result).rejects.toMatchObject({
+      code: expect.stringMatching(/^browser_/),
+    });
+    await tick();
+    const page = contents[0]!;
+    if (reason === "cancel") controller.abort();
+    if (reason === "disconnect") b.disconnect();
+    if (reason === "close") await b.command("dismiss");
+    if (reason === "stop") await b.command("unshare");
+    await refused;
+    page.finish();
+    expect(page.dead).toBe(true);
+    expect(shared.withdraw).toHaveBeenCalledOnce();
+    expect(await b.request({ ...target, action: "agentPage" })).toBeUndefined();
+  },
+);
+
+test("an agent cannot evict a person's tab or request another address by bypassing the server", async () => {
+  const b = setup(sharing().browser);
+  const signal = new AbortController().signal;
+  await expect(
+    b.openAgent(target, 1, "fixture", { ...opened, url: "https://example.test/" }, signal),
+  ).rejects.toMatchObject({ code: "not_allowed" });
+  expect(b.forwards.selectAgent).not.toHaveBeenCalled();
+  for (const session of [target.session, "b", "c", "d"]) await b.request({ ...load, session });
+  await tick();
+  await expect(b.openAgent(target, 1, "fixture", opened, signal)).rejects.toMatchObject({
+    code: "limit_reached",
+  });
+  expect(contents).toHaveLength(4);
+  expect(contents.every((page) => !page.dead)).toBe(true);
+});
+
+test("a forwarded agent page uses the server port for results and same-origin navigation", async () => {
+  const shared = sharing();
+  const b = setup(shared.browser);
+  const signal = new AbortController().signal;
+  const serverOrigin = "http://127.0.0.1:9090";
+  const release = vi.fn();
+  b.forwards.selectAgent.mockResolvedValueOnce({
+    ...b.forwards.select(target, 1, opened.url)!,
+    serverOrigin,
+    release,
+  });
+  const url = serverOrigin + "/preview";
+  const result = b.openAgent(target, 1, "fixture", { ...opened, url }, signal);
+  await tick();
+  const page = contents[0]!;
+  page.finish();
+  await expect(result).resolves.toMatchObject({ url });
+  page.executeJavaScriptInIsolatedWorld.mockResolvedValueOnce(latePage);
+  const read = await shared.read();
+  expect(read.url).toBe(url);
+  page.executeJavaScriptInIsolatedWorld.mockResolvedValueOnce(true);
+  const navigation = shared.act({
+    document: read.document!,
+    action: "navigate",
+    url: serverOrigin + "/test",
+  });
+  await tick();
+  expect(page.loadURL).toHaveBeenLastCalledWith(origin + "/test");
+  page.finish();
+  await expect(navigation).resolves.toMatchObject({ url: serverOrigin + "/test" });
+  await b.command("dismiss");
+  expect(release).toHaveBeenCalledOnce();
+});
+
+function sessionBrowser(local = false, ssh = false) {
   const scope = local ? target : { ...target, machine: "aaaaaaaaaaaa" };
   const directory = {
     watching: true,
@@ -584,17 +875,49 @@ function sessionBrowser(local = false) {
     allowPortForwardStreams: true,
   };
   const shared = sharing();
+  const openPortForward =
+    vi.fn<NonNullable<ServerConnection["forwardClient"]>["openPortForward"]>();
   const connection = {
     machine: scope.machine,
     liveConnection: 1,
     directory,
-    forwardClient: {},
+    forwardClient: { features: ["portForwardFamily"], openPortForward },
     browser: shared.browser,
   };
+  const direct = { ...connection, machine: target.machine };
+  const commands: SshLinks["commands"] = new WeakMap();
+  const { spawn, spawned } = fakeSpawn();
+  if (ssh) {
+    const deps: SshCarrierDeps = {
+      env: {},
+      log: vi.fn(),
+      entry: () => ({ ...entry, id: scope.machine }),
+      control: () => ({ ok: true, path: "test.ctl" }),
+      hint: async () => undefined,
+      openssh: async () => ({ ok: true }),
+      live: () => true,
+      trackForward: async (child) => {
+        await once(child, "close");
+      },
+      spawn: ((...args: Parameters<typeof spawn>) => {
+        const child = spawn(...args);
+        Object.assign(child, { stdin: new PassThrough(), stdout: new PassThrough() });
+        return child;
+      }) as typeof spawn,
+    };
+    commands.set(connection as unknown as ServerConnection, (run) =>
+      run({ ...deps, transport: sshTransport(deps) }, true),
+    );
+  }
   const signal = new AbortController().signal;
   let changed!: () => void;
   const registry = {
-    target: () => ({ active: true, route: 1, signal, connection }),
+    target: (machine: string) => ({
+      active: true,
+      route: 1,
+      signal,
+      connection: machine === target.machine ? direct : connection,
+    }),
     machines: {
       onChange: (fn: () => void) => {
         changed = fn;
@@ -609,14 +932,23 @@ function sessionBrowser(local = false) {
       address: () => ({ address: "127.0.0.1", port }),
       close: vi.fn(),
     });
-  let server: ReturnType<typeof makeServer>;
+  let server: ReturnType<typeof makeServer> | undefined;
+  const listeners: ReturnType<typeof makeServer>[] = [];
+  function bind() {
+    if (server) return server;
+    const listener = makeServer(listeners.length ? 5050 : 6060);
+    listeners.push(listener);
+    queueMicrotask(() => listener.emit("listening"));
+    return listener;
+  }
   const win = fakeWindow();
   const forwards = new Forwards({
     registry: registry as unknown as MachineRegistry,
-    commands: new WeakMap(),
-    platform: platformFor(local ? "linux" : "win32"),
-    server: () => server as unknown as Server,
+    commands,
+    platform: platformFor(local || ssh ? "linux" : "win32"),
+    server: () => bind() as unknown as Server,
     log: vi.fn(),
+    usesLocalPort: (port) => manager.usesLocalPort(port),
     changed: () => manager.sync(),
     open: (...args) => manager.open(...args),
   });
@@ -625,19 +957,211 @@ function sessionBrowser(local = false) {
     manager.close();
     forwards.close();
   });
+  const preview = (url = "http://localhost:5050/preview") =>
+    manager.openAgent(scope, 1, "fixture", { ...opened, url }, signal);
+  const list = () => forwards.request({ ...scope, action: "list" });
   async function open(remote: number, local: number) {
     server = makeServer(local);
     const id = await manager.request({ ...scope, action: "create", remote, connection: 1 });
     server.emit("listening");
-    const snapshot = await forwards.request({ ...scope, action: "list" });
+    const snapshot = await list();
     if (!snapshot || typeof snapshot === "number") throw Error("Expected an open forward");
     const generation = snapshot.rows.find((row) => row.id === id)!.generation;
     await manager.request({ ...scope, action: "open", id, generation });
     await tick();
     return server;
   }
-  return { scope, manager, win, directory, shared, changed, open };
+  async function stream(result: "ok" | "empty" | "connect_failed") {
+    if (ssh) {
+      const [client, socket] = duplexPair();
+      listeners
+        .at(-1)!
+        .emit("connection", Object.assign(socket, { destroySoon: () => socket.destroy() }));
+      await tick();
+      const { child, args } = spawned.at(-1)!;
+      const sent = once(child.stdin, "data");
+      client.write("GET /preview HTTP/1.0\r\n\r\n");
+      await sent;
+      const output = child.stdout as unknown as PassThrough;
+      if (result === "ok") {
+        client.resume();
+        output.write("HTTP/1.0 200 OK\r\n\r\nPreview");
+      }
+      output.end();
+      await tick();
+      if (result !== "ok") expect(socket.writableEnded).toBe(false);
+      child.end(result === "connect_failed" ? 255 : 0);
+      client.destroy();
+      await tick();
+      const address = args[args.indexOf("-W") + 1];
+      return address === "[::1]:5050" ? 6 : address === "127.0.0.1:5050" ? 4 : undefined;
+    }
+    openPortForward.mockImplementationOnce((_session, _port, endpoint) => {
+      queueMicrotask(() => endpoint.destroy());
+      return { result: Promise.resolve(result === "empty" ? "ok" : result), reset: vi.fn() };
+    });
+    listeners.at(-1)!.emit("connection", new Socket());
+    await tick();
+    return openPortForward.mock.calls.at(-1)![3];
+  }
+  async function retryFrom(family: 4 | 6) {
+    const failed = contents.at(-1)!;
+    const count = contents.length;
+    expect(await stream("connect_failed")).toBe(family);
+    failed.emit("did-fail-load", {}, -324, "ERR_EMPTY_RESPONSE", failed.url, true);
+    await vi.waitFor(() => expect(contents).toHaveLength(count + 1));
+    const other = family === 4 ? 6 : 4;
+    expect(await list()).toMatchObject({ rows: [{ remote: 5050, family: other }] });
+    expect(await stream("ok")).toBe(other);
+    contents.at(-1)!.finish();
+  }
+  return {
+    scope,
+    manager,
+    win,
+    directory,
+    shared,
+    changed,
+    open,
+    listeners,
+    list,
+    stream,
+    retryFrom,
+    preview,
+  };
 }
+
+test("a remote agent preview leaves an unshared local page on the same port intact", async () => {
+  const { manager, preview, listeners } = sessionBrowser(false, true);
+  await manager.request(load);
+  await tick();
+  const personal = contents[0]!;
+  personal.finish();
+  const pending = preview(opened.url);
+  await tick();
+  contents[1]!.finish();
+  await expect(pending).resolves.toMatchObject({ url: opened.url });
+  expect(personal.dead).toBe(false);
+  expect(fromPartition.mock.results[0]!.value.clearStorageData).not.toHaveBeenCalled();
+  expect(listeners[0]!.listen).toHaveBeenCalledWith(expect.objectContaining({ port: 0 }));
+});
+
+test("a remote agent preview reopened by its returned address keeps its view and storage", async () => {
+  const { preview, listeners } = sessionBrowser();
+  const first = preview();
+  await tick();
+  const page = contents[0]!;
+  page.finish();
+  const next = (await first).url + "/next";
+  const second = preview(next);
+  await tick();
+  contents.at(-1)!.finish();
+  await expect(second).resolves.toMatchObject({ url: next });
+  expect(listeners).toHaveLength(1);
+  expect(contents).toEqual([page]);
+  expect(page.url).toBe("http://127.0.0.1:6060/preview/next");
+  expect(fromPartition.mock.results[0]!.value.clearStorageData).not.toHaveBeenCalled();
+});
+
+test.each([false, true])(
+  "a remote agent preview retries IPv6 and keeps the successful family (multiplexed SSH %s)",
+  async (ssh) => {
+    const { preview, list, listeners, retryFrom } = sessionBrowser(false, ssh);
+    const first = preview();
+    await tick();
+    expect(await list()).toMatchObject({ rows: [{ remote: 5050, family: 4 }] });
+    await Promise.all([
+      expect(first).resolves.toMatchObject({ url: "http://[::1]:5050/preview" }),
+      retryFrom(4),
+    ]);
+    expect(await list()).toMatchObject({ rows: [{ remote: 5050, family: 6 }] });
+    for (const address of [(await first).url, "http://localhost:5050/preview"]) {
+      const again = preview(address);
+      await tick();
+      contents.at(-1)!.finish();
+      await expect(again).resolves.toMatchObject({ url: "http://[::1]:5050/preview" });
+    }
+    expect(listeners).toHaveLength(2);
+    expect(contents).toHaveLength(2);
+    expect(fromPartition.mock.results[0]!.value.clearStorageData).toHaveBeenCalledOnce();
+  },
+);
+
+test.each(["server", "SSH", "personal SSH forward"])(
+  "a remote agent preview stays on IPv4 when the service connects but returns no data over %s",
+  async (via) => {
+    const { preview, listeners, stream, list, manager, scope } = sessionBrowser(
+      false,
+      via !== "server",
+    );
+    const personal = via === "personal SSH forward";
+    if (personal)
+      await manager.request({ ...scope, action: "create", remote: 5050, connection: 1 });
+    const first = preview();
+    await tick();
+    expect(await stream("connect_failed")).toBe(4);
+    expect(await stream("empty")).toBe(4);
+    const snapshot = await list();
+    expect(snapshot).toMatchObject({ rows: [{ remote: 5050, reason: null }] });
+    if (personal) expect(snapshot).not.toHaveProperty("rows.0.family");
+    else expect(snapshot).toHaveProperty("rows.0.family", 4);
+    const failed = contents[0]!;
+    failed.emit("did-fail-load", {}, -324, "ERR_EMPTY_RESPONSE", failed.url, true);
+    await Promise.all([
+      expect(first).rejects.toMatchObject({ code: "browser_unavailable" }),
+      tick().then(() => expect(listeners).toHaveLength(1)),
+    ]);
+    expect(await list()).toMatchObject({ rows: personal ? [{ state: "open" }] : [] });
+  },
+);
+
+test.each([false, true])(
+  "a remote agent preview follows localhost across a restart and ends the old film (multiplexed SSH %s)",
+  async (ssh) => {
+    const { preview, stream, retryFrom, shared, manager, scope } = sessionBrowser(false, ssh);
+    const status = () => manager.request({ ...scope, action: "agentPage" });
+    const first = preview();
+    await tick();
+    expect(await stream("ok")).toBe(4);
+    contents[0]!.finish();
+    await expect(first).resolves.toMatchObject({ url: opened.url });
+    for (const family of [4, 6] as const) {
+      const { page, line } = mockFilm();
+      await shared.film(line);
+      expect(await status()).toMatchObject({ filming: true });
+      const current = contents.at(-1);
+      const next = preview("http://localhost:5050/next");
+      await tick();
+      expect(contents.at(-1)).toBe(current);
+      expect(line.ended).not.toHaveBeenCalled();
+      const host = family === 4 ? "[::1]" : "127.0.0.1";
+      await Promise.all([
+        expect(next).resolves.toMatchObject({ url: `http://${host}:5050/next` }),
+        retryFrom(family),
+      ]);
+      expect(line.ended).toHaveBeenCalledExactlyOnceWith("failed");
+      expect(page.close).toHaveBeenCalledOnce();
+      expect(await status()).toMatchObject({ sharing: "shared", filming: undefined });
+    }
+  },
+);
+
+test.each([
+  [opened.url, "connect_failed"],
+  ["http://localhost:5050/preview", undefined],
+] as const)(
+  "a remote agent preview does not switch families for %s with forwarding result %s",
+  async (url, result) => {
+    const { preview, stream, listeners } = sessionBrowser();
+    const pending = preview(url);
+    await tick();
+    if (result) expect(await stream(result)).toBe(4);
+    const failed = contents[0]!;
+    failed.emit("did-fail-load", {}, -324, "ERR_EMPTY_RESPONSE", failed.url, true);
+    await expect(pending).rejects.toMatchObject({ code: "browser_unavailable" });
+    expect(listeners).toHaveLength(1);
+  },
+);
 
 test("a localhost page gets the only connection accepted by an IPv4 server", async () => {
   const server = createServer((_req, res) => res.end("First connection"));
@@ -1278,8 +1802,7 @@ test("a person's press on such a link while an agent acts ends the action like a
   quiet.resolve(true);
 });
 
-async function filmed(began: Promise<void> = Promise.resolve()) {
-  const guest = await shown(true);
+function mockFilm(began: Promise<void> = Promise.resolve()) {
   const done = defer();
   const page = {
     began,
@@ -1289,9 +1812,15 @@ async function filmed(began: Promise<void> = Promise.resolve()) {
   };
   filmPage.mockReturnValue(page);
   const line = { send: async () => {}, stopped: vi.fn(), ended: vi.fn<FilmedLine["ended"]>() };
-  const begin = (signal?: AbortSignal) => guest.film(line, signal)!;
   const isHeld = () => page.hold.mock.lastCall?.[0];
-  return { ...guest, page, line, begin, isHeld, flushed: () => done.resolve() };
+  return { page, line, isHeld, flushed: () => done.resolve() };
+}
+
+async function filmed(began?: Promise<void>) {
+  const guest = await shown(true);
+  const film = mockFilm(began);
+  const begin = (signal?: AbortSignal) => guest.film(film.line, signal)!;
+  return { ...guest, ...film, begin };
 }
 
 test("the page that is shared for use is filmed in the pixels of its screen, and marked until the agent ends it", async () => {
