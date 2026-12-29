@@ -424,6 +424,36 @@ private fun AutomationRow.facts(words: TimeWords, now: Long): AnnotatedString {
     }
 }
 
+/** What the line of an automation says. */
+@Immutable
+internal data class AutomationLook(
+    val id: String,
+    val name: String,
+    /** What stands below the name. */
+    val about: String?,
+    val facts: AnnotatedString,
+    val enabled: Boolean,
+    val changeable: Boolean,
+    val stale: Boolean,
+)
+
+@Composable
+internal fun AutomationRow.look(
+    about: String?,
+    words: TimeWords,
+    now: Long,
+    changeable: Boolean = true,
+) =
+    AutomationLook(
+        automation.id,
+        name ?: "An automation",
+        about,
+        facts(words, now),
+        automation.enabled,
+        changeable && source.connected != null && !automation.changing,
+        stale,
+    )
+
 @Composable
 private fun AutomationItem(
     row: AutomationRow,
@@ -433,14 +463,34 @@ private fun AutomationItem(
     selected: Boolean,
     open: () -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
     val automation = row.automation
     val book = checkNotNull(row.source.sessions).automations
-    val name = row.name ?: "An automation"
     val directory = row.source.directory
-    val changeable = row.source.connected != null && !automation.changing
     val project = automation.detail?.project(directory)?.let { directory.project(it)?.name }
     val place = listOfNotNull(row.source.name.takeIf { showConnection }, project?.oneLine())
+    val unread =
+        automation.failure
+            ?.takeIf { automation.detail == null }
+            ?.let { "Could not load the details of this automation. $it" }
+    AutomationLine(
+        row.look(unread ?: place.joinToString(" · ").ifEmpty { null }, words, now),
+        selected,
+        if (unread == null) rowLines() else 2,
+        { book.turn(automation.id, it) },
+        open,
+    )
+}
+
+@Composable
+internal fun AutomationLine(
+    look: AutomationLook,
+    selected: Boolean,
+    aboutLines: Int,
+    turn: (Boolean) -> Unit,
+    open: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val name = look.name
     Surface(
         Modifier.padding(horizontal = 8.dp),
         RoundedCornerShape(rowCorner),
@@ -448,13 +498,15 @@ private fun AutomationItem(
         colors.onSurface,
     ) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 64.dp).alpha(if (row.stale) STALE_ALPHA else 1f),
+            Modifier.fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .alpha(if (look.stale) STALE_ALPHA else 1f),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(
                 Modifier.weight(1f)
                     .clickable(role = Role.Button, onClick = open)
-                    .testTag("automation-${automation.id}")
+                    .testTag("automation-${look.id}")
                     .semantics { this.selected = selected }
                     .padding(start = 16.dp, top = 10.dp, bottom = 10.dp)
             ) {
@@ -467,14 +519,9 @@ private fun AutomationItem(
                 )
                 CompositionLocalProvider(LocalContentColor provides colors.onSurfaceVariant) {
                     ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
-                        if (automation.failure != null && automation.detail == null)
-                            Revealed(
-                                "Could not load the details of this automation. ${automation.failure}",
-                                2,
-                            )
-                        else if (place.isNotEmpty()) Revealed(place.joinToString(" · "), rowLines())
+                        look.about?.let { Revealed(it, aboutLines) }
                         Text(
-                            row.facts(words, now),
+                            look.facts,
                             inlineContent = marks,
                             maxLines = maxOf(2, rowLines()),
                             overflow = TextOverflow.Ellipsis,
@@ -484,22 +531,21 @@ private fun AutomationItem(
             }
             Box(
                 Modifier.toggleable(
-                        automation.enabled,
-                        enabled = changeable,
+                        look.enabled,
+                        enabled = look.changeable,
                         role = Role.Switch,
-                    ) {
-                        book.turn(automation.id, it)
-                    }
-                    .testTag("automation-switch-${automation.id}")
+                        onValueChange = turn,
+                    )
+                    .testTag("automation-switch-${look.id}")
                     .semantics { contentDescription = "Run $name on schedule" }
                     .heightIn(min = 64.dp)
                     .padding(horizontal = 14.dp),
                 Alignment.Center,
             ) {
                 Switch(
-                    automation.enabled,
+                    look.enabled,
                     onCheckedChange = null,
-                    enabled = changeable,
+                    enabled = look.changeable,
                 )
             }
         }

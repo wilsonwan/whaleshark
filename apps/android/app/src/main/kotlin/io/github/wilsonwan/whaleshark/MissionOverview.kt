@@ -57,6 +57,7 @@ internal const val NOT_STARTED = "The coordinator has not started yet."
 
 internal enum class MissionTab(val label: String) {
     THREADS("Threads"),
+    SCHEDULED("Scheduled"),
     DECISIONS("Decisions"),
     RULES("Rules"),
 }
@@ -89,6 +90,7 @@ internal class MissionDoors(
      */
     val chat: ((String?) -> Unit)?,
     val change: (() -> Unit)?,
+    val automation: (String) -> Unit = {},
 )
 
 /** What the parts of the overview share. */
@@ -155,10 +157,12 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
         val open = sections.filter { threads.open(it, archived) }.mapTo(HashSet()) { it.group }
         val shown = remember(sections, open) { sections.shown(open) }
         if (tab == MissionTab.THREADS) KeepPlace(threads, shown)
+        val scheduled = if (tab == MissionTab.SCHEDULED) rememberScheduled(view, list) else null
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth().testTag("overview-list"),
             list,
             contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
+            verticalArrangement = scheduled?.arrangement ?: Arrangement.Top,
         ) {
             if (archived) item("archived") { ArchivedLine(view) }
             if (source.connected == null)
@@ -172,6 +176,7 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
                     detail.mission.reached?.let { item("reached") { Reached(view, it) } }
                     threads(view, shown)
                 }
+                MissionTab.SCHEDULED -> scheduled?.let { scheduled(view, it) }
                 MissionTab.DECISIONS -> decisions(view)
                 MissionTab.RULES -> rules(view)
             }
@@ -335,9 +340,10 @@ private fun ProgressBar(share: Float) {
 @Composable
 private fun Tabs(row: EntityData.Mission, current: MissionTab, choose: (MissionTab) -> Unit) {
     val colors = LocalWhalesharkColors.current
+    val scroll = rememberScrollState()
     Row(
         Modifier.fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
+            .horizontalScroll(scroll)
             .selectableGroup()
             .padding(horizontal = 12.dp)
     ) {
@@ -348,8 +354,10 @@ private fun Tabs(row: EntityData.Mission, current: MissionTab, choose: (MissionT
                     MissionTab.DECISIONS -> row.newDecisions to colors[ColorTokens.statusWorking]
                     else -> 0L to Color.Unspecified
                 }
-            Tab(tab, count.takeIf { row.archivedAt == null } ?: 0, color, tab == current) {
-                choose(tab)
+            Box(Modifier.staysInView(tab == current, scroll)) {
+                Tab(tab, count.takeIf { row.archivedAt == null } ?: 0, color, tab == current) {
+                    choose(tab)
+                }
             }
         }
     }
