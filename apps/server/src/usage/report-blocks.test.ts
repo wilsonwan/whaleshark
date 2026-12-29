@@ -289,6 +289,56 @@ test("interleaved requests reuse recent pages but a new row changes all affected
     expect((await usageReport(history, question)).totals.turns).toBe(2);
 });
 
+test("timeline and queue writes leave a session report warm while a rename changes its title", async () => {
+  const times = traceReads();
+  history.record(session, { seq: 1, at: 1 }, answer);
+  const rows = [example(span)];
+  native.snapshot = async () => ({ rows, scanning: false });
+  const question = { ...range, by: "session" as const, project: "p", since: 1 };
+  const first = await usageReport(history, question);
+  expect(times.splice(0)).toEqual([1]);
+  db.exec(`INSERT INTO timeline_items(session_id,seq,id,rev,open,body) VALUES ('s',2,'item',2,0,'{}');
+    UPDATE sessions SET seq=2,last_activity=2,title=title,agent_reference=agent_reference WHERE id='s';
+    INSERT INTO queue_entries(session_id,id,position,kind,text,at) VALUES ('s','q',0,'user','Later',2);
+    UPDATE sessions SET queue_version=queue_version+1 WHERE id='s'`);
+  expect(await usageReport(history, question)).toEqual(first);
+  expect(times).toEqual([]);
+  db.exec("UPDATE sessions SET title='Renamed' WHERE id='s'");
+  expect((await usageReport(history, question)).rows[0]).toMatchObject({ title: "Renamed" });
+  expect(times).toEqual([]);
+});
+
+test("reading the first 2,000 of 2,100 sessions again reuses all ten pages", async () => {
+  const times = traceReads();
+  history.record(session, { seq: 1, at: 1 }, answer);
+  const rows = Array.from({ length: 2099 }, (_, i) => ({ ...example(i + 1), session: String(i) }));
+  native.snapshot = async () => ({ rows, scanning: false });
+  const question = { ...range, by: "session" as const, since: 1, buckets: [1, span] };
+  async function read() {
+    const pages = [];
+    let offset = 0;
+    for (let i = 0; i < 10; i++) {
+      const page = await usageReport(history, { ...question, offset });
+      expect(page.rows).toHaveLength(200);
+      expect(page.next).toBe(offset + 200);
+      expect(!!page.trend).toBe(offset === 0);
+      pages.push(page);
+      offset = page.next!;
+    }
+    return pages;
+  }
+  const first = await read();
+  expect(times.splice(0)).toEqual([1]);
+  const last = { ...question, offset: 2000 };
+  const tail = await usageReport(history, last);
+  expect(tail.rows).toHaveLength(100);
+  expect(tail).toEqual(await rowReport(history, last));
+  times.length = 0;
+  expect(await read()).toEqual(first);
+  expect(await usageReport(history, last)).toEqual(tail);
+  expect(times).toEqual([]);
+});
+
 test("replacing a file with one corrected row keeps identical quarters even when all objects are new", async () => {
   let rows = [example(1), example(span), example(2 * span)];
   native.snapshot = async () => ({ rows, scanning: false });

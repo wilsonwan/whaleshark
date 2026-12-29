@@ -50,7 +50,9 @@ interface Stored {
 const empty: Stored = { shares: [], first: Infinity, last: -Infinity, bytes: 64 };
 
 export class StoredUsage {
-  version = 0;
+  #version = 0;
+  #ownership = 0;
+  #projects = 0;
   #slots = new Map<number, Stored>();
   #bytes = 0;
   #budget: number;
@@ -63,9 +65,7 @@ export class StoredUsage {
   constructor(db: DatabaseSync, budget = blockBudget) {
     this.#budget = budget;
     if (!db.isTransaction) this.#watch(db);
-    this.#changes = db.prepare(
-      "SELECT total_changes() AS writes, data_version FROM pragma_data_version",
-    );
+    this.#changes = db.prepare("PRAGMA data_version");
     this.#bounds = db.prepare(`SELECT
       (SELECT at FROM usage WHERE at IS NOT NULL ORDER BY at LIMIT 1) AS first,
       (SELECT at FROM usage WHERE at IS NOT NULL ORDER BY at DESC LIMIT 1) AS last`);
@@ -80,7 +80,7 @@ export class StoredUsage {
 
   #watch(db: DatabaseSync) {
     db.function("usage_changed", (at) => {
-      this.version++;
+      this.#version++;
       if (at !== null) {
         const start = startOf(Number(at));
         const slot = this.#slots.get(start);
@@ -95,17 +95,38 @@ export class StoredUsage {
         BEGIN SELECT usage_changed(old.at), usage_changed(new.at); END;
       CREATE TEMP TRIGGER usage_deleted AFTER DELETE ON usage
         BEGIN SELECT usage_changed(old.at); END;`);
+    db.function("usage_links_changed", (table) => {
+      if (table === "projects") this.#projects++;
+      else this.#ownership++;
+      return null;
+    });
+    for (const [table, fields] of Object.entries({
+      projects: ["id", "path", "removed_at"],
+      sessions: ["id", "agent", "agent_reference"],
+      removed_sessions: ["agent", "agent_reference"],
+      cli_usage: ["agent", "agent_reference", "created"],
+      side_chat_copies: ["agent", "agent_reference"],
+    })) {
+      const changed = fields.map((field) => `old.${field} IS NOT new.${field}`).join(" OR ");
+      const notify = `BEGIN SELECT usage_links_changed('${table}'); END;`;
+      db.exec(`CREATE TEMP TRIGGER usage_${table}_inserted AFTER INSERT ON ${table} ${notify}
+        CREATE TEMP TRIGGER usage_${table}_deleted AFTER DELETE ON ${table} ${notify}
+        CREATE TEMP TRIGGER usage_${table}_updated AFTER UPDATE OF ${fields.join(",")} ON ${table}
+          WHEN ${changed} ${notify}`);
+    }
   }
 
-  writes() {
-    const { writes, data_version } = this.#changes.get()!;
+  revision(native: boolean, projects: boolean) {
+    const { data_version } = this.#changes.get()!;
     if (this.#dataVersion !== Number(data_version)) {
       this.#dataVersion = Number(data_version);
       this.#slots.clear();
       this.#bytes = 0;
-      this.version++;
+      this.#version++;
     }
-    return Number(writes);
+    return (
+      this.#version + (native ? this.#ownership : 0) + (native && projects ? this.#projects : 0)
+    );
   }
 
   async read(
@@ -121,7 +142,7 @@ export class StoredUsage {
     if (first === null || Number(first) >= until || Number(last) < since) return;
     const earliest = startOf(Number(first));
     const latest = startOf(Number(last)) + quarter;
-    const version = this.version;
+    const version = this.#version;
     let visited = 0;
     const scan = async (from: number, end: number) => {
       let at = BigInt(from),
@@ -134,7 +155,7 @@ export class StoredUsage {
         for (const part of block.shares) include(part);
         if (
           save &&
-          version === this.version &&
+          version === this.#version &&
           start >= from &&
           start + quarter <= end &&
           !this.#slots.has(start) &&

@@ -21,6 +21,15 @@ interface Group {
   folder?: string;
 }
 
+const pageSize = 200;
+const savedRows = 2000;
+
+interface SavedReport extends Pick<Report, "totals" | "sessions" | "trend" | "overridden"> {
+  first: number;
+  count: number;
+  groups: (Omit<Group, "sums"> & { values: Report["totals"] })[];
+}
+
 function name(folder: string) {
   return (
     basename(folder)
@@ -32,16 +41,17 @@ function name(folder: string) {
 
 function page(
   db: DatabaseSync,
-  by: Question["by"],
-  groups: Group[],
-  price: ReturnType<typeof prices>,
-): Report["rows"] {
+  { by, offset }: Question,
+  saved: SavedReport,
+  scanning?: boolean,
+): Report {
   const project = db.prepare("SELECT name, removed_at FROM projects WHERE id = ?");
   const session = db.prepare(
     "SELECT title FROM sessions WHERE id = ?1 UNION ALL SELECT title FROM removed_sessions WHERE id = ?1",
   );
-  return groups.map(({ key, agent, model, sums, folder }) => {
-    const values = sums.figures(price).result();
+  const end = offset + pageSize;
+  const groups = saved.groups.slice(offset - saved.first, end - saved.first);
+  const rows = groups.map(({ key, agent, model, values, folder }) => {
     switch (by) {
       case "model":
         return { ...values, agent, model };
@@ -66,11 +76,21 @@ function page(
         };
     }
   });
+  return {
+    ...(scanning && { scanning: true }),
+    totals: { ...saved.totals },
+    sessions: saved.sessions,
+    ...(offset === 0 && saved.trend && { trend: structuredClone(saved.trend) }),
+    rows,
+    next: saved.count > end && end <= 100_000 ? end : null,
+    pricesAsOf,
+    overridden: saved.overridden,
+  };
 }
 
 interface Reports {
   stored: StoredUsage;
-  recent: WeakMap<NativeUsage[], Map<string, Report>>;
+  recent: WeakMap<NativeUsage[], Map<string, SavedReport>>;
 }
 
 const reports = new WeakMap<DatabaseSync, Reports>();
@@ -85,7 +105,8 @@ export async function usageReport(
   now = () => performance.now(),
 ): Promise<Report> {
   const { db } = history;
-  const { since, until, agent, project, by, offset } = params;
+  const { offset, ...question } = params;
+  const { since, until, agent, project, by } = question;
   if (project && !db.prepare("SELECT 1 FROM projects WHERE id = ?").get(project)) {
     throw new MethodError(errorCode.notFound, "There is no such folder.");
   }
@@ -113,28 +134,32 @@ export async function usageReport(
       check();
       continue;
     }
-    const writes = stored.writes();
-    const version = stored.version;
+    const rows = native?.rows.length ? native.rows : none;
+    const current = () => stored.revision(rows.length > 0, by === "project" || !!project);
+    const version = current();
     const revision = history.revision;
     const changed = () =>
-      version !== stored.version ||
+      version !== current() ||
       revision !== history.revision ||
       permission !== reader?.permissionRevision;
-    const rows = native?.rows.length ? native.rows : none;
     const key = JSON.stringify([
-      params,
+      question,
+      Math.floor(offset / savedRows),
       overrides,
-      !!native?.scanning,
-      writes,
       version,
       permission,
     ]);
-    const pages = recent.get(rows) ?? new Map<string, Report>();
-    const saved = pages.get(key);
-    if (!db.isTransaction && saved) {
-      pages.delete(key);
-      pages.set(key, saved);
-      return structuredClone(saved);
+    const answers = recent.get(rows) ?? new Map<string, SavedReport>();
+    const saved = answers.get(key);
+    if (
+      !db.isTransaction &&
+      saved &&
+      offset >= saved.first &&
+      offset + pageSize <= saved.first + savedRows
+    ) {
+      answers.delete(key);
+      answers.set(key, saved);
+      return page(db, params, saved, native?.scanning);
     }
 
     const totals = new Sums();
@@ -192,9 +217,7 @@ export async function usageReport(
     const sorted = [...groups.values()].sort((a, b) =>
       b.sums.size > a.sums.size ? 1 : b.sums.size < a.sums.size ? -1 : 0,
     );
-    const end = offset + 200;
-    const result = {
-      ...(native?.scanning && { scanning: true }),
+    const report = {
       totals: totals.figures(price).result(),
       sessions: sessions.size,
       ...(buckets && {
@@ -209,16 +232,25 @@ export async function usageReport(
           }),
         })),
       }),
-      rows: page(db, by, sorted.slice(offset, end), price),
-      next: sorted.length > end && end <= 100_000 ? end : null,
-      pricesAsOf,
       overridden: overrides.length,
+      first: offset,
+      count: sorted.length,
+      groups: sorted
+        .slice(offset, offset + savedRows)
+        .map(({ key, agent, model, folder, sums }) => ({
+          key,
+          agent,
+          model,
+          folder,
+          values: sums.figures(price).result(),
+        })),
     };
+    const result = page(db, params, report, native?.scanning);
     check();
-    if (!db.isTransaction && stored.writes() === writes) {
-      pages.set(key, structuredClone(result));
-      if (pages.size > 4) pages.delete(pages.keys().next().value!);
-      recent.set(rows, pages);
+    if (!db.isTransaction) {
+      answers.set(key, report);
+      if (answers.size > 4) answers.delete(answers.keys().next().value!);
+      recent.set(rows, answers);
     }
     return result;
   }
