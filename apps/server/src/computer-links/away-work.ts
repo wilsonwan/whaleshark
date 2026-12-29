@@ -35,7 +35,14 @@ import type { PeerAnswer, PeerLine } from "./peer-line.ts";
 import { describedSchema, type Described } from "./describe.ts";
 import { NowhereError, Sharing, type Given } from "./sharing.ts";
 import { isHigher, visitorTools } from "./visitors.ts";
-import { maxClaimsAtOnce, maxReportLength, type Claim, type News, type Said } from "./wire.ts";
+import {
+  isSamePull,
+  maxClaimsAtOnce,
+  maxReportLength,
+  type Claim,
+  type News,
+  type Said,
+} from "./wire.ts";
 
 const second = 1000;
 const askMs = 60 * second;
@@ -174,6 +181,7 @@ export class AwayWork implements ToolComputers {
       computer: names.get(computer) ?? "a computer that is not linked any more",
       title: cutString(clean(news.title), 100),
       state: news.state,
+      ...(news.pull && { pullRequest: news.pull }),
     }));
   }
 
@@ -834,7 +842,11 @@ export class AwayWork implements ToolComputers {
       news.starterTurn?.runs !== before.starterTurn?.runs ||
       news.starterTurn?.question !== before.starterTurn?.question ||
       news.starterTurn?.ended?.turn !== before.starterTurn?.ended?.turn;
-    if (!isNew) return;
+    if (!isNew) {
+      if (!isSamePull(news.pull, before.pull))
+        store.set(id, { ...before, pull: news.pull }, row.run);
+      return;
+    }
     let { run } = row;
     const works = isWorking(news);
     if (row.isChild && works && !run) run = this.#show(row, news);

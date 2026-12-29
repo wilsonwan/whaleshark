@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { GitRepository } from "@whaleshark/protocol";
-import { expect, onTestFinished, test } from "vite-plus/test";
+import type { GitRepository, PullRequestSummary } from "@whaleshark/protocol";
+import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { goOnAfterMs } from "../cut-off.ts";
 import { fakeAuthor, fakeModel, questions } from "../fake-scripts.ts";
 import { sender, stopTimeoutMs } from "../sessions.ts";
@@ -1022,3 +1022,331 @@ test.each([true, false])(
     ]);
   },
 );
+
+const pullKey = {
+  forge: "github",
+  repository: { host: "github.com", owner: "acme", name: "widget" },
+} as const;
+
+/** A world whose sessions on the desk have a pull request. */
+function pullWorld(options?: Parameters<typeof world>[0]) {
+  const h = world(options);
+  const savePull = (session: string, state: PullRequestSummary["state"], failed = 0) =>
+    h.desk.sessions.saveLinks(
+      session,
+      {
+        pulls: [
+          {
+            ...pullKey,
+            linkedAt: 1,
+            pullRequest: {
+              number: 7,
+              state,
+              title: "Basket",
+              url: null,
+              head: "basket",
+              base: "main",
+              checks: {
+                summary: failed ? "failed" : "none",
+                counts: { failed, passed: 0, pending: 0, skipped: 0 },
+                items: [],
+                truncated: false,
+              },
+              linkedBy: "tool",
+              checkedAt: 1,
+              headCommit: "a".repeat(40),
+            },
+          },
+        ],
+      },
+      "named",
+    );
+  const unlinkPull = (session: string) =>
+    h.desk.sessions.removeLink(session, "pullRequest", { ...pullKey, number: 7 });
+  const listed = async (caller = h.lamp.caller) => {
+    const { onOtherComputers } = await h.lamp.result<{ onOtherComputers: object[] }>(
+      "subagent_read",
+      {},
+      caller,
+    );
+    expect(onOtherComputers).toHaveLength(1);
+    return onOtherComputers[0]!;
+  };
+  const kept = (session: string) => {
+    const row = h.lamp.db.prepare("SELECT news FROM away_sessions WHERE session = ?").get(session);
+    return (JSON.parse(String(row!.news)) as { pull?: object }).pull;
+  };
+  /** What a person or an agent on the lamp would notice. */
+  const noticed = () => ({
+    ...h.lamp.sessions.fetch({ session: h.lamp.caller }),
+    queue: h.lamp.sessions.queue({ session: h.lamp.caller }).entries,
+    turns: h.lamp.agent.opened.map(({ turns }) => turns.length),
+    data: h.lamp.data(h.lamp.caller),
+  });
+  return { ...h, savePull, unlinkPull, listed, kept, noticed };
+}
+
+const [openPull, mergedPull] = (["open", "merged"] as const).map((state) => ({ number: 7, state }));
+
+test("the pull request of a subagent that ended is listed and wakes nobody", async () => {
+  const h = pullWorld();
+  const session = await h.start();
+  await h.finish(session);
+  expect(h.told()).toHaveLength(1);
+  expect(await h.listed()).not.toHaveProperty("pullRequest");
+  const before = h.noticed();
+  h.savePull(session, "open");
+  await tick();
+  expect(await h.listed()).toEqual({
+    id: session,
+    computer: "Desk",
+    title: "Build it",
+    state: "done",
+    pullRequest: openPull,
+  });
+  expect(h.noticed()).toEqual(before);
+  h.savePull(session, "merged");
+  await tick();
+  expect(await h.listed()).toHaveProperty("pullRequest", mergedPull);
+  expect(h.noticed()).toEqual(before);
+});
+
+test("the pull request of a session is kept and wakes nobody, while it works and after", async () => {
+  const h = pullWorld();
+  const session = await h.start("session_start");
+  let before = h.noticed();
+  h.savePull(session, "draft");
+  await tick();
+  expect(h.kept(session)).toEqual({ number: 7, state: "draft" });
+  expect(h.noticed()).toEqual(before);
+  await h.finish(session);
+  expect(h.told()).toHaveLength(1);
+  expect(h.kept(session)).toEqual({ number: 7, state: "draft" });
+  before = h.noticed();
+  h.savePull(session, "merged");
+  await tick();
+  expect(h.kept(session)).toEqual(mergedPull);
+  expect(h.noticed()).toEqual(before);
+});
+
+test("a pull request that a working subagent opens leaves its run going, and the end reports once", async () => {
+  const h = pullWorld();
+  const session = await h.start();
+  const before = h.noticed();
+  h.savePull(session, "open");
+  await tick();
+  expect(await h.listed()).toMatchObject({ state: "working", pullRequest: openPull });
+  expect(h.noticed()).toEqual(before);
+  expect(h.run()).toMatchObject({ status: "running" });
+  await h.finish(session);
+  expect(h.told()).toHaveLength(1);
+  expect(h.run()).toMatchObject({ status: "done", result: "All tests pass" });
+  expect(await h.listed()).toMatchObject({ state: "done", pullRequest: openPull });
+});
+
+test.each(["session_start", "subagent_start"])(
+  "an open question of %s is not told again when a pull request appears",
+  async (tool) => {
+    const h = pullWorld();
+    const session = await h.start(tool);
+    h.opened(session).report({
+      type: "request",
+      key: "q",
+      details: { kind: "question", questions },
+    });
+    await tick();
+    expect(h.told()).toHaveLength(1);
+    const before = h.noticed();
+    h.savePull(session, "open");
+    await tick();
+    expect(h.kept(session)).toEqual(openPull);
+    expect(h.noticed()).toEqual(before);
+  },
+);
+
+test("a pull request that changed while the computer was away is heard when it is back", async () => {
+  const h = pullWorld();
+  const session = await h.start();
+  await h.finish(session);
+  h.savePull(session, "open");
+  h.breaks();
+  h.savePull(session, "merged");
+  await tick();
+  expect(await h.listed()).toHaveProperty("pullRequest", openPull);
+  const before = h.noticed();
+  h.comesBack();
+  await tick();
+  expect(await h.listed()).toHaveProperty("pullRequest", mergedPull);
+  expect(h.noticed()).toEqual(before);
+});
+
+test("news of an end and of a pull request reports once and keeps both", async () => {
+  const h = pullWorld();
+  const session = await h.start();
+  h.breaks();
+  h.savePull(session, "open");
+  await h.finish(session);
+  h.comesBack();
+  await tick();
+  expect(h.told()).toMatchObject([{ text: expect.stringContaining("All tests pass") }]);
+  expect(await h.listed()).toMatchObject({ state: "done", pullRequest: openPull });
+});
+
+test("a pull request that was unlinked is not listed any more", async () => {
+  const h = pullWorld();
+  const session = await h.start();
+  await h.finish(session);
+  h.savePull(session, "open");
+  await tick();
+  expect(await h.listed()).toHaveProperty("pullRequest", openPull);
+  const before = h.noticed();
+  h.unlinkPull(session);
+  await tick();
+  expect(await h.listed()).not.toHaveProperty("pullRequest");
+  expect(h.noticed()).toEqual(before);
+});
+
+test("only the number and the state of a pull request are told, and only when they change", async () => {
+  const h = pullWorld();
+  const session = await h.start();
+  await h.finish(session);
+  const said = vi.spyOn(h.away, "said");
+  h.savePull(session, "open");
+  expect(said).toHaveBeenCalledTimes(1);
+  expect(said).toHaveBeenLastCalledWith(deskId, {
+    is: "news",
+    news: expect.objectContaining({ session, pull: openPull }),
+  });
+  h.savePull(session, "open", 2);
+  await tick();
+  expect(h.desk.data(session).pullRequest).toMatchObject({ checks: "failed", failed: 2 });
+  expect(said).toHaveBeenCalledTimes(1);
+});
+
+test("the pull request of a session that was archived and said to be gone wakes nobody", async () => {
+  const h = pullWorld();
+  const session = await h.start();
+  h.savePull(session, "open");
+  h.breaks();
+  await h.finish(session);
+  await h.desk.sessions.archive({ session, archived: true });
+  h.comesBack();
+  await tick();
+  expect(h.told()).toMatchObject([
+    { text: expect.stringContaining("is no longer among the sessions there") },
+  ]);
+  const before = h.noticed();
+  const said = vi.spyOn(h.away, "said");
+  h.savePull(session, "merged");
+  await tick();
+  expect(h.desk.data(session).pullRequest).toMatchObject({ state: "merged" });
+  expect(said).not.toHaveBeenCalled();
+  expect(h.noticed()).toEqual(before);
+  expect(await h.listed()).toMatchObject({ state: "stopped", pullRequest: openPull });
+});
+
+test("a pull request of a session archived before a restart of its computer is not told", async () => {
+  const h = pullWorld();
+  const session = await h.start();
+  h.savePull(session, "open");
+  h.breaks();
+  await h.finish(session);
+  await h.desk.sessions.archive({ session, archived: true });
+  h.comesBack();
+  await tick();
+  const back = pullWorld({ lamp: { db: h.lamp.db }, desk: { db: h.desk.db } });
+  back.desk.sessions.load();
+  const said = vi.spyOn(back.away, "said");
+  back.savePull(session, "merged");
+  await tick();
+  expect(back.desk.data(session).pullRequest).toMatchObject({ state: "merged" });
+  expect(said).not.toHaveBeenCalled();
+});
+
+test("a merge is still told when the session is archived because of it", async () => {
+  const h = pullWorld();
+  const session = await h.start();
+  await h.finish(session);
+  h.savePull(session, "open");
+  h.savePull(session, "merged");
+  await h.desk.sessions.archive({ session, archived: true });
+  await tick();
+  expect(await h.listed()).toHaveProperty("pullRequest", mergedPull);
+  expect(h.told()).toHaveLength(1);
+});
+
+test("the last known pull request is there after a restart while the other computer is away", async () => {
+  const h = pullWorld();
+  const session = await h.start();
+  await h.finish(session);
+  h.savePull(session, "open");
+  h.breaks();
+  const back = pullWorld({ lamp: { db: h.lamp.db } });
+  back.breaks();
+  expect(await back.listed(h.lamp.caller)).toMatchObject({ id: session, pullRequest: openPull });
+  expect(back.link.asked).toEqual([]);
+});
+
+test("a lost start that is recovered from news has the pull request of that news", async () => {
+  const h = pullWorld();
+  h.link.isAnswerLost = true;
+  expect(await h.lamp.call("subagent_start", there)).toEqual(refusal("may or may not"));
+  h.breaks();
+  h.link.isAnswerLost = false;
+  await tick();
+  const { session } = h.visitors.all(lampId)[0]!;
+  h.savePull(session, "open");
+  h.comesBack();
+  await tick();
+  expect(await h.listed()).toMatchObject({ id: session, pullRequest: openPull });
+  expect(h.told()).toEqual([]);
+});
+
+test("a computer of an earlier version tells of no pull request, and an old one is not kept", async () => {
+  const h = pullWorld();
+  h.link.hidesPulls = true;
+  const session = await h.start();
+  h.savePull(session, "open");
+  await h.finish(session);
+  expect(h.told()).toMatchObject([{ text: expect.stringContaining("All tests pass") }]);
+  expect(await h.listed()).not.toHaveProperty("pullRequest");
+
+  h.link.hidesPulls = false;
+  h.breaks();
+  h.comesBack();
+  expect(await h.listed()).toHaveProperty("pullRequest", openPull);
+  h.link.hidesPulls = true;
+  h.breaks();
+  h.comesBack();
+  await tick();
+  expect(await h.listed()).not.toHaveProperty("pullRequest");
+  expect(h.told()).toHaveLength(1);
+});
+
+test("a row from before pull requests were told is read and then keeps one", async () => {
+  const h = pullWorld();
+  const id = "11111111-1111-4111-8111-111111111111";
+  const news = {
+    session: id,
+    starter: h.lamp.caller,
+    state: "done",
+    title: "Earlier",
+    agent: "test",
+    mode: "ask",
+    hops: 1,
+    at: 5,
+  };
+  h.lamp.db
+    .prepare(
+      "INSERT INTO away_sessions (id, starter, computer, session, is_child, created, is_working, news, run) VALUES (?, ?, ?, ?, 1, 1, 0, ?, NULL)",
+    )
+    .run(`away-for:${deskId}:${id}`, h.lamp.caller, deskId, id, JSON.stringify(news));
+  const row = { id, computer: "Desk", title: "Earlier", state: "done" };
+  expect(await h.listed()).toEqual(row);
+  h.away.said(deskId, {
+    is: "news",
+    news: { ...news, state: "done", mode: "ask", pull: openPull },
+  });
+  expect(await h.listed()).toEqual({ ...row, pullRequest: openPull });
+  expect(h.told()).toEqual([]);
+});

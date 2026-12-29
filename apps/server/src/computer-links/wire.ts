@@ -4,6 +4,7 @@ import {
   maxAwaySessionLength,
   maxRequestIdLength,
   permissionModeSchema,
+  pullRequestSummarySchema,
   sessionStateSchema,
 } from "@whaleshark/protocol";
 import { z } from "zod";
@@ -80,8 +81,13 @@ export const newsSchema = z.object({
   report: cutText(maxReportLength + 1).optional(),
   error: cutText(1000).optional(),
   starterTurn: starterTurnSchema.optional(),
+  /** The main pull request of the session. Absent when that computer can tell of none. */
+  pull: pullRequestSummarySchema.pick({ number: true, state: true }).optional().catch(undefined),
 });
 export type News = z.output<typeof newsSchema>;
+
+export const isSamePull = (one: News["pull"], other: News["pull"]) =>
+  one?.number === other?.number && one?.state === other?.state;
 
 const greetingSchema = z.object({ link: z.int().min(1).max(1000) });
 const askedSchema = z.discriminatedUnion("do", [
