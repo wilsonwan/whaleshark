@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark
 import android.content.ClipboardManager
 import androidx.activity.ComponentDialog
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -98,9 +99,7 @@ class SuggestionSheetTest : SuggestionFixture() {
         assertEquals("\n", selectionText(listOf(shown.subSequence(0, 1))))
     }
 
-    @Test
-    fun theCopyButtonTakesTheCharacterBehindTheMark() = runTest {
-        val original = "Cart \u200b total"
+    private suspend fun TestScope.checkTaskCopy(original: String, copy: () -> Unit) {
         sheet { suggestions(planned(cart, original)) }
         tag("suggestion-task").performTouchInput {
             down(Offset(4f, centerY))
@@ -109,9 +108,26 @@ class SuggestionSheetTest : SuggestionFixture() {
             up()
         }
         awaits { shows("copy-selection") }
-        press("copy-selection")
+        copy()
+        settle()
         val clipboard = compose.activity.getSystemService(ClipboardManager::class.java)
         assertEquals(original, clipboard.primaryClip!!.getItemAt(0).text.toString())
+    }
+
+    @Test
+    fun theCopyButtonTakesTheCharacterBehindTheMark() = runTest {
+        checkTaskCopy("Cart \u200b total") { press("copy-selection") }
+    }
+
+    @Test
+    fun ctrlCTakesTheCharacterBehindTheMark() = runTest {
+        checkTaskCopy("Pay \u200b today") {
+            tag("suggestion-task").performKeyInput {
+                keyDown(Key.CtrlLeft)
+                pressKey(Key.C)
+                keyUp(Key.CtrlLeft)
+            }
+        }
     }
 
     @Test

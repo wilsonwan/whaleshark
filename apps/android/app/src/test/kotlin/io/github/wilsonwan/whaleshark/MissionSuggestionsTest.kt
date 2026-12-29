@@ -10,8 +10,11 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import io.github.wilsonwan.whaleshark.protocol.MISSION_PAUSE
 import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_EDITS
+import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.suggestion
+import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.thread
 import kotlin.math.abs
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
@@ -221,6 +224,38 @@ class MissionSuggestionsTest : SuggestionFixture() {
         assertEquals(listOf(listOf("cart"), listOf("pay")), fake.starts())
         assertEquals("The cart, Keeps what the person wants to buy., started", said("cart"))
         assertEquals(last, top(start("mail")), 1f)
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h800dp")
+    fun retryingAShortErrorKeepsTheNextStartInPlaceWhenTheDescriptionReturns() = runTest {
+        val fake =
+            shop(threads = listOf(listed(cart, why = "Signed out."), listed(pay), listed(mail)))
+        openChat()
+        tag(start("cart")).assertTextEquals("Try again")
+        val height = row("cart").getUnclippedBoundsInRoot().height
+        val next = top(start("pay"))
+        val held = fake.hold("missions.startThreads")
+        press(start("cart"))
+        assertEquals(next, top(start("pay")), 1f)
+        val about = "Keep the items in the cart and show the total before the customer pays."
+        fake.change(
+            thread(
+                cart.first,
+                cart.second,
+                "queued",
+                about = about,
+                suggestion = suggestion("l3", starting = true),
+            )
+        )
+        settle()
+        assertEquals("The cart, $about, starting", said("cart"))
+        assertEquals(height, row("cart").getUnclippedBoundsInRoot().height)
+        assertEquals(next, top(start("pay")), 1f)
+        press(start("pay"))
+        held.complete(Unit)
+        settle()
+        assertEquals(listOf(listOf("cart"), listOf("pay")), fake.starts())
     }
 
     @Test

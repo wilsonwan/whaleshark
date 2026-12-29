@@ -389,30 +389,33 @@ private fun Words(title: String, line: String, stand: SuggestionStand) {
             else -> false
         }
     val failed = stand == SuggestionStand.FAILED
+    val normalLines = linesFor(2)
     Column(Modifier.padding(vertical = 4.dp).clearAndSetSemantics {}) {
         Line(
             title,
             if (quiet) colors.onSurfaceVariant else colors.onSurface,
-            linesFor(2),
+            normalLines,
             MaterialTheme.typography.bodyLarge,
         )
-        if (line.isNotBlank())
+        if (failed || line.isNotBlank())
             Line(
                 line,
                 if (failed) colors.error else colors.onSurfaceVariant,
-                linesFor(if (failed) 3 else 2),
+                if (failed) normalLines + 1 else normalLines,
                 quietText,
+                minLines = if (failed) normalLines else 1,
             )
     }
 }
 
 @Composable
-private fun Line(text: String, color: Color, lines: Int, style: TextStyle) =
+private fun Line(text: String, color: Color, maxLines: Int, style: TextStyle, minLines: Int = 1) =
     Text(
         remember(text) { revealHidden(text.oneLine()) },
         color = color,
         inlineContent = marks,
-        maxLines = lines,
+        minLines = minLines,
+        maxLines = maxLines,
         overflow = TextOverflow.Ellipsis,
         style = style,
     )
