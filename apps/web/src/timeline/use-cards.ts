@@ -1,7 +1,8 @@
-import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { type CardPlace, chatCards, type ChatThreads, createCardSlots } from "../missions";
 import { type CardRow, placeCards, type PlacedRow } from "./card-places";
 import { rowBelow } from "./rows-on-page";
+import { endsTurn } from "./thread-notes";
 import type { TimelineRow } from "./work";
 
 interface Placed {
@@ -20,7 +21,14 @@ const noPlaces = () => none;
 const isCard = (row: PlacedRow): row is CardRow => row.kind === "card";
 
 const isSame = (a: CardRow, b: CardRow) =>
-  a.card === b.card && a.after === b.after && a.isNamed === b.isNamed;
+  a.card === b.card &&
+  a.after === b.after &&
+  a.isNamed === b.isNamed &&
+  a.told === b.told &&
+  a.isAtAnswer === b.isAtAnswer;
+
+const isAtEnd = (rows: readonly PlacedRow[], index: number) =>
+  rows.slice(index + 1).every((row) => row.kind === "entry" && endsTurn(row.item));
 
 const distanceBelow = (host: HTMLElement, view: HTMLElement) =>
   host.getBoundingClientRect().top - view.getBoundingClientRect().top;
@@ -35,6 +43,8 @@ function createCardPlaces() {
   let seen: ReadonlyMap<string, Seen> = new Map();
   /** The cards that stand after another row since they were measured. */
   let moved = new Set<string>();
+  /** Those of them that went below an answer. */
+  let left = new Set<string>();
   /** The card that is the first row in view. */
   let first: { key: string; isCut: boolean } | null = null;
   let added: string | null = null;
@@ -53,6 +63,9 @@ function createCardPlaces() {
         if (index === rows.length - 1) added = card.key;
       } else if (was.after !== after) {
         moved.add(card.key);
+        if (row.isAtAnswer) left.add(card.key);
+        else left.delete(card.key);
+        if (row.isAtAnswer && isAtEnd(rows, index)) added = card.key;
         if (after?.startsWith("entry:")) slots.noteMove(card.key);
       }
     });
@@ -85,6 +98,7 @@ function createCardPlaces() {
     if (shrunk) for (const key of placed.keys()) slots.noteMove(key);
     seen = next;
     moved = new Set();
+    left = new Set();
   }
 
   /**
@@ -104,11 +118,14 @@ function createCardPlaces() {
       const was = seen.get(key);
       return !!was && was.height > 0 && was.top < view.clientHeight && was.top + was.height > 0;
     };
-    const candidates = [...moved].filter((key) => placed.has(key) && isOnScreen(key));
+    const candidates = [...moved].filter(
+      (key) => placed.has(key) && !left.has(key) && isOnScreen(key),
+    );
     const focused = candidates.find((key) => slots.host(key).contains(document.activeElement));
     const key = focused ?? candidates[0];
     if (key !== undefined) return key;
-    return first && placed.has(first.key) && (isPressed || !first.isCut) ? first.key : null;
+    if (!first || !placed.has(first.key) || left.has(first.key)) return null;
+    return isPressed || !first.isCut ? first.key : null;
   }
 
   return {
@@ -116,6 +133,7 @@ function createCardPlaces() {
     put,
     measure,
     drift,
+    hasFocus: (card: string) => slots.host(card).contains(document.activeElement),
     /** The card that just came to the end, when it is higher than the view. */
     takeTall(view: HTMLElement) {
       const host = added === null ? null : slots.host(added);
@@ -129,6 +147,7 @@ interface Loaded {
   isLoaded: boolean;
   hasOlder: boolean;
   hasNewer: boolean;
+  isActive: boolean;
 }
 
 /** Puts what waits for the person among the rows, when they are those of the chat of a project. */
@@ -136,7 +155,7 @@ export function useCards(
   threads: ChatThreads | null,
   session: string,
   rows: readonly TimelineRow[],
-  { isLoaded, hasOlder, hasNewer }: Loaded,
+  { isLoaded, hasOlder, hasNewer, isActive }: Loaded,
 ) {
   const store = useMemo(() => threads && chatCards(threads, session), [threads, session]);
   const read = store?.places ?? noPlaces;
@@ -146,15 +165,17 @@ export function useCards(
   const all = useMemo(() => {
     if (!isLoaded || !places.length) return rows;
     const before = new Map(held.current.map((row) => [row.card.key, row]));
-    return placeCards(rows, places, { hasOlder, hasNewer }).map((row) => {
+    const writtenIn = new Map([...before].filter(([key]) => cards.hasFocus(key)));
+    return placeCards(rows, places, { hasOlder, hasNewer, isActive }, writtenIn).map((row) => {
       const was = isCard(row) && before.get(row.card.key);
       return was && isSame(was, row) ? was : row;
     });
-  }, [rows, places, isLoaded, hasOlder, hasNewer]);
+  }, [rows, places, isLoaded, hasOlder, hasNewer, isActive, cards]);
   const placed = useMemo(() => all.filter(isCard), [all]);
   useLayoutEffect(() => {
     held.current = placed;
     cards.put(all);
   }, [cards, all, placed]);
+  useEffect(() => store?.remember(placed), [store, placed]);
   return { store, rows: all, placed, cards };
 }

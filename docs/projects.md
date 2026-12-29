@@ -671,8 +671,9 @@ parts while you decide.
 
 On a computer, a question or a permission stands as a card in the chat of the project, at the place
 where it came up. When the coordinator then writes about it, the card stands below that message. It
-scrolls with the chat, so you can write to the coordinator first and answer later. On your phone,
-answer in the **Overview**.
+also goes below a later answer to you that names its thread, such as a list of what is open. Once you
+have answered the card, it stays where it is. It scrolls with the chat, so you can write to the
+coordinator first and answer later. On your phone, answer in the **Overview**.
 
 A question that a thread asks in plain words at the end of its turn stands there as a card too. It
 goes away once it is answered, in the card, in the chat or in the thread itself.

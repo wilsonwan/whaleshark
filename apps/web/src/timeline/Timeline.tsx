@@ -405,6 +405,7 @@ export function Timeline({
     isLoaded: loaded,
     hasOlder: hasOlder || !!fold,
     hasNewer: !!gap,
+    isActive: active,
   });
   const groups = useMemo(() => groupRows(rows), [groupRows, rows]);
   const greeting = useGreeting(chatThreads);
