@@ -208,6 +208,36 @@ class MissionFormFilesTest : LibraryFixture() {
     }
 
     @Test
+    fun aFileIsNamedEvenWhenItsSizeCannotBeRead() = runTest {
+        val documents = PickedFiles(this@MissionFormFilesTest, unreadable = setOf("notes.txt"))
+        form()
+        choose(documents.files("notes.txt", "plan.md"))
+        untilRow("plan.md")
+        assertTrue(shows("“notes.txt” could not be read. Choose it again."))
+        tag("project-file-notes.txt").assertDoesNotExist()
+        press("project-file-refused-0")
+        assertFalse(shows("notes.txt"))
+        tag("project-file-plan.md").assertExists()
+    }
+
+    @Test
+    fun anUnreadableSubfolderLeavesTheOtherFilesInTheForm() = runTest {
+        val paths =
+            listOf("root/Brief/plan.md", "root/Brief/Private/a.txt", "root/Brief/Art/logo.svg")
+        val tree = PickedFiles(this@MissionFormFilesTest, paths, setOf("root/Brief/Private"))
+        val fake = form()
+        write()
+        tree.give(pick("project-add-copy"), tree.folder("root/Brief"))
+        untilShown("could not be read.")
+        assertTrue(shows("“Brief/Private” could not be read."))
+        assertTrue(shows("2 files · "))
+        press("project-send")
+        until("both readable files") {
+            fake.added() == listOf("Brief/plan.md", "Brief/Art/logo.svg")
+        }
+    }
+
+    @Test
     fun aLaterFolderIsReadEvenAfterManyRefusals() = runTest {
         val invalid = List(1001) { "root/Brief/Clips/film\n$it.mp4" }
         val tree = PickedFiles(this@MissionFormFilesTest, invalid + "root/Brief/Notes/plan.md")

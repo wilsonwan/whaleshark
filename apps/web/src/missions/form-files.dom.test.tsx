@@ -2,7 +2,7 @@ import { act, createEvent, fireEvent, screen, waitFor, within } from "@testing-l
 import { missionNamesFeature, missionsFeature } from "@whaleshark/protocol";
 import { describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { readDesktop } from "../desktop";
-import { MissionError } from "../sessions";
+import { failed, MissionError } from "../sessions";
 import { currentView, getHistory, renderApp, showView } from "../test/app";
 import { friends, missionId } from "../test/missions";
 import { connectedState } from "../test/server";
@@ -779,6 +779,48 @@ describe("creating", () => {
     expect(sent("missions.create")).toHaveLength(1);
   });
 
+  test("Try again sends only the files that failed to upload or save", async () => {
+    const source = empty();
+    const request = source.missions!.call;
+    const { user, call, sent } = await open(source);
+    const upload = vi.spyOn(source, "upload");
+    upload.mockResolvedValueOnce(failed("Upload failed.", "failed"));
+    let first = true;
+    call.mockImplementation(async (method, params) => {
+      if (method === "missions.libraryAdd" && first) {
+        first = false;
+        throw new MissionError("Could not save the file.");
+      }
+      return request(method, params);
+    });
+    await choose([text("plan.md")]);
+    await chooseFolder(text("Brand/logo.svg"));
+    await choose([text("notes.txt")]);
+    await user.type(name(), "Tea{Enter}");
+    await isShown();
+    await screen.findByText("2 of 3 files were not added.");
+    await user.click(screen.getByRole("button", { name: "Show" }));
+    expect(screen.getByText(/Upload failed\./)).toBeTruthy();
+    expect(screen.getByText(/Could not save the file\./)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByText("Added 2 files.");
+    expect(upload.mock.calls.map(([name]) => name)).toEqual([
+      "plan.md",
+      "logo.svg",
+      "notes.txt",
+      "plan.md",
+    ]);
+    const adds = sent("missions.libraryAdd");
+    expect(adds).toMatchObject([
+      { path: "Brand/logo.svg", fromFolder: true },
+      { path: "notes.txt" },
+      { path: "plan.md" },
+      adds[0],
+    ]);
+    expect(screen.queryByText(/Not added:/)).toBeNull();
+    expect(sent("missions.create")).toHaveLength(1);
+  });
+
   test("without files nothing about them is sent", async () => {
     const { user, sent } = await open();
     await user.keyboard("Tea{Enter}");
@@ -889,13 +931,23 @@ describe("the line above the message box", () => {
     expect(await buttons()).toEqual([]);
   });
 
-  test("dismissing a failed comparison frees the queue for the next choice", async () => {
+  test.each(["chat", "Context"])("Dismiss in %s clears a failed comparison", async (view) => {
     const { user, source, add } = await chat();
     const upload = vi.spyOn(source, "upload");
     vi.spyOn(source.missions!, "call").mockRejectedValueOnce(new MissionError("Busy."));
     await add(text("first.txt"));
     await says("1 file was not added.");
-    await user.click(within(await line()).getByRole("button", { name: "Dismiss" }));
+    if (view === "Context") {
+      await user.click(within(await line()).getByRole("button", { name: "Show" }));
+      await screen.findByText("Busy.");
+    }
+    await user.click(screen.getByRole("button", { name: "Dismiss" }));
+    await isAway();
+    if (view === "chat") await user.click(tab("Context"));
+    expect(screen.queryByText("Busy.")).toBeNull();
+    await screen.findByRole("button", { name: "View of the files" });
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    await user.click(screen.getByRole("tab", { name: /^Threads/ }));
     await isAway();
     await add(text("second.txt"));
     await screen.findByText("Added 1 file.");

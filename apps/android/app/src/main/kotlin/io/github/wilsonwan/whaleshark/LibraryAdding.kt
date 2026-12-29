@@ -421,7 +421,21 @@ internal class KeptAdding(
     }
 }
 
-private const val NOT_READ = "The file could not be read. Choose it again."
+private fun unreadable(kind: String, name: String = ""): LibraryRefusal {
+    val what = if (name.isEmpty()) "The $kind" else "The $kind “$name”"
+    return LibraryRefusal(name, "$what could not be read. Choose it again.")
+}
+
+private inline fun <T> fromProvider(read: () -> T): T? =
+    try {
+        read()
+    } catch (_: IOException) {
+        null
+    } catch (stopped: CancellationException) {
+        throw stopped
+    } catch (_: RuntimeException) {
+        null
+    }
 
 /** Files of another app, for the [folder] of a project. */
 internal suspend fun readFiles(context: Context, uris: List<Uri>, folder: String): LibraryChosen =
@@ -430,7 +444,7 @@ internal suspend fun readFiles(context: Context, uris: List<Uri>, folder: String
         val picks = uris.mapNotNull { uri ->
             ensureActive()
             var name = ""
-            try {
+            fromProvider {
                 if (!ofAnotherApp(context, uri)) throw IOException()
                 var size: Long? = null
                 val columns = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
@@ -446,13 +460,11 @@ internal suspend fun readFiles(context: Context, uris: List<Uri>, folder: String
                     return@mapNotNull null
                 }
                 LibraryPick<OpenFile>(within(folder, name), size) { context.stream(uri) }
-            } catch (_: IOException) {
-                refused += LibraryRefusal(name, NOT_READ)
-                null
-            } catch (_: RuntimeException) {
-                refused += LibraryRefusal(name, NOT_READ)
-                null
             }
+                ?: run {
+                    refused += unreadable("file", name)
+                    null
+                }
         }
         LibraryChosen(picks, refused)
     }
@@ -478,7 +490,7 @@ private fun Cursor.number(column: String) =
 /** All files of a chosen folder with what [isLeftOutOfLibrary] keeps, for [folder] in a project. */
 internal suspend fun readFolder(context: Context, tree: Uri, folder: String): LibraryChosen =
     withContext(Dispatchers.IO) {
-        try {
+        fromProvider {
             if (!ofAnotherApp(context, tree)) throw IOException()
             val root = DocumentsContract.getTreeDocumentId(tree)
             val name = context.nameOf(DocumentsContract.buildDocumentUriUsingTree(tree, root))
@@ -495,7 +507,12 @@ internal suspend fun readFolder(context: Context, tree: Uri, folder: String): Li
             while (folders.isNotEmpty()) {
                 ensureActive()
                 val (id, path) = folders.removeFirst()
-                for (child in context.children(tree, id)) {
+                val children = fromProvider { context.children(tree, id) }
+                if (children == null) {
+                    refused += unreadable("folder", path)
+                    continue
+                }
+                for (child in children) {
                     ensureActive()
                     val below = "$path/${child.name}"
                     when {
@@ -525,21 +542,8 @@ internal suspend fun readFolder(context: Context, tree: Uri, folder: String): Li
                 }
             }
             LibraryChosen(picks, refused, fromFolder = true, name, leftOut)
-        } catch (_: IOException) {
-            unreadFolder
-        } catch (stopped: CancellationException) {
-            throw stopped
-        } catch (_: RuntimeException) {
-            unreadFolder
-        }
+        } ?: LibraryChosen(emptyList(), listOf(unreadable("folder")), fromFolder = true)
     }
-
-private val unreadFolder =
-    LibraryChosen(
-        emptyList(),
-        listOf(LibraryRefusal("", "The folder could not be read. Choose it again.")),
-        fromFolder = true,
-    )
 
 private class Child(val id: String, val name: String, val folder: Boolean, val size: Long?)
 

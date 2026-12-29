@@ -71,7 +71,15 @@ export function AddingLine({
           </Button>
         </Line>
       )}
-      {report && <Report report={report} onDismiss={adder.dismissReport} />}
+      {report && (
+        <Report report={report} onDismiss={adder.dismissReport}>
+          {step.kind === "idle" && adder.canRetry && (
+            <Button size="small" variant="primary" disabled={isOffline} onClick={adder.retry}>
+              Try again
+            </Button>
+          )}
+        </Report>
+      )}
     </>
   );
 }
@@ -145,10 +153,12 @@ export function Report({
   report: { refusals, notAdded, leftOut },
   isInForm = false,
   onDismiss,
+  children,
 }: {
   report: Pick<AddingReport, "refusals" | "notAdded" | "leftOut">;
   isInForm?: boolean;
   onDismiss: () => void;
+  children?: ReactNode;
 }) {
   const byReason = new Map<string, string[]>();
   for (const { path, reason } of notAdded) {
@@ -176,9 +186,12 @@ export function Report({
         </div>
       ))}
       {leftOut > 0 && <p>{leftOutWords(leftOut)}</p>}
-      <Button size="small" onClick={onDismiss}>
-        Dismiss
-      </Button>
+      <div className="flex flex-wrap gap-2">
+        {children}
+        <Button size="small" onClick={onDismiss}>
+          Dismiss
+        </Button>
+      </div>
     </div>
   );
 }

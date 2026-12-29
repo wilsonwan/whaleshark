@@ -42,12 +42,15 @@ export interface AddingState {
   said: string;
 }
 
-export interface Choice {
+interface Destination {
   source: SessionSource;
   /** The path of the folder it goes into, empty for all files. */
   folder: string;
   /** Whether single files are pinned as well. */
   pins?: boolean;
+}
+
+export interface Choice extends Destination {
   chosen: (signal: AbortSignal) => Chosen | Promise<Chosen>;
 }
 
@@ -56,7 +59,12 @@ interface Sent extends PlannedFile {
   attachment?: string;
 }
 
-type End = "added" | "skipped" | "lost" | { endsWith: string };
+interface Retry extends Destination {
+  files: Sent[];
+  total: number;
+}
+
+type End = "added" | "skipped" | "lost" | { reason: string; all: boolean };
 
 const endsAll: readonly string[] = [
   errorCode.limitReached,
@@ -65,6 +73,11 @@ const endsAll: readonly string[] = [
   errorCode.unknownMethod,
 ];
 
+const refuse = (reason: string, code?: string): End => ({
+  reason,
+  all: code !== undefined && endsAll.includes(code),
+});
+
 const updating = "Whaleshark will restart to finish updating.";
 
 /** Adds what the person chooses to the files of one project, one choice after the other. */
@@ -72,12 +85,13 @@ export class Adder {
   readonly #store: Missions;
   readonly #id: string;
   readonly #listeners = new Set<() => void>();
-  readonly #waiting: Choice[] = [];
+  readonly #waiting: (Choice | Retry)[] = [];
+  readonly #failed = new Map<NotAdded, { destination: Destination; file: Sent }>();
   #state: AddingState = { step: { kind: "idle" }, report: undefined, said: "" };
   #stop = new AbortController();
   #isRunning = false;
-  /** How many files the choice under way has, and whether the report counts them. */
-  #size = 0;
+  /** How many files to count in the report, and whether it already counts them. */
+  #reportSize = 0;
   #isCounted = false;
   /** Ends the wait for the person: for the answer to the question, or for Go on. */
   #reply: ((answer: Answer) => void) | undefined;
@@ -111,7 +125,37 @@ export class Adder {
 
   goOn = () => this.#reply?.("replace");
 
-  dismissReport = () => this.#publish({ report: undefined });
+  dismissReport = () => {
+    this.#failed.clear();
+    this.#publish({ report: undefined });
+  };
+
+  get canRetry() {
+    return this.#failed.size > 0;
+  }
+
+  retry = () => {
+    const { report } = this.#state;
+    if (!report || this.#isRunning || !this.canRetry) return;
+    const groups = new Map<Destination, Sent[]>();
+    for (const { destination, file } of this.#failed.values()) {
+      const files = groups.get(destination) ?? [];
+      files.push(file);
+      groups.set(destination, files);
+    }
+    for (const [destination, files] of groups)
+      this.#waiting.push({ ...destination, files, total: report.total });
+    const notAdded = report.notAdded.filter((item) => !this.#failed.has(item));
+    const missing = report.missing - this.#failed.size;
+    this.#failed.clear();
+    this.#publish({
+      report:
+        notAdded.length || report.refusals.length || report.leftOut
+          ? { ...report, notAdded, missing }
+          : undefined,
+    });
+    void this.#run();
+  };
 
   spoken = () => this.#publish({ said: "" });
 
@@ -135,7 +179,7 @@ export class Adder {
         refusals: [...(before?.refusals ?? []), ...refusals],
         notAdded: [...(before?.notAdded ?? []), ...notAdded],
         leftOut: (before?.leftOut ?? 0) + leftOut,
-        total: (before?.total ?? 0) + (isCounted ? 0 : this.#size),
+        total: (before?.total ?? 0) + (isCounted ? 0 : this.#reportSize),
         missing: (before?.missing ?? 0) + missing,
       },
     });
@@ -164,20 +208,26 @@ export class Adder {
   }
 
   /** Gives how many files were added. */
-  async #addChoice(choice: Choice, signal: AbortSignal): Promise<number> {
-    const { files: chosen, notAdded, leftOut } = await choice.chosen(signal);
+  async #addChoice(choice: Choice | Retry, signal: AbortSignal): Promise<number> {
+    const isRetry = "files" in choice;
+    const {
+      files: chosen,
+      notAdded,
+      leftOut,
+    } = isRetry ? { files: choice.files, notAdded: [], leftOut: 0 } : await choice.chosen(signal);
     if (signal.aborted) return 0;
-    this.#size = chosen.length + notAdded.length;
-    this.#isCounted = false;
-    const list = await this.#latest(chosen.length, signal);
+    const size = chosen.length + notAdded.length;
+    this.#reportSize = isRetry ? choice.total : size;
+    this.#isCounted = isRetry;
+    const list = await this.#latest(chosen.length, size, signal);
     if (!list) return 0;
-    const plan = planAdding(list, choice.folder, chosen);
+    const plan = planAdding(list, isRetry ? "" : choice.folder, chosen);
     if (plan.refusal) {
       this.#report({
         refusals: [`Nothing was added. ${plan.refusal}`],
         notAdded,
         leftOut,
-        missing: this.#size,
+        missing: size,
       });
       return 0;
     }
@@ -199,26 +249,35 @@ export class Adder {
   }
 
   /** The list to compare with, or undefined when the person stops or dismisses the choice. */
-  async #latest(total: number, signal: AbortSignal) {
+  async #latest(ready: number, total: number, signal: AbortSignal) {
+    const library = libraryOf(this.#store, this.#id);
     for (;;) {
       try {
-        const list = await libraryOf(this.#store, this.#id).latest();
+        const list = await library.latest();
         return signal.aborted ? undefined : list;
       } catch (problem) {
         if (signal.aborted) return undefined;
         const { message, code } = problem as MissionError;
         const answer = await this.#ask(
           code === "lost"
-            ? { kind: "paused", added: 0, total }
-            : { kind: "retry", message, total: this.#size },
+            ? { kind: "paused", added: 0, total: ready }
+            : { kind: "retry", message, total },
         );
-        if (answer === "cancel") return undefined;
+        if (answer === "cancel") {
+          library.dismissFailure(problem);
+          return undefined;
+        }
         this.#publish({ step: { kind: "comparing" } });
       }
     }
   }
 
-  async #send(choice: Choice, files: readonly Sent[], signal: AbortSignal): Promise<number> {
+  async #send(
+    { source, folder, pins }: Destination,
+    files: readonly Sent[],
+    signal: AbortSignal,
+  ): Promise<number> {
+    const destination = { source, folder, pins };
     let added = 0;
     let finished = begin("upload");
     const waiting = [...files];
@@ -233,7 +292,7 @@ export class Adder {
       this.#publish({
         step: { kind: "sending", at, total: files.length, name: nameOf(file!.path) },
       });
-      const end = await this.#sendOne(choice, file!, signal);
+      const end = await this.#sendOne(destination, file!, signal);
       if (end === "added") added++;
       if (end === "lost" && !signal.aborted) {
         finished?.();
@@ -243,23 +302,24 @@ export class Adder {
         if (isRestarting()) break;
         continue;
       }
-      waiting.shift();
       if (typeof end === "object") {
-        this.#report({ notAdded: waiting.map(({ path }) => ({ path, reason: end.endsWith })) });
-        break;
+        const notAdded = (end.all ? waiting : [file!]).map((sent) => {
+          const problem = { path: sent.path, reason: end.reason };
+          this.#failed.set(problem, { destination, file: sent });
+          return problem;
+        });
+        this.#report({ notAdded });
+        if (end.all) break;
       }
+      waiting.shift();
     }
     finished?.();
     return added;
   }
 
-  async #sendOne(choice: Choice, sent: Sent, signal: AbortSignal): Promise<End> {
+  async #sendOne(choice: Destination, sent: Sent, signal: AbortSignal): Promise<End> {
     const { source, folder, pins } = choice;
     const { path, file, isFromFolder, isTaken } = sent;
-    const refuse = (reason: string, code?: string): End => {
-      this.#report({ notAdded: [{ path, reason }] });
-      return code !== undefined && endsAll.includes(code) ? { endsWith: reason } : "skipped";
-    };
     for (let isAgain = false; ; isAgain = true) {
       const before = this.#store.snapshot().connection;
       if (before === undefined) return "lost";

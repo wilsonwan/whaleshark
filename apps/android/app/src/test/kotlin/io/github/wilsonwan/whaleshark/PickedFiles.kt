@@ -7,6 +7,8 @@ import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.ProviderInfo
+import android.database.Cursor
+import android.database.CursorWrapper
 import android.database.MatrixCursor
 import android.net.Uri
 import android.provider.DocumentsContract
@@ -19,7 +21,8 @@ private const val AUTHORITY = "picks"
 private const val TREES = "trees"
 
 /** The files of another app by their number, and a tree of folders by the path in it. */
-private class OtherFiles(private val tree: List<String>) : ContentProvider() {
+private class OtherFiles(private val tree: List<String>, private val unreadable: Set<String>) :
+    ContentProvider() {
     val names = mutableListOf<Pair<String, Long?>>()
 
     override fun onCreate() = true
@@ -40,11 +43,14 @@ private class OtherFiles(private val tree: List<String>) : ContentProvider() {
         selection: String?,
         selectionArgs: Array<out String>?,
         sortOrder: String?,
-    ): MatrixCursor {
+    ): Cursor {
         if (uri.authority == AUTHORITY) {
             val (name, size) = names[uri.lastPathSegment!!.toInt()]
-            return MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)).apply {
-                addRow(arrayOf<Any?>(name, size))
+            val row = MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE))
+            row.addRow(arrayOf<Any?>(name, size))
+            if (name !in unreadable) return row
+            return object : CursorWrapper(row) {
+                override fun getLong(columnIndex: Int): Long = throw SecurityException()
             }
         }
         if (uri.lastPathSegment != "children")
@@ -52,6 +58,7 @@ private class OtherFiles(private val tree: List<String>) : ContentProvider() {
                 addRow(arrayOf(DocumentsContract.getDocumentId(uri).substringAfterLast('/')))
             }
         val of = DocumentsContract.getDocumentId(uri)
+        if (of in unreadable) throw SecurityException()
         val columns =
             arrayOf(
                 Document.COLUMN_DOCUMENT_ID,
@@ -97,8 +104,9 @@ internal fun ShellFixture.install(authority: String, provider: ContentProvider) 
 internal class PickedFiles(
     private val test: ShellFixture,
     private val tree: List<String> = emptyList(),
+    unreadable: Set<String> = emptySet(),
 ) {
-    private val others = OtherFiles(tree)
+    private val others = OtherFiles(tree, unreadable)
 
     /**
      * Files with these names, whose text is the name and whose size is [size] or that of the text.

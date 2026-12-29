@@ -212,6 +212,14 @@ describe("the limits", () => {
     expect(report(server)).toMatchObject({ total: 3, missing: 2 });
     expect(server.uploads).toHaveLength(2);
     expect(step(server).kind).toBe("idle");
+
+    server.library.limits = { ...server.library.limits, files: 3 };
+    adderFor(server).retry();
+    await settle();
+    await finish(server, 2);
+    expect(server.uploads.map(({ name }) => name)).toEqual(["a", "b", "c"]);
+    expect(server.paths()).toEqual(["a", "b", "c"]);
+    expect(report(server)).toBeUndefined();
   });
 
   test("the report counts each choice once, and all of its files when nothing was added", async () => {
@@ -277,6 +285,12 @@ describe("files that are there", () => {
       { path: "a.txt", reason: "The project already has a file “a.txt”." },
     ]);
     expect(server.paths()).toEqual(["a.txt", "b.txt"]);
+    adderFor(server).retry();
+    await settle();
+    expect(step(server)).toEqual({ kind: "asking", taken: ["a.txt"], hasOthers: false });
+    adderFor(server).answer("cancel");
+    await settle();
+    expect(server.count("missions.libraryAdd")).toBe(2);
   });
 });
 
@@ -335,6 +349,44 @@ describe("sending", () => {
     expect(report(server)?.notAdded).toEqual([
       { path: "a", reason: "The server could not store it." },
     ]);
+  });
+
+  test("retrying keeps the destination folder and other refusals without double counting", async () => {
+    const server = serverWithFiles([{ path: "plans" }]);
+    const adder = adderFor(server);
+    const large = sized("large", server.library.limits.fileBytes + 1);
+    await add(server, fromDialog([large, text("tea.md")]), "plans");
+    const busy = failed<{ id: string }>("Busy.", "failed");
+    await server.uploads[0]!.end(busy);
+    adder.retry();
+    await settle();
+    await server.uploads[1]!.end(busy);
+    expect(report(server)).toMatchObject({ total: 2, missing: 2 });
+    adder.retry();
+    await settle();
+    await finish(server, 2);
+    expect(server.paths()).toEqual(["plans", "plans/tea.md"]);
+    expect(report(server)).toMatchObject({
+      total: 2,
+      missing: 1,
+      notAdded: [{ path: "plans/large" }],
+    });
+    expect(adder.canRetry).toBe(false);
+  });
+
+  test("retrying a later choice leaves dismissed files alone", async () => {
+    const server = serverWithFiles();
+    const adder = adderFor(server);
+    const busy = failed<{ id: string }>("Busy.", "failed");
+    await add(server, chosen("first"));
+    await server.uploads[0]!.end(busy);
+    adder.dismissReport();
+    await add(server, chosen("second"));
+    await server.uploads[1]!.end(busy);
+    adder.retry();
+    await settle();
+    await finish(server, 2);
+    expect(server.paths()).toEqual(["second"]);
   });
 });
 
