@@ -38,10 +38,18 @@ import {
   deferred,
   openSession,
 } from "../test/agents";
-import { renderApp, setWindowSize } from "../test/app";
+import { renderApp, sampleSettings, setWindowSize } from "../test/app";
 import { fakeMachines, localSummary } from "../test/machines";
 import { approvalRequest, questionRequest } from "../test/requests";
-import { agent, connectedState, fakeServer, machine, result, sessionEntity } from "../test/server";
+import {
+  agent,
+  connectedState,
+  fakeServer,
+  liveSource,
+  machine,
+  result,
+  sessionEntity,
+} from "../test/server";
 import { needing, openItem, project, session, T0 } from "../test/sessions";
 import { agentItem, compactionItem, toolItem, userItem } from "../test/timeline";
 import { initAppearance } from "../theme";
@@ -1756,6 +1764,70 @@ describe("the timeline in the app", () => {
   });
 
   describe("the live region", () => {
+    test.each(["no switch", "switch in response", "queued switch"])(
+      "a cached reply keeps its author until the timeline catches up (%s)",
+      async (scenario) => {
+        const agentDetails = { fake: { name: "Gardener" }, next: { name: "Keeper" } };
+        const { fake, source } = await liveSource({
+          entities: [
+            sessionEntity("a", 1),
+            { kind: "settings", id: "machine", seq: 1, data: { ...sampleSettings, agentDetails } },
+          ],
+        });
+        onTestFinished(() => source.close());
+        const show = () =>
+          render(
+            <SourceProvider source={source}>
+              <Timeline session={source.getState()!.sessions[0]!} />
+            </SourceProvider>,
+          );
+        const first = show();
+        const page = { epoch: "e", seq: 1, older: false };
+        const reply = agentItem(1, "Earlier reply", { author: "Original" });
+        await act(async () =>
+          fake.replyTo("timeline.subscribe", result({ ...page, reset: true, items: [reply] })),
+        );
+        expect(screen.getByRole("article", { name: "Gardener" })).toBeTruthy();
+        first.unmount();
+        if (scenario !== "no switch")
+          fake.changed(1, "e1", 1, 2, [sessionEntity("a", 2, { agent: "next" })]);
+        show();
+        await nextFrame();
+        const article = screen.getByText("Earlier reply").closest("article");
+        expect(article?.getAttribute("aria-label")).toBe("Original");
+        expect(fake.waiting()).not.toContain("timeline.fetch");
+        const change: AgentSwitch = {
+          kind: "agent-switch",
+          id: "switch",
+          seq: 2,
+          rev: 2,
+          time: T0,
+          from: { id: "fake", name: "First" },
+          to: { id: "next", name: "Second" },
+          handover: "Continue",
+          leftOut: 0,
+        };
+        const items = scenario === "switch in response" ? [change] : [];
+        await act(async () => {
+          if (scenario === "queued switch")
+            fake.emit({
+              kind: "event",
+              connection: 1,
+              name: "timeline.changed",
+              data: { session: "a", epoch: "e", previous: 1, seq: 2, items: [change] },
+            });
+          fake.replyTo(
+            "timeline.subscribe",
+            result({ ...page, reset: false, seq: 1 + items.length, items }),
+          );
+        });
+        expect(article?.getAttribute("aria-label")).not.toBe("Keeper");
+        await nextFrame();
+        expect(screen.getByRole("article", { name: "Gardener" })).toBe(article);
+        expect(document.querySelector('[aria-live="polite"]')!.textContent).toBe("");
+      },
+    );
+
     test("renaming a streaming reply's agent changes its article and its one announcement", async () => {
       const { source } = setUp({ items: [userDraft("u1")] });
       const region = await open();

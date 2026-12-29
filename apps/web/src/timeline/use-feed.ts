@@ -69,14 +69,15 @@ export function useConversationFeed(
   const { id: chat, agent: current } = side ?? session;
   const look = useAgentLooks();
   const feed = useFeed(chat, hidesSteps, { current, look });
+  const { catchingUp } = feed.view;
   const { switches, ranges } = feed.view.timeline;
   const agent = useMemo(
     () => ({
       id,
       name,
-      replyName: replyNameFor({ switches, ranges }, { current, look }),
+      replyName: replyNameFor({ switches, ranges, catchingUp }, { current, look }),
     }),
-    [id, name, switches, ranges, current, look],
+    [id, name, switches, ranges, catchingUp, current, look],
   );
   return { ...feed, agent };
 }

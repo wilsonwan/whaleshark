@@ -16,6 +16,7 @@ import { replyNameFor, type AgentNames } from "./reply-name";
 
 export interface FeedView {
   timeline: HeldTimeline;
+  catchingUp?: boolean;
   loadingOlder: boolean;
   retryNewer?: () => void;
   reloads: number;
@@ -122,6 +123,7 @@ export function openFeed(
   let view: FeedView = { timeline: emptyTimeline, loadingOlder: false, reloads: 0 };
   let closed = false;
   let streamFrom = Infinity;
+  let confirmOnFlush = false;
   const queue = new Map<string, TimelineItem>();
   const notices = new Map<string, TimelineItem>();
   let cancelFrame: (() => void) | null = null;
@@ -142,9 +144,12 @@ export function openFeed(
     queue.clear();
     const heard = [...notices.values()].filter((item) => item.kind !== "tool" || !hidesSteps());
     const timeline = mergeTimeline(view.timeline, received);
-    const history = timeline.loaded
-      ? timeline
-      : { switches: timeline.switches, ranges: [{ from: streamFrom, before: Infinity }] };
+    const catchingUp = view.catchingUp && !confirmOnFlush;
+    const history = {
+      switches: timeline.switches,
+      ranges: timeline.loaded ? timeline.ranges : [{ from: streamFrom, before: Infinity }],
+      catchingUp,
+    };
     const names = notices.size ? agentNames?.() : undefined;
     const texts = announcements(
       view.timeline.versions,
@@ -152,13 +157,14 @@ export function openFeed(
       names && replyNameFor(history, names),
     );
     notices.clear();
-    if (timeline !== view.timeline) set({ ...view, timeline });
+    if (timeline !== view.timeline || catchingUp !== view.catchingUp)
+      set({ ...view, timeline, catchingUp });
     if (announce) for (const text of texts) announce(text);
   }
 
-  function hold(page: TimelinePage) {
+  function hold(page: TimelinePage, catchingUp = false) {
     if (closed || view.reloads > 0) return;
-    set({ ...view, timeline: mergeTimeline(view.timeline, page.items, page) });
+    set({ ...view, catchingUp, timeline: mergeTimeline(view.timeline, page.items, page) });
   }
 
   const unsubscribe = source.subscribeTimeline(session, {
@@ -173,7 +179,12 @@ export function openFeed(
       }
       cancelFrame ??= frame(flush);
     },
-    held: hold,
+    held: (page) => hold(page, true),
+    caughtUp() {
+      if (!view.catchingUp) return;
+      if (queue.size) confirmOnFlush = true;
+      else set({ ...view, catchingUp: false });
+    },
     reload(page) {
       if (closed) return;
       queue.clear();
@@ -195,6 +206,7 @@ export function openFeed(
       return;
     }
     set({
+      ...view,
       reloads: view.reloads + 1,
       loadingOlder: false,
       timeline: mergeTimeline(

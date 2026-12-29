@@ -101,7 +101,7 @@ describe("a feed", () => {
   });
 });
 
-function heldSource() {
+function heldSource(cached?: TimelinePage) {
   const pages: Array<{
     before?: number;
     resolve: (page: TimelinePage) => void;
@@ -111,6 +111,7 @@ function heldSource() {
   const source: Pick<SessionSource, "fetchTimeline" | "subscribeTimeline"> = {
     subscribeTimeline: (_, next) => {
       listener = next;
+      if (cached) next.held?.(cached);
       return () => {};
     },
     fetchTimeline: (_, before) =>
@@ -136,18 +137,8 @@ const ids = (feed: ReturnType<typeof openFeed>) =>
   feed.getView().timeline.items.map((item) => item.id);
 
 test("a conversation the source still holds shows at once and is not fetched", () => {
-  const { source, pages } = heldSource();
-  const feed = openFeed(
-    {
-      ...source,
-      subscribeTimeline: (session, listener) => {
-        listener.held?.({ items: [userItem(3)], hasOlder: true });
-        return source.subscribeTimeline(session, listener);
-      },
-    },
-    "a",
-    { frame: manualFrames().frame },
-  );
+  const { source, pages } = heldSource({ items: [userItem(3)], hasOlder: true });
+  const feed = openFeed(source, "a", { frame: manualFrames().frame });
   expect(ids(feed)).toEqual(["i3"]);
   expect(pages).toEqual([]);
   feed.loadOlder();
@@ -372,8 +363,8 @@ describe("announcements", () => {
     leftOut: 0,
   });
 
-  function speakingFeed() {
-    const { source, listener, pages } = heldSource();
+  function speakingFeed(cached?: TimelinePage) {
+    const { source, listener, pages } = heldSource(cached);
     const frames = manualFrames();
     const announce = vi.fn();
     const names = new Map([
@@ -387,6 +378,25 @@ describe("announcements", () => {
     });
     return { feed, listener: listener(), pages, frames, announce };
   }
+
+  test("a partial catch-up cannot identify the writer from the session alone", () => {
+    const { feed, listener, frames, announce } = speakingFeed({
+      items: [streaming],
+      hasOlder: false,
+    });
+    listener.item(version(streaming, 3, { streaming: false }));
+    frames.run();
+    expect(announce.mock.calls).toEqual([[`${streaming.author} replied`]]);
+    expect(feed.getView().catchingUp).toBe(true);
+    listener.item(switched(4, "first", "second"));
+    listener.item(agentItem(5));
+    frames.run();
+    expect(announce).toHaveBeenLastCalledWith("Keeper replied");
+    listener.caughtUp?.();
+    expect(feed.getView().catchingUp).toBe(false);
+    expect(announce.mock.calls).toEqual([[`${streaming.author} replied`], ["Keeper replied"]]);
+    feed.close();
+  });
 
   test("use the original positions of replies and switches even when they arrive together", () => {
     const { feed, listener, frames, announce } = speakingFeed();
