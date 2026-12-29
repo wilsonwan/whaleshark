@@ -5,7 +5,6 @@ import { ConversationSession, showSessionPage, splitId, useSource } from "../ses
 import { showToolsTab, useToolsPaneBeside } from "../shell";
 import { Button } from "../ui/Button";
 import type { View } from "./desktop";
-import { dropBrowserMark } from "./marks";
 
 let selected: string | undefined;
 const listeners = new Set<() => void>();
@@ -44,7 +43,6 @@ export function useAgentPage(id?: string | null, only?: string) {
       undefined,
       (view) => {
         if (view.shortcut !== undefined || (only && view.agentPage !== only)) return;
-        if (view.state === "empty") dropBrowserMark(id, view.agentPage);
         if (view.state === "empty" || (!only && view.sharing !== "shared"))
           setPage((old) => (old?.agentPage === view.agentPage ? undefined : old));
         else setPage(view);

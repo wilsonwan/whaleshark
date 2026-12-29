@@ -442,6 +442,32 @@ test("closing a page kept after Stop makes the agent wait for another message", 
   expect(h.generation()).not.toBe(closing.generation);
 });
 
+test("closing a stopped page after switching agents makes the new agent wait", async () => {
+  const h = await running();
+  const { session, desktop } = h;
+  await h.result(name, input);
+  const closing = { session, generation: h.generation(), shared: false };
+  h.browser.announce({ ...closing, retained: true }, desktop);
+  h.agent.report({ type: "turn-ended", outcome: "done" });
+  await tick();
+  await h.sessions.switchAgent(
+    { session, agent: "limited" },
+    { get: async () => ({ state: "ready", version: null }) },
+  );
+  h.sessions.send({ session, text: "Continue" });
+  await tick();
+  expect(await h.call("browser_read", {})).toMatchObject({
+    error: expect.stringMatching(/^browser_not_shared/),
+  });
+  h.browser.announce(closing, desktop);
+  expect(await h.open()).toMatchObject({
+    error: expect.stringMatching(/^not_allowed: .*next message/),
+  });
+  expect(desktop.open).toHaveBeenCalledOnce();
+  h.sessions.send({ session, text: "Try again", delivery: "queue" });
+  expect(await h.result(name, input)).toEqual(result);
+});
+
 test("kept pages occupy browser slots until the owning desktop closes them", async () => {
   const h = await running();
   const { session } = h;
@@ -586,6 +612,10 @@ test("another origin or a different desktop gets a new tab and a new generation"
 test("a turn ending leaves the page usable, archive ends it, and restore cannot revive it", async () => {
   const h = await running();
   await h.result(name, input);
+  const kept = { session: h.session, generation: h.generation(), shared: false };
+  h.browser.announce({ ...kept, retained: true }, h.desktop);
+  h.browser.personWrote(h.session);
+  await h.result(name, input);
   h.agent.report({ type: "turn-ended", outcome: "done" });
   await tick();
   const read = () =>
@@ -599,6 +629,10 @@ test("a turn ending leaves the page usable, archive ends it, and restore cannot 
   await h.sessions.archive({ session: h.session, archived: false });
   await expect(read()).rejects.toMatchObject({ code: "browser_not_shared" });
   expect(h.notices().at(-1)?.text).toBe("The agent stopped using its browser page.");
+  h.sessions.send({ session: h.session, text: "Try again" });
+  await tick();
+  h.browser.announce(kept, h.desktop);
+  expect(await h.result(name, input)).toEqual(result);
 });
 
 test.each(["stop", "disconnect", "mode"] as const)(

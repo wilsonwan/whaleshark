@@ -895,7 +895,7 @@ function serverHandlers(
       refuse: (id) => missions.pauseHook.refuse(id),
     },
     archived: (id) => {
-      browser.withdraw(id);
+      browser.archive(id);
       forwards.cancel(id);
       sideChats?.forget(id);
     },

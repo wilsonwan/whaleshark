@@ -11,7 +11,7 @@ import { placeNative } from "../shell/place-native";
 import { overlayOpen } from "../shell/overlays";
 import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
 import { usePoint } from "./Point";
-import { dropBrowserMark } from "./marks";
+import { useBrowserMarks } from "./marks";
 import { useSource, type Session } from "../sessions";
 import { Button } from "../ui/Button";
 import { Switch } from "../ui/Switch";
@@ -73,8 +73,15 @@ export function Pane({
   const [personal, setPersonal] = useState<View>();
   const [pages, setPages] = useState<View[]>([]);
   const selected = useSelectedPage();
-  const view = pages.find((page) => page.agentPage === selected) ?? personal;
-  const onAgent = !!view?.agentPage;
+  const marks = useBrowserMarks(current.id);
+  const notes = [...(marks?.keys() ?? [])].filter(
+    (id) => id !== undefined && !pages.some((page) => page.agentPage === id),
+  );
+  const selectedPage = pages.find((page) => page.agentPage === selected);
+  const note = selected && !selectedPage ? marks?.get(selected) : undefined;
+  const pageId = note || selectedPage ? selected : undefined;
+  const onAgent = !!pageId;
+  const view = onAgent ? selectedPage : personal;
   const agentPage = pages.find((page) => page.sharing === "starting" || page.sharing === "shared");
   const agentUsing = !!agentPage && view === agentPage;
   const recording = agentPage?.filming ? agentPage : personal?.filming ? personal : undefined;
@@ -86,10 +93,10 @@ export function Pane({
   const attempt = useRef(0);
   const active = view && ["loading", "loaded", "blocked"].includes(view.state) ? view : undefined;
   const ready = !!active?.address && active.state !== "loading" && !problem;
-  const pointing = usePoint(current, ready ? pane : undefined, view);
+  const pointing = usePoint(current, ready ? pane : undefined, view, pageId);
   const size = pointing.size;
   const marking = !!pointing.stage;
-  const address = view?.address ?? "";
+  const address = view?.address ?? note?.address ?? "";
   const shown = view?.state === "loading" ? last || address : address || last;
   const written = onAgent ? shown : (edit ?? shown);
   const retryable = !active || (active.state === "blocked" && !address && !!active.attempted);
@@ -154,7 +161,6 @@ export function Pane({
     const receive = (event: View) => {
       if (event.shortcut === undefined) {
         if (event.agentPage) {
-          if (event.state === "empty") dropBrowserMark(current.id, event.agentPage);
           setPages((before) => {
             const others = before.filter((page) => page.agentPage !== event.agentPage);
             if (event.state === "empty") return others;
@@ -184,7 +190,7 @@ export function Pane({
       offAgent?.();
       off();
     };
-  }, [current.id, machine, session, route, pane, shortcuts, sample]);
+  }, [machine, session, route, pane, shortcuts, sample]);
   const app = useShowsDark() ? "dark" : "light";
   useLayoutEffect(() => {
     const preview = active?.preview;
@@ -230,7 +236,8 @@ export function Pane({
           : messages[view?.state ?? "empty"];
   const command = useFollowedCommand(current, target, connection, focus);
   const followed = onAgent ? undefined : command;
-  const says = followed?.words ?? (view?.preview && view.state === "loaded" ? null : status);
+  const says =
+    followed?.words ?? (note || (view?.preview && view.state === "loaded") ? null : status);
   const stopAgent = agentPage && (
     <Button
       size="small"
@@ -240,6 +247,20 @@ export function Pane({
       Stop
     </Button>
   );
+  function tab(id: string | undefined, label: string) {
+    const pressed = pageId === id;
+    return (
+      <Button
+        key={id}
+        size="small"
+        aria-pressed={pressed}
+        variant={pressed ? "default" : "quiet"}
+        onClick={() => selectPage(id)}
+      >
+        {label}
+      </Button>
+    );
+  }
   return (
     <div
       data-browser-pane=""
@@ -279,33 +300,24 @@ export function Pane({
       }}
     >
       <div ref={bar} className="shrink-0 border-b border-line px-2 pb-2">
-        {pages.length > 0 && (
+        {(pages.length > 0 || notes.length > 0) && (
           <div
             role="group"
             aria-label="Browser pages"
             className="flex flex-wrap items-center gap-1 py-1"
           >
-            <Button
-              size="small"
-              aria-pressed={!onAgent}
-              variant={onAgent ? "quiet" : "default"}
-              onClick={() => selectPage()}
-            >
-              Your page
-            </Button>
-            {pages.map((page, index) => (
-              <Button
-                key={page.agentPage}
-                size="small"
-                aria-pressed={view === page}
-                variant={view === page ? "default" : "quiet"}
-                onClick={() => selectPage(page.agentPage)}
-              >
-                {page === agentPage || pages.length === 1
+            {tab(undefined, "Your page")}
+            {pages.map((page, index) =>
+              tab(
+                page.agentPage,
+                page === agentPage || pages.length === 1
                   ? "Agent page"
-                  : "Stopped page " + (index + 1)}
-              </Button>
-            ))}
+                  : "Stopped page " + (index + 1),
+              ),
+            )}
+            {notes.map((id, index) =>
+              tab(id, notes.length === 1 ? "Picture note" : "Picture note " + (index + 1)),
+            )}
             {!agentUsing && stopAgent}
           </div>
         )}
@@ -387,7 +399,11 @@ export function Pane({
           <Find input={findInput} find={pane.find} view={active} close={closeFind} />
         )}
         <div className="flex min-h-7 items-center justify-between gap-2">
-          {onAgent ? (
+          {note ? (
+            <p role="status" className="text-muted">
+              The page closed. You can still finish this note.
+            </p>
+          ) : onAgent ? (
             <div className="flex flex-wrap items-center gap-1">
               <p role="status" className={agentUsing ? "text-accent" : "text-muted"}>
                 {agentUsing
@@ -433,7 +449,7 @@ export function Pane({
             )}
           </div>
         </div>
-        {onAgent && forwarded && (
+        {view?.agentPage && forwarded && (
           <p className="text-small text-muted">
             This page uses a forwarded port. {forwardingNotice}
           </p>
@@ -495,7 +511,7 @@ export function Pane({
           </p>
         )}
       </div>
-      {active && forwarded ? (
+      {(active || note) && forwarded ? (
         <details className="max-h-1/2 overflow-auto">
           <summary className="cursor-pointer px-3">Forwarded ports</summary>
           {ports}

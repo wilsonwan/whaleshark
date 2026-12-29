@@ -261,6 +261,12 @@ export class BrowserShares {
     }
   }
 
+  archive(session: string) {
+    for (const [generation, page] of this.#retained)
+      if (page.session === session) this.#retained.delete(generation);
+    this.withdraw(session);
+  }
+
   withdrawControl(session: string) {
     this.withdraw(session, errorCode.browserNotShared, true);
   }
@@ -270,9 +276,6 @@ export class BrowserShares {
     reason: "browser_not_shared" | "browser_unavailable" = errorCode.browserNotShared,
     controlOnly = false,
   ) {
-    if (!controlOnly)
-      for (const [generation, page] of this.#retained)
-        if (page.session === session) this.#retained.delete(generation);
     this.#opening
       .get(session)
       ?.pending.abort(new BrowserReadError(controlOnly ? "not_allowed" : reason));

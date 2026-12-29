@@ -642,7 +642,8 @@ sees the size and colours you chose until you close the tab.
 
 In **Browser** on the desktop, choose **Point at something**, press a place and write what should be
 different. You can switch tools or lose the connection without losing the picture or your words.
-Press Enter to add them to your message, or Escape to discard them.
+If the agent’s page closes, choose **Picture note** in **Browser** to finish your comment.
+Press Enter to add the picture and comment to your message, or Escape to discard them.
 
 The agent can film a page you opened only while you share it for use.
 Everything on the page is in the film, and nothing else of the app or of your screen. While it films, the

@@ -1354,6 +1354,52 @@ test("each Browser tab keeps its own picture and unfinished comment", async () =
   await user.click(button("Your page"));
 });
 
+test.each(["a disconnect", "another origin"])(
+  "an agent picture note survives %s",
+  async (reason) => {
+    const { current, user, emit, upload, send } = await startMark();
+    const page = { ...agentPage, session: current.session, pointing: true };
+    act(() => emit(page));
+    await user.click(button("Agent page"));
+    await user.click(button("Point at something"));
+    fireEvent.click(button("Mark a place"));
+    const name = "What should be different here?";
+    await user.type(await screen.findByRole("textbox", { name }), "Keep the picture");
+    if (reason === "a disconnect") act(() => showToolsTab("files"));
+    act(() => emit({ ...page, state: "empty", address: "", load: 9 }));
+    if (reason === "a disconnect") act(() => showToolsTab("browser"));
+    else
+      act(() =>
+        emit({
+          ...page,
+          agentPage: "c".repeat(32),
+          view: 10,
+          load: 11,
+          address: "http://127.0.0.1:5051/",
+        }),
+      );
+    expect(screen.queryByDisplayValue("Keep the picture")).toBeTruthy();
+    expect(screen.getByAltText("Page to mark").getAttribute("src")).toBe(
+      "data:image/jpeg;base64,AAAA",
+    );
+    await user.click(button(reason === "a disconnect" ? "Your page" : "Agent page"));
+    expect(screen.queryByAltText("Page to mark")).toBeNull();
+    await user.click(button("Picture note"));
+    if (reason === "a disconnect") {
+      await user.keyboard("{Escape}");
+      expect(upload).not.toHaveBeenCalled();
+    } else {
+      await user.keyboard("{Enter}");
+      await screen.findByRole("button", { name: "Remove Keep the picture" });
+      await user.click(button("Send"));
+      await waitFor(() => expect(send).toHaveBeenCalledOnce());
+      expect(send.mock.calls[0]![1]).toContain(page.address);
+      expect(upload).toHaveBeenCalledOnce();
+    }
+    expect(screen.queryByRole("button", { name: "Picture note" })).toBeNull();
+  },
+);
+
 test("a browser mark stays with its picture in the remote session until removed or sent", async () => {
   const { current, user, emit, request, hit, upload, send } = await startMark();
   const label = "Point at something";

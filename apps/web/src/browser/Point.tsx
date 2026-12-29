@@ -12,7 +12,12 @@ import type { DesktopBrowser, PageElement, View } from "./desktop";
 type Place = { x: number; y: number };
 const failed = "The page could not be marked. Try again.";
 
-export function usePoint(session: Session, pane: DesktopBrowser["pane"], view?: View) {
+export function usePoint(
+  session: Session,
+  pane: DesktopBrowser["pane"],
+  view?: View,
+  page?: string,
+) {
   const currentSource = useSource();
   const source = currentSource.forMachine?.(session.machine) ?? currentSource;
   const attach = useAttach(session);
@@ -24,7 +29,7 @@ export function usePoint(session: Session, pane: DesktopBrowser["pane"], view?: 
     attach
   );
   const size = view?.preview?.size;
-  const { mark, save } = useBrowserMark(session.id, view?.agentPage);
+  const { mark, save } = useBrowserMark(session.id, page);
   const [capture, setCapture] = useState<string>();
   const frame = mark?.frame ?? capture;
   const [busy, setBusy] = useState(false);
@@ -95,7 +100,7 @@ export function usePoint(session: Session, pane: DesktopBrowser["pane"], view?: 
     ),
     stage: frame && (
       <Point
-        key={view?.agentPage}
+        key={page}
         frame={frame}
         number={number}
         mark={mark}
