@@ -42,6 +42,7 @@ internal class MessageInput(
 
     fun leave() {
         focus(false)
+        insertion = null
         showAdd = false
         showKept = false
         showPrompts = false
@@ -220,6 +221,7 @@ internal class MessageInput(
     }
 
     fun moveCaret(index: Int) {
+        if (open?.inserting != null && value.selection != TextRange(index)) dismiss()
         selection = TextRange(index)
         composition = null
     }
@@ -247,10 +249,13 @@ internal class MessageInput(
     private class Opening(
         val connection: Connected,
         val target: SuggestionTarget,
+        val project: String?,
         var word: Word,
         var draft: Draft,
     ) {
         var known: KnownNames? = null
+        var fromMenu = false
+        var inserting: String? = null
         /** What the list has of the files, below the threads. */
         var files: Suggestions? = null
     }
@@ -286,7 +291,13 @@ internal class MessageInput(
     private fun writeBegun() {
         val sign = begun ?: return
         begun = null
+        dismissChoice()
         replace(value.selection.min, value.selection.max, "$sign", " ")
+        val read = open ?: return
+        if (sign == '/' && read.word.sign == '/') {
+            read.fromMenu = true
+            showCommands(read)
+        }
     }
 
     /** Puts [text] where the caret is, on lines of its own. */
@@ -302,6 +313,14 @@ internal class MessageInput(
 
     /** The saved prompts, which a slash lists too. */
     var prompts by mutableStateOf(emptyList<SavedPrompt>())
+
+    var showSkillsInSlash = true
+        set(show) {
+            if (field == show) return
+            field = show
+            val read = open ?: return
+            if (read.word.sign == '/' && read.inserting == null) showCommands(read)
+        }
 
     private val listed
         get() =
@@ -342,16 +361,25 @@ internal class MessageInput(
         commandJob?.cancel()
     }
 
+    private fun dismissChoice() {
+        if (open?.inserting != null) dismiss()
+    }
+
     private fun live(connection: Connected, word: Word): SuggestionTarget? {
-        if (!focused && (!browsing || word.slash)) return null
+        if (!focused && (!browsing || word.listsNames)) return null
         if (!editable() || !machine.scope.isActive || machine.connection !== connection) return null
         val current = target(connection) ?: return null
-        return current.takeIf { !word.slash || prompts.isNotEmpty() || hasSkills(connection, it) }
+        return when (word.sign) {
+            ':' -> current.takeIf { it.agent != null && SKILL_TEXT in connection.features }
+            '/' -> current.takeIf { prompts.isNotEmpty() || hasSkills(connection, it) }
+            else -> current
+        }
     }
 
     private fun current(read: Opening) =
         open === read &&
             draft === read.draft &&
+            project() == read.project &&
             live(read.connection, read.word) == read.target &&
             wordOf(value) == read.word
 
@@ -364,6 +392,7 @@ internal class MessageInput(
     }
 
     private fun replaceDraft(next: Draft, replaced: TextRange? = null) {
+        insertion = null
         machine.drafts.replace(key, next, replaced)
         if (next.empty) onEmpty()
     }
@@ -501,6 +530,7 @@ internal class MessageInput(
         selection = next.selection
         composition = next.composition
         if (previous.text == next.text && previous.selection == next.selection) return
+        dismissChoice()
         val word = wordOf(next) ?: return dismiss()
         val connection = machine.connection ?: return dismiss()
         val target = live(connection, word) ?: return dismiss()
@@ -509,34 +539,27 @@ internal class MessageInput(
             old != null &&
                 old.connection === connection &&
                 old.target == target &&
-                old.word.slash == word.slash
+                old.project == project() &&
+                old.word.sign == word.sign
         ) {
             val sameQuery = old.word.start == word.start && old.word.query == word.query
-            if (sameQuery || word.slash) {
+            if (sameQuery || word.listsNames) {
+                if (word.start != old.word.start) old.fromMenu = false
                 old.word = word
                 old.draft = draft
                 if (!sameQuery) showCommands(old)
                 return
             }
         } else {
-            val files = browsing && !word.slash
+            val files = browsing && !word.listsNames
             dismiss()
             browsing = files
         }
         val before = suggestions
-        val read = Opening(connection, target, word, draft)
+        val read = Opening(connection, target, project(), word, draft)
         open = read
-        if (word.slash) {
-            showCommands(read)
-            commandJob =
-                machine.scope.launch {
-                    if (!current(read)) return@launch
-                    val known = known(connection, target)
-                    if (current(read)) {
-                        read.known = known
-                        showCommands(read)
-                    }
-                }
+        if (word.listsNames) {
+            loadCommands(read)
         } else if (threads != null) {
             val isLong =
                 word.query.codePointCount(0, word.query.length) >
@@ -584,11 +607,31 @@ internal class MessageInput(
         suggestions = withThreads(threads, files).after(before)
     }
 
+    private fun loadCommands(read: Opening) {
+        read.known = null
+        showCommands(read)
+        commandJob =
+            machine.scope.launch {
+                if (!current(read)) return@launch
+                val known = known(read.connection, read.target)
+                if (current(read)) {
+                    read.known = known
+                    showCommands(read)
+                }
+            }
+    }
+
     private fun showCommands(read: Opening) {
         val known = read.known
         suggestions =
-            if (known != null) known.matches(prompts, read.word.query)
-            else if (read.word.query.isEmpty()) Suggestions(SKILLS_TITLE, loading = true) else null
+            when {
+                known != null ->
+                    known.matches(prompts, read.word, showSkillsInSlash || read.fromMenu)
+                read.word.query.isEmpty() ||
+                    read.word.sign == ':' ||
+                    SKILLS in read.connection.features -> Suggestions(SKILLS_TITLE, loading = true)
+                else -> null
+            }
     }
 
     private suspend fun known(connection: Connected, target: SuggestionTarget) = coroutineScope {
@@ -603,10 +646,17 @@ internal class MessageInput(
         val reported = commands?.await()
         val inventory = (reported as? SessionResult.Success)?.value
         val codex = target.agent == "codex" && inventory?.known == true
-        val names = inventory?.commands.orEmpty()
+        val names = inventory?.commands.orEmpty().map { it.copy(canInsertText = false) }
+        val ordered = if (codex) names.sortedBy { it.name } else names
+        val local = (listed as? SessionResult.Success)?.value.orEmpty()
+        val readable =
+            local
+                .filter { it.canInsertText && SKILL_TEXT in connection.features }
+                .mapTo(HashSet()) { it.name }
+        val visible = if (codex) ordered.filter { it.skill } else local
         KnownNames(
-            if (codex) emptyList() else (listed as? SessionResult.Success)?.value.orEmpty(),
-            if (codex) names.sortedBy { it.name } else names,
+            visible.map { it.copy(canInsertText = it.name in readable) },
+            ordered,
             listOf(listed, reported).firstNotNullOfOrNull {
                 (it as? SessionResult.Failure)?.message
             },
@@ -617,7 +667,7 @@ internal class MessageInput(
         while (true) {
             delay(-nextStart.elapsedNow())
             val read = open ?: return
-            if (!current(read) || read.word.slash || suggestions?.loading != true) return
+            if (!current(read) || read.word.listsNames || suggestions?.loading != true) return
             val result =
                 machine.actions.files(read.connection, read.target.files, read.word.query) {
                     if (open !== read || !nextStart.hasPassedNow()) return@files false
@@ -643,14 +693,94 @@ internal class MessageInput(
         }
     }
 
-    fun pick(shown: Suggestions, row: Suggestion) {
+    fun pick(shown: Suggestions, row: Suggestion, asText: Boolean = shown.insertOnly) {
         val read = open ?: return
         if (shown !== suggestions || row !in shown.rows || !current(read)) return
+        if (asText) {
+            val name = row.textSkill ?: return
+            return readSkill(read, name)
+        }
         val word = read.word
         dismiss()
         change(
             draft.text.with(word, row),
             command = if (row.kind == SuggestionKind.COMMAND) row.label else draft.command,
         )
+    }
+
+    fun retry(shown: Suggestions) {
+        val read = open ?: return
+        if (
+            shown !== suggestions ||
+                shown.failure == null ||
+                !read.word.listsNames ||
+                !current(read)
+        )
+            return
+        val name = read.inserting
+        if (name == null) loadCommands(read) else readSkill(read, name)
+    }
+
+    private fun readSkill(read: Opening, name: String) {
+        val agent = read.target.agent ?: return
+        if (SKILL_TEXT !in read.connection.features || machine.drafts.sending(key)) return
+        val caret = value.selection
+        val waiting = Suggestions(SKILLS_TITLE, message = "Reading skill…", loading = true)
+        read.inserting = name
+        suggestions = waiting
+        commandJob =
+            machine.scope.launch {
+                if (suggestions !== waiting) return@launch
+                if (!current(read)) return@launch dismiss()
+                val result =
+                    machine.actions.skillText(read.connection, agent, read.target.files, name)
+                if (suggestions !== waiting) return@launch
+                if (!current(read) || value.selection != caret || machine.drafts.sending(key))
+                    return@launch dismiss()
+                when (result) {
+                    is SessionResult.Failure -> skillFailed(result.message)
+                    is SessionResult.Success -> insertBody(read, result.value)
+                }
+            }
+    }
+
+    private fun skillFailed(message: String) {
+        suggestions = Suggestions(SKILLS_TITLE, message = message, failure = message)
+    }
+
+    private class Insertion(
+        val before: Draft,
+        val selection: TextRange,
+        val after: Draft,
+        val range: TextRange,
+    )
+
+    private var insertion: Insertion? = null
+
+    private fun insertBody(read: Opening, body: String) {
+        val word = read.word
+        val result = draft.text.replacing(word, body)
+        val range = TextRange(word.start, word.end)
+        val next = draft.edit(result.text, ProtocolLimits.MAX_MESSAGE_LENGTH, replaced = range)
+        if (next.attempted != null || next.overfull)
+            return skillFailed("This skill would make the message longer than 100,000 characters.")
+        val caret = value.selection
+        replaceDraft(next, range)
+        if (draft !== next) return skillFailed("The draft is busy. Try again.")
+        invalidatePicker()
+        dismiss()
+        moveCaret(result.selection.end)
+        insertion = Insertion(read.draft, caret, next, TextRange(word.start, result.selection.end))
+    }
+
+    fun undoInsertion(): Boolean {
+        val edit = insertion ?: return false
+        if (!editable() || draft !== edit.after || machine.drafts.sending(key)) return false
+        dismiss()
+        invalidatePicker()
+        replaceDraft(edit.before, edit.range)
+        selection = edit.selection
+        composition = null
+        return true
     }
 }

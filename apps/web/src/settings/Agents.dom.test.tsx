@@ -778,6 +778,16 @@ describe("Sessions page", () => {
 
   const mode = (group: HTMLElement) => within(group).getByRole("combobox", { name: "Permissions" });
 
+  test("skills in slash suggestions can be turned off in Messages on this device", async () => {
+    const { user } = renderApp();
+    act(() => openSettings("sessions"));
+    const toggle = await screen.findByRole("switch", { name: "Show skills in slash suggestions" });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    await user.click(toggle);
+    expect(readSavedSetting("composer.showSkillsInSlash")).toBe(false);
+    expect(screen.getByText(/use \+ → Skills/)).toBeTruthy();
+  });
+
   test("Return sends by default and the choice shows how to send on a Mac", async () => {
     const { user } = renderApp({ desktop: { platform: "macos" } });
     act(() => openSettings("sessions"));

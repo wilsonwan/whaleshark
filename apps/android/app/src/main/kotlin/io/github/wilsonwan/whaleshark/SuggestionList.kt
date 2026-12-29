@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -30,7 +31,7 @@ private val SuggestionKind.icon
 private val SuggestionKind.spoken
     get() = if (this == SuggestionKind.THREAD) "Thread" else null
 
-/** What a word with a slash or an @ can become, as the upper part of the message box. */
+/** What a word starting with /, : or @ can become, as the upper part of the message box. */
 @Composable
 internal fun SuggestionList(input: MessageInput, most: Dp) {
     val shown = input.suggestions?.takeUnless { it.isEmpty } ?: return
@@ -44,6 +45,23 @@ internal fun SuggestionList(input: MessageInput, most: Dp) {
         if (shown.rows.isEmpty()) {
             val waits = if (shown.loading) Modifier.testTag("suggestions-loading") else Modifier
             if (shown.loading || !shown.incomplete) Note(shown.message ?: "Loading…", waits)
+            if (shown.title == SKILLS_TITLE && (shown.loading || shown.failure != null)) {
+                Row(Modifier.align(Alignment.End).padding(end = 12.dp)) {
+                    if (shown.failure != null)
+                        TextButton(
+                            onClick = { input.retry(shown) },
+                            modifier = Modifier.focusProperties { canFocus = false },
+                        ) {
+                            Text("Retry")
+                        }
+                    TextButton(
+                        onClick = { if (input.suggestions === shown) input.dismiss() },
+                        modifier = Modifier.focusProperties { canFocus = false },
+                    ) {
+                        Text("Dismiss")
+                    }
+                }
+            }
         } else
             key(shown.title) {
                 val scroll = rememberLazyListState()
@@ -54,14 +72,32 @@ internal fun SuggestionList(input: MessageInput, most: Dp) {
                     contentPadding = PaddingValues(vertical = 8.dp),
                 ) {
                     itemsIndexed(shown.rows) { index, row ->
-                        SuggestionRow(
-                            row,
-                            Modifier.testTag("suggestion-$index")
-                                .focusProperties { canFocus = false }
-                                .selectable(selected = index == shown.active, role = Role.Button) {
-                                    input.pick(shown, row)
-                                },
-                        )
+                        val selected = index == shown.active
+                        Row(
+                            if (selected) Modifier.background(colors.secondaryContainer)
+                            else Modifier,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            SuggestionRow(
+                                row,
+                                Modifier.weight(1f)
+                                    .testTag("suggestion-$index")
+                                    .focusProperties { canFocus = false }
+                                    .selectable(selected = selected, role = Role.Button) {
+                                        input.pick(shown, row)
+                                    },
+                            )
+                            if (!shown.insertOnly && row.textSkill != null)
+                                TextButton(
+                                    onClick = { input.pick(shown, row, asText = true) },
+                                    modifier =
+                                        Modifier.testTag("insert-skill-$index").focusProperties {
+                                            canFocus = false
+                                        },
+                                ) {
+                                    Text("Insert as text")
+                                }
+                        }
                     }
                 }
             }

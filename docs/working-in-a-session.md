@@ -80,17 +80,26 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
   On the web and desktop, they go before your unfinished draft. Files can be attached
   only while the computer is connected. On the phone, a message goes out in the background only while
   the app stays connected there. Otherwise it goes out when you open the app again.
-- Type `@` to name a file from the folder, or `/` for the commands of the agent. In the chat of a
-  project, `@` also names a [thread](projects.md#threads-in-the-chat). On the desktop, `/`
-  works at the start of any word. It lists the skills, your saved prompts and the commands of the
-  agent, and gets shorter with each letter. Both are also in the menu of **+** there. Skills are
-  listed before the agent has started, and the commands of some agents only after its first answer.
-  Until Codex reports its enabled skills, the list shows installed skills. If a skill you pick
-  is unavailable, the message stops with an error. If you used **Send now**, the message stays
-  in the queue until you decide what to do with it.
-  On the web and desktop, Enter does nothing while the list says “Loading…”. Press Enter when a
-  choice appears to select it, or Escape to close the list.
+- Type `@` to name a file from the folder. In the chat of a project, `@` also names a
+  [thread](projects.md#threads-in-the-chat).
+- Type `/` at the start of a word to list skills, your saved prompts and the agent's commands.
+  Keep typing to narrow the list. Some agents list their commands only after the first answer.
   When you pick a command, it goes first. Any quotes follow it, above the rest of your message.
+- To use a skill by name, pick it from the `/` list or open **+ → Skills**. This puts `/name `
+  in the message. Until Codex reports its enabled skills, the list shows installed skills.
+  If a skill you invoke is unavailable, the message stops with an error. If you used **Send now**,
+  the message stays in the queue until you decide what to do with it.
+- To change the instructions for one message, type `:` at the start of a word and pick a skill,
+  or choose **Insert as text** beside it in **+ → Skills**. Its instructions replace the word
+  at the caret. Edit them and send when ready. The installed skill stays the same.
+  This works only for skills the connected computer can read from a local file. With an older
+  server, `:` is ordinary text and you can still use skills by name.
+- Tap or click a skill, or use Up and Down to highlight one and Enter to choose it. Tab also
+  works on the web and desktop. Escape closes the list. Enter never sends while the list or
+  instructions are loading. If the instructions cannot be inserted, retry or dismiss the message.
+- In **Settings → Sessions → Messages**, turn off **Show skills in slash suggestions** to keep
+  only saved prompts and agent commands in the `/` list on this device. Skills stay available
+  through **+ → Skills** and `:`.
 - Press **+**, then **Attach files or images** to add a picture or a file.
   On the web and desktop, you can choose up to ten files at once. Four upload at a time.
   If you reopen the app after an upload failed or stopped, remove the failed attachment before

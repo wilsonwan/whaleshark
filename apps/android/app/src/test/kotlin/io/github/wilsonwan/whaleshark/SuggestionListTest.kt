@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.test.*
@@ -7,6 +8,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.*
 import io.github.wilsonwan.whaleshark.protocol.SKILLS
+import io.github.wilsonwan.whaleshark.protocol.SKILL_TEXT
 import io.github.wilsonwan.whaleshark.sessions.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -33,6 +35,166 @@ class SuggestionListTest : ConversationFixture() {
             .assertIsSelected()
             .assertHeightIsAtLeast(48.dp)
             .assertWidthIsAtLeast(48.dp)
+    }
+
+    private suspend fun FakeMachine.withSkills(vararg names: String) {
+        skills = skillReply(*names, readable = names.toSet())
+        drop()
+        features = listOf(SKILLS, SKILL_TEXT)
+        connect()
+    }
+
+    @Test
+    fun tappingInsertAsTextLetsMeEditOneLineAndSendOnlyTheCopy() = runTest {
+        val body = "Read the change\nList the risks\nGive a verdict"
+        val fake =
+            open(0) {
+                withSkills("brief")
+                skillTexts = mapOf("brief" to body)
+            }
+        message.performClick().performTextInput("Please /brief today.")
+        message.performTextInputSelection(TextRange(9))
+        settle()
+        checkList("Skills")
+        first.assertTextContains("/brief").assertTextContains("About brief")
+        assertTrue(fake.params("skills.read").isEmpty())
+        tag("insert-skill-0").assertTextContains("Insert as text").performClick()
+        settle()
+        message
+            .assertIsFocused()
+            .assertTextContains("Please $body today.")
+            .assert(
+                SemanticsMatcher.expectValue(
+                    SemanticsProperties.TextSelectionRange,
+                    TextRange(7 + body.length),
+                )
+            )
+        tag("suggestions").assertDoesNotExist()
+        assertTrue(fake.params("sessions.send").isEmpty())
+        val second = 7 + body.indexOf("List")
+        message.performTextInputSelection(TextRange(second, second + "List the risks".length))
+        message.performTextInput("Check the tests")
+        tag("send").performClick()
+        settle()
+        assertEquals(
+            JsonPrimitive("Please Read the change\nCheck the tests\nGive a verdict today."),
+            fake.params("sessions.send").single()["text"],
+        )
+        message.performClick().performTextReplacement(":br")
+        settle()
+        first.assertTextContains("brief").performClick()
+        settle()
+        message.assertIsFocused().assertTextContains(body)
+        assertEquals(2, fake.params("skills.read").size)
+        assertEquals(1, fake.params("sessions.send").size)
+    }
+
+    @Test
+    fun enterChoosesASkillAndCannotSendDuringEitherRead() = runTest {
+        val fake =
+            open(0) {
+                withSkills("map", "make", "match")
+                skillTexts = mapOf("make" to "Use 🚢\n  - Deliver")
+            }
+        val listing = fake.hold("skills.list")
+        message.performClick().performTextInput(":ma")
+        settle()
+        tag("suggestions-loading").assertExists()
+        message.performKeyInput { pressKey(Key.Enter) }
+        message.assertTextContains(":ma")
+        listing.complete(Unit)
+        settle()
+        checkList("Skills")
+        tag("insert-skill-0").assertDoesNotExist()
+        val reading = fake.hold("skills.read")
+        message.performKeyInput {
+            pressKey(Key.DirectionDown)
+            pressKey(Key.DirectionDown)
+            pressKey(Key.DirectionUp)
+        }
+        tag("suggestion-1").assertIsSelected()
+        message.performKeyInput { pressKey(Key.Enter) }
+        settle()
+        tag("suggestions-loading").assertTextContains("Reading skill…")
+        message.performKeyInput { pressKey(Key.Enter) }
+        message.assertIsFocused().assertTextContains(":ma")
+        assertTrue(fake.params("sessions.send").isEmpty())
+        assertEquals(JsonPrimitive("make"), fake.params("skills.read").single()["name"])
+        reading.complete(Unit)
+        settle()
+        message.assertIsFocused().assertTextContains("Use 🚢\n  - Deliver")
+        message.performKeyInput {
+            keyDown(Key.CtrlLeft)
+            pressKey(Key.Z)
+            keyUp(Key.CtrlLeft)
+        }
+        message.assertTextContains(":ma")
+        assertTrue(fake.params("sessions.send").isEmpty())
+    }
+
+    @Test
+    fun readingCanBeCancelledAndAFailureCanBeRetriedWithTheKeyboardStillUp() = runTest {
+        val fake = open(0) { withSkills("plan") }
+        val gate = fake.hold("skills.read")
+        message.performClick().performTextInput(":")
+        settle()
+        first.performClick()
+        settle()
+        message.performKeyInput { pressKey(Key.Escape) }
+        gate.complete(Unit)
+        settle()
+        tag("suggestions").assertDoesNotExist()
+        message.assertIsFocused().assertTextContains(":").performTextInput("p")
+        settle()
+        fake.failNext("skills.read", "not_found", "The file is gone.")
+        first.performClick()
+        settle()
+        text("The file is gone.").assertExists()
+        message.assertIsFocused().assertTextContains(":p")
+        fake.skillTexts = mapOf("plan" to "Write a plan.")
+        text("Retry").performClick()
+        settle()
+        message.assertIsFocused().assertTextContains("Write a plan.")
+        tag("suggestions").assertDoesNotExist()
+        message.performTextReplacement(":p")
+        settle()
+        fake.failNext("skills.read", "not_found", "No such skill.")
+        first.performClick()
+        settle()
+        text("Dismiss").performClick()
+        message.assertIsFocused().assertTextContains(":p")
+        tag("suggestions").assertDoesNotExist()
+        assertTrue(fake.params("sessions.send").isEmpty())
+    }
+
+    @Test
+    fun aHiddenSkillCanStillBeInvokedFromThePlusMenu() = runTest {
+        val phone = PhoneSettings()
+        around = { content ->
+            CompositionLocalProvider(LocalPhoneSettings provides phone) { content() }
+        }
+        val fake =
+            open(0) {
+                capabilities("commands")
+                commands = commandReply("run")
+                withSkills("plan")
+            }
+        message.performClick().performTextInput("/")
+        settle()
+        first.assertTextContains("/plan")
+        compose.runOnUiThread { phone.showSkillsInSlash(false) }
+        settle()
+        first.assertTextContains("/run")
+        tag("insert-skill-0").assertDoesNotExist()
+        message.performTextReplacement("Use")
+        tag("attach").performClick()
+        tag("add-skill").performClick()
+        settle()
+        checkList("Skills")
+        tag("insert-skill-0").assertExists()
+        first.assertTextContains("/plan").performClick()
+        message.assertIsFocused().assertTextContains("Use /plan ")
+        assertTrue(fake.params("skills.read").isEmpty())
     }
 
     @Test

@@ -20,9 +20,13 @@ import {
   type RefObject,
 } from "react";
 import { agoText, hasFeature, useConnection, useSource, type Outcome } from "../sessions";
+import { useSavedSetting } from "../saved-settings";
+import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
+import type { Draft } from "./drafts";
 import { offersOf, put, wordAt, type Offer } from "./offers";
 import { useSavedPrompts } from "./saved-prompts";
+import { useSkillText } from "./skill-text";
 import { type NamedByTitle, threadOffers, type ThreadsToName, titleAt } from "./thread-offers";
 
 const icons: Record<Offer["kind"], ReactNode> = {
@@ -48,7 +52,7 @@ function wordsOf(offer: Offer): [name: string, about: string] {
 const keyOf = (offer: Offer) =>
   `${offer.kind} ${"id" in offer ? offer.id : offer.kind === "file" ? offer.path : offer.name}`;
 
-function Row({ offer }: { offer: Offer }) {
+function Row({ offer, text }: { offer: Offer; text: boolean }) {
   const [name, about] = wordsOf(offer);
   return (
     <>
@@ -56,8 +60,8 @@ function Row({ offer }: { offer: Offer }) {
         {icons[offer.kind]}
       </span>
       {offer.kind === "thread" && <span className="sr-only">Thread </span>}
-      <span data-testid="offer-name" className="max-w-[60%] shrink-0 truncate">
-        <Revealed text={name} />
+      <span data-testid="offer-name" className="max-w-[60%] truncate">
+        <Revealed text={text && offer.kind === "skill" ? offer.name : name} />
       </span>
       {about && (
         <span title={about} className="min-w-0 truncate text-small text-muted">
@@ -72,38 +76,60 @@ type Field = RefObject<HTMLTextAreaElement | null>;
 
 type Known = { skills: AgentCommand[]; commands: AgentCommand[]; failure?: string };
 
-/** What the server knows for `/`, asked once for each time the list opens. */
+/** What the server knows for `/` and `:`, asked once for each opening. */
 function useCommands(
   open: boolean,
+  attempt: number,
   { agent, target, reports }: { agent?: string; target: GitTarget | null; reports: boolean },
 ): Known | undefined {
   const source = useSource();
-  const lists = hasFeature(useConnection(), skillsFeature);
+  const connection = useConnection();
+  const lists = hasFeature(connection, skillsFeature);
   const [known, setKnown] = useState<Known>();
   const session = target?.session;
   const project = target?.project;
   useLayoutEffect(() => {
-    if (!open || !agent || (!session && !project)) return;
+    if (!open || (!session && !project)) return;
     let current = true;
     void Promise.all([
-      lists ? source.listSkills(agent, session ? { session } : { project: project! }) : undefined,
+      lists && agent
+        ? source.listSkills(agent, session ? { session } : { project: project! })
+        : undefined,
       reports && session ? source.listCommands(session) : undefined,
-    ]).then(([skills, commands]) => {
-      if (!current) return;
-      const failed = [skills, commands].find((reply) => reply && !reply.ok);
-      const codex = agent === "codex" && commands?.ok && commands.value.known;
-      const reported = commands?.ok ? commands.value.commands : [];
-      setKnown({
-        skills: skills?.ok && !codex ? skills.value.skills : [],
-        commands: codex ? [...reported].sort((a, b) => a.name.localeCompare(b.name)) : reported,
-        ...(failed && !failed.ok && { failure: failed.failure.message }),
-      });
-    });
+    ]).then(
+      ([skills, commands]) => {
+        if (!current) return;
+        const failed = [skills, commands].find((reply) => reply && !reply.ok);
+        const codex = agent === "codex" && commands?.ok && commands.value.known;
+        const reported = commands?.ok ? commands.value.commands : [];
+        const listed = skills?.ok ? skills.value.skills : [];
+        const readable = new Set(listed.filter((row) => row.canInsertText).map((row) => row.name));
+        const ordered = codex
+          ? [...reported].sort((a, b) => a.name.localeCompare(b.name))
+          : reported;
+        setKnown({
+          skills: codex
+            ? ordered
+                .filter((row) => row.skill)
+                .map((row) => ({
+                  ...row,
+                  canInsertText: readable.has(row.name) ? true : undefined,
+                }))
+            : listed,
+          commands: ordered.map(({ canInsertText: _, ...command }) => command),
+          ...(failed && !failed.ok && { failure: failed.failure.message }),
+        });
+      },
+      () => {
+        if (current)
+          setKnown({ skills: [], commands: [], failure: "Could not list skills. Try again." });
+      },
+    );
     return () => {
       current = false;
       setKnown(undefined);
     };
-  }, [source, open, agent, session, project, lists, reports]);
+  }, [source, connection, open, attempt, agent, session, project, lists, reports]);
   return known;
 }
 
@@ -153,6 +179,7 @@ const nothing = () => () => {};
 
 export function useSuggestions(
   field: Field,
+  draft: Draft,
   value: string,
   change: (next: string, command?: string) => void,
   target: GitTarget | null,
@@ -166,12 +193,17 @@ export function useSuggestions(
 ) {
   const id = useId();
   const prompts = useSavedPrompts();
+  const [showSkills] = useSavedSetting("composer.showSkillsInSlash");
+  const [attempt, setAttempt] = useState(0);
+  const fromMenu = useRef<number | null>(null);
   const [caret, setCaret] = useState<number | null>(null);
   const [chosen, setChosen] = useState<string | null>(null);
+  const skillText = useSkillText(field, draft, value, caret, target, agent, change, close);
   const readThreads = () => toName?.threads() ?? noThreads;
   const threads = useSyncExternalStore(toName?.subscribe ?? nothing, readThreads, readThreads);
   const [ages, setAges] = useState<ReadonlyMap<string, number>>(new Map());
   const begin = () => {
+    skillText.cancel();
     setChosen(null);
     if (toName) setAges(new Map(threads.map(({ id, active }) => [id, active])));
   };
@@ -181,17 +213,24 @@ export function useSuggestions(
   }, [target]);
   const found =
     caret !== null && target ? (wordAt(value, caret) ?? titleAt(value, caret, threads)) : null;
-  const word = found?.sign === "/" && !skilled && !prompts.length ? null : found;
+  const word =
+    (found?.sign === "/" && !skilled && !prompts.length) ||
+    (found?.sign === ":" && !skillText.supported)
+      ? null
+      : found;
   const slash = word?.sign === "/";
+  const text = word?.sign === ":";
+  const names = slash || text;
+  const { choice } = skillText;
   const query = word?.sign === "@" ? word.query : undefined;
   const isTitle = query !== undefined && /\s/u.test(query);
   const tooLong = query !== undefined && Array.from(query).length > maxFindQueryLength;
   const noFiles = tooLong || isTitle;
-  const known = useCommands(slash, { agent, target, reports });
+  const known = useCommands(names, attempt, { agent, target, reports });
   const files = useFiles(target, noFiles ? undefined : query);
-  const loading = slash ? !known : !noFiles && !files && !toName;
+  const loading = choice ? !choice.failure : names ? !known : !noFiles && !files && !toName;
   const warning =
-    slash || !files
+    names || !files
       ? null
       : files.ok
         ? files.value.complete
@@ -200,11 +239,29 @@ export function useSuggestions(
         : files.failure.message;
   const rows: Offer[] = [];
   let message: string | undefined;
-  if (slash) {
-    if (known) rows.push(...offersOf(known.skills, prompts, known.commands, word.query));
+  let retry: (() => void) | undefined;
+  if (choice && word) {
+    message = choice.failure ?? "Reading skill…";
+    if (choice.failure) retry = () => void skillText.read(choice.name, word);
+  } else if (names) {
+    const mode = text
+      ? "text"
+      : showSkills || fromMenu.current === word.start
+        ? "all"
+        : "withoutSkills";
+    if (known) rows.push(...offersOf(known.skills, prompts, known.commands, word.query, mode));
     // Most words with a slash in them are paths, so only a bare / says that there is nothing.
-    if (loading || (!rows.length && !word.query))
-      message = known ? (known.failure ?? "No skills found.") : "Loading…";
+    if (loading) message = "Loading…";
+    else if (!rows.length && (text || !word.query || known?.failure)) {
+      message =
+        known?.failure ??
+        (text
+          ? "No skills to insert."
+          : mode === "withoutSkills"
+            ? "No prompts or commands found."
+            : "No skills found.");
+      if (known?.failure) retry = () => setAttempt((number) => number + 1);
+    }
   } else if (word) {
     if (toName) rows.push(...threadOffers(threads, word.query, ages));
     if (files?.ok)
@@ -234,9 +291,14 @@ export function useSuggestions(
     afterPick.current = null;
     field.current?.setSelectionRange(position, position);
   });
-  const close = () => setCaret(null);
+  function close() {
+    skillText.cancel();
+    fromMenu.current = null;
+    setCaret(null);
+  }
   const pick = (offer: Offer) => {
     if (!word) return;
+    if (text && offer.kind === "skill") return void skillText.read(offer.name, word);
     const next = put(value, word, offer);
     close();
     if (field.current && next.text.length > field.current.maxLength) return;
@@ -252,16 +314,22 @@ export function useSuggestions(
     const after = value.slice(element.selectionEnd);
     const written = (/\S$/u.test(before) ? " " : "") + sign;
     afterPick.current = before.length + written.length;
+    fromMenu.current = sign === "/" ? afterPick.current - 1 : null;
     setCaret(afterPick.current);
     begin();
     change(before + written + (/^\S/u.test(after) ? " " : "") + after);
   };
   const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (shown && event.key === "Enter" && (loading || retry)) {
+      event.preventDefault();
+      if (retry && !event.repeat) retry();
+      return true;
+    }
     if (!shown || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
     const row = rows[active];
     if (event.key === "Escape") close();
-    else if ((event.key === "Enter" && (row || loading)) || (event.key === "Tab" && row)) {
-      if (row && !event.repeat) pick(row);
+    else if (row && (event.key === "Enter" || event.key === "Tab")) {
+      if (!event.repeat) pick(row);
     } else if (row && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
       const next = (active + (event.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length;
       setChosen(keyOf(rows[next]!));
@@ -270,6 +338,10 @@ export function useSuggestions(
     return true;
   };
   const move = (element: HTMLTextAreaElement) => {
+    if (fromMenu.current !== null) {
+      const next = wordAt(element.value, element.selectionStart);
+      if (next?.sign !== "/" || next.start !== fromMenu.current) fromMenu.current = null;
+    }
     setCaret(element.selectionStart === element.selectionEnd ? element.selectionStart : null);
     begin();
   };
@@ -282,6 +354,7 @@ export function useSuggestions(
     props: {
       ...(shown && {
         role: "combobox",
+        "aria-busy": loading,
         "aria-expanded": true,
         "aria-controls": id,
         "aria-activedescendant": selected,
@@ -305,13 +378,29 @@ export function useSuggestions(
       <div
         role="listbox"
         id={id}
-        aria-label={slash ? "Skills" : toName ? "Threads and files" : "Files"}
+        aria-label={names ? "Skills" : toName ? "Threads and files" : "Files"}
+        aria-busy={loading}
         className="-mx-1.5 min-h-9 max-h-72 overflow-y-auto border-b border-line px-1.5 pb-1.5 text-ui"
         onMouseDown={(event) => event.preventDefault()}
       >
         {message && (
-          <div role="status" className="px-2 py-1.5 text-small text-muted">
-            <Revealed text={message} />
+          <div className="flex items-center gap-1 px-2 py-1.5 text-small">
+            <span
+              role="status"
+              className={retry ? "flex-1 text-error wrap-anywhere" : "flex-1 text-muted"}
+            >
+              <Revealed text={message} />
+            </span>
+            {retry && (
+              <Button size="small" onClick={retry}>
+                Retry
+              </Button>
+            )}
+            {(choice || retry) && (
+              <Button size="small" variant="quiet" onClick={close}>
+                Dismiss
+              </Button>
+            )}
           </div>
         )}
         {rows.map((offer, i) => (
@@ -323,7 +412,21 @@ export function useSuggestions(
             className="flex min-w-0 cursor-pointer items-center gap-2 rounded-mark px-2 py-1.5 hover:bg-hover aria-selected:bg-accent-soft aria-selected:outline-2 aria-selected:-outline-offset-2 aria-selected:outline-accent"
             onClick={() => pick(offer)}
           >
-            <Row offer={offer} />
+            <Row offer={offer} text={text} />
+            {slash && skillText.supported && offer.kind === "skill" && offer.canInsertText && (
+              <Button
+                size="small"
+                variant="quiet"
+                className="ml-auto shrink-0 text-accent"
+                aria-label={`Insert as text: ${offer.name}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  void skillText.read(offer.name, word);
+                }}
+              >
+                Insert as text
+              </Button>
+            )}
           </div>
         ))}
         {rows.length > 0 && warning && (

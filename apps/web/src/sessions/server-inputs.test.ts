@@ -1,6 +1,6 @@
-import { maxDataBytes } from "@whaleshark/protocol";
+import { maxDataBytes, skillTextFeature } from "@whaleshark/protocol";
 import { describe, expect, test, vi } from "vite-plus/test";
-import { connectedState, fakeServer, result, sessionEntity } from "../test/server";
+import { connectedState, fakeServer, liveSource, result, sessionEntity } from "../test/server";
 import { appFailures } from "./project-actions";
 import { createServerSource } from "./server-source";
 
@@ -51,6 +51,35 @@ describe("the composer through the desktop interface", () => {
     };
     fake.reply(result(value));
     expect(await listed).toEqual({ ok: true, value });
+  });
+
+  test("asks only a server offering skill text for the exact name and target", async () => {
+    const { fake, source } = await liveSource({
+      state: connectedState(1, undefined, [skillTextFeature]),
+    });
+    const target = { session: "s" };
+    const read = source.readSkill("pi", target, "skill:notes");
+    expect(fake.requests).toContainEqual(
+      expect.objectContaining({
+        method: "skills.read",
+        params: { agent: "pi", target, name: "skill:notes" },
+      }),
+    );
+    fake.replyTo("skills.read", result({ text: "Write the notes." }));
+    expect(await read).toEqual({ ok: true, value: { text: "Write the notes." } });
+    const unavailable = source.readSkill("pi", { project: "p" }, "skill:notes");
+    fake.replyTo("skills.read", {
+      outcome: "error",
+      code: "too_large",
+      message: "These instructions are too long.",
+    });
+    expect(await unavailable).toEqual({
+      ok: false,
+      failure: { code: "too_large", message: "These instructions are too long." },
+    });
+    const old = await liveSource();
+    expect(await old.source.readSkill("pi", target, "skill:notes")).toMatchObject({ ok: false });
+    expect(old.fake.waiting()).not.toContain("skills.read");
   });
 
   test("finds paths, keeping their order and completeness", async () => {

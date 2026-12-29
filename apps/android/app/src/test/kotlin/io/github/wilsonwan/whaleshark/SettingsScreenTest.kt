@@ -233,6 +233,23 @@ class SettingsScreenTest : ShellFixture() {
     }
 
     @Test
+    fun skillSuggestionsAreAPhoneChoiceEvenWithAnOlderServer() = runTest {
+        val fake = connected()
+        tap("side-sheet-open")
+        tap("settings-open")
+        tap("settings-search-open")
+        tag("settings-search").performTextInput("slash suggestions")
+        tap("settings-new-sessions")
+        settle()
+        tag("show-skills-in-slash").performScrollTo().assertIsOn().performClick()
+        settle()
+        tag("show-skills-in-slash").assertIsOff()
+        text("+ → Skills").assertExists()
+        assertFalse(app.phone.showSkillsInSlash)
+        assertTrue(fake.params("settings.update").isEmpty())
+    }
+
+    @Test
     fun aServerSettingIsSavedAndShownWithoutAnAppliesToChoice() = runTest {
         val fake = connected(FakeMachine.settings())
         openSettings("new-sessions")

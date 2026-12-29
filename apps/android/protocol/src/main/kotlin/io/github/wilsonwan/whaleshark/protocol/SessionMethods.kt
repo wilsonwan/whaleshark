@@ -241,6 +241,7 @@ object SessionMethods {
         }
     val commands = SessionMethod("sessions.commands", ::readCommands)
     val skills = SessionMethod("skills.list", ::readSkills)
+    val skillText = SessionMethod("skills.read", ::readSkillText)
     val listFiles = SessionMethod("files.list", ::readFileListing)
     val readFile = SessionMethod("files.read", ::readFilePage)
     val searchFiles = SessionMethod("files.search", ::readFileSearch)
@@ -514,6 +515,7 @@ object SessionMethods {
                 models,
                 commands,
                 skills,
+                skillText,
                 listFiles,
                 readFile,
                 searchFiles,

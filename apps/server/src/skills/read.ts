@@ -1,14 +1,18 @@
 import { constants, type Dirent } from "node:fs";
-import { open, readdir, stat } from "node:fs/promises";
+import { open, readdir, stat, type FileHandle } from "node:fs/promises";
 import { basename, join } from "node:path";
 import {
   agentCommandSchema,
+  errorCode,
   maxCommandDescriptionLength,
   maxCommands,
+  maxMessageLength,
+  messageTextSchema,
   type AgentCommand,
 } from "@whaleshark/protocol";
 import { plainText } from "../clean-text.ts";
-import { readSkillFile } from "./skill-file.ts";
+import { MethodError } from "../method-error.ts";
+import { readSkillFile, skillBody } from "./skill-file.ts";
 import type { AgentSkills } from "./folders.ts";
 
 const file = "SKILL.md";
@@ -16,17 +20,64 @@ const maxDepth = 4;
 const maxFolders = 2000;
 /** The fields that name a skill stand at the start of its file. */
 const startBytes = 16 * 1024;
+/** Enough for four UTF-8 bytes per character and the metadata preview. */
+const maxFileBytes = 4 * maxMessageLength + startBytes;
 
-async function startOf(path: string): Promise<string | undefined> {
-  const handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK).catch(() => undefined);
-  if (!handle) return undefined;
-  try {
-    if (!(await handle.stat()).isFile()) return undefined;
-    const { buffer, bytesRead } = await handle.read(Buffer.alloc(startBytes), 0, startBytes, 0);
-    return buffer.toString("utf8", 0, bytesRead);
-  } finally {
-    await handle.close();
+type Naming = Pick<AgentSkills, "namedByFolder" | "prefix">;
+
+function commandOf(folder: string, text: string, { namedByFolder, prefix = "" }: Naming) {
+  const { name, description, forPeople } = readSkillFile(text);
+  if (!forPeople) return;
+  return agentCommandSchema.safeParse({
+    name: prefix + ((!namedByFolder && name) || basename(folder)),
+    description: description ? plainText.line(description, maxCommandDescriptionLength) : null,
+    hint: null,
+    skill: true,
+    canInsertText: true,
+  }).data;
+}
+
+async function readBytes(handle: FileHandle, limit: number) {
+  const buffer = Buffer.alloc(limit);
+  let total = 0;
+  while (total < limit) {
+    const { bytesRead } = await handle.read(buffer, total, limit - total, total);
+    if (!bytesRead) break;
+    total += bytesRead;
   }
+  return buffer.subarray(0, total);
+}
+
+function unavailable() {
+  return new MethodError(errorCode.notFound, "This skill is no longer available to read here.");
+}
+
+async function instructions(handle: FileHandle, folder: string, how: Naming, name: string) {
+  const before = await handle.stat();
+  const tooLarge = () =>
+    new MethodError(errorCode.tooLarge, "This skill is too long to insert in a message.");
+  if (before.size > maxFileBytes) throw tooLarge();
+  const bytes = await readBytes(handle, before.size + 1);
+  const after = await handle.stat();
+  if (
+    bytes.length !== before.size ||
+    after.size !== before.size ||
+    after.mtimeMs !== before.mtimeMs
+  )
+    throw new MethodError(errorCode.changed, "The skill changed while it was read. Try again.");
+  let source: string;
+  try {
+    source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    throw new MethodError(errorCode.failed, "The skill file must be valid UTF-8 text.");
+  }
+  if (source.includes("\0"))
+    throw new MethodError(errorCode.failed, "The skill file contains binary data.");
+  if (commandOf(folder, source, how)?.name !== name) throw unavailable();
+  const body = skillBody(source);
+  if (!body.trim()) throw new MethodError(errorCode.failed, "This skill has no instructions.");
+  if (!messageTextSchema.safeParse(body).success) throw tooLarge();
+  return body;
 }
 
 async function isFolder(entry: Dirent, path: string) {
@@ -34,41 +85,62 @@ async function isFolder(entry: Dirent, path: string) {
   return (await stat(path).catch(() => undefined))?.isDirectory() ?? false;
 }
 
-/** The skills in the folders, by name. Of two with one name, the one in the earlier folder. */
-export async function readSkills(
-  folders: readonly string[],
-  { namedByFolder, prefix = "" }: Pick<AgentSkills, "namedByFolder" | "prefix">,
-): Promise<AgentCommand[]> {
+async function discover(folders: readonly string[], how: Naming, requested?: string) {
   const skills = new Map<string, AgentCommand>();
   let left = maxFolders;
+  let text: string | undefined;
 
-  const add = (folder: string, text: string) => {
-    const { name, description, forPeople } = readSkillFile(text);
-    if (!forPeople) return;
-    const skill = agentCommandSchema.safeParse({
-      name: prefix + ((!namedByFolder && name) || basename(folder)),
-      description: description ? plainText.line(description, maxCommandDescriptionLength) : null,
-      hint: null,
-      skill: true,
-    });
-    if (skill.success && !skills.has(skill.data.name)) skills.set(skill.data.name, skill.data);
+  const visit = async (folder: string) => {
+    const flags = constants.O_RDONLY | constants.O_NONBLOCK;
+    const handle = await open(join(folder, file), flags).catch(() => undefined);
+    if (!handle) return false;
+    try {
+      const info = await handle.stat();
+      if (!info.isFile()) return false;
+      const start = await readBytes(handle, Math.min(startBytes, info.size));
+      const skill = commandOf(folder, start.toString("utf8"), how);
+      if (skill && !skills.has(skill.name)) {
+        skills.set(skill.name, skill);
+        if (skill.name === requested) text = await instructions(handle, folder, how, requested);
+      }
+      return true;
+    } finally {
+      await handle.close();
+    }
   };
 
   const search = async (folder: string, depth: number): Promise<void> => {
     if (skills.size >= maxCommands || left-- <= 0) return;
-    if (depth > 0) {
-      const text = await startOf(join(folder, file));
-      if (text !== undefined) return add(folder, text);
-      if (depth === maxDepth) return;
-    }
+    if (depth > 0 && ((await visit(folder)) || depth === maxDepth)) return;
     const entries = await readdir(folder, { withFileTypes: true }).catch(() => []);
     for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      if (text !== undefined || skills.size >= maxCommands || left <= 0) break;
       if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
       const path = join(folder, entry.name);
       if (await isFolder(entry, path)) await search(path, depth + 1);
     }
   };
 
-  for (const folder of new Set(folders)) await search(folder, 0);
+  try {
+    for (const folder of new Set(folders)) {
+      if (text !== undefined) break;
+      await search(folder, 0);
+    }
+  } catch (error) {
+    if (error instanceof MethodError) throw error;
+    throw new MethodError(errorCode.failed, "Could not read the local skills. Try again.");
+  }
+  return { skills, text };
+}
+
+/** The skills in the folders, by name. Of two with one name, the one in the earlier folder. */
+export async function readSkills(folders: readonly string[], how: Naming): Promise<AgentCommand[]> {
+  const { skills } = await discover(folders, how);
   return [...skills.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export async function readSkillText(folders: readonly string[], how: Naming, name: string) {
+  const { text } = await discover(folders, how, name);
+  if (text === undefined) throw unavailable();
+  return text;
 }

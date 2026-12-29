@@ -14,10 +14,12 @@ data class AgentCommand(
     val description: String?,
     /** Whether it is a skill, as far as the server knows. */
     val skill: Boolean = false,
+    val canInsertText: Boolean = false,
 )
 
 /** Servers with this list the skills of an agent, also before it has started. */
 const val SKILLS = "skills"
+const val SKILL_TEXT = "skill-text"
 
 data class SessionCommands(val commands: List<AgentCommand>, val known: Boolean)
 
@@ -36,16 +38,26 @@ sealed interface FileTarget {
 
 private val invalidName = Regex("""[\p{Cc}\p{Z}\uFEFF]""")
 
+private fun validCommandName(name: String) =
+    name.codePointCount(0, name.length) in 1..Limits.MAX_COMMAND_NAME_LENGTH &&
+        !name.startsWith('/') &&
+        !invalidName.containsMatchIn(name)
+
 internal fun readCommands(f: Fields) =
     SessionCommands(readCommandList(f, "commands"), f.boolean("known"))
 
 internal fun readSkills(f: Fields) = readCommandList(f, "skills").map { it.copy(skill = true) }
 
+internal fun readSkillText(f: Fields): String {
+    val text = f.text("text", Limits.MAX_MESSAGE_LENGTH)
+    if (!validMessage(text)) invalid(f.at("text"), "expected skill instructions")
+    return text
+}
+
 private fun readCommandList(f: Fields, field: String): List<AgentCommand> =
     f.list(field, max = Limits.MAX_COMMANDS) { row ->
         val name = row.text("name", Limits.MAX_COMMAND_NAME_LENGTH)
-        if (name.startsWith('/') || invalidName.containsMatchIn(name))
-            invalid(row.at("name"), "invalid command name")
+        if (!validCommandName(name)) invalid(row.at("name"), "invalid command name")
         AgentCommand(
             name,
             row.orNull("hint") { value, path ->
@@ -55,6 +67,7 @@ private fun readCommandList(f: Fields, field: String): List<AgentCommand> =
                 readText(value, path, Limits.MAX_COMMAND_DESCRIPTION_LENGTH)
             },
             row.json["skill"] == JsonPrimitive(true),
+            row.json["canInsertText"] == JsonPrimitive(true),
         )
     }
 
@@ -108,6 +121,18 @@ fun listSkills(agent: String, target: FileTarget) =
         buildJsonObject {
             put("agent", agent)
             fileTarget(target)
+        },
+    )
+
+fun readSkill(agent: String, target: FileTarget, name: String) =
+    SessionCall(
+        SessionMethods.skillText,
+        buildJsonObject {
+            require(agent.length <= Limits.MAX_AGENT_ID_LENGTH && agentId.matches(agent))
+            require(validCommandName(name))
+            put("agent", agent)
+            fileTarget(target)
+            put("name", name)
         },
     )
 

@@ -25,6 +25,7 @@ internal data class Suggestion(
     val label: String,
     val insertion: String,
     val about: String? = null,
+    val textSkill: String? = null,
 )
 
 internal class Suggestions(
@@ -34,8 +35,8 @@ internal class Suggestions(
     val incomplete: Boolean = false,
     /** Whether an answer is still awaited. The rows are then what is left of the one before. */
     val loading: Boolean = false,
-    /** Why there are no files. */
     val failure: String? = null,
+    val insertOnly: Boolean = false,
 ) {
     var active by mutableIntStateOf(0)
         private set
@@ -65,7 +66,10 @@ private const val ABOUT_LENGTH = 300
 internal fun Char.space() = this in '\t'..'\r' || Character.isSpaceChar(this) || this == '\uFEFF'
 
 /** The word at the caret that opens a list. */
-internal data class Word(val start: Int, val end: Int, val query: String, val slash: Boolean)
+internal data class Word(val start: Int, val end: Int, val query: String, val sign: Char) {
+    val listsNames
+        get() = sign != '@'
+}
 
 internal fun TextFieldValue.word(): Word? {
     if (!selection.collapsed) return null
@@ -75,11 +79,12 @@ internal fun TextFieldValue.word(): Word? {
     var start = caret
     while (start > 0 && !text[start - 1].space()) start--
     if (start == caret) return null
-    if (text[start] == '@') return Word(start, caret, text.substring(start + 1, caret), false)
-    if (text[start] != '/') return null
+    val sign = text[start]
+    if (sign == '@') return Word(start, caret, text.substring(start + 1, caret), sign)
+    if (sign != '/' && sign != ':') return null
     var end = caret
     while (end < text.length && !text[end].space()) end++
-    return Word(start, end, text.substring(start + 1, end), true)
+    return Word(start, end, text.substring(start + 1, end), sign)
 }
 
 internal fun String.foldCase() = buildString {
@@ -101,34 +106,55 @@ private val spaces = Regex("\\s+")
 
 private fun String.about() = take(ABOUT_LENGTH).trim().replace(spaces, " ").ifEmpty { null }
 
-/** What the server knows for a word with a slash. */
+/** What the server knows for a word starting with a slash or a colon. */
 internal data class KnownNames(
     val skills: List<AgentCommand>,
     val commands: List<AgentCommand>,
     val failure: String?,
 ) {
     /**
-     * Skills first, then the saved [prompts], then the agent's own commands. Null when nothing
-     * matches a [query], as most words with a slash are paths.
+     * Skills first, then the saved [prompts], then the agent's own commands. A slash with no
+     * matches closes the list, as most words with a slash are paths.
      */
-    fun matches(prompts: List<SavedPrompt>, query: String): Suggestions? {
-        val needle = query.foldCase()
-        val listed = skills.mapTo(HashSet()) { it.name }
+    fun matches(prompts: List<SavedPrompt>, word: Word, showSkills: Boolean): Suggestions? {
+        val needle = word.query.foldCase()
+        val insertOnly = word.sign == ':'
+        val listed = if (showSkills) skills.mapTo(HashSet()) { it.name } else emptySet()
         val (reported, own) = commands.filter { it.name !in listed }.partition { it.skill }
-        fun row(kind: SuggestionKind) = { it: AgentCommand ->
-            Suggestion(kind, "/${it.name}", "/${it.name} ", (it.description ?: it.hint)?.about())
+        val available =
+            when {
+                insertOnly -> skills.filter { it.canInsertText }
+                showSkills -> skills + reported
+                else -> emptyList()
+            }
+        fun row(kind: SuggestionKind) = { entry: AgentCommand ->
+            Suggestion(
+                kind,
+                if (insertOnly) entry.name else "/${entry.name}",
+                "/${entry.name} ",
+                (entry.description ?: entry.hint)?.about(),
+                entry.name.takeIf { kind == SuggestionKind.SKILL && entry.canInsertText },
+            )
         }
         val rows =
-            (skills + reported).matching(needle) { it.name }.map(row(SuggestionKind.SKILL)) +
-                prompts
-                    .matching(needle) { it.name }
-                    .map {
-                        Suggestion(SuggestionKind.PROMPT, it.name, it.text, it.text.about())
-                    } +
-                own.matching(needle) { it.name }.map(row(SuggestionKind.COMMAND))
+            buildList<Suggestion> {
+                available.matching(needle) { it.name }.mapTo(this, row(SuggestionKind.SKILL))
+                if (!insertOnly) {
+                    prompts
+                        .matching(needle) { it.name }
+                        .mapTo(this) {
+                            Suggestion(SuggestionKind.PROMPT, it.name, it.text, it.text.about())
+                        }
+                    own.matching(needle) { it.name }.mapTo(this, row(SuggestionKind.COMMAND))
+                }
+            }
         return when {
-            rows.isNotEmpty() -> Suggestions(SKILLS_TITLE, rows)
-            query.isEmpty() -> Suggestions(SKILLS_TITLE, message = failure ?: "No skills found.")
+            rows.isNotEmpty() -> Suggestions(SKILLS_TITLE, rows, insertOnly = insertOnly)
+            failure != null -> Suggestions(SKILLS_TITLE, message = failure, failure = failure)
+            insertOnly -> Suggestions(SKILLS_TITLE, message = "No skills to insert.")
+            word.query.isEmpty() && !showSkills ->
+                Suggestions(SKILLS_TITLE, message = "No prompts or commands found.")
+            word.query.isEmpty() -> Suggestions(SKILLS_TITLE, message = "No skills found.")
             else -> null
         }
     }
@@ -163,16 +189,16 @@ internal fun Suggestions?.narrowed(query: String): Suggestions {
 
 /** The message with [row] in place of [word], and the caret behind it. */
 internal fun String.with(word: Word, row: Suggestion): TextFieldValue {
-    val before = take(word.start)
-    val after = drop(word.end)
     // Agents run a command of their own only at the start of a message.
-    if (row.kind == SuggestionKind.COMMAND && before.isNotEmpty()) {
+    if (row.kind == SuggestionKind.COMMAND && word.start > 0) {
+        val before = take(word.start)
+        val after = drop(word.end)
         val rest =
             before + if (after.startsWith(' ') || after.startsWith('\t')) after.drop(1) else after
         return TextFieldValue(row.insertion + rest, TextRange(row.insertion.length + rest.length))
     }
-    return TextFieldValue(
-        before + row.insertion + after,
-        TextRange(word.start + row.insertion.length),
-    )
+    return replacing(word, row.insertion)
 }
+
+internal fun String.replacing(word: Word, text: String) =
+    TextFieldValue(replaceRange(word.start, word.end, text), TextRange(word.start + text.length))

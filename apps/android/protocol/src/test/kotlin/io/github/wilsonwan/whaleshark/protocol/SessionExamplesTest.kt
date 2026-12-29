@@ -421,8 +421,9 @@ class SessionExamplesTest {
                                     it.name == "fast" -> fields["fast"] ?: JsonPrimitive(false)
                                 value is EntityData.Session && it.name == "kept" ->
                                     fields["kept"] ?: JsonPrimitive(false)
-                                value is AgentCommand && it.name == "skill" ->
-                                    fields["skill"] ?: JsonPrimitive(false)
+                                value is AgentCommand &&
+                                    it.name in listOf("skill", "canInsertText") ->
+                                    fields[it.name] ?: JsonPrimitive(false)
                                 value is EntityData.Project &&
                                     it.name in listOf("apart", "withoutFolder", "archived") ->
                                     fields[it.name] ?: JsonPrimitive(false)
@@ -858,6 +859,7 @@ class SessionExamplesTest {
                 if (p.str("action") == "list") setupProviders(p.str("agent")) else null
             "sessions.commands" -> listCommands(session())
             "skills.list" -> listSkills(p.str("agent"), target())
+            "skills.read" -> readSkill(p.str("agent"), target(), p.str("name"))
             "terminals.list" -> if ("target" in p && "watch" in p) listTerminals(target()) else null
             "terminals.create" -> if ("job" in p) null else createTerminal(target(), size())
             "terminals.attach" -> attachTerminal(p.str("terminal"), p.num("transfer"))
@@ -1401,6 +1403,7 @@ class SessionExamplesTest {
                 "agents.setupStop",
                 "sessions.commands",
                 "skills.list",
+                "skills.read",
                 "files.list",
                 "files.read",
                 "files.search",
@@ -1802,6 +1805,7 @@ class SessionExamplesTest {
                                     "sessions.copy",
                                     "sessions.continueCli" -> "session"
                                     "sessions.suggestName" -> "title"
+                                    "skills.read" -> "text"
                                     "devices.openBuild",
                                     "devices.start",
                                     "devices.create",
@@ -2145,6 +2149,7 @@ class SessionExamplesTest {
                 "agents.setupProviders",
                 "sessions.commands",
                 "skills.list",
+                "skills.read",
                 "files.list",
                 "files.read",
                 "files.search",

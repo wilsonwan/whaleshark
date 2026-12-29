@@ -6,9 +6,13 @@ import {
   maxCommandNameLength,
   maxCommands,
   sessionsCommandsResultSchema,
+  skillsListResultSchema,
+  skillsReadParamsSchema,
+  skillsReadResultSchema,
 } from "./commands.ts";
 import { maxFrameLength } from "./frame.ts";
 import { encodeMessage } from "./messages.ts";
+import { maxMessageLength } from "./sessions.ts";
 
 const command = (fields: Record<string, unknown> = {}) => ({
   name: "review",
@@ -46,5 +50,40 @@ describe("a command", () => {
     expect(accepted({ name: "/review" })).toBe(false);
     expect(accepted({ name: "git:commit/all" })).toBe(true);
     expect(accepted({ name: "überprüfen" })).toBe(true);
+  });
+});
+
+describe("skill instructions", () => {
+  test("a list can offer a local skill without exposing its file or changing older entries", () => {
+    const local = command({ skill: true, canInsertText: true });
+    const other = command({ name: "other", skill: true });
+    expect(
+      skillsListResultSchema.parse({ skills: [{ ...local, path: "/file", text: "body" }, other] }),
+    ).toEqual({ skills: [local, other] });
+    expect(
+      agentCommandSchema.parse(command({ canInsertText: "yes" })).canInsertText,
+    ).toBeUndefined();
+  });
+
+  test("a read takes an exact command name and one target, never a path", () => {
+    const params = { agent: "pi", target: { project: "p" }, name: "skill:notes" };
+    expect(skillsReadParamsSchema.parse(params)).toEqual(params);
+    for (const change of [
+      { agent: "two words" },
+      { name: "/notes" },
+      { name: "two words" },
+      { target: { session: "s", project: "p" } },
+      { path: "SKILL.md" },
+    ]) {
+      expect(skillsReadParamsSchema.safeParse({ ...params, ...change }).success).toBe(false);
+    }
+  });
+
+  test("the text must fit a message by itself", () => {
+    const text = "🐋".repeat(maxMessageLength);
+    expect(skillsReadResultSchema.parse({ text })).toEqual({ text });
+    for (const unusable of ["", " \n\t", text + "x"]) {
+      expect(skillsReadResultSchema.safeParse({ text: unusable }).success).toBe(false);
+    }
   });
 });

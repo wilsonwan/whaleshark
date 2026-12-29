@@ -323,6 +323,7 @@ class FakeMachine(
     var setupStart: JsonObject? = null
     var setupProviders = emptyList<JsonObject>()
     var skills = buildJsonObject { put("skills", JsonArray(emptyList())) }
+    var skillTexts = emptyMap<String, String>()
     var commands = buildJsonObject {
         put("commands", JsonArray(emptyList()))
         put("known", false)
@@ -1533,6 +1534,10 @@ class FakeMachine(
                     }
                 )
             "skills.list" -> return ok(skills)
+            "skills.read" -> {
+                val text = skillTexts[params.string("name")] ?: return refused("not_found")
+                return ok(buildJsonObject { put("text", text) })
+            }
             "files.find" -> {
                 val (kind, value) = params.getValue("target").jsonObject.entries.single()
                 if (EntityKey(kind, value.jsonPrimitive.content) !in entries)

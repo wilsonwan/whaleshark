@@ -159,6 +159,7 @@ internal val announcedFeatures =
         "cancel-upload",
         "message-keys",
         "skills",
+        "skill-text",
     )
 
 internal val announcedWithApps = announcedFeatures + listOf("visualChecks", "mcp-apps")

@@ -44,7 +44,7 @@ import { faviconFeature, imageReadFeature } from "./images.ts";
 import { sessionPortsFeature } from "./ports.ts";
 import type { Hello } from "./messages.ts";
 import { scheduleDeliveryFeature } from "./schedules.ts";
-import { skillsFeature } from "./commands.ts";
+import { skillsFeature, skillTextFeature } from "./commands.ts";
 import { fileNamesFeature, fileViewsFeature } from "./files.ts";
 import { goingBackFeature, guardedEditsFeature } from "./going-back.ts";
 import {
@@ -278,6 +278,7 @@ export const supportedFeatures: readonly string[] = [
   projectPlacesFeature,
   projectRelocationFeature,
   skillsFeature,
+  skillTextFeature,
   projectChoicesFeature,
   projectRemovalCountFeature,
   folderCommandsFeature,
@@ -473,6 +474,7 @@ export const androidAppName = "whaleshark-android";
  * `project-relocation`: it checks a folder with `projects.missing` and accepts a replacement
  * with `projects.relocate`.
  * `skills`: it finds the skills of an agent before it starts with `skills.list`.
+ * `skill-text`: it offers local skill instructions as editable text with `skills.read`.
  * `folder-commands`: saves commands with `projects.setChoices` and runs one with `terminals.create`.
  * `command-pages`: a saved command has the address of its page in `page`.
  * `project-choices`: a project keeps the agent, model and permission mode of its new sessions and its
@@ -674,6 +676,7 @@ export const serverFeatures: readonly string[] = [
   projectPlacesFeature,
   projectRelocationFeature,
   skillsFeature,
+  skillTextFeature,
   projectChoicesFeature,
   projectRemovalCountFeature,
   folderCommandsFeature,

@@ -143,6 +143,7 @@ import io.github.wilsonwan.whaleshark.protocol.SHARED_PROJECTS
 import io.github.wilsonwan.whaleshark.protocol.SIDE_CHATS
 import io.github.wilsonwan.whaleshark.protocol.SIDE_CHAT_KEYS
 import io.github.wilsonwan.whaleshark.protocol.SKILLS
+import io.github.wilsonwan.whaleshark.protocol.SKILL_TEXT
 import io.github.wilsonwan.whaleshark.protocol.SPEECH_RECOMMENDATION
 import io.github.wilsonwan.whaleshark.protocol.START_ANEW
 import io.github.wilsonwan.whaleshark.protocol.SUGGEST_NAME
@@ -364,6 +365,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         CANCEL_UPLOAD,
         MESSAGE_KEYS,
         SKILLS,
+        SKILL_TEXT,
         visuals?.let { VisualChecks.FEATURE },
         MCP_APPS.takeIf { visuals?.supportsMcpApps == true },
     )

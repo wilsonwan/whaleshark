@@ -123,7 +123,7 @@ internal fun List<NamedByTitle>.wordIn(value: TextFieldValue): Word? {
             query.startsWith(it) && query.getOrNull(it.length)?.space() == true
         }
     }
-    return if (isWhole) null else Word(start, caret, query, false)
+    return if (isWhole) null else Word(start, caret, query, '@')
 }
 
 /** How well a title fits: 0 when it begins with the words, 1 when a word in it does, 2 within. */

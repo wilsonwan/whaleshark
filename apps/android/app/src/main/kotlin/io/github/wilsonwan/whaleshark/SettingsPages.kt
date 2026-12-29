@@ -156,6 +156,7 @@ internal fun ServerPage(
     back: (() -> Unit)?,
     forAll: Boolean = false,
     actions: List<HeaderAction> = emptyList(),
+    onPhone: @Composable () -> Unit = {},
     content: @Composable ColumnScope.(SettingsTargets) -> Unit,
 ) {
     var one by rememberSaveable { mutableStateOf(!forAll) }
@@ -214,6 +215,7 @@ internal fun ServerPage(
                     )
                 }
             }
+            onPhone()
         }
     }
 }
@@ -290,8 +292,27 @@ internal fun NewSessionsPage(
             confirmButton = { Action("OK", "api-interrupted") { interrupted = null } },
         )
     }
-    ServerPage("Sessions", "new-sessions", machine, machines, pick, back, forAll = true) { targets
-        ->
+    val phone = LocalPhoneSettings.current
+    ServerPage(
+        "Sessions",
+        "new-sessions",
+        machine,
+        machines,
+        pick,
+        back,
+        forAll = true,
+        onPhone = {
+            Group("Messages", "On this phone")
+            SwitchRow(
+                "Show skills in slash suggestions",
+                "show-skills-in-slash",
+                phone.showSkillsInSlash,
+                "When off, use + → Skills to invoke a skill or type : to insert its text.",
+            ) {
+                phone.showSkillsInSlash(it)
+            }
+        },
+    ) { targets ->
         val sessions = targets.sessions
         val settings = targets.settings
         val enabled = targets.enabled
@@ -355,7 +376,6 @@ internal fun NewSessionsPage(
             }
         }
         if (targets.targets.any { it.sharesSettings }) {
-            val phone = LocalPhoneSettings.current
             Group("Sending")
             PickRow(
                 "Messages while the agent works",

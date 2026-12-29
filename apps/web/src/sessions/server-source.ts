@@ -71,6 +71,7 @@ import {
   sessionsStopSubagentParamsSchema,
   archiveAfterMergeFeature,
   quickRepliesFeature,
+  skillTextFeature,
   usageChoiceFeature,
   deleteSessionWorktreeFeature,
   gitTextRulesFeature,
@@ -1576,7 +1577,8 @@ export function createServerSource(
     const outcome = await ask(method, params, timeoutMs === undefined ? undefined : { timeoutMs });
     return outcome.outcome === "result"
       ? ok(value(outcome.result))
-      : (method === "sessions.continueCli" ||
+      : (method === "skills.read" ||
+            method === "sessions.continueCli" ||
             method === "sessions.switchAgent" ||
             method === "sessions.suggestName" ||
             method === "usage.report" ||
@@ -2105,6 +2107,10 @@ export function createServerSource(
           ),
     listCommands: (session) => call("sessions.commands", { session }, (result) => result),
     listSkills: (agent, target) => call("skills.list", { agent, target }, (result) => result),
+    readSkill: (agent, target, name) =>
+      announces(skillTextFeature)
+        ? call("skills.read", { agent, target, name }, (result) => result)
+        : Promise.resolve(failed("This server cannot insert skill text.", errorCode.unsupported)),
     findFiles: (target, query) => call("files.find", { target, query }, (result) => result),
     upload: async (name, bytes, signal, asFile) => {
       const size = "size" in bytes ? bytes.size : bytes.byteLength;

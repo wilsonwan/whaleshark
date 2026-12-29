@@ -542,7 +542,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
                 remember({ draft: next });
               }
               inputs.update({
-                ...(source.forMachine && { text: next }),
+                ...(source.forMachine ? { text: next } : { insertion: undefined }),
                 chips: files ?? inputs.read().chips,
                 failure: null,
               });

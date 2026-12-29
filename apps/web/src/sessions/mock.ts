@@ -116,7 +116,13 @@ import {
 } from "./mock-folders";
 import { moved } from "../ui/reorder";
 import { putBack, removedFrom, type Removed } from "./queue-order";
-import { mockUploads, sampleCommands, sampleMatches, sampleSkills } from "./mock-inputs";
+import {
+  mockUploads,
+  sampleCommands,
+  sampleMatches,
+  sampleSkills,
+  sampleSkillText,
+} from "./mock-inputs";
 import { placesWithin, type SearchInside } from "./conversation-search";
 import { moving, type ContextFigure, type Project, type Session, type SessionState } from "./model";
 import {
@@ -1004,6 +1010,14 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   const listSkills: SessionSource["listSkills"] = async (id) => {
     const agent = agents.find((entry) => entry.id === id);
     return ok({ skills: agent?.capabilities.commands ? sampleSkills : [] });
+  };
+
+  const readSkill: SessionSource["readSkill"] = async (id, target, name) => {
+    const listed = await listSkills(id, target);
+    const text = sampleSkillText.get(name);
+    return text && listed.ok && listed.value.skills.some((skill) => skill.name === name)
+      ? ok({ text })
+      : failed("This skill is no longer available.", errorCode.notFound);
   };
 
   const findFiles: SessionSource["findFiles"] = async (target, query) => {
@@ -2183,6 +2197,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     },
     listCommands,
     listSkills,
+    readSkill,
     findFiles,
     upload: uploads.upload,
     uploadRecording: uploads.uploadRecording,

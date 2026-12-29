@@ -2,8 +2,12 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import io.github.wilsonwan.whaleshark.protocol.Attachment
+import io.github.wilsonwan.whaleshark.protocol.AttachmentKind
+import io.github.wilsonwan.whaleshark.protocol.FileTarget
 import io.github.wilsonwan.whaleshark.protocol.QUOTE_PLACES
 import io.github.wilsonwan.whaleshark.protocol.SKILLS
+import io.github.wilsonwan.whaleshark.protocol.SKILL_TEXT
 import io.github.wilsonwan.whaleshark.saved.SavedPrompt
 import io.github.wilsonwan.whaleshark.sessions.*
 import kotlinx.coroutines.delay
@@ -24,16 +28,18 @@ internal fun commandReply(vararg names: String) = buildJsonObject {
     }
 }
 
-internal fun skillReply(vararg names: String) = buildJsonObject {
-    putJsonArray("skills") {
-        for (name in names) addJsonObject {
-            put("name", name)
-            put("hint", null as String?)
-            put("description", "About $name")
-            put("skill", true)
+internal fun skillReply(vararg names: String, readable: Set<String> = emptySet()) =
+    buildJsonObject {
+        putJsonArray("skills") {
+            for (name in names) addJsonObject {
+                put("name", name)
+                put("hint", null as String?)
+                put("description", "About $name")
+                put("skill", true)
+                if (name in readable) put("canInsertText", true)
+            }
         }
     }
-}
 
 internal fun fileReply(vararg names: String, complete: Boolean = true) = buildJsonObject {
     put("complete", complete)
@@ -57,6 +63,7 @@ class MessageInputTest {
         skills: Boolean = false,
         quotes: Boolean = false,
         agent: String = "fake",
+        insert: Boolean = false,
     ) {
         val entities =
             if (projects)
@@ -71,6 +78,7 @@ class MessageInputTest {
         if (agent != "fake") fake.agents = catalogue(capable(agent, "commands"))
         if (commands) fake.capabilities("commands")
         if (skills) fake.features = listOf(SKILLS)
+        if (insert) fake.features = listOf(SKILLS, SKILL_TEXT)
         if (quotes) fake.features = listOf(QUOTE_PLACES)
         fake.connect()
         worker = ComposerRulesTest.PausableWorker(StandardTestDispatcher(testScheduler))
@@ -91,6 +99,293 @@ class MessageInputTest {
 
     private fun edit(text: String, selection: TextRange = TextRange(text.length)) =
         field.change(TextFieldValue(text, selection))
+
+    @Test
+    fun aColonAtAWordStartListsOnlyReadableSkillsAndRanksBeforeLimiting() = runTest {
+        open(insert = true)
+        val names = List(55) { "more$it" } + listOf("Recheck", "REview")
+        fake.skills = skillReply("remote", *names.toTypedArray(), readable = names.toSet())
+        fake.commands = commandReply("rerun")
+        field.prompts = listOf(SavedPrompt("1", "Release", "Write the notes"))
+        for (text in listOf("meet 12:30", "host:443", "x:re", "https://desk", "end :re ")) {
+            edit(text)
+            testScheduler.runCurrent()
+            assertNull(field.suggestions)
+        }
+        assertTrue(fake.params("skills.list").isEmpty())
+        edit("please\u00a0:")
+        testScheduler.runCurrent()
+        assertEquals(50, shown.rows.size)
+        edit("please\u00a0:rE")
+        assertEquals(listOf("Recheck", "REview") + names.take(48), shown.rows.map { it.label })
+        assertEquals("About Recheck", shown.rows.first().about)
+        assertTrue(shown.insertOnly)
+        edit(":remote")
+        assertEquals("No skills to insert.", shown.message)
+        assertNull(shown.failure)
+        assertTrue(fake.params("skills.read").isEmpty())
+    }
+
+    @Test
+    fun theSkillBodyIsOneUndoableEditThatKeepsAttachmentsAndQuotes() = runTest {
+        open(insert = true)
+        val name = "skill:brief"
+        val body = "# Plan\n  - Check the change\n\nKeep the result."
+        fake.skills = skillReply(name, readable = setOf(name))
+        fake.skillTexts = mapOf(name to body)
+        val attachment = Attachment("photo", AttachmentKind.IMAGE, "sea.png", 10, "image/png")
+        val quote = Excerpt(ExcerptKind.QUOTE, "Answer", "First")
+        owner.composer!!.draft = Draft(attachments = listOf(attachment), excerpts = listOf(quote))
+        edit("Before :brief after", TextRange(9))
+        testScheduler.runCurrent()
+        val before = field.draft
+        val chip = before.chips.single()
+        field.pick(shown, shown.rows.single())
+        assertTrue(shown.loading)
+        testScheduler.runCurrent()
+        assertEquals(
+            buildJsonObject {
+                put("agent", "fake")
+                put("name", name)
+                putJsonObject("target") { put("session", "s") }
+            },
+            fake.params("skills.read").single(),
+        )
+        assertEquals(TextFieldValue("Before $body after", TextRange(7 + body.length)), field.value)
+        assertSame(chip, field.draft.chips.single())
+        assertEquals(listOf(quote), field.draft.excerpts)
+        assertEquals(field.draft.message, savedText(field.draft.saved().encode()).draft().message)
+        assertTrue(field.focused)
+        assertNull(field.suggestions)
+        assertTrue(fake.params("sessions.send").isEmpty())
+        assertTrue(field.undoInsertion())
+        assertSame(before, field.draft)
+        assertEquals(TextRange(9), field.value.selection)
+        assertFalse(field.undoInsertion())
+    }
+
+    @Test
+    fun aDisabledOrUnmatchedSkillCanNeverSupplyAnInsertion() = runTest {
+        open(agent = "codex", insert = true)
+        fake.skills = skillReply("local", "disabled", readable = setOf("disabled", "local"))
+        fake.commands = buildJsonObject {
+            put("known", true)
+            put("commands", skillReply("remote", "local").getValue("skills"))
+        }
+        edit(":")
+        testScheduler.runCurrent()
+        assertEquals("local", shown.rows.single().label)
+        edit("/")
+        testScheduler.runCurrent()
+        assertEquals(listOf("/local", "/remote"), shown.rows.map { it.label })
+        assertNull(shown.rows.last().textSkill)
+        field.pick(shown, shown.rows.last())
+        assertEquals("/remote ", field.draft.text)
+        assertTrue(fake.params("skills.read").isEmpty())
+    }
+
+    @Test
+    fun hidingSkillsRestoresShadowedCommandsButTheMenuAndColonStillFindSkills() = runTest {
+        open(insert = true)
+        fake.skills = skillReply("same", readable = setOf("same"))
+        val direct = commandReply("same", "test").getValue("commands").jsonArray
+        val reported = skillReply("reported").getValue("skills").jsonArray
+        fake.commands = commandReply().changed { put("commands", JsonArray(direct + reported)) }
+        field.prompts = listOf(SavedPrompt("1", "Plan", "Outline"))
+        edit("/")
+        testScheduler.runCurrent()
+        val all = listOf("/same", "/reported", "Plan", "/test")
+        assertEquals(all, shown.rows.map { it.label })
+        assertEquals(SuggestionKind.SKILL, shown.rows.first().kind)
+        field.showSkillsInSlash = false
+        assertEquals(listOf("Plan", "/same", "/test"), shown.rows.map { it.label })
+        assertEquals(SuggestionKind.COMMAND, shown.rows[1].kind)
+        field.showSkillsInSlash = true
+        assertEquals(all, shown.rows.map { it.label })
+        field.showSkillsInSlash = false
+        edit(":")
+        testScheduler.runCurrent()
+        assertEquals("same", shown.rows.single().label)
+        edit("")
+        field.begin('/')
+        testScheduler.runCurrent()
+        assertEquals(all, shown.rows.map { it.label })
+        edit("/sa")
+        field.pick(shown, shown.rows.single())
+        assertEquals("/same ", field.draft.text)
+        edit("/")
+        testScheduler.runCurrent()
+        assertEquals(listOf("Plan", "/same", "/test"), shown.rows.map { it.label })
+    }
+
+    @Test
+    fun anOlderServerKeepsColonsPlainAndSlashesInvocable() = runTest {
+        open(skills = true)
+        fake.skills = skillReply("plan", readable = setOf("plan"))
+        edit(":plan")
+        testScheduler.runCurrent()
+        assertNull(field.suggestions)
+        assertTrue(fake.params("skills.list").isEmpty())
+        edit("/plan")
+        testScheduler.runCurrent()
+        assertNull(shown.rows.single().textSkill)
+        field.pick(shown, shown.rows.single())
+        assertEquals("/plan ", field.draft.text)
+        val refused =
+            owner.actions.skillText(
+                checkNotNull(owner.connection),
+                "fake",
+                FileTarget.Session("s"),
+                "plan",
+            )
+        assertEquals("unsupported", (refused as SessionResult.Failure).code)
+        assertTrue(fake.params("skills.read").isEmpty())
+    }
+
+    @Test
+    fun listingAndReadingFailuresCanBeRetriedOrDismissedWithoutLosingTheDraft() = runTest {
+        open(insert = true)
+        fake.skills = skillReply("notes", readable = setOf("notes"))
+        fake.failNext("skills.list", "permission_denied", "Cannot list skills.")
+        edit("Try :n now", TextRange(6))
+        val before = field.draft
+        testScheduler.runCurrent()
+        assertEquals("Cannot list skills.", shown.failure)
+        field.retry(shown)
+        testScheduler.runCurrent()
+        fake.failNext("skills.read", "not_found", "This skill is gone.")
+        field.pick(shown, shown.rows.single())
+        testScheduler.runCurrent()
+        assertEquals("This skill is gone.", shown.failure)
+        assertSame(before, field.draft)
+        assertEquals(TextRange(6), field.value.selection)
+        val stale = shown
+        field.dismiss()
+        field.retry(stale)
+        testScheduler.runCurrent()
+        assertNull(field.suggestions)
+        assertSame(before, field.draft)
+        assertEquals(1, fake.params("skills.read").size)
+        edit("Try :n now", TextRange(5))
+        testScheduler.runCurrent()
+        field.pick(shown, shown.rows.single())
+        testScheduler.runCurrent()
+        assertNotNull(shown.failure)
+        fake.skillTexts = mapOf("notes" to "Use paragraphs.")
+        field.retry(shown)
+        testScheduler.runCurrent()
+        assertEquals("Try Use paragraphs. now", field.draft.text)
+        assertNull(field.suggestions)
+    }
+
+    @Test
+    fun theCompleteMessageIncludingQuotesMustFitWithoutCuttingTheBody() = runTest {
+        open(insert = true)
+        fake.skills = skillReply("plan", readable = setOf("plan"))
+        val body = "🐋".repeat(99998)
+        fake.skillTexts = mapOf("plan" to body)
+        edit(":a x", TextRange(2))
+        testScheduler.runCurrent()
+        field.pick(shown, shown.rows.single())
+        testScheduler.runCurrent()
+        assertEquals(TextFieldValue("$body x", TextRange(body.length)), field.value)
+        edit(":a xx", TextRange(2))
+        testScheduler.runCurrent()
+        val before = field.draft
+        field.pick(shown, shown.rows.single())
+        testScheduler.runCurrent()
+        assertSame(before, field.draft)
+        assertNull(field.draft.attempted)
+        assertTrue(shown.failure.orEmpty().contains("100,000"))
+        field.dismiss()
+        owner.composer!!.ask(Excerpt(ExcerptKind.QUOTE, "Answer", "First"))
+        edit(":a x", TextRange(2))
+        testScheduler.runCurrent()
+        val quoted = field.draft
+        field.pick(shown, shown.rows.single())
+        testScheduler.runCurrent()
+        assertSame(quoted, field.draft)
+        assertTrue(shown.failure.orEmpty().contains("100,000"))
+    }
+
+    @Test
+    fun aLateSkillCannotReplaceALaterEditSelectionOrChoice() = runTest {
+        for (action in listOf("dismiss", "text", "selection", "choice", "quote", "blur")) {
+            open(insert = true)
+            fake.skills = skillReply("plan", "plot", readable = setOf("plan", "plot"))
+            fake.skillTexts = mapOf("plan" to "First", "plot" to "Second")
+            edit("Use :pl now", TextRange(7))
+            testScheduler.runCurrent()
+            val gate = fake.hold("skills.read")
+            field.pick(shown, shown.rows.first())
+            testScheduler.runCurrent()
+            assertTrue(shown.loading)
+            assertEquals(1, fake.params("skills.read").size)
+            when (action) {
+                "dismiss" -> field.dismiss()
+                "text" -> edit("Use :pl later", TextRange(7))
+                "selection" -> edit("Use :pl now", TextRange(6))
+                "choice" -> {
+                    edit("Use :pl now", TextRange(6))
+                    testScheduler.runCurrent()
+                    field.pick(shown, shown.rows.last())
+                }
+                "quote" -> owner.composer!!.ask(Excerpt(ExcerptKind.QUOTE, "Answer", "First"))
+                "blur" -> field.focus(false)
+            }
+            gate.complete(Unit)
+            testScheduler.runCurrent()
+            val expected =
+                when (action) {
+                    "text" -> "Use :pl later"
+                    "choice" -> "Use Second now"
+                    else -> "Use :pl now"
+                }
+            assertEquals(action, expected, field.draft.text)
+            if (action == "selection") assertEquals(TextRange(6), field.value.selection)
+            if (action == "quote") assertEquals(1, field.draft.excerpts.size)
+            assertTrue(fake.params("sessions.send").isEmpty())
+        }
+    }
+
+    @Test
+    fun aSkillReadBelongsToOneSessionAgentProjectAndConnection() = runTest {
+        for (action in listOf("session", "agent", "project", "restart", "connection", "machine")) {
+            open(insert = true)
+            fake.skills = skillReply("plan", readable = setOf("plan"))
+            fake.skillTexts = mapOf("plan" to "Late")
+            if (action == "project") {
+                owner.newSession.open("p")
+                testScheduler.runCurrent()
+                field = owner.newSession.input
+                field.focus(true)
+            }
+            edit(":p")
+            testScheduler.runCurrent()
+            val gate = fake.hold("skills.read")
+            field.pick(shown, shown.rows.single())
+            testScheduler.runCurrent()
+            val request = fake.params("skills.read").single()
+            when (action) {
+                "session" -> owner.selected.value = "other"
+                "agent" -> fake.change(FakeMachine.session("s", agent = "other"))
+                "project" -> {
+                    assertEquals(buildJsonObject { put("project", "p") }, request["target"])
+                    owner.newSession.chooseProject("b")
+                }
+                "restart" -> fake.restart()
+                "connection" -> {
+                    fake.drop()
+                    fake.connect()
+                }
+                "machine" -> owner.cancel()
+            }
+            gate.complete(Unit)
+            testScheduler.runCurrent()
+            assertEquals(action, ":p", field.draft.text)
+            assertTrue(fake.params("sessions.send").isEmpty())
+        }
+    }
 
     @Test
     fun codexUsesDiskSkillsOnlyUntilItReportsItsList() = runTest {
