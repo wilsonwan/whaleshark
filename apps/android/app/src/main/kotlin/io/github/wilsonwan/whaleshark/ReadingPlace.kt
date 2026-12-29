@@ -41,6 +41,7 @@ private val movingKinds =
         RowPart.THREADS,
         RowPart.CARD,
         RowPart.MADE,
+        RowPart.SUGGESTED,
         ItemContent.Threads::class,
     )
 

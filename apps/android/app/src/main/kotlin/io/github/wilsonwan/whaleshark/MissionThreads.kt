@@ -83,7 +83,7 @@ internal class MissionThread(
     /** What the coordinator asks about it. */
     val asks: List<MissionAsk>,
     /** Null for a thread at rest that the server does not list any more. */
-    listed: EntityData.MissionThread?,
+    private val listed: EntityData.MissionThread?,
     /** Whether a pause cut off its own session, which did nothing since. */
     private val isCutOff: Boolean = false,
 ) {
@@ -120,6 +120,15 @@ internal class MissionThread(
 
     val state = listed?.shownState ?: workedOut
 
+    private val isPutAway = own == null && state == ThreadState.ARCHIVED
+
+    /** Whether it is a suggestion, a planned part, or one that waits in line or was put away. */
+    val isNotStarted =
+        own == null && (state == ThreadState.SUGGESTED || state == ThreadState.QUEUED || isPutAway)
+
+    /** One line of the server about it, or why it could not start. */
+    val about = listed?.about?.ifBlank { null }
+
     val keepsAsks = workedOut == ThreadState.WAITING || workedOut == ThreadState.REVIEW
 
     val group =
@@ -141,7 +150,18 @@ internal class MissionThread(
     /** What stands below its name, or null when there is nothing to say. */
     fun line(): Status? {
         if (state == ThreadState.RESOLVED) return null
-        if (state == ThreadState.QUEUED) return Status(STARTS_LATER, ColorTokens.textMuted)
+        val suggestion = listed?.suggestion
+        if (state == ThreadState.QUEUED)
+            return Status(
+                if (suggestion.isStarting) "Starting" else STARTS_LATER,
+                ColorTokens.textMuted,
+            )
+        if (isPutAway) return Status(PUT_AWAY_LINE, ColorTokens.textMuted)
+        if (state == ThreadState.SUGGESTED && about != null)
+            return Status(
+                about.oneLine(),
+                if (suggestion?.failed == true) ColorTokens.statusError else ColorTokens.textMuted,
+            )
         val asks = requests.firstOrNull()?.session ?: asking.firstOrNull()
         val words =
             session?.line?.text?.oneLine()?.ifBlank { null }
@@ -175,7 +195,7 @@ internal class MissionThread(
 }
 
 internal class MissionThreads(
-    /** In the order of the plan. */
+    /** In the order of the plan, and then those that were put away. */
     val threads: List<MissionThread>,
     /** The session of the coordinator while it asks for something. */
     val coordinator: ThreadSession?,
@@ -238,6 +258,12 @@ internal fun missionThreads(detail: MissionDetail, directory: DirectorySnapshot)
                 own in cutOff,
             )
         }
+    val putAway =
+        directory.entities.values.mapNotNull { entity ->
+            val thread = entity.data as? EntityData.MissionThread
+            if (thread?.isPutAwayFrom(mission) != true || entity.id in parts) null
+            else MissionThread(thread.part(entity.id), null, null, emptyList(), emptyList(), thread)
+        }
     val others =
         byPart
             .filterKeys { it !in parts }
@@ -245,12 +271,19 @@ internal fun missionThreads(detail: MissionDetail, directory: DirectorySnapshot)
             .sortedWith(oldestFirst)
     val coordinator = directory.mission(mission)?.session ?: detail.mission.session
     return MissionThreads(
-        threads,
+        threads + putAway,
         others.find { it.id == coordinator },
         others.filter { it.id != coordinator },
         asks[null].orEmpty(),
     )
 }
+
+/** The project itself leaves out a suggestion that was put away. */
+private fun EntityData.MissionThread.isPutAwayFrom(id: String) =
+    mission == id && session == null && state == MissionThreadState.ARCHIVED
+
+private fun EntityData.MissionThread.part(id: String) =
+    MissionPart(id, title, PartState.NEXT, "", null, emptyList(), since)
 
 /** What the list draws by itself. The key stays while it moves to another group. */
 internal sealed interface ThreadItem {

@@ -159,6 +159,7 @@ internal class MachineSessions(
     val projectUsage = ProjectUsage(this)
     val cards = CardBook(this, keptCards)
     val library = LibraryBook(this)
+    val suggestions = SuggestionActs(this)
     val rowActions = RowActions(this)
     val identity = IdentityChange(this)
     val serverSettings = ServerSettings(this)

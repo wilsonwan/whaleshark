@@ -435,6 +435,8 @@ class MissionThreadsTest {
         session: String? = OWN,
         title: String = "Now",
         mission: String = SHOP,
+        about: String = "",
+        suggestion: ThreadSuggestion? = null,
     ) =
         "pay" to
             EntityData.MissionThread(
@@ -443,11 +445,12 @@ class MissionThreadsTest {
                 state,
                 1,
                 session,
-                "",
+                about,
                 "coordinator",
                 null,
                 null,
                 1,
+                suggestion,
             )
 
     @Test
@@ -475,6 +478,13 @@ class MissionThreadsTest {
         val queued = thread(part(session = null), listed(MissionThreadState.QUEUED, null))
         assertEquals(ThreadState.QUEUED, queued.state)
         assertEquals("Starts when there is room", queued.line()?.words)
+        val begins = ThreadSuggestion("l1", starting = true)
+        val starting =
+            thread(
+                part(session = null),
+                listed(MissionThreadState.QUEUED, null, suggestion = begins),
+            )
+        assertEquals("Starting", starting.line()?.words)
         val other = listed(MissionThreadState.WAITING, mission = "another")
         assertEquals("of another project", IDLE, thread(part(), rests, other).group)
         assertEquals("Part pay", thread(part(), rests).title)
@@ -489,6 +499,44 @@ class MissionThreadsTest {
             assertEquals(RESOLVED, row.group)
             assertNull(row.own)
         }
+    }
+
+    @Test
+    fun aSuggestionSaysWhatItIsAboutOrWhyItDidNotStart() {
+        val next = part(state = PartState.NEXT, session = null, note = "After the cart")
+        fun line(about: String, failed: Boolean = false) =
+            thread(
+                    next,
+                    listed(
+                        MissionThreadState.SUGGESTED,
+                        null,
+                        about = about,
+                        suggestion = ThreadSuggestion("l1", failed = failed),
+                    ),
+                )
+                .line()
+        assertEquals("Takes cards", line("Takes cards")?.words)
+        assertEquals("After the cart", line("")?.words)
+        val failed = line("The folder is gone.", failed = true)
+        assertEquals("The folder is gone.", failed?.words)
+        assertEquals(ColorTokens.statusError, failed?.color)
+    }
+
+    @Test
+    fun aSuggestionThatWasPutAwayStandsUnderArchived() {
+        val away = listed(MissionThreadState.ARCHIVED, null)
+        val section = sections(emptyList(), emptyList(), away).single()
+        assertEquals(ARCHIVED, section.group)
+        val thread = missionThreads(detail(emptyList()), snapshot(away)).threads.single()
+        assertEquals("Put away", thread.line()?.words)
+        assertTrue(thread.isNotStarted)
+        val elsewhere = listed(MissionThreadState.ARCHIVED, null, mission = "another")
+        val began = listed(MissionThreadState.ARCHIVED)
+        for (other in
+            listOf(elsewhere, began, listed(MissionThreadState.SUGGESTED, null))) assertTrue(
+            sections(emptyList(), emptyList(), other).isEmpty()
+        )
+        assertEquals(1, missionThreads(detail(listOf(part())), snapshot(away)).threads.size)
     }
 
     @Test

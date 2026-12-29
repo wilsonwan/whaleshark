@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.selected
+import io.github.wilsonwan.whaleshark.protocol.ThreadMention
 
 /** What the row of a thread shows and offers. A row is drawn again only when this changes. */
 @Immutable
@@ -29,6 +30,8 @@ internal data class ThreadFacts(
     val opens: String?,
     /** Whether its conversation is open beside the list. */
     val isOpen: Boolean,
+    /** The thread while it has not started, for its task that a press opens. */
+    val planned: ThreadMention?,
     val title: String,
     val state: ThreadState,
     val unread: Boolean,
@@ -65,6 +68,9 @@ internal fun MissionView.facts(thread: MissionThread): ThreadFacts {
         thread.id,
         thread.own?.takeIf { session(it) != null },
         thread.own != null && thread.own == doors.pane?.session,
+        ThreadMention(thread.id, null, thread.title, thread.about).takeIf {
+            suggestions?.starts == true && thread.isNotStarted
+        },
         thread.title,
         thread.state,
         thread.unread,
@@ -86,6 +92,7 @@ internal fun MissionView.facts(thread: MissionThread): ThreadFacts {
 internal class ThreadRowActs(
     val swipes: Swipes,
     val open: (session: String) -> Unit,
+    val read: (ThreadMention) -> Unit,
     val choose: (thread: String, ThreadAct) -> Unit,
     val showMenu: (thread: String) -> Unit,
 )
@@ -97,13 +104,16 @@ internal fun rememberThreadRowActs(
     list: LazyListState,
     menu: ThreadMenuPlace,
     open: (session: String) -> Unit,
+    read: (ThreadMention) -> Unit,
 ): ThreadRowActs {
     val swipes = rememberSwipes(list)
     val opens by rememberUpdatedState(open)
+    val reads by rememberUpdatedState(read)
     return remember(machine, mission, swipes, menu) {
         ThreadRowActs(
             swipes,
             { opens(it) },
+            { reads(it) },
             { thread, act ->
                 if (act == ThreadAct.RENAME) menu.open(thread, ThreadMenuStep.RENAME)
                 else machine.missions.threads.act(act, mission, thread)
@@ -157,17 +167,25 @@ internal fun ThreadSwipe(
         },
     ) { openedOr ->
         val session = facts.opens
+        val planned = facts.planned
         val presses =
-            if (session == null && !facts.hasMenu) Modifier
+            if (session == null && planned == null && !facts.hasMenu) Modifier
             else
                 Modifier.combinedClickable(
                     role = Role.Button,
+                    onClickLabel = "Read the task".takeIf { planned != null },
                     onLongClickLabel = OPEN_THREAD_MENU.takeIf { facts.hasMenu },
                     // Without an action, a hold would open the thread like a press.
                     onLongClick = { if (facts.hasMenu) acts.showMenu(id) },
                     hapticFeedbackEnabled = facts.hasMenu,
                     onClick = {
-                        openedOr { if (session != null) acts.open(session) else acts.showMenu(id) }
+                        openedOr {
+                            when {
+                                planned != null -> acts.read(planned)
+                                session != null -> acts.open(session)
+                                else -> acts.showMenu(id)
+                            }
+                        }
                     },
                 )
         row(

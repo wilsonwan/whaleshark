@@ -22,6 +22,8 @@ internal data class ChatView(
     val boundary: Long? = null,
     /** Whether the chat with a coordinator shows what it thinks and does. */
     val steps: Boolean = true,
+    /** Whether messages after the last loaded one are missing. */
+    val newer: Boolean = false,
 )
 
 private const val LONG_PAUSE = 3_600_000L
@@ -49,6 +51,7 @@ internal fun List<ConversationRow>.asChat(
         .opened(view)
         .withMarks(view, timed(view), whole)
         .withNews(view.opened)
+        .withLaterCards(this, view)
 }
 
 /** The rows of the conversation of a thread, whose tasks are from the session [coordinator]. */
@@ -122,7 +125,8 @@ private fun List<ConversationRow>.firstNew(view: ChatView): ConversationRow? {
     val seen = view.seen ?: return null
     if (view.older && (view.boundary ?: Long.MAX_VALUE) > seen + 1) return null
     return firstOrNull {
-        it.item.seq > seen && (it.isSentence || it.isNews || it.threads != null)
+        val isCard = it.part == RowPart.SUGGESTED
+        it.item.seq > seen && (it.isSentence || it.isNews || it.threads != null || isCard)
     }
 }
 

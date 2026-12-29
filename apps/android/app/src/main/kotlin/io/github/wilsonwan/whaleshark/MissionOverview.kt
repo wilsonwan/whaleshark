@@ -114,6 +114,7 @@ internal class MissionView(
     /** The sessions of each thread that are not archived. */
     val members: Map<String, List<EntityData.Session>>,
     val files: LibraryHost? = null,
+    val suggestions: ChatSuggestions? = null,
 ) {
     val id
         get() = desk.id
@@ -147,6 +148,11 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
     val inFiles = tab == MissionTab.FILES
     KeepLibrary(sessions, id, files != null && (inFiles || (row?.library?.files ?: 0) > 0))
     if (sessions != null) DisposableEffect(sessions, id) { onDispose(sessions.missions.open(id)) }
+    if (sessions != null) ReturnToTask(sessions, overviewPlace(id))
+    val suggestions = sessions?.let {
+        rememberSuggestions(it, id, overviewPlace(id), doors.session)
+    }
+    if (suggestions != null) SuggestionReader(suggestions)
     val own = row?.let { ownChoices(source, id, it) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val visible = lifecycle.currentStateAsState().value == Lifecycle.State.RESUMED
@@ -195,7 +201,10 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
             return@Page
         }
         val menu = rememberThreadMenu()
-        val rows = rememberThreadRowActs(sessions, id, threads.list, menu, doors.session)
+        val rows =
+            rememberThreadRowActs(sessions, id, threads.list, menu, doors.session) {
+                suggestions?.read(it)
+            }
         val members = remember(source.directory, id) { source.directory.threadMembers(id) }
         val view =
             MissionView(
@@ -210,6 +219,7 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
                 rows,
                 members,
                 files?.host,
+                suggestions,
             )
         val archived = row.archivedAt != null
         val ownList = if (inFiles) files?.trail?.list else threads.list
@@ -232,6 +242,7 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
         ThreadFailure(acts)
         LearnsTitleApi(sessions, source.connected) { acts.apiReady = it }
         ThreadMenu(sessions, id, menu, marksRead = true, doors.session)
+        if (suggestions != null && suggestions.reading == null) SuggestionOutcome(suggestions)
         LazyColumn(
             Modifier.weight(1f)
                 .fillMaxWidth()

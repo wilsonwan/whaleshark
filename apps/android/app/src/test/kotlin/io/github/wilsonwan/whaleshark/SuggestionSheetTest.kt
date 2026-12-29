@@ -1,0 +1,402 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.part
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+import org.robolectric.RuntimeEnvironment
+
+/** The sheet with the task of a suggested thread. */
+class SuggestionSheetTest : SuggestionFixture() {
+    private val task = "Build The cart."
+
+    private suspend fun TestScope.sheet(
+        prepare: suspend FakeMachine.() -> Unit = { suggestions() }
+    ) =
+        shop(prepare = prepare).also {
+            openChat()
+            press("suggestion-${id("cart")}")
+            tag("suggestion-sheet").assertExists()
+        }
+
+    private fun reads(text: String) = tag("suggestion-task").assertTextEquals(text)
+
+    private fun TestScope.write(text: String) {
+        if (!shows("suggestion-field")) press("change-task")
+        tag("suggestion-field").performTextReplacement(text)
+        settle()
+    }
+
+    private fun written(text: String) = tag("suggestion-field").assert(hasText(text))
+
+    private fun FakeMachine.tasks() =
+        sent("changeTask").map { it.getValue("task").jsonPrimitive.content }
+
+    @Test
+    fun theWholeTaskIsRead() = runTest {
+        val long = "First line\n\n" + "A sentence of the task. ".repeat(100)
+        sheet { suggestions(planned(cart, long), planned(pay)) }
+        reads(long)
+        compose
+            .onNode(
+                hasText("Keeps what the person wants to buy.") and hasTestTag("suggestion-about")
+            )
+            .assertExists()
+        for (button in listOf("start-suggestion", "change-task", "put-away")) tag(button)
+            .assertIsDisplayed()
+            .assertIsEnabled()
+        press("close-suggestion")
+        gone("suggestion-sheet")
+    }
+
+    @Test
+    fun aThreadWithoutATaskSaysSo() = runTest {
+        sheet { suggestions(planned(cart, "")) }
+        assertTrue(has(NO_TASK))
+        press("change-task")
+        written("")
+        tag("save-task").assertIsNotEnabled()
+        tag("start-suggestion").assertIsEnabled()
+    }
+
+    @Test
+    fun readingThatTakesLongOrFailsSaysSo() = runTest {
+        lateinit var held: CompletableDeferred<Unit>
+        val fake = sheet {
+            suggestions()
+            held = hold("missions.get")
+        }
+        assertTrue(has("Loading the task…"))
+        fake.failNext("missions.get", "failed", "The disk is full.")
+        held.complete(Unit)
+        settle()
+        if (has("The disk is full.")) press("read-task-again")
+        reads(task)
+    }
+
+    @Test
+    fun aChangedTaskIsSaved() = runTest {
+        val fake = sheet()
+        press("change-task")
+        tag("suggestion-field").assertIsFocused()
+        written(task)
+        tag("save-task").assertIsNotEnabled()
+        write("Build the cart well.")
+        press("save-task")
+        reads("Build the cart well.")
+        val sent = fake.sent("changeTask").single()
+        assertEquals(JsonPrimitive(task), sent["ifUnchanged"])
+        assertEquals(emptyList<List<String>>(), fake.starts())
+        tag("suggestion-sheet").assertExists()
+    }
+
+    @Test
+    fun startSavesFirst() = runTest {
+        val fake = sheet()
+        write("Build the cart well.")
+        press("start-suggestion")
+        assertEquals(listOf("Build the cart well."), fake.tasks())
+        assertEquals(listOf(listOf("cart")), fake.starts())
+        gone("suggestion-sheet")
+    }
+
+    @Test
+    fun anUnchangedTaskOnlyStarts() = runTest {
+        val fake = sheet()
+        press("change-task")
+        press("start-suggestion")
+        assertEquals(emptyList<String>(), fake.tasks())
+        assertEquals(listOf(listOf("cart")), fake.starts())
+    }
+
+    @Test
+    fun aRefusedSaveStartsNothingAndKeepsTheWords() = runTest {
+        val fake = sheet()
+        write("Build the cart well.")
+        fake.failNext("missions.changeTask", "failed", "The disk is full.")
+        press("start-suggestion")
+        assertEquals(emptyList<List<String>>(), fake.starts())
+        assertTrue(has("The disk is full."))
+        written("Build the cart well.")
+        fake.failNext("missions.startThreads", "failed", "The folder is gone.")
+        press("start-suggestion")
+        assertFalse(has("The disk is full."))
+        assertTrue(has("The folder is gone."))
+        tag("suggestion-sheet").assertExists()
+        reads("Build the cart well.")
+    }
+
+    @Test
+    fun aTaskThatIsTooLongIsSaidAndNotCut() = runTest {
+        val fake = sheet()
+        write("🌱".repeat(3_599))
+        gone("suggestion-length")
+        write("🌱".repeat(4_000))
+        tag("suggestion-length").assertTextEquals("4,000 of 4,000 characters")
+        tag("save-task").assertIsEnabled()
+        write("🌱".repeat(4_001))
+        assertTrue(has("The task is too long. It has 4,001 characters and may have 4,000."))
+        for (button in listOf("save-task", "start-suggestion")) tag(button).assertIsNotEnabled()
+        written("🌱".repeat(4_001))
+        write(" ")
+        tag("save-task").assertIsNotEnabled()
+        assertEquals(emptyList<String>(), fake.tasks())
+    }
+
+    private suspend fun FakeMachine.elsewhere(text: String) =
+        change(
+            missions.plan(
+                "shop",
+                part("cart", cart.second, "next", detail = text, updatedAt = 50),
+                planned(pay),
+                planned(mail),
+            )
+        )
+
+    @Test
+    fun aTaskChangedElsewhereShowsAtOnce() = runTest {
+        val fake = sheet()
+        fake.elsewhere("Another task.")
+        settle()
+        reads("Another task.")
+        press("change-task")
+        written("Another task.")
+        fake.elsewhere("Another task.")
+        settle()
+        gone("keep-mine")
+    }
+
+    @Test
+    fun twoChangesAreNeverMixed() = runTest {
+        val fake = sheet()
+        write("Mine.")
+        fake.elsewhere("Another task.")
+        settle()
+        assertTrue(has(CHANGED_ELSEWHERE))
+        written("Mine.")
+        gone("save-task")
+        gone("start-suggestion")
+        press("keep-mine")
+        assertEquals(listOf("Mine."), fake.tasks())
+        assertFalse("ifUnchanged" in fake.sent("changeTask").single())
+        reads("Mine.")
+        assertEquals(emptyList<List<String>>(), fake.starts())
+    }
+
+    @Test
+    fun theOtherChangeCanBeTaken() = runTest {
+        val fake = sheet()
+        write("Mine.")
+        fake.missions.plan(
+            "shop",
+            part("cart", cart.second, "next", detail = "Another task.", updatedAt = 50),
+        )
+        fake.failNext("missions.changeTask", "conflict", "It is another one now.")
+        press("save-task")
+        assertTrue(has(CHANGED_ELSEWHERE))
+        assertFalse(has("It is another one now."))
+        written("Mine.")
+        press("take-other")
+        reads("Another task.")
+        assertEquals(1, fake.tasks().size)
+    }
+
+    @Test
+    fun changesAreNotLostByClosing() = runTest {
+        val fake = sheet()
+        press("change-task")
+        press("close-suggestion")
+        gone("suggestion-sheet")
+        press("suggestion-${id("cart")}")
+        write("Mine.")
+        press("close-suggestion")
+        assertTrue(has("Discard your changes?"))
+        assertTrue(has("Keep writing"))
+        press("cancel")
+        written("Mine.")
+        compose.activityRule.scenario.recreate()
+        settle()
+        written("Mine.")
+        press("close-suggestion")
+        press("confirm")
+        gone("suggestion-sheet")
+        assertEquals(emptyList<String>(), fake.tasks())
+        press("suggestion-${id("cart")}")
+        reads(task)
+    }
+
+    /** Lets Android end the app, and waits for what the person wrote. */
+    private fun TestScope.endsAndReturns(text: String) {
+        val run = appRun
+        try {
+            endApp()
+            settle()
+            loaded("suggestion-field")
+            written(text)
+            tag("save-task").assertIsEnabled()
+        } finally {
+            appRun = run
+        }
+    }
+
+    @Test
+    fun nothingIsLostWhenThePhoneIsTurnedOrAndroidEndsTheApp() = runTest {
+        sheet()
+        write("Mine.")
+        for (turned in listOf("w900dp-h400dp-land", "w360dp-h640dp-port")) {
+            RuntimeEnvironment.setQualifiers(turned)
+            compose.activityRule.scenario.recreate()
+            settle()
+            written("Mine.")
+        }
+        endsAndReturns("Mine.")
+    }
+
+    @Test
+    fun theOverviewKeepsWhatWasWrittenToo() = runTest {
+        shop()
+        openChat()
+        go("project-overview")
+        tag("overview-list").performScrollToNode(hasTestTag("thread-${id("cart")}"))
+        press("thread-${id("cart")}")
+        write("Mine.")
+        endsAndReturns("Mine.")
+        press("close-suggestion")
+        press("confirm")
+        gone("suggestion-sheet")
+    }
+
+    @Test
+    fun whatHappensToTheThreadShowsWhileTheSheetIsOpen() = runTest {
+        val fake = sheet()
+        fake.change(listed(cart, "queued"))
+        settle()
+        tag("suggestion-stand").assert(hasAnyChild(hasText(STARTS_LATER)))
+        tag("put-away").assertIsEnabled()
+        gone("start-suggestion")
+        fake.change(listed(cart, "queued", starting = true))
+        settle()
+        assertTrue(has("Starting"))
+        gone("put-away")
+        reads(task)
+        fake.change(listed(cart, "working", session = "one"))
+        settle()
+        assertTrue(has("It has started."))
+        reads(task)
+        press("open-thread")
+        assertTrue(has("Session one"))
+    }
+
+    @Test
+    fun wordsAreKeptWhenTheThreadStartsElsewhere() = runTest {
+        val fake = sheet()
+        write("Mine.")
+        fake.change(listed(cart, "working", session = "one"))
+        settle()
+        gone("suggestion-field")
+        tag("suggestion-written").assertTextEquals("Mine.")
+        press("open-thread")
+        assertTrue(has("Discard your changes?"))
+        press("confirm")
+        assertTrue(has("Session one"))
+    }
+
+    @Test
+    fun aThreadIsPutAwayAndBroughtBack() = runTest {
+        val fake = sheet()
+        press("put-away")
+        fake.change(listed(cart, "archived"))
+        settle()
+        assertTrue(has("Put away. It will not start."))
+        gone("start-suggestion")
+        assertEquals(1, fake.sent("changeThread").size)
+        press("bring-back")
+        fake.change(listed(cart))
+        settle()
+        tag("start-suggestion").assertIsEnabled()
+        reads(task)
+    }
+
+    @Test
+    fun aThreadThatTheProjectDroppedSaysSo() = runTest {
+        val fake = shop(threads = emptyList())
+        openChat()
+        press("suggestion-${id("cart")}")
+        fake.change(fake.missions.plan("shop", planned(pay), planned(mail)))
+        settle()
+        assertTrue(has("$NOT_SUGGESTED."))
+        gone("start-suggestion")
+    }
+
+    @Test
+    fun everyButtonIsReachedOnALowScreenWithLargeText() = runTest {
+        sheet { suggestions(planned(cart, "A sentence of the task. ".repeat(60))) }
+        RuntimeEnvironment.setFontScale(2f)
+        RuntimeEnvironment.setQualifiers("w640dp-h280dp-land")
+        compose.activityRule.scenario.recreate()
+        settle()
+        val buttons = listOf("put-away", "change-task", "start-suggestion", "close-suggestion")
+        for (button in buttons) tag(button).performScrollTo().assertIsDisplayed()
+        tag("change-task").performScrollTo()
+        press("change-task")
+        for (button in listOf("suggestion-field", "save-task", "start-suggestion")) tag(button)
+            .performScrollTo()
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun aPauseKeepsTheWords() = runTest {
+        val fake = sheet()
+        write("Mine.")
+        fake.change(
+            fake.missions.add(
+                "shop",
+                "New shop",
+                session = "chat",
+                parts = listOf(planned(cart), planned(pay), planned(mail)),
+                pausedAt = 5,
+            )
+        )
+        settle()
+        written("Mine.")
+        for (button in listOf("save-task", "start-suggestion", "put-away")) tag(button)
+            .assertIsNotEnabled()
+        compose.onAllNodesWithTag("project-resume").onLast().performClick()
+        settle()
+        tag("save-task").assertIsEnabled()
+    }
+
+    @Test
+    fun theOverviewOpensTheTaskToo() = runTest {
+        shop(
+            threads = listOf(listed(cart, why = "The folder is gone."), listed(mail, "archived"))
+        ) {
+            suggestions(planned(cart), planned("search" to "The search"))
+        }
+        go("place-MISSIONS", "project-${id("shop")}", "project-overview")
+        fun open(name: String) {
+            tag("overview-list").performScrollToNode(hasTestTag("thread-${id(name)}"))
+            press("thread-${id(name)}")
+        }
+        assertTrue(has("The folder is gone."))
+        open("cart")
+        reads(task)
+        tag("start-suggestion").assertTextEquals("Try again")
+        press("close-suggestion")
+        open("search")
+        reads("Build The search.")
+        press("close-suggestion")
+        tag("overview-list").performScrollToNode(hasTestTag("threads-ARCHIVED"))
+        press("threads-ARCHIVED")
+        assertTrue(has(PUT_AWAY_LINE))
+        open("mail")
+        assertTrue(has("Bring it back to read its task."))
+        assertTrue(has("Says when the order comes."))
+        tag("bring-back").assertIsEnabled()
+    }
+}

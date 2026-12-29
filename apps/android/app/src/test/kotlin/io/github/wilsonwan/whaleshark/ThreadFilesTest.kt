@@ -84,6 +84,7 @@ class ThreadFilesTest : ProjectChatFixture() {
                     "$mark${title.removePrefix("Thread ")}/${file.path}"
                 }
             row.part == RowPart.CARD -> "(card)"
+            row.part == RowPart.SUGGESTED -> "(suggested)"
             row.isSentence -> row.markdown?.text ?: (row.item.content as ItemContent.Agent).text
             else -> null
         }
@@ -208,6 +209,26 @@ class ThreadFilesTest : ProjectChatFixture() {
             listOf("Done.", "{A/a}", "(card)", "Yes."),
             rows.withCards(listOf(card), all, view).words(),
         )
+    }
+
+    @Test
+    fun suggestionsStandBetweenTheFilesOfTheirMessageAndAQuestion() {
+        val suggests =
+            item(ItemContent.Threads(SUGGESTED_ACT, listOf(ThreadMention("New", null, "New"))))
+        for (order in listOf(listOf(says("Done."), suggests), listOf(suggests, says("Done.")))) {
+            val makes = listOf(tells("A/a")) + order + asks + says("Yes.")
+            val items = makes.mapIndexed { index, make -> make(index + 1) }
+            val made = MadeReader().read(TimelineSnapshot(items = items), runs = false)
+            val rows = chat(items, made)
+            for (card in
+                listOf(
+                    CardPlace("asked", 900, "A"),
+                    CardPlace("asked", 3_500, ask = true),
+                )) assertEquals(
+                listOf("Done.", "{A/a}", "(suggested)", "(card)", "Yes."),
+                rows.withCards(listOf(card), conversationRows(items), view).words(),
+            )
+        }
     }
 
     private fun file(

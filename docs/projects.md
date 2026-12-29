@@ -298,8 +298,9 @@ the report.
   choice for the project stays.
 - **Only proposals**: ask for them, such as "what could we do next?" or "propose first". The
   coordinator then suggests threads and starts none of them. On a computer they stand in a card below
-  its message, and [a press on one starts it](#threads-that-the-coordinator-suggests). You can also
-  say in the chat which ones it can start, and what should be different.
+  its message, and [a press on one starts it](#threads-that-the-coordinator-suggests). Your phone
+  has [such a card](#suggested-threads-on-your-phone) too. You can also say in the chat which ones it
+  can start, and what should be different.
 - **A rule** for everybody who works in the project: say that it is one, such as "Add to the rules:
   give times in minutes", or ask to change a rule or take one out. The rest of your rules stays as you
   wrote it, and threads that work hear of the change. A line in the chat says **Rules changed**. Press
@@ -323,6 +324,32 @@ If you go back in the chat or change a message there, the threads that were star
 work on. The coordinator hears of them and goes on in them. A thread that your message had started
 goes on with your new words, also when it was resolved. It gets a title that fits, and what it did
 before stays above. A new thread starts only when you ask for something else or for more.
+
+### Suggested threads on your phone
+
+When the coordinator suggests threads, a card with all of them stands below its message in the chat.
+Each row has the name and one line about the work. Nothing starts until you press something.
+
+- **Start** lets an agent begin with that thread. The card stays open, so you can start the next one.
+  The button for all, such as **Start 3 threads**, starts everything on the card that can still start.
+- Press the row itself to read the whole task. **Change the task** lets you write it differently
+  before an agent gets it. **Save** keeps your words for later, and **Start** saves them and begins. If
+  the task was changed elsewhere in the meantime, you choose between the two. A task can have up to
+  4,000 characters.
+- **Put away** in the same sheet removes a suggestion that you do not want. **Bring back** undoes it.
+
+The row then shows how it goes on. A thread for which there is no room yet "Starts when there is
+room", and you can still put it away. A thread that could not start says why and has **Try again**.
+Once it has started, the row has a tick, and a press opens the thread.
+
+When the coordinator suggests a thread again, it moves to the newer card. The older card says so, and
+keeps only what is not on the newer one.
+
+While the project is paused, nothing on the card can start. Press **Resume** on it to go on.
+
+All suggestions also stand in the **Overview** under **Suggested**, and the ones you put away under
+**Archived**. Press one there to open the same sheet. With an older Whaleshark on the computer, the
+card has no buttons. Tell the coordinator in the chat what to start, or update the computer.
 
 ### When you hear about finished threads
 
@@ -395,8 +422,9 @@ part with the session that works on it. The threads stand in groups, by what eac
   are open, all of them do.
 - **Idle**: nothing goes on, and nothing waits for you.
 - **Suggested**: threads that the coordinator suggested or plans. No session works on them yet, and a
-  suggestion starts nothing by itself.
-- **Resolved** and **Archived**: finished work, and work that was put away. Both are folded at first.
+  suggestion starts nothing by itself. Press one to read its task and to start it.
+- **Resolved** and **Archived**: finished work, and work that was put away, also suggestions. Both are
+  folded at first.
 
 Press a thread to open its session, and the name of a group to fold or open it. A group that you fold
 stays folded in that project, on this phone. **Resolved** and **Archived** are folded again each time
@@ -1010,7 +1038,8 @@ After that, up to two lines stand above the message box of the chat:
   **Go on** to tell it now, or write to it, which takes the reports along. This line also comes when
   you stopped the coordinator yourself.
 
-On your phone you cannot pause a project yet.
+On your phone you cannot pause a project yet. When one is paused, **Resume** on a
+[card of suggested threads](#suggested-threads-on-your-phone) lets it go on.
 
 ## When it is done
 

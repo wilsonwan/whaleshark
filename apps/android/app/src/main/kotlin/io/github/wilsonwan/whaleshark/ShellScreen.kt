@@ -49,7 +49,7 @@ import kotlinx.coroutines.MainScope
 
 @Composable
 internal fun Confirm(message: String, label: String, dismiss: () -> Unit, confirm: () -> Unit) =
-    Confirm(message, label, dismiss, problem = null, confirm)
+    Confirm(message, label, dismiss, problem = null, confirm = confirm)
 
 /** While there is a [problem], it is said and [confirm] is off. */
 @Composable
@@ -58,6 +58,7 @@ internal fun Confirm(
     label: String,
     dismiss: () -> Unit,
     problem: String?,
+    cancel: String = "Cancel",
     confirm: () -> Unit,
 ) = Confirm(message, label, dismiss, problem, Look.FILLED, confirm)
 
@@ -88,7 +89,7 @@ internal fun Confirm(
                 onClick = confirm,
             )
         },
-        dismissButton = { Action("Cancel", "cancel", onClick = dismiss) },
+        dismissButton = { Action(cancel, "cancel", onClick = dismiss) },
     )
 }
 

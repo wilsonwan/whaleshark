@@ -7,10 +7,6 @@ import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.connection.MachineState
-import io.github.wilsonwan.whaleshark.protocol.MISSION_SUGGESTIONS
-import io.github.wilsonwan.whaleshark.protocol.MissionThreadState
-import io.github.wilsonwan.whaleshark.protocol.Missions
-import io.github.wilsonwan.whaleshark.protocol.StartedThread
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.thread
 import io.github.wilsonwan.whaleshark.sessions.Turn
@@ -722,77 +718,6 @@ class ThreadLinesTest : ProjectChatFixture() {
     @Test
     fun aThreadSaysThatThePersonChangedItsSuggestion() = runTest {
         beganAs("Started from a suggestion that you changed", changed = true)
-    }
-
-    private fun desk() = shell.machines.value!!.single().sessions!!.missions.desk(id("shop"))
-
-    @Test
-    fun onlyAServerWithSuggestionsIsAskedToStartThemOrToChangeTheirTask() = runTest {
-        val fake = open(begun)
-        openChat()
-        for (press in
-            listOf<MissionDesk.() -> Unit>(
-                { startThreads(listOf(id("mail"))) },
-                { changeTask(id("mail"), "Write it", null) {} },
-            )) {
-            desk().press()
-            settle()
-            assertEquals(MISSIONS_UPDATE, desk().problem)
-            desk().dismissProblem()
-        }
-        val asked = setOf("missions.startThreads", "missions.changeTask")
-        assertTrue(fake.calls.none { it.method in asked })
-    }
-
-    @Test
-    fun aPressStartsASuggestionAndChangesItsTask() = runTest {
-        val fake =
-            open(begun) {
-                shop()
-                features = features + MISSION_SUGGESTIONS
-            }
-        openChat()
-        var started: List<StartedThread>? = null
-        desk().startThreads(listOf(id("mail"))) { started = it }
-        settle()
-        assertEquals(listOf(StartedThread(id("mail"), MissionThreadState.QUEUED)), started)
-        var saved = false
-        desk().changeTask(id("mail"), "Write it", "") { saved = true }
-        settle()
-        assertTrue(saved)
-        assertNull(desk().problem)
-        assertEquals(
-            Missions.changeTask(id("shop"), id("mail"), "Write it", "").params,
-            fake.calls.last { it.method == "missions.changeTask" }.params,
-        )
-        fake.failNext("missions.changeTask", "conflict", "It changed")
-        desk().changeTask(id("mail"), "Write more", "Old") {}
-        settle()
-        assertEquals(
-            "It was changed in the meantime. Close it to see the new text.",
-            desk().problem,
-        )
-    }
-
-    @Test
-    fun suggestedThreadsOpenNothingUntilTheyHaveASession() = runTest {
-        val fake =
-            open(
-                listOf(
-                    ask(1, "Begin"),
-                    say(2, "Shall I?"),
-                    line(3, SUGGESTED_ACT, cart, session = null),
-                ),
-                threads = listOf(thread("cart", cart.second, "suggested", null)),
-            )
-        openChat()
-        assertEquals("Suggested the thread The cart, suggested", heard("cart"))
-        threadLine("cart").assertHasNoClickAction()
-        fake.change(thread("cart", cart.second, "working", "one"))
-        settle()
-        assertEquals("Suggested the thread The cart, working", heard("cart"))
-        go("thread-line-${id("cart")}")
-        compose.onNodeWithText("Session one").assertExists()
     }
 
     @Test

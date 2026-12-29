@@ -583,6 +583,17 @@ class MissionsTest {
     }
 
     @Test
+    fun aPartSaysWhatItsAgentIsToldToDo() {
+        val sent = whole.getValue("parts").jsonArray.single().jsonObject
+        fun read(part: JsonObject) =
+            detail(whole.with("parts", JsonArray(listOf(part)))).parts.single().detail
+        assertEquals(sent.str("detail"), read(sent))
+        assertEquals("One\n  two", read(sent.with("detail", JsonPrimitive("One\n  two"))))
+        assertEquals("", read(sent.with("detail", JsonPrimitive(""))))
+        assertEquals("", read(JsonObject(sent - "detail")))
+    }
+
+    @Test
     fun checkedEditsSendOnlyTheOriginalValuesThatChanged() {
         val plan = detail().mission.plan
         val next = plan.copy(goal = "New goal")
