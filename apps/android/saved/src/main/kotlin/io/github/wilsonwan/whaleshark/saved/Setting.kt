@@ -108,6 +108,7 @@ object Settings {
     val rawCsv = yesNo("files.csv", false)
     val rawTsv = yesNo("files.tsv", false)
     val rawSvg = yesNo("files.svg", false)
+    val showSkillsInSlash = yesNo("composer.showSkillsInSlash", true)
 
     val issueFilters = keptFilters("forge.issueFilters", ForgeTab.ISSUES)
     val pullRequestFilters = keptFilters("forge.pullRequestFilters", ForgeTab.PULLS)
@@ -316,6 +317,7 @@ object SettingNames {
             Settings.rawCsv.name,
             Settings.rawTsv.name,
             Settings.rawSvg.name,
+            Settings.showSkillsInSlash.name,
             "bottom.height",
             "forge.width",
             "automations.width",

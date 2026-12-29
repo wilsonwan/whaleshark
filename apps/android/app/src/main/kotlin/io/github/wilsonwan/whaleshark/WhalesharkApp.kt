@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Application
 import android.content.Context
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.ConnectivityManager
 import android.os.Build
 import android.os.Looper
@@ -395,6 +396,11 @@ open class WhalesharkApp : Application() {
         }
         Shortcuts(this).follow(scope, shell.machines, lock.settings)
         widgets.follow(shell.machines)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        phone.refreshWallpaper()
     }
 
     override fun onTrimMemory(level: Int) {

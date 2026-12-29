@@ -174,9 +174,10 @@ function Sheet({
   const [position, setPosition] = useSavedSetting("gettingStarted.step");
   const agents = useStartAgent(machine ?? localMachine);
   const permission = useChoice(defaultPermissionMode);
-  const projects = (state?.projects ?? []).filter(
+  const here = (state?.projects ?? []).filter(
     (project) => !source.forMachine || project.machine === machine,
   );
+  const projects = here.filter((row) => !row.archived && !row.withoutFolder);
 
   const met = (step: StepId) =>
     step === "computer"
@@ -213,7 +214,7 @@ function Sheet({
   const { computer, terminal } = usePlaces(machine);
   const titleId = useId();
   const [adding, setAdding] = useState(false);
-  const gitFolders = useGitFolders(step === "project" && running, projects);
+  const gitFolders = useGitFolders(step === "project" && running, here);
   const [addingFolders, setAddingFolders] = useState(false);
   const [failures, setFailures] = useState<readonly string[]>([]);
   const sheetOpen = useRef(false);

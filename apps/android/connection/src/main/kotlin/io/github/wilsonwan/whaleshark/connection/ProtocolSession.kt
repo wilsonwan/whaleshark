@@ -47,6 +47,7 @@ import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.FILE_NAMES
 import io.github.wilsonwan.whaleshark.protocol.FILE_VIEWS
+import io.github.wilsonwan.whaleshark.protocol.FOLDER_ARCHIVE
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_COMMANDS
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_PINS
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_REPOSITORIES
@@ -142,6 +143,7 @@ import io.github.wilsonwan.whaleshark.protocol.SHARED_PROJECTS
 import io.github.wilsonwan.whaleshark.protocol.SIDE_CHATS
 import io.github.wilsonwan.whaleshark.protocol.SIDE_CHAT_KEYS
 import io.github.wilsonwan.whaleshark.protocol.SKILLS
+import io.github.wilsonwan.whaleshark.protocol.SKILL_TEXT
 import io.github.wilsonwan.whaleshark.protocol.SPEECH_RECOMMENDATION
 import io.github.wilsonwan.whaleshark.protocol.START_ANEW
 import io.github.wilsonwan.whaleshark.protocol.SUGGEST_NAME
@@ -326,6 +328,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         FOLDER_COMMANDS,
         COMMAND_PAGES,
         FOLDER_PINS,
+        FOLDER_ARCHIVE,
         SavedSettings.FEATURE,
         SavedSettings.KEPT_FILTERS,
         Hub.FEATURE,
@@ -362,6 +365,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         CANCEL_UPLOAD,
         MESSAGE_KEYS,
         SKILLS,
+        SKILL_TEXT,
         visuals?.let { VisualChecks.FEATURE },
         MCP_APPS.takeIf { visuals?.supportsMcpApps == true },
     )

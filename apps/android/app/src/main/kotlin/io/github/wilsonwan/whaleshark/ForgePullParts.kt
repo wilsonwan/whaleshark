@@ -630,6 +630,7 @@ internal fun LazyListScope.overviewItems(
     pull: PullDetail,
     enabled: Boolean,
     folded: MutableMap<String, Boolean>,
+    canStart: Boolean,
     fix: (String) -> Unit,
 ) {
     val sorted =
@@ -737,7 +738,7 @@ internal fun LazyListScope.overviewItems(
             )
         }
     }
-    if (failed.isNotEmpty() && pull.summary.state in setOf("open", "draft"))
+    if (canStart && failed.isNotEmpty() && pull.summary.state in setOf("open", "draft"))
         item(key = "status-fix", contentType = "card") {
             ForgeCard(Modifier.bleed(4.dp)) {
                 CardLine(

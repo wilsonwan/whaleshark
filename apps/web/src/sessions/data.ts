@@ -38,6 +38,7 @@ import type {
   GitTarget,
   SessionsCommandsResult,
   SkillsListResult,
+  SkillsReadResult,
   KeptWorktrees,
   ProjectRemoval,
   ProjectRepository,
@@ -545,7 +546,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   /** Read the owning machine before an action, without publishing the next merged frame. */
   readOwner?: (
     connection: ConnectionStatus,
-  ) => Pick<SourceState, "sessions" | "settings"> | undefined;
+  ) => Pick<SourceState, "sessions" | "settings" | "projects"> | undefined;
   close?: () => void;
   getClones: (...args: T) => CloneSnapshot;
   subscribeClones: (...args: [...T, listener: () => void]) => () => void;
@@ -654,6 +655,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   listCommands: (session: string) => Promise<Outcome<SessionsCommandsResult>>;
   /** The skills of the person and of the project, also before the agent has started. */
   listSkills: (agent: string, target: GitTarget) => Promise<Outcome<SkillsListResult>>;
+  readSkill: (agent: string, target: GitTarget, name: string) => Promise<Outcome<SkillsReadResult>>;
   findFiles: (target: GitTarget, query: string) => Promise<Outcome<FilesFindResult>>;
   upload: (
     ...args: [
@@ -854,6 +856,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   /** Keeps a project apart from those with the same folder name on other computers, or joins them. */
   setProjectApart: (id: string, apart: boolean) => Promise<Outcome<void>>;
   renameProject: (id: string, name: string) => Promise<Outcome<void>>;
+  setProjectArchived: (id: string, archived: boolean) => Promise<Outcome<void>>;
   /** Whether the project's folder holds something that agents read by themselves. */
   projectMissing: (id: string) => Promise<Outcome<boolean>>;
   relocateProject: (
@@ -986,6 +989,12 @@ export function useFromSource<T>(
 ): T {
   useSource();
   return useMaybeFromSource(select, same);
+}
+
+export function useFolderArchived(project: string) {
+  return useFromSource(
+    (state) => state?.projects.find((row) => row.id === project)?.archived === true,
+  );
 }
 
 /** Like `useFromSource`, for what is also drawn where there is no source. */

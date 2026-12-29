@@ -419,8 +419,10 @@ internal fun DraftField(
     }
     DisposableEffect(input) { onDispose { input.focus(false) } }
     val prompts by LocalSharers.current.settings.prompts.all.collectAsState()
+    val showSkillsInSlash = LocalPhoneSettings.current.showSkillsInSlash
     SideEffect {
         input.prompts = prompts
+        input.showSkillsInSlash = showSkillsInSlash
         input.validate()
     }
     KeyboardAway {
@@ -452,15 +454,40 @@ internal fun DraftField(
                         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         val key = event.nativeKeyEvent
                         if (
+                            event.key == Key.Z &&
+                                (key.isCtrlPressed || key.isMetaPressed) &&
+                                !key.isShiftPressed &&
+                                !key.isAltPressed
+                        )
+                            return@onPreviewKeyEvent input.undoInsertion()
+                        val list = input.suggestions
+                        if (list != null && event.key == Key.Escape) {
+                            input.dismiss()
+                            return@onPreviewKeyEvent true
+                        }
+                        val enter = event.key == Key.Enter || event.key == Key.NumPadEnter
+                        if (enter && list?.loading == true) return@onPreviewKeyEvent true
+                        if (enter && list?.title == SKILLS_TITLE && key.hasNoModifiers()) {
+                            val row = list.rows.getOrNull(list.active)
+                            if (list.failure != null) {
+                                if (key.repeatCount == 0) input.retry(list)
+                                return@onPreviewKeyEvent true
+                            }
+                            if (row?.kind == SuggestionKind.SKILL) {
+                                if (key.repeatCount == 0) input.pick(list, row)
+                                return@onPreviewKeyEvent true
+                            }
+                        }
+                        if (
                             onReturn != null &&
-                                (event.key == Key.Enter || event.key == Key.NumPadEnter) &&
+                                enter &&
                                 key.hasNoModifiers() &&
                                 key.flags and android.view.KeyEvent.FLAG_SOFT_KEYBOARD == 0
                         ) {
                             if (key.repeatCount == 0) onReturn()
                             return@onPreviewKeyEvent true
                         }
-                        val list = input.suggestions ?: return@onPreviewKeyEvent false
+                        if (list == null) return@onPreviewKeyEvent false
                         when (event.key) {
                             Key.DirectionUp -> list.move(-1)
                             Key.DirectionDown -> list.move(1)

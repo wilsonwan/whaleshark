@@ -70,6 +70,7 @@ import {
 } from "../conversation";
 import { MessageField } from "../composer/MessageField";
 import {
+  archivedFolderText,
   entryOf,
   hasFeature,
   projectOn,
@@ -102,6 +103,7 @@ import { lastUsed } from "./last-used";
 import { carriedText, modeToStart, startingChoice, useModelsOf, usePreset } from "./starting";
 import { useWorktreeChoice } from "./WorktreeChoice";
 import {
+  archivedDestination,
   automationRequest,
   chooseTarget,
   pendingStart,
@@ -191,7 +193,8 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
   const order = useFolderOrder();
   const projects =
     state?.projects.filter(
-      (row) => !row.withoutFolder && (!source.forMachine || row.machine === target?.id),
+      (row) =>
+        !row.withoutFolder && !row.archived && (!source.forMachine || row.machine === target?.id),
     ) ?? [];
   if (source.forMachine)
     projects.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
@@ -216,17 +219,27 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
       state?.projects.some((row) => row.id === wantedProject && row.withoutFolder))
       ? none
       : startingProject(projects, wantedProject);
+  const wantedArchived = state?.projects.some((row) => row.id === wantedProject && row.archived);
+  const archivedDraft = wantedArchived && (inputs.occupied || !!rememberedDraft);
   const project =
-    source.forMachine && inputs.occupied && available !== wantedProject ? null : available;
+    archivedDraft || (source.forMachine && inputs.occupied && available !== wantedProject)
+      ? null
+      : available;
   const withoutFolder = project === none;
   const chosenProject = projects.find((row) => row.id === project);
   // Only the lack of a folder chose this, so the first folder added takes its place.
   const onlyForNow =
     withoutFolder && wantedProject === null && !rememberedDraft && !inputs.occupied;
   useLayoutEffect(() => {
-    if (target && live && project && !onlyForNow && project !== rememberedProject)
+    if (
+      (target || wantedArchived) &&
+      live &&
+      project &&
+      !onlyForNow &&
+      project !== rememberedProject
+    )
       remember({ project });
-  }, [target, live, project, onlyForNow, rememberedProject]);
+  }, [target, wantedArchived, live, project, onlyForNow, rememberedProject]);
   useLayoutEffect(() => {
     if (project && !onlyForNow) inputs.belongsTo(project);
   }, [inputs, project, onlyForNow]);
@@ -284,6 +297,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
   const hears = !!chosenAgent?.capabilities.audio || !!running?.audio;
   const offline = live || !target ? undefined : `${target.name} is not connected`;
   const reason =
+    (archivedDraft ? archivedFolderText : undefined) ??
     offline ??
     (unable ? `${chosenAgent.name} cannot make automations` : undefined) ??
     unpermitted ??
@@ -358,7 +372,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     automatic?.stop();
     const entry = project === null ? undefined : entryOf(state?.projects ?? [], project);
     const same = entry && projectOn(entry, id);
-    chooseTarget(id, draftFor(newSessionKey, id).occupied ? undefined : same?.id);
+    chooseTarget(id, draftFor(newSessionKey, id).occupied || same?.archived ? undefined : same?.id);
     remember({ named: true });
   };
   const box: NewSessionBox = {
@@ -375,6 +389,8 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
   ): Promise<string | null> => {
     if (!startable || isSeeking || (source.forMachine && !ready(source.getConnection())))
       return reason ?? notReadyText;
+    if (again && archivedDestination(again.source, again.request.project))
+      return archivedFolderText;
     const sentText = automation ? automationRequest(text) : text;
     const problem = tooLong(sentText, excerpts);
     if (problem) {
@@ -417,6 +433,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
       return seat;
     }
     const { request } = seat;
+    if (archivedDestination(source, project, connection)) return archivedFolderText;
     if (inBackground) {
       const computer = machineOf(seat.source.getConnection());
       const result = startInBackground(box, seat.source, request, computer, keepTried);
@@ -525,7 +542,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
                 remember({ draft: next });
               }
               inputs.update({
-                ...(source.forMachine && { text: next }),
+                ...(source.forMachine ? { text: next } : { insertion: undefined }),
                 chips: files ?? inputs.read().chips,
                 failure: null,
               });
@@ -648,7 +665,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
                 </Button>
               </span>
             )}
-            {retry && (
+            {retry && !archivedDestination(retry.seat.source, retry.seat.request.project) && (
               <Button
                 disabled={!startable || speaking}
                 onClick={() => followManualStart(start(message, { again: retry.seat }))}
@@ -657,6 +674,11 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
               </Button>
             )}
           </div>
+          {archivedDraft && (
+            <p role="alert" className="px-3 pt-2 text-small text-error">
+              {archivedFolderText}
+            </p>
+          )}
           <div className="session-options flex flex-wrap items-center gap-x-2 gap-y-1 px-1 pt-2">
             {(live || project !== null) && (projects.length > 0 || offersNoFolder) && (
               <div className="@container w-56 max-w-full min-w-0">

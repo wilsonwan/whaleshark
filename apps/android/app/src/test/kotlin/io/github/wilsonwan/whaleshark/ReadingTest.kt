@@ -1,10 +1,16 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -85,19 +91,91 @@ class ReadingSettingsTest {
     }
 }
 
+private fun SemanticsNodeInteraction.textLayout(): TextLayoutResult {
+    val results = mutableListOf<TextLayoutResult>()
+    performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(results)) }
+    return results.single()
+}
+
+private fun TextLayoutResult.checkMessage(size: TextSize) {
+    val words = layoutInput.text.text
+    assertEquals(words, 2f * size.scale, layoutInput.density.fontScale, 0.001f)
+    assertEquals(words, 16.5.sp, layoutInput.style.fontSize)
+    assertFalse(words, hasVisualOverflow)
+    assertEquals(words, words.length, getLineEnd(lineCount - 1, visibleEnd = true))
+    for (line in 0 until lineCount) assertFalse(words, isLineEllipsized(line))
+}
+
 class ReadingShellTest : ShellFixture() {
+    @Test
+    @Config(qualifiers = "w320dp-h900dp-mdpi", fontScale = 2f)
+    fun theOfflineExchangeGrowsAndWrapsWithoutChangingCode() {
+        assertTrue(settingsMatches("message preview").any { it.id == "appearance" })
+        openSettings("appearance")
+        awaitTag("appearance")
+        val sample = hasTestTag("message-sample")
+        val action =
+            hasClickAction() or
+                SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick) or
+                SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions)
+        compose
+            .onAllNodes(action and (sample or hasAnyAncestor(sample)), useUnmergedTree = true)
+            .assertCountEquals(0)
+        val code = tag("code-sample").textLayout()
+        val user = tag("message-sample-user")
+        val heading = tag("message-sample-heading")
+        val reply = tag("message-sample-reply")
+        fun measure(size: TextSize): List<Int> {
+            tag("message-size-$size").performScrollTo().performClick().assertIsSelected()
+            val userBounds = user.getUnclippedBoundsInRoot()
+            val titleBounds = heading.getUnclippedBoundsInRoot()
+            val replyBounds = reply.getUnclippedBoundsInRoot()
+            assertTrue(userBounds.left > titleBounds.left)
+            assertTrue(userBounds.bottom < titleBounds.top && titleBounds.bottom < replyBounds.top)
+            assertTrue(replyBounds.bottom < tag("code-size-SMALLER").getUnclippedBoundsInRoot().top)
+            heading.assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+            assertEquals(FontWeight.Bold, heading.textLayout().layoutInput.style.fontWeight)
+            val layouts =
+                listOf(user, heading, reply).map { node ->
+                    val bounds = node.getUnclippedBoundsInRoot()
+                    assertTrue("$bounds", bounds.left >= 0.dp && bounds.right <= 320.dp)
+                    node.textLayout().also { it.checkMessage(size) }
+                }
+            assertTrue(layouts.first().lineCount > 1)
+            assertTrue(layouts.last().lineCount > 1)
+            val unchanged = tag("code-sample").textLayout()
+            assertEquals(code.size, unchanged.size)
+            assertEquals(2f, unchanged.layoutInput.density.fontScale, 0.001f)
+            assertEquals(code.layoutInput.style.fontFamily, unchanged.layoutInput.style.fontFamily)
+            return layouts.map { it.size.height }
+        }
+        val small = measure(TextSize.SMALLER)
+        val large = measure(TextSize.LARGEST)
+        for (index in small.indices) assertTrue(large[index] > small[index])
+        tag("code-size-LARGEST").performScrollTo().assertIsDisplayed().performClick()
+        tag("code-font-TYPEWRITER").performScrollTo().assertIsDisplayed().performClick()
+        val changed = tag("code-sample").performScrollTo().textLayout().layoutInput
+        assertEquals(CodeFont.TYPEWRITER.family, changed.style.fontFamily)
+        assertEquals(code.layoutInput.style.fontSize * 1.3f, changed.style.fontSize)
+        assertEquals(2f, changed.density.fontScale, 0.001f)
+        for ((index, node) in listOf(user, heading, reply).withIndex()) {
+            val result = node.textLayout()
+            result.checkMessage(TextSize.LARGEST)
+            assertEquals(large[index], result.size.height)
+        }
+        tag("message-size-SMALLER").performScrollTo().assertIsDisplayed().performClick()
+        val kept = tag("code-sample").textLayout().layoutInput
+        assertEquals(changed.style.fontSize, kept.style.fontSize)
+        assertEquals(changed.style.fontFamily, kept.style.fontFamily)
+        assertEquals(2f, kept.density.fontScale, 0.001f)
+    }
+
     @Test
     @Config(qualifiers = "w320dp-h900dp-mdpi", fontScale = 2f)
     fun largeSizeChoicesFitAndChangeTheSample() {
         openSettings("appearance")
         awaitTag("appearance")
-        fun layout(name: String): TextLayoutResult {
-            val results = mutableListOf<TextLayoutResult>()
-            tag(name).performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
-                assertTrue(it(results))
-            }
-            return results.single()
-        }
+        fun layout(name: String) = tag(name).textLayout()
         val before = layout("code-sample").layoutInput.style.fontSize
         for (kind in listOf("message", "code")) {
             for (size in TextSize.entries) {
@@ -140,5 +218,55 @@ class ReadingShellTest : ShellFixture() {
         assertEquals(TextSize.LARGER, app.reading.messages)
         tag("code-font-TYPEWRITER").performScrollTo().performClick()
         assertEquals(CodeFont.TYPEWRITER, app.reading.font)
+    }
+}
+
+class ReadingConversationTest : ConversationFixture() {
+    @Test
+    @Config(qualifiers = "w320dp-h900dp-mdpi", fontScale = 2f)
+    fun theSameSizesReachSentWordsReplyHeadingsAndProseAndTheMenuStillOpens() = runTest {
+        val reading = ReadingSettings()
+        around = { content ->
+            CompositionLocalProvider(LocalReading provides reading, content = content)
+        }
+        val answer =
+            row(2).changed {
+                put("kind", "agent")
+                put("author", "Agent")
+                put("model", JsonNull)
+                put("streaming", false)
+                put("text", "# By bike\n\nTake the river path.")
+            }
+        open(2, { if (it == 2) answer else row(it) }) {
+            drop()
+            goesBack(
+                buildJsonObject {
+                    put("edit", true)
+                    put("copy", true)
+                    put("goBack", "files")
+                }
+            )
+            connect()
+        }
+        settle()
+        await(hasText("By bike"))
+        for (size in listOf(TextSize.SMALLER, TextSize.LARGEST)) {
+            compose.runOnIdle { reading.messages(size) }
+            settle()
+            timeline.performScrollToKey("u2")
+            text("By bike").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+            for (words in listOf("By bike", "Take the river path.")) {
+                text(words).textLayout().checkMessage(size)
+            }
+            timeline.performScrollToKey("u1")
+            text("message 1").textLayout().checkMessage(size)
+            text("message 1").performTouchInput { longClick() }
+            settle()
+            compose.onNodeWithTag("message-edit").performScrollTo().assertIsDisplayed()
+            val edit = compose.onNodeWithText("Edit and send again", useUnmergedTree = true)
+            assertFalse(edit.textLayout().hasVisualOverflow)
+            compose.onNodeWithTag("message-copy").performScrollTo().performClick()
+            settle()
+        }
     }
 }

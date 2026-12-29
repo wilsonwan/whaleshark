@@ -144,6 +144,7 @@ export function MessageField({
   const skilled = !!agent && (lists || (!!target?.session && capabilities.commands));
   const suggestions = useSuggestions(
     field,
+    draft,
     value,
     paste.input,
     readOnly || offline ? null : target,
@@ -271,6 +272,11 @@ export function MessageField({
     ) {
       event.preventDefault();
       restore.current = insertion;
+      if (target?.project && !source.forMachine) {
+        onChange(insertion.original);
+        draft.update({ insertion: undefined });
+        return;
+      }
       const { recording } = insertion;
       const chips = draft.read().chips;
       draft.update({

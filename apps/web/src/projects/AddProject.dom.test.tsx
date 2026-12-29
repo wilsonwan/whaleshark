@@ -171,6 +171,20 @@ describe("a folder", () => {
     expect(form().getByRole("alert").textContent).toBe("");
   });
 
+  test("an archived pin is absent from recent folders and matches by name or path", async () => {
+    writeSavedSetting("sidebar.pinnedFolders", ["project:atlas"]);
+    const atlas = project("atlas", "atlas", "/home/u/code/atlas");
+    const { source } = await open({}, [{ ...atlas, archived: true }]);
+    noList("Agents worked here before");
+    type("atlas");
+    noList("Folders");
+    type("~/code/atl");
+    await wait(300);
+    noList("Folders");
+    act(() => source.put({ projects: [atlas] }));
+    expect(rowsOf("Folders")).toEqual(["atlas"]);
+  });
+
   test("a pinned path match comes before twenty name matches", async () => {
     writeSavedSetting("sidebar.pinnedFolders", ["project:atlas"]);
     await open({}, [

@@ -48,6 +48,25 @@ function setUp() {
 }
 
 describe("sample data for the composer", () => {
+  test("editing a skill in a message leaves the next copy unchanged", async () => {
+    const { source, users } = setUp();
+    const agent = "sample-ready";
+    const target = { session: "a" };
+    const { skills } = value(await source.listSkills(agent, target));
+    const skill = skills.find(({ name }) => name === "review");
+    expect(skill).toMatchObject({ canInsertText: true });
+    expect(skill).not.toHaveProperty("text");
+    const original = value(await source.readSkill(agent, target, "review"));
+    const lines = original.text.split("\n");
+    expect(lines).toHaveLength(3);
+    lines[1] = "Check only the new tests.";
+    const edited = "Please " + lines.join("\n") + " today.";
+    value(await source.send("a", edited, "start"));
+    expect(await users()).toContainEqual(expect.objectContaining({ text: edited }));
+    expect(value(await source.readSkill(agent, { project: "p1" }, "review"))).toEqual(original);
+    expect(await source.readSkill(agent, target, "gone")).toMatchObject({ ok: false });
+  });
+
   test("only an agent offering commands lists them, and only once started", async () => {
     const { source } = setUp();
     expect(await source.listCommands("missing")).toMatchObject({ failure: { code: "not_found" } });

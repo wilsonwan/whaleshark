@@ -664,6 +664,28 @@ class ThreadLinesTest : ProjectChatFixture() {
     }
 
     @Test
+    fun aCoordinatorAnswerOpensTheChatAndReturningLeavesTheRecordClosed() = runTest {
+        val record =
+            example(45).changed {
+                put("seq", 2)
+                put("rev", 2)
+                put("time", now + 2000)
+                putJsonObject("answeredBy") { put("session", "chat") }
+            }
+        openThread(task(1, "Build the cart"), record, say(3, "I will run those tests."))
+        val who = "Answered by the coordinator"
+        tag("record").assertTextContains(who, substring = true).performClick()
+        compose.onNodeWithText(who).performScrollTo().performClick()
+        settle()
+        tag("project-overview").assertExists()
+        gone("record-sheet")
+        go("thread-line-${id("cart")}")
+        tag("record").assertTextContains(who, substring = true)
+        gone("record-sheet")
+        compose.onNodeWithText("I will run those tests.").assertExists()
+    }
+
+    @Test
     fun wordsOfThePersonThatWerePassedOnToAThreadAreNoSuchLine() = runTest {
         openThread(
             ask(1, "Build the cart in blue", from = "chat") { putJsonObject("forwarded") {} },

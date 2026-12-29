@@ -111,10 +111,13 @@ private val stateNames =
                 "issueFilters" to setOf("forge.issueFilters"),
                 "pullRequestFilters" to setOf("forge.pullRequestFilters"),
                 "theme" to setOf("theme"),
-                "colours" to setOf("theme.light", "theme.dark", "changes.colours"),
+                "sharedColours" to setOf("theme.light", "theme.dark", "changes.colours"),
+                "lightWallpaper" to emptySet(),
+                "darkWallpaper" to emptySet(),
                 "changesStart" to setOf("changes.start"),
                 "askArchive" to setOf("ask.archive"),
                 "waitForEnd" to setOf("sessions.waitForEnd"),
+                "showSkillsInSlash" to setOf("composer.showSkillsInSlash"),
                 "snoozeTimes" to setOf("sessions.snoozeTimes"),
                 "fetchBeforeWorktree" to setOf("newSession.fetchFirst"),
                 "fullScreenSessions" to emptySet(),
@@ -190,6 +193,7 @@ class SavedSettingsTest {
                     ),
                 "ask.archive" to compared(phone.askArchive),
                 "sessions.waitForEnd" to compared(phone.waitForEnd),
+                "composer.showSkillsInSlash" to compared(phone.showSkillsInSlash),
                 "newSession.fetchFirst" to compared(phone.fetchBeforeWorktree),
                 "conversation.pause" to
                     Compared(

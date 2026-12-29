@@ -34,7 +34,12 @@ export const sampleCommands: AgentCommand[] = [
 export const sampleSkills: AgentCommand[] = [
   { name: "release-notes", description: "Write what changed since the last release", hint: null },
   { name: "review", description: "Look for mistakes in the changes", hint: null },
-].map((skill) => ({ ...skill, skill: true }));
+].map((skill) => ({ ...skill, skill: true, canInsertText: true }));
+
+export const sampleSkillText = new Map([
+  ["release-notes", "List the changes.\nGroup related fixes.\nKeep the summary short."],
+  ["review", "Review the changes.\nCheck the tests.\nExplain any mistakes."],
+]);
 
 const samplePaths = [
   "README.md",

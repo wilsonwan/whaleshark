@@ -97,7 +97,8 @@ internal fun StartComposer(
     val state = machine.state()
     val connection = state as? Connected
     val directory = machine.directory()
-    val list = remember(directory) { directory.projectList(null) }
+    val list = remember(directory) { directory.projectList(null, forNewSession = true) }
+    val archived = form.archived(directory)
     val agents = sessions.agents
     val read = agents.current(connection)
     val choices = form.choices(directory, list)
@@ -112,6 +113,7 @@ internal fun StartComposer(
         when {
             busy -> "Starting the session."
             offline != null -> offline.text
+            archived -> ARCHIVED_DRAFT
             choices.project == null -> "Choose a folder."
             choices.project.id != NO_FOLDER && !form.worktree.ready ->
                 if (form.worktree.known) "Choose where to work."
@@ -139,7 +141,7 @@ internal fun StartComposer(
     }
     fun beginWritten(): Boolean {
         val now = sessions.link.directory.snapshot.value
-        return begin(form.choices(now, now.projectList(null)))
+        return begin(form.choices(now, now.projectList(null, forNewSession = true)))
     }
     val dictation = connection?.takeIf { form.machine.dictation.available(it) }
     val talk = rememberTalk(form) { beginWritten() }
@@ -196,6 +198,7 @@ internal fun StartComposer(
                 Notices(room) {
                     DictationNotes(form)
                     offline?.let { OfflineLine(it) }
+                    if (!busy && archived) MessageLine(ARCHIVED_DRAFT)
                     if (connection != null && read == null)
                         LinearProgressIndicator(Modifier.fillMaxWidth().testTag("loading-agents"))
                     if (connection != null) AgentFailures(sessions, connection, agent)
@@ -241,8 +244,11 @@ internal fun StartComposer(
                     ProjectChip(machine, connections, choices.project, !held, actions)
                     val projects =
                         joinProjects(
-                            connections.map { key(it.entry.id) { it.entry.id to it.directory() } }
-                        )
+                                connections.map {
+                                    key(it.entry.id) { it.entry.id to it.directory() }
+                                }
+                            )
+                            .forNewSessions()
                     ConnectionChip(connections, machine, enabled = !held, showUse = true) { id ->
                         if (id == machine.entry.id) return@ConnectionChip
                         val project =
@@ -342,6 +348,8 @@ internal fun StartComposer(
 }
 
 internal const val START = "Start a session"
+internal const val ARCHIVED_DRAFT =
+    "This folder is archived. Choose another folder or bring this one back before sending."
 
 @Composable
 private fun ProjectChip(
@@ -369,11 +377,12 @@ private fun ProjectChip(
     if (open && enabled)
         ProjectSheet(
             orderedProjects(
-                connections,
-                connections
-                    .sortedBy { it !== machine }
-                    .map { key(it.entry.id) { it.entry.id to it.directory() } },
-            ),
+                    connections,
+                    connections
+                        .sortedBy { it !== machine }
+                        .map { key(it.entry.id) { it.entry.id to it.directory() } },
+                )
+                .forNewSessions(),
             machine,
             connections.sortedBy { it !== machine },
             current?.id,

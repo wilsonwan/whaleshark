@@ -35,6 +35,74 @@ class OrderedPreferencesTest {
     private val storage = NewestFirst()
 
     @Test
+    fun wallpaperKeepsOnlyTwoPhoneSwitchesAndLeavesBothSharedThemesAlone() = runTest {
+        val phone = PhoneSettings(backgroundScope, app, storage)
+        assertFalse(phone.wallpaper(false).selected)
+        assertFalse(phone.wallpaper(true).selected)
+        phone.chooseColour(false, "Paper")
+        phone.chooseColour(true, "Midnight")
+        storage.runAll()
+        val shared = app.getSharedPreferences("saved-settings", 0)
+        val before = shared.all.toMap()
+        phone.chooseWallpaper(false)
+        phone.chooseWallpaper(true)
+        phone.chooseColour(false, "Paper")
+        phone.chooseColour(true, "Midnight")
+        phone.chooseWallpaper(true)
+        phone.chooseWallpaper(false)
+        storage.runAll()
+        val local = app.getSharedPreferences("phone", 0)
+        assertEquals(mapOf("wallpaper-light" to true, "wallpaper-dark" to true), local.all)
+        assertEquals(before, shared.all)
+        val both = PhoneSettings(null, app)
+        both.load()
+        assertTrue(both.wallpaper(false).selected)
+        assertTrue(both.wallpaper(true).selected)
+        assertEquals("Paper", both.colours.light)
+        assertEquals("Midnight", both.colours.dark)
+
+        phone.chooseColour(false, "Mist")
+        storage.runAll()
+        val again = PhoneSettings(null, app)
+        again.load()
+        assertFalse(again.wallpaper(false).selected)
+        assertTrue(again.wallpaper(true).selected)
+        assertEquals("Mist", again.colours.chosen(false).name)
+        assertEquals("Midnight", again.colours.dark)
+        assertEquals(before - "setting.theme.light", shared.all - "setting.theme.light")
+    }
+
+    @Test
+    fun aChoiceDuringLoadWinsOnlyOnItsOwnSide() = runTest {
+        val shared = sharedSettings()
+        shared.load()
+        fun loading(choose: (PhoneSettings) -> Unit): PhoneSettings {
+            val phone = PhoneSettings(backgroundScope, app, storage, shared)
+            val read = launch { phone.load() }
+            testScheduler.runCurrent()
+            storage.runAll()
+            assertFalse(read.isCompleted)
+            choose(phone)
+            testScheduler.runCurrent()
+            storage.runAll()
+            assertTrue(read.isCompleted)
+            return phone
+        }
+        app.getSharedPreferences("phone", 0).edit().putBoolean("wallpaper-dark", true).commit()
+        val both = loading { it.chooseWallpaper(false) }
+        assertTrue(both.wallpaper(false).selected)
+        assertTrue(both.wallpaper(true).selected)
+        val one = loading { it.chooseColour(true, "Black") }
+        assertTrue(one.wallpaper(false).selected)
+        assertFalse(one.wallpaper(true).selected)
+        assertEquals("Black", one.colours.chosen(true).name)
+        val again = PhoneSettings(null, app)
+        again.load()
+        assertTrue(again.wallpaper(false).selected)
+        assertFalse(again.wallpaper(true).selected)
+    }
+
+    @Test
     fun theFirstPaletteUsesTheSavedIdAndDefinition() = runTest {
         val saved = app.getSharedPreferences("saved-settings", 0)
         saved
@@ -75,6 +143,8 @@ class OrderedPreferencesTest {
         phone.fullScreenSessions(true)
         phone.projectSteps(false)
         phone.projectSteps(true)
+        assertTrue(phone.showSkillsInSlash)
+        phone.showSkillsInSlash(false)
         storage.runAll()
         val again = PhoneSettings(null, app)
         runBlocking { again.load() }
@@ -82,6 +152,7 @@ class OrderedPreferencesTest {
         assertFalse(again.fetchBeforeWorktree)
         assertTrue(again.fullScreenSessions)
         assertTrue(again.projectSteps)
+        assertFalse(again.showSkillsInSlash)
     }
 
     @Test

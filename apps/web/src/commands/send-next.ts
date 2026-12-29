@@ -8,7 +8,6 @@ export function registerSendNext(field: HTMLTextAreaElement, send: () => void) {
 }
 
 export function focusedSendNext() {
-  return typeof document !== "undefined" && document.activeElement
-    ? actions.get(document.activeElement)
-    : undefined;
+  const field = typeof document !== "undefined" && document.activeElement;
+  if (field && field.getAttribute("aria-busy") !== "true") return actions.get(field);
 }

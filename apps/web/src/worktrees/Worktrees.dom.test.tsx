@@ -324,6 +324,20 @@ describe("a session's worktree", () => {
     await user.click(button("Send"));
     expect(source.send).toHaveBeenCalledExactlyOnceWith("a", "hello", "start");
   });
+  test("the removed notice waits for the folder to come back before offering a new session", async () => {
+    const folder = project("p1");
+    const source = createMockSource({
+      projects: [{ ...folder, archived: true }],
+      sessions: [task("removed")],
+    });
+    renderApp({ source });
+    await openSession();
+    const main = within(screen.getByRole("main"));
+    expect(main.getByText("This session's worktree was removed.")).toBeTruthy();
+    expect(main.queryByRole("button", { name: "New session" })).toBeNull();
+    act(() => source.put({ projects: [folder] }));
+    expect(main.getByRole("button", { name: "New session" })).toBeTruthy();
+  });
   test("the removed notice opens New session on the same project", async () => {
     const source = createMockSource({
       projects: [project("p1"), project("p2")],

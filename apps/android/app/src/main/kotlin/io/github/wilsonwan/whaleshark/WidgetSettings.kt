@@ -28,6 +28,11 @@ import kotlinx.coroutines.launch
 
 /** Android opens this when a widget is placed and when the person changes it later. */
 class WidgetSettingsActivity : ComponentActivity() {
+    override fun onResume() {
+        super.onResume()
+        (application as WhalesharkApp).phone.refreshWallpaper()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)

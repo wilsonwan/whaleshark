@@ -177,6 +177,10 @@ internal fun ConversationDetails(
             LocalServerNow provides now,
             LocalCardDesk provides rememberCardDesk(id, sessions, over),
             LocalMissionColor provides directory.missionColor(id),
+            LocalQuestionSessions provides
+                remember(directory, id, openSession) {
+                    QuestionSessions(directory, row?.session, openSession)
+                },
         ) {
             WithSideChat(id, row, sessions, connected) {
                 ConversationBody(
@@ -804,6 +808,7 @@ private fun ColumnScope.ConversationHistory(
                         Conversation(
                             store,
                             session,
+                            directory.project(session.project)?.archived == true,
                             row.agentName(sessions.agents),
                             connected,
                             directory.cursor?.epoch,

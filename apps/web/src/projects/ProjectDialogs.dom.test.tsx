@@ -1,6 +1,5 @@
 import { writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import type { ProjectRemoval } from "@whaleshark/protocol";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { deferred } from "../test/agents";
 import { useFastClock } from "../test/fast-clock";
@@ -13,7 +12,7 @@ import {
   type FolderTree,
   type TreeEntry,
 } from "../sessions/mock-folders";
-import { type ConnectionStatus, ok } from "../sessions";
+import { type ConnectionStatus, failed } from "../sessions";
 import { currentView, getHistory, renderApp } from "../test/app";
 import { connectedState } from "../test/server";
 import { closeAddProject, openSettings } from "../shell/overlays";
@@ -447,17 +446,7 @@ test("a typed path's parent and the place the list goes for it", () => {
   expect(typedPlace("relative")).toBeNull();
 });
 
-describe("removing a project", () => {
-  const removal: ProjectRemoval = {
-    sessions: 3,
-    running: 1,
-    terminals: 2,
-    automations: 1,
-    variables: 1,
-    worktrees: 1,
-    kept: { count: 1, listed: [{ folder: "/code/alpha-worktrees/fix", branch: "fix" }] },
-  };
-
+describe("archiving a folder", () => {
   function start() {
     const source = createMockSource({
       projects: [project("a", "Alpha", "/code/alpha"), project("b", "Beta", "/code/beta")],
@@ -466,84 +455,54 @@ describe("removing a project", () => {
         session("2", { project: "b", title: "Beta work" }),
       ],
     });
-    const counts = vi.spyOn(source, "projectRemoval").mockResolvedValue(ok(removal));
+    const change = vi.spyOn(source, "setProjectArchived");
     const remove = vi.spyOn(source, "removeProject");
-    return { counts, remove, ...renderApp({ source }), source };
-  }
-
-  async function openFromSettings(user: ReturnType<typeof renderApp>["user"]) {
-    act(() => openSettings("projects"));
-    const projects = await screen.findByRole("group", { name: "Folders" });
-    await user.click(within(projects).getByRole("button", { name: "Actions for Alpha" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Remove folder…" }));
-    return screen.findByRole("dialog", { name: 'Remove "Alpha"?' });
+    return { change, remove, ...renderApp({ source }), source };
   }
 
   afterEach(() => act(() => writeSavedSetting("sidebar.grouping", "none")));
 
-  test("a session arriving during the final count needs another click", async () => {
-    const { user, source, counts, remove } = start();
-    const dialog = within(await openFromSettings(user));
-    await dialog.findByText(/3 sessions will be deleted/);
-    const preview = deferred<void>();
-    counts.mockReturnValueOnce(preview.promise.then(() => ok(removal)));
-    await user.click(dialog.getByRole("button", { name: "Remove folder" }));
-    counts.mockResolvedValue(ok({ ...removal, sessions: 4 }));
+  test("Settings keeps a folder and its incoming sessions when an archive fails", async () => {
+    const { user, source, change, remove } = start();
+    const pending = deferred<void>();
+    change.mockReturnValueOnce(pending.promise.then(() => failed("Disk full.")));
+    act(() => openSettings("projects"));
+    const settings = within(await screen.findByRole("group", { name: "Folders" }));
+    const archive = async () => {
+      await user.click(settings.getByRole("button", { name: "Actions for Alpha" }));
+      expect(screen.queryByRole("menuitem", { name: /Remove folder/ })).toBeNull();
+      return screen.findByRole("menuitem", { name: "Archive folder" });
+    };
+    await user.click(await archive());
     act(() => source.put({ sessions: [session("3", { project: "a" })] }));
-    await act(async () => preview.resolve());
+    expect(settings.getByText("2 sessions")).toBeTruthy();
+    expect((await archive()).getAttribute("aria-disabled")).toBe("true");
+    await user.keyboard("{Escape}");
+    await act(async () => pending.resolve());
+    expect(settings.getByText("Disk full.")).toBeTruthy();
+    expect(settings.queryByRole("region", { name: "Archived" })).toBeNull();
+    await user.click(await archive());
+    expect(await settings.findByRole("region", { name: "Archived" })).toBeTruthy();
     expect(remove).not.toHaveBeenCalled();
-    expect(await dialog.findByText(/4 sessions will be deleted/)).toBeTruthy();
   });
 
-  test("the Projects page offers it and lists what goes, Cancel keeps it, and removing from the sidebar heading closes the open session with a notice", async () => {
-    const { user, remove } = start();
+  test("archiving and restoring from the session group keep the open session", async () => {
+    const { user, change, remove } = start();
     act(() => writeSavedSetting("sidebar.grouping", "project"));
     await user.click(await screen.findByRole("button", { name: /^Alpha work/ }));
-    let dialog = await openFromSettings(user);
-    expect(within(dialog).getByText(/The folder on disk is not changed/).textContent).toBe(
-      "The folder on disk is not changed: /code/alpha",
-    );
-    const list = await within(dialog).findByRole("list", {
-      name: "What the removal stops and deletes",
-    });
-    expect(
-      within(list)
-        .getAllByRole("listitem")
-        .map((item) => item.textContent),
-    ).toEqual([
-      "3 sessions will be deleted, archived ones included",
-      "1 running agent will be stopped",
-      "2 open terminals will be closed",
-      "1 automation will be removed",
-      "1 saved variable will be deleted",
-      "1 worktree will be removed",
-    ]);
-    expect(
-      within(dialog).getByText("1 worktree will be kept on disk because it has unsaved work:"),
-    ).toBeTruthy();
-    expect(within(dialog).getByText("/code/alpha-worktrees/fix")).toBeTruthy();
-    expect(within(dialog).queryByRole("textbox")).toBeNull();
-    expect(within(dialog).queryByRole("checkbox")).toBeNull();
-    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: 'Remove "Alpha"?' })).toBeNull(),
-    );
-    expect(remove).not.toHaveBeenCalled();
-    await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("group", { name: "Folders" })).toBeNull());
-
+    change.mockResolvedValueOnce(failed("Disk full."));
     await user.click(screen.getByRole("button", { name: "Actions for Alpha" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Remove folder…" }));
-    dialog = await screen.findByRole("dialog", { name: 'Remove "Alpha"?' });
-    await within(dialog).findByRole("list", { name: "What the removal stops and deletes" });
-    await user.click(within(dialog).getByRole("button", { name: "Remove folder" }));
-    await waitFor(() => expect(remove).toHaveBeenCalledExactlyOnceWith("a", removal.sessions));
-    expect(await screen.findByText("The folder Alpha was removed from Whaleshark")).toBeTruthy();
-    expect(screen.queryByRole("dialog", { name: 'Remove "Alpha"?' })).toBeNull();
-    expect(screen.queryByRole("button", { name: /^Alpha work/ })).toBeNull();
-    act(() => openSettings("projects"));
-    const projects = await screen.findByRole("group", { name: "Folders" });
-    expect(within(projects).queryByText("Alpha")).toBeNull();
-    expect(within(projects).getByText("Beta")).toBeTruthy();
+    await user.click(await screen.findByRole("menuitem", { name: "Archive folder" }));
+    expect(await screen.findByText("Disk full.")).toBeTruthy();
+    for (const name of ["Archive folder", "Bring back"]) {
+      await user.click(screen.getByRole("button", { name: "Actions for Alpha" }));
+      await user.click(await screen.findByRole("menuitem", { name }));
+      expect(change).toHaveBeenLastCalledWith("a", name === "Archive folder");
+      expect(screen.queryByText("Disk full.")).toBeNull();
+      expect(currentView(getHistory())).toEqual({ kind: "session", id: "1" });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.getByRole("button", { name: /^Alpha work/ })).toBeTruthy();
+    }
+    expect(remove).not.toHaveBeenCalled();
   });
 });

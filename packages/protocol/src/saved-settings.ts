@@ -310,6 +310,7 @@ export const savedSettings = {
   "reader.mode": onDevice(oneOf(["Minimal", "Balanced", "Full"], "Balanced")),
   "reader.expandReasoning": onDevice(yesNo(false)),
   "composer.returnKey": everywhere(oneOf(["send", "newline"], "send")),
+  "composer.showSkillsInSlash": onDevice(yesNo(true)),
   /** Whether the summary of a session shows beside its conversation, where there is room. */
   "session.summary": everywhere(yesNo(true)),
 

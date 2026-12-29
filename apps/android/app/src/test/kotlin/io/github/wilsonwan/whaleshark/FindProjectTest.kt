@@ -160,6 +160,30 @@ class FindProjectTest : ShellFixture() {
     }
 
     @Test
+    fun anArchivedPinStaysOutOfRecentFoldersAndSearchUntilItComesBack() = runTest {
+        fun atlas(archived: Boolean) =
+            FakeMachine.project("a", "Atlas", "/work/atlas", archived = archived)
+        val fake =
+            openAdding(atlas(true), features = features + FOLDER_PINS + FOLDER_ARCHIVE) {
+                answers("projects.places") { places(before = listOf(folder("/work/atlas"))) }
+                folders["/work/atlas/"] = folderResult("/work/atlas", "a")
+            }
+        compose.runOnIdle { app.reading.setPins(listOf("project:a")) }
+        tag("found-/work/atlas").assertDoesNotExist()
+        type("Atlas")
+        tag("found-/work/atlas").assertDoesNotExist()
+        type("/work/atlas/")
+        pause()
+        tag("found-/work/atlas").assertDoesNotExist()
+        fake.change(atlas(false))
+        settle()
+        tap("found-/work/atlas")
+        settle()
+        newSessionIn("Atlas")
+        assertTrue(fake.params("projects.add").isEmpty())
+    }
+
+    @Test
     fun aPinnedPathMatchPrecedesTwentyNameMatches() = runTest {
         val folders = (1..20).map { FakeMachine.project("w$it", "workshop$it", "/code/w$it") }
         openAdding(
@@ -452,6 +476,11 @@ class FindProjectTest : ShellFixture() {
         type("sample/tide-tables")
         pause()
         compose.onNodeWithText("Already added · Public", useUnmergedTree = true).assertExists()
+        fake.change(FakeMachine.project("tides", "tide-tables", "/tides", archived = true))
+        settle()
+        row("tide-tables").assertDoesNotExist()
+        fake.change(FakeMachine.project("tides", "tide-tables", "/tides"))
+        settle()
         row("tide-tables").performClick()
         settle()
         assertTrue(fake.params("projects.clone").isEmpty())

@@ -265,6 +265,77 @@ class PicturesTest : ShellFixture() {
         assertEquals(2, fake.asked().size)
     }
 
+    private fun answersWithFiles(first: String, second: String) =
+        example(45).changed {
+            put("seq", 1)
+            put("rev", 1)
+            putJsonArray("answers") {
+                for (name in listOf(first, second)) addJsonObject {
+                    put("chosen", JsonArray(emptyList()))
+                    put("written", JsonNull)
+                    put("attachments", sent(name).getValue("attachments"))
+                }
+            }
+        }
+
+    @Test
+    fun aQuestionOpensOnlyThePicturesInItsOwnAnswer() = runTest {
+        val record = answersWithFiles("one.png", "two.png")
+        val fake =
+            conversation(record) {
+                imageRead()
+                images["id-one"] = testPng(40, 20)
+                images["id-two"] = testPng(20, 40)
+            }
+        loaded("record")
+        tap("record")
+        shown(2)
+        for ((index, name) in listOf("one.png", "two.png").withIndex()) {
+            val description = "Image · $name · 100 bytes"
+            val group = hasAnyAncestor(hasTestTag("record-answer-$index"))
+            compose.onNode(hasText(description) and group, useUnmergedTree = true).assertExists()
+            compose.onNodeWithText(description).assertDoesNotExist()
+            compose
+                .onNode(hasTestTag("picture") and group)
+                .assertContentDescriptionEquals(description)
+                .assertHasClickAction()
+                .performScrollTo()
+                .performClick()
+            whole(name)
+            tag("picture-place").assertDoesNotExist()
+            tap("picture-close")
+            settle()
+        }
+        assertEquals(2, fake.asked().size)
+        for (call in fake.asked()) {
+            val source = call.getValue("source").jsonObject
+            assertEquals(record["id"], source["item"])
+            assertEquals(JsonPrimitive("s1"), source["session"])
+        }
+    }
+
+    @Test
+    fun aMissingPreviewLeavesOneDescriptionWithItsAnswer() = runTest {
+        val fake = conversation(answersWithFiles("draft.txt", "gone.png"))
+        loaded("record")
+        tap("record")
+        val image = "Image · gone.png · 100 bytes"
+        compose.waitUntil(10000) {
+            testScheduler.runCurrent()
+            compose.onAllNodesWithText(image).fetchSemanticsNodes().isNotEmpty()
+        }
+        val file = "File · draft.txt · 100 bytes"
+        for ((index, description) in listOf(file, image).withIndex()) {
+            compose
+                .onNodeWithText(description)
+                .assert(hasAnyAncestor(hasTestTag("record-answer-$index")))
+                .assertHasNoClickAction()
+            compose.onNodeWithContentDescription(description).assertDoesNotExist()
+        }
+        pictures().assertCountEquals(0)
+        assertEquals(1, fake.asked().size)
+    }
+
     @Test
     fun aDoublePressZoomsAndAScreenReaderCanToo() = runTest {
         conversation(sent("one.png")) {

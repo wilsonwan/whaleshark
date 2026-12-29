@@ -63,6 +63,7 @@ internal fun rememberMessageActions(
     state: GoingBackState,
     controls: ComposerState?,
     session: EntityData.Session,
+    folderArchived: Boolean,
     connection: Connected?,
     newest: String?,
     switchId: String?,
@@ -81,11 +82,19 @@ internal fun rememberMessageActions(
         if (connection != null && newest != null) state.load(connection)?.let { points = it }
     }
     val editable = controls != null && (controls.canEdit || controls.replacing != null)
-    return remember(state, controls, points, editable, connection, session.archivedAt) {
+    return remember(
+        state,
+        controls,
+        points,
+        editable,
+        connection,
+        session.archivedAt,
+        folderArchived,
+    ) {
         if (connection == null || points.isEmpty() || session.archivedAt != null) null
         else
             MessageActions(
-                points,
+                if (folderArchived) points.mapValues { it.value.copy(copy = false) } else points,
                 if (editable) controls::editSent else null,
                 { item, message ->
                     val keeps = points[item]?.goBack != GoesBack.FILES

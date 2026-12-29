@@ -75,7 +75,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                 !opened ||
                     project == null ||
                     epoch == null ||
-                    EntityKey("project", project) !in snapshot.entities
+                    snapshot.project(project)?.archived != false
             )
                 null
             else SuggestionTarget(FileTarget.Project(project), agentId, epoch)
@@ -120,7 +120,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
     override val place
         get() =
             projectId
-                ?.takeIf { EntityKey("project", it) in directory.entities }
+                ?.takeIf { directory.project(it)?.archived == false }
                 ?.let { DictationPlace(it, agentId) }
 
     override var conversation by mutableStateOf<VoiceConversation?>(null)
@@ -161,7 +161,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
 
     private fun observePlaces(fresh: Boolean = false) {
         val connection = machine.connection
-        val project = projectId?.takeIf { directory.project(it)?.withoutFolder == false }
+        val project = projectId?.takeIf { it != NO_FOLDER && availableProject(it) }
         if (!opened && pending == null) return
         if (fresh && connection != null && project != null) worktree.load(connection, project)
         else worktree.observe(connection, project)
@@ -169,14 +169,15 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         worktree.propose(source?.let { Base.Remote(it.remote, it.branch) })
     }
 
-    private var proposal: Pair<String, Entity>? by mutableStateOf(null)
+    private var proposal: Pair<String, Project>? by mutableStateOf(null)
     private var proposedFrom: StartedFrom? = null
 
     /** Without a [project] it is the one that a new session would start in. */
     fun propose(project: String?, text: String, from: StartedFrom? = null): Boolean {
         val snapshot = directory
-        val entity = project?.let {
-            snapshot.entities[EntityKey("project", it)] ?: return false
+        val folder = project?.let {
+            if (!availableProject(it)) return false
+            Project(it, snapshot.project(it) ?: return false)
         }
         val epoch = snapshot.cursor?.epoch ?: return false
         if (
@@ -189,7 +190,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         machine.drafts[key] = draft
         if (machine.drafts[key] !== draft) return false
         machine.drafts.settle(key)
-        proposal = entity?.let { epoch to it }
+        proposal = folder?.let { epoch to it }
         proposedFrom = from
         failure = null
         open(project)
@@ -205,9 +206,9 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         machine.drafts.settle(key)
         if (origin == null) return
         projectId = origin.project
-        val entity = snapshot.entities[EntityKey("project", origin.project)] ?: return
         if (origin.from != null) {
-            proposal = epoch to entity
+            val data = snapshot.project(origin.project) ?: return
+            proposal = epoch to Project(origin.project, data.copy(archived = false))
             proposedFrom = origin.from
         }
     }
@@ -219,8 +220,8 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
     }
 
     private fun matches(snapshot: DirectorySnapshot): Boolean {
-        val (epoch, entity) = proposal ?: return true
-        return snapshot.cursor?.epoch == epoch && snapshot.entities[entity.key] == entity
+        val (epoch, folder) = proposal ?: return true
+        return snapshot.cursor?.epoch == epoch && snapshot.project(folder.id) == folder.data
     }
 
     private fun clearOrigin() {
@@ -238,12 +239,16 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         destination = null
         val kept = proposal == null && !draft.empty && projectId != null && visit > 1
         if (pending == null && !kept) {
-            val list = directory.projectList(filter)
+            val list = directory.projectList(filter, forNewSession = true)
             if (made?.under != filter) made = null
             draftModels.clear()
             pickedModel = false
             pickedMode = false
-            projectId = proposal?.second?.id ?: list.chosen.id ?: lastProject ?: newestProject()
+            projectId =
+                proposal?.second?.id
+                    ?: list.chosen.id
+                    ?: lastProject?.takeUnless { directory.project(it)?.archived == true }
+                    ?: newestProject()
             updateProjects(list.projects)
             followModel()
         }
@@ -336,9 +341,17 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
 
     private fun availableProject(id: String?) =
         if (id == NO_FOLDER) offersNoFolder
-        else id != null && directory.project(id)?.withoutFolder == false
+        else id != null && directory.project(id)?.let { !it.withoutFolder && !it.archived } == true
 
-    private fun newestProject() = directory.sessions().firstOrNull()?.session?.project
+    fun archived(snapshot: DirectorySnapshot) =
+        projectId?.let { snapshot.project(it)?.archived } == true
+
+    private fun newestProject() =
+        directory
+            .sessions()
+            .firstOrNull { directory.project(it.session.project)?.archived == false }
+            ?.session
+            ?.project
 
     /**
      * Takes the text typed on another connection, which gets the text of this one in exchange. The
@@ -477,10 +490,10 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
     fun updateDirectory(snapshot: DirectorySnapshot) {
         if (
             visit != 0 &&
-                (projectId == null || draft.empty) &&
-                EntityKey("project", projectId.orEmpty()) !in snapshot.entities
+                (projectId == null || draft.empty && waiting.files.isEmpty() && !dictating) &&
+                snapshot.project(projectId.orEmpty())?.archived != false
         )
-            updateProjects(snapshot.projectList(null).projects)
+            updateProjects(snapshot.projectList(null, forNewSession = true).projects)
         followDefaults()
         resume()
         takeMadeProject()
@@ -528,6 +541,10 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
 
     private fun takeMadeProject() {
         val project = made?.id ?: return
+        if (directory.project(project)?.archived == true) {
+            made = null
+            return
+        }
         if (visit == 0 || pending != null || proposal != null || !availableProject(project)) return
         projectId = project
     }
@@ -608,6 +625,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         val agent = readyAgent(agents.cached)
         val project =
             if (keepNoFolder) ProjectChoice(NO_FOLDER, "No folder", 0)
+            else if (archived(snapshot)) null
             else list.projects.find { it.id != null && it.id == projectId && matches(snapshot) }
         return StartChoices(
             project,
@@ -682,7 +700,8 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
                         key = message,
                         onCreated = start::created,
                         projectCurrent = {
-                            proposal == null || it == project && matches(directory)
+                            project == NO_FOLDER ||
+                                it == project && availableProject(project) && matches(directory)
                         },
                         eligible = ::eligible,
                     )

@@ -147,6 +147,13 @@ export function routed(
         ? entity(target.session, (s, session) => s.listSkills(agent, { session }))
         : entity(target.project!, (s, project) => s.listSkills(agent, { project }));
     },
+    readSkill: (agent, target, name) => {
+      if ((target.session !== undefined) === (target.project !== undefined))
+        return Promise.resolve(failed(missingMachine));
+      return target.session !== undefined
+        ? entity(target.session, (s, session) => s.readSkill(agent, { session }, name))
+        : entity(target.project!, (s, project) => s.readSkill(agent, { project }, name));
+    },
     findFiles: (target, query) => {
       if ((target.session !== undefined) === (target.project !== undefined))
         return Promise.resolve(failed(missingMachine));
@@ -229,6 +236,11 @@ export function routed(
       subscribe(whole, ({ source }, id) => source.watchProjectIcon(id, listener)),
     setProjectApart: (id, apart) => entity(id, (s, key) => s.setProjectApart(key, apart)),
     renameProject: (id, name) => entity(id, (s, key) => s.renameProject(key, name)),
+    async setProjectArchived(id, archived) {
+      const result = await entity(id, (s, key) => s.setProjectArchived(key, archived));
+      flush();
+      return result;
+    },
     projectMissing: (id) => entity(id, (s, key) => s.projectMissing(key)),
     relocateProject: (id, path, confirm) =>
       entity(id, (s, key) => s.relocateProject(key, path, confirm)),

@@ -28,6 +28,7 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -61,6 +62,60 @@ class SessionExamplesTest {
             val expected = if (size in 1..4000) ItemContent.Notice(text) else ItemContent.Unknown
             assertEquals(expected, notice.with("text", text).item().content)
         }
+    }
+
+    @Test
+    fun onlyAnsweredAndDismissedQuestionsKeepTheAnsweringSession() {
+        val answered = itemExamples.first { it.str("id") == "item-45" }
+        val dismissed = itemExamples.first { it.str("id") == "item-47" }
+        val by = answered.obj("answeredBy")
+        fun read(item: JsonObject) = item.item().content as ItemContent.Request
+        assertEquals(AnsweredBy(by.str("session")), read(answered).answeredBy)
+        assertNull(read(dismissed).answeredBy)
+        for (item in listOf(answered, dismissed)) {
+            val personal = read(JsonObject(item - "answeredBy"))
+            assertNull(personal.answeredBy)
+            for (id in listOf("unknown-session", "🐋".repeat(200))) {
+                val attributed = item.with("answeredBy", by.with("session", id))
+                assertEquals(personal.copy(answeredBy = AnsweredBy(id)), read(attributed))
+            }
+        }
+        for (seq in listOf(33, 44, 49, 55)) {
+            val item = itemExamples.first { it.str("id") == "item-$seq" }
+            assertEquals(read(item), read(item.with("answeredBy", by)))
+        }
+    }
+
+    @Test
+    fun anUnreadableAnsweringSessionLeavesTheConversationIntact() {
+        val answered = itemExamples.first { it.str("id") == "item-45" }
+        val dismissed = itemExamples.first { it.str("id") == "item-47" }
+        val next = itemExamples.first { it.str("id") == "item-61" }
+        val by = answered.obj("answeredBy")
+        val change = ExportedExamples.table("events").objects("timeline.changed").first()
+        fun unidentified(item: JsonObject) =
+            (item.item().content as ItemContent.Request).copy(answeredBy = AnsweredBy(null))
+        val expected = listOf(unidentified(answered), unidentified(dismissed), next.item().content)
+        for (bad in
+            listOf(
+                JsonNull,
+                JsonPrimitive("agent"),
+                JsonObject(emptyMap()),
+                by.with("session", JsonNull),
+                by.with("session", JsonPrimitive(42)),
+                by.with("session", ""),
+                by.with("session", "🐋".repeat(201)),
+            )) {
+            val items = buildJsonArray {
+                add(answered.with("answeredBy", bad))
+                add(dismissed.with("answeredBy", bad))
+                add(next)
+            }
+            val read = readTimelineChange(change.with("items", items))
+            assertEquals(expected, read.items.map { it.content })
+        }
+        val broken = answered.with("answeredBy", JsonNull).with("answers", JsonArray(emptyList()))
+        assertEquals(ItemContent.Unknown, broken.item().content)
     }
 
     @Test
@@ -366,10 +421,11 @@ class SessionExamplesTest {
                                     it.name == "fast" -> fields["fast"] ?: JsonPrimitive(false)
                                 value is EntityData.Session && it.name == "kept" ->
                                     fields["kept"] ?: JsonPrimitive(false)
-                                value is AgentCommand && it.name == "skill" ->
-                                    fields["skill"] ?: JsonPrimitive(false)
+                                value is AgentCommand &&
+                                    it.name in listOf("skill", "canInsertText") ->
+                                    fields[it.name] ?: JsonPrimitive(false)
                                 value is EntityData.Project &&
-                                    (it.name == "apart" || it.name == "withoutFolder") ->
+                                    it.name in listOf("apart", "withoutFolder", "archived") ->
                                     fields[it.name] ?: JsonPrimitive(false)
                                 value is GitEntry && it.name == "leftOut" ->
                                     fields["leftOut"] ?: JsonPrimitive(false)
@@ -723,6 +779,8 @@ class SessionExamplesTest {
                 }
             "projects.repositories" -> projectRepositories()
             "projects.rename" -> renameProject(p.str("id"), p.str("name"))
+            "projects.setArchived" ->
+                setProjectArchived(p.str("id"), p.getValue("archived").jsonPrimitive.boolean)
             "projects.setTrust" ->
                 setProjectTrust(
                     p.str("project"),
@@ -801,6 +859,7 @@ class SessionExamplesTest {
                 if (p.str("action") == "list") setupProviders(p.str("agent")) else null
             "sessions.commands" -> listCommands(session())
             "skills.list" -> listSkills(p.str("agent"), target())
+            "skills.read" -> readSkill(p.str("agent"), target(), p.str("name"))
             "terminals.list" -> if ("target" in p && "watch" in p) listTerminals(target()) else null
             "terminals.create" -> if ("job" in p) null else createTerminal(target(), size())
             "terminals.attach" -> attachTerminal(p.str("terminal"), p.num("transfer"))
@@ -1285,6 +1344,7 @@ class SessionExamplesTest {
                 "forge.repository",
                 "clones.cancel",
                 "projects.rename",
+                "projects.setArchived",
                 "pullRequests.get",
                 "pullRequests.watch",
                 "pullRequests.generate",
@@ -1343,6 +1403,7 @@ class SessionExamplesTest {
                 "agents.setupStop",
                 "sessions.commands",
                 "skills.list",
+                "skills.read",
                 "files.list",
                 "files.read",
                 "files.search",
@@ -1744,6 +1805,7 @@ class SessionExamplesTest {
                                     "sessions.copy",
                                     "sessions.continueCli" -> "session"
                                     "sessions.suggestName" -> "title"
+                                    "skills.read" -> "text"
                                     "devices.openBuild",
                                     "devices.start",
                                     "devices.create",
@@ -1799,6 +1861,7 @@ class SessionExamplesTest {
                     is ArchivedPage,
                     is FetchedSessions,
                     is SessionCommands,
+                    is ListedSkills,
                     is FileListing,
                     is FilePage,
                     is FileSearch,
@@ -1939,10 +2002,6 @@ class SessionExamplesTest {
                             compareFields(raw["voices"], result)
                             continue
                         }
-                        if (method == SessionMethods.skills) {
-                            compareFields(raw["skills"], result)
-                            continue
-                        }
                         if (method == SessionMethods.locateFiles) {
                             assertEquals(
                                 raw.getValue("paths").jsonArray.map {
@@ -2037,6 +2096,7 @@ class SessionExamplesTest {
                 "forge.repositories",
                 "forge.repository",
                 "projects.rename",
+                "projects.setArchived",
                 "projects.removal",
                 "projects.remove",
                 "forge.lineComment",
@@ -2086,6 +2146,7 @@ class SessionExamplesTest {
                 "agents.setupProviders",
                 "sessions.commands",
                 "skills.list",
+                "skills.read",
                 "files.list",
                 "files.read",
                 "files.search",

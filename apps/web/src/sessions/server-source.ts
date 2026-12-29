@@ -71,6 +71,7 @@ import {
   sessionsStopSubagentParamsSchema,
   archiveAfterMergeFeature,
   quickRepliesFeature,
+  skillTextFeature,
   usageChoiceFeature,
   deleteSessionWorktreeFeature,
   gitTextRulesFeature,
@@ -122,6 +123,7 @@ import type { PlanStep, Project, Session, SessionState } from "./model";
 import {
   leftQueueText,
   appFailures,
+  archivedFolderText,
   checkName,
   checkPath,
   checkTitle,
@@ -380,6 +382,7 @@ type SharedFields = {
   [
     Name in
       | "withoutFolder"
+      | "archived"
       | "sharedKey"
       | "address"
       | "apart"
@@ -393,6 +396,7 @@ type SharedFields = {
 
 const sharing = ({
   withoutFolder,
+  archived,
   sharedKey,
   address,
   apart,
@@ -403,6 +407,7 @@ const sharing = ({
   gitText,
 }: SharedFields): Partial<Project> => ({
   ...(withoutFolder && { withoutFolder }),
+  ...(archived && { archived }),
   ...(sharedKey !== undefined && { sharedKey }),
   ...(address !== undefined && { address }),
   ...(apart && { apart }),
@@ -1572,7 +1577,8 @@ export function createServerSource(
     const outcome = await ask(method, params, timeoutMs === undefined ? undefined : { timeoutMs });
     return outcome.outcome === "result"
       ? ok(value(outcome.result))
-      : (method === "sessions.continueCli" ||
+      : (method === "skills.read" ||
+            method === "sessions.continueCli" ||
             method === "sessions.switchAgent" ||
             method === "sessions.suggestName" ||
             method === "usage.report" ||
@@ -1831,6 +1837,8 @@ export function createServerSource(
     worktree,
     from,
   }: StartRequest): Promise<StartOutcome> {
+    if (projects.get(project)?.archived)
+      return { outcome: "not-started", failure: { message: archivedFolderText } };
     const startedOn = state.machine;
     const on = connection;
     const branch = worktree?.branch?.trim();
@@ -2099,6 +2107,10 @@ export function createServerSource(
           ),
     listCommands: (session) => call("sessions.commands", { session }, (result) => result),
     listSkills: (agent, target) => call("skills.list", { agent, target }, (result) => result),
+    readSkill: (agent, target, name) =>
+      announces(skillTextFeature)
+        ? call("skills.read", { agent, target, name }, (result) => result)
+        : Promise.resolve(failed("This server cannot insert skill text.", errorCode.unsupported)),
     findFiles: (target, query) => call("files.find", { target, query }, (result) => result),
     upload: async (name, bytes, signal, asFile) => {
       const size = "size" in bytes ? bytes.size : bytes.byteLength;
@@ -2590,6 +2602,7 @@ export function createServerSource(
     freeName: (input) => call("projects.freeName", input, ({ name }) => name),
     bringProject: (what) => call("projects.bring", what, (brought) => brought, 60_000),
     setProjectApart: (project, apart) => call("projects.setApart", { project, apart }, done),
+    setProjectArchived: (id, archived) => call("projects.setArchived", { id, archived }, done),
     renameProject: (id, name) => {
       const checked = checkName(name);
       if ("failure" in checked) return Promise.resolve({ ok: false, failure: checked.failure });

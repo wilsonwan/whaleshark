@@ -22,12 +22,29 @@ beforeEach(() => {
 
 type Choice = Result<"computerLinks.choose">;
 
-const atlas = (id: string): Entity => ({
+const atlas = (id: string, seq = 1, archived = false): Entity => ({
   kind: "project",
   id,
-  seq: 1,
-  data: { name: "atlas", path: "/work/atlas", trust: "ask", sharedKey: "github.com/acme/atlas" },
+  seq,
+  data: {
+    name: "atlas",
+    path: "/work/atlas",
+    trust: "ask",
+    sharedKey: "github.com/acme/atlas",
+    ...(archived && { archived: true }),
+  },
 });
+
+async function setArchived(computer: Computer, id: string, archived: boolean) {
+  const seq = archived ? 2 : 3;
+  await act(async () => {
+    computer.emit({
+      name: "directory.changed",
+      data: { epoch: "e", previous: seq - 1, seq, entities: [atlas(id, seq, archived)] },
+    });
+    await flush();
+  });
+}
 
 /** Kiln shares its work. Lamp has the same project under another id. */
 async function start(
@@ -113,8 +130,42 @@ test("a new session begins with Automatic and starts on the chosen computer", as
   ]);
 });
 
+test("Automatic leaves out the archived copy of a shared folder", async () => {
+  const h = await start();
+  await waitFor(() => expect(h.connection.textContent).toContain("Automatic"));
+  await setArchived(h.lamp, "p2", true);
+  h.answers(() => ({ state: "chosen", computer: h.kiln.id }));
+  await h.send("Build here");
+  expect(h.kiln.of("computerLinks.choose")).toEqual([
+    expect.objectContaining({ project: "p1", among: [h.kiln.id] }),
+  ]);
+  expect(h.kiln.of("sessions.start")[0]).toMatchObject({ project: "p1" });
+  expect(h.lamp.of("sessions.start")).toEqual([]);
+});
+
 const chord = "{Control>}{Shift>}{Enter}{/Shift}{/Control}";
 const box = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+
+test.each(["Kiln", "Lamp"])(
+  "the draft stays put when %s archives the folder while Automatic chooses a computer",
+  async (name) => {
+    const h = await start();
+    const choice = deferred<Choice>();
+    h.answers(() => choice.promise);
+    await h.send("Build it");
+    expect(h.kiln.of("computerLinks.choose")).toHaveLength(1);
+    if (name === "Kiln") await setArchived(h.kiln, "p1", true);
+    else await setArchived(h.lamp, "p2", true);
+    await act(async () => {
+      choice.resolve({ state: "chosen", computer: h.lamp.id });
+      await flush();
+    });
+    expect(h.lamp.of("sessions.start")).toEqual([]);
+    expect(h.kiln.of("sessions.start")).toEqual([]);
+    expect(box().value).toBe("Build it");
+    expect(await screen.findByText(/Choose another folder or bring this one back/)).toBeTruthy();
+  },
+);
 
 test("a message sent in the background stays in the box until its computer is found", async () => {
   const h = await start();
@@ -193,7 +244,7 @@ test("without a connection the key and the menu do no more than Send", async () 
   expect(box().value).toBe("First");
 });
 
-test("choosing the original computer drops the fetch retry for the automatic choice", async () => {
+async function failedAutomaticFetch() {
   const h = await start();
   h.answers(() => ({ state: "chosen", computer: h.lamp.id }));
   const request = h.lamp.server.request.bind(h.lamp.server);
@@ -207,12 +258,32 @@ test("choosing the original computer drops the fetch retry for the automatic cho
   await h.user.click(await screen.findByRole("option", { name: "In a new worktree" }));
   await h.send("Build it");
   await screen.findByText("Start without fetching");
+  return { ...h, attempts };
+}
+
+test("a fetch retry follows the folder on the computer Automatic actually chose", async () => {
+  const h = await failedAutomaticFetch();
+  await setArchived(h.lamp, "p2", true);
+  await waitFor(() => expect(screen.queryByText("Start without fetching")).toBeNull());
+  expect(box().value).toBe("Build it");
+  expect(h.attempts).toHaveBeenCalledOnce();
+  await setArchived(h.lamp, "p2", false);
+  await h.user.click(await screen.findByText("Start without fetching"));
+  expect(h.attempts.mock.calls[1]?.[0]).toMatchObject({
+    project: "p2",
+    worktree: { base: { fetch: false } },
+  });
+  expect(box().value).toBe("Build it");
+});
+
+test("choosing the original computer drops the fetch retry for the automatic choice", async () => {
+  const h = await failedAutomaticFetch();
   await h.user.click(h.connection);
   await h.user.click(await screen.findByRole("option", { name: "Kiln" }));
   expect(screen.queryByText("Start without fetching")).toBeNull();
   await h.user.click(screen.getByRole("button", { name: "Send" }));
   await waitFor(() => expect(h.kiln.of("sessions.start")).toHaveLength(1));
-  expect(attempts).toHaveBeenCalledOnce();
+  expect(h.attempts).toHaveBeenCalledOnce();
 });
 
 test("a folder can be named once a computer is chosen", async () => {

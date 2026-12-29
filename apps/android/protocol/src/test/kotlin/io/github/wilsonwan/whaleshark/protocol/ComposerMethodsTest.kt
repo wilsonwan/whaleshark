@@ -45,6 +45,46 @@ class ComposerMethodsTest {
     }
 
     @Test
+    fun localSkillTextUsesTheExactNameAndMessageLimit() {
+        val listed = buildJsonObject {
+            putJsonArray("skills") {
+                add(row.with("canInsertText", JsonPrimitive(true)))
+                add(row.with("name", "remote"))
+            }
+        }
+        val result = SessionMethods.skills.result(listed)
+        assertNull(result.localFailure)
+        val skills = result.skills
+        assertTrue(skills.all { it.skill })
+        assertEquals(listOf(true, false), skills.map { it.canInsertText })
+        val problem = "Could not read the local skills. Try again."
+        val failed = SessionMethods.skills.result(listed.with("localFailure", problem))
+        assertEquals(problem, failed.localFailure)
+        assertEquals(skills, failed.skills)
+        val target = FileTarget.Session("s")
+        val call = readSkill("pi", target, "skill:notes")
+        assertEquals("skills.read", call.method.name)
+        assertEquals(
+            buildJsonObject {
+                put("agent", "pi")
+                putJsonObject("target") { put("session", "s") }
+                put("name", "skill:notes")
+            },
+            call.params,
+        )
+        for (name in listOf("", "/notes", "two words", "🐋".repeat(101))) {
+            assertThrows(IllegalArgumentException::class.java) { readSkill("pi", target, name) }
+        }
+        assertThrows(IllegalArgumentException::class.java) { readSkill("!", target, "notes") }
+        fun read(text: String) = call.method.result(buildJsonObject { put("text", text) })
+        val full = "🐋".repeat(ProtocolLimits.MAX_MESSAGE_LENGTH)
+        assertEquals(full, read(full))
+        for (body in listOf("", "\t\n \uFEFF", full + "!")) {
+            assertThrows(JsonReadException::class.java) { read(body) }
+        }
+    }
+
+    @Test
     fun relativePathsMatchGitRules() {
         fun read(path: String) = SessionMethods.findFiles.result(files(path)).paths.single()
         for (path in

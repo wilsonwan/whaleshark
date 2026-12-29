@@ -10,6 +10,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -247,12 +248,14 @@ internal fun Markdown(parsed: ParsedMarkdown) {
     CompositionLocalProvider(LocalAnswerFiles provides files) { MarkdownBody(source, blocks) }
 }
 
+internal val replySpacing = Arrangement.spacedBy(12.dp)
+
 @Composable
 private fun MarkdownBody(source: MarkdownSource, blocks: List<MarkdownBlock>) {
     var address by remember { mutableStateOf<String?>(null) }
     val present = remember(source.id) { IntArray(1) { blocks.size } }
     val open = remember { { url: String -> address = url } }
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(verticalArrangement = replySpacing) {
         val pictures = LocalSessionPictures.current
         val all =
             remember(blocks, pictures, source.id) {
@@ -500,6 +503,35 @@ internal fun AnnotatedString.withLinks(
         }
 
 @Composable
+internal fun ReplyProse(
+    words: AnnotatedString,
+    title: Boolean,
+    modifier: Modifier = Modifier,
+    struck: Boolean = false,
+    inlineContent: Map<String, InlineTextContent> = emptyMap(),
+    onTextLayout: (TextLayoutResult) -> Unit = {},
+) {
+    Text(
+        words,
+        when {
+            title -> modifier.semantics { heading() }
+            struck -> modifier.semantics { stateDescription = "Resolved" }
+            else -> modifier
+        },
+        style =
+            if (struck)
+                conversationText.copy(
+                    MaterialTheme.colorScheme.onSurfaceVariant,
+                    textDecoration = TextDecoration.LineThrough,
+                )
+            else conversationText,
+        fontWeight = if (title) FontWeight.Bold else null,
+        onTextLayout = onTextLayout,
+        inlineContent = inlineContent,
+    )
+}
+
+@Composable
 private fun RichText(
     original: AnnotatedString,
     title: Boolean,
@@ -546,19 +578,12 @@ private fun RichText(
         }
     @Composable
     fun piece(value: AnnotatedString) {
-        Text(
+        ReplyProse(
             value,
-            (if (title) Modifier.semantics { heading() }
-                else if (struck) Modifier.semantics { stateDescription = "Resolved" } else Modifier)
-                .then(
-                    if (arrivals == null || value.length < formatted.length) Modifier
-                    else Modifier.fadesIn(arrivals, value.length)
-                ),
-            style =
-                if (struck)
-                    conversationText.copy(quiet, textDecoration = TextDecoration.LineThrough)
-                else conversationText,
-            fontWeight = if (title) FontWeight.Bold else null,
+            title,
+            if (arrivals == null || value.length < formatted.length) Modifier
+            else Modifier.fadesIn(arrivals, value.length),
+            struck,
             onTextLayout = { arrivals?.layout = it },
             inlineContent = if (reveal) marks + signs else signs,
         )

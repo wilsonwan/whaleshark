@@ -1018,6 +1018,24 @@ class GoingBackTest : ConversationFixture() {
     }
 
     @Test
+    fun anArchivedFolderKeepsTheMessageActionsExceptStartingANewSession() = runTest {
+        val fake = show()
+        fake.change(FakeMachine.project(archived = true))
+        settle()
+        hold("message 3")
+        text("New session from here").assertDoesNotExist()
+        text("Copy").assertIsDisplayed()
+        text("Go back to here").assertIsDisplayed()
+        choose("message-edit")
+        box.assertTextContains("message 3")
+        tag("stop-replacing").performClick()
+        fake.change(FakeMachine.project())
+        settle()
+        hold("message 3")
+        text("New session from here").assertIsDisplayed()
+    }
+
+    @Test
     fun aNewSessionOpensFromTheMessage() = runTest {
         val fake = show()
         hold("message 3")

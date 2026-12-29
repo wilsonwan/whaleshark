@@ -1,5 +1,7 @@
 import type { Attachment } from "@whaleshark/protocol";
 import {
+  actionState,
+  archivedFolderText,
   type Failure,
   linkIssue,
   mayHaveArrived,
@@ -96,6 +98,15 @@ export interface StartAnswer {
   outcome: StartOutcome;
 }
 
+export function archivedDestination(
+  source: SessionSource,
+  project: string,
+  connection = source.getConnection(),
+) {
+  const state = actionState(source, connection) ?? source.getState();
+  return state?.projects.some((row) => row.id === project && row.archived);
+}
+
 /** Asks for a session under a new key, with the forge item that the message belongs to. */
 export async function requestStart(
   source: SessionSource,
@@ -104,7 +115,15 @@ export async function requestStart(
 ): Promise<StartAnswer> {
   const key = newKey();
   const at = Date.now();
-  const machine = machineOf(source.getConnection());
+  const connection = source.getConnection();
+  const machine = machineOf(connection);
+  if (archivedDestination(source, request.project, connection))
+    return {
+      key,
+      at,
+      machine,
+      outcome: { outcome: "not-started", failure: { message: archivedFolderText } },
+    };
   const outcome = await source.startSession(
     from?.project === request.project
       ? {

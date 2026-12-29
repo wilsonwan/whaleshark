@@ -27,6 +27,7 @@ import {
   startRows,
 } from "./start-rows";
 import {
+  archivedDestination,
   automationRequest,
   automationWords,
   chooseTarget,
@@ -158,10 +159,18 @@ export function startInBackground(
   return follow(row, source, request, keepTried);
 }
 
+export function fetchRetry({ stage, source }: StartRow) {
+  if (stage.state !== "failed" || !stage.again || !source) return;
+  const request = stage.again;
+  if (archivedDestination(source, request.project)) return;
+  return { stage, source, request };
+}
+
 /** Sends a message whose start only failed to fetch, without fetching. */
 export function startWithoutFetching(row: StartRow, keepTried: KeepTried) {
-  const { stage, source } = startRow(row) ?? row;
-  if (stage.state !== "failed" || !stage.again || !source) return;
+  const retry = fetchRetry(startRow(row) ?? row);
+  if (!retry) return;
+  const { stage, source, request } = retry;
   claim(row);
   if (!boxOf(row.origin).settleKept(row.at, { uncertainRemoval: true })) {
     release(row);
@@ -169,7 +178,7 @@ export function startWithoutFetching(row: StartRow, keepTried: KeepTried) {
     return;
   }
   putRow({ ...(startRow(row) ?? row), stage: { state: "starting" } });
-  void follow(row, source, stage.again, keepTried);
+  void follow(row, source, request, keepTried);
 }
 
 async function follow(

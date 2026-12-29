@@ -33,6 +33,8 @@ import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+internal val messagePadding = 8.dp
+
 @Composable
 internal fun ConversationItem(
     row: ConversationRow,
@@ -98,7 +100,7 @@ internal fun ConversationItem(
         Modifier.fillMaxWidth()
             .heightIn(min = 49.dp)
             .testTag("item-${item.id}")
-            .padding(vertical = if (item.content is ItemContent.Request) 0.dp else 8.dp)
+            .padding(vertical = if (item.content is ItemContent.Request) 0.dp else messagePadding)
     ) {
         when (val content = item.content) {
             is ItemContent.User -> {
@@ -243,7 +245,7 @@ internal fun ItemContent.User.watchAuthor(): String? {
     else "From watching a pull request"
 }
 
-private class Sender(val name: String, val open: (() -> Unit)?)
+internal class Sender(val name: String, val open: (() -> Unit)?)
 
 @Composable
 private fun senderOf(from: String, sessions: SubagentLinks): Sender {
@@ -253,17 +255,32 @@ private fun senderOf(from: String, sessions: SubagentLinks): Sender {
             sessions.sessionTitle(from) ?: "another session",
             sessions.openSession?.let { { it(from) } },
         )
-    val known = knownComputer(SubagentPlace(away.computer, "", away.session))
+    return away.sender("a session on another computer")
+}
+
+@Composable
+internal fun AwaySession.sender(unknown: String): Sender {
+    val known = knownComputer(SubagentPlace(computer, "", session))
     val doors = LocalProjectDoors.current
     return Sender(
-        known?.sessionTitle ?: "a session on another computer",
+        known?.sessionTitle ?: unknown,
         if (known?.hasSession != true || doors == null) null
-        else ({ doors.session(known.connection, away.session) }),
+        else ({ doors.session(known.connection, session) }),
     )
 }
 
 private val longestMessage = 220.dp
 private const val WIDEST_MESSAGE = 0.86f
+
+@Composable
+internal fun AtMessageEnd(content: @Composable () -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth(), Alignment.CenterEnd) {
+        Box(Modifier.widthIn(max = maxWidth * WIDEST_MESSAGE)) { content() }
+    }
+}
+
+internal fun Modifier.messageBubble(color: Color) =
+    background(color, RoundedCornerShape(24.dp)).padding(horizontal = 18.dp, vertical = 12.dp)
 
 @Composable
 internal fun QuickReplyLine(reply: QuickReply) {
@@ -335,12 +352,7 @@ internal fun UserText(
     fun Body() {
         Column(
             if (bare) Modifier
-            else
-                Modifier.background(
-                        color?.soft ?: MaterialTheme.colorScheme.primaryContainer,
-                        RoundedCornerShape(24.dp),
-                    )
-                    .padding(horizontal = 18.dp, vertical = 12.dp)
+            else Modifier.messageBubble(color?.soft ?: MaterialTheme.colorScheme.primaryContainer)
         ) {
             if (author != null && !bare)
                 Text(
@@ -420,15 +432,13 @@ internal fun UserText(
         if (message.text.isEmpty()) Body() else Copyable(message.text) { Body() }
         return
     }
-    BoxWithConstraints(Modifier.fillMaxWidth(), Alignment.CenterEnd) {
-        Box(Modifier.widthIn(max = maxWidth * WIDEST_MESSAGE)) {
-            val actions = LocalMessageActions.current
-            val own = author == null && message.forwarded == null
-            val prompt = own && message.automatic == null
-            if (actions != null && id != null && own)
-                OwnMessageMenu(id, message, actions, prompt) { Body() }
-            else if (message.text.isEmpty()) Body() else Copyable(message.text, prompt) { Body() }
-        }
+    AtMessageEnd {
+        val actions = LocalMessageActions.current
+        val own = author == null && message.forwarded == null
+        val prompt = own && message.automatic == null
+        if (actions != null && id != null && own)
+            OwnMessageMenu(id, message, actions, prompt) { Body() }
+        else if (message.text.isEmpty()) Body() else Copyable(message.text, prompt) { Body() }
     }
 }
 
@@ -641,7 +651,7 @@ internal fun RequestDetails.heading() =
         is RequestDetails.Questions -> "The agent asked"
     }
 
-internal fun ItemContent.Request.words(): String {
+private fun ItemContent.Request.words(): String {
     val result =
         when (outcome) {
             RequestOutcome.CANCELLED -> "Cancelled"
@@ -668,15 +678,7 @@ internal fun ItemContent.Request.words(): String {
         }
     return buildList {
             add(details.heading())
-            val questions = details as? RequestDetails.Questions
-            questions?.questions?.forEachIndexed { i, question ->
-                add(question.text)
-                answers?.get(i)?.let { answer ->
-                    addAll(answer.chosen)
-                    answer.written?.let { add(it) }
-                    answer.attachments.forEach { add(it.description()) }
-                }
-            }
+            (details as? RequestDetails.Questions)?.questions?.forEach { add(it.text) }
             result?.let { add(it) }
         }
         .joinToString("\n")
@@ -727,12 +729,13 @@ private fun RequestRecord(record: ItemContent.Request, open: () -> Unit) {
             refused -> LineIcons.x
             else -> LineIcons.check
         }
+    val result = record.questionResult()?.words ?: record.result()
     val line =
-        remember(record) {
+        remember(record, result) {
             val about = record.instead?.let { "“${it.oneLine()}”" } ?: record.details.brief()
             record.choice?.takeIf { record.details.installsTools }?.let { toolsAnswer(it.allows) }
                 ?: record.messageAnswer()
-                ?: "${record.result()} · $about"
+                ?: "$result · $about"
         }
     QuietLine(
         line,
@@ -747,11 +750,14 @@ private fun RequestRecord(record: ItemContent.Request, open: () -> Unit) {
 @Composable
 internal fun RecordSheet(
     record: ItemContent.Request,
+    item: String? = null,
+    pictures: SessionPictures? = null,
     actions: @Composable () -> Unit = {},
     close: () -> Unit,
 ) {
     val details = record.details
-    Sheet(record.result(), close) {
+    val result = record.questionResult()
+    Sheet(if (result == null) record.result() else details.heading(), close) {
         Column(
             Modifier.weight(1f, fill = false)
                 .testTag("record-sheet")
@@ -759,11 +765,21 @@ internal fun RecordSheet(
                 .padding(20.dp),
             Arrangement.spacedBy(12.dp),
         ) {
-            Mark(
-                requestIcon(details),
-                record.words(),
-                hidden = details !is RequestDetails.Questions,
-            )
+            if (details is RequestDetails.Questions && result != null) {
+                for ((index, question) in details.questions.withIndex()) QuestionRecord(
+                    index,
+                    question,
+                    record.answers?.get(index),
+                    item,
+                    pictures,
+                )
+                QuestionAttribution(result, close)
+            } else
+                Mark(
+                    requestIcon(details),
+                    record.words(),
+                    hidden = details !is RequestDetails.Questions,
+                )
             if (details is RequestDetails.Approval) {
                 if (details.message != null) MessageWords(details)
                 else if (!details.installsTools) RequestSubject(details.subject)

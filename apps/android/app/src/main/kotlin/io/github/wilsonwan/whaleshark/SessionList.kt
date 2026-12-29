@@ -25,7 +25,10 @@ internal fun EntityData.Session.section(now: Long) =
         else -> Section.SESSIONS
     }
 
-internal fun DirectorySnapshot.projectList(project: String?): ProjectList {
+internal fun DirectorySnapshot.projectList(
+    project: String?,
+    forNewSession: Boolean = false,
+): ProjectList {
     val counts =
         sessions()
             .filter { it.session.archivedAt == null }
@@ -37,7 +40,7 @@ internal fun DirectorySnapshot.projectList(project: String?): ProjectList {
             entities.values
                 .mapNotNull { entity ->
                     val data = entity.data as? EntityData.Project ?: return@mapNotNull null
-                    if (data.withoutFolder) return@mapNotNull null
+                    if (data.withoutFolder || forNewSession && data.archived) return@mapNotNull null
                     ProjectChoice(entity.id, data.name.oneLine(), counts[entity.id] ?: 0)
                 }
                 .sortedWith(

@@ -22,6 +22,9 @@ data class QuoteLink(val item: String, val seq: Long, val start: Int, val end: I
 /** What the coordinator added in [note] to words of the person that it passed on. */
 data class Forwarded(val note: String?)
 
+/** The agent that answered or dismissed a question. Its session is null if unreadable. */
+data class AnsweredBy(val session: String?)
+
 /** The person started the thread from a suggestion, maybe after they [changed] its task. */
 data class StartedSuggestion(val changed: Boolean)
 
@@ -193,6 +196,8 @@ sealed interface ItemContent {
         val trusted: Boolean?,
         val instead: String? = null,
         val background: Boolean? = null,
+        /** Null on a question that the person answered or dismissed. */
+        val answeredBy: AnsweredBy? = null,
     ) : ItemContent
 }
 

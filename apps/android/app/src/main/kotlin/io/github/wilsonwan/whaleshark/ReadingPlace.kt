@@ -57,8 +57,11 @@ internal fun KeepReadingPlace(
     steps: Boolean,
     atEnd: () -> Boolean,
 ) {
+    val shown = remember(list) { ShownBefore(rows) }
     var stood by remember(list) { mutableStateOf(steps) }
     SideEffect(list, rows, steps) {
+        val old = shown.rows
+        shown.rows = rows
         Snapshot.withoutReadObservation {
             val changed = stood != steps
             stood = steps
@@ -68,7 +71,18 @@ internal fun KeepReadingPlace(
             if (top == null || atEnd()) return@withoutReadObservation
             val places = HashMap<Any, Int>()
             rows.forEachIndexed { index, row -> places[row.key] = index }
-            val staying = seen.filter { it.key in places }
+            val left = rows.wentBelowAnswers(old)
+            if (top.key in left && seen.all { it.key in left || it.key !in places }) {
+                val card = seen.last { it.key in left }
+                val next = old.after(card.key).firstOrNull { it.key in places }
+                if (next != null)
+                    list.requestScrollToItem(
+                        places.getValue(next.key),
+                        -card.offset - card.size,
+                    )
+                return@withoutReadObservation
+            }
+            val staying = seen.filter { it.key in places && it.key !in left }
             if (changed) {
                 val next = staying.firstOrNull() ?: return@withoutReadObservation
                 val offset = if (next === top) top.offset else maxOf(top.offset, 0)
@@ -93,6 +107,20 @@ internal fun KeepReadingPlace(
         }
     }
 }
+
+private class ShownBefore(var rows: List<ConversationRow>)
+
+/** The keys of the cards that stood elsewhere in the [old] rows and stand below an answer now. */
+private fun List<ConversationRow>.wentBelowAnswers(old: List<ConversationRow>): Set<Any> {
+    val now = filter { it.stand?.answer == true }
+    if (now.isEmpty()) return emptySet()
+    val before = old.filter { it.part == RowPart.CARD }.associate { it.key to it.stand }
+    return now.filter { it.key in before && before[it.key]?.told != it.stand?.told }
+        .mapTo(HashSet()) { it.key }
+}
+
+private fun List<ConversationRow>.after(key: Any) =
+    drop(indexOfFirst { it.key == key } + 1).filter { it.part != RowPart.CARD }
 
 /** Whether other messages stand between what is [read] and the [card] than before. */
 private fun List<ConversationRow>.movesFrom(

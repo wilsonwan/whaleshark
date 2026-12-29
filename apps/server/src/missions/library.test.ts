@@ -19,14 +19,18 @@ import {
   encodeDataFrame,
   maxDataBytes,
   maxImageBytes,
+  missionLimits,
   type Attachment,
   type MissionLibraryEntry,
 } from "@whaleshark/protocol";
 import { describe, expect, onTestFinished, test } from "vite-plus/test";
 import { refuseWhenFull, roomFrom } from "../full-disk.ts";
+import { secretMark } from "../given-secrets.ts";
 import { MethodError } from "../method-error.ts";
 import { privateRoot } from "../private-folders.ts";
 import { memoryDatabase, setupConnection } from "../test-connection.ts";
+import { cancelledText } from "../tools/calls.ts";
+import { listed } from "../tools/catalogue.ts";
 import { announceMs, describeFile, libraryLimits, type LibraryOptions } from "./library.ts";
 import { LibraryStore } from "./library-store.ts";
 import { newId } from "./store.ts";
@@ -169,8 +173,8 @@ async function withThread(options?: Options, worker?: object) {
   return { ...l, ...mission, part: part!, session };
 }
 
-const watch = (h: Harness, id: string) => {
-  h.peer.request(901, "directory.subscribe", {});
+const watch = async (h: Harness, id: string) => {
+  await h.ask("directory.subscribe", {});
   return () =>
     h.peer.sent.flatMap((message) =>
       message.type === "event" && message.name === "directory.changed"
@@ -826,8 +830,7 @@ test("the apps hear of changes at most twice a second, and always of the last on
   const l = openLibrary();
   const { id } = await begin(l.h);
   await settle();
-  const sent = watch(l.h, id);
-  await settle();
+  const sent = await watch(l.h, id);
   const { updatedAt } = (await l.h.ask("missions.get", { id })).mission;
   expect(new LibraryStore(l.h.db).state(id)).toEqual({ files: 0, changedAt: 0 });
   await l.add(id, "first");
@@ -1080,6 +1083,170 @@ describe("the tool of the agents", () => {
     ).toMatchObject({ error: expect.stringMatching(/^not_a_file/) });
   });
 
+  test("a thread shares text with the coordinator and leaves its folder untouched", async () => {
+    const l = await withThread();
+    const { h, id, session, chief, part, folder } = l;
+    const path = "Notes/plan.md";
+    const text = "  # 春 🌱\r\n\r\n\tPlant cafe\u0301 seeds  \nWater daily.\r\n";
+    const size = Buffer.byteLength(text);
+    const changed = await watch(h, id);
+    const before = statSync(folder, { bigint: true }).mtimeNs;
+    const args = { action: "add", path, text };
+    expect(await h.call("mission_file", args)).toMatchObject({
+      error: expect.stringMatching(/^not_allowed/),
+    });
+    expect(await use(h, args, session)).toEqual({ path, replaced: false });
+    expect(await use(h, { action: "list" }, chief)).toMatchObject({
+      files: [{ path, size, type: "text/markdown", by: "Basket" }],
+    });
+    expect(await use(h, { action: "read", path }, chief)).toMatchObject({
+      size,
+      text,
+      next: null,
+    });
+    const entry = (await l.list(id)).find((file) => file.path === path);
+    expect(entry).toMatchObject({ size, origin: "agent", thread: { id: part }, session });
+    expect(changed().at(-1)?.library.files).toBe(1);
+    expect(readdirSync(folder)).toEqual([]);
+    expect(statSync(folder, { bigint: true }).mtimeNs).toBe(before);
+  });
+
+  test("the tool search shows both sources and the schema advertises the text limit", async () => {
+    const { h } = openLibrary();
+    expect(await h.call("find_tools", { query: "mission_file" })).toMatchObject({
+      text: expect.stringMatching(/^mission_file: .*\badd\b.*\btext\b.*\bpath\b.*\bfrom\b/),
+    });
+    const tool = listed(h.optionsForTools.catalogue.entries.get("mission_file")!);
+    expect(tool.inputSchema).toMatchObject({
+      required: ["action"],
+      properties: { text: { type: "string", maxLength: missionLimits.file } },
+    });
+  });
+
+  test("accepts empty text and counts the advertised limit in Unicode code points", async () => {
+    const l = await withThread();
+    const { h, id, chief, session } = l;
+    const add = (path: string, text: string) => use(h, { action: "add", path, text }, chief);
+    expect(await add("empty.txt", "")).toEqual({ path: "empty.txt", replaced: false });
+    expect(await use(h, { action: "read", path: "empty.txt" }, session)).toMatchObject({
+      text: "",
+      size: 0,
+      next: null,
+    });
+    const text = "🌱".repeat(missionLimits.file - 1) + "a";
+    const path = "full.txt";
+    expect(await add(path, text)).toEqual({ path, replaced: false });
+    const file = await use<{ copy: string; size: number }>(h, { action: "read", path }, session);
+    expect(file.size).toBe(Buffer.byteLength(text));
+    expect(readFileSync(file.copy, "utf8")).toBe(text);
+    const before = await l.list(id);
+    const over = { action: "add", path: "More/long.txt", text: text + "b" };
+    expect(await h.call("mission_file", over, chief)).toMatchObject({
+      error: expect.stringMatching(/file in your folder.*use from/),
+    });
+    expect(await l.list(id)).toEqual(before);
+    expect(l.stored(id)).toHaveLength(2);
+
+    l.write("long.txt", over.text);
+    const from = { action: "add", from: "long.txt", path: over.path };
+    expect(await use(h, from, chief)).toEqual({ path: over.path, replaced: false });
+    const copied = await use<{ copy: string }>(h, { action: "read", path: over.path }, session);
+    expect(readFileSync(copied.copy, "utf8")).toBe(over.text);
+  });
+
+  test("scrubs the calling thread's secret from both the path and the saved bytes", async () => {
+    const l = await withThread();
+    const { h, id, session } = l;
+    const value = "garden-key-317";
+    const asking = h.call("ask_for_secret", { label: "Key", reason: "Open the garden" }, session);
+    await settle();
+    await h.ask("sessions.answer", {
+      session,
+      request: h.data(session).request!.id,
+      answer: { kind: "secret", value },
+    });
+    await asking;
+    const path = `Notes/${secretMark}.txt`;
+    const text = `🔑 ${secretMark}\r\n  ${secretMark}  `;
+    const given = {
+      action: "add",
+      path: `Notes/${value}.txt`,
+      text: `🔑 ${value}\r\n  ${value}  `,
+    };
+    expect(await use(h, given, session)).toEqual({ path, replaced: false });
+    const entries = await l.list(id);
+    const file = entries.find((entry) => entry.kind === "file")!;
+    expect(file).toMatchObject({ path, size: Buffer.byteLength(text) });
+    expect(await l.read(id, file.id)).toBe(text);
+    expect(JSON.stringify(entries)).not.toContain(value);
+  });
+
+  test("a retry keeps the original author and a replacement can be undone", async () => {
+    const l = await withThread();
+    const { h, id, session, chief } = l;
+    const path = "plan.txt";
+    const first = { action: "add", path, text: "one" };
+    const next = { ...first, text: "two" };
+    await use(h, first, session);
+    const [original] = await l.list(id);
+    const store = new LibraryStore(h.db);
+    const before = store.state(id);
+    expect(await use(h, first, chief)).toEqual({ path, replaced: false });
+    expect(await h.call("mission_file", next, chief)).toMatchObject({
+      error: expect.stringMatching(/^conflict/),
+    });
+    expect(await l.list(id)).toEqual([original]);
+    expect(await l.removed(id)).toEqual([]);
+    expect(store.state(id)).toEqual(before);
+    expect(l.stored(id)).toEqual([original!.id]);
+
+    expect(await use(h, { ...next, replace: true }, chief)).toEqual({ path, replaced: true });
+    const [current] = await l.list(id);
+    expect(current).toMatchObject({ origin: "agent", thread: null, session: chief });
+    expect(await l.read(id, current!.id)).toBe("two");
+    expect(await l.removed(id)).toMatchObject([{ id: original!.id, replacedBy: current!.id }]);
+    await l.change(id, original!.id, false, true);
+    expect(await l.list(id)).toEqual([original]);
+    expect(await l.read(id, original!.id)).toBe("one");
+  });
+
+  test("new text respects a person's file and the project's byte limit", async () => {
+    const l = await withThread({ library: { limits: { bytes: 4 } } });
+    const { h, id, session } = l;
+    const original = await l.add(id, "mine.txt", "a");
+    const replace = { action: "add", path: original.path, text: "b", replace: true };
+    expect(await h.call("mission_file", replace, session)).toMatchObject({
+      error: expect.stringMatching(/^not_allowed/),
+    });
+    const tooMuch = { action: "add", path: "New/notes.txt", text: "🌱" };
+    expect(await h.call("mission_file", tooMuch, session)).toMatchObject({
+      error: expect.stringMatching(/^limit_reached/),
+    });
+    expect(await l.list(id)).toEqual([original]);
+    expect(await l.removed(id)).toEqual([]);
+    expect(l.stored(id)).toEqual([original.id]);
+  });
+
+  test("cancelling while saving text leaves no file, folder or partial copy", async () => {
+    const cancel = new AbortController();
+    const l = await withThread({
+      library: {
+        write: (fd, bytes) => {
+          const written = writeSync(fd, bytes);
+          cancel.abort();
+          return written;
+        },
+      },
+    });
+    const given = { action: "add", path: "Plans/new.txt", text: "Seedlings" };
+    expect(await l.h.call("mission_file", given, l.session, cancel.signal)).toEqual({
+      error: cancelledText,
+    });
+    await settle();
+    expect(l.stored(l.id)).toEqual([]);
+    expect(await l.list(l.id)).toEqual([]);
+  });
+
   test("adds only regular files of the folder of the session", async () => {
     const l = await withThread();
     const { h, folder, session } = l;
@@ -1169,14 +1336,35 @@ describe("the tool of the agents", () => {
       {},
       { action: "remove", path: "a" },
       { action: "list", path: "a" },
+      { action: "list", text: "" },
+      { action: "list", replace: false },
       { action: "read" },
       { action: "read", path: "a", from: "b" },
+      { action: "read", path: "a", text: "b" },
+      { action: "read", path: "a", folder: "b" },
+      { action: "read", path: "a", replace: true },
       { action: "add", path: "a" },
+      { action: "add", text: "" },
+      { action: "add", text: "b" },
+      { action: "add", path: "", text: "b" },
+      { action: "add", path: "a", text: "", from: "b" },
+      { action: "add", path: "a", text: "b", from: "c" },
+      { action: "add", path: "a", text: "b", folder: "c" },
+      { action: "add", path: "a", text: "b", offset: 0 },
+      { action: "add", from: "a", folder: "b" },
       { action: "add", from: "a", offset: 1 },
     ])
       expect(await l.h.call("mission_file", args, l.session)).toMatchObject({
         error: expect.stringMatching(/^The input does not fit/),
       });
+    for (const path of ["../a", "/a", "a//b", "a/.", "a/\n"]) {
+      const given = { action: "add", path, text: "contents" };
+      expect(await l.h.call("mission_file", given, l.session)).toMatchObject({
+        error: expect.stringMatching(/^invalid_input: Give a path/),
+      });
+    }
+    expect(await l.list(l.id)).toEqual([]);
+    expect(l.stored(l.id)).toEqual([]);
     l.write("a", "a");
     expect(
       await l.h.call("mission_file", { action: "add", from: "a", path: "../a" }, l.session),

@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import {
   maxMessageAttachments,
   maxMessageAttachmentBytes,
+  maxMessageLength,
   maxFileBytes,
   type Attachment,
   errorCode,
@@ -10,6 +11,9 @@ import {
   queueEditsFeature,
   quotePlacesFeature,
   skillsFeature,
+  skillTextFeature,
+  type SkillsReadResult,
+  type SkillsListResult,
   type FilesFindResult,
 } from "@whaleshark/protocol";
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
@@ -1575,6 +1579,429 @@ describe("suggestions", () => {
         skill: true as const,
       })),
     });
+
+  const withText = () =>
+    startApp({
+      sessions: [session("a"), session("b")],
+      features: [skillsFeature, skillTextFeature],
+    });
+  const local = (name: string) => ({
+    name,
+    description: `About\n${name}`,
+    hint: null,
+    skill: true as const,
+    canInsertText: true as const,
+  });
+  const instructions = "Check the names.\nRead the summary.\nList the changes.";
+
+  test("long descriptions give way to the names of skills, prompts, commands and files", async () => {
+    const { source } = withText();
+    const description = "Many details about this choice. ".repeat(30).trim();
+    vi.spyOn(source, "listSkills").mockResolvedValue(
+      ok({ skills: [{ ...local("plan"), description }] }),
+    );
+    vi.spyOn(source, "listCommands").mockResolvedValue(
+      ok({ known: true, commands: [{ name: "run", description, hint: null }] }),
+    );
+    act(() => void savePrompt({ name: "Reply", text: description }));
+    vi.spyOn(source, "findFiles").mockResolvedValue(files("deep/".repeat(60) + "note.md"));
+    await openSession();
+    const check = async (word: string, expected: string[]) => {
+      typeInto(word);
+      const rows = await screen.findAllByRole("option");
+      expect(names()).toEqual(expected);
+      for (const row of rows) {
+        const name = within(row).getByTestId("offer-name");
+        expect(name.classList).toContain("shrink-0");
+        expect(name.classList).toContain("truncate");
+        expect(within(row).getByTitle(/.+/).classList).toContain("min-w-0");
+      }
+    };
+    await check("/", ["/plan", "Reply", "/run"]);
+    await check(":", ["plan"]);
+    await check("@note", ["note.md"]);
+  });
+
+  test("reported skills still invoke when local lookup fails and a colon offers to retry", async () => {
+    const { source, user } = startApp({
+      sessions: [session("a", { agent: "codex" })],
+      agents: [agentWith("codex", { commands: true })],
+      features: [skillsFeature, skillTextFeature],
+    });
+    const reported = { name: "plan", skill: true as const, description: "Plan a task", hint: null };
+    const localFailure = "Could not find the agent's skill folders. Try again.";
+    vi.spyOn(source, "listCommands").mockResolvedValue(ok({ known: true, commands: [reported] }));
+    const list = vi
+      .spyOn(source, "listSkills")
+      .mockResolvedValue(ok({ skills: [reported], localFailure }));
+    await openSession();
+    typeInto("/");
+    await user.click(await screen.findByRole("option"));
+    expect(messageField().value).toBe("/plan ");
+    typeInto("Use :pl");
+    await screen.findByText(localFailure);
+    expect(screen.queryByText("No skills to insert.")).toBeNull();
+    expect(messageField().value).toBe("Use :pl");
+    list.mockResolvedValue(ok({ skills: [local("plan")] }));
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await screen.findByRole("option");
+    expect(names()).toEqual(["plan"]);
+    expect(source.send).not.toHaveBeenCalled();
+  });
+
+  test("a colon lists only readable skills, then Enter inserts all lines at the caret for a one-time edit", async () => {
+    const { source, user } = withText();
+    const list = vi.spyOn(source, "listSkills").mockResolvedValue(
+      ok({
+        skills: [
+          local("preview"),
+          local("review"),
+          { name: "remote", skill: true as const, description: null, hint: null },
+        ],
+      }),
+    );
+    const read = vi.spyOn(source, "readSkill").mockResolvedValue(ok({ text: instructions }));
+    await openSession();
+    for (const word of ["word:", "12:30", "https://shop", "host:80", "name:user"]) {
+      typeInto(word);
+      expect(screen.queryByRole("listbox")).toBeNull();
+    }
+    expect(list).not.toHaveBeenCalled();
+    typeInto("Please : now", "Please :".length);
+    await screen.findAllByRole("option");
+    expect(names()).toEqual(["preview", "review"]);
+    expect(screen.getByTitle("About review")).toBeTruthy();
+    expect(read).not.toHaveBeenCalled();
+    typeInto("Please :rev now", "Please :re".length);
+    expect(names()).toEqual(["review", "preview"]);
+    await user.keyboard("{ArrowDown}");
+    expect(selected()?.textContent).toContain("preview");
+    await user.keyboard("{ArrowUp}{Enter}");
+    expect(read).toHaveBeenCalledExactlyOnceWith("sample-ready", { session: "a" }, "review");
+    expect(messageField().value).toBe(`Please ${instructions} now`);
+    expect(messageField().selectionStart).toBe("Please ".length + instructions.length);
+    expect(messageField().selectionEnd).toBe(messageField().selectionStart);
+    expect(document.activeElement).toBe(messageField());
+    expect(getDraft("a")).toBe(messageField().value);
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(source.send).not.toHaveBeenCalled();
+    const edited = instructions.replace("Read the summary.", "Read the whole report.");
+    typeInto(`Please ${edited} now`);
+    await user.keyboard("{Enter}");
+    expect(source.send).toHaveBeenCalledExactlyOnceWith("a", `Please ${edited} now`, "start");
+    typeInto(":review");
+    await screen.findByRole("option", { name: /^review/ });
+    expect(names()).toEqual(["review", "preview"]);
+    await user.keyboard("{Tab}");
+    expect(messageField().value).toBe(instructions);
+    expect(read).toHaveBeenCalledTimes(2);
+    await user.keyboard("{Control>}z{/Control}");
+    expect(messageField().value).toBe(":review");
+  });
+
+  test("Insert as text keeps attachments, quotes and Markdown, and the row still invokes the skill", async () => {
+    const { source, user } = withText();
+    const body = "  # Title\n\n    one\n    two\n";
+    vi.spyOn(source, "listSkills").mockResolvedValue(ok({ skills: [local("skill:tidy")] }));
+    const read = vi.spyOn(source, "readSkill").mockResolvedValue(ok({ text: body }));
+    await openSession();
+    const draft = sessionDraft(source, "a");
+    const chips = uploaded([{ id: "a", kind: "file", name: "plan.txt", mediaType: null, size: 3 }]);
+    const quote = { kind: "quote" as const, text: "First", source: "Answer" };
+    act(() => draft.update({ chips, excerpts: [quote] }));
+    typeInto("Use /tidy here", 8);
+    await user.click(await screen.findByRole("button", { name: /Insert as text/ }));
+    expect(read).toHaveBeenCalledExactlyOnceWith("sample-ready", { session: "a" }, "skill:tidy");
+    expect(draft.read()).toMatchObject({ text: `Use ${body} here`, chips, excerpts: [quote] });
+    expect(document.activeElement).toBe(messageField());
+    expect(messageField().selectionStart).toBe(4 + body.length);
+    typeInto("Use /tidy");
+    await user.click(await screen.findByRole("option", { name: /skill:tidy/ }));
+    expect(messageField().value).toBe("Use /skill:tidy ");
+    expect(read).toHaveBeenCalledOnce();
+    expect(source.send).not.toHaveBeenCalled();
+  });
+
+  test("a browser with native text insertion gets one edit of the full word, including its suffix", async () => {
+    const { source, user } = withText();
+    const original = Object.getOwnPropertyDescriptor(document, "execCommand");
+    const insert = vi.fn((command: string, _show: boolean, body: string) => {
+      const field = messageField();
+      const start = field.selectionStart;
+      const end = field.selectionEnd;
+      const value = field.value.slice(0, start) + body + field.value.slice(end);
+      fireEvent.input(field, { target: { value } });
+      return command === "insertText";
+    });
+    Object.defineProperty(document, "execCommand", { value: insert, configurable: true });
+    onTestFinished(() => {
+      if (original) Object.defineProperty(document, "execCommand", original);
+      else Reflect.deleteProperty(document, "execCommand");
+    });
+    vi.spyOn(source, "listSkills").mockResolvedValue(ok({ skills: [local("plan")] }));
+    vi.spyOn(source, "readSkill").mockResolvedValue(ok({ text: "First\r\n  second\r\n" }));
+    await openSession();
+    typeInto("Use :plan today", 6);
+    await screen.findByRole("option");
+    await user.keyboard("{Enter}");
+    expect(insert).toHaveBeenCalledExactlyOnceWith("insertText", false, "First\n  second\n");
+    expect(messageField().value).toBe("Use First\n  second\n today");
+    expect(messageField().selectionStart).toBe("Use First\n  second\n".length);
+    expect(getDraft("a")).toBe(messageField().value);
+    expect(sessionDraft(source, "a").read().insertion).toBeUndefined();
+  });
+
+  test("a lookup can be retried, an empty list says so, and Enter never sends while a skill is loading", async () => {
+    const { source, user } = withText();
+    const listing = deferred<Outcome<SkillsListResult>>();
+    const reading = deferred<Outcome<SkillsReadResult>>();
+    vi.spyOn(source, "listSkills")
+      .mockReturnValueOnce(listing.promise)
+      .mockResolvedValueOnce(skills())
+      .mockResolvedValue(ok({ skills: [local("review")] }));
+    vi.spyOn(source, "readSkill")
+      .mockReturnValueOnce(reading.promise)
+      .mockResolvedValue(ok({ text: "Ready" }));
+    await openSession();
+    typeInto(":re");
+    await user.keyboard("{Enter}");
+    expect(screen.getByText("Loading…")).toBeTruthy();
+    await act(async () => listing.resolve(failed("Cannot list skills")));
+    expect(screen.getByText("Cannot list skills")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("No skills to insert.")).toBeTruthy();
+    await user.keyboard("{Escape}");
+    typeInto("Use :re");
+    await screen.findByRole("option");
+    await user.keyboard("{Enter}{Enter}{Control>}{Enter}{/Control}");
+    await user.keyboard("{Control>}{Shift>}{Enter}{/Shift}{/Control}");
+    expect(source.send).not.toHaveBeenCalled();
+    expect(screen.getByText("Reading skill…")).toBeTruthy();
+    expect(messageField().value).toBe("Use :re");
+    await act(async () => reading.resolve(failed("This skill disappeared.")));
+    expect(screen.getByText("This skill disappeared.")).toBeTruthy();
+    expect(messageField().value).toBe("Use :re");
+    expect(messageField().selectionStart).toBe(7);
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(messageField().value).toBe("Use Ready");
+    expect(document.activeElement).toBe(messageField());
+    expect(source.send).not.toHaveBeenCalled();
+  });
+
+  test("a skill that cannot fit leaves the message intact and counts Unicode code points", async () => {
+    const { source, user } = withText();
+    const text = "🐋".repeat(maxMessageLength - 2);
+    vi.spyOn(source, "listSkills").mockResolvedValue(ok({ skills: [local("review")] }));
+    vi.spyOn(source, "readSkill").mockResolvedValue(ok({ text }));
+    await openSession();
+    typeInto("XX :re");
+    await screen.findByRole("option");
+    await user.keyboard("{Enter}");
+    expect(await screen.findByText(/too long.*100,000/)).toBeTruthy();
+    expect(messageField().value).toBe("XX :re");
+    await user.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("listbox")).toBeNull();
+    typeInto("X :re");
+    await screen.findByRole("option");
+    await user.keyboard("{Enter}");
+    expect(messageField().value).toBe("X " + text);
+    expect(messageField().selectionStart).toBe(text.length + 2);
+    expect(source.send).not.toHaveBeenCalled();
+  });
+
+  test("failed, empty and overfull reads leave the original quote and text untouched", async () => {
+    const { source, user } = withText();
+    vi.spyOn(source, "listSkills").mockResolvedValue(ok({ skills: [local("review")] }));
+    vi.spyOn(source, "readSkill")
+      .mockRejectedValueOnce(new Error("Private detail"))
+      .mockResolvedValueOnce(ok({ text: "   \n" }))
+      .mockResolvedValueOnce(ok({ text: "x".repeat(maxMessageLength - 4) }));
+    await openSession();
+    const draft = sessionDraft(source, "a");
+    act(() =>
+      draft.update({ excerpts: [{ kind: "quote", source: "Answer", text: "Read this." }] }),
+    );
+    typeInto("Use :re");
+    const before = draft.read();
+    await user.click(await screen.findByRole("option"));
+    expect(await screen.findByText("Could not read this skill. Try again.")).toBeTruthy();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByText("This skill has no instructions.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText(/too long with the words you added/)).toBeTruthy();
+    expect(draft.read()).toBe(before);
+    expect(messageField().value).toBe("Use :re");
+    expect(document.activeElement).toBe(messageField());
+    expect(source.send).not.toHaveBeenCalled();
+  });
+
+  test.each(["dismiss", "type", "move", "replace", "quote", "reconnect", "session", "agent"])(
+    "a late skill read is discarded after %s",
+    async (action) => {
+      const { source, user } = withText();
+      const reading = deferred<Outcome<SkillsReadResult>>();
+      vi.spyOn(source, "listSkills").mockResolvedValue(
+        ok({ skills: [local("one"), local("two")] }),
+      );
+      vi.spyOn(source, "readSkill")
+        .mockReturnValueOnce(reading.promise)
+        .mockResolvedValue(ok({ text: "Second" }));
+      await openSession();
+      typeInto("Keep :one here", 9);
+      await user.click(await screen.findByRole("option"));
+      expect(screen.getByText("Reading skill…")).toBeTruthy();
+      if (action === "dismiss") await user.keyboard("{Escape}");
+      if (action === "type") typeInto("New draft");
+      if (action === "quote")
+        act(() =>
+          sessionDraft(source, "a").update({
+            excerpts: [{ kind: "quote", text: "Added", source: "Answer" }],
+          }),
+        );
+      if (action === "move") {
+        messageField().setSelectionRange(6, 9);
+        fireEvent.select(messageField());
+      }
+      if (action === "replace") {
+        typeInto("Use :two");
+        await user.click(await screen.findByRole("option"));
+        expect(messageField().value).toBe("Use Second");
+      }
+      if (action === "reconnect") act(() => source.reconnect());
+      if (action === "session") await openSession("b");
+      if (action === "agent")
+        act(() => source.put({ sessions: [session("a", { agent: "other" })] }));
+      const before = messageField().value;
+      await act(async () => reading.resolve(ok({ text: "Too late" })));
+      expect(messageField().value).toBe(before);
+      expect(getDraft("a")).not.toContain("Too late");
+      expect(source.send).not.toHaveBeenCalled();
+    },
+  );
+
+  test("hiding skills immediately restores shadowed commands and keeps prompts, colon and + → Skills", async () => {
+    const { source, user } = withText();
+    vi.spyOn(source, "listSkills").mockResolvedValue(ok({ skills: [local("review")] }));
+    vi.spyOn(source, "listCommands").mockResolvedValue(
+      ok({
+        known: true,
+        commands: [
+          { name: "reported", skill: true as const, description: null, hint: null },
+          { name: "review", description: "Ordinary command", hint: null },
+          { name: "other", description: null, hint: null },
+        ],
+      }),
+    );
+    act(() => void savePrompt({ name: "Tone", text: "Keep it short." }));
+    await openSession();
+    typeInto("/");
+    await screen.findAllByRole("option");
+    expect(names()).toEqual(["/review", "/reported", "Tone", "/other"]);
+    expect(screen.getAllByText("Insert as text")).toHaveLength(1);
+    act(() => writeSavedSetting("composer.showSkillsInSlash", false));
+    expect(names()).toEqual(["Tone", "/review", "/other"]);
+    expect(screen.getByTitle("Ordinary command")).toBeTruthy();
+    typeInto(":");
+    expect(names()).toEqual(["review"]);
+    typeInto("Run");
+    await user.click(screen.getByRole("button", { name: "Add to the message" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Skills" }));
+    await screen.findByRole("option", { name: /reported/ });
+    await user.keyboard("rep{Enter}");
+    expect(messageField().value).toBe("Run /reported ");
+    typeInto("/");
+    await screen.findAllByRole("option");
+    expect(names()).toEqual(["Tone", "/review", "/other"]);
+  });
+
+  test("an older server treats a colon as text and offers invocation only", async () => {
+    const { source, user } = startTwo();
+    const listed = vi
+      .spyOn(source, "listSkills")
+      .mockResolvedValue(ok({ skills: [local("review")] }));
+    const read = vi.spyOn(source, "readSkill");
+    await openSession();
+    typeInto(":review");
+    expect(listed).not.toHaveBeenCalled();
+    expect(screen.queryByRole("listbox")).toBeNull();
+    typeInto("/review");
+    await screen.findByRole("option");
+    expect(screen.queryByText("Insert as text")).toBeNull();
+    await user.keyboard("{Enter}");
+    expect(messageField().value).toBe("/review ");
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  test("only locally matched enabled names can insert after the agent reports its list", async () => {
+    const { source } = startApp({
+      sessions: [session("a", { agent: "codex" })],
+      agents: [agentWith("codex", { commands: true })],
+      features: [skillsFeature, skillTextFeature],
+    });
+    vi.spyOn(source, "listSkills").mockResolvedValue(
+      ok({ skills: [local("disabled"), local("ready")] }),
+    );
+    vi.spyOn(source, "listCommands").mockResolvedValue(
+      ok({
+        known: true,
+        commands: ["remote", "ready"].map((name) => ({
+          name,
+          description: "Reported",
+          hint: null,
+          skill: true as const,
+        })),
+      }),
+    );
+    await openSession();
+    typeInto("/");
+    await screen.findAllByRole("option");
+    expect(names()).toEqual(["/ready", "/remote"]);
+    expect(screen.getAllByText("Insert as text")).toHaveLength(1);
+    typeInto(":");
+    expect(names()).toEqual(["ready"]);
+    expect(screen.getByTitle("Reported")).toBeTruthy();
+  });
+
+  test("the colon limit applies after filtering and a new session reads from its project", async () => {
+    const { source, user } = withText();
+    vi.spyOn(source, "listSkills").mockResolvedValue(
+      ok({
+        skills: [
+          { name: "remote", description: null, hint: null, skill: true as const },
+          ...Array.from({ length: 55 }, (_, index) => local("local" + index)),
+        ],
+      }),
+    );
+    const read = vi.spyOn(source, "readSkill").mockResolvedValue(ok({ text: instructions }));
+    await screen.findByRole("button", { name: "Add to the message" });
+    typeInto("Use :");
+    expect(await screen.findAllByRole("option")).toHaveLength(50);
+    expect(names().at(-1)).toBe("local49");
+    await user.keyboard("{Enter}");
+    expect(read).toHaveBeenCalledExactlyOnceWith(expect.any(String), { project: "p1" }, "local0");
+    expect(messageField().value).toBe("Use " + instructions);
+    await user.keyboard("{Control>}z{/Control}");
+    expect(messageField().value).toBe("Use :");
+  });
+
+  test("a skill request for the previous project cannot edit a new session draft", async () => {
+    const { source, user } = withText();
+    const reading = deferred<Outcome<SkillsReadResult>>();
+    vi.spyOn(source, "listSkills").mockResolvedValue(ok({ skills: [local("one")] }));
+    vi.spyOn(source, "readSkill").mockReturnValue(reading.promise);
+    await screen.findByRole("button", { name: "Add to the message" });
+    typeInto("Keep :one");
+    await user.click(await screen.findByRole("option"));
+    expect(screen.getByText("Reading skill…")).toBeTruthy();
+    act(() => {
+      source.put({ projects: [project("p2", "beta")] });
+      source.remove({ projects: ["p1"] });
+    });
+    expect(screen.getByRole("combobox", { name: "Folder" }).textContent).toContain("beta");
+    await act(async () => reading.resolve(ok({ text: "Too late" })));
+    expect(messageField().value).toBe("Keep :one");
+    expect(source.send).not.toHaveBeenCalled();
+  });
 
   test("Codex skills come from disk only until the session reports its list", async () => {
     const { source } = startApp({
