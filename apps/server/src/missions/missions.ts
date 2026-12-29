@@ -1683,6 +1683,7 @@ export class Missions {
   }
 
   #standingBrief(member: Member, mission: StoredMission, isNew: boolean): string[] {
+    const { session } = member;
     const previous = this.#briefs.get(member);
     const { rules, endless } = mission;
     const goal = givenGoal(mission);

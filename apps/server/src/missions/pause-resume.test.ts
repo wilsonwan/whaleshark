@@ -80,6 +80,7 @@ test("the coordinator is told the news as always, also when the pause cut it off
   const h = await setup();
   const { id, chief, threads } = await h.begin(["Basket", "Payment"]);
   const [basket, payment] = threads as [string, string];
+  await h.result("mission_reports", { each: true }, chief);
   await h.end(chief);
   await h.end(basket, "The basket works.");
   await h.wake();
@@ -95,10 +96,43 @@ test("the coordinator is told the news as always, also when the pause cut it off
   expect(told).not.toContain("was stopped");
   expect(told).toContain(cutThreads);
   expect(told).toContain(`- “Payment” (session ${payment})`);
-  expect(told).not.toContain(`(session ${basket})`);
+  expect(told).not.toContain(`- “Basket” (session ${basket})`);
   expect(h.project(id).cutOff).toEqual([payment]);
   await h.end(chief);
   expect(new MissionStore(h.db).news(id)).toEqual([]);
+});
+
+test("after a pause a thread that ended is still told together with those that work", async () => {
+  const h = await setup();
+  const { id, chief, threads } = await h.begin(["Basket", "Payment"]);
+  const [basket, payment] = threads as [string, string];
+  await h.end(basket, "The basket works.");
+  await h.pauseAll(id, chief, payment);
+  expect(h.project(id)).toMatchObject({ cutOff: [chief, payment], newsWaiting: 1 });
+  await h.resume(id);
+  await h.ask("missions.goOn", { id, sessions: [payment] });
+  const before = turns(h, chief);
+  await h.wake(minute);
+  expect(turns(h, chief)).toBe(before);
+  expect(h.project(id)).toMatchObject({ cutOff: [chief], newsWaiting: 0 });
+
+  await h.end(payment, "Paying works.");
+  await h.wake();
+  expect(turns(h, chief)).toBe(before + 1);
+  expect(lastTurn(h, chief)).toMatch(/The basket works\.[^]*Paying works\./);
+});
+
+test("rules that change in a pause reach a thread that waits for an answer after it", async () => {
+  const h = await setup();
+  const { id, chief, threads } = await h.begin(["Basket"]);
+  const [basket] = threads as [string];
+  h.report(basket, question);
+  await settle();
+  await h.pauseAll(id, chief);
+  await h.ask("missions.update", { id, rules: "Use tabs." });
+  expect(h.agentOf(basket).steers).toEqual([]);
+  await h.resume(id);
+  expect(h.agentOf(basket).steers).toMatchObject([{ text: expect.stringContaining("Use tabs.") }]);
 });
 
 test("a coordinator that the person stopped before the pause sleeps on", async () => {
@@ -182,7 +216,7 @@ test("the coordinator learns of the cut off threads once its turn ends well", as
   h.report(chief, { type: "conversation-gone" });
   await settle();
   await h.ask("sessions.send", { session: chief, text: "Again" });
-  expect(lastTurn(h, chief)).toContain("You coordinate a project");
+  expect(lastTurn(h, chief)).toContain("You run the chat of a project");
   expect(lastTurn(h, chief)).toContain(`- “Basket” (session ${basket})`);
 });
 

@@ -121,7 +121,9 @@ test("a turn that ends well or fails in the moment of the pause is not cut off",
   expect(h.project(id)).toMatchObject({ cutOff: [chief], newsWaiting: 2 });
   await h.resume(id);
   await h.wake();
-  expect(h.agentOf(chief).turns.at(-1)).toMatch(/“Basket” ended its turn[^]*“Payment” failed/);
+  expect(h.agentOf(chief).turns.at(-1)).toMatch(
+    /\[Basket\]\(\S+ \(session \S+ ended its turn[^]*\[Payment\]\(\S+ \(session \S+ failed/,
+  );
 });
 
 test("one at rest, and one that the person was stopping, are not cut off", async () => {

@@ -3417,6 +3417,8 @@ report of a subagent, and the end of a command that a session started, wait in
 the queue of their session. A timed run of a schedule that belongs to the
 mission is `skipped`, and `schedules.runNow` is refused. Stopping, renaming,
 settings, editing the queue, resolving a thread and archiving work as always.
+A thread whose turn waits for the person hears of a changed goal or rules once
+the mission is resumed.
 Two things a pause does not reach:
 
 - An older server does not know the pause. When it opens the same data, it goes
