@@ -14,9 +14,11 @@ import { cutString } from "../item-size.ts";
 import { goOnThere, type AskedStart } from "../missions/left-threads.ts";
 import type { StoredStart } from "../missions/suggestion-store.ts";
 import { chooseAnew } from "../missions/suggestions.ts";
+import type { AwayThread } from "../missions/away-threads.ts";
 import { quietWords } from "../missions/quiet-words.ts";
 import { threadLink } from "../missions/thread-link.ts";
 import { waiting } from "../missions/waiting-starts.ts";
+import { fence } from "../missions/words.ts";
 import {
   ActionError,
   ListingError,
@@ -26,6 +28,7 @@ import {
 } from "../sessions.ts";
 import { textInput } from "./catalogue.ts";
 import {
+  computerInput,
   startSession,
   tool as sessionTool,
   withPassedFiles,
@@ -65,6 +68,9 @@ const startInput = z
     title: textInput(missionLimits.partTitle)
       .regex(/^[^\p{Cc}]*\S[^\p{Cc}]*$/u)
       .optional(),
+    computer: computerInput.describe(
+      "Runs it on another computer. Without room that is refused, and does not wait in line.",
+    ),
     ...messageInput,
     ...startChoices,
   })
@@ -132,6 +138,19 @@ function checkGoesOn(server: Conversation, caller: string, asked: AskedStart) {
   throw new ListingError(errorCode.notAllowed, goOnThere(links, threads.length, waits));
 }
 
+/** For another computer, which gets no files and has one text for all of a message. */
+function wholeText({ text, passed }: Prepared): string {
+  if (!passed) return text;
+  if (passed.files.length)
+    throw new ActionError(
+      "invalid_input",
+      "The message has files, and files cannot be sent to another computer yet. Push them, or write in text what matters",
+    );
+  const { note } = passed.forwarded;
+  const words = fence("the words of the person", text);
+  return note === undefined ? words : `${note}\n\n${words}`;
+}
+
 const passedOn = ({ text, passed }: Prepared) =>
   passed && { passedOn: Array.from(text).slice(0, 100).join("") };
 
@@ -148,9 +167,10 @@ async function start(
   checkGoesOn(server, caller, given);
   if (given.part !== undefined && server.missions.isInLine(caller, given.part))
     return waiting(given.part);
-  const { part, title, text, personsWords, begins, wakeMe, ...chosen } = given;
+  const { part, title, computer, text, personsWords, begins, wakeMe, ...chosen } = given;
   const project = server.missions.coordinated(caller).id;
   const choices = { ...chosen, folder: server.missions.folderNamed(project, chosen.folder, part) };
+  const on = computer === undefined ? undefined : server.missions.away.computerFor(computer);
   const kept = part === undefined ? undefined : server.missions.keptSuggestion(caller, part);
   const { agent, model, thinkingLevel, folder, worktree, baseBranch, branch } = kept
     ? chooseAnew(kept.start, choices)
@@ -175,17 +195,19 @@ async function start(
         );
       });
   const note = message.passed?.forwarded.note;
+  const awayTask = on && wholeText(message);
   const wanted = {
     part,
     title:
       title && cutString(server.scrub(caller, withThreadTitles(title)), missionLimits.partTitle),
     task: note === undefined ? message.text : `${note}\n\n${message.text}`,
+    isAway: !!on,
     folder,
     agent,
     model,
     thinkingLevel,
   };
-  if (server.missions.mustWait(caller, part)) {
+  if (!on && server.missions.mustWait(caller, part)) {
     const start: StoredStart = {
       ...(kept ? chooseAnew(kept.start, choices) : { ...choices, planned: true }),
       ...(usesTask && kept!.start.changed && { changed: true }),
@@ -196,6 +218,12 @@ async function start(
     return { ...waiting(thread), ...passedOn(message) };
   }
   const place = server.missions.reserve(caller, wanted);
+  if (on) {
+    const where = { worktree, baseBranch, branch };
+    const task = { task: awayTask!, wakeMe, ...where };
+    const result = await server.missions.away.begin(server, caller, on, place, task, signal);
+    return { ...result, ...passedOn(message) };
+  }
   let sent = false;
   try {
     const result = await startSession(
@@ -242,6 +270,33 @@ function openQuestion(server: Conversation, session: string): string | undefined
 /** Reaches the coordinator at the moment when it would write that it passed something on. */
 const lineNote = `The person sees a line for this. If you have nothing else to tell them, write only ${quietWords}.`;
 
+const prepareFor = (
+  server: Conversation,
+  caller: string,
+  given: z.output<typeof followUpInput>,
+): Prepared =>
+  prepare(server, caller, given, (words) => {
+    if (!words.threads.length || words.threads.some(({ id }) => id === given.thread)) return;
+    throw new ActionError(
+      errorCode.notAllowed,
+      `The message names ${linksTo(server, caller, words)}, and not this thread. To tell another thread something, write it in text, without personsWords`,
+    );
+  });
+
+async function followUpAway(
+  server: Conversation,
+  caller: string,
+  given: z.output<typeof followUpInput>,
+  thread: AwayThread,
+  signal: AbortSignal,
+) {
+  const { now, wakeMe } = given;
+  const message = prepareFor(server, caller, given);
+  const text = wholeText(message);
+  const result = await server.missions.away.followUp(caller, thread, { text, now, wakeMe }, signal);
+  return { ...result, note: lineNote, ...passedOn(message) };
+}
+
 async function followUp(
   server: Conversation,
   caller: string,
@@ -250,6 +305,8 @@ async function followUp(
   log: (detail: string) => void,
 ) {
   const { thread, now, wakeMe } = given;
+  const away = server.missions.away.find(server.missions.coordinated(caller).id, thread);
+  if (away) return followUpAway(server, caller, given, away, signal);
   const session = server.missions.threadSession(caller, thread);
   log(session);
   const { agent } = server.session(session).data;
@@ -260,13 +317,7 @@ async function followUp(
       "invalid_input",
       "The thread waits with a question, and an answer has no place for a note. Give personsWords or text, not both",
     );
-  const message = prepare(server, caller, given, (words) => {
-    if (!words.threads.length || words.threads.some(({ id }) => id === thread)) return;
-    throw new ActionError(
-      errorCode.notAllowed,
-      `The message names ${linksTo(server, caller, words)}, and not this thread. To tell another thread something, write it in text, without personsWords`,
-    );
-  });
+  const message = prepareFor(server, caller, given);
   const from: SentBy = {
     [sender]: {
       session: caller,
@@ -324,6 +375,7 @@ export const threadTools = [
     title: "Start a thread",
     description: `For the coordinator of a project: start a thread for a new subject with a title, or for work in the plan with its part. When the person's message has one subject, begin the thread with personsWords, also when it says things like “in a new thread”: it gets their latest message with its files, word for word, or with begins, its first words, an earlier one. text is then a note of what else it has to know: what “the first of them” means, how to commit, which files belong to others. Write the task yourself only when the message has several subjects or the work does not come from one. For a suggestion that the person said yes to, its id as part is enough. The thread gets the goal, rules and memory by itself, and at most your permissions. Give another agent or model only when the person wants it for this task. folder takes the name or id of a folder. ${wakeMeHelp} Without room it waits in line and starts by itself. You are woken when there is news.`,
     input: startInput,
+    choosesComputer: true,
     askFirst: true,
     run: start,
   }),

@@ -33,6 +33,8 @@ internal data class ThreadFace(
     val session: String? = null,
     /** Whether something can be done to it, so that holding its line opens a menu. */
     val hasMenu: Boolean = false,
+    /** On which other computer it runs, such as "On Desk", or null for one that runs here. */
+    val place: String? = null,
 )
 
 /**
@@ -132,6 +134,7 @@ private fun DirectorySnapshot.face(
         state == ThreadState.IDLE && works?.state == SessionState.STOPPED,
         own ?: listed(thread.session),
         (listedThread(mission, thread.id) ?: read?.now(mission))?.let(hasMenu) == true,
+        now?.place,
     )
 }
 
@@ -142,7 +145,7 @@ private fun DirectorySnapshot.beganAfter(id: String, since: Long): Boolean {
             (entity.data as? EntityData.MissionThread)?.takeIf { it.mission == id }
         }
     return threads.size >= mission.total &&
-        threads.all { it.session == null || it.createdAt > since }
+        threads.all { (it.session == null && it.on == null) || it.createdAt > since }
 }
 
 /** The threads of the chat with a coordinator, or null in every other conversation. */

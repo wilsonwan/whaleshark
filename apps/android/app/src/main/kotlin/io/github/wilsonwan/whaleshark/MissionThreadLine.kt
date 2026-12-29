@@ -81,7 +81,8 @@ internal fun ThreadFace.heard(act: String): String {
             REPORTED -> "News from the thread $name"
             else -> "Thread $name"
         }
-    return listOfNotNull(what, if (stopped) "stopped" else state?.words).joinToString()
+    val where = place?.let { revealHidden(it).text }
+    return listOfNotNull(what, if (stopped) "stopped" else state?.words, where).joinToString()
 }
 
 private val ThreadState.words
@@ -145,6 +146,16 @@ internal fun ThreadLineRow(
             overflow = TextOverflow.Ellipsis,
             style = quietText,
         )
+        if (face.place != null)
+            Text(
+                remember(face.place) { revealHidden(face.place) },
+                Modifier.weight(1f, fill = false),
+                color = quiet,
+                inlineContent = marks,
+                maxLines = rowLines(),
+                overflow = TextOverflow.Ellipsis,
+                style = quietText,
+            )
         if (face.stopped) Text("Stopped", color = quiet, maxLines = 1, style = quietText)
         if (face.state != null)
             ThreadSign(

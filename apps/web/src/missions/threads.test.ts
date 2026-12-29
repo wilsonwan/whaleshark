@@ -5,6 +5,7 @@ import { day, minute, needing, session, T0 } from "../test/sessions";
 import { groupThreads, listOfThreads, namedLike, neighbourOf } from "./thread-groups";
 import { defaultView } from "./thread-view";
 import {
+  cardWords,
   type GivenThreads,
   type NamedThread,
   standingsIn,
@@ -344,6 +345,39 @@ test("other states from the server win over the part and the table", () => {
   ).toMatchObject({ line: "Asked for by two friends", since: null });
 });
 
+test("a thread on another computer says which, in the list, on its card and in words", () => {
+  const on = { computer: "3f1c2a90-7b64-4d15-9e02-5a8b6c7d1e2f", name: "Desk", session: "there" };
+  const elsewhere = (
+    fields: Partial<NamedThread>,
+    parts: Partial<MissionPart> = {},
+    cutOff: string[] = [],
+  ) =>
+    threadIn({
+      cutOff,
+      parts: { session: null, ...parts },
+      sessions: [],
+      named: new Map([["basket", named({ session: null, on, ...fields })]]),
+    });
+  const works = elsewhere({ state: "working" }, { note: "Testing" });
+  expect(works).toMatchObject({
+    state: "working",
+    session: null,
+    on: "Desk",
+    isOutOfReach: false,
+    line: "On Desk · Testing",
+    active: T0 - 3 * minute,
+  });
+  expect(cardWords(works)).toBe("Working. The basket. On Desk · Testing");
+  expect(threadName(works, "3m")).toBe("The basket, Working, On Desk · Testing, 3m");
+  const away = elsewhere({ state: "working", on: { ...on, unreachable: true } });
+  expect(away).toMatchObject({ line: "On Desk, which is away", isOutOfReach: true });
+  expect(elsewhere({ state: "resolved" }, { state: "done", note: "Testing" }).line).toBe("On Desk");
+  expect(elsewhere({ state: "idle" }, {}, [`away-for:${on.computer}:there`]).line).toBe(
+    "On Desk · Stopped by the pause",
+  );
+  expect(threadIn({}).on).toBeNull();
+});
+
 test("a thread that the server names is shown before its part is read, in its own project only", () => {
   const threads = threadsOf(
     given({
@@ -565,6 +599,8 @@ const thread = (id: string, state: Thread["state"], fields: Partial<Thread> = {}
   title: id,
   state,
   session: id,
+  on: null,
+  isOutOfReach: false,
   line: "",
   failed: false,
   stopped: false,

@@ -31,6 +31,7 @@ const quiet: QuietFacts = {
   isCutOff: false,
   hasQueuedMessage: false,
   hasAutomation: false,
+  isOutOfReach: false,
 };
 
 test("an idle thread is quiet a week after its last change", () => {
@@ -59,6 +60,7 @@ test.each<[string, Partial<QuietFacts>]>([
   ["a pause cut it off", { isCutOff: true }],
   ["a message waits in a queue", { hasQueuedMessage: true }],
   ["an automation writes into it", { hasAutomation: true }],
+  ["its computer cannot be reached", { isOutOfReach: true }],
 ])("it stays open while %s", (_, facts) => {
   expect(isQuiet({ ...quiet, ...facts }, now)).toBe(false);
 });

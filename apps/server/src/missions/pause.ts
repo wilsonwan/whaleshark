@@ -8,6 +8,7 @@ import { turnRuns } from "../session-entity.ts";
 import { inDurableTransaction, inTransaction } from "../session-store.ts";
 import { ActionError, type CutByPause, type Sessions } from "../sessions.ts";
 import type { SessionClock } from "../timeline.ts";
+import type { AwayThreads } from "./away-threads.ts";
 import type { Member, MissionStore, StoredMission } from "./store.ts";
 
 /** What a session is sent to go on after a pause. */
@@ -128,6 +129,7 @@ interface Options {
   turned: (mission: string) => void;
   /** Called when other sessions than before are cut off. */
   changed: (mission: string) => void;
+  away: Pick<AwayThreads, "cutOff" | "cutOffTold" | "goOn">;
 }
 
 /** Pauses projects, and keeps what each pause cut off until it goes on. */
@@ -263,7 +265,8 @@ export class Pauses {
   /** The sessions to show as cut off: the coordinator, then those of the plan in its order. */
   cutOff(id: string): string[] {
     const marks = this.#marks.all().filter(({ mission }) => mission === id);
-    if (!marks.length) return [];
+    const away = this.#options.away.cutOff(id);
+    if (!marks.length && !away.size) return [];
     const latest = new Map<string | null, Mark>();
     for (const { session, part } of this.#options.members(id)) {
       const mark = this.#marks.get(session);
@@ -274,7 +277,7 @@ export class Pauses {
     }
     const open = this.#options.store.parts(id).filter(({ state }) => state !== "done");
     return [null, ...open.map((part) => part.id)].flatMap(
-      (part) => latest.get(part)?.session ?? [],
+      (part) => latest.get(part)?.session ?? (part && away.get(part)?.session) ?? [],
     );
   }
 
@@ -282,8 +285,17 @@ export class Pauses {
   brief(id: string, isNew: boolean): string | undefined {
     const { store, members } = this.#options;
     const parts = new Map(members(id).map(({ session, part }) => [session, part]));
+    const told = new Set<string>();
+    for (const [part, { session, isTold }] of this.#options.away.cutOff(id)) {
+      parts.set(session, part);
+      if (isTold) told.add(session);
+    }
+    const isTold = (session: string) => {
+      const mark = this.#marks.get(session);
+      return mark ? mark.toldAt !== null : told.has(session);
+    };
     const untold = this.cutOff(id).filter(
-      (session) => parts.get(session) && (isNew || this.#marks.get(session)?.toldAt === null),
+      (session) => parts.get(session) && (isNew || !isTold(session)),
     );
     this.#telling.delete(id);
     if (!untold.length) return undefined;
@@ -296,7 +308,12 @@ export class Pauses {
 
   /** Runs in the transaction that ends the turn of a coordinator. */
   briefed(id: string, isDone: boolean): void {
-    if (isDone) this.#marks.tell(this.#telling.get(id) ?? [], this.#options.clock.now());
+    if (isDone) {
+      const told = this.#telling.get(id) ?? [];
+      const now = this.#options.clock.now();
+      this.#marks.tell(told, now);
+      this.#options.away.cutOffTold(told, now);
+    }
     this.#telling.delete(id);
   }
 
@@ -324,7 +341,7 @@ export class Pauses {
   async #goOnWith(id: string, session: string): Promise<void> {
     const { sessions, clock, send, changed } = this.#options;
     const what = this.#marks.get(session)?.what;
-    if (!what) return;
+    if (!what) return this.#options.away.goOn(session, goOnText);
     if (what === "queue") {
       const { entries } = sessions.queue({ session });
       if (entries.some(({ kind, held }) => kind === "follow-up" && !held))

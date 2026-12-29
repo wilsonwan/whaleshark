@@ -105,6 +105,33 @@ export interface LinkedComputer {
   message: string | undefined;
 }
 
+/** The threads of projects among the sessions elsewhere. They are told by the news of the project. */
+export interface AwayThreadsHook {
+  use(work: AwayWork): void;
+  /** Whether the session belongs to a thread. */
+  has(id: string): boolean;
+  /** A start that a thread waits for made this session. */
+  began(startId: string, row: AwaySessionRow): void;
+  /** No such start was made, or nobody can tell any more. */
+  neverBegan(startId: string, isKnown: boolean): void;
+  /** `row` has what was known before. False for a session that is no thread. */
+  changed(row: AwaySessionRow, news: News): boolean;
+  /** Nothing more is heard of the session. False for a session that is no thread. */
+  ended(row: AwaySessionRow, why: string): boolean;
+  /** The line to a computer opened, or it is away for so long that this is worth a word. */
+  lineChanged(computer: string): void;
+  /** The person ended the link. Called before its sessions end. */
+  unlinked(computer: string): void;
+}
+
+/** A start whose session becomes a thread of a project. */
+export interface ThreadStart {
+  /** Called before anything is asked, so that no answer can come too early. */
+  asked(startId: string, computer: LinkedComputer): void;
+}
+
+const threadNote = "It is a thread of your project now. You are woken when there is news of it.";
+
 export interface AwayWorkOptions {
   store: AwayStore;
   clock: SessionClock;
@@ -124,6 +151,7 @@ export interface AwayWorkOptions {
   remote: (project: StoredProject) => Promise<string | undefined>;
   /** Whether a guest may write to a session. */
   hearsGuests: (session: string) => boolean;
+  threads?: AwayThreadsHook;
 }
 
 /** The work of the agents of this computer on the ones that it is linked to. */
@@ -152,6 +180,7 @@ export class AwayWork implements ToolComputers {
       describe: (computer) =>
         this.#describe(options.linked().find((one) => one.computer === computer)?.line),
     });
+    options.threads?.use(this);
   }
 
   stop(): void {
@@ -221,6 +250,66 @@ export class AwayWork implements ToolComputers {
         signal,
       );
     });
+  }
+
+  /** The linked computer of that name. Undefined when it is this one. */
+  computerFor(wanted: string): LinkedComputer | undefined {
+    if (wanted === anyComputer)
+      throw new ActionError("invalid_input", "Give the name of one computer");
+    const { computer, name } = this.#options.here();
+    const isHere = wanted === computer || wanted.trim().toLowerCase() === name.trim().toLowerCase();
+    return isHere && !this.#matches(wanted).length ? undefined : this.#named(wanted);
+  }
+
+  /** Starts the session of a thread on a computer that `computerFor` gave. */
+  startThread(
+    computer: LinkedComputer,
+    caller: string,
+    input: StartInput,
+    thread: ThreadStart,
+    signal: AbortSignal,
+  ): Promise<ToolOutcome> {
+    return this.#answer(caller, () =>
+      this.#start(computer, caller, input, "session_start", signal, thread),
+    );
+  }
+
+  /** Runs a session tool for a coordinator on the session of a thread. */
+  askThread(
+    row: Pick<AwaySessionRow, "computer" | "session">,
+    caller: string,
+    tool: string,
+    input: Record<string, unknown>,
+    signal: AbortSignal,
+  ): Promise<ToolOutcome> {
+    return this.#answer(caller, () =>
+      this.#forward(
+        this.#withId(row.computer),
+        caller,
+        tool,
+        { ...input, session: row.session },
+        signal,
+      ),
+    );
+  }
+
+  /**
+   * Stops the session of a thread for the person, also when its starter is archived. False when the
+   * computer did not say what came of it.
+   */
+  async stopThread({ computer, starter, session, news }: AwaySessionRow): Promise<boolean> {
+    const { linked, conversation } = this.#options;
+    const line = linked().find((one) => one.computer === computer)?.line;
+    if (!line || !conversation().isHere(starter)) return false;
+    const claim = this.#claim(starter);
+    const mode = isHigher(news.mode, claim.mode) ? news.mode : claim.mode;
+    const asked = { tool: "session_stop", claim: { ...claim, mode }, input: { session } };
+    return !("lost" in (await line.ask(asked, askMs, new AbortController().signal)));
+  }
+
+  /** Whether the computer is away for so long that this is worth a word. */
+  isAway(computer: string): boolean {
+    return !!this.#breaks.get(computer)?.isSaid;
   }
 
   async list(caller: string, signal: AbortSignal): Promise<ToolOutcome> {
@@ -302,7 +391,7 @@ export class AwayWork implements ToolComputers {
     computer: string,
     pending: { session: string; startId: string }[],
   ): Promise<void> {
-    const { linked, store, conversation } = this.#options;
+    const { linked, store, conversation, threads } = this.#options;
     const peer = linked().find((one) => one.computer === computer);
     if (!peer) return;
     for (const { session, startId } of pending) {
@@ -316,7 +405,10 @@ export class AwayWork implements ToolComputers {
         new AbortController().signal,
         startId,
       );
-      if ("error" in answer && answer.error.startsWith("unsupported:")) store.forgetStart(startId);
+      if ("error" in answer && answer.error.startsWith("unsupported:")) {
+        store.forgetStart(startId);
+        threads?.neverBegan(startId, false);
+      }
       if (
         !("text" in answer) ||
         answer.text !== "false" ||
@@ -327,18 +419,19 @@ export class AwayWork implements ToolComputers {
       for (const row of store.working(computer))
         if (row.news.startId === startId && row.starter === session)
           this.#end(row, "is no longer among the sessions there: it was archived or removed");
+      threads?.neverBegan(startId, true);
     }
   }
 
   async #checkMissing(computer: string, heard: Set<string>): Promise<void> {
-    const { linked, store, conversation } = this.#options;
+    const { linked, store, conversation, threads } = this.#options;
     const peer = linked().find((one) => one.computer === computer);
     if (!peer || this.#heard.get(computer) !== heard) return;
     const signal = new AbortController().signal;
     for (const row of store.working(computer)) {
       if (this.#heard.get(computer) !== heard) return;
       if (
-        !row.isChild ||
+        !(row.isChild || threads?.has(row.id)) ||
         this.#pending(row) ||
         heard.has(row.session) ||
         !conversation().isHere(row.starter)
@@ -370,7 +463,7 @@ export class AwayWork implements ToolComputers {
 
   /** The line to a computer opened or broke. `hasMoved` when this computer may be why it broke. */
   lineChanged(computer: string, isOpen: boolean, hasMoved = false): void {
-    const { clock, store } = this.#options;
+    const { clock, store, threads } = this.#options;
     this.#heard.delete(computer);
     const broken = this.#breaks.get(computer);
     if (isOpen) {
@@ -381,6 +474,7 @@ export class AwayWork implements ToolComputers {
       const starters = store.working(computer).map(({ starter }) => starter);
       this.#tellModes(computer, [...(this.#askers.get(computer) ?? []), ...starters]);
       void this.#checkStarts(computer, store.pendingStarts(computer));
+      threads?.lineChanged(computer);
       return;
     }
     if (this.#open.delete(computer) && !hasMoved) this.sharing.wentAway(computer);
@@ -388,7 +482,11 @@ export class AwayWork implements ToolComputers {
     const mark = { timer: undefined as unknown, isSaid: false };
     this.#breaks.set(computer, mark);
     mark.timer = clock.setTimeout(() => {
-      const working = store.working(computer).filter(isAwaited);
+      mark.isSaid = true;
+      threads?.lineChanged(computer);
+      const working = store
+        .working(computer)
+        .filter((row) => isAwaited(row) && !threads?.has(row.id));
       for (const starter of new Set(working.map((row) => row.starter))) {
         const row = working.find((one) => one.starter === starter)!;
         const own = working.filter((one) => one.starter === starter);
@@ -447,6 +545,7 @@ export class AwayWork implements ToolComputers {
     this.#breaks.delete(computer);
     this.#heard.delete(computer);
     this.#askers.delete(computer);
+    this.#options.threads?.unlinked(computer);
     this.#options.store.forgetStarts(computer);
     for (const row of this.#options.store.working(computer))
       this.#end(
@@ -716,16 +815,18 @@ export class AwayWork implements ToolComputers {
     input: StartInput,
     tool: string,
     signal: AbortSignal,
+    thread?: ThreadStart,
   ): Promise<ToolOutcome> {
     const { conversation, clock, store } = this.#options;
     const server = conversation();
     const isChild = tool === "subagent_start";
     const { ask, missing } = await this.#prepare(caller, input);
-    if (!isChild) countStart(server, caller);
+    if (!isChild && !thread) countStart(server, caller);
     const ticket = isChild ? server.reserveChild(caller, signal) : undefined;
     const startId = randomUUID();
     if (ticket) this.#releaseChild.set(startId, ticket.release);
     try {
+      thread?.asked(startId, computer);
       store.rememberStart(startId, computer.computer, caller, isChild, clock.now());
       const answer = await this.#ask(computer, caller, "start", ask, startMs, signal, startId);
       if ("error" in answer || ("lost" in answer && answer.lost === "away"))
@@ -733,13 +834,21 @@ export class AwayWork implements ToolComputers {
       if ("lost" in answer && answer.lost === "late")
         void this.#checkStarts(computer.computer, [{ session: caller, startId }]);
       const outcome = this.#outcome(computer, caller, answer);
+      const isUnclear = () => {
+        if (thread && "text" in answer)
+          void this.#checkStarts(computer.computer, [{ session: caller, startId }]);
+      };
       if ("error" in outcome) {
         if (!("lost" in answer)) ticket?.failed();
+        isUnclear();
         return outcome;
       }
       const result = parsed(outcome.text) as Record<string, unknown>;
       const started = startedSchema.safeParse(result).data;
-      if (!started) return { error: "failed: That computer gave no proper answer" };
+      if (!started) {
+        isUnclear();
+        return { error: "failed: That computer gave no proper answer" };
+      }
       const { session, sent, reportsBack } = started;
       delete result.reportsBack;
       const row: AwaySessionRow = {
@@ -763,15 +872,18 @@ export class AwayWork implements ToolComputers {
         run: undefined,
       };
       if (!store.get(row.id)) this.#record(row);
+      this.#options.threads?.began(startId, row);
       store.forgetStart(startId);
       const early = this.#early.get(row.id);
       this.#early.delete(row.id);
       if (early) queueMicrotask(() => this.#hear(computer.computer, early));
       const note = isChild
         ? "Its result will arrive without waiting or polling, also when that computer is away for a while."
-        : reportsBack
-          ? reportedNote
-          : notReportedNote;
+        : thread
+          ? threadNote
+          : reportsBack
+            ? reportedNote
+            : notReportedNote;
       return {
         text: JSON.stringify({
           ...result,
@@ -818,6 +930,7 @@ export class AwayWork implements ToolComputers {
       run: undefined,
     };
     this.#record(row);
+    this.#options.threads?.began(startId, row);
     this.#releaseChild.get(startId)?.();
     this.#early.delete(id);
     return row;
@@ -844,8 +957,10 @@ export class AwayWork implements ToolComputers {
       news.starterTurn?.question !== before.starterTurn?.question ||
       news.starterTurn?.ended?.turn !== before.starterTurn?.ended?.turn;
     if (!isNew) {
-      if (!isSamePull(news.pull, before.pull))
-        store.set(id, { ...before, pull: news.pull }, row.run);
+      if (isSamePull(news.pull, before.pull)) return;
+      const changed = { ...before, pull: news.pull };
+      store.set(id, changed, row.run);
+      this.#options.threads?.changed(row, changed);
       return;
     }
     let { run } = row;
@@ -859,6 +974,7 @@ export class AwayWork implements ToolComputers {
     store.set(id, { ...news, report: undefined, starterTurn }, run);
     if (row.isChild && works !== isWorking(before))
       this.#options.sessions().awayChanged(row.starter);
+    if (this.#options.threads?.changed(row, news)) return;
     if (!row.isChild) return this.#hearStarterTurn(row, news);
     if (!works && (isWorking(before) || news.at > before.at)) return this.#report(row, news);
     const { request } = news;
@@ -930,6 +1046,7 @@ export class AwayWork implements ToolComputers {
     if (row.run) this.#show(row, news, row.run);
     this.#options.store.set(row.id, news, undefined);
     if (row.isChild) this.#options.sessions().awayChanged(row.starter);
+    if (this.#options.threads?.ended(row, why)) return;
     if (!isAwaited(row)) return;
     const line = goneWords(this.#source(row, news), why);
     this.#tell(row, line, line);

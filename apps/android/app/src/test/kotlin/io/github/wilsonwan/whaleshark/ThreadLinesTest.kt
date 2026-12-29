@@ -88,6 +88,22 @@ class ThreadLinesTest : ProjectChatFixture() {
     }
 
     @Test
+    fun aThreadOnAnotherComputerSaysSoInTheChatAndInTheList() = runTest {
+        val fake = open(begun)
+        fake.change(thread("cart", cart.second, "working", on = "Desk"))
+        openChat()
+        assertEquals("Started the thread The cart, working, On Desk", heard("cart"))
+        threadLine("cart").assertHasNoClickAction()
+        fake.change(thread("cart", cart.second, "working", on = "Desk", unreachable = true))
+        settle()
+        assertEquals("Started the thread The cart, working, On Desk, which is away", heard("cart"))
+        go("project-overview")
+        tag("overview-list").performScrollToNode(hasTestTag("thread-${id("cart")}"))
+        tag("thread-${id("cart")}")
+            .assertContentDescriptionContains("On Desk, which is away", substring = true)
+    }
+
+    @Test
     fun aHiddenCharacterInANameIsShown() = runTest {
         open(begun, threads = listOf(thread("cart", "One\u202ETwo"), thread("pay", "Pay")))
         openChat()
@@ -335,6 +351,7 @@ class ThreadLinesTest : ProjectChatFixture() {
         find("item-a2")
         gone("first-threads")
         fake.change(thread("cart", cart.second, "working", "one", createdAt = now + 3000))
+        fake.change(thread("pay", pay.second, "idle", on = "Desk"))
         settle()
         gone("first-threads")
     }

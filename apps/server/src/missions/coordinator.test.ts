@@ -964,6 +964,21 @@ test("a coordinator that knows project messages learns how to ask for a folder",
   const updated = turns(h, chief).at(-1);
   expect(updated).toContain("mission_folder");
   expect(updated).toContain("mission_message");
+  expect(updated).toContain("computer_list");
+});
+
+test("a coordinator that knows folder requests learns about linked computers", async () => {
+  const lastWithoutLinkedThreads = 8;
+  const h = setup();
+  const { id, chief } = await begin(h);
+  await h.end(chief);
+  const store = new MissionStore(h.db);
+  store.save({ ...store.get(id), taught: lastWithoutLinkedThreads });
+  await h.ask("sessions.send", { session: chief, text: "Run the tests on Desk" });
+  const text = turns(h, chief).at(-1);
+  expect(text).toContain("computer_list");
+  expect(text).toContain("mission_message");
+  expect(text).toContain("mission_folder");
 });
 
 test("a coordinator with older instructions gets the new ones once, with its next message", async () => {

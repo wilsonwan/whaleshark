@@ -2157,6 +2157,20 @@ const failedThread = {
   about: "Git could not make the worktree.",
   suggestion: { card: null, failed: true },
 };
+const threadElsewhere = {
+  ...missionThread,
+  title: "Tests",
+  session: null,
+  on: {
+    computer: "7d1f0c52-3a84-4b6e-9f2d-5c8a1e6b0d94",
+    name: "Desk",
+    session: "0b5e9d3a-6c1f-4a7e-8d24-f19c3b7a5e60",
+  },
+};
+const threadOutOfReach = {
+  ...threadElsewhere,
+  on: { ...threadElsewhere.on, session: null, unreachable: true },
+};
 const resolvedThread = {
   ...missionThread,
   title: "Prices",
@@ -2745,12 +2759,14 @@ const missionDirectory = [
       },
     ],
   },
-  ...[suggestedWithCard, startingThread, failedThread].map((data, index) => ({
-    epoch,
-    previous: 46 + index,
-    seq: 47 + index,
-    entities: [{ kind: "mission-thread", id: suggestedThreadId, seq: 47 + index, data }],
-  })),
+  ...[suggestedWithCard, startingThread, failedThread, threadElsewhere, threadOutOfReach].map(
+    (data, index) => ({
+      epoch,
+      previous: 46 + index,
+      seq: 47 + index,
+      entities: [{ kind: "mission-thread", id: suggestedThreadId, seq: 47 + index, data }],
+    }),
+  ),
 ];
 const scheduleDirectory = [
   {

@@ -316,6 +316,16 @@ class MissionsTest {
         assertNull(turnedDown.session)
         assertNull(turnedDown.resolvedAt)
 
+        val (away, outOfReach) = threads.takeLast(2).map { it as EntityData.MissionThread }
+        val desk = "7d1f0c52-3a84-4b6e-9f2d-5c8a1e6b0d94"
+        assertEquals(
+            ThreadElsewhere(desk, "Desk", "0b5e9d3a-6c1f-4a7e-8d24-f19c3b7a5e60"),
+            away.on,
+        )
+        assertEquals(MissionThreadState.WORKING, away.state)
+        assertNull(away.session)
+        assertEquals(ThreadElsewhere(desk, "Desk", null, unreachable = true), outOfReach.on)
+
         val landing = entity("mission-thread", sent.first().with("state", "landing"))
         assertEquals(MissionThreadState.LANDING, (landing as EntityData.MissionThread).state)
         val later = sent.first().with("state", "merging").with("origin", "guest").with("later", "x")

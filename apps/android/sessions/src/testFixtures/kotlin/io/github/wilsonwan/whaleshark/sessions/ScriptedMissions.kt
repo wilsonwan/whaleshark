@@ -111,6 +111,8 @@ class ScriptedMissions {
             mission: String = "shop",
             createdAt: Long = 1,
             origin: String = "coordinator",
+            on: String? = null,
+            unreachable: Boolean = false,
         ) = buildJsonObject {
             put("id", id(id))
             put("seq", 1)
@@ -126,6 +128,13 @@ class ScriptedMissions {
                 put("resolvedAt", createdAt.takeIf { state == "resolved" })
                 put("resolvedBy", "coordinator".takeIf { state == "resolved" })
                 put("createdAt", createdAt)
+                if (on != null)
+                    putJsonObject("on") {
+                        put("computer", "7d1f0c52-3a84-4b6e-9f2d-5c8a1e6b0d94")
+                        put("name", on)
+                        put("session", "there")
+                        if (unreachable) put("unreachable", true)
+                    }
             }
         }
 

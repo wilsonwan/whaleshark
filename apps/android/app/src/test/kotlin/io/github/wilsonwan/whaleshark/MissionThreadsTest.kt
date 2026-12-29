@@ -437,6 +437,7 @@ class MissionThreadsTest {
         mission: String = SHOP,
         about: String = "",
         suggestion: ThreadSuggestion? = null,
+        on: ThreadElsewhere? = null,
     ) =
         "pay" to
             EntityData.MissionThread(
@@ -451,7 +452,45 @@ class MissionThreadsTest {
                 null,
                 1,
                 suggestion,
+                on = on,
             )
+
+    @Test
+    fun aThreadOnAnotherComputerSaysWhichFirst() {
+        val desk = ThreadElsewhere("7d1f0c52-3a84-4b6e-9f2d-5c8a1e6b0d94", "Desk", "there")
+        fun thread(
+            state: MissionThreadState,
+            note: String = "",
+            on: ThreadElsewhere = desk,
+            asks: List<MissionAsk> = emptyList(),
+        ) =
+            thread(
+                part(session = null, note = note),
+                listed(state, session = null, on = on),
+                asks = asks,
+            )
+        val works = thread(MissionThreadState.WORKING, note = "Testing")
+        assertEquals(WORKING, works.group)
+        assertEquals("On Desk · Testing", works.line()?.words)
+        assertEquals("Now, working, On Desk · Testing, 16 h ago", works.label(now))
+        assertEquals("On Desk", thread(MissionThreadState.IDLE).line()?.words)
+        assertEquals("On Desk", thread(MissionThreadState.RESOLVED, note = "Merged").line()?.words)
+        val away = desk.copy(unreachable = true)
+        assertEquals(
+            "On Desk, which is away",
+            thread(MissionThreadState.WORKING, on = away).line()?.words,
+        )
+        val shop = SHOP to mission().copy(cutOff = listOf("away-for:${desk.computer}:there"))
+        val rests = listed(MissionThreadState.IDLE, session = null, on = desk)
+        assertEquals(
+            "On Desk · Stopped by the pause",
+            thread(part(session = null), rests, shop).line()?.words,
+        )
+        val asked = listOf(ask("why", part = "pay"))
+        assertTrue(thread(MissionThreadState.WAITING, asks = asked).keepsAsks)
+        val face = ThreadFace("Now", ThreadState.WORKING, place = "On Desk")
+        assertEquals("Started the thread Now, working, On Desk", face.heard(STARTED))
+    }
 
     @Test
     fun whatTheServerSaysOfAThreadIsFirst() {

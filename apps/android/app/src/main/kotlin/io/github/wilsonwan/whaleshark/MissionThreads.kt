@@ -69,6 +69,10 @@ private val shownStates =
 internal val EntityData.MissionThread.shownState
     get() = shownStates.getValue(state)
 
+/** On which other computer it runs, such as "On Desk", or null for one that runs here. */
+internal val EntityData.MissionThread.place
+    get() = on?.let { "On ${it.name.oneLine()}${if (it.unreachable) ", which is away" else ""}" }
+
 /** The thread [id] of the project [mission], as the server lists it now. */
 internal fun DirectorySnapshot.threadOf(mission: String, id: String) =
     missionThread(id)?.takeIf { it.mission == mission }
@@ -111,7 +115,7 @@ internal class MissionThread(
         when {
             own != null && (session == null || session.archivedAt != null) -> ThreadState.ARCHIVED
             part.state == PartState.DONE && !works && asking.isEmpty() -> ThreadState.RESOLVED
-            own == null -> ThreadState.SUGGESTED
+            own == null && listed?.on == null -> ThreadState.SUGGESTED
             failed || asking.isNotEmpty() || asks.any { !it.look } -> ThreadState.WAITING
             works || stopsAtLimit || queues -> ThreadState.WORKING
             session?.pullRequest?.state == "open" || asks.isNotEmpty() -> ThreadState.REVIEW
@@ -135,7 +139,10 @@ internal class MissionThread(
         if (session?.pinnedAt != null && !state.group.folded) ThreadGroup.PINNED else state.group
 
     /** When it was last active, in milliseconds since the epoch. */
-    val active = session?.lastActivity?.takeIf { state != ThreadState.RESOLVED } ?: part.updatedAt
+    val active =
+        session?.lastActivity?.takeIf { state != ThreadState.RESOLVED }
+            ?: listed?.takeIf { it.on != null }?.since
+            ?: part.updatedAt
 
     /** Since when it waits for the person, or else when it was last active. */
     val since =
@@ -149,6 +156,12 @@ internal class MissionThread(
 
     /** What stands below its name, or null when there is nothing to say. */
     fun line(): Status? {
+        val place = listed?.place ?: return ownLine()
+        val own = ownLine() ?: return Status(place, ColorTokens.textMuted)
+        return own.copy(words = "$place · ${own.words}")
+    }
+
+    private fun ownLine(): Status? {
         if (state == ThreadState.RESOLVED) return null
         val suggestion = listed?.suggestion
         if (state == ThreadState.QUEUED)
@@ -260,7 +273,7 @@ internal fun missionThreads(detail: MissionDetail, directory: DirectorySnapshot)
                 sessions,
                 asks[part.id].orEmpty(),
                 listed,
-                own in cutOff,
+                own in cutOff || listed?.on?.let { on -> cutOff.any(on::isSession) } == true,
             )
         }
     val others =

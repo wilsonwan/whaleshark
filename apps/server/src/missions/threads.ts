@@ -11,6 +11,7 @@ import {
 } from "@whaleshark/protocol";
 import type { Directory } from "../directory.ts";
 import type { Sessions } from "../sessions.ts";
+import type { AwayThreads } from "./away-threads.ts";
 import type { Suggestions } from "./suggestions.ts";
 import type { Resting } from "./old-parts.ts";
 import { readStart } from "./suggestion-store.ts";
@@ -56,6 +57,7 @@ interface Options {
   startsSoon: (mission: string) => Iterable<string>;
   /** Those that hold a place until their session runs, by the part. */
   starts: (mission: string) => Starts;
+  away: Pick<AwayThreads, "goingOn" | "isBusy" | "standing">;
 }
 
 type SessionData = SessionEntity["data"];
@@ -185,6 +187,7 @@ export class Threads {
       ...store
         .partSessions(id, [...store.planIds(id), ...busyOutside(id)])
         .flatMap((stored) => (goesOn(this.#session(stored, new Set())) ? stored.part : [])),
+      ...this.#options.away.goingOn(id),
       ...this.#options.startsSoon(id),
     ]);
   }
@@ -197,23 +200,28 @@ export class Threads {
 
   /** What is at rest in the plan, in its order. */
   resting(id: string): Resting[] {
-    const { store, parts } = this.#options;
+    const { store, parts, away } = this.#options;
     const plan = parts(id);
     const ids = plan.map((part) => part.id);
     const rows = store.threads(id, ids);
     const dismissed = store.dismissed(id, ids);
     const sessions = byPart(store.partSessions(id, ids));
+    const elsewhere = away.standing(id);
     const asks = store.openAsks(id);
     return plan.flatMap((part) => {
       const own = sessions.get(part.id) ?? [];
-      const isDone = own.length
-        ? part.state === "done" && !own.some((one) => this.#runs(one))
-        : partHasRun(part.state);
+      const isDone =
+        own.length || elsewhere.has(part.id)
+          ? part.state === "done" &&
+            !own.some((one) => this.#runs(one)) &&
+            !away.isBusy(id, part.id)
+          : partHasRun(part.state);
       const since = isDone
         ? (rows.get(part.id)?.resolvedAt ?? part.updatedAt)
         : dismissed.get(part.id);
       const isNeeded =
-        own.some((one) => one.hasOpenPullRequest || one.hasDraft) || isNamed(asks, part.id, own);
+        [elsewhere.get(part.id), ...own].some((one) => one?.hasOpenPullRequest || one?.hasDraft) ||
+        isNamed(asks, part.id, own);
       return since === undefined ? [] : { id: part.id, since, isNeeded };
     });
   }
@@ -270,6 +278,7 @@ export class Threads {
     const rows = store.threads(id, ids);
     const dismissed = store.dismissed(id, ids);
     const sessions = byPart(store.partSessions(id, ids));
+    const elsewhere = this.#options.away.standing(id);
     const asks = store.openAsks(id);
     const failures = new Set(
       store.news(id).flatMap(({ kind, session }) => (kind === "failed" && session) || []),
@@ -280,6 +289,7 @@ export class Threads {
       const own = sessions.get(part.id) ?? [];
       const session = own.find((one) => one.session === part.session);
       const isPartDone = part.state === "done";
+      const away = session ? undefined : elsewhere.get(part.id);
       const resolvedAt = row?.resolvedAt ?? part.updatedAt;
       const createdAt =
         row?.createdAt ??
@@ -294,14 +304,24 @@ export class Threads {
         dismissedAt: dismissed.get(part.id) ?? null,
         waitsSince: row?.waitsSince ?? null,
         startedAt: start?.at ?? null,
-        session: session ? this.#session(session, failures) : null,
+        session: session
+          ? this.#session(session, failures)
+          : away
+            ? {
+                ...away.session,
+                ...(isPartDone && { state: "idle", requestedAt: undefined }),
+                hasFailureNews: away.id !== null && failures.has(away.id),
+              }
+            : null,
         asks: asks.filter((ask) => isNamed([ask], part.id, own)),
-        hasOpenPullRequest: own.some(({ hasOpenPullRequest }) => hasOpenPullRequest),
-        hasPullToMerge: own.some(({ hasPullToMerge }) => hasPullToMerge),
+        hasOpenPullRequest:
+          !!away?.hasOpenPullRequest || own.some(({ hasOpenPullRequest }) => hasOpenPullRequest),
+        hasPullToMerge:
+          !!away?.hasOpenPullRequest || own.some(({ hasPullToMerge }) => hasPullToMerge),
       };
       const { state, since } = threadState(facts);
       const suggestion =
-        !session && (state === "suggested" || state === "queued")
+        !session && !away && (state === "suggested" || state === "queued")
           ? this.#options.suggestions.standing(id, part.id, row)
           : undefined;
       const data = {
@@ -310,9 +330,10 @@ export class Threads {
         state,
         since,
         session: session?.session ?? null,
+        ...(away && { on: away.on }),
         ...(state === "resolved" && part.deletedWithFolder && { deletedWithFolder: true as const }),
         about:
-          session || state === "working"
+          session || away || state === "working"
             ? ""
             : beginning(
                 state === "resolved"
@@ -322,7 +343,11 @@ export class Threads {
         ...(suggestion && { suggestion }),
         origin: row?.origin ?? (start ? originOf(start) : "coordinator"),
         resolvedAt: isPartDone ? resolvedAt : null,
-        resolvedBy: isPartDone ? (session ? resolver(row) : (row?.resolvedBy ?? null)) : null,
+        resolvedBy: isPartDone
+          ? session || away
+            ? resolver(row)
+            : (row?.resolvedBy ?? null)
+          : null,
         createdAt,
       };
       const waits = state === "waiting";

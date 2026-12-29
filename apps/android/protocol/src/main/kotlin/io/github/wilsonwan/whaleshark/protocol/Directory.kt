@@ -325,6 +325,8 @@ sealed interface EntityData {
         val createdAt: Long,
         /** Null once it has started, and for one that was turned down or never suggested. */
         val suggestion: ThreadSuggestion? = null,
+        /** Set while it runs, or ran last, on another computer. [session] is null then. */
+        val on: ThreadElsewhere? = null,
     ) : EntityData {
         override val kind: String
             get() = "mission-thread"

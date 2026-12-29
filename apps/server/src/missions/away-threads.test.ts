@@ -1,0 +1,540 @@
+import type { MissionThread } from "@whaleshark/protocol";
+import { expect, onTestFinished, test } from "vite-plus/test";
+import { awayMs } from "../computer-links/away-work.ts";
+import { deskId, lampId, twoComputers } from "../computer-links/test-two-computers.ts";
+import { stopTimeoutMs } from "../sessions.ts";
+import { awayBrief } from "./words.ts";
+import { longestNewsQuietMs } from "./hold.ts";
+import { fullPlan } from "./old-parts.ts";
+import { quietLookMs, quietWeekMs } from "./quiet.ts";
+import {
+  approval,
+  begin,
+  definition,
+  holdNextSession,
+  launchPart,
+  question,
+  savePull,
+  settle,
+  watchThreads,
+  withMissions,
+  writeParts,
+  type Harness,
+} from "./test-missions.ts";
+
+type Options = Parameters<typeof twoComputers>[0];
+type Started = { thread: string; session: { id: string }; computer: string; note: string };
+
+const refusal = (words: string) => ({ error: expect.stringContaining(words) });
+
+async function world(
+  changes: Parameters<typeof begin>[1] = {},
+  options?: Options,
+  project?: { id: string; chief: string },
+) {
+  const both = twoComputers(options);
+  const lamp = withMissions(both.lamp);
+  const desk = withMissions(both.desk);
+  onTestFinished(() => {
+    expect(lamp.failed).toEqual([]);
+    expect(desk.failed).toEqual([]);
+  });
+  const { id, chief } = project ?? (await begin(lamp, changes));
+  if (!project) await lamp.end(chief);
+  const wakes = lamp.chat(chief).length;
+  const start = async (title = "Tests", input: object = {}) => {
+    const started = await lamp.result<Started>(
+      "mission_start_session",
+      { title, text: "Run all tests", computer: "Desk", ...input },
+      chief,
+    );
+    await settle();
+    return { part: started.thread, session: started.session.id, started };
+  };
+  const threads = async () => {
+    const { threads } = await lamp.ask("missions.threads", { id });
+    return Object.fromEntries(threads.map(({ id, ...thread }) => [id, thread]));
+  };
+  const thread = async (part: string): Promise<MissionThread> => (await threads())[part]!;
+  /** Lets the news go out, and gives what the coordinator was told since the last call. */
+  let seen = wakes;
+  const news = async () => {
+    await lamp.wake(longestNewsQuietMs);
+    const chat = lamp.chat(chief);
+    const fresh = chat.slice(seen).map(({ text }) => text);
+    seen = chat.length;
+    if (fresh.length) await lamp.end(chief);
+    return fresh;
+  };
+  const needsYou = async () => {
+    const { entities } = await lamp.ask("directory.subscribe", {});
+    return (entities.find(({ kind }) => kind === "mission")!.data as { needsYou: number }).needsYou;
+  };
+  const awayId = (session: string) => `away-for:${deskId}:${session}`;
+  /** An agent there does not stop by itself, so the server ends its turn after a while. */
+  const stopped = async (stopping?: Promise<unknown>) => {
+    await settle();
+    desk.clock.advance(stopTimeoutMs);
+    await settle();
+    await stopping;
+  };
+  const refused = (input: object) =>
+    lamp.call("mission_start_session", { text: "Go", computer: "Desk", ...input }, chief);
+  return {
+    ...both,
+    lamp,
+    desk,
+    id,
+    chief,
+    start,
+    thread,
+    threads,
+    news,
+    needsYou,
+    awayId,
+    stopped,
+    refused,
+  };
+}
+
+const restarted = (h: Awaited<ReturnType<typeof world>>) =>
+  world({}, { lamp: { db: h.lamp.db }, desk: { db: h.desk.db } }, h);
+
+const asksOnDesk = (desk: Harness, session: string, details: { kind: string }) =>
+  desk.report(session, { type: "request", key: details.kind, details } as never);
+
+test("a thread on another computer stands in the list, and its brief names no tool of projects", async () => {
+  const h = await world({ rules: "Never touch the prices" });
+  await h.lamp.result(
+    "mission_remember",
+    { file: "index.md", text: "The shop sells kites" },
+    h.chief,
+  );
+  const { part, session, started } = await h.start("Tests", { text: "Run all tests twice" });
+  expect(started).toMatchObject({ computer: "Desk", note: expect.stringContaining("woken") });
+  expect(await h.thread(part)).toMatchObject({
+    title: "Tests",
+    state: "working",
+    session: null,
+    about: "",
+    on: { computer: deskId, name: "Desk", session },
+  });
+  expect(await h.thread(part)).not.toHaveProperty("suggestion");
+  const [brief] = h.desk.chat(session);
+  for (const words of [
+    "People can order in the new shop.",
+    "Never touch the prices",
+    "The shop sells kites",
+    "Run all tests twice",
+  ])
+    expect(brief!.text).toContain(words);
+  expect(brief!.text).not.toMatch(/mission_/u);
+  const { parts } = await h.lamp.result<{ parts: object[] }>(
+    "mission_read",
+    { view: "parts" },
+    h.chief,
+  );
+  expect(parts).toMatchObject([
+    { id: part, onOtherComputer: { computer: "Desk", session: h.awayId(session) } },
+  ]);
+  expect(
+    await h.lamp.result("session_read", { session: h.awayId(session) }, h.chief),
+  ).toMatchObject({ session: { id: session } });
+});
+
+test("a thread is listed on its computer while that computer makes its session", async () => {
+  const h = await world({ maxSessions: 1 });
+  const shown = await watchThreads(h.lamp);
+  const held = holdNextSession(h.desk);
+  const starting = h.start();
+  await settle();
+  const { parts } = await h.lamp.ask("missions.get", { id: h.id });
+  const overview = await h.lamp.result("mission_read", {}, h.chief);
+  const pending = shown.sent().at(-1);
+  held.resolve();
+  const { part, session } = await starting;
+  expect(overview).toMatchObject({ sessions: { running: 1, most: 1 } });
+  expect(parts).toMatchObject([
+    { id: part, state: "working", note: "Getting started", session: null },
+  ]);
+  expect(parts[0]).not.toHaveProperty("isAway");
+  expect(pending).toMatchObject({
+    id: part,
+    data: { state: "working", session: null, about: "", on: { name: "Desk", session: null } },
+  });
+  expect(shown.of(part)).toMatchObject({
+    state: "working",
+    session: null,
+    on: { name: "Desk", session },
+  });
+});
+
+test("its end is told once as news, and a follow-up goes on in the same session", async () => {
+  const h = await world();
+  const { part, session } = await h.start();
+  await h.desk.end(session, "All tests pass");
+  expect(await h.thread(part)).toMatchObject({ state: "idle", on: { session } });
+  const [told, ...others] = await h.news();
+  expect(others).toEqual([]);
+  expect(told).toContain("ended its turn");
+  expect(told).toContain("All tests pass");
+  expect(told).toContain(h.awayId(session));
+  expect(await h.news()).toEqual([]);
+
+  await h.lamp.ask("missions.update", { id: h.id, rules: "Use the new prices" });
+  const follow = (text: string) =>
+    h.lamp.result("mission_follow_up", { thread: part, text }, h.chief);
+  expect(await follow("Run them again")).toMatchObject({
+    session: h.awayId(session),
+    computer: "Desk",
+    delivery: "started",
+  });
+  await settle();
+  expect(await h.thread(part)).toMatchObject({ state: "working" });
+  expect(await follow("And the docs")).toMatchObject({
+    delivery: "queued",
+    note: expect.stringContaining("The person sees a line for this"),
+  });
+  const [, again] = h.desk.chat(session);
+  expect(again!.text).toContain("Use the new prices");
+  expect(again!.text).toContain("Run them again");
+  const lines = h.lamp.sessions
+    .fetch({ session: h.chief })
+    .items.flatMap((item) => (item.kind === "threads" ? [[item.act, item.threads]] : []));
+  const line = [{ id: part, session: null, title: "Tests" }];
+  expect(lines).toEqual([
+    ["started", line],
+    ["sent", line],
+    ["sent", line],
+  ]);
+});
+
+test("a question there waits for the person, and is told and answered once", async () => {
+  const h = await world();
+  const { part, session } = await h.start();
+  asksOnDesk(h.desk, session, question);
+  await settle();
+  expect(await h.thread(part)).toMatchObject({ state: "waiting" });
+  const [told, ...others] = await h.news();
+  expect(others).toEqual([]);
+  expect(told).toContain("asks a question");
+  expect(
+    await h.lamp.result("mission_follow_up", { thread: part, text: "Blue" }, h.chief),
+  ).toMatchObject({ delivery: "answered" });
+  await settle();
+  expect(await h.thread(part)).toMatchObject({ state: "working" });
+  asksOnDesk(h.desk, session, approval);
+  await settle();
+  expect((await h.news())[0]).toContain("a permission that only the person gives");
+  expect(await h.needsYou()).toBe(0);
+});
+
+test("one that failed there waits for the person until it is resolved", async () => {
+  const h = await world();
+  const { part, session } = await h.start();
+  h.desk.report(session, { type: "turn-ended", outcome: "failed", error: "No connection" });
+  await settle();
+  expect(await h.thread(part)).toMatchObject({ state: "waiting" });
+  expect(await h.needsYou()).toBe(1);
+  expect(await h.news()).toEqual([expect.stringContaining("No connection")]);
+  await h.lamp.ask("missions.changeThread", { id: h.id, thread: part, resolved: true });
+  expect(await h.needsYou()).toBe(0);
+});
+
+test("while its computer is away the thread says so and holds back no other news", async () => {
+  const h = await world();
+  const { part, session } = await h.start();
+  const here = await launchPart(h.lamp, h.chief, undefined, { title: "Docs" });
+  h.breaks();
+  await h.lamp.wake(awayMs);
+  expect(await h.thread(part)).toMatchObject({ state: "working", on: { unreachable: true } });
+  expect(await h.news()).toEqual([]);
+  await h.lamp.end(here, "The docs are there");
+  expect(await h.news()).toEqual([expect.stringContaining("The docs are there")]);
+  expect(await h.lamp.call("mission_follow_up", { thread: part, text: "Hi" }, h.chief)).toEqual(
+    refusal("Desk cannot be reached now"),
+  );
+  await h.lamp.result("mission_resolve", { threads: [part], resolved: true }, h.chief);
+  expect(await h.thread(part)).toMatchObject({ state: "resolved", on: { name: "Desk" } });
+  await h.lamp.result("mission_resolve", { threads: [part], resolved: false }, h.chief);
+  expect(await h.thread(part)).toMatchObject({ state: "working" });
+  await h.desk.end(session, "All tests pass");
+  h.comesBack();
+  await settle();
+  const back = await h.thread(part);
+  expect(back).toMatchObject({ state: "idle" });
+  expect(back.on).not.toHaveProperty("unreachable");
+  expect(await h.news()).toEqual([expect.stringContaining("All tests pass")]);
+  h.breaks();
+  h.comesBack();
+  await settle();
+  expect(await h.news()).toEqual([]);
+});
+
+test("a resolved thread that works again there is open again", async () => {
+  const h = await world({ maxSessions: 1 });
+  const { part, session } = await h.start();
+  expect(
+    await h.lamp.call("mission_resolve", { threads: [part], resolved: true }, h.chief),
+  ).toEqual(refusal("still works"));
+  await h.desk.end(session);
+  await h.lamp.result("mission_resolve", { threads: [part], resolved: true }, h.chief);
+  h.desk.sessions.send({ session, text: "Once more" });
+  await settle();
+  expect(await h.thread(part)).toMatchObject({ state: "working", resolvedAt: null });
+});
+
+test.each([
+  { began: true, restarts: false },
+  { began: true, restarts: true },
+  { began: false, restarts: false },
+  { began: false, restarts: true },
+])("a start without an answer is one thread or none: %o", async ({ began, restarts }) => {
+  let h = await world({ maxSessions: 1 });
+  h.link.isAnswerLost = true;
+  const answer = await h.refused({
+    title: "Tests",
+    text: "Run all tests",
+    ...(!began && { agent: "missing" }),
+  });
+  expect(answer).toEqual(refusal("may or may not"));
+  const [part] = Object.keys(await h.threads()) as [string];
+  expect(answer).toEqual(refusal(`part ${part}`));
+  expect(await h.thread(part)).toMatchObject({
+    state: "working",
+    on: { name: "Desk", session: null },
+  });
+  expect(await h.refused({ title: "Docs" })).toEqual(refusal("limit_reached"));
+  h.breaks();
+  const there = h.visitors.all(lampId);
+  if (restarts) {
+    if (began) await h.desk.end(there[0]!.session, "All tests pass");
+    h = await restarted(h);
+  }
+  h.link.isAnswerLost = false;
+  h.comesBack();
+  await settle();
+  if (began) {
+    expect(await h.thread(part)).toMatchObject({
+      state: restarts ? "idle" : "working",
+      on: { session: there[0]!.session },
+    });
+    if (!restarts) await h.desk.end(there[0]!.session, "All tests pass");
+    expect(await h.news()).toEqual([expect.stringContaining("All tests pass")]);
+  } else {
+    const thread = await h.thread(part);
+    expect(thread).toMatchObject({ state: "suggested", about: "Run all tests" });
+    expect(thread).not.toHaveProperty("on");
+    expect(await h.news()).toEqual([expect.stringContaining("did not begin on Desk")]);
+  }
+  expect(there).toHaveLength(began ? 1 : 0);
+  h.breaks();
+  h.comesBack();
+  await settle();
+  expect(await h.news()).toEqual([]);
+});
+
+test("it counts against the limit, and a refusal leaves nothing behind", async () => {
+  const h = await world({ maxSessions: 1 });
+  const shown = await watchThreads(h.lamp);
+  h.link.isOpen = false;
+  expect(await h.refused({ title: "Tests" })).toEqual(refusal("Desk cannot be reached now"));
+  expect(await h.threads()).toEqual({});
+  h.link.isOpen = true;
+  expect(await h.refused({ title: "Tests", agent: "missing" })).toEqual(refusal("Install it"));
+  expect(await h.threads()).toEqual({});
+  expect(shown.sent().at(-1)?.data).toEqual({ removed: true });
+  for (const [input, words] of [
+    [{ computer: "any" }, "Give the name of one computer"],
+    [{ computer: "Attic" }, "No linked computer has that name"],
+  ] as const)
+    expect(await h.refused({ title: "Tests", ...input })).toEqual(refusal(words));
+  const { part, session } = await h.start();
+  expect(await h.refused({ title: "Docs" })).toEqual(refusal("limit_reached"));
+  const kept = Object.entries(await h.threads()).find(([, { title }]) => title === "Docs")![0];
+  await h.desk.end(session);
+  expect(await h.refused({ part })).toEqual(refusal("mission_follow_up, or give a new title"));
+  expect(await h.refused({ part, computer: undefined })).toEqual(refusal("new title"));
+  expect(await h.refused({ part: kept })).toHaveProperty("text");
+  expect(await h.lamp.call("mission_follow_up", { thread: part, text: "Again" }, h.chief)).toEqual(
+    refusal("limit_reached"),
+  );
+});
+
+test("a computer that is too old is refused with the reason, before it gets anything", async () => {
+  const h = await world();
+  h.link.isOld = true;
+  expect(await h.refused({ title: "Tests" })).toEqual(
+    refusal("Desk is too old for this. Update Whaleshark there"),
+  );
+  expect(await h.threads()).toEqual({});
+  expect(h.link.asked).toEqual([]);
+});
+
+test("one that began unnoticed in a paused project is stopped as soon as it is known", async () => {
+  const h = await world();
+  h.link.isAnswerLost = true;
+  expect(await h.refused({ title: "Tests" })).toEqual(refusal("Nobody knows yet"));
+  h.breaks();
+  await h.lamp.ask("missions.pause", { id: h.id, paused: true });
+  h.link.isAnswerLost = false;
+  h.comesBack();
+  await h.stopped();
+  const [there] = h.visitors.all(lampId);
+  expect(there).toMatchObject({ state: "stopped" });
+  expect(await h.news()).toEqual([]);
+});
+
+test("the name of its own computer starts an ordinary thread", async () => {
+  const h = await world();
+  const { part, session } = await h.start("Tests", { computer: "lamp" });
+  expect(await h.thread(part)).toMatchObject({ state: "working", session });
+  expect(await h.thread(part)).not.toHaveProperty("on");
+  expect(h.link.asked).toEqual([]);
+});
+
+test("a pause stops it there, and it can go on like the others that were cut off", async () => {
+  const h = await world();
+  const { part, session } = await h.start();
+  await h.stopped(h.lamp.ask("missions.pause", { id: h.id, paused: true }));
+  expect(h.desk.data(session).state).toBe("stopped");
+  const mission = async () =>
+    (await h.lamp.ask("directory.subscribe", {})).entities.find(({ kind }) => kind === "mission")!
+      .data as { cutOff: string[] };
+  expect((await mission()).cutOff).toEqual([h.awayId(session)]);
+  expect(await h.refused({ title: "Docs" })).toEqual(refusal("paused"));
+  await h.lamp.ask("missions.pause", { id: h.id, paused: false });
+  expect(await h.news()).toEqual([]);
+  await h.lamp.ask("missions.goOn", { id: h.id });
+  await settle();
+  expect(await h.thread(part)).toMatchObject({ state: "working" });
+  expect((await mission()).cutOff).toEqual([]);
+});
+
+test.each(["missions.pause", "missions.archive"] as const)(
+  "%s succeeds while its computer is away, which is asked when it is back",
+  async (method) => {
+    let h = await world();
+    const { session } = await h.start();
+    const change = (isOn: boolean) =>
+      h.lamp.ask(method, {
+        id: h.id,
+        ...(method === "missions.pause" ? { paused: isOn } : { archived: isOn }),
+      });
+    h.breaks();
+    await change(true);
+    h.comesBack();
+    await h.stopped();
+    expect(h.desk.data(session).state).toBe("stopped");
+
+    await change(false);
+    h.desk.sessions.send({ session, text: "Once more" });
+    await settle();
+    h.breaks();
+    await change(true);
+    h = await restarted(h);
+    h.breaks();
+    await settle();
+    const stops = () => h.link.asked.filter(({ tool }) => tool === "session_stop").length;
+    expect(stops()).toBe(0);
+    h.comesBack();
+    await settle();
+    expect(stops()).toBe(1);
+  },
+);
+
+test("one that was resumed before its computer is back is not stopped", async () => {
+  const h = await world();
+  const { part, session } = await h.start();
+  h.breaks();
+  await h.lamp.ask("missions.pause", { id: h.id, paused: true });
+  await h.lamp.ask("missions.pause", { id: h.id, paused: false });
+  h.comesBack();
+  await h.stopped();
+  expect(h.desk.data(session).state).toBe("working");
+  expect(await h.thread(part)).toMatchObject({ state: "working" });
+  expect(h.link.asked.map(({ tool }) => tool)).not.toContain("session_stop");
+});
+
+test("the end of the link leaves the thread idle and is told once", async () => {
+  const h = await world({ maxSessions: 1 });
+  const { part } = await h.start();
+  h.link.isAnswerLost = true;
+  await h.lamp.ask("missions.update", { id: h.id, maxSessions: 2 });
+  expect(await h.refused({ title: "Docs" })).toEqual(refusal("Nobody knows yet"));
+  h.link.isLinked = false;
+  h.away.unlinked(deskId);
+  await settle();
+  expect(await h.thread(part)).toMatchObject({ state: "idle", on: { name: "Desk" } });
+  const docs = Object.values(await h.threads()).find(({ title }) => title === "Docs");
+  expect(docs).toMatchObject({ state: "suggested" });
+  expect(docs).not.toHaveProperty("on");
+  const told = await h.news();
+  expect(told).toHaveLength(1);
+  expect(told[0]).toContain("The person ended the link to Desk, so you hear nothing more");
+  expect(told[0]).toContain("before it was known whether the thread [Docs]");
+  expect(told[0]).toContain(`[Tests](thread:${part})`);
+  expect(await h.lamp.call("mission_follow_up", { thread: part, text: "Hi" }, h.chief)).toEqual(
+    refusal("The link to that computer was ended"),
+  );
+});
+
+test("only the memory is shortened to fit into one message", () => {
+  const { goal, title } = definition;
+  const written = (index: string, task: string) =>
+    awayBrief({
+      mission: { title, goal, rules: "Be kind" },
+      index,
+      part: { title: "Tests", detail: task },
+      task,
+      max: 5000,
+    });
+  expect(written("Kites", "Go")).toContain("--- memory, index.md ---\nKites");
+  const short = written("🪁".repeat(5000), "Go")!;
+  expect(Array.from(short)).toHaveLength(5000);
+  expect(short).toContain("shortened to fit into this message");
+  const task = "t".repeat(5000 - Array.from(written("", "")!).length - 100);
+  const without = written("🪁".repeat(5000), task)!;
+  expect(without).toContain("It was left out");
+  expect(without).not.toContain("🪁");
+  expect(without.split(task)).toHaveLength(2);
+  expect(written("", "t".repeat(5000))).toBeUndefined();
+});
+
+test("a new one makes room in a full plan, and one that left the plan comes back by a follow-up", async () => {
+  const h = await world({ endless: true });
+  const first = await h.start("First");
+  await h.desk.end(first.session, "Done");
+  await h.news();
+  await h.lamp.ask("missions.changeThread", { id: h.id, thread: first.part, resolved: true });
+  writeParts(h.lamp, h.id, fullPlan - 1);
+  const plan = async () => {
+    const { parts } = await h.lamp.ask("missions.get", { id: h.id });
+    return new Map(parts.map(({ id, state }) => [id, state]));
+  };
+  const second = await h.start("Second");
+  const full = await plan();
+  expect([full.size, full.has(second.part), full.has(first.part)]).toEqual([fullPlan, true, false]);
+  await h.lamp.result("mission_follow_up", { thread: first.part, text: "Once more" }, h.chief);
+  await settle();
+  expect((await plan()).get(first.part)).toBe("working");
+  expect(h.desk.data(first.session)?.state).toBe("working");
+});
+
+test("a quiet week resolves it, but not while its computer is away or it has a draft there", async () => {
+  const h = await world({ endless: true });
+  const draft = await h.start("Prices");
+  savePull(h.desk, draft.session)("draft");
+  await h.desk.end(draft.session, "The draft is there");
+  const { part, session } = await h.start();
+  await h.desk.end(session, "Done");
+  await h.news();
+  h.breaks();
+  await h.lamp.wake(quietWeekMs + quietLookMs);
+  expect(await h.thread(part)).toMatchObject({ state: "idle", on: { unreachable: true } });
+  h.comesBack();
+  await settle();
+  await h.lamp.wake(quietLookMs);
+  expect(await h.thread(part)).toMatchObject({ state: "resolved", resolvedBy: "quiet" });
+  expect(await h.thread(draft.part)).toMatchObject({ state: "idle" });
+});

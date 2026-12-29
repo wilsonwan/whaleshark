@@ -589,9 +589,9 @@ automation writes it. If the project had reached its goal, it is at work again.
 In a project without an end, an idle thread in which nothing happens for a week is resolved by itself.
 It then says "This thread was resolved after a week in which nothing happened." It stays open while
 it is pinned, has a draft pull request or a message in its queue, while an automation is on that will
-write into it, or when a pause of the project stopped it. A one-time automation that already ran does
-not keep it open. A message opens it again. The week begins anew when you resume the project, bring it
-back from the archive or take away its end.
+write into it, or when a pause of the project stopped it. So does one whose computer is away. A
+one-time automation that already ran does not keep it open. A message opens it again. The week begins
+anew when you resume the project, bring it back from the archive or take away its end.
 
 In a project with very many threads, the list leaves out those that were finished longest ago. You
 still reach them from the chat and the search.
@@ -645,6 +645,29 @@ To get the session back in your list, choose **Take out of the project** in the 
 You can do this while it works, after it was resolved and while the project is paused. The notice
 offers **Undo** for 8 seconds and **Open** to go to the session. If you are on its page, stay
 there and use the ordinary session menu. To move it to another project, take it out first.
+
+#### A thread on another computer
+
+A thread can run on [another of your computers](hub.md#let-your-computers-work-for-each-other), for
+example to run the tests on a faster one. Name the computer when you ask the coordinator for it. Its
+line in the list then begins with **On Desk**, with the name of that computer. It counts like any other
+thread, and the coordinator hears when it ends or asks something.
+
+- **What it knows there**: the goal, your rules, the beginning of what the coordinator remembers, and its
+  task. It works in the copy of the folder on that computer.
+- **What it does not know there**: the files of the project, the other notes of the coordinator, and work
+  that was not pushed. The coordinator cannot send it files either.
+- **To read it**, type its name in the search while the app is connected to that computer. A press in the
+  project opens no conversation. When it asks you something, the desktop app shows the card in the chat of
+  the project, as for any other thread.
+- **When that computer is away**, the line says **On Desk, which is away**. The work goes on there, and what
+  happened meanwhile arrives once the computer is back.
+- **When as many threads work as you allow**, it does not wait in line. Its task stays in the plan, and the
+  coordinator starts it once there is room.
+- **Pausing or archiving the project** stops it too. If the computer is away then, it is stopped once the
+  computer is back.
+- **When you end the link** between the two computers, the coordinator hears nothing more of the thread.
+  What was done there stays there.
 
 #### The menu of a thread
 

@@ -230,9 +230,14 @@ export function ThreadPane({
   const { store, detail, failure, offline = false } = shown ?? {};
   const part = detail?.parts.find((one) => one.id === view.thread);
   const withoutSession = id === undefined && thread?.session === null;
-  const deleted = withoutSession && thread.state === "resolved";
+  const deleted = withoutSession && !thread.on && thread.state === "resolved";
   const isGone =
-    !!detail && !part && thread !== undefined && !deleted && !store!.isOutdated(view.id);
+    !!detail &&
+    !part &&
+    thread !== undefined &&
+    !thread?.on &&
+    !deleted &&
+    !store!.isOutdated(view.id);
   useEffect(() => {
     if (isGone) dropThread(view);
   }, [isGone, view]);
@@ -280,6 +285,12 @@ export function ThreadPane({
                   Try again
                 </Button>
               </div>
+            ) : withoutSession && thread.on ? (
+              <p>
+                {thread.isOutOfReach
+                  ? `${thread.on} cannot be reached now. The thread goes on there.`
+                  : `This thread runs on ${thread.on}.`}
+              </p>
             ) : deleted ? (
               <p>
                 {thread.deletedWithFolder

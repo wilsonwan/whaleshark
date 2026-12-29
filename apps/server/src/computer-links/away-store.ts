@@ -75,6 +75,10 @@ export class AwayStore {
     return row && { isChild: row.is_child === 1, created: Number(row.created) };
   }
 
+  isPending(id: string): boolean {
+    return !!this.#db.prepare("SELECT 1 FROM pending_away_starts WHERE id = ?").get(id);
+  }
+
   forgetStart(id: string): void {
     this.#db.prepare("DELETE FROM pending_away_starts WHERE id = ?").run(id);
   }
@@ -125,6 +129,15 @@ export class AwayStore {
   /** The newest one with this id on any computer. */
   withSession(session: string): AwaySessionRow | undefined {
     return this.#read("session = ? ORDER BY created DESC LIMIT 1", session)[0];
+  }
+
+  /** What came of a start. */
+  withStart(startId: string, computer: string): AwaySessionRow | undefined {
+    return this.#read(
+      "computer = ? AND json_extract(news, '$.startId') = ? LIMIT 1",
+      computer,
+      startId,
+    )[0];
   }
 
   childrenOf(starter: string, limit: number): AwaySessionRow[] {

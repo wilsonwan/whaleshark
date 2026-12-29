@@ -67,7 +67,13 @@ export interface StoredMission extends Definition {
   archivedAt: number | null;
 }
 
-export type StoredPart = Omit<MissionPart, "pullRequests">;
+export interface StoredPart extends Omit<MissionPart, "pullRequests"> {
+  /** It runs, or ran last, on another computer. `session` is null then. */
+  isAway?: boolean;
+}
+
+export const hasStarted = ({ session, isAway }: Pick<StoredPart, "session" | "isAway">) =>
+  session !== null || !!isAway;
 
 export interface Member {
   session: string;
@@ -197,6 +203,20 @@ export class MissionStore {
       updated INTEGER NOT NULL,
       PRIMARY KEY (mission, part)
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS mission_away (
+      mission TEXT NOT NULL REFERENCES missions (id) ON DELETE CASCADE,
+      part TEXT NOT NULL,
+      computer TEXT NOT NULL,
+      name TEXT NOT NULL,
+      start_id TEXT,
+      told TEXT NOT NULL,
+      asked_at INTEGER,
+      created INTEGER NOT NULL,
+      stops INTEGER NOT NULL DEFAULT 0,
+      cut_at INTEGER,
+      cut_told_at INTEGER,
+      PRIMARY KEY (mission, part)
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS mission_files_removed (
       mission TEXT NOT NULL REFERENCES missions (id) ON DELETE CASCADE,
       name TEXT NOT NULL,
@@ -292,7 +312,7 @@ export class MissionStore {
       .all(mission, part)
       .map(({ session }) => String(session));
 
-  #readPart = (row: Row): StoredPart => ({
+  #readPart = (row: Row, away: ReadonlySet<string>): StoredPart => ({
     id: String(row.id),
     title: String(row.title),
     detail: String(row.detail),
@@ -300,13 +320,20 @@ export class MissionStore {
     note: String(row.note),
     session: this.sessionsOf(String(row.mission), String(row.id)).at(-1) ?? null,
     updatedAt: Number(row.updated),
+    ...(away.has(String(row.id)) && { isAway: true }),
   });
 
+  #awayParts(mission: string): ReadonlySet<string> {
+    const rows = this.#db.prepare("SELECT part FROM mission_away WHERE mission=?").all(mission);
+    return new Set(rows.map(({ part }) => String(part)));
+  }
+
   parts(mission: string): StoredPart[] {
+    const away = this.#awayParts(mission);
     return this.#db
       .prepare("SELECT * FROM mission_parts WHERE mission=? ORDER BY position")
       .all(mission)
-      .map(this.#readPart);
+      .map((row) => this.#readPart(row, away));
   }
 
   planIds(mission: string): string[] {
@@ -324,9 +351,10 @@ export class MissionStore {
       .prepare(`SELECT * FROM mission_parts WHERE mission=? AND id ${inList}`)
       .all(mission, JSON.stringify([...wanted]));
     if (rows.length < wanted.size) rows.push(...this.old.rows(mission, [...wanted]));
+    const away = this.#awayParts(mission);
     return rows
       .sort((a, b) => Number(a.position) - Number(b.position))
-      .map((row) => this.#readPart(row));
+      .map((row) => this.#readPart(row, away));
   }
 
   part(mission: string, id: string): StoredPart | undefined {
@@ -345,7 +373,7 @@ export class MissionStore {
   }
 
   /** Changes a part where it stands, or puts a new one at the end of the plan. */
-  savePart(mission: string, part: Omit<StoredPart, "session">): void {
+  savePart(mission: string, part: Omit<StoredPart, "session" | "isAway">): void {
     const { id, title, detail, state, note, updatedAt } = part;
     const { changes } = this.#db
       .prepare(
@@ -429,7 +457,7 @@ export class MissionStore {
     const parts = this.partsOf(mission, times.keys());
     return new Map(
       parts
-        .filter(({ state, session }) => state !== "done" && session === null)
+        .filter((part) => part.state !== "done" && !hasStarted(part))
         .map(({ id }) => [id, times.get(id)!]),
     );
   }

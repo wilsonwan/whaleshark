@@ -27,6 +27,7 @@ import {
 import { missionLink, type MissionLink } from "./link.ts";
 import { type PlanRoom, TooManyThreads } from "./old-parts.ts";
 import {
+  hasStarted,
   newId,
   type MissionStore,
   type StoredMission,
@@ -192,8 +193,7 @@ export class Suggestions {
   kept(mission: string, key: string): { task: string; start: StoredStart } | undefined {
     const row = this.#host.store.thread(mission, key);
     const [part] = this.#host.parts(mission, [key]);
-    if (!part || part.session !== null || partHasRun(part.state) || !isSuggested(row))
-      return undefined;
+    if (!part || hasStarted(part) || partHasRun(part.state) || !isSuggested(row)) return undefined;
     return { task: part.detail || part.title, start: readStart(row!.start)! };
   }
 
@@ -240,7 +240,7 @@ export class Suggestions {
       .parts(mission)
       .filter(
         (part) =>
-          part.session === null &&
+          !hasStarted(part) &&
           !partHasRun(part.state) &&
           !named.has(part.id) &&
           !dismissed.has(part.id) &&
@@ -292,14 +292,14 @@ export class Suggestions {
     const updatedAt = clock.now();
     const part = { title, detail: task, state: "next", note: "", updatedAt } as const;
     if (thread === undefined) return { part: { id: newId(), ...part }, start };
-    const { session, ...old } = parts(mission, [thread])[0] ?? {};
-    if (!("id" in old))
-      throw new ActionError(errorCode.notFound, `The project has no thread ${thread}`);
+    const [found] = parts(mission, [thread]);
+    if (!found) throw new ActionError(errorCode.notFound, `The project has no thread ${thread}`);
+    const { session: _, isAway: __, ...old } = found;
     const row = store.thread(mission, thread);
-    if (session === null && partHasRun(old.state))
-      throw refusal(errorCode.notAllowed, old, "has no conversation and cannot be suggested again");
-    if (session !== null)
+    if (hasStarted(found))
       throw refusal(errorCode.notAllowed, old, "has started or is resolved. Go on in that thread");
+    if (partHasRun(old.state))
+      throw refusal(errorCode.notAllowed, old, "has no conversation and cannot be suggested again");
     if (row?.waitsSince != null || isStarting(mission, thread))
       throw refusal(errorCode.notAllowed, old, "is started already, so it stays as it is");
     const kept = readStart(row?.start) ?? {};
@@ -398,7 +398,7 @@ export class Suggestions {
     const rows = store.threads(id, threads);
     const wanted = threads.flatMap((thread) => {
       const part = parts.get(thread)!;
-      const isOpen = part.session === null && !partHasRun(part.state);
+      const isOpen = !hasStarted(part) && !partHasRun(part.state);
       return isOpen && rows.get(thread)?.waitsSince == null ? part : [];
     });
     if (wanted.length) {
@@ -479,18 +479,17 @@ export class Suggestions {
     const [found] = this.#host.parts(id, [thread]);
     if (!found) throw new MethodError(errorCode.notFound, "The project has no such thread.");
     const mission = this.#host.active(id);
-    const { session, ...part } = found;
+    const { session: _, isAway: __, ...part } = found;
     const row = store.thread(id, thread);
-    const refused =
-      session !== null
-        ? "This thread has started, so its task stays as it is. Write to it instead."
-        : row?.waitsSince != null || this.#host.isStarting(id, thread)
-          ? "This thread is being started, so its task stays as it is."
-          : partHasRun(part.state)
-            ? "This thread is resolved, so its task stays as it is."
-            : store.dismissed(id, [thread]).has(thread)
-              ? "This suggestion was turned down. Bring it back to change its task."
-              : undefined;
+    const refused = hasStarted(found)
+      ? "This thread has started, so its task stays as it is. Write to it instead."
+      : row?.waitsSince != null || this.#host.isStarting(id, thread)
+        ? "This thread is being started, so its task stays as it is."
+        : partHasRun(part.state)
+          ? "This thread is resolved, so its task stays as it is."
+          : store.dismissed(id, [thread]).has(thread)
+            ? "This suggestion was turned down. Bring it back to change its task."
+            : undefined;
     if (refused) throw new MethodError(errorCode.notAllowed, refused);
     if (part.detail === task) return {};
     if (ifUnchanged !== undefined && ifUnchanged !== part.detail)

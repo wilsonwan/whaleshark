@@ -3673,13 +3673,20 @@ The entity `mission-thread` has:
 - `state`, an open word: read one you do not know as `idle`. `since` says when
   it came to that state, from stored facts only.
 - `session`: the session that works on it or did last, or `null` before it has
-  started or after deletion. The session entity has the rest, including its
-  line and its request. A client joins the two.
+  started, after deletion or when the thread runs on another computer. The
+  session entity has the rest, including its line and its request. A client
+  joins the two.
+- `on`, only when it runs, or ran last, on another computer of the person:
+  `computer`, its `name`, and the id of the `session` there, `null` while nobody
+  knows whether it began. `unreachable: true` while that computer cannot be
+  reached. Its request is counted on that computer and is left out of the
+  mission’s `needsYou`.
 - `deletedWithFolder` is true only when removing this thread's folder deleted
   its conversation. It is absent when the cause is unknown.
 - `about`: before it has started, why it could not start, or else its line as a
   suggestion, or else the start of what the part says, at most 500 characters.
-  After deletion it holds the start of the last note. Empty with a session.
+  After deletion it holds the start of the last note. Empty with a session,
+  here or on another computer.
 - `suggestion`, only before it has started: see [Suggestions](#suggestions).
 - `origin`: who made it, `coordinator`, `person`, `moved` or `schedule`.
 - `resolvedAt` and `resolvedBy` (`person`, `coordinator`, `thread` or `quiet`,
