@@ -114,6 +114,7 @@ export function ContextTab({
   const [isChangingFolders, changeFolders] = useState(false);
 
   const entries = list?.entries ?? nothing;
+  if (removal && entries.some(({ id }) => id === removal.row.entry.id)) setRemoval(undefined);
   const search = useDeferredValue(query);
   const view = useMemo(
     () => libraryView(entries, { folder: asked, search, kind, sort }),
@@ -492,7 +493,7 @@ export function ContextTab({
       {input(true)}
       {over &&
         createPortal(
-          <div className="pointer-events-none absolute inset-0 z-20 flex items-end justify-center rounded-card border-2 border-accent bg-accent-soft p-6">
+          <div className="pointer-events-none absolute inset-0 z-20 flex items-end justify-center rounded-card border-2 border-accent p-6">
             <p className="floating-layer max-w-full rounded-card px-3.5 py-2 text-ui wrap-anywhere">
               {folder ? `Add to “${folder}”` : "Add to the files of the project"}
             </p>

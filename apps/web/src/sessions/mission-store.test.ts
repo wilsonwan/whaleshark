@@ -3,6 +3,7 @@ import {
   missionLibraryFeature,
   missionMethods,
   missionsFeature,
+  supportedFeatures,
   type Entity,
 } from "@whaleshark/protocol";
 import type { RequestOutcome } from "../desktop";
@@ -306,6 +307,7 @@ test("a change of the files alone tells only those who show the files", () => {
 
 test("files are asked for only from a server that keeps them, also while it is away", async () => {
   const { store, request } = setup();
+  expect(supportedFeatures).toContain(missionLibraryFeature);
   store.sync(live(1));
   expect(store.snapshot().hasLibrary).toBe(false);
   await expect(store.call("missions.library", { id: missionId })).rejects.toThrow(/too old/);

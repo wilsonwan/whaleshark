@@ -44,12 +44,15 @@ export function useFileDrop(
       );
     }
     tab.setAttribute(takesFolders, "");
+    // A row that moves under the pointer as the files are let go is entered, but not dragged over.
+    tab.addEventListener("dragenter", onDragOver);
     tab.addEventListener("dragover", onDragOver);
     tab.addEventListener("dragleave", onDragLeave);
     tab.addEventListener("drop", onDropped);
     return () => {
       setOver(null);
       tab.removeAttribute(takesFolders);
+      tab.removeEventListener("dragenter", onDragOver);
       tab.removeEventListener("dragover", onDragOver);
       tab.removeEventListener("dragleave", onDragLeave);
       tab.removeEventListener("drop", onDropped);

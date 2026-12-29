@@ -218,6 +218,7 @@ describe("client connection", () => {
           "mission-thread-edits",
           "mission-thread-items",
           "mission-notices",
+          "mission-library",
           "mcp-apps",
           "mcp-edits",
           "start-anew",

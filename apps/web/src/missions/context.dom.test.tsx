@@ -722,6 +722,17 @@ describe("removing", () => {
 });
 
 describe("removed files", () => {
+  test("a file that is brought back there needs no Undo any more", async () => {
+    const { user } = await shown();
+    act(() => row("cups.csv").focus());
+    await user.keyboard("{Delete}");
+    expect(await inPane().findByRole("button", { name: "Undo" })).toBeTruthy();
+    await openRemoved(user);
+    expect(button("Undo")).toBeTruthy();
+    await user.click(await inPane().findByRole("button", { name: "Bring back cups.csv" }));
+    await waitFor(() => expect(inPane().queryByRole("button", { name: "Undo" })).toBeNull());
+  });
+
   const openRemoved = (user: User) => choose(user, "View of the files", "Removed files");
   const list = () => within(inPane().getByRole("list", { name: "Removed files" }));
   const removed = () =>
