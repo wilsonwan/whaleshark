@@ -1,4 +1,5 @@
 import {
+  CalendarClock,
   Maximize2,
   MessagesSquare,
   Minimize2,
@@ -21,6 +22,8 @@ import { Decisions } from "./Decisions";
 import { Goal, GoalCard } from "./Goal";
 import { NeedsYou } from "./NeedsYou";
 import { Rules } from "./Rules";
+import { Scheduled } from "./Scheduled";
+import { useHasScheduled } from "./scheduled-reader";
 import type { MissionDetail } from "../sessions";
 import { ThreadList } from "./ThreadList";
 import {
@@ -32,7 +35,7 @@ import {
   type WaitingSession,
 } from "./use";
 
-type Tab = "threads" | "rules" | "decisions";
+type Tab = "threads" | "rules" | "scheduled" | "decisions";
 
 interface Read {
   shown: ShownMission;
@@ -49,13 +52,15 @@ interface PaneTab {
   label: string;
   Icon: LucideIcon;
   /** Whether it is there without being opened by hand. */
-  isThere: (shown: ShownMission) => boolean;
+  isThere: (shown: ShownMission, hasScheduled: boolean) => boolean;
   /** What is counted on it. `name` says the number in words. */
   count?: (
     shown: ShownMission,
     away: number,
   ) => { count: number; tone: "asks" | "accent"; name: string };
   Panel: (read: Read) => ReactNode;
+  /** Whether it comes back at the same place after another page was shown. */
+  keepsPlace?: true;
 }
 
 const paneTabs: readonly PaneTab[] = [
@@ -83,6 +88,14 @@ const paneTabs: readonly PaneTab[] = [
     ),
   },
   {
+    value: "scheduled",
+    label: "Scheduled",
+    Icon: CalendarClock,
+    isThere: (_, hasScheduled) => hasScheduled,
+    Panel: Scheduled,
+    keepsPlace: true,
+  },
+  {
     value: "decisions",
     label: "Decisions",
     Icon: Scale,
@@ -106,15 +119,27 @@ const hasCard = ({ mission }: MissionDetail) => !mission.endless || mission.reac
 
 const countColors = { asks: "text-highlight-icon", accent: "text-working" };
 
-/** How wide the pane must be for the tabs beside the buttons, and for their icons too. */
+/** How wide the pane must be for up to three tabs, or more, beside the buttons, and for their icons too. */
 const barLooks = {
   browser: {
-    bar: "@max-[26rem]:flex-wrap @max-[26rem]:py-2 @max-[26rem]:[&>[data-tab-bar]]:order-last @max-[26rem]:[&>[data-tab-bar]]:basis-full",
-    icon: "@max-[30rem]:hidden",
+    few: {
+      bar: "@max-[26rem]:flex-wrap @max-[26rem]:py-2 @max-[26rem]:[&>[data-tab-bar]]:order-last @max-[26rem]:[&>[data-tab-bar]]:basis-full",
+      icon: "@max-[30rem]:hidden",
+    },
+    all: {
+      bar: "@max-[31rem]:flex-wrap @max-[31rem]:py-2 @max-[31rem]:[&>[data-tab-bar]]:order-last @max-[31rem]:[&>[data-tab-bar]]:basis-full",
+      icon: "@max-[37rem]:hidden",
+    },
   },
   desktop: {
-    bar: "@max-[32rem]:flex-wrap @max-[32rem]:py-2 @max-[32rem]:[&>[data-tab-bar]]:order-last @max-[32rem]:[&>[data-tab-bar]]:basis-full",
-    icon: "@max-[36rem]:hidden",
+    few: {
+      bar: "@max-[32rem]:flex-wrap @max-[32rem]:py-2 @max-[32rem]:[&>[data-tab-bar]]:order-last @max-[32rem]:[&>[data-tab-bar]]:basis-full",
+      icon: "@max-[36rem]:hidden",
+    },
+    all: {
+      bar: "@max-[39rem]:flex-wrap @max-[39rem]:py-2 @max-[39rem]:[&>[data-tab-bar]]:order-last @max-[39rem]:[&>[data-tab-bar]]:basis-full",
+      icon: "@max-[45rem]:hidden",
+    },
   },
 };
 
@@ -151,11 +176,11 @@ export const ProjectPane = memo(function ProjectPane({
   const shown = useMission(view.id);
   const sessions = useSessionsOf(view.machine);
   const away = useWaitingAwayOf(view.machine, view.id);
+  const hasScheduled = useHasScheduled(shown?.detail, sessions);
   if (!shown) return null;
-  const isThere = (entry: PaneTab) => entry.isThere(shown);
-  const isUnread = (entry: PaneTab) => !shown.detail && entry.value === tab;
+  const isThere = (entry: PaneTab) => entry.isThere(shown, hasScheduled);
   const open = paneTabs.filter(
-    (entry) => isThere(entry) || isUnread(entry) || added.includes(entry.value),
+    (entry) => isThere(entry) || entry.value === tab || added.includes(entry.value),
   );
   const closed = paneTabs.filter((entry) => !open.includes(entry));
   const selected = open.find((entry) => entry.value === tab) ?? open[0]!;
@@ -189,11 +214,11 @@ export const ProjectPane = memo(function ProjectPane({
       <p className="text-small text-muted">{offline ? "Disconnected." : "Loading…"}</p>
     );
   };
-  const look = barLooks[desktop ? "desktop" : "browser"];
+  const look = barLooks[desktop ? "desktop" : "browser"][open.length > 3 ? "all" : "few"];
   const items = open.map((entry): TabItem<Tab> => {
     const { value, label, Icon, Panel } = entry;
     const counted = entry.count?.(shown, away.length);
-    const isEmpty = !isThere(entry) && added.includes(value);
+    const isEmpty = !isThere(entry) && (!!shown.detail || added.includes(value));
     return {
       value,
       icon: <Icon aria-hidden className={look.icon} />,
@@ -222,7 +247,11 @@ export const ProjectPane = memo(function ProjectPane({
             }),
         },
       }),
-      panel: <Page key={value}>{body(Panel)}</Page>,
+      panel: (
+        <Page key={value} place={entry.keepsPlace && `${project}/${value}`}>
+          {body(Panel)}
+        </Page>
+      ),
     };
   });
   return (
@@ -308,9 +337,12 @@ function Threads({ shown: { store, row }, detail, sessions, away, disabled, writ
   );
 }
 
-function Page({ children }: { children: ReactNode }) {
+/** How far each place was scrolled when it was last shown. */
+const tops = new Map<string, number>();
+
+function Page({ place, children }: { place: string | undefined; children: ReactNode }) {
   const scroller = useRef<HTMLDivElement>(null);
-  const top = useRef(0);
+  const top = useRef((place && tops.get(place)) || 0);
   // This runs again when a closed pane opens. Not every browser keeps the place of what was hidden.
   useLayoutEffect(() => {
     if (scroller.current) scroller.current.scrollTop = top.current;
@@ -318,12 +350,13 @@ function Page({ children }: { children: ReactNode }) {
   return (
     <div
       ref={scroller}
-      className="min-h-0 flex-1 overflow-y-auto"
+      className="flex min-h-0 flex-1 flex-col overflow-y-auto"
       onScroll={(event) => {
         top.current = event.currentTarget.scrollTop;
+        if (place) tops.set(place, top.current);
       }}
     >
-      <div className="mx-auto flex w-full max-w-[48rem] min-w-0 flex-col gap-5 px-4 pt-2 pb-5">
+      <div className="mx-auto flex w-full max-w-[48rem] min-w-0 shrink-0 grow flex-col gap-5 px-4 pt-2 pb-5">
         {children}
       </div>
     </div>

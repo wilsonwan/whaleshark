@@ -129,7 +129,8 @@ Whaleshark reads the time on your own device, in English, and only when the word
 
 Choose an automation in the list to see what it does and what came of each run. There you turn it on
 or off, press **Edit**, or open **…** to duplicate or delete it. A right click in the list does the
-last two as well.
+last two as well. On a computer, those of a [project](projects.md#follow-it) also stand in its pane, under
+**Scheduled**.
 
 If another device changes an automation, you can run or duplicate it once the new details load.
 If they fail to load, press **Retry** or, on the phone, **Try again**.
