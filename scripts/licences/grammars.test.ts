@@ -1,8 +1,12 @@
-import { readFileSync } from "node:fs";
+import { globSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { normalizePath } from "vite-plus";
 import { expect, test } from "vite-plus/test";
 import webApp from "../../apps/web/vite.config.ts";
 import { withheldLanguages } from "../../apps/web/src/markdown/withheld.ts";
+import { grammarsEntry } from "./desktop.ts";
 import { grammarNotices } from "./grammars.ts";
 import { withoutGrammars } from "./withheld-grammars.ts";
 
@@ -45,6 +49,25 @@ test("the withheld grammars are the ones tm-grammars names a copyleft licence fo
   expect(() => grammarNotices(real, all)).toThrow(`licence: ${withheldLanguages.join(", ")}`);
   const others = all.filter((name) => !(withheldLanguages as readonly string[]).includes(name));
   expect(() => grammarNotices(real, others)).not.toThrow();
+});
+
+test("the licence entry covers the languages left in Shiki's installed list", () => {
+  const checkout = fileURLToPath(new URL("../..", import.meta.url));
+  const web = createRequire(join(checkout, "apps/web/package.json"));
+  const entry = web.resolve("shiki/langs");
+  const shiki = createRequire(entry);
+  const lists = globSync("langs-bundle-full-*.mjs", { cwd: dirname(entry) });
+  expect(lists).toHaveLength(1);
+  const source = readFileSync(join(dirname(entry), lists[0]!), "utf8");
+  const kept = withoutGrammars(source, withheldLanguages);
+  const files = [...kept.matchAll(/import\("(@shikijs\/langs\/[^"]+)"\)/g)].map(([, name]) =>
+    normalizePath(shiki.resolve(name!)),
+  );
+  const { text, note } = grammarsEntry(checkout, files);
+  expect(text).toMatch(/^Files?:\s+apl\.json$/m);
+  expect(text).toMatch(/^Files?:\s+ssh-config\.json$/m);
+  expect(text).not.toMatch(/^Files?:\s+v\.json$/m);
+  expect(note).toContain("tsx-tags");
 });
 
 test("a withheld grammar loses its import, and one that Shiki's list imports in another way fails", () => {

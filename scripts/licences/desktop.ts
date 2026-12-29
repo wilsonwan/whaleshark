@@ -10,10 +10,11 @@ import { desktopShipped, serverFiles, type Shipped } from "./shipped.ts";
 
 const places = ["Desktop"] as const;
 
+const reviewedGrammars = { langs: "4.8.2", range: "^1.34.0", notices: "1.34.3" };
+
 /** Shiki's grammars that tm-grammars, where they come from, names no licence for. */
 const unlicensedGrammars = [
   "abap",
-  "apl",
   "applescript",
   "dax",
   "dream-maker",
@@ -27,10 +28,10 @@ const unlicensedGrammars = [
   "po",
   "rel",
   "sparql",
-  "ssh-config",
   "tcl",
   "toml",
   "ts-tags",
+  "tsx-tags",
   "turtle",
   "yaml",
 ];
@@ -38,18 +39,23 @@ const unlicensedGrammars = [
 const isAlias = (file: string) => /^\s*export \{ default \} from/m.test(readFileSync(file, "utf8"));
 
 /** The entry of the grammars inside `@shikijs/langs`, each under the licence of its own project. */
-function grammarsEntry(checkout: string, files: readonly string[]): Licence {
+export function grammarsEntry(checkout: string, files: readonly string[]): Licence {
   const modules = files.filter((file) => /\/@shikijs\/langs\/dist\/[^/]+\.mjs$/.test(file));
   const [first] = modules;
   if (first === undefined) throw new Error("No grammar ships, so their licence entry matches none");
   const manifest = join(checkout, "apps/web/node_modules/tm-grammars/package.json");
   const { version } = JSON.parse(readFileSync(manifest, "utf8")) as { version: string };
-  const { devDependencies } = JSON.parse(
+  const { version: langs, devDependencies } = JSON.parse(
     readFileSync(join(dirname(first), "../package.json"), "utf8"),
-  ) as { devDependencies: Record<string, string> };
-  if (devDependencies["tm-grammars"] !== `^${version}`)
+  ) as { version: string; devDependencies: Record<string, string> };
+  const range = devDependencies["tm-grammars"];
+  if (
+    langs !== reviewedGrammars.langs ||
+    range !== reviewedGrammars.range ||
+    version !== reviewedGrammars.notices
+  )
     throw new Error(
-      `Shiki's grammars come from tm-grammars ${devDependencies["tm-grammars"]}, and the notices are of ${version}`,
+      `Review the notices of tm-grammars ${version} for @shikijs/langs ${langs}, which asks for tm-grammars ${range}`,
     );
   const names = modules
     .filter((file) => !isAlias(file))
