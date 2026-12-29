@@ -1,6 +1,6 @@
 import { createContext, useContext, useSyncExternalStore } from "react";
 import { useHubNow, type HubPicture } from "../hub";
-import { openSession, useSourceState, type SessionSource } from "../sessions";
+import { openSession, useMachineRows, type SessionSource } from "../sessions";
 import { openSettings } from "../shell";
 import { showGuests } from "./asked";
 import type { GuestLinks, GuestPicture } from "./links";
@@ -30,12 +30,12 @@ export function useGuests(): GuestsNow | undefined {
     () => links?.picture(),
   );
   const hub = useHubNow();
-  const machines = useSourceState()?.machines;
+  const machines = useMachineRows();
   if (!links || !picture || !hub) return undefined;
   const nameOf = (computer: string) => {
     const name = hub.hub.nameOf(computer);
     const machine = picture.computers.get(computer)?.machine;
-    return name && spokenName(name, machines?.find(({ id }) => id === machine)?.connection);
+    return name && spokenName(name, machines.find(({ id }) => id === machine)?.connection);
   };
   return { links, picture, hubs: hub.picture, used: hub.used, nameOf };
 }

@@ -11,7 +11,7 @@ import {
 import { useMachineName } from "../machines/name";
 import { useMachines } from "../machines/context";
 import { readSavedSetting, watchSavedSettings, writeSavedSetting } from "../saved-settings/store";
-import { useSource, useSourceState } from "../sessions";
+import { useSource, useMachineRows } from "../sessions";
 import { speechWarning, useSpeechComputer } from "./speech-computer";
 import { unavailableLines } from "./display";
 import {
@@ -150,9 +150,9 @@ export function useSpeechMachines(): SpeechMachine[] {
   const own = useDictationSource();
   const source = useSource();
   const name = useMachineName();
-  const rows = useSourceState()?.machines;
+  const rows = useMachineRows();
   const { machines: known } = useMachines();
-  if (!sourceFor || !rows?.length) {
+  if (!sourceFor || !rows.length) {
     const id = source.machineId ?? localMachine;
     return [
       {

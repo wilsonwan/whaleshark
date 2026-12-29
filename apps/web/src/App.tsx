@@ -13,6 +13,7 @@ import {
   type SourceChange,
   type SourceState,
   defaultMachine,
+  returnToOpenPlace,
 } from "./sessions";
 import { TerminalProvider, type TerminalSource } from "./terminals";
 import { CSPProvider } from "@base-ui/react/csp-provider";
@@ -37,7 +38,6 @@ import {
 import { FirstTalkSheet } from "./first-talk";
 import { GitHubSignInHost } from "./github";
 import { useMouseHistoryButtons } from "./history/mouse";
-import { returnToOpenPlace } from "./history";
 import { PromptDialog } from "./machines/PromptDialog";
 import { MachinesProvider } from "./machines/context";
 import { keepConversations } from "./machines/memory";

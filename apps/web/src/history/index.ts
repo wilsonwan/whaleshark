@@ -2,6 +2,7 @@ export {
   blockViewChange,
   canGoBack,
   replaceView,
+  sameView,
   resetHistory,
   subscribeHistory,
   closeStart,
@@ -13,5 +14,5 @@ export {
   showView,
   useHistory,
   type View,
+  workingView,
 } from "./history";
-export { openPlaceKey, returnToOpenPlace } from "./return";

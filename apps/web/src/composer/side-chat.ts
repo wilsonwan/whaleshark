@@ -1,5 +1,4 @@
-import { composerOf } from "./focus";
-import { showSession, type Session, type SessionSource } from "../sessions";
+import { openedSession, showSession, type Session, type SessionSource } from "../sessions";
 import { openSideChat } from "../side-chat";
 import { sessionDraft, sideChatPrefix } from "./drafts";
 import { joinExcerpts, type Excerpt } from "./excerpts";
@@ -19,7 +18,7 @@ export function askInSideChat(source: SessionSource, session: Session, excerpt: 
     ]),
     failure: null,
   });
-  if (composerOf(session.id)) openSideChat();
+  if (openedSession()?.session.id === session.id) openSideChat();
   else {
     showSession(source, session.id);
     requestAnimationFrame(openSideChat);

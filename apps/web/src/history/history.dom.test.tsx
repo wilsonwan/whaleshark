@@ -1,9 +1,9 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
+import { openPlaceKey } from "../sessions";
 import { createMockSource } from "../sessions/mock";
 import { newSessionView, renderApp } from "../test/app";
 import { blockViewChange } from "./history";
-import { openPlaceKey } from "./return";
 import { minute, project, session } from "../test/sessions";
 
 function start() {

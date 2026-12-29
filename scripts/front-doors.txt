@@ -728,7 +728,6 @@ sessions/SessionMenu.tsx <- shell/Shell.tsx
 sessions/agent-switch.ts <- agent-line/AgentPicker.tsx
 sessions/current.ts <- App.tsx
 sessions/current.ts <- agent-line/compact.ts
-sessions/current.ts <- agent-line/picker.ts
 sessions/current.ts <- commands/registry.ts
 sessions/current.ts <- composer/Composer.tsx
 sessions/current.ts <- composer/StopDialog.tsx

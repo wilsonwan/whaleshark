@@ -1,6 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { openedSession } from "../sessions/current";
-import type { SessionSource } from "../sessions";
+import { currentConversation, type SessionSource, subscribeCurrentConversation } from "../sessions";
 import { closePalette, getOverlays } from "../shell/overlays";
 
 export type PickerChoice = "model" | "effort" | "permissions";
@@ -14,32 +13,43 @@ interface Picker {
   open: (choice: PickerChoice) => HTMLElement | null;
 }
 
-let enabled: Picker | null = null;
+const registered = new Set<Picker>();
 const listeners = new Set<() => void>();
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  const stop = subscribeCurrentConversation(listener);
+  return () => {
+    stop();
+    listeners.delete(listener);
+  };
 }
 
-function setPicker(picker: Picker | null) {
-  enabled = picker;
+function changed() {
   for (const listener of listeners) listener();
 }
 
 export function registerAgentPicker(picker: Picker) {
-  setPicker(picker);
+  registered.add(picker);
+  changed();
   return () => {
-    if (enabled === picker) setPicker(null);
+    registered.delete(picker);
+    changed();
   };
 }
 
 function currentPicker() {
-  if (enabled && !enabled.session) return enabled;
-  const opened = openedSession();
-  return opened && enabled?.source === opened.source && enabled.session === opened.session.id
-    ? enabled
-    : null;
+  const pickers = [...registered];
+  const ofNewSession = pickers.findLast(({ session }) => !session);
+  if (ofNewSession) return ofNewSession;
+  const current = currentConversation();
+  return (
+    (current &&
+      pickers.findLast(
+        ({ source, session }) => source === current.source && session === current.session.id,
+      )) ??
+    null
+  );
 }
 
 export function pickerAvailable(choice: PickerChoice) {

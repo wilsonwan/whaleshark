@@ -8,11 +8,12 @@ import { arrivedAs, useUnsent } from "./unsent";
 import type { UnsentMessage } from "./unsent-store";
 import { Menu, MenuItem } from "../ui/Menu";
 import { ArrowRight, ArrowUp, ChevronDown, Clock, Square } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { commandById, openAfterSend, registerSendNext, runCommand } from "../commands";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { commandById, openAfterSend, registerSendNext } from "../commands";
 import {
+  type DictationControl,
   registerDictation,
-  toggleDictation,
+  toggleControl,
   useDictationSource,
   useSessionSpeechTarget,
 } from "../dictation";
@@ -24,14 +25,14 @@ import { DeafNotice } from "./DeafNotice";
 import { recordClip, stopRecording, turnIntoText, useEscapeToCancel } from "./recording";
 import { DictationBar } from "./DictationBar";
 import { useCapabilities } from "../new-session/agents";
-import { agentRunning, openedSession } from "../sessions/current";
+import { agentRunning, listedSession } from "../sessions/current";
 import {
   mayHaveArrived,
   ready,
   newKey,
   useConnection,
   useSource,
-  useSourceState,
+  useFromSource,
   type Delivery,
   type QueueEntry,
   type Session,
@@ -62,7 +63,7 @@ import { EditingSent } from "./EditingSent";
 import { EndButton, sendHints, sendWaits, type EndAction, type SendLabel } from "./EndButton";
 import { MessageField } from "./MessageField";
 import { useQueue } from "./queue";
-import { StopDialog } from "./StopDialog";
+import { StopDialog, stopSession } from "./StopDialog";
 import {
   ConversationPanel,
   conversationSession,
@@ -125,10 +126,10 @@ export function Composer({
   const recordsAsIs = sendsRecordings && hearing.hears;
   const hears = useRef(hearing.hears);
   hears.current = hearing.hears;
-  useLayoutEffect(() => {
-    if (archived || offline) return;
-    return registerDictation({
+  const dictationControl = useMemo<DictationControl>(
+    () => ({
       rank: "page",
+      session: id,
       start: () => {
         if (conversationSession() === id) return;
         field.current?.focus();
@@ -141,14 +142,21 @@ export function Composer({
         return kind === "listening" || kind === "recording";
       },
       finish: () => stopRecording(draft, "finish"),
-    });
-  }, [draft, voice, speech, source, id, archived, offline]);
+    }),
+    [draft, voice, speech, source, id],
+  );
+  useLayoutEffect(() => {
+    if (archived || offline) return;
+    return registerDictation(dictationControl);
+  }, [dictationControl, archived, offline]);
   useBox(draft, field);
   useEscapeToCancel(draft);
   const running = agentRunning(session);
   const conversing = useConversationSession() === id;
   const startConversation = useStartConversation(id);
-  const below = runningBelow(families(useSourceState()?.sessions), id);
+  const hasRunningBelow = useFromSource(
+    (state) => runningBelow(families(state?.sessions), id).length > 0,
+  );
   const message = messageText(text);
   const blocked = worktreeBlock(session);
   const canSend = () => {
@@ -390,13 +398,8 @@ export function Composer({
   };
 
   const stop = () => {
-    const opened = openedSession();
-    if (
-      opened?.source === source &&
-      opened.session.id === id &&
-      source.getConnection() === connection
-    )
-      runCommand(commandById("session.stop"));
+    if (listedSession(id)?.source === source && source.getConnection() === connection)
+      stopSession(source, id);
     field.current?.focus();
   };
 
@@ -443,8 +446,8 @@ export function Composer({
   };
 
   const sendable = !!message || chips.length > 0 || speaking;
-  const stoppable = ready(connection) && (running || below.length > 0);
-  const stopLabel = below.length ? "Stop the agent and running subagents" : "Stop";
+  const stoppable = ready(connection) && (running || hasRunningBelow);
+  const stopLabel = hasRunningBelow ? "Stop the agent and running subagents" : "Stop";
   const talks =
     !!startConversation &&
     !(
@@ -610,7 +613,7 @@ export function Composer({
               records={recordsAsIs}
               sendShowsWork
               disabled={offline || archived || conversing || !!taking}
-              onPress={toggleDictation}
+              onPress={() => toggleControl(dictationControl)}
             />
             {stoppable && sendable && (
               <IconButton label={stopLabel} icon={<Square />} onClick={stop} />

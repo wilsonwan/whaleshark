@@ -1,35 +1,35 @@
-let place: string | null = null;
-let open: string | null = null;
+const open = new Set<string>();
+const answered = new Set<string>();
 const listeners = new Set<() => void>();
 
-function set(next: string | null) {
-  if (place === next) return;
-  place = next;
+function changed() {
   for (const listener of listeners) listener();
 }
 
-/** The place of the open session once the person answered there, until they move on from it. */
+/** The places of the open sessions where the person answered, until they move on from them. */
 export const answeredAt = {
-  read: () => place,
+  has: (at: string) => answered.has(at),
   subscribe: (listener: () => void) => {
     listeners.add(listener);
     return () => {
       listeners.delete(listener);
     };
   },
-  /** Counts `at` as the open session until the returned function is called. */
+  /** Counts `at` as an open session until the returned function is called. */
   enter(at: string) {
-    open = at;
+    open.add(at);
     return () => {
-      if (open === at) open = null;
+      open.delete(at);
       answeredAt.forget(at);
     };
   },
   /** Does nothing when the person has left `at` since. */
   note(at: string) {
-    if (open === at) set(at);
+    if (!open.has(at) || answered.has(at)) return;
+    answered.add(at);
+    changed();
   },
   forget(at: string) {
-    if (place === at) set(null);
+    if (answered.delete(at)) changed();
   },
 };
