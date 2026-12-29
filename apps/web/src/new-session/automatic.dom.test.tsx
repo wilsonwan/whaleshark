@@ -130,14 +130,39 @@ test("a message sent in the background stays in the box until its computer is fo
   await waitFor(() => expect(h.lamp.of("sessions.start")).toHaveLength(1));
   expect(h.lamp.of("sessions.start")[0]).toMatchObject({ project: "p2" });
   await waitFor(() => expect(box().value).toBe(""));
-  expect((await screen.findByRole("list", { name: "Sent from here" })).textContent).toBe(
-    "Started on LampFirstOpen",
+  await waitFor(() =>
+    expect(screen.getByRole("list", { name: "Sent from here" }).textContent).toBe(
+      "Started on LampFirstOpen",
+    ),
   );
   expect(h.connection.textContent).toContain("Automatic");
   h.answers(() => ({ state: "chosen", computer: h.kiln.id }));
   await h.user.type(box(), "Second" + chord);
   await waitFor(() => expect(h.kiln.of("sessions.start")).toHaveLength(1));
   await waitFor(() => expect(box().value).toBe(""));
+});
+
+test("Remove on a row does not end the wait for a computer", async () => {
+  const h = await start();
+  const request = h.lamp.server.request.bind(h.lamp.server);
+  h.lamp.server.request = async (method, params) => {
+    if (method !== "sessions.start") return request(method, params);
+    return { outcome: "error", code: "internal", message: "Later" };
+  };
+  h.answers(() => ({ state: "chosen", computer: h.lamp.id }));
+  await h.user.type(box(), "First" + chord);
+  const remove = await screen.findByRole("button", { name: "Remove" });
+  h.lamp.server.request = request;
+  const choice = deferred<Choice>();
+  const answers: Choice[] = [{ state: "waiting", place: 1 }];
+  h.answers(() => answers.shift() ?? choice.promise);
+  await h.send("Second");
+  await screen.findByText(/All computers are full/);
+  await h.user.click(remove);
+  expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+  expect(screen.getByText(/All computers are full/)).toBeTruthy();
+  await act(async () => choice.resolve({ state: "chosen", computer: h.lamp.id }));
+  await waitFor(() => expect(h.lamp.of("sessions.start")).toHaveLength(1));
 });
 
 test("Stop waiting keeps a message that was to go out in the background", async () => {

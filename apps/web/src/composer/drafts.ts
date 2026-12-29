@@ -817,9 +817,25 @@ export class Draft {
     this.#save(retry || moving ? "retry" : undefined);
     if (!retry || this.#state !== before) this.#revision = {};
     else if (this.savingFailed) return;
+    if (retry) this.#state = { ...this.#state };
+    this.#noteOmitted();
+    this.#notify(hadUnsent);
+  }
+
+  #noteOmitted() {
     if (this.#omitted) this.#state = { ...this.#state, note: omittedPaste };
     else if (this.#state.note === omittedPaste) this.#state = { ...this.#state, note: undefined };
-    else if (retry) this.#state = { ...this.#state };
+  }
+
+  /** Changes what stands beside the message in the box, which keeps its revision. */
+  #updateBeside(change: Partial<Pick<DraftState, "kept" | "failure">>) {
+    const hadUnsent = this.hasUnsent;
+    this.#state = {
+      ...this.#state,
+      ...(change.failure !== undefined && { note: undefined }),
+      ...change,
+    };
+    this.#noteOmitted();
     this.#notify(hadUnsent);
   }
 
@@ -915,12 +931,12 @@ export class Draft {
   restoreKept(message: SavedMessage) {
     const { kept } = this.#state;
     if (kept.length >= mostKept) {
-      this.update({ failure: this.#startsSessions ? startsFullText : keptFullText });
+      this.#updateBeside({ failure: this.#startsSessions ? startsFullText : keptFullText });
       return false;
     }
     const restored = this.#changeKept(
       [...kept, message].sort((a, b) => b.at - a.at),
-      {},
+      undefined,
       message,
     );
     if (restored) this.#removed.delete(message);
@@ -929,7 +945,7 @@ export class Draft {
 
   #changeKept(
     kept: readonly SavedMessage[],
-    change: Partial<DraftState> = {},
+    change?: Partial<DraftState>,
     undo?: SavedMessage,
     project = this.#project,
   ) {
@@ -940,19 +956,21 @@ export class Draft {
       if (hideKeys(this.#state.text) !== this.#state.text) {
         this.#join(current.saved);
         this.#stored = current.raw;
+        this.#revision = {};
       } else this.follow();
-      this.update({ failure: "The message changed in another window. Try again." });
+      this.#updateBeside({ failure: "The message changed in another window. Try again." });
       return false;
     }
     const next = toSave({ ...this.#state, ...change, kept }, project);
     const written = writeDraft(place, next, undo && this.#removed.get(undo), current.saved);
     if (written.raw === undefined) {
-      this.update({ failure: this.#startsSessions ? startsUnsavedText : keptUnsavedText });
+      this.#updateBeside({ failure: this.#startsSessions ? startsUnsavedText : keptUnsavedText });
       return false;
     }
     this.#project = project;
     this.#recordSave(next, written);
-    this.update({ ...change, kept });
+    if (change) this.update({ ...change, kept });
+    else this.#updateBeside({ kept });
     return true;
   }
 

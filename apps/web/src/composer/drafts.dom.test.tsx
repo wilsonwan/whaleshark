@@ -1183,6 +1183,29 @@ test("a kept message is settled by its time, also next to what another window wr
   expect(a().read()).toMatchObject({ text: "writing", kept: [] });
 });
 
+test("removing and restoring a kept message leaves the revision of the box alone, also when it fails", () => {
+  const here = a();
+  here.update({ text: "first" });
+  here.exchange();
+  here.update({ text: "writing" });
+  const { revision } = here;
+  const row = here.read().kept[0]!;
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("full");
+  });
+  expect(here.removeKept(row)).toBe(false);
+  write.mockRestore();
+  expect(here.read()).toMatchObject({ text: "writing", kept: [row], failure: expect.any(String) });
+  expect(here.revision).toBe(revision);
+  expect(here.removeKept(row)).toBe(true);
+  expect(here.read().kept).toEqual([]);
+  expect(here.revision).toBe(revision);
+  expect(here.restoreKept(row)).toBe(true);
+  expect(here.revision).toBe(revision);
+  reload();
+  expect(a().read()).toMatchObject({ text: "writing", kept: [{ text: "first" }] });
+});
+
 test("a message that is settled where nothing can be saved stays as it was", () => {
   a().update({ text: "first" });
   a().exchange();

@@ -938,6 +938,32 @@ describe("with two computers", () => {
     expect(other).not.toHaveBeenCalled();
   });
 
+  test.each([
+    { last: "Remove", actions: ["Remove"] },
+    { last: "Undo", actions: ["Remove", "Undo"] },
+  ])(
+    "$last on a row while the usual Send is on its way leaves nothing of the sent message",
+    async ({ actions }) => {
+      const { user, there, connect } = await openTwo();
+      const start = vi.spyOn(there, "startSession").mockResolvedValue(failure("Later"));
+      await connect(/^build-linux/);
+      await user.type(box(), "First");
+      await waitFor(() => expect(options()).toBeTruthy());
+      await user.keyboard(chord);
+      expect(rows()).toHaveLength(1);
+      const answer = deferred<StartOutcome>();
+      start.mockReturnValue(answer.promise);
+      await user.type(box(), "Usual one{Enter}");
+      expect(start).toHaveBeenCalledTimes(2);
+      for (const name of actions) await user.click(screen.getByRole("button", { name }));
+      expect(saved(build).kept).toHaveLength(actions.length - 1);
+      await act(async () => answer.resolve(started(build + "/s01")));
+      await waitFor(() => expect(currentView(getHistory()).kind).not.toBe("new"));
+      expect(saved(build).text).toBe("");
+      expect(saved(build).kept).toHaveLength(actions.length - 1);
+    },
+  );
+
   test("a started session stays in its row while the person changes computers", async () => {
     const { user, there, connect } = await openTwo();
     vi.spyOn(there, "startSession").mockResolvedValue(started(build + "/s01"));
