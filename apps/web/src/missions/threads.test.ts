@@ -138,16 +138,6 @@ test.each<[string, Thread["state"], Case]>([
     },
   ],
   [
-    "a session that it started on another computer asks",
-    "waiting",
-    {
-      sessions: [
-        own(),
-        needing("far", "approval", 1, { machine: "far", startedOn: "local", startedBy: "s" }),
-      ],
-    },
-  ],
-  [
     "the coordinator asks about it while it works",
     "waiting",
     { sessions: [own({ state: "working" })], asks: [ask()] },
@@ -248,7 +238,92 @@ const named = (fields: Partial<NamedThread> = {}): NamedThread => ({
   ...fields,
 });
 
-test("what the server says of a thread wins over the part and the table", () => {
+const working = new Map([["basket", named({ state: "working", session: "s" })]]);
+const away = { machine: "far", startedOn: "local", startedBy: "s" };
+
+test("a session started on another computer asks while the server still says working", () => {
+  const at = T0 - minute;
+  const request = needing("far", "approval", at, {
+    ...away,
+    line: { kind: "request", text: "Run the checks?" },
+  });
+  const here = [chat(), own({ pinnedAt: T0 - day })];
+  const project = given({ sessions: [...here, request] });
+  expect(threadsOf(project)[0]!.state).toBe("waiting");
+  const start = { ...project, named: working };
+  const waiting = threadsOf(start);
+  expect(waiting[0]).toMatchObject({
+    id: "basket",
+    session: "s",
+    title: "The basket",
+    created: T0 - 4 * day,
+    pinned: true,
+    state: "waiting",
+    line: "Run the checks?",
+    since: at,
+  });
+  const answered = { ...start, sessions: [...here, session("far", away)] };
+  expect(threadsOf(answered, waiting)[0]).toMatchObject({
+    state: "working",
+    pinned: true,
+    line: "",
+    since: T0 - 3 * minute,
+  });
+});
+
+const previous = own({ state: "error", line: { kind: "answer", text: "No room left" } });
+
+test("a thread starting again leaves its last failure behind", () => {
+  const parts = { note: "Getting started" };
+  const starting = threadIn({ named: working, parts, sessions: [previous] });
+  expect(starting).toMatchObject({
+    state: "working",
+    failed: false,
+    line: "Getting started",
+    since: T0 - 3 * minute,
+  });
+  expect(threadName(starting, "3m")).toBe("The basket, Working, Getting started, 3m");
+  const running = own({ id: "new", ...busy, line: { kind: "step", text: "Counting items" } });
+  const next = new Map([["basket", named({ state: "working", session: "new" })]]);
+  expect(threadIn({ named: next, parts, sessions: [previous, running] })).toMatchObject({
+    session: "new",
+    line: "Counting items",
+    failed: false,
+  });
+  expect(threadIn({ parts, sessions: [previous] })).toMatchObject({
+    state: "waiting",
+    failed: true,
+    line: "No room left",
+  });
+});
+
+test("a request or a coordinator question still needs an answer during a restart", () => {
+  const secret = needing("far", "secret", T0 - minute, {
+    ...away,
+    line: { kind: "request", text: "The key of the shop" },
+  });
+  expect(threadIn({ named: working, sessions: [previous, secret] })).toMatchObject({
+    state: "waiting",
+    failed: false,
+    line: "Secret",
+    since: T0 - minute,
+  });
+  const question = ask({ part: null, session: "s" });
+  const look = ask({ id: "look", kind: "look", at: T0 - 10 * minute, blocks: false });
+  const restart = { named: working, sessions: [previous] };
+  expect(threadIn({ ...restart, asks: [look, question] })).toMatchObject({
+    state: "waiting",
+    failed: false,
+    line: question.text,
+    since: question.at,
+  });
+  expect(threadIn({ ...restart, asks: [look] })).toMatchObject({
+    state: "working",
+    line: "Getting started",
+  });
+});
+
+test("other states from the server win over the part and the table", () => {
   const says = (fields: Partial<NamedThread>, one: Case = {}) =>
     threadIn({ ...one, named: new Map([["basket", named(fields)]]) });
   expect(says({}, { sessions: [own({ state: "working" })] })).toMatchObject({
@@ -258,6 +333,7 @@ test("what the server says of a thread wins over the part and the table", () => 
     created: T0 - 4 * day,
   });
   expect(says({ state: "unheard-of" }).state).toBe("idle");
+  expect(says({ state: "landing" }, { asks: [ask()] }).state).toBe("landing");
   expect(says({ state: "queued", session: null })).toMatchObject({
     state: "queued",
     session: null,
