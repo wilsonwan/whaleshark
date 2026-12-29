@@ -13,6 +13,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -96,7 +99,18 @@ internal fun rememberBeginning(
     val old = row != null && mission != null && row.updatedAt > mission.updatedAt
     if (able && (mission == null || aimless && old))
         DisposableEffect(book, id) { onDispose(book.open(id)) }
-    return desk.beginning(row, doors) ?: ChatBeginning(known = !able || desk.failure != null)
+    val current by rememberUpdatedState(doors)
+    val canAdd = doors.addFolder != null
+    val steady =
+        remember(canAdd) {
+            GreetingDoors(
+                write = { current.write(it) },
+                addFolder = if (canAdd) ({ current.addFolder?.invoke() }) else null,
+            )
+        }
+    val now = desk.beginning(row, steady) ?: ChatBeginning(known = !able || desk.failure != null)
+    // The same object while nothing in it changes: the chat draws all of itself for another one.
+    return remember(desk, steady, now.known, now.greeting, now.fresh) { now }
 }
 
 /** Null while the server has not said it. */
