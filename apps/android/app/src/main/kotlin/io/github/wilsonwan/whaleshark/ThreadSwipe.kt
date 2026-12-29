@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -43,6 +44,7 @@ internal data class ThreadFacts(
     val held: Boolean,
     val hasMenu: Boolean,
     val connected: Boolean,
+    val readsTask: Boolean,
 ) {
     /** What a swipe to the left opens. No swipe does anything by itself. */
     val sides
@@ -78,6 +80,7 @@ internal fun MissionView.facts(thread: MissionThread): ThreadFacts {
         stands.hold != null,
         sessions.hasThreadMenu(stands),
         source.connected != null,
+        thread.isNotStarted && suggestions?.starts == true,
     )
 }
 
@@ -86,6 +89,7 @@ internal fun MissionView.facts(thread: MissionThread): ThreadFacts {
 internal class ThreadRowActs(
     val swipes: Swipes,
     val open: (session: String) -> Unit,
+    val read: (ThreadFacts) -> Unit,
     val choose: (thread: String, ThreadAct) -> Unit,
     val showMenu: (thread: String) -> Unit,
 )
@@ -97,13 +101,16 @@ internal fun rememberThreadRowActs(
     list: LazyListState,
     menu: ThreadMenuPlace,
     open: (session: String) -> Unit,
+    read: (ThreadFacts) -> Unit,
 ): ThreadRowActs {
     val swipes = rememberSwipes(list)
     val opens by rememberUpdatedState(open)
+    val reads by rememberUpdatedState(read)
     return remember(machine, mission, swipes, menu) {
         ThreadRowActs(
             swipes,
             { opens(it) },
+            { reads(it) },
             { thread, act ->
                 if (act == ThreadAct.RENAME) menu.open(thread, ThreadMenuStep.RENAME)
                 else machine.missions.threads.act(act, mission, thread)
@@ -158,7 +165,11 @@ internal fun ThreadSwipe(
     ) { openedOr ->
         val session = facts.opens
         val presses =
-            if (session == null && !facts.hasMenu) Modifier
+            if (facts.readsTask)
+                Modifier.clickable(role = Role.Button, onClickLabel = "Read the task") {
+                    openedOr { acts.read(facts) }
+                }
+            else if (session == null && !facts.hasMenu) Modifier
             else
                 Modifier.combinedClickable(
                     role = Role.Button,

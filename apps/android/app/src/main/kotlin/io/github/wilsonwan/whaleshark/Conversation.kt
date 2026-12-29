@@ -150,11 +150,14 @@ internal fun LoadingConversation(requestKind: String? = null) {
     }
 }
 
-private fun LazyListState.nearBottom(threshold: Int): Boolean {
+/** Whether the end is in view, or all but the [expected] rows there that nothing moved for. */
+private fun LazyListState.nearBottom(threshold: Int, expected: Int): Boolean {
     if (!canScrollForward) return true
     val info = layoutInfo
     val last = info.visibleItemsInfo.lastOrNull() ?: return true
-    return last.index >= info.totalItemsCount - 2 &&
+    val end = info.totalItemsCount - 2 - expected
+    if (expected > 0 && last.index > end) return true
+    return last.index >= end &&
         last.offset + last.size - (info.viewportEndOffset - info.afterContentPadding) <= threshold
 }
 
@@ -220,6 +223,14 @@ internal fun Conversation(
             session.mission?.id.takeIf { chat == ChatKind.COORDINATOR },
             subagents.openSession,
         )
+    val suggestions =
+        rememberSuggestions(
+            machine,
+            session.mission?.id.takeIf { chat == ChatKind.COORDINATOR },
+            chatPlace(store.session),
+            subagents.openSession,
+        )
+    if (suggestions != null) SuggestionReader(suggestions)
     fun messagesOf(next: Page): MadeRows {
         val works = showsWork(next)
         val zone = ZoneId.systemDefault()
@@ -232,7 +243,7 @@ internal fun Conversation(
                 seenBefore,
                 next.snapshot.cursor == null || next.snapshot.older,
                 next.snapshot.pageBoundary,
-                !hidesSteps,
+                steps = !hidesSteps,
             )
         return arrangement.of(next, connected, works, pulls, chat, coordinator, view, runs) {
             val until = next.snapshot.items.lastOrNull()?.time.takeIf { next.snapshot.detached }
@@ -244,7 +255,7 @@ internal fun Conversation(
                 when (chat) {
                     null -> all
                     ChatKind.COORDINATOR ->
-                        all.asChat(view, next.keys)
+                        all.asChat(view, next.keys, newer = next.snapshot.detached)
                             .withMade(madeFiles.read(next.snapshot, runs), view.opened)
                     ChatKind.THREAD -> all.asThread(view, coordinator)
                 }
@@ -281,10 +292,12 @@ internal fun Conversation(
         rowsOf(next).size + if (showsWork(next)) 1 else 0
     }
     var following by rememberSaveable { mutableStateOf(true) }
+    var expectedAtEnd by remember(store) { mutableIntStateOf(0) }
     val near by
         remember(list, threshold) {
             derivedStateOf {
-                if (list.layoutInfo.totalItemsCount == 0) following else list.nearBottom(threshold)
+                if (list.layoutInfo.totalItemsCount == 0) following
+                else list.nearBottom(threshold, expectedAtEnd)
             }
         }
     var returning by rememberSaveable { mutableStateOf(false) }
@@ -306,7 +319,8 @@ internal fun Conversation(
                         !going &&
                         !fresh.detached &&
                         fresh.cursor != null &&
-                        (old.items !== fresh.items || returning)
+                        (old.items !== fresh.items || returning) &&
+                        (returning || !machine.suggestions.expected(old.items, fresh.items))
                 )
                     shownAtEnd = next
                 page = next
@@ -448,6 +462,10 @@ internal fun Conversation(
         onDispose {}
     }
     val end = rows.size + if (works) 1 else 0
+    SideEffect(rows, works) {
+        val expected = machine.suggestions.expectedAtEnd(rows)
+        expectedAtEnd = if (expected > 0 && works) expected + 1 else expected
+    }
     val lifecycle = LocalLifecycleOwner.current.lifecycle.currentStateFlow
     val window = LocalWindowInfo.current
     val activity = LocalActivity.current as? MainActivity
@@ -729,7 +747,7 @@ internal fun Conversation(
                 session.mission?.id.takeIf { chat == ChatKind.COORDINATOR },
                 subagents.openSession,
             )
-        ChatText(threads, cards) {
+        ChatText(threads, cards, suggestions) {
             LazyColumn(
                 Modifier.fillMaxSize().lifts(side).testTag("timeline").onGloballyPositioned {
                     top.floatValue = it.positionInWindow().y
@@ -745,6 +763,7 @@ internal fun Conversation(
                     // Inside the first row, so that every row keeps its number in the list.
                     if (row === rows.first()) greeting?.invoke()
                     if (row.part == RowPart.CARD) return@items MissionCard(row)
+                    if (row.part == RowPart.SUGGESTED) return@items SuggestionCard(row)
                     Box(
                         if (row.key != arriving) Modifier.answerMark(row, marked)
                         else Modifier.arrives(list, row.key) { controls?.sent = null }
@@ -894,6 +913,7 @@ internal fun Conversation(
                 }
             }
         }
+        if (suggestions != null && suggestions.reading == null) SuggestionOutcome(suggestions)
         if (side != null) PullHint(side, Modifier.align(Alignment.BottomCenter))
         val toOwn =
             rememberWayToOwnMessage(list, rows, store, state, canFetch) { showsEarlier = true }
@@ -906,13 +926,18 @@ internal fun Conversation(
             remember(list, lastCard) {
                 derivedStateOf { list.layoutInfo.visibleItemsInfo.any { it.key == lastCard } }
             }
-        val endsWithCard = !state.detached && lastCard != null && (near || showsLastCard)
+        val endsWithCard =
+            !state.detached &&
+                (lastCard != null && (near || showsLastCard) ||
+                    near && rows.lastOrNull()?.part == RowPart.SUGGESTED)
+        val overCard = suggestions != null && list.suggestionAtFoot(threshold)
         Row(
-            Modifier.align(Alignment.BottomEnd).padding(horizontal = 16.dp, vertical = 12.dp),
+            Modifier.align(if (overCard) Alignment.BottomStart else Alignment.BottomEnd)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             Arrangement.spacedBy(8.dp),
         ) {
-            if (toOwn != null && !endsWithCard) OwnMessageButton(toOwn)
-            if (state.detached || !near && !returning) {
+            if (toOwn != null && !endsWithCard && !overCard) OwnMessageButton(toOwn)
+            if (state.detached || !near && !returning && !overCard) {
                 val fresh = if (state.detached) 0L else (state.appended - seen).coerceAtLeast(0)
                 JumpButton(fresh, enabled = !state.detached || connected) { jumpToLatest() }
             }
@@ -955,8 +980,17 @@ internal fun Conversation(
 }
 
 @Composable
-private fun ChatText(threads: ChatThreads?, cards: ChatCards?, content: @Composable () -> Unit) =
-    CompositionLocalProvider(LocalChatThreads provides threads, LocalChatCards provides cards) {
+private fun ChatText(
+    threads: ChatThreads?,
+    cards: ChatCards?,
+    suggestions: ChatSuggestions?,
+    content: @Composable () -> Unit,
+) =
+    CompositionLocalProvider(
+        LocalChatThreads provides threads,
+        LocalChatCards provides cards,
+        LocalSuggestions provides suggestions,
+    ) {
         MessageText(content)
     }
 

@@ -140,7 +140,10 @@ internal fun ConversationDetails(
     several: Boolean = false,
     openSession: (String) -> Unit = {},
 ) {
-    if (sessions != null) ReturnToPlace(sessions, id)
+    if (sessions != null) {
+        ReturnToPlace(sessions, id)
+        ReturnToTask(sessions, chatPlace(id))
+    }
     val holder = rememberSaveableStateHolder()
     val setups = sessions?.setups
     RetainedEffect(setups, id) {

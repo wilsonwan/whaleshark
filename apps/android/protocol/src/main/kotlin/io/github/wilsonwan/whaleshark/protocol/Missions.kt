@@ -250,6 +250,8 @@ data class MissionPart(
     val session: String?,
     val pulls: List<Long>,
     val updatedAt: Long,
+    /** What its agent is told to do. */
+    val detail: String = "",
 )
 
 data class MissionDecision(
@@ -561,6 +563,7 @@ private fun readPart(f: Fields): MissionPart {
         f.nullable("session", ::entity),
         f.listKept("pullRequests", MissionLimits.PULLS) { it.count("number") },
         f.count("updatedAt"),
+        if ("detail" in f.json) f.bounded("detail", MissionLimits.DETAIL) else "",
     )
 }
 

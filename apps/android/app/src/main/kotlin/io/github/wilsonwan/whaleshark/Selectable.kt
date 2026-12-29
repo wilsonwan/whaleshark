@@ -1,5 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
+import android.content.Context
+import android.view.KeyEvent
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -32,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
@@ -116,10 +119,12 @@ internal fun Selectable(
         }
     val selection = remember { SelectionState() }
     val bar = remember { SelectionBarProvider() }
+    val context = LocalContext.current
     var place by remember { mutableStateOf<LayoutCoordinates?>(null, neverEqualPolicy()) }
     CompositionLocalProvider(LocalTextContextMenuToolbarProvider provides bar) {
         Box(
             modifier
+                .onPreviewKeyEvent { selection.copyVerbatim(it.nativeKeyEvent, context) }
                 .onGloballyPositioned { place = it }
                 .semantics {
                     if (copied) {
@@ -136,6 +141,24 @@ internal fun Selectable(
         }
     }
 }
+
+private fun SelectionState.copyVerbatim(key: KeyEvent, context: Context): Boolean {
+    val copy =
+        when (key.keyCode) {
+            KeyEvent.KEYCODE_C,
+            KeyEvent.KEYCODE_INSERT -> key.hasModifiers(KeyEvent.META_CTRL_ON)
+            KeyEvent.KEYCODE_COPY -> key.hasNoModifiers()
+            else -> false
+        }
+    if (!copy) return false
+    val text = selectedTexts.singleOrNull()?.verbatim() ?: return false
+    if (key.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0) context.copyText(text)
+    return true
+}
+
+internal fun selectionText(parts: List<AnnotatedString>): String? =
+    parts.singleOrNull()?.verbatim()
+        ?: parts.joinToString("\n") { it.written() }.trim('\n').takeIf { it.isNotBlank() }
 
 @Composable
 private fun SelectionBar(
@@ -164,9 +187,9 @@ private fun SelectionBar(
     val aside = if (source == null) LocalSideChat.current?.ask else cite(quotes?.aside)
     val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
     fun take(use: (String) -> Unit) {
-        val text = selection.selectedTexts.joinToString("\n") { it.written() }.trim('\n')
+        val text = selectionText(selection.selectedTexts)
         selection.clear()
-        if (text.isNotBlank()) use(text)
+        if (text != null) use(text)
     }
     Popup(remember(words, gap) { BesideWords(words, gap) }) {
         Surface(

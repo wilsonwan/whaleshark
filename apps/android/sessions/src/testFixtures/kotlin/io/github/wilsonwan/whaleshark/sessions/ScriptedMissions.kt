@@ -26,10 +26,11 @@ class ScriptedMissions {
             session: String? = null,
             pulls: List<Int> = emptyList(),
             updatedAt: Long = 1,
+            detail: String = "",
         ) = buildJsonObject {
             put("id", id(id))
             put("title", title)
-            put("detail", "")
+            put("detail", detail)
             put("state", state)
             put("note", note)
             put("session", session)
@@ -153,6 +154,7 @@ class ScriptedMissions {
         needsYou: Int = asks.size,
         newDecisions: Int = 0,
         archivedAt: Long? = null,
+        pausedAt: Long? = null,
         createdAt: Long = ++clock,
         notify: String? = "coordinator-and-needs-you",
         color: String? = null,
@@ -182,6 +184,7 @@ class ScriptedMissions {
                 put("createdAt", createdAt)
                 put("updatedAt", updatedAt)
                 put("archivedAt", archivedAt)
+                if (pausedAt != null) put("pausedAt", pausedAt)
                 if (notify != null) put("notify", notify)
                 if (standIn.isNotEmpty()) putJsonArray("standIn") { standIn.forEach(::add) }
                 if (opening != null) put("opening", opening)
@@ -241,6 +244,7 @@ class ScriptedMissions {
                 )) put(key, mission.getValue(key))
             mission["notify"]?.let { put("notify", it) }
             mission["color"]?.let { put("color", it) }
+            mission["pausedAt"]?.let { put("pausedAt", it) }
             put("done", parts.count { it["state"] == JsonPrimitive("done") })
             put("total", parts.size)
             counts.getValue(id).forEach(::put)
@@ -262,6 +266,14 @@ class ScriptedMissions {
         val left = detail.getValue(list).jsonArray.filter { it.jsonObject["id"] != entry }
         details[id] = JsonObject(detail + (list to JsonArray(left)))
         change(id, emptyMap())
+    }
+
+    /** Replaces the parts of a mission and returns its entity. */
+    fun plan(name: String, vararg parts: JsonObject): JsonObject {
+        val id = id(name)
+        details[id] = JsonObject(details.getValue(id) + ("parts" to JsonArray(parts.toList())))
+        change(id, emptyMap())
+        return entity(id)
     }
 
     private fun files(id: String) =
@@ -372,6 +384,12 @@ class ScriptedMissions {
                 mission(id) to entity(id)
             }
             "missions.restartCoordinator" -> nothing to null
+            "missions.pause" -> {
+                val paused = params.getValue("paused").jsonPrimitive.boolean
+                change(id, mapOf("pausedAt" to if (paused) JsonPrimitive(++clock) else JsonNull))
+                mission(id) to entity(id)
+            }
+            "missions.changeThread" -> nothing to null
             "missions.answer" -> {
                 drop(id, "asks", params["ask"])
                 counts[id] =
@@ -395,7 +413,12 @@ class ScriptedMissions {
                 val parts =
                     detail.getValue("parts").jsonArray.map {
                         if (it.jsonObject["id"] != params["thread"]) it
-                        else JsonObject(it.jsonObject + ("detail" to params.getValue("task")))
+                        else
+                            JsonObject(
+                                it.jsonObject +
+                                    ("detail" to params.getValue("task")) +
+                                    ("updatedAt" to JsonPrimitive(++clock))
+                            )
                     }
                 details[id] = JsonObject(detail + ("parts" to JsonArray(parts)))
                 change(id, emptyMap())

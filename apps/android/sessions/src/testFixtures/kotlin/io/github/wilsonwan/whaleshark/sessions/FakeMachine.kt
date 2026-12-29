@@ -1154,7 +1154,7 @@ class FakeMachine(
             if (changed != null) change(changed)
             return ok(result)
         }
-        if (call.method == "missions.changeThread") {
+        if (call.method == "missions.changeThread" && "resolved" in params) {
             val mission = params.getValue("id").jsonPrimitive.content
             val thread = params.getValue("thread").jsonPrimitive.content
             val resolved = params.getValue("resolved").jsonPrimitive.boolean

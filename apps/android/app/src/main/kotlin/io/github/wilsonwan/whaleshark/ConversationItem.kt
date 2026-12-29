@@ -80,7 +80,8 @@ internal fun ConversationItem(
         RowPart.THREADS -> return SentLine(row) { open(row.key) }
         RowPart.EARLIER ->
             return QuietLine(row.words, FOLDED_DAYS, hidden = false) { open(row.key) }
-        RowPart.CARD -> return
+        RowPart.CARD,
+        RowPart.SUGGESTED -> return
         RowPart.MADE -> return ThreadFiles(row) { open(row.key) }
         RowPart.FAILED -> return FailedLine(row.words) { open(row.key) }
         RowPart.ITEM -> {
