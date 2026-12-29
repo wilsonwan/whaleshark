@@ -90,7 +90,8 @@ function membersIn(rows: readonly Session[]): Members {
 
 const asks = (session: Session) => session.state === "needs-you";
 const failed = (session: Session) => session.state === "error" && !session.limitWait;
-const works = (session: Session) =>
+/** Whether a session is at work, or will be without anyone doing something. */
+export const works = (session: Session) =>
   session.state === "working" ||
   !!session.hold ||
   !!session.limitWait ||
@@ -143,6 +144,67 @@ function stateOf(facts: Facts): ThreadState {
   if (landingPull(session)) return "landing";
   if (openPull(part) || asked.length) return "review";
   return "idle";
+}
+
+/** What the sessions alone tell of a project. */
+export interface Standing {
+  /** How many of its threads work or are queued. */
+  working: number;
+  /** The last activity of its coordinator and all its sessions. */
+  active: number;
+}
+
+const standings = new WeakMap<readonly Session[], ReadonlyMap<string, Standing>>();
+
+/**
+ * How every project stands, by its computer and its id. It has the rules of `threadsOf`, but only
+ * the sessions: it knows neither what a coordinator asks about a thread nor which parts are done.
+ */
+export function standingsIn(rows: readonly Session[]): ReadonlyMap<string, Standing> {
+  const known = standings.get(rows);
+  if (known) return known;
+  const tree = families(rows);
+  const actives = new Map<string, number>();
+  const coordinators = new Map<string, Session>();
+  const last = new Map<string, Session>();
+  for (const row of rows) {
+    const eldest = row.mission ? row : ownerOf(row, tree)?.session;
+    if (!eldest?.mission) continue;
+    const { id, part } = eldest.mission;
+    const project = `${eldest.machine}/${id}`;
+    actives.set(project, Math.max(actives.get(project) ?? 0, row.lastActivity));
+    if (row !== eldest || row.parent) continue;
+    const [found, key] =
+      part === undefined
+        ? [coordinators, project]
+        : [last, keyOf(eldest.machine, eldest.mission.id, part)];
+    if (!(found.get(key) && found.get(key)!.created > row.created)) found.set(key, row);
+  }
+  const working = new Map<string, number>();
+  for (const [key, members] of membersIn(rows)) {
+    const project = key.slice(0, key.lastIndexOf("/"));
+    const session = last.get(key) ?? members[0]!;
+    const state = stateOf({
+      part: undefined,
+      id: session.id,
+      session,
+      members,
+      asked: [],
+      coordinator: coordinators.get(project),
+      isRead: true,
+      isAway: false,
+    });
+    if (state === "working" || state === "queued")
+      working.set(project, (working.get(project) ?? 0) + 1);
+  }
+  const found = new Map(
+    [...actives].map(([project, active]) => [
+      project,
+      { working: working.get(project) ?? 0, active },
+    ]),
+  );
+  standings.set(rows, found);
+  return found;
 }
 
 const firstLine = (text: string) =>

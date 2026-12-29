@@ -1,7 +1,7 @@
 # Projects
 
-A project is a stream of work that you give to one agent, the **coordinator**. It splits the work into
-parts, starts a session for each part, follows them, and comes to you only when it needs you.
+A project is a stream of work that you give to one agent, the **coordinator**. It splits the work
+into parts, starts a session for each part, follows them, and comes to you only when it needs you.
 
 Take a project for work with several parts. For one task, a [session](working-in-a-session.md) is
 enough.
@@ -28,14 +28,34 @@ enough.
 
 Every session of a project uses your account with the agent, like a session you start yourself.
 
+## Find a project
+
+On a computer, **Projects** shows a card for each project. The line under the name says, as far as
+it is true:
+
+- **2 for you**, in amber: so many things wait for you.
+- **3 working**: so many threads work or are queued. Only **working** means that the coordinator does.
+- **Goal reached** or **Archived**.
+- When something last happened in the project, and its computer when you have several.
+
+The name is bold and has a blue dot while there is something you have not read. Press the pin on a
+card to keep the project in a group at the top. Cards that you point at stay where they are until
+the pointer leaves them.
+
+Press the magnifier to search by name. With the button beside it you can sort by the last activity,
+the date a project was created, or the name, and hide the archived projects. The sorting stays on
+this device and does not change the sidebar.
+
 ### The menu of a project
 
-The three dots above an open project hold everything you can do with it. While the menu is open, the
-letter at the end of an entry does the same as pressing it.
+The three dots on a card and above an open project hold everything you can do with it. A right click
+on the card opens the same menu. While it is open, the letter at the end of an entry does the same
+as pressing it.
 
 - **Pin** (P) and **Mark as unread** (U) are the pin and the mark of the chat with the coordinator, so
   they are the same on every device.
-- **Rename** (R) turns the name into a field. Pressing the name does the same. Enter saves, and
+- **Rename** (R) turns the name into a field. Pressing the name above an open project does the
+  same, and so does F2 on a card. Enter saves, and
   Escape gives the old name back. If the name changed on another device meanwhile, yours stays in the
   field with the new one beside it, and Enter saves it.
 - **Icon and colour** is described below.
@@ -45,9 +65,10 @@ letter at the end of an entry does the same as pressing it.
 ### Icon and colour
 
 Press the icon beside the name of an open project to choose an emoji and one of nine colours. Each
-choice is saved at once, and **Reset** takes away both. The colour shows on the icon in the list, in
-the sidebar and above the chat, and behind your own messages in the chat of the project. An emoji
-keeps its own colours. A colour never means anything: it only helps you to tell projects apart.
+choice is saved at once, and **Reset** takes away both. The colour shows behind the icon in the
+list, on the icon in the sidebar and above the chat, and behind your own messages in the chat of the
+project. An emoji keeps its own colours. A colour never means anything: it only helps you to tell
+projects apart.
 
 A computer with an older version of the server offers no colours. The phone shows none yet.
 
@@ -149,8 +170,8 @@ a notice right away. The coordinator can keep working on other parts while you d
 The coordinator can remove a part from the plan only after its sessions stop. You can still read
 those sessions, but you cannot restart them. Their pull request watches stop too.
 
-The coordinator cannot answer a permission for you, change your rules, or start more sessions at once
-than you allowed.
+The coordinator cannot answer a permission for you, change your rules, or start more sessions at
+once than you allowed.
 
 ## When it is done
 

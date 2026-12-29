@@ -381,8 +381,7 @@ test("an archived project opens with read-only rules and memory", async () => {
   await source.missions!.call("missions.archive", { id: missionId, archived: true });
   const { user } = renderApp({ source });
   await user.click(sidebar().getByRole("button", { name: "Projects" }));
-  await user.click(button("1 archived project"));
-  await user.click(button(/First release for friends/));
+  await user.click(button(title));
   await user.click(await screen.findByRole("tab", { name: "Rules" }));
   expect(await screen.findByText("The hub is the first thing to finish.")).toBeTruthy();
   expect(button("Change Rules").hasAttribute("disabled")).toBe(true);

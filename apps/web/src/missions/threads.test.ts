@@ -7,6 +7,7 @@ import { defaultView } from "./thread-view";
 import {
   type GivenThreads,
   type NamedThread,
+  standingsIn,
   type Thread,
   threadName,
   threadsOf,
@@ -449,4 +450,48 @@ test("a day begins at midnight", () => {
 
 test("a search finds names however they are written", () => {
   expect(namedLike([thread("Basket", "idle"), thread("Till", "idle")], " bAS ")).toHaveLength(1);
+});
+
+const busy = { state: "working" } as const;
+test.each<[string, number, Session[]]>([
+  ["nothing runs", 0, [chat(), own()]],
+  ["only the coordinator works", 0, [chat(busy), own()]],
+  ["a thread works", 1, [chat(), own(busy)]],
+  ["a thread is queued", 1, [chat(), own({ hold: { reason: "Two run already" } as never })]],
+  ["a subagent of a thread works", 1, [chat(), own(), child(busy)]],
+  [
+    "two sessions of one thread work",
+    1,
+    [chat(), own(busy), session("later", { ...inPart(), ...busy, created: 5 })],
+  ],
+  ["two threads work", 2, [chat(), own(busy), session("t", { ...inPart("till"), ...busy })]],
+  ["a thread works and asks", 0, [chat(), own(busy), needing("child", "approval", 1, inPart())]],
+  ["a thread is archived", 0, [chat(), own({ ...busy, archivedAt: 1 })]],
+  ["a thread failed and the coordinator goes on", 1, [chat(busy), failed]],
+  ["a thread failed and nobody does anything", 0, [chat({ state: "stopped" }), failed]],
+  [
+    "a session that a thread started on another computer works",
+    1,
+    [
+      chat({ machine: "a", id: "a/chat" }),
+      own({ machine: "a", id: "a/s" }),
+      session("b/far", { machine: "b", startedBy: "a/s", startedOn: "a", ...busy } as never),
+    ],
+  ],
+])("%s, so %i threads work", (_, working, sessions) => {
+  const [[key, standing] = []] = standingsIn(sessions);
+  expect(key).toBe(`${sessions[0]!.machine}/shop`);
+  expect(standing).toEqual({
+    working,
+    active: Math.max(...sessions.map(({ lastActivity }) => lastActivity)),
+  });
+  expect(standingsIn(sessions)).toBe(standingsIn(sessions));
+});
+
+test("projects with the same id on two computers are counted apart", () => {
+  const rows = [chat(), own(busy), session("x", { ...inPart(), ...busy, machine: "other" })];
+  expect([...standingsIn(rows)].map(([key, { working }]) => `${key} ${working}`)).toEqual([
+    "local/shop 1",
+    "other/shop 1",
+  ]);
 });
