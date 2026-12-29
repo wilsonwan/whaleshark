@@ -211,8 +211,7 @@ internal fun missionThreads(detail: MissionDetail, directory: DirectorySnapshot)
         detail.parts.map { part ->
             val sessions = byPart[part.id].orEmpty()
             val listed = directory.threadOf(mission, part.id)
-            val own =
-                if (listed != null) listed.session else part.session ?: sessions.own()?.id
+            val own = if (listed != null) listed.session else part.session ?: sessions.own()?.id
             val session = own?.let(directory::session)?.data as? EntityData.Session
             MissionThread(part, own, session, sessions, asks[part.id].orEmpty(), listed)
         }

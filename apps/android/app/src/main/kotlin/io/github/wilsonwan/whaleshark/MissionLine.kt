@@ -35,7 +35,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.MissionColor
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
@@ -69,30 +68,39 @@ internal fun MissionRow.swipeSides(): SwipeSides<MissionChoice> {
     )
 }
 
-/** The picture that the person gave the project, or the one of all projects. */
+/**
+ * The picture that the person gave the project, or the one of all projects. All are equally wide.
+ */
 @Composable
-internal fun MissionIcon(icon: String, color: MissionColor?, room: Dp) =
-    if (icon.isEmpty())
-        Icon(
-            projectsIcon,
-            contentDescription = null,
-            Modifier.size(iconSize),
-            tint = color?.strong ?: MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    else
-        Box(
-            if (color == null) Modifier
-            else Modifier.size(room).background(color.soft, MaterialTheme.shapes.small),
-            Alignment.Center,
-        ) {
-            Text(
-                icon,
-                Modifier.clearAndSetSemantics {},
-                maxLines = 1,
-                softWrap = false,
-                style = MaterialTheme.typography.titleLarge,
-            )
+internal fun MissionIcon(icon: String, color: MissionColor?) {
+    val room =
+        with(LocalDensity.current) {
+            maxOf(36.dp, MaterialTheme.typography.titleLarge.fontSize.toDp() * 1.4f)
         }
+    Box(Modifier.width(room), Alignment.Center) {
+        if (icon.isEmpty())
+            Icon(
+                projectsIcon,
+                contentDescription = null,
+                Modifier.size(iconSize),
+                tint = color?.strong ?: MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        else
+            Box(
+                if (color == null) Modifier
+                else Modifier.size(room).background(color.soft, MaterialTheme.shapes.small),
+                Alignment.Center,
+            ) {
+                Text(
+                    icon,
+                    Modifier.clearAndSetSemantics {},
+                    maxLines = 1,
+                    softWrap = false,
+                    style = MaterialTheme.typography.titleLarge,
+                )
+            }
+    }
+}
 
 /** [chosen] is null while no project is selected. */
 @Composable
@@ -173,14 +181,8 @@ private fun LineContent(
             Arrangement.spacedBy(12.dp),
             Alignment.CenterVertically,
         ) {
-            val iconWidth =
-                with(LocalDensity.current) {
-                    maxOf(36.dp, MaterialTheme.typography.titleLarge.fontSize.toDp() * 1.4f)
-                }
             if (chosen != null) SelectionBox(chosen, row.reachable)
-            Box(Modifier.width(iconWidth), Alignment.Center) {
-                MissionIcon(row.icon, row.color, iconWidth)
-            }
+            MissionIcon(row.icon, row.color)
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
