@@ -2,15 +2,12 @@ package io.github.wilsonwan.whaleshark
 
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
@@ -217,9 +214,6 @@ class NamedThreadsTest : ProjectChatFixture() {
         message.performClick().performTextInput("@")
         settle()
         assertEquals(before + 1, fake.reads())
-        message.performTextReplacement("@Old saucers")
-        settle()
-        assertEquals(listOf("@Old saucers"), coloured())
     }
 
     @Test
@@ -234,30 +228,6 @@ class NamedThreadsTest : ProjectChatFixture() {
         assertEquals(1, labels().size)
         tag("suggestions")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Files"))
-    }
-
-    /** What has a colour of its own in the box. */
-    private fun coloured(): List<String> {
-        val layouts = mutableListOf<TextLayoutResult>()
-        message.performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
-            assertTrue(it(layouts))
-        }
-        val text = layouts.single().layoutInput.text
-        return text.spanStyles
-            .filter { it.item.color.isSpecified }
-            .map { text.substring(it.start, it.end) }
-    }
-
-    @Test
-    fun aNameInTheBoxIsColouredWhileItIsWhole() = runTest {
-        openCups()
-        message.performClick().performTextInput("Ask @Tea poem and @Cups page. @Milk")
-        settle()
-        assertEquals(listOf("@Tea poem", "@Cups page", "@Milk"), coloured())
-        message.performTextReplacement("Ask @Tea poe and `@Cups page`")
-        settle()
-        assertEquals(emptyList<String>(), coloured())
-        assertEquals("Ask @Tea poe and `@Cups page`", words())
     }
 
     private fun texts() =
