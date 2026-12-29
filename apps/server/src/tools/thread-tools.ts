@@ -169,12 +169,9 @@ async function start(
     return waiting(given.part);
   const { part, title, computer, text, personsWords, begins, wakeMe, ...chosen } = given;
   const project = server.missions.coordinated(caller).id;
-  const choices = { ...chosen, folder: server.missions.folderNamed(project, chosen.folder, part) };
+  const changes = { ...chosen, folder: server.missions.folderNamed(project, chosen.folder, part) };
   const on = computer === undefined ? undefined : server.missions.away.computerFor(computer);
   const kept = part === undefined ? undefined : server.missions.keptStart(caller, part, !!on);
-  const { agent, model, thinkingLevel, folder, worktree, baseBranch, branch } = kept
-    ? chooseAnew(kept.start, choices)
-    : choices;
   const usesTask = text === undefined && !personsWords;
   if (usesTask && !kept)
     throw new ActionError("invalid_input", "Give text. This part is no suggestion with a task");
@@ -196,34 +193,34 @@ async function start(
       });
   const note = message.passed?.forwarded.note;
   const awayTask = on && wholeText(message);
+  const choices: StoredStart = {
+    ...(kept ? chooseAnew(kept.start, changes) : changes),
+    ...((!kept || kept.start.planned) && { planned: true }),
+    ...(usesTask && kept?.start.changed && { changed: true }),
+    ...((wakeMe ?? (on && kept?.start.wakeMe)) && { wakeMe: true }),
+  };
   const wanted = {
     part,
     title:
       title && cutString(server.scrub(caller, withThreadTitles(title)), missionLimits.partTitle),
     task: awayTask ?? (note === undefined ? message.text : `${note}\n\n${message.text}`),
     isAway: !!on,
-    folder,
-    agent,
-    model,
-    thinkingLevel,
+    choices,
   };
   if (!on && server.missions.mustWait(caller, part)) {
     const start: StoredStart = {
-      ...(kept ? chooseAnew(kept.start, choices) : { ...choices, planned: true }),
-      ...(usesTask && kept!.start.changed && { changed: true }),
+      ...choices,
       ...(!usesTask && { message: { text: message.text, ...message.passed } }),
-      ...(wakeMe && { wakeMe }),
     };
     const thread = await server.missions.putInLine(caller, wanted, start, signal);
     return { ...waiting(thread), ...passedOn(message) };
   }
   const place = server.missions.reserve(caller, wanted);
   if (on) {
-    const where = { worktree, baseBranch, branch };
-    const task = { task: awayTask!, wakeMe, ...where };
-    const result = await server.missions.away.begin(server, caller, on, place, task, signal);
+    const result = await server.missions.away.begin(server, caller, on, place, signal);
     return { ...result, ...passedOn(message) };
   }
+  const { worktree, baseBranch, branch } = choices;
   let sent = false;
   try {
     const result = await startSession(

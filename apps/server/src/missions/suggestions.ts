@@ -190,23 +190,31 @@ export class Suggestions {
     return this.line(mission).filter((part) => !this.#host.isStarting(mission, part)).length;
   }
 
-  /** A new part whose start elsewhere needs a retry, outside the local line. */
-  plan(mission: StoredMission, part: SavedPart, task: string): void {
+  /** A part whose start elsewhere needs a retry, outside the local line. */
+  plan(
+    mission: StoredMission,
+    part: SavedPart,
+    task: string,
+    choices: StoredStart,
+    isNew: boolean,
+  ): void {
     const { id } = mission;
     this.#host.durable(() => {
-      this.#host.room.make(id, { adds: 1, named: [part.id] });
-      this.saveTask(id, part, task);
+      this.#host.room.make(id, { adds: isNew ? 1 : 0, back: [part.id], named: [part.id] });
+      this.saveTask(id, part, task, choices);
       this.#host.save(mission, true);
     });
-    this.#host.changed(id, [part.id], [part.id]);
+    this.#host.changed(id, [part.id], isNew ? [part.id] : []);
   }
 
-  /** Keeps a full first message beside the shorter detail that fits in the plan. */
-  saveTask(id: string, part: SavedPart, task: string): void {
+  /** Keeps the start choices and full first message beside the shorter detail in the plan. */
+  saveTask(id: string, part: SavedPart, task: string, choices: StoredStart): void {
     const { store } = this.#host;
-    store.savePart(id, { ...part, detail: cutString(task, missionLimits.detail) });
-    store.keepThread(id, part, part.updatedAt);
-    this.#store.setStart(id, part.id, { planned: true, message: { text: task } }, part.updatedAt);
+    const now = this.#host.clock.now();
+    const detail = part.detail || cutString(task, missionLimits.detail);
+    store.savePart(id, { ...part, detail, updatedAt: now });
+    store.keepThread(id, part, now);
+    this.#store.setStart(id, part.id, { ...choices, message: { text: task } }, now);
   }
 
   /** A suggestion, or the task for a retry on another computer. */
@@ -218,9 +226,9 @@ export class Suggestions {
     const start = readStart(this.#host.store.thread(mission, key)?.start);
     const [part] = this.#host.parts(mission, [key]);
     if (!part || hasStarted(part) || partHasRun(part.state) || !start) return undefined;
-    if (!start.planned) return { task: part.detail || part.title, start };
     if (isAway && !start.fromCoordinator && start.message)
       return { task: start.message.text, start };
+    if (!start.planned) return { task: part.detail || part.title, start };
     return undefined;
   }
 

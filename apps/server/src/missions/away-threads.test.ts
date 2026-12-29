@@ -1,4 +1,4 @@
-import type { MissionThread } from "@whaleshark/protocol";
+import { missionLimits, type GitRepository, type MissionThread } from "@whaleshark/protocol";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { awayMs } from "../computer-links/away-work.ts";
 import { deskId, lampId, twoComputers } from "../computer-links/test-two-computers.ts";
@@ -18,6 +18,7 @@ import {
   question,
   savePull,
   settle,
+  setup,
   watchThreads,
   withMissions,
   writeParts,
@@ -262,6 +263,37 @@ test("a question there waits for the person, and is told and answered once", asy
   expect(await h.needsYou()).toBe(0);
 });
 
+test.each([true, false])("Desk gets a long update before an answer, steer: %s", async (steer) => {
+  const h = await world();
+  Object.assign(h.desk.agent.adapter.capabilities, { steer });
+  const { part, session } = await h.start();
+  asksOnDesk(h.desk, session, question);
+  await settle();
+  const goal = "g".repeat(missionLimits.goal);
+  const rules = "r".repeat(missionLimits.rules);
+  await h.lamp.ask("missions.update", { id: h.id, goal, rules });
+  const send = (text: string) =>
+    h.lamp.result("mission_follow_up", { thread: part, text }, h.chief);
+  vi.spyOn(h.visitors, "run").mockResolvedValueOnce({ error: "busy: Too many calls" });
+  const refused = await h.lamp.call("mission_follow_up", { thread: part, text: "Blue" }, h.chief);
+  expect(refused).toEqual({ error: "busy: Too many calls" });
+  expect(h.link.asked.at(-1)?.tool).toBe("session_send");
+  expect(h.desk.agentOf(session).answers).toHaveLength(0);
+  expect(await send("Blue")).toMatchObject({ delivery: "answered" });
+  await settle();
+  const agent = h.desk.agentOf(session);
+  const [update] = steer ? agent.steers : h.desk.sessions.queue({ session }).entries;
+  expect(update?.text).toContain(goal);
+  expect(update?.text).toContain(rules);
+  const tools = h.link.asked.slice(-2).map(({ tool }) => tool);
+  expect(tools).toEqual(["session_send", "session_answer"]);
+  const written = steer ? "Blue" : expect.stringMatching(/read.*update.*Blue$/su);
+  expect(agent.answers[0]?.answer).toMatchObject({ answers: [{ written }] });
+  expect(await h.thread(part)).toMatchObject({ state: "working" });
+  await send("More");
+  expect(h.link.asked.at(-1)?.input).toMatchObject({ text: "More" });
+});
+
 test("one that failed there waits for the person until it is resolved", async () => {
   const h = await world();
   const { part, session } = await h.start();
@@ -425,18 +457,21 @@ test("it counts against the limit, and a refusal leaves nothing behind", async (
   );
 });
 
-test.each(["full", "lost"])("a %s start keeps the whole task for a retry by part", async (why) => {
-  let h = await world({ maxSessions: 1 });
+test.each(["full", "lost"])("a %s start keeps its task and choices on retry", async (why) => {
+  const { db } = setup();
+  db.exec("UPDATE projects SET trust='trusted' WHERE id='other'");
+  let h = await world({ maxSessions: 1, folders: ["other", "p"] }, { lamp: { db } });
   const text = "a".repeat(16_000) + " Check the prices too.";
+  const worker = { agent: "limited", model: "large", thinkingLevel: "high" };
+  const input = { title: "Prices", text, folder: "API", worktree: false, ...worker };
   if (why === "full") {
-    const { session } = await h.start("Docs");
-    expect(await h.refused({ title: "Prices", text })).toEqual(refusal("kept in the plan"));
+    const { session } = await h.start("Docs", { folder: "API" });
+    expect(await h.refused(input)).toEqual(refusal("kept in the plan"));
     await h.desk.end(session);
   } else {
     h.link.isAnswerLost = true;
-    expect(await h.refused({ title: "Prices", text, agent: "missing" })).toEqual(
-      refusal("Nobody knows yet"),
-    );
+    vi.spyOn(h.visitors, "run").mockResolvedValueOnce({ error: "busy: Too many calls" });
+    expect(await h.refused(input)).toEqual(refusal("Nobody knows yet"));
     h.breaks();
     h.link.isAnswerLost = false;
     h.comesBack();
@@ -446,13 +481,78 @@ test.each(["full", "lost"])("a %s start keeps the whole task for a retry by part
   const [part, row] = Object.entries(await h.threads()).find(([, t]) => t.title === "Prices")!;
   expect(row.state).toBe("suggested");
   expect(row).not.toHaveProperty("suggestion");
+  h.link.repository = { branch: "local", upstream: null } as GitRepository;
   const { session } = await h.lamp.result<Started>(
     "mission_start_session",
     { part, computer: "Desk" },
     h.chief,
   );
   await settle();
+  expect(h.desk.data(session.id)).toMatchObject(worker);
   expect(h.desk.chat(session.id)[0]?.text.endsWith(text)).toBe(true);
+});
+
+test("a full project keeps the task alongside the part's own detail", async () => {
+  const h = await world({ maxSessions: 1 });
+  const { session } = await h.start("Docs");
+  const detail = "Show tax on each receipt";
+  const { parts } = await h.lamp.result<{ parts: { id: string }[] }>(
+    "mission_part",
+    { parts: [{ title: "Prices", detail }] },
+    h.chief,
+  );
+  const part = parts[0]!.id;
+  const text = "Check the totals";
+  expect(await h.refused({ part, text })).toEqual(refusal("kept in the plan"));
+  expect((await h.thread(part)).about).toBe(detail);
+  await h.desk.end(session);
+  const retry = await h.lamp.result<Started>(
+    "mission_start_session",
+    { part, computer: "Desk" },
+    h.chief,
+  );
+  await settle();
+  const message = h.desk.chat(retry.session.id)[0]!.text;
+  expect(message).toContain(detail);
+  expect(message.endsWith(text)).toBe(true);
+});
+
+test("a lost retry keeps the revised task and branches after restart", async () => {
+  let h = await world({ maxSessions: 1 });
+  const { session } = await h.start("Docs");
+  const first = await h.refused({ title: "Prices", text: "Old task" });
+  expect(first).toEqual(refusal("kept in the plan"));
+  const [part] = Object.entries(await h.threads()).find(([, t]) => t.title === "Prices")!;
+  await h.desk.end(session);
+  const text = "New task " + "a".repeat(5000) + " Check the taxes.";
+  const branches = { worktree: true, baseBranch: "release", branch: "taxes" };
+  const repository = { branch: "local", upstream: null } as GitRepository;
+  h.link.repository = repository;
+  h.link.isAnswerLost = true;
+  expect(await h.refused({ part, text, ...branches })).toEqual(refusal("Nobody knows yet"));
+  h.breaks();
+  h = await restarted(h);
+  h.comesBack();
+  await settle();
+  expect((await h.thread(part)).about).toMatch(/^New task /u);
+  h.link.repository = repository;
+  const input = { part, computer: "Desk" };
+  const refused = await h.lamp.call("mission_start_session", input, h.chief);
+  expect(refused).toEqual(refusal("which remote to fetch"));
+  expect(h.link.asked.at(-1)?.input).toMatchObject({
+    base: "release",
+    branch: "taxes",
+    text: expect.stringContaining(text),
+  });
+  const retry = await h.lamp.result<Started>(
+    "mission_start_session",
+    { ...input, worktree: false },
+    h.chief,
+  );
+  await settle();
+  const message = h.desk.chat(retry.session.id)[0]!.text;
+  expect(message.endsWith(text)).toBe(true);
+  expect(message).not.toContain("Old task");
 });
 
 test("a computer that is too old is refused with the reason, before it gets anything", async () => {

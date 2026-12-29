@@ -88,7 +88,7 @@ import {
   type MissionLink,
   type NewsDelivery,
 } from "./link.ts";
-import { isSuggested, type StoredStart } from "./suggestion-store.ts";
+import { isSuggested, readStart, type StoredStart } from "./suggestion-store.ts";
 import { ScheduledThreads } from "./scheduled.ts";
 import { type Place, Suggestions } from "./suggestions.ts";
 import { AwayThreads } from "./away-threads.ts";
@@ -209,10 +209,7 @@ interface Wanted {
   task: string;
   /** Whether it is to run on another computer. */
   isAway?: boolean;
-  folder?: string | undefined;
-  agent?: string | undefined;
-  model?: string | undefined;
-  thinkingLevel?: string | undefined;
+  choices?: StoredStart;
 }
 
 const runs = (state: string | undefined) => state === "working" || state === "needs-you";
@@ -351,7 +348,7 @@ export class Missions {
       tell: (mission, kind, session, text) => this.#tell({ mission, session }, kind, text),
       forgetEnd: (mission, session) => this.#forgetEnd(mission, session),
       reopen: (id, part, by) => this.#reopen(id, part, by),
-      saveTask: (id, part, task) => this.suggestions.saveTask(id, part, task),
+      saveTask: (id, part, task, choices) => this.suggestions.saveTask(id, part, task, choices),
       started: (id, part) => this.suggestions.started(id, part),
       noteThread: (coordinator, id, part, act) => this.#noteAway(coordinator, id, part, act),
       wake: (id, part) => this.#telling.wake(id, part),
@@ -1567,7 +1564,8 @@ export class Missions {
         errorCode.notAllowed,
         "The person turned this suggestion down. If they ask for it after all, bring it back with mission_resolve and resolved false",
       );
-    if (this.#store.thread(mission.id, part.id)?.waitsSince != null)
+    const row = this.#store.thread(mission.id, part.id);
+    if (row?.waitsSince != null)
       throw new ActionError(
         errorCode.notAllowed,
         "This thread is started already. It begins when there is room",
@@ -1581,6 +1579,10 @@ export class Missions {
       );
     this.#checkPart(mission.id, part.id);
     this.#room.check(mission.id, { back: [part.id] });
+    const kept = isAway ? readStart(row?.start) : undefined;
+    const preview = kept?.planned && !kept.fromCoordinator && kept.message?.text;
+    if (preview && part.detail === cutString(preview, missionLimits.detail))
+      return { ...part, detail: "" };
     return part;
   }
 
@@ -1619,10 +1621,7 @@ export class Missions {
   }
 
   /** The project's choice for threads, or what is wanted in its place. */
-  #worker(
-    { worker }: StoredMission,
-    { agent, model, thinkingLevel }: Pick<Wanted, "agent" | "model" | "thinkingLevel">,
-  ) {
+  #worker({ worker }: StoredMission, { agent, model, thinkingLevel }: StoredStart) {
     const kept =
       agent !== undefined
         ? { agent }
@@ -1639,24 +1638,25 @@ export class Missions {
   /** Holds a place under the limit for a session of a part, until it runs or did not start. */
   reserve(session: string, wanted: Wanted) {
     const mission = this.coordinated(session);
+    const { task, choices = {} } = wanted;
     const isNew = wanted.title !== undefined;
     const part = this.#partToStart(mission, wanted);
-    const at = this.#folder(mission, wanted.folder, wanted.part);
+    const at = this.#folder(mission, choices.folder, wanted.part);
     if (!at) throw new ActionError(errorCode.notFound, "The project has no folder with that id");
     try {
       this.#checkRoom(mission.id, true);
     } catch (error) {
-      if (!isNew || !wanted.isAway || !(error instanceof SessionLimitError)) throw error;
-      this.suggestions.plan(mission, part, wanted.task);
+      if (!wanted.isAway || !(error instanceof SessionLimitError)) throw error;
+      this.suggestions.plan(mission, part, task, choices, isNew);
       throw new SessionLimitError(
         errorCode.limitReached,
         `${error.message}. The task is kept in the plan as part ${part.id}. When you are woken, start it with this id as part and the same computer, and not with a title`,
       );
     }
-    const worker = this.#worker(mission, wanted);
+    const worker = this.#worker(mission, choices);
     const place = this.#hold(mission.id, part.id, "coordinator", isNew ? part : undefined);
     if (!wanted.isAway) this.#showStart(mission.id, part.id);
-    return { mission: mission.id, isNew, part, folder: at.id, worker, ...place };
+    return { mission: mission.id, isNew, part, folder: at.id, worker, task, choices, ...place };
   }
 
   #startsOf(mission: string): Starts {
@@ -1697,7 +1697,7 @@ export class Missions {
     find();
     this.#conversation.checkMessage(session, { session });
     const checked = await this.suggestions.check(mission.id, session, start, wanted.part);
-    const takes = takenKinds(this.#conversation.adapter(this.#worker(mission, wanted).agent));
+    const takes = takenKinds(this.#conversation.adapter(this.#worker(mission, checked).agent));
     const from: SentBy = { [sender]: { session, signal } };
     await withPassedFiles(this.#options, from, start.message?.files, takes, false, () => {});
     if (wanted.part !== undefined && this.isInLine(session, wanted.part)) return wanted.part;

@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   errorCode,
   maxEntityIdLength,
+  maxWrittenLength,
   missionIndexFile,
   missionLimits,
   readAwaySession,
@@ -17,7 +18,8 @@ import { MethodError } from "../method-error.ts";
 import { inTransaction } from "../session-store.ts";
 import { ActionError, maxForwardedMessageLength } from "../sessions.ts";
 import type { SessionClock } from "../timeline.ts";
-import type { Conversation, StartInput } from "../tools/session-tools.ts";
+import { characters } from "../tools/catalogue.ts";
+import type { Conversation } from "../tools/session-tools.ts";
 import { goesOn } from "./hold.ts";
 import type { Missions } from "./missions.ts";
 import { givenGoal } from "./opening.ts";
@@ -70,7 +72,7 @@ interface Host {
   /** Forgets that it ended, as it works again. */
   forgetEnd: (mission: string, session: string) => void;
   reopen: (mission: string, part: string, by: "coordinator" | "message") => void;
-  saveTask: (mission: string, part: Place["part"], task: string) => void;
+  saveTask: (mission: string, part: Place["part"], task: string, choices: Place["choices"]) => void;
   /** Its session exists now. */
   started: (mission: string, part: string) => void;
   noteThread: (coordinator: string, mission: string, part: string, act: "started" | "sent") => void;
@@ -315,16 +317,10 @@ export class AwayThreads implements AwayThreadsHook {
     caller: string,
     computer: LinkedComputer,
     place: Place,
-    {
-      task,
-      wakeMe,
-      ...choices
-    }: { task: string; wakeMe: boolean | undefined } & Partial<
-      Pick<StartInput, "worktree" | "baseBranch" | "branch">
-    >,
     signal: AbortSignal,
   ) {
-    const { mission: id, part, isNew, folder, worker, release } = place;
+    const { mission: id, part, isNew, folder, worker, task, choices, release } = place;
+    const { worktree, baseBranch, branch, wakeMe } = choices;
     const { store, db, clock } = this.#host;
     const mission = store.get(id);
     let isKept = false;
@@ -356,14 +352,14 @@ export class AwayThreads implements AwayThreadsHook {
       const outcome = await this.#work!.startThread(
         computer,
         caller,
-        { text, project: folder, title: part.title, ...worker, ...choices },
+        { text, project: folder, title: part.title, ...worker, worktree, baseBranch, branch },
         {
           asked: (made, on) => {
             this.#host.checkActive(id);
             startId = made;
             inTransaction(db, () => {
               this.#host.makeRoom(id, part.id, isNew);
-              if (isNew) this.#host.saveTask(id, part, task);
+              this.#host.saveTask(id, part, task, choices);
               db.prepare(
                 `INSERT INTO mission_away (mission,part,computer,name,start_id,told,created)
                 VALUES (?,?,?,?,?,?,?)`,
@@ -601,11 +597,24 @@ export class AwayThreads implements AwayThreadsHook {
     try {
       const mission = host.store.get(id);
       const known = knownOf(mission);
-      const message =
-        thread.told === known
-          ? text
-          : `${projectUpdate(givenGoal(mission), mission.rules)}\n\n${text}`;
+      const update =
+        thread.told === known ? undefined : projectUpdate(givenGoal(mission), mission.rules);
+      let message = update ? `${update}\n\n${text}` : text;
       const question = before?.request?.kind === "question" ? before.request.id : undefined;
+      if (question !== undefined && characters(message) > maxWrittenLength) {
+        const size = characters(text);
+        if (!update || size > maxWrittenLength)
+          throw new ActionError(
+            "invalid_input",
+            `A written answer can have at most ${maxWrittenLength} characters`,
+          );
+        const sent = await this.#send(caller, thread.id, update, "steer", signal);
+        if ("error" in sent) throw refusal(sent.error);
+        const { delivery } = JSON.parse(sent.text) as { delivery?: string };
+        const wait = "Before acting on this answer, read the queued project update.\n\n";
+        const needsWait = delivery === "queued" && size + wait.length <= maxWrittenLength;
+        message = needsWait ? wait + text : text;
+      }
       const outcome =
         question === undefined
           ? await this.#send(caller, thread.id, message, now ? "steer" : "queue", signal)
