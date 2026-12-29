@@ -339,7 +339,13 @@ class MissionScheduledTest : ShellFixture(ConversationClock.rule()) {
     }
 
     private fun TestScope.oldProject() =
-        go("place-MISSIONS", "projects-archived", "project-$old", "overview-SCHEDULED")
+        go(
+            "place-MISSIONS",
+            "projects-filter",
+            "projects-filter-ARCHIVED",
+            "project-$old",
+            "overview-SCHEDULED",
+        )
 
     private fun row(name: String) = tag("automation-${id(name)}")
 
@@ -1054,9 +1060,9 @@ class MissionScheduledTest : ShellFixture(ConversationClock.rule()) {
         go("back", "back")
         assertTab()
         page("night")
-        go("project-$shop")
+        go("projects-filter", "projects-filter-ALL", "project-$shop")
         assertAt("chat")
-        go("projects-archived", "project-$old")
+        go("projects-filter", "projects-filter-ARCHIVED", "project-$old")
         tag("overview").assertExists()
     }
 

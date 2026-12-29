@@ -25,7 +25,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
-import io.github.wilsonwan.whaleshark.protocol.Missions
 import io.github.wilsonwan.whaleshark.theme.projectsIcon
 
 /** The page over the chat with a coordinator that changes its project. */
@@ -184,6 +183,7 @@ internal fun rememberMissionPlace() =
     rememberSaveable(saver = MissionPlace.saver) { MissionPlace() }
 
 internal class MissionActions(
+    val list: MissionListState,
     val draft: MissionDraft,
     val refresh: Refresh?,
     val back: () -> Unit,
@@ -223,10 +223,11 @@ internal fun MissionsPlace(
                 frame,
                 sources,
                 place.waiting.takeIf { frame.wide },
+                actions.list,
                 actions.refresh,
                 { row ->
                     place.close()
-                    actions.open(row.source.id, row.id)
+                    actions.open(row.connection, row.id)
                 },
                 actions.create,
             )
@@ -331,21 +332,14 @@ internal fun StartingProject(
     val made = remember(route) { place.made } ?: return
     val id = key.substringAfterLast('/')
     val row = source.directory.mission(id)
-    val desk = source.sessions?.missions?.desk(id)
     val archived = row?.archivedAt != null
+    val own = row?.let { ownChoices(source, id, it) }
     Page(
         row?.name ?: made.name,
         back,
         Modifier.testTag("project-starting"),
         menu =
-            listOf(
-                archiveEntry(
-                    archived,
-                    row != null && source.connected != null && desk?.busy == false,
-                ) {
-                    desk?.act(Missions.archive(id, !archived))
-                }
-            ),
+            listOf(own?.archive ?: MissionChoice.ARCHIVE.entry(emptyList(), "project-archive") {}),
         actions = listOf(overviewAction(row, place::showOverview)),
         leading = leading,
         detail = {
@@ -362,7 +356,9 @@ internal fun StartingProject(
                 QuietWords(if (archived) "This project is archived." else NOT_STARTED)
             }
         }
-        desk?.problem?.let { Problem(it, desk::dismissProblem) }
+        source.sessions?.missions?.changes?.let { changes ->
+            changes.failure?.let { Problem(it.text, changes::dismissFailure) }
+        }
     }
 }
 

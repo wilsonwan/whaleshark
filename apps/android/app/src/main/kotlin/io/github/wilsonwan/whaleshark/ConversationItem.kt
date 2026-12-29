@@ -318,13 +318,14 @@ internal fun UserText(
     val style = conversationText
     val limit =
         with(LocalDensity.current) { (longestMessage.toPx() / style.lineHeight.toPx()).toInt() }
+    val color = LocalMissionColor.current?.takeIf { author == null && message.automatic == null }
     @Composable
     fun Body() {
         Column(
             if (bare) Modifier
             else
                 Modifier.background(
-                        MaterialTheme.colorScheme.primaryContainer,
+                        color?.soft ?: MaterialTheme.colorScheme.primaryContainer,
                         RoundedCornerShape(24.dp),
                     )
                     .padding(horizontal = 18.dp, vertical = 12.dp)
