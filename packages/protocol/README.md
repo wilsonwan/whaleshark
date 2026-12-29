@@ -854,6 +854,18 @@ A server that announces `going-back` can change what a session's agent was asked
 `sessions.send` takes `replaces`, the `id` of an earlier `user` item. The message then takes the place of that one: it and all after it leave the conversation, and the files stay as they are. It always starts a turn, whatever its `delivery`. The agent is told, in a line that is not shown as the person's words, that the files may be newer than it remembers.
 
 - **A point.** `edit` says whether `replaces` takes the message. `goBack` is `files` when the files come back with the conversation, `conversation` when only that does, and absent when the session cannot go back there. A client treats another value as `conversation`. `copy` says whether `sessions.copy` takes it. A message that is not listed offers none of this. The list is empty for subagents and for agents that cannot copy a conversation up to a point.
+- **Why the files stay.** With a `goBack` of `conversation`, `filesStay` says why the files cannot go back. When more than one reason is true, the first in this table counts. It is absent when the server cannot find out, for example while the folder is gone or Git fails, and from an older server. It is an open string. A client treats a value it does not know like an absent one.
+
+  | `filesStay`     | When                                                                                                               |
+  | --------------- | ------------------------------------------------------------------------------------------------------------------ |
+  | `no-repository` | The folder in which the session works now is not in a working tree of Git.                                         |
+  | `too-old`       | The turn is older than 30 days, or not among the newest 50.                                                        |
+  | `not-kept`      | There is no copy of the files from before the turn. For example, the agent had already used a tool, or Git failed. |
+  | `other-folder`  | The files were kept in another working tree than the one the session works in now.                                 |
+  | `trust-changed` | It is the same working tree, but whether the project is trusted has changed since.                                 |
+
+  While the files of a turn that just began are being copied, `sessions.points` waits for that, at most 5 seconds. After that it answers without `filesStay` for that message. A client sends `keepFiles` with the first `sessions.goBack` for every message whose `goBack` is not `files`, so that no file changes when it said that the files stay.
+
 - **What runs stops first.** Going back and `replaces` end a running turn, with its subagents and background commands. Queued messages stay, but do not go out by themselves.
 - **Undo.** `wentBack` of a session says that `sessions.undoGoBack` works, and whether the files went back too. It goes away once the agent has a new message. Going back twice is undone as one.
 - **Changes of uncertain origin.** `sessions.goBack` and `sessions.undoGoBack` stop and return `lost` when changes could be lost that the server cannot attribute to the agent. A shell command can change files without naming them, so even files named by an edit tool in the same turn need confirmation. `lost` has at most 100 `paths`, how many `more` there are, and a `token`. A client shows them, and sends the same request with that token as `confirmed`, or with `keepFiles` to leave all files as they are. When the files changed meanwhile, the server gives `lost` again.

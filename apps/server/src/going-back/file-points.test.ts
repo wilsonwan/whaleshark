@@ -33,6 +33,7 @@ import { systemSessionClock } from "../timeline.ts";
 import { FilePoints, type Folder } from "./file-points.ts";
 import { FolderFiles } from "./folder-files.ts";
 import { PointStore } from "./store.ts";
+import { workingTrees } from "./working-tree.ts";
 
 let root: string;
 let work: string;
@@ -107,6 +108,117 @@ test.each(["before", "after"])(
     expect(files.othersWork("b", "b", work)).toBe(false);
   },
 );
+
+describe("why files stay", () => {
+  let current: Folder | null | undefined;
+  let looks: number;
+  let store: PointStore;
+  let files: FolderFiles;
+
+  beforeEach(() => {
+    current = folder();
+    looks = 0;
+    const db = memoryDatabase();
+    db.exec(`
+      INSERT INTO projects (id, name, path, trust) VALUES ('p1', 'API', '/srv/api', 'trusted');
+      INSERT INTO sessions (id, project_id, agent, title, state, created, last_activity, seq)
+        VALUES ('s', 'p1', 'one', 'Files', 'done', 0, 0, 0)`);
+    store = new PointStore(db);
+    files = new FolderFiles({
+      points,
+      store,
+      clock: systemSessionClock,
+      folder: async () => {
+        looks++;
+        return current;
+      },
+      log: () => {},
+    });
+  });
+
+  function begin(turn: number, at = Date.now()) {
+    store.begin("s", turn, at);
+    files.turnStarted("s", turn, "s", true);
+  }
+
+  async function keep(turn: number, at?: number) {
+    begin(turn, at);
+    await files.settled("s");
+  }
+
+  async function reasons() {
+    const before = files.before("s");
+    return Promise.all(
+      store.turns("s", 0).map(async (turn) => {
+        const { target, stay } = await before(turn);
+        return target ? "files" : stay;
+      }),
+    );
+  }
+
+  test("a turn whose agent used a tool before the copy was done has none", async () => {
+    begin(1);
+    files.toolStarted("s");
+    expect(await reasons()).toEqual([undefined]);
+    await files.settled("s");
+    await keep(2);
+    expect(await reasons()).toEqual(["not-kept", "files"]);
+  });
+
+  test("another working tree or other trust keeps the files where they are", async () => {
+    await keep(1);
+    current = folder(false);
+    expect(await reasons()).toEqual(["trust-changed"]);
+    current = { ...folder(false), root: join(root, "other") };
+    expect(await reasons()).toEqual(["other-folder"]);
+    current = { ...folder(), gitDir: join(root, "other") };
+    expect(await reasons()).toEqual(["other-folder"]);
+    current = folder();
+    expect(await reasons()).toEqual(["files"]);
+  });
+
+  test("a folder outside a repository counts first, and an unknown one gives no reason", async () => {
+    await keep(1, 0);
+    await keep(2);
+    expect(await reasons()).toEqual(["too-old", "files"]);
+    current = null;
+    expect(await reasons()).toEqual(["no-repository", "no-repository"]);
+    current = undefined;
+    expect(await reasons()).toEqual([undefined, undefined]);
+  });
+
+  test("turns before the newest 50 are too old, and all turns take one look", async () => {
+    await keep(1);
+    for (let turn = 2; turn <= 51; turn++) store.begin("s", turn, Date.now());
+    await files.hold("s");
+    looks = 0;
+    expect(await reasons()).toEqual(["too-old", ...Array.from({ length: 50 }, () => "not-kept")]);
+    expect(looks).toBe(1);
+  });
+
+  test("only Git itself says that a folder is in no repository", async () => {
+    const run = gitRunner({ environment: () => Promise.resolve(env), clock: systemSessionClock });
+    let where = root;
+    let stderr: string | undefined;
+    const look = workingTrees({
+      git: async (command) =>
+        stderr === undefined
+          ? run(command)
+          : { code: 128, stdout: Buffer.alloc(0), stderr, cut: false },
+      targets: { folder: async () => where },
+      clock: systemSessionClock,
+      trusted: () => true,
+    });
+    expect(await look("s")).toBeNull();
+    where = work;
+    expect(await look("s")).toEqual(folder());
+    stderr = `fatal: detected dubious ownership in repository at '${work}'`;
+    expect(await look("s")).toBeUndefined();
+    stderr = undefined;
+    where = join(root, "gone");
+    expect(await look("s")).toBeUndefined();
+  });
+});
 
 function seedPrivateIndex(suffix: string) {
   const name = createHash("sha256").update(folder().gitDir).digest("hex").slice(0, 32);

@@ -40,6 +40,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.FilesStay
 import io.github.wilsonwan.whaleshark.protocol.GoesBack
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.protocol.LostFilesAnswer
@@ -86,17 +87,41 @@ internal fun rememberMessageActions(
             MessageActions(
                 points,
                 if (editable) controls::editSent else null,
-                { item, message -> state.goBack(item, message, points.keys) },
+                { item, message ->
+                    val keeps = points[item]?.goBack != GoesBack.FILES
+                    state.goBack(
+                        item,
+                        message,
+                        points.keys,
+                        if (keeps) LostFilesAnswer.Keep else null,
+                    )
+                },
                 state::copy,
             )
     }
 }
+
+private val FilesStay.words
+    get() =
+        when (this) {
+            FilesStay.NO_REPOSITORY -> "this folder is not in a Git repository"
+            FilesStay.TOO_OLD -> "copies are kept for the last 30 days and 50 turns"
+            FilesStay.NOT_KEPT -> "there is no copy of them from before this message"
+            FilesStay.OTHER_FOLDER -> "the session worked in another folder then"
+            FilesStay.TRUST_CHANGED -> "the trust in this folder has changed since"
+        }
+
+private val MessagePoint.filesLine
+    get() =
+        if (goBack == GoesBack.FILES) "Also undoes the changes to files"
+        else "The files stay as they are" + filesStay?.let { ": ${it.words}" }.orEmpty()
 
 private class MessageChoice(
     val label: String,
     val icon: ImageVector,
     val tag: String,
     val detail: String? = null,
+    val detailWraps: Boolean = false,
     val act: () -> Unit,
 )
 
@@ -135,8 +160,8 @@ internal fun OwnMessageMenu(
                             "Go back to here",
                             LineIcons.history,
                             "message-go-back",
-                            if (point.goBack == GoesBack.FILES) "Also undoes the changes to files"
-                            else "The files stay as they are",
+                            point.filesLine,
+                            detailWraps = point.filesStay != null,
                         ) {
                             actions.goBack(id, message)
                         }
@@ -182,6 +207,7 @@ internal fun OwnMessageMenu(
                 choice.icon,
                 choice.tag,
                 choice.detail,
+                detailWraps = choice.detailWraps,
             ) {
                 open = false
                 choice.act()

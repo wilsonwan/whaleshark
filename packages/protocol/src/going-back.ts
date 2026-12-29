@@ -25,6 +25,11 @@ export const sessionPointSchema = z.object({
    * An open string. Absent when it cannot go back.
    */
   goBack: boundedText(32).optional(),
+  /**
+   * Why the files cannot go back: `no-repository`, `too-old`, `not-kept`, `other-folder` or
+   * `trust-changed`. An open string. Only with a `goBack` of `conversation`, when the reason is known.
+   */
+  filesStay: boundedText(32).optional(),
   /** `sessions.copy` takes it. */
   copy: z.boolean(),
 });

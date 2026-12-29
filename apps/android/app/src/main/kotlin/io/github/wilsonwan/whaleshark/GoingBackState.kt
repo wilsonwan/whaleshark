@@ -192,7 +192,12 @@ internal class GoingBackState(private val machine: MachineSessions, private val 
     }
 
     /** Takes the message and all after it out of the conversation, and its words to the box. */
-    fun goBack(item: String, message: ItemContent.User, messageIds: Set<String>) {
+    fun goBack(
+        item: String,
+        message: ItemContent.User,
+        messageIds: Set<String>,
+        files: LostFilesAnswer? = null,
+    ) {
         val row = machine.link.directory.snapshot.value.session(session)?.data
         val alreadyBack = (row as? EntityData.Session)?.wentBack != null
         var previous = messageIds.takeWhile { it != item }.lastOrNull()
@@ -207,7 +212,7 @@ internal class GoingBackState(private val machine: MachineSessions, private val 
         }
         change(
             undoes = false,
-            null,
+            files,
             { on, answer ->
                 val result = machine.actions.goingBack.goBack(on, session, item, answer)
                 if (

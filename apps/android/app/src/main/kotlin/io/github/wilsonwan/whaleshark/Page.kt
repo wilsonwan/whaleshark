@@ -31,7 +31,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.IntrinsicMeasurable
+import androidx.compose.ui.layout.IntrinsicMeasureScope
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutModifier
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -348,12 +353,24 @@ internal class MenuEntry(
     val act: () -> Unit,
 )
 
+private object AsksForNoWidth : LayoutModifier {
+    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints) =
+        measurable.measure(constraints).run { layout(width, height) { place(0, 0) } }
+
+    override fun IntrinsicMeasureScope.maxIntrinsicWidth(
+        measurable: IntrinsicMeasurable,
+        height: Int,
+    ) = 0
+}
+
 @Composable
 internal fun MenuItem(
     label: String,
     icon: ImageVector?,
     tag: String,
     detail: String? = null,
+    /** Whether a long [detail] takes more rows instead of making the menu wider. */
+    detailWraps: Boolean = false,
     enabled: Boolean = true,
     alert: Boolean = false,
     /** Whether this is the chosen one, in a menu of which one entry always is. */
@@ -367,6 +384,7 @@ internal fun MenuItem(
                 detail?.let {
                     Text(
                         it,
+                        if (detailWraps) Modifier.then(AsksForNoWidth) else Modifier,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall,
                     )

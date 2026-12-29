@@ -15,6 +15,15 @@ enum class GoesBack {
     FILES,
 }
 
+/** Why going back to a message leaves the files as they are. */
+enum class FilesStay(internal val wire: String) {
+    NO_REPOSITORY("no-repository"),
+    TOO_OLD("too-old"),
+    NOT_KEPT("not-kept"),
+    OTHER_FOLDER("other-folder"),
+    TRUST_CHANGED("trust-changed"),
+}
+
 /** What can be done from the person's message [item]. */
 data class MessagePoint(
     val item: String,
@@ -24,6 +33,8 @@ data class MessagePoint(
     val goBack: GoesBack?,
     /** Whether a new session can begin from it. */
     val copy: Boolean,
+    /** Null when the server gave no reason, or one that this app does not know. */
+    val filesStay: FilesStay? = null,
 )
 
 /** Files that would lose changes the server cannot attribute to the agent. */
@@ -113,6 +124,10 @@ private fun readPoint(f: Fields) =
             if (readText(value, path, 32) == "files") GoesBack.FILES else GoesBack.CONVERSATION
         },
         f.boolean("copy"),
+        f.optional("filesStay") { value, path ->
+            val reason = readText(value, path, 32)
+            FilesStay.entries.find { it.wire == reason }
+        },
     )
 
 private fun readGoneBack(f: Fields) =

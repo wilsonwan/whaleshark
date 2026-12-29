@@ -2,7 +2,10 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
 import io.github.wilsonwan.whaleshark.sessions.*
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
@@ -10,16 +13,22 @@ import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
+import org.robolectric.annotation.Config
 
 class GoingBackTest : ConversationFixture() {
     private fun tag(value: String) = compose.onNodeWithTag(value)
 
-    private fun offers(edit: Boolean = true, goBack: String? = "files", copy: Boolean = true) =
-        buildJsonObject {
-            put("edit", edit)
-            if (goBack != null) put("goBack", goBack)
-            put("copy", copy)
-        }
+    private fun offers(
+        edit: Boolean = true,
+        goBack: String? = "files",
+        copy: Boolean = true,
+        filesStay: String? = null,
+    ) = buildJsonObject {
+        put("edit", edit)
+        if (goBack != null) put("goBack", goBack)
+        put("copy", copy)
+        if (filesStay != null) put("filesStay", filesStay)
+    }
 
     private suspend fun TestScope.show(
         offers: JsonObject? = offers(),
@@ -108,12 +117,102 @@ class GoingBackTest : ConversationFixture() {
 
     @Test
     fun whatTheAgentCannotDoIsLeftOut() = runTest {
-        show(offers(edit = false, goBack = "conversation", copy = false))
+        val fake = show(offers(edit = false, goBack = "conversation", copy = false))
         hold("message 3")
         text("Go back to here").assertIsDisplayed()
         text("The files stay as they are").assertIsDisplayed()
         text("Edit and send again").assertDoesNotExist()
         text("New session from here").assertDoesNotExist()
+        choose("message-go-back")
+        assertEquals(JsonPrimitive(true), fake.params("sessions.goBack").single()["keepFiles"])
+    }
+
+    private suspend fun TestScope.saysWhyTheFilesStay(filesStay: String, line: String) {
+        val fake = show(offers(goBack = "conversation", filesStay = filesStay))
+        hold("message 3")
+        text(line).assertIsDisplayed()
+        tag("message-go-back").assertIsEnabled().assert(hasText(line))
+        choose("message-go-back")
+        assertEquals(JsonPrimitive(true), fake.params("sessions.goBack").single()["keepFiles"])
+        await(hasText("Went back"))
+    }
+
+    @Test
+    fun aFolderWithoutARepositoryIsWhyTheFilesStay() = runTest {
+        saysWhyTheFilesStay(
+            "no-repository",
+            "The files stay as they are: this folder is not in a Git repository",
+        )
+    }
+
+    @Test
+    fun anOldMessageIsWhyTheFilesStay() = runTest {
+        saysWhyTheFilesStay(
+            "too-old",
+            "The files stay as they are: copies are kept for the last 30 days and 50 turns",
+        )
+    }
+
+    @Test
+    fun aMissingCopyIsWhyTheFilesStay() = runTest {
+        saysWhyTheFilesStay(
+            "not-kept",
+            "The files stay as they are: there is no copy of them from before this message",
+        )
+    }
+
+    @Test
+    fun anotherFolderIsWhyTheFilesStay() = runTest {
+        saysWhyTheFilesStay(
+            "other-folder",
+            "The files stay as they are: the session worked in another folder then",
+        )
+    }
+
+    @Test
+    fun changedTrustIsWhyTheFilesStay() = runTest {
+        saysWhyTheFilesStay(
+            "trust-changed",
+            "The files stay as they are: the trust in this folder has changed since",
+        )
+    }
+
+    @Test
+    fun aReasonThatThisAppDoesNotKnowIsLeftOut() = runTest {
+        saysWhyTheFilesStay("on-the-moon", "The files stay as they are")
+    }
+
+    @Test
+    fun theReasonTakesMoreRowsAndNotAWiderMenu() = runTest {
+        val fake = show(offers(goBack = "conversation"))
+        hold("message 3")
+        val before = tag("message-go-back").getBoundsInRoot()
+        tag("message-copy").performClick()
+        settle()
+        fake.goesBack(offers(goBack = "conversation", filesStay = "too-old"))
+        fake.publish("s", row(5))
+        await(hasText("message 5"))
+        repeat(3) { settle() }
+        hold("message 3")
+        val after = tag("message-go-back").getBoundsInRoot()
+        assertEquals(before.width, after.width)
+        assertTrue(after.height > before.height)
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h800dp-mdpi", fontScale = 2f)
+    fun theReasonIsNotCutOffWithLargeText() = runTest {
+        show(offers(goBack = "conversation", filesStay = "too-old"))
+        hold("message 3")
+        val line = "The files stay as they are: copies are kept for the last 30 days and 50 turns"
+        text(line).assertIsDisplayed()
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(line, useUnmergedTree = true).performSemanticsAction(
+            SemanticsActions.GetTextLayoutResult
+        ) {
+            assertTrue(it(layouts))
+        }
+        assertFalse(layouts.single().hasVisualOverflow)
     }
 
     @Test
@@ -337,7 +436,9 @@ class GoingBackTest : ConversationFixture() {
         val fake = show()
         hold("message 3")
         choose("message-go-back")
-        assertEquals("u3", fake.params("sessions.goBack").single()["item"]!!.jsonPrimitive.content)
+        val sent = fake.params("sessions.goBack").single()
+        assertEquals("u3", sent.getValue("item").jsonPrimitive.content)
+        assertNull(sent["keepFiles"])
         await(hasText("Went back"))
         text("message 2").assertExists()
         text("message 4").assertDoesNotExist()

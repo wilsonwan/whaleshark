@@ -3469,6 +3469,8 @@ export class Sessions implements ToolSessions {
   async sessionPoints({
     session,
   }: ParsedParams<"sessions.points">): Promise<Result<"sessions.points">> {
+    if (!this.#keepsPoints(this.#get(session))) return { points: [] };
+    await this.#files?.settledSoon(session);
     const live = this.#get(session);
     if (!this.#keepsPoints(live)) return { points: [] };
     const all = this.#turns(live);
@@ -3476,15 +3478,18 @@ export class Sessions implements ToolSessions {
     const archived = live.record.archivedAt !== null;
     const running = live.turn?.firstSeq;
     const messages = this.#points.messages(session, maxSessionPoints, all.switchedAt);
+    const before = this.#files?.before(session);
     const points = await Promise.all(
       messages.map(async ({ turn, item }) => {
         const index = at.get(turn)!;
         const edit = headBefore(all, index) !== undefined;
-        const files = edit && !archived && (await this.#files?.before(session, all.turns[index]!));
+        const back = edit && !archived;
+        const { target, stay } = (back && (await before?.(all.turns[index]!))) || {};
         return {
           item,
           edit,
-          ...(edit && !archived && { goBack: files ? "files" : "conversation" }),
+          ...(back && { goBack: target ? "files" : "conversation" }),
+          ...(stay && { filesStay: stay }),
           copy: turn !== running && headAfter(all, index) !== undefined,
         };
       }),
@@ -3595,7 +3600,7 @@ export class Sessions implements ToolSessions {
     this.#refuseClaim(session);
     await this.#files?.settled(session);
     const first = this.#cutBefore(live, item);
-    const target = keepFiles ? undefined : await this.#files?.before(session, first.turn);
+    const { target } = (!keepFiles && (await this.#files?.before(session)(first.turn))) || {};
     const plan = async (later: readonly TurnPoint[]) =>
       target &&
       this.#planned(live, target.folder.root, (files) =>
