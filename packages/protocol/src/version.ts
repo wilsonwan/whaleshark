@@ -21,6 +21,7 @@ import { mcpAppsFeature, mcpEditsFeature } from "./mcp.ts";
 import {
   missionEditsFeature,
   missionLibraryFeature,
+  missionKeptFilesFeature,
   missionLimitsFeature,
   missionLooksFeature,
   missionNamesFeature,
@@ -505,6 +506,7 @@ export const androidAppName = "whaleshark-android";
  * `missions.tellNews` and the fields `pausedAt`, `cutOff` and `newsWaiting`.
  * `mission-limits`: a mission keeps whether its sessions go on by themselves after a usage limit, as
  * `continueAfterLimit`.
+ * `mission-kept-files`: a memory file that `missions.writeFile` removes is kept in the database.
  * `usage-choice`: it reads usage outside Whaleshark only of the agents that `usageSources` allows,
  * takes `changed.usageSources`, and lists what can be read with `usage.sources`.
  * `schedule-delivery`: the `self` target of a schedule takes `delivery`, to join the running turn or to
@@ -679,6 +681,7 @@ export const serverFeatures: readonly string[] = [
   missionNamesFeature,
   missionPauseFeature,
   missionLimitsFeature,
+  missionKeptFilesFeature,
   mcpAppsFeature,
   mcpEditsFeature,
   startAnewFeature,

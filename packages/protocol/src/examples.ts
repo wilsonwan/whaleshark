@@ -2323,6 +2323,13 @@ export const missionExamples = {
       { mission: { ...mission, color: undefined } },
       { mission: olderMission },
       { mission: { ...mission, continueAfterLimit: false } },
+      {
+        mission: {
+          ...mission,
+          folders: [apiId],
+          goneFolders: [{ id: webId, name: "Website", path: "/home/sam/website" }],
+        },
+      },
     ],
   },
   "missions.get": {

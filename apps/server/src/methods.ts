@@ -1325,6 +1325,7 @@ function serverHandlers(
     log: parts.log,
     fail: parts.fail,
     project: (id) => projects.get(id),
+    goneProject: (id) => projects.removed(id),
     check: checkStart,
     start,
     send,
@@ -1364,7 +1365,10 @@ function serverHandlers(
     fail: parts.fail,
   });
   const removals = new ProjectRemovals({
-    removed: (project) => webhooks.removed(project),
+    removed: (project) => {
+      webhooks.removed(project);
+      missions.folderChanged(project);
+    },
     db: parts.db,
     projects,
     sessions,

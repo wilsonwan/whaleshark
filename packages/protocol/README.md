@@ -3361,7 +3361,16 @@ and `endless` for one without an end.
   moves `seenAt`.
 - `missions.readFile` and `missions.writeFile` read and change a file of the
   memory. With an `ifUpdatedAt` that is not the current one, a write gives
-  `conflict`. `index.md` goes to every session at its start.
+  `conflict`. `index.md` goes to every session at its start. A server that
+  announces `mission-kept-files` keeps the last text of a file that is removed;
+  an older one deletes it for good. No method reads what is kept.
+
+The results of `create`, `get`, `update` and `archive` can have `goneFolders`:
+`id`, `name` and `path` of the folders of the mission that were removed from the
+server, at most 20. `folders` leaves them out, and nothing starts in them. An
+update of `folders` stores the list it is given, so they leave the mission with
+it. Absent when there are none, and from an older server. They are not in the
+entity `mission`.
 
 A server that announces `mission-looks` also keeps a `color`: a word of
 lower-case letters and hyphens, at most 32, or empty for none. The apps know
