@@ -41,6 +41,10 @@ export interface TurnNames {
 
 const noNames: TurnNames = { model: () => undefined, level: () => undefined };
 
+export const isWorkItem = (item: TimelineItem) =>
+  item.kind === "thinking" ||
+  (item.kind === "tool" && !(item.tool.kind === "other" && item.tool.app));
+
 /** The names in a listed set of models. A level not chosen is the model's default level. */
 export function turnNames(list: ModelList): TurnNames {
   const find = (id: string | null) =>
@@ -131,7 +135,7 @@ export function readerRows(
       if (!previous && lastModel && item.model && lastModel !== item.model) label = item.model;
       if (item.model) lastModel = item.model;
     }
-    if (mode === "Minimal" && (item.kind === "thinking" || item.kind === "tool")) continue;
+    if (mode === "Minimal" && isWorkItem(item)) continue;
     if (item.kind === "tool" && (item.tool.kind === "edit" || item.tool.kind === "read")) {
       if (item.tool.kind === "edit" && item.status === "done") edits.push(item as EditCall);
       const last = rows.at(-1);

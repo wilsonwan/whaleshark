@@ -23,7 +23,7 @@ const readerOptions = savedSettings["reader.mode"].values.map((mode) => ({
   label: mode,
 }));
 const readerDescriptions = {
-  Minimal: "Hide progress updates, tool calls and reasoning",
+  Minimal: "Show final answers and failures, with steps you can open",
   Balanced: "Group related steps to keep replies easy to scan",
   Full: "Show progress updates and tool calls in detail",
 };
@@ -129,7 +129,7 @@ function ConversationSettings() {
         name="Expand reasoning"
         description={
           mode === "Minimal"
-            ? "Reasoning is hidden in Minimal"
+            ? "Choose Show steps to see reasoning in Minimal"
             : "Open reasoning summaries by default"
         }
         control={(id) => (

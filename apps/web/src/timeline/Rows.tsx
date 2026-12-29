@@ -5,7 +5,7 @@ import { FileActivity } from "./EditCards";
 import { TimelineEntry } from "./Items";
 import { rowKey } from "./keep-rows";
 import type { Mode } from "./reader";
-import { activityOf, failedSteps, itemsOf, type StepRow, type WorkRow } from "./work";
+import { activityOf, failedSteps, hasFailed, itemsOf, type StepRow, type WorkRow } from "./work";
 import { useWaitingSteps } from "./waiting";
 import { WorkLine } from "./WorkLine";
 
@@ -70,6 +70,7 @@ export const StepView = memo(function StepView({
         item={item}
         tight={tight}
         inWork={inWork}
+        appOnly={mode === "Minimal" && !inWork}
         now={now}
         full={full}
         quiet={quiet}
@@ -106,25 +107,39 @@ export const WorkView = memo(function WorkView({
   onToggle: (steps: readonly StepRow[], open: boolean) => void;
 }) {
   const waiting = useWaitingSteps();
+  const minimal = look.mode === "Minimal";
   const items = steps.flatMap(itemsOf);
   const chosen = items.find((item) => toggled.has(item.id));
   const open = chosen
     ? toggled.get(chosen.id)!
-    : look.reasoning && items.some((item) => item.kind === "thinking" && item.text !== "");
+    : !minimal &&
+      look.reasoning &&
+      items.some((item) => item.kind === "thinking" && item.text !== "");
+  const visible = open
+    ? steps
+    : minimal
+      ? steps.filter((step) =>
+          itemsOf(step).some(
+            (item) => item.kind === "tool" && (hasFailed(item) || waiting.has(item.id)),
+          ),
+        )
+      : failedSteps(steps);
   return (
     <>
       <WorkLine
-        steps={steps}
+        steps={minimal ? visible : steps}
+        minimal={minimal}
         live={working && (newest || activityOf(steps, waiting) !== null)}
         since={since}
         open={open}
         onToggle={() => onToggle(steps, !open)}
       />
-      {(open ? steps : failedSteps(steps)).map((step) => (
+      {visible.map((step) => (
         <StepView
           key={rowKey(step)}
           row={step}
           {...look}
+          reasoning={minimal ? open : look.reasoning}
           tight
           inWork
           alone={open && steps.length === 1}

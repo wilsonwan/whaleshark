@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import { agentItem, toolItem, turnEndItem, userItem } from "../test/timeline";
-import { conversationRows, type ConversationParts } from "./conversation-rows";
+import { conversationRows, type ConversationParts, withTurnWork } from "./conversation-rows";
 import type { ThreadsItem, TimelineItem } from "./model";
 import type { Mode } from "./reader";
 import type { TimelineRow } from "./work";
@@ -252,6 +252,24 @@ test("runs of news are one row only where the reader joins them", () => {
     "leads [news B, news C]",
     "One.",
   ]);
+});
+
+test("an answer after midnight opens the same turn's steps from the folded day", () => {
+  const items = itemsOf([
+    asks,
+    works,
+    says("Earlier."),
+    asks,
+    works,
+    says("Update."),
+    works,
+    says("Done."),
+  ]);
+  const from = items.length - 1;
+  const shown = conversationRows({ items: items.slice(from), mode: "Minimal", active: false });
+  const rows = withTurnWork(shown, items, from);
+  expect(rows.map(words)).toEqual(["work", "Done."]);
+  expect(rows[0]).toMatchObject({ steps: [{ item: items[4] }, { item: items[6] }] });
 });
 
 test("a time between news and a sentence keeps them apart", () => {

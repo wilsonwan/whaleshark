@@ -1,6 +1,6 @@
 import { checkName } from "./reader";
 import { useWaitingSteps } from "./waiting";
-import { workingSince } from "./work";
+import { hasFailed, workingSince } from "./work";
 import { StepIcon, stepPanel, stepRow } from "./Step";
 import { Elapsed } from "./Jobs";
 import { Check, CircleMinus, Clock, X } from "lucide-react";
@@ -192,9 +192,7 @@ export function ToolLine({
     [tool],
   );
   const check = tool.kind === "command" ? checkName(tool.command) : undefined;
-  const failed =
-    status === "failed" ||
-    (tool.kind === "command" && tool.exitCode !== null && tool.exitCode !== 0);
+  const failed = hasFailed(call);
   const passed = tool.kind === "command" && status === "done" && tool.exitCode === 0;
   const summary =
     check === "Test"
@@ -205,7 +203,7 @@ export function ToolLine({
   const result = summary?.match(failed ? /\b[1-9]\d* failed\b/i : /\b[1-9]\d* passed\b/i)?.[0];
   const { open, trigger, panel } = useDisclosure(startsOpen || (failed && !quiet));
   const waits = useWaitingSteps().has(call.id);
-  const state = waits ? "waiting" : status;
+  const state = waits ? "waiting" : failed ? "failed" : status;
   const name = toolLineName(call, state);
   const subject = toolSubject(tool);
 

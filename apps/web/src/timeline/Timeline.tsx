@@ -8,7 +8,7 @@ import { useModelList } from "../new-session/models";
 import { GuestEye } from "../guests";
 import { MessageActionsContext, useMessageActions, WentBack } from "../going-back";
 import { composerColumn, machineOf, sessionDraft, SelectionBar, useWordActions } from "../composer";
-import { conversationRows } from "./conversation-rows";
+import { conversationRows, withTurnWork } from "./conversation-rows";
 import { readerRows, turnNames } from "./reader";
 import { useSavedSetting } from "../saved-settings";
 import { DockedLimit, FailedEnd } from "./FailedEnd";
@@ -105,6 +105,22 @@ const intentWindow = 250;
 const targetMargin = 48;
 const screensAhead = 5;
 const noSteps: readonly StepRow[] = [];
+
+function useWorkChoices(keepInPlace: (change: () => void) => void) {
+  const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const onToggle = useCallback(
+    (steps: readonly StepRow[], open: boolean) =>
+      keepInPlace(() =>
+        setToggled((map) => {
+          const next = new Map(map);
+          for (const { id } of steps.flatMap(itemsOf)) next.set(id, open);
+          return next;
+        }),
+      ),
+    [keepInPlace],
+  );
+  return { toggled, onToggle };
+}
 
 function useToday() {
   const today = new Date().setHours(0, 0, 0, 0);
@@ -388,7 +404,6 @@ export function Timeline({
       ),
     [running, names],
   );
-  const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [keepRows] = useState(createRowKeeper);
   const [restOf] = useState(createRestReader);
   const rested = useMemo(
@@ -432,39 +447,41 @@ export function Timeline({
     () => (isInProject ? { earlier: fold ? all.slice(0, fold.from) : [], hasOlder, seen } : null),
     [isInProject, all, fold, hasOlder, seen],
   );
-  const shown = useMemo(
-    () =>
-      keepRows(
-        conversationRows({
-          items: running.size ? items.filter((item) => !running.has(item)) : items,
-          mode,
-          active,
-          rested,
-          steps: !areStepsHidden,
-          names,
-          requestSeq,
-          revealed,
-          pulls,
-          made,
-          moments,
-        }),
-      ),
-    [
-      keepRows,
-      items,
-      running,
+  const shown = useMemo(() => {
+    const rows = conversationRows({
+      items:
+        mode !== "Minimal" && running.size ? items.filter((item) => !running.has(item)) : items,
       mode,
       active,
       rested,
-      areStepsHidden,
+      steps: !areStepsHidden,
       names,
       requestSeq,
       revealed,
       pulls,
       made,
       moments,
-    ],
-  );
+    });
+    return keepRows(
+      mode === "Minimal" && !areStepsHidden ? withTurnWork(rows, all, fold?.from) : rows,
+    );
+  }, [
+    keepRows,
+    all,
+    fold,
+    items,
+    running,
+    mode,
+    active,
+    rested,
+    areStepsHidden,
+    names,
+    requestSeq,
+    revealed,
+    pulls,
+    made,
+    moments,
+  ]);
   const {
     store: cardStore,
     rows: withCards,
@@ -726,17 +743,8 @@ export function Timeline({
     [recordAnchor, restoreAnchor, follow, noteView, motion],
   );
 
-  const toggleWork = useCallback(
-    (steps: readonly StepRow[], open: boolean) =>
-      keepInPlace(() =>
-        setToggled((map) => {
-          const next = new Map(map);
-          for (const { id } of steps.flatMap(itemsOf)) next.set(id, open);
-          return next;
-        }),
-      ),
-    [keepInPlace],
-  );
+  const workChoices = useWorkChoices(keepInPlace);
+  const turnChoices = useWorkChoices(keepInPlace);
 
   useLayoutEffect(() => {
     newestRef.current = newest;
@@ -1079,8 +1087,7 @@ export function Timeline({
         first={first && holds(group, (item) => item.id === first.item) ? first : null}
         session={session.id}
         machine={machine}
-        toggled={toggled}
-        onToggle={toggleWork}
+        {...(mode === "Minimal" ? turnChoices : workChoices)}
       />
     );
   }
@@ -1276,7 +1283,7 @@ export function Timeline({
                     steps={stepsShown}
                     stop={stop}
                     since={since}
-                    onShow={toggleWork}
+                    onShow={workChoices.onToggle}
                   />
                 </SessionAgentProvider>
               </ClockAhead>

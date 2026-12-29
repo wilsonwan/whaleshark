@@ -189,7 +189,29 @@ internal class Working(
     val step: ItemContent.ToolRun? = null,
     val stepId: String? = null,
     val endsWithPath: Boolean = false,
+    val compact: Boolean = false,
 )
+
+internal fun Working?.line(
+    mode: ReaderMode,
+    update: String?,
+    folder: String?,
+    since: Long,
+): Working {
+    if (mode == ReaderMode.MINIMAL)
+        return Working(
+            if (update == null) "Working" else "Working · $update",
+            since,
+            compact = true,
+        )
+    val current = this?.step?.line(folder = folder)
+    return Working(
+        current?.title ?: this?.words ?: "Working",
+        since,
+        this?.stepSince,
+        endsWithPath = current?.endsWithPath == true,
+    )
+}
 
 internal fun working(
     items: List<TimelineItem>,

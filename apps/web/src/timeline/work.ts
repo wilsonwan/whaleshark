@@ -2,7 +2,7 @@ import type { TimelineItem, ToolCall } from "./model";
 import type { MadeFilesRow } from "./made-files";
 import type { NewsRow } from "./news";
 import type { OpenedPullsRow } from "./opened-pulls";
-import type { ReaderRow, RequestRow } from "./reader";
+import { isWorkItem, type ReaderRow, type RequestRow } from "./reader";
 import { endedWords, toolSubject, toolVerb } from "./tools";
 import { count } from "../ui/count";
 
@@ -23,10 +23,7 @@ export type TimelineRow =
   | MadeFilesRow;
 
 export const isStep = (row: ReaderRow | RequestRow): row is StepRow =>
-  row.kind === "files" ||
-  (row.kind === "entry" &&
-    ((row.item.kind === "tool" && !(row.item.tool.kind === "other" && row.item.tool.app)) ||
-      row.item.kind === "thinking"));
+  row.kind === "files" || (row.kind === "entry" && isWorkItem(row.item));
 
 export function groupWork(rows: ReadonlyArray<ReaderRow | RequestRow>): TimelineRow[] {
   const grouped: TimelineRow[] = [];
@@ -51,7 +48,7 @@ const callsOf = (steps: readonly StepRow[]) =>
 
 const fileName = (path: string) => path.split(/[\\/]/).at(-1)!;
 
-const hasFailed = ({ tool, status }: ToolCall) =>
+export const hasFailed = ({ tool, status }: ToolCall) =>
   status === "failed" ||
   (tool.kind === "command" && status === "done" && tool.exitCode !== null && tool.exitCode !== 0);
 

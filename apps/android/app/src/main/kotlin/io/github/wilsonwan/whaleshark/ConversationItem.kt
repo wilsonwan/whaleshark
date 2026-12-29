@@ -57,12 +57,14 @@ internal fun ConversationItem(
     val item = row.item
     when (row.part) {
         RowPart.STEPS -> {
-            val tool = item.content.appTool
-            if (tool == null || visuals == null)
-                return StepsLine(row.steps, row.waiting) { open(row.key) }
+            if (row.stepMode == ReaderMode.MINIMAL) return TurnSteps(row) { open(row.key) }
             Column {
-                StepsLine(row.steps, row.waiting) { open(row.key) }
-                key(visuals, tool.app) { McpApp(visuals, tool, keepApp) }
+                if (row.stepMode == ReaderMode.FULL)
+                    StepRecord(item, item.id in row.waiting, onParsed)
+                else StepsLine(row.steps, row.waiting) { open(row.key) }
+                val tool = item.content.appTool
+                if (tool != null && visuals != null)
+                    key(visuals, tool.app) { McpApp(visuals, tool, keepApp) }
             }
             return
         }
@@ -85,6 +87,11 @@ internal fun ConversationItem(
         RowPart.MADE -> return ThreadFiles(row) { open(row.key) }
         RowPart.FAILED -> return FailedLine(row.words) { open(row.key) }
         RowPart.ITEM -> {
+            val tool = item.content.appTool
+            if (tool != null) {
+                if (visuals != null) key(visuals, tool.app) { McpApp(visuals, tool, keepApp) }
+                return
+            }
             val told = item.content as? ItemContent.User
             if (told?.news != null) return NewsText(told.text)
             if (told != null && row.words.isNotEmpty())

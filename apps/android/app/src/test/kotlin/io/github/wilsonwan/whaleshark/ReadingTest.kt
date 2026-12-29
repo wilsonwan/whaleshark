@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import android.content.Context
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -8,6 +9,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.edit
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
@@ -48,6 +50,32 @@ class PlacesInTest {
 class ReadingSettingsTest {
     private val app
         get() = RuntimeEnvironment.getApplication() as ScriptedApp
+
+    @Test
+    fun readerModesUseTheirDeviceValuesAndDefaultToBalanced() = runTest {
+        val store = app.getSharedPreferences("reading", Context.MODE_PRIVATE)
+        val storage = NewestFirst()
+        val reading = ReadingSettings(backgroundScope, app, storage)
+        assertEquals(listOf("Minimal", "Balanced", "Full"), ReaderMode.entries.map { it.label })
+        assertEquals(ReaderMode.BALANCED, reading.mode)
+        fun restored() = runBlocking { ReadingSettings(null, app).apply { load() }.mode }
+        assertEquals(ReaderMode.BALANCED, restored())
+        store.edit { putString("reader.mode", "Unknown") }
+        assertEquals(ReaderMode.BALANCED, restored())
+        store.edit { putBoolean("reader.mode", true) }
+        assertEquals(ReaderMode.BALANCED, restored())
+        for (mode in ReaderMode.entries) {
+            reading.mode(mode)
+            assertEquals(mode, reading.mode)
+            storage.runAll()
+            assertEquals(mode.label, store.getString("reader.mode", null))
+            assertEquals(mode, restored())
+        }
+        reading.mode(ReaderMode.FULL)
+        reading.mode(ReaderMode.MINIMAL)
+        storage.runAll()
+        assertEquals(ReaderMode.MINIMAL, restored())
+    }
 
     @Test
     fun choicesAreKeptAndMovesStayInsideTheList() = runTest {
@@ -172,6 +200,28 @@ class ReadingShellTest : ShellFixture() {
 
     @Test
     @Config(qualifiers = "w320dp-h900dp-mdpi", fontScale = 2f)
+    fun whatToShowStacksAndExplainsTheSelectedMode() {
+        openSettings("appearance")
+        awaitTag("appearance")
+        compose.onNodeWithText("What to show").performScrollTo().assertIsDisplayed()
+        tag("reader-mode-BALANCED").performScrollTo().assertIsSelected()
+        val bounds =
+            ReaderMode.entries.map { mode ->
+                tag("reader-mode-$mode").assertTextEquals(mode.label).getUnclippedBoundsInRoot()
+            }
+        bounds.zipWithNext().forEach { (above, below) ->
+            assertEquals(above.left, below.left)
+            assertTrue(above.bottom <= below.top)
+        }
+        for (mode in ReaderMode.entries) {
+            tag("reader-mode-$mode").performScrollTo().performClick().assertIsSelected()
+            assertEquals(mode, app.reading.mode)
+            compose.onNodeWithText(mode.explanation).performScrollTo().assertIsDisplayed()
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h900dp-mdpi", fontScale = 2f)
     fun largeSizeChoicesFitAndChangeTheSample() {
         openSettings("appearance")
         awaitTag("appearance")
@@ -218,6 +268,47 @@ class ReadingShellTest : ShellFixture() {
         assertEquals(TextSize.LARGER, app.reading.messages)
         tag("code-font-TYPEWRITER").performScrollTo().performClick()
         assertEquals(CodeFont.TYPEWRITER, app.reading.font)
+    }
+}
+
+class ReadingTest : ReaderFixture() {
+    @Test
+    fun anOpenConversationChangesModeEvenWhileOffline() = runTest {
+        val machine =
+            open(1) {
+                publish(
+                    "s",
+                    update(2, "Looking around"),
+                    command(3),
+                    command(4),
+                    update(5, "Compare the totals").changed { put("kind", "thinking") },
+                    update(6, "Found it"),
+                )
+            }
+        settle()
+        await(hasText("Found it"))
+        text("Looking around").assertIsDisplayed()
+        text("Ran 2 commands").assertIsDisplayed()
+        machine.drop()
+        settle()
+        await(hasText("Waiting for connection"))
+        compose.runOnIdle { reading.mode(ReaderMode.MINIMAL) }
+        await(hasText("Show steps"))
+        text("Found it").assertIsDisplayed()
+        text("Looking around").assertDoesNotExist()
+        text("Ran 2 commands").assertDoesNotExist()
+        compose.runOnIdle { reading.mode(ReaderMode.FULL) }
+        await(hasText("check 3"))
+        text("check 4").assertIsDisplayed()
+        text("Looking around").assertIsDisplayed()
+        text("Show steps").assertDoesNotExist()
+        text("Compare the totals").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Thinking").performClick()
+        text("Compare the totals").assertIsDisplayed()
+        compose.runOnIdle { reading.mode(ReaderMode.BALANCED) }
+        await(hasText("Ran 2 commands"))
+        text("check 3").assertDoesNotExist()
+        assertEquals(1, machine.calls.count { it.method == "timeline.subscribe" })
     }
 }
 

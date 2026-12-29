@@ -43,6 +43,9 @@ internal data class ConversationRow(
     val part: RowPart = RowPart.ITEM,
     val steps: List<TimelineItem> = emptyList(),
     val waiting: Set<String> = emptySet(),
+    val stepMode: ReaderMode = ReaderMode.BALANCED,
+    /** Whether the activity line opens these steps. */
+    val live: Boolean = false,
     val pulls: List<PullLink> = emptyList(),
     val words: String = "",
     val lines: List<ThreadLine> = emptyList(),
@@ -103,6 +106,8 @@ internal fun TimelineItem.day(zone: ZoneId): LocalDate =
 internal fun conversationRows(
     all: List<TimelineItem>,
     previousKeys: Set<String> = emptySet(),
+    mode: ReaderMode = ReaderMode.BALANCED,
+    boundary: Long? = null,
 ): List<ConversationRow> = buildList {
     val waiting = waitingSteps(all)
     val together = all.closedTogether().associateBy { it.last().id }
@@ -111,7 +116,11 @@ internal fun conversationRows(
     var index = 0
     fun following(joins: (ItemContent) -> Boolean): List<TimelineItem> {
         val start = index
-        while (index < items.size && joins(items[index].content)) index++
+        while (index < items.size && joins(items[index].content)) {
+            if (boundary != null && items[start].seq < boundary && items[index].seq >= boundary)
+                break
+            index++
+        }
         return items.subList(start, index).toList()
     }
     while (index < items.size) {
@@ -148,7 +157,7 @@ internal fun conversationRows(
             }
             body.isStep -> {
                 val steps =
-                    if (body.appTool != null) listOf(items[index++])
+                    if (mode == ReaderMode.FULL || body.appTool != null) listOf(items[index++])
                     else following { it.isStep && it.appTool == null }
                 val anchor = steps.firstOrNull { stepsKey(it.id) in previousKeys } ?: item
                 add(
@@ -158,6 +167,7 @@ internal fun conversationRows(
                         part = RowPart.STEPS,
                         steps = steps,
                         waiting = steps.map { it.id }.filterTo(HashSet()) { it in waiting },
+                        stepMode = mode,
                     )
                 )
             }
@@ -231,19 +241,25 @@ internal fun List<ConversationRow>.withChanges(): List<ConversationRow> = buildL
     close()
 }
 
+internal fun List<ConversationRow>.itemForDay(index: Int): TimelineItem {
+    val row = this[index]
+    if (row.part != RowPart.STEPS || row.stepMode != ReaderMode.MINIMAL) return row.item
+    return getOrNull(index + 1)?.takeIf { it.isAnswer }?.item ?: row.steps.last()
+}
+
 /** Puts a date between two days, and at the [start] unless the conversation began on [today]. */
 internal fun List<ConversationRow>.withDays(
     start: Boolean,
     zone: ZoneId,
     today: LocalDate,
 ): List<ConversationRow> = buildList {
-    var before =
-        if (start) today else this@withDays.firstOrNull { it.item.time > 0 }?.item?.day(zone)
-    for (row in this@withDays) {
-        val day = row.item.day(zone)
-        if (row.item.time > 0 && day != before && row.part != RowPart.CHANGES) {
-            if (none { it.key == day.key() })
-                add(ConversationRow(row.item, key = day.key(), part = RowPart.DAY))
+    var before = if (start) today else null
+    for ((index, row) in this@withDays.withIndex()) {
+        val item = this@withDays.itemForDay(index)
+        val day = item.day(zone)
+        if (item.time > 0 && day != before && row.part != RowPart.CHANGES) {
+            if (before != null && none { it.key == day.key() })
+                add(ConversationRow(item, key = day.key(), part = RowPart.DAY))
             before = day
         }
         add(row)
@@ -271,6 +287,7 @@ internal fun List<ConversationRow>.shown(
         else rows.lastOrNull { it.part == RowPart.STEPS && it.holds(stepId) }
     return if (
         active?.part == RowPart.STEPS &&
+            active.stepMode == ReaderMode.BALANCED &&
             active.waiting.isEmpty() &&
             active.steps.all { it.content.runs }
     )

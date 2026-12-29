@@ -1,13 +1,22 @@
+import { mcpMethods } from "@whaleshark/protocol";
 import { joinRequests } from "./joined-requests";
 import { type MadePlaces, withMade } from "./made-files";
 import { lastTime, markRows } from "./marks";
-import type { TimelineItem } from "./model";
+import { startsTurn, type TimelineItem } from "./model";
 import { groupNews } from "./news";
 import { type OpenedPullsRow, withPulls } from "./opened-pulls";
 import { withoutSteps } from "./project-steps";
-import { type Mode, readerRows, type TurnNames, withRequest } from "./reader";
-import { hangNotes, leadNews, placeNotes } from "./thread-notes";
-import { groupWork, type TimelineRow } from "./work";
+import {
+  type FileCall,
+  type Mode,
+  type ReaderRow,
+  readerRows,
+  type TurnNames,
+  withRequest,
+} from "./reader";
+import { placeOf } from "./row-groups";
+import { endsTurn, hangNotes, leadNews, placeNotes } from "./thread-notes";
+import { groupWork, hasMore, type StepRow, type TimelineRow } from "./work";
 
 export interface ConversationParts {
   items: readonly TimelineItem[];
@@ -39,6 +48,14 @@ export interface Moments {
   seen: number | null;
 }
 
+function hasMinimalContent(row: ReaderRow) {
+  if (row.kind !== "entry" || row.item.kind !== "tool") return true;
+  const { tool } = row.item;
+  return (
+    tool.kind === "other" && mcpMethods["mcp.app"].params.shape.app.safeParse(tool.app).success
+  );
+}
+
 /** The rows that a conversation shows, each thing in its place. */
 export function conversationRows({
   items,
@@ -54,8 +71,10 @@ export function conversationRows({
   moments = null,
 }: ConversationParts): readonly TimelineRow[] {
   const isJoined = mode === "Balanced";
-  const read = (given: readonly TimelineItem[]) =>
-    withRequest(readerRows(joinRequests(given), mode, active, names, revealed, rested), requestSeq);
+  const read = (given: readonly TimelineItem[]) => {
+    const rows = readerRows(joinRequests(given), mode, active, names, revealed, rested);
+    return withRequest(mode === "Minimal" ? rows.filter(hasMinimalContent) : rows, requestSeq);
+  };
   const first = read(items);
   const places = placeNotes(first, isJoined);
   const unplaced = places.size ? read(items.filter(({ id }) => !places.has(id))) : first;
@@ -69,4 +88,39 @@ export function conversationRows({
       })
     : all;
   return withMade(leadNews(hangNotes(marked, items, places)), made);
+}
+
+/** Put a turn's steps next to its last answer, or at its end if there is no answer. */
+export function withTurnWork(
+  rows: readonly TimelineRow[],
+  items: readonly TimelineItem[],
+  from = 0,
+) {
+  const result: TimelineRow[] = [];
+  let next = 0;
+  let steps: StepRow[] = [];
+  let answer: number | undefined;
+  function finish(end: number) {
+    if (hasMore(steps)) {
+      while (next < rows.length && (placeOf(rows[next]!) ?? -1) < (answer ?? end))
+        result.push(rows[next++]!);
+      result.push({ kind: "work", steps });
+    }
+    steps = [];
+    answer = undefined;
+  }
+  let start = from;
+  while (start > 0 && !startsTurn(items[start]!) && !endsTurn(items[start - 1])) start--;
+  for (let index = start; index < items.length; index++) {
+    const item = items[index]!;
+    if (startsTurn(item) || endsTurn(item)) finish(item.seq);
+    if (item.kind === "agent") answer = item.seq;
+    if (item.kind !== "thinking" && item.kind !== "tool") continue;
+    answer = undefined;
+    if (item.kind === "tool" && (item.tool.kind === "edit" || item.tool.kind === "read"))
+      steps.push({ kind: "files", calls: [item as FileCall], tight: true });
+    else steps.push({ kind: "entry", item, tight: true });
+  }
+  finish(Infinity);
+  return result.concat(rows.slice(next));
 }

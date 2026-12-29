@@ -171,6 +171,24 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
   reconnect, Whaleshark checks or retries the message. If the server refuses it, your words
   go back in the message box.
 
+## Choose how much work to see
+
+On your phone, open **Settings → Appearance → What to show**. On the desktop or web, open
+**Settings → General → Conversations → What to show**. Each app remembers its own choice.
+You can change it offline. The conversation you have open and earlier messages use it right away.
+
+- **Minimal** keeps your messages, final answers and failed steps in view. You can still answer
+  questions and approve work. On the phone, one line shows how long the agent has been working
+  and its latest update.
+- **Balanced** shows progress updates and groups related steps. This is the default.
+- **Full** shows progress updates, tool calls and reasoning in order. Press a step to inspect
+  its details or output.
+
+In **Minimal**, press **Show steps** beside an answer to see all the work for that turn, including
+successful calls and reasoning. If the agent stopped without answering, look at the end of the turn.
+On the phone you can also tap the activity line while the agent works. Close the sheet on the phone
+or press **Hide steps** on the desktop to return to the shorter view.
+
 ## Read a long answer
 
 - The name of a file in an answer is a link when the file is in the folder. Press it to open the file,

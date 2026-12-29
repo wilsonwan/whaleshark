@@ -45,7 +45,8 @@ internal fun List<ConversationRow>.withNews(opened: Set<String>): List<Conversat
             val start = index
             while (index < this@withNews.size) {
                 val row = this@withNews[index]
-                if (!row.isNews && row.part !in quietParts) break
+                if (!row.isNews && (row.part !in quietParts || row.stepMode != ReaderMode.BALANCED))
+                    break
                 index++
             }
             val within = this@withNews.subList(start, index).toList()
@@ -157,20 +158,20 @@ private fun LocalDate.startsAt(zone: ZoneId) = atStartOfDay(zone).toInstant().to
  */
 internal fun List<ConversationRow>.foldedUntil(today: LocalDate, zone: ZoneId): Int {
     val start = today.startsAt(zone)
-    val ofToday = indexOfFirst { it.item.time >= start }
+    val ofToday = indices.indexOfFirst { itemForDay(it).time >= start }
     if (ofToday < 0) return maxOf(indexOfLast { it.isWrittenByPerson }, 0)
     val written = take(ofToday).indexOfLast { it.isWrittenByPerson }
-    val goesOn = written >= 0 && !subList(written, ofToday + 1).pausesBefore(start)
+    val goesOn = written >= 0 && !pausesBetween(written, ofToday, start)
     return if (goesOn) written else ofToday
 }
 
 /**
- * Whether two neighbouring items up to the first from [start] on are [LONG_PAUSE] or more apart.
- * Rows without a time of their own repeat that of an item, or have none.
+ * Whether two neighbouring items of the rows [from] to [to], up to the first from [start] on, are
+ * [LONG_PAUSE] or more apart. Rows without a time of their own repeat that of an item, or have none.
  */
-private fun List<ConversationRow>.pausesBefore(start: Long): Boolean {
-    val times = flatMap { row -> row.steps.map { it.time } + row.item.time }.filter { it > 0 }
-    val (before, after) = times.sorted().partition { it < start }
+private fun List<ConversationRow>.pausesBetween(from: Int, to: Int, start: Long): Boolean {
+    val within = subList(from, to + 1).flatMap { row -> row.steps + row.item } + itemForDay(to)
+    val (before, after) = within.map { it.time }.filter { it > 0 }.sorted().partition { it < start }
     return (before + after.take(1)).zipWithNext().any { (one, next) -> next - one >= LONG_PAUSE }
 }
 
