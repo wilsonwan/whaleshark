@@ -381,7 +381,7 @@ async function capturing() {
   let chunk!: () => void;
   const started = vi.fn();
   const ended = vi.fn();
-  const start = async (_device: string, emit: (pcm: Int16Array) => void) => {
+  const start = async (_devices: readonly string[], emit: (pcm: Int16Array) => void) => {
     chunk = () => emit(new Int16Array([1]));
     return release;
   };

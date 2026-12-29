@@ -672,12 +672,9 @@ saved-settings/earlier.ts <- main.tsx
 saved-settings/store.ts <- commands/registry.ts
 saved-settings/store.ts <- composer/Composer.tsx
 saved-settings/store.ts <- composer/Dictation.dom.test.tsx
-saved-settings/store.ts <- composer/recording.ts
 saved-settings/store.ts <- conversation/VoiceConversation.dom.test.tsx
-saved-settings/store.ts <- conversation/ports.ts
 saved-settings/store.ts <- conversation/settings.ts
 saved-settings/store.ts <- dictation/place.ts
-saved-settings/store.ts <- dictation/record.ts
 saved-settings/store.ts <- dictation/shortcut.ts
 saved-settings/store.ts <- forge/show.ts
 saved-settings/store.ts <- gallery/Gallery.tsx
@@ -703,7 +700,6 @@ saved-settings/store.ts <- settings/ConversationPage.tsx
 saved-settings/store.ts <- settings/DictationPage.tsx
 saved-settings/store.ts <- settings/MachineWorktrees.tsx
 saved-settings/store.ts <- settings/NotificationsPage.tsx
-saved-settings/store.ts <- settings/SidebarEntriesSetting.tsx
 saved-settings/store.ts <- settings/Voice.dom.test.tsx
 saved-settings/store.ts <- settings/confirmations.ts
 saved-settings/store.ts <- shell/Shell.dom.test.tsx

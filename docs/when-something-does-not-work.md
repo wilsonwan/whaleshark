@@ -92,6 +92,7 @@ a conversation, put the folder back where it was to keep working there.
 | **GitHub needs you to sign in again on …**             | GitHub no longer takes the sign-in that the computer kept. Press **Sign in**                                                                                                |
 | **GitHub's tool is missing on …, or it is too old**    | You installed `gh` yourself and it is old, or Whaleshark has none for that processor. [Install the newest one](https://github.com/cli/cli/blob/trunk/docs/install_linux.md) |
 | **The microphone is blocked**                          | Allow the microphone in the privacy settings of your system                                                                                                                 |
+| Dictation hears nothing, or the wrong microphone       | Open **Settings**, then **Dictation**, and press **Record** next to **Test microphone**. Under **Microphones**, put the one you want first                                  |
 | **Notifications** come late or never on the phone      | Open **Settings**, then **Notifications**, and press **Allow background use**                                                                                               |
 | No notice when a session starts while the phone sleeps | Open **Settings**, then **Hub**, then **Computers on the hub**. It says which computer [does not reach the hub](hub.md#see-who-has-joined), and why                         |
 

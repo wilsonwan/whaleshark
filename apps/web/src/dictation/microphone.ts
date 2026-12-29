@@ -1,3 +1,4 @@
+import { usedMicrophone } from "./microphones";
 import { sampleRateHz } from "./pcm";
 import { default as workletUrl } from "./recorder.worklet.ts?worker&url";
 
@@ -6,10 +7,11 @@ export interface Microphone {
   watchInputs(refresh: () => void): () => void;
   /**
     Resolves to a stop function that delivers any final short chunk before it resolves. With
-    `cancelEcho`, the browser engine removes the app's own sound and steady noise.
+    `cancelEcho`, the browser engine removes the app's own sound and steady noise. `devices` are
+    ids, best first: the first connected one is used, and the system's default when none is.
   */
   start(
-    device: string,
+    devices: readonly string[],
     chunk: (pcm: Int16Array, capturedAtMs?: number) => void,
     unplugged: () => void,
     signal: AbortSignal,
@@ -25,6 +27,18 @@ function audioContext() {
   }
 }
 
+async function chooseDevice(devices: readonly string[]) {
+  if (devices.length < 2) return devices[0];
+  const present = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+  const inputs = present.filter(({ kind }) => kind === "audioinput");
+  return (
+    usedMicrophone(
+      devices,
+      inputs.map(({ deviceId }) => deviceId),
+    ) ?? devices[0]
+  );
+}
+
 export const browserMicrophone: Microphone = {
   async inputs() {
     const devices = (await navigator.mediaDevices?.enumerateDevices()) ?? [];
@@ -36,8 +50,10 @@ export const browserMicrophone: Microphone = {
     navigator.mediaDevices?.addEventListener("devicechange", refresh);
     return () => navigator.mediaDevices?.removeEventListener("devicechange", refresh);
   },
-  async start(device, chunk, unplugged, signal, cancelEcho = false) {
+  async start(devices, chunk, unplugged, signal, cancelEcho = false) {
     if (!navigator.mediaDevices) throw new DOMException("Unavailable", "NotFoundError");
+    const device = await chooseDevice(devices);
+    signal.throwIfAborted();
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         channelCount: 1,
