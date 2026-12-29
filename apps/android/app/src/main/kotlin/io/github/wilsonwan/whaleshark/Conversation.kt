@@ -158,6 +158,15 @@ private fun LazyListState.nearBottom(threshold: Int): Boolean {
         last.offset + last.size - (info.viewportEndOffset - info.afterContentPadding) <= threshold
 }
 
+private fun List<ConversationRow>.endCardIndex(): Int? {
+    val last = indexOfLast { !it.endsTurn }
+    var index = last
+    while (index >= 0 && this[index].isOnlySteps) index--
+    val row = getOrNull(index) ?: return null
+    val card = row.card ?: return null
+    return index.takeIf { it == last || card.open && row.stand?.answer == true }
+}
+
 @Composable
 internal fun Conversation(
     store: TimelineStore,
@@ -424,11 +433,10 @@ internal fun Conversation(
             cardRows.map { row -> row.key to row.stand?.takeIf { it.answer }?.told }
         }
     fun cardAtEnd(): Int? {
-        val last = shownRows.indexOfLast { !it.endsTurn }
-        val row = shownRows.getOrNull(last) ?: return null
-        val card = row.card ?: return null
+        val last = shownRows.endCardIndex() ?: return null
+        val row = shownRows[last]
         // LazyColumn fills the space above a short final row when scrolling to its start.
-        if (card.open && row.stand?.answer == true) return last
+        if (row.card?.open == true && row.stand?.answer == true) return last
         val height = list.layoutInfo.visibleItemsInfo.find { it.key == row.key }?.size ?: 0
         return last.takeIf { height > list.layoutInfo.viewportSize.height }
     }
@@ -853,7 +861,11 @@ internal fun Conversation(
         if (side != null) PullHint(side, Modifier.align(Alignment.BottomCenter))
         val toOwn =
             rememberWayToOwnMessage(list, rows, store, state, canFetch) { showsEarlier = true }
-        val lastCard = rows.lastOrNull { !it.endsTurn }?.card?.takeIf { it.open }?.key
+        val lastCard =
+            remember(rows) {
+                if (cardRows.isEmpty()) null
+                else rows.endCardIndex()?.let { rows[it].card }?.takeIf { it.open }?.key
+            }
         val showsLastCard by
             remember(list, lastCard) {
                 derivedStateOf { list.layoutInfo.visibleItemsInfo.any { it.key == lastCard } }

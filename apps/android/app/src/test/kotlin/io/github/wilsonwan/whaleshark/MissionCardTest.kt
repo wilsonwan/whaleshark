@@ -9,6 +9,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.ANSWER_ATTACHMENTS
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.ask as wish
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
@@ -413,7 +414,9 @@ class MissionCardTest : MissionCardFixture() {
     @Test
     @Config(qualifiers = "w400dp-h1200dp")
     fun aCardThatIsAnsweredBelowAnAnswerStaysThere() = runTest {
-        cardStore = KeptCards(backgroundScope, app).also { it.load() }
+        val io = StandardTestDispatcher(testScheduler)
+        suspend fun loadCards() = KeptCards(backgroundScope, app, io).also { it.load() }
+        cardStore = loadCards()
         val fake = open(chat)
         openChat()
         fake.asks("one", "cart", tea, at = now + 2500)
@@ -443,8 +446,19 @@ class MissionCardTest : MissionCardFixture() {
         rest()
         tag("item-u5").assertExists()
         assertStands()
-        val again = KeptCards(backgroundScope, app).also { it.load() }
-        assertEquals(4L, again.on("m", "chat").single().told)
+        cardStore = loadCards()
+        assertEquals(4L, cardStore.on("m", "chat").single().told)
+        val before = appRun
+        try {
+            endApp()
+            rest()
+            assertSame(cardStore, sessions.cards.chat?.book?.kept)
+            assertTrue(heardOf(one, "card-done").endsWith("Answered: Tea"))
+            tag("item-u5").assertExists()
+            assertStands()
+        } finally {
+            appRun = before
+        }
     }
 
     @Test

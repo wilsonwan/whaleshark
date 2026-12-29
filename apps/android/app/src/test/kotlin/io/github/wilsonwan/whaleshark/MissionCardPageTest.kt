@@ -122,7 +122,7 @@ class MissionCardPageTest : MissionCardFixture() {
         fake: FakeMachine,
         seq: Int,
         state: String = "working",
-        before: () -> Unit,
+        before: suspend () -> Unit,
     ) {
         fake.change(member("chat", state = state))
         settle()
@@ -169,6 +169,30 @@ class MissionCardPageTest : MissionCardFixture() {
         settle()
         answersWithList(fake, 41, state = "needs-you") { tag(one).assertDoesNotExist() }
         assertHighCardAtTop(one)
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp", fontScale = 2f)
+    fun aHighCardShowsItsTopWhenAStepFollowsTheAnswer() = runTest {
+        app.phone.projectSteps(true)
+        val fake = open(talk(40))
+        openChat()
+        awaits { shows("item-a40") }
+        val one = card("one")
+        fake.asks("one", "cart", tea, at = now + 10_500)
+        settle()
+        answersWithList(fake, 41) {
+            fake.publish("chat", step(43))
+            settle()
+            tag("steps").assertIsDisplayed()
+            tag(one).assertDoesNotExist()
+        }
+        rest()
+        assertHighCardAtTop(one)
+        tag("own-message").assertDoesNotExist()
+        go("jump-latest")
+        tag("steps").assertIsDisplayed()
+        assertTrue(top(one) < top("steps"))
     }
 
     @Test
