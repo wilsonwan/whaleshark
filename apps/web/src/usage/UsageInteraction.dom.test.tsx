@@ -193,7 +193,7 @@ test("a scan with only one page keeps the row being read until the new breakdown
   expect(document.activeElement).toBe(grid);
 });
 
-test("an empty reply keeps the focused grid and search while the only busy computer refreshes", async () => {
+test("empty replies keep the focused grid and search while the only busy computer scans history", async () => {
   vi.useFakeTimers({ now: T0 });
   const bay = computer(),
     coast = computer();
@@ -221,22 +221,63 @@ test("an empty reply keeps the focused grid and search while the only busy compu
   fireEvent.scroll(grid);
   fireEvent.keyDown(grid, { key: "ArrowDown" });
   expect(active(grid).textContent).toContain("Reef 1500");
+  function expectWaitingGrid() {
+    expect(grid.isConnected).toBe(true);
+    expect(document.activeElement).toBe(grid);
+    expect(grid.scrollTop).toBe(1499 * 48 + 11);
+    expect(grid.getAttribute("aria-rowcount")).toBe("-1");
+    expect(screen.getByRole("searchbox")).toBe(search);
+    expect(search).toHaveProperty("value", "Reef");
+    expect(screen.getByText("0 sessions")).toBeTruthy();
+    expect(screen.queryByText("$1.00")).toBeNull();
+    expect(screen.queryByText("Reef 1500")).toBeNull();
+    expect(screen.queryByText("No matches")).toBeNull();
+    expect(screen.queryByText("No usage in this period")).toBeNull();
+  }
   await pass(0);
-  expect(grid.isConnected).toBe(true);
-  expect(document.activeElement).toBe(grid);
-  expect(grid.scrollTop).toBe(1499 * 48 + 11);
-  expect(grid.getAttribute("aria-rowcount")).toBe("-1");
-  expect(screen.getByRole("searchbox")).toBe(search);
-  expect(screen.queryByText("Reef 1500")).toBeNull();
-  expect(screen.queryByText("No matches")).toBeNull();
-  expect(screen.queryByText("No usage in this period")).toBeNull();
+  expectWaitingGrid();
   expect(screen.getByText(/Reading usage on Coast/)).toBeTruthy();
+  const scanning = ok({ ...emptyReport(), scanning: true });
+  read.mockResolvedValueOnce(scanning);
+  await act(async () => late.resolve(scanning));
+  expectWaitingGrid();
+  expect(screen.getByText(/Reading history on Coast/)).toBeTruthy();
+  await pass(1500);
+  expectWaitingGrid();
   data.rows = data.rows.slice(1);
-  await act(async () => late.resolve(ok(page(data))));
+  await pass(1500);
+  expect(screen.queryByText(/Reading history/)).toBeNull();
   expect(search).toHaveProperty("value", "Reef");
   expect(grid.scrollTop).toBe(1498 * 48 + 11);
   expect(active(grid).textContent).toContain("Reef 1500");
   expect(document.activeElement).toBe(grid);
+});
+
+test("refreshing during an empty scan keeps the grid until the result is final", async () => {
+  vi.useFakeTimers({ now: T0 });
+  const source = computer();
+  const scanning = ok({ ...emptyReport(), scanning: true });
+  vi.spyOn(source, "usageReport")
+    .mockResolvedValueOnce(ok(summary("Expired")))
+    .mockResolvedValueOnce(scanning)
+    .mockResolvedValueOnce(scanning)
+    .mockResolvedValueOnce(ok(emptyReport()));
+  openUsage(source);
+  await pass(0);
+  const grid = screen.getByRole("grid");
+  const refresh = screen.getByRole("button", { name: "Refresh usage" });
+  vi.setSystemTime(T0 + day);
+  fireEvent.click(refresh);
+  await pass(0);
+  expect(grid.isConnected).toBe(true);
+  expect(screen.queryByText("Expired")).toBeNull();
+  fireEvent.click(refresh);
+  expect(grid.isConnected).toBe(true);
+  await pass(0);
+  expect(grid.isConnected).toBe(true);
+  await pass(1500);
+  expect(screen.queryByRole("grid")).toBeNull();
+  expect(screen.getByText("No usage in this period")).toBeTruthy();
 });
 
 async function refreshSessions() {

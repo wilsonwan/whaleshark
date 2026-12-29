@@ -18,6 +18,7 @@ interface Part {
   machine: Machine;
   pending?: boolean;
   report?: Report;
+  keepGrid?: boolean;
   previousRows?: boolean;
   dates?: number[];
   readings?: Reading[];
@@ -89,7 +90,11 @@ function watch(
           }
           const answer = report && { report, dates, truncated, previousRows };
           if (answer && !error) memory.keep(machine, period, answer);
-          publish({ machine, ...answer, pending: more, error, unsupported });
+          const keepGrid =
+            report?.scanning &&
+            !report.totals.turns &&
+            !!(previous?.totals.turns || prior.keepGrid);
+          publish({ machine, ...answer, pending: more, keepGrid, error, unsupported });
           if (!more) timer = setTimeout(read, report?.scanning ? 1500 : reportDelay);
         },
         valid,
@@ -164,7 +169,11 @@ function start(view: View, last?: Dashboard): Dashboard {
     const initial: Part = { machine, pending: true };
     if (answer && "agents" in answer)
       initial.readings = answer.agents.map((entry) => reading(machine, entry, true));
-    else if (answer) Object.assign(initial, answer);
+    else if (answer) {
+      Object.assign(initial, answer);
+      if (answer.report.scanning)
+        initial.keepGrid = last?.parts.some((p) => p.report === answer.report && p.keepGrid);
+    }
     requests.push(initial);
     return initial;
   });

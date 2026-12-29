@@ -74,7 +74,8 @@ export const UsagePanel = memo(function UsagePanel({
       waitingPlans.some((r) => r.machine === part.machine.id),
   );
   const waiting = held || waitingFor.length > 0;
-  const filled = !held && (limits ? plans.length > 0 : parts.some((p) => p.report?.totals.turns));
+  const filled =
+    !held && (limits ? plans.length > 0 : parts.some((p) => p.report?.totals.turns || p.keepGrid));
   const missing = !machines.length || selected > machines.length;
   const unread = missing || failures.length > 0 || errors.length > 0;
   const empty =
