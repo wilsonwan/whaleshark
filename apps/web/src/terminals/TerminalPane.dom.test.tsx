@@ -20,6 +20,7 @@ import { showToolsTab } from "../shell";
 import { restoreRealTimers } from "../test/timers";
 import { useFastClock } from "../test/fast-clock";
 import { layOutTabs } from "../test/tab-widths";
+import tokens from "../theme/tokens.css?raw";
 
 beforeAll(() => import("./Screen"));
 beforeEach(useFastClock);
@@ -1046,6 +1047,28 @@ test("a late command exit removes the offer to run it again", async () => {
   });
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   expect(screen.queryByText(/Timed out/)).toBeNull();
+});
+
+test("an open terminal follows the code font and the matching font of a preset", async ({
+  onTestFinished,
+}) => {
+  const sheet = document.createElement("style");
+  sheet.textContent = tokens + ".font-code { font-family: var(--font-mono) }";
+  document.head.append(sheet);
+  onTestFinished(() => sheet.remove());
+  const { Terminal } = await import("@xterm/xterm");
+  const opened = vi.spyOn(Terminal.prototype, "open");
+  const { user } = await start();
+  await user.click(toggle());
+  await ready();
+  const terminal = opened.mock.contexts[0] as InstanceType<typeof Terminal>;
+  expect(terminal.options.fontFamily).toContain("Geist Mono Variable");
+  act(() => writeSavedSetting("font", "inter"));
+  expect(terminal.options.fontFamily).toContain("JetBrains Mono Variable");
+  act(() => writeSavedSetting("codeFont", "geist-mono"));
+  expect(terminal.options.fontFamily).toContain("Geist Mono Variable");
+  act(() => writeSavedSetting("codeFont", "system"));
+  expect(terminal.options.fontFamily).toBe("ui-monospace, monospace");
 });
 
 test("an open terminal follows both schemes and uses built-in contrast", async () => {

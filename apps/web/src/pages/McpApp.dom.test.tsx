@@ -411,6 +411,10 @@ test("the app gets the host palette, radii and fonts even when the scheme stays 
   await waitFor(() =>
     expect(send.mock.calls.at(-1)![0].params?.styles?.css?.fonts).toContain("@font-face"),
   );
+  const css: string = send.mock.calls.at(-1)![0].params.styles.css.fonts;
+  expect(css.match(/font-family:"Inter Variable"/g)).toHaveLength(2);
+  expect(css.match(/src:url\(data:font\/woff2;base64,/g)).toHaveLength(2);
+  expect(css.match(/unicode-range:U\+/g)).toHaveLength(2);
   act(() => writeSavedSetting("theme.light", "Paper"));
   expect(send.mock.calls.at(-1)![0]).toMatchObject({
     method: "ui/notifications/host-context-changed",

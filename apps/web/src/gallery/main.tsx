@@ -2,7 +2,7 @@ import "../jitless";
 import { createRoot } from "react-dom/client";
 import { initAppearance } from "../theme";
 import { GalleryApp } from "./GalleryApp";
-import "../style.css";
+import "../styles";
 
 initAppearance();
 const root = document.getElementById("root");

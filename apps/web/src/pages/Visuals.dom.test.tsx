@@ -14,7 +14,8 @@ import { renderApp, setWindowSize } from "../test/app";
 import { friends, missionId } from "../test/missions";
 import { openSession } from "../test/git";
 import { project, session } from "../test/sessions";
-import type { PageEvent, PageKey, PageStatus } from "./desktop";
+import tokens from "../theme/tokens.css?raw";
+import type { DesktopPages, PageEvent, PageKey, PageStatus } from "./desktop";
 import { maxBeside, maxLive } from "./visuals";
 
 beforeEach(useFastClock);
@@ -49,7 +50,7 @@ function fakePages() {
     open: vi.fn<(key: PageKey) => void>(),
     close: vi.fn<(key: PageKey) => void>(),
     whole: vi.fn<(key: PageKey, whole: boolean) => void>(),
-    style: vi.fn(),
+    style: vi.fn<DesktopPages["style"]>(),
     shortcuts: vi.fn(),
     capture: vi.fn(),
     element: vi.fn(),
@@ -606,12 +607,44 @@ test("a change of the app's look reaches pages at once, without a new load", asy
   const { loaded, show, desktop } = await setup();
   await loaded(1);
   await show();
-  const schemes = () =>
-    desktop.style.mock.calls.at(-1)!.map((style) => (style as { scheme: string }).scheme);
+  const schemes = () => desktop.style.mock.calls.at(-1)!.map((style) => style.scheme);
   act(() => writeSavedSetting("theme", "dark"));
   expect(schemes()).toEqual(["dark", "light"]);
   act(() => writeSavedSetting("theme", "light"));
   expect(schemes()).toEqual(["light", "dark"]);
+  expect(desktop.open).toHaveBeenCalledOnce();
+});
+
+test("a page gets both local subsets of each chosen font and drops them for system fonts", async ({
+  onTestFinished,
+}) => {
+  const sheet = document.createElement("style");
+  sheet.textContent = tokens;
+  document.head.append(sheet);
+  onTestFinished(() => sheet.remove());
+  const { loaded, desktop } = await setup();
+  await loaded(1);
+  const families = async () => {
+    await act(() => vi.dynamicImportSettled());
+    return desktop.style.mock.calls.at(-1)![0].faces.map((face) => face.family);
+  };
+  expect(await families()).toEqual([
+    "Geist Variable",
+    "Geist Variable",
+    "Geist Mono Variable",
+    "Geist Mono Variable",
+  ]);
+  act(() => writeSavedSetting("codeFont", "jetbrains-mono"));
+  expect(await families()).toEqual([
+    "Geist Variable",
+    "Geist Variable",
+    "JetBrains Mono Variable",
+    "JetBrains Mono Variable",
+  ]);
+  act(() => writeSavedSetting("font", "system"));
+  expect(await families()).toEqual(["JetBrains Mono Variable", "JetBrains Mono Variable"]);
+  act(() => writeSavedSetting("codeFont", "system"));
+  expect(await families()).toEqual([]);
   expect(desktop.open).toHaveBeenCalledOnce();
 });
 
