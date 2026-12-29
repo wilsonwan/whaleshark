@@ -2094,7 +2094,7 @@ describe("the browser microphone", () => {
   });
 
   function stubDevices(enumerateDevices: () => Promise<{ kind: string; deviceId: string }[]>) {
-    const opened = vi.fn(async (_constraints: { audio: { deviceId?: { ideal: string } } }) => ({
+    const opened = vi.fn(async (_constraints: { audio: { deviceId?: { exact: string } } }) => ({
       active: true,
       getTracks: () => [{ stop: () => {} }],
     }));
@@ -2103,7 +2103,7 @@ describe("the browser microphone", () => {
     stubAudio({});
     const start = async (devices: string[], signal = new AbortController().signal) => {
       await browserMicrophone.start(devices, vi.fn(), vi.fn(), signal);
-      return opened.mock.calls.at(-1)?.[0].audio.deviceId?.ideal;
+      return opened.mock.calls.at(-1)?.[0].audio.deviceId?.exact;
     };
     return { ask, opened, start };
   }
@@ -2129,6 +2129,27 @@ describe("the browser microphone", () => {
     expect(ask).not.toHaveBeenCalled();
     expect(await start(["headset", "desk"])).toBe("headset");
     expect(ask).toHaveBeenCalledOnce();
+  });
+
+  test("the recorder opens the system's default when the microphone is gone, and nothing once it is aborted", async () => {
+    const { opened, start } = stubDevices(async () => []);
+    const gone = Object.assign(new Error("Gone"), { name: "OverconstrainedError" });
+    opened.mockRejectedValueOnce(gone);
+    expect(await start(["headset", "desk"])).toBeUndefined();
+    expect(opened.mock.calls.map(([{ audio }]) => audio.deviceId)).toEqual([
+      { exact: "headset" },
+      undefined,
+    ]);
+    const controller = new AbortController();
+    opened.mockImplementationOnce(async () => {
+      controller.abort();
+      throw gone;
+    });
+    await expect(start(["headset"], controller.signal)).rejects.toThrow();
+    expect(opened).toHaveBeenCalledTimes(3);
+    opened.mockRejectedValueOnce(new DOMException("No", "NotAllowedError"));
+    await expect(start(["headset"])).rejects.toThrow("No");
+    expect(opened).toHaveBeenCalledTimes(4);
   });
 
   test("the recorder opens nothing when it is aborted while it asks", async () => {
@@ -2193,7 +2214,7 @@ describe("the browser microphone", () => {
           echoCancellation: cancelEcho,
           noiseSuppression: cancelEcho,
           autoGainControl: false,
-          deviceId: { ideal: "usb" },
+          deviceId: { exact: "usb" },
         },
       });
       expect(stop).toHaveBeenCalledOnce();

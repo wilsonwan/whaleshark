@@ -39,6 +39,24 @@ async function chooseDevice(devices: readonly string[]) {
   );
 }
 
+/** The stream of the device, or of the system's default when the device is gone or not given. */
+async function openStream(
+  device: string | undefined,
+  constraints: MediaTrackConstraints,
+  signal: AbortSignal,
+) {
+  const media = navigator.mediaDevices;
+  if (!device) return media.getUserMedia({ audio: constraints });
+  try {
+    // Chromium 156 and 159 open the system's default for an `ideal` id, even when it is connected.
+    return await media.getUserMedia({ audio: { ...constraints, deviceId: { exact: device } } });
+  } catch (error) {
+    if ((error as Partial<Error>)?.name !== "OverconstrainedError") throw error;
+    signal.throwIfAborted();
+    return media.getUserMedia({ audio: constraints });
+  }
+}
+
 export const browserMicrophone: Microphone = {
   async inputs() {
     const devices = (await navigator.mediaDevices?.enumerateDevices()) ?? [];
@@ -54,15 +72,13 @@ export const browserMicrophone: Microphone = {
     if (!navigator.mediaDevices) throw new DOMException("Unavailable", "NotFoundError");
     const device = await chooseDevice(devices);
     signal.throwIfAborted();
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        channelCount: 1,
-        echoCancellation: cancelEcho,
-        noiseSuppression: cancelEcho,
-        autoGainControl: false,
-        ...(device && { deviceId: { ideal: device } }),
-      },
-    });
+    const constraints = {
+      channelCount: 1,
+      echoCancellation: cancelEcho,
+      noiseSuppression: cancelEcho,
+      autoGainControl: false,
+    };
+    const stream = await openStream(device, constraints, signal);
     let context: AudioContext | undefined;
     const tracks = stream.getTracks();
     const release = () => {
