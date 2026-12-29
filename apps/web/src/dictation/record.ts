@@ -7,8 +7,8 @@ import {
 } from "@whaleshark/protocol";
 import { appFailures, type Failure } from "../sessions";
 import type { Microphone } from "./microphone";
+import { microphoneIds } from "./microphones";
 import type { DictationEvent, DictationSource, WordList } from "./source";
-import { readSavedSetting } from "../saved-settings/store";
 
 export interface Recording {
   finish: () => void;
@@ -74,7 +74,7 @@ export function dictationParams(
 
 const blocked =
   "The microphone is blocked. Allow it in the system's privacy settings and try again.";
-const stopped = "The microphone stopped.";
+export const microphoneStopped = "The microphone stopped.";
 const maxHeldSamples = 30 * dictationSampleRate;
 /** The most pieces of sound on their way to the server at once. */
 export const maxInFlight = 10;
@@ -98,7 +98,7 @@ export async function microphoneFailure(
     return "Windows blocks the microphone for desktop apps. Turn on Settings, Privacy & security, Microphone, Let desktop apps access your microphone.";
   if (name === "NotAllowedError" || name === "SecurityError") return blocked;
   if (name === "NotFoundError") return "No microphone found.";
-  return stopped;
+  return microphoneStopped;
 }
 
 export const busyMessage = (machine: string) => `Dictation is in use on ${machine}`;
@@ -241,16 +241,16 @@ export function record(source: DictationSource, capture: Capture): Recording {
           pump();
         }
       },
-      () => cancel(stopped),
+      () => cancel(microphoneStopped),
     );
   }
 
   async function start() {
     try {
       const release = await (capture.microphone ?? source.microphone).start(
-        readSavedSetting("dictation.microphone"),
+        microphoneIds(),
         chunk,
-        () => finish(stopped),
+        () => finish(microphoneStopped),
         abort.signal,
       );
       if (abort.signal.aborted) {

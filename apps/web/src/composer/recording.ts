@@ -2,7 +2,7 @@ import { maxAudioBytes } from "@whaleshark/protocol";
 import { useEffect } from "react";
 import { begin } from "../update/current";
 import type { Microphone } from "../dictation/microphone";
-import { recordingsTurnedOn } from "../dictation";
+import { microphoneIds, recordingsTurnedOn } from "../dictation";
 import { microphoneFailure } from "../dictation/record";
 import type { DictationSource } from "../dictation/source";
 import { sampleRateHz } from "../dictation/pcm";
@@ -13,7 +13,6 @@ import type { SpeechTarget } from "../dictation/place";
 import { activeRecording, dictate, micBusy } from "./dictate";
 import { boxInFront, draftInFrontIn, startInBox } from "./ongoing";
 import { machineOf, type Chip, type Clip, type Draft } from "./drafts";
-import { readSavedSetting } from "../saved-settings/store";
 
 export const recordingName = "Recording.wav";
 const nothingRecorded = "Nothing was recorded, so nothing was sent.";
@@ -199,7 +198,7 @@ export function recordClip(
     dictation: { kind: "recording", since: Date.now(), stop, cancel, ...(moved && { moved }) },
   });
   void voice.microphone
-    .start(readSavedSetting("dictation.microphone"), chunk, () => stop(), abort.signal)
+    .start(microphoneIds(), chunk, () => stop(), abort.signal)
     .then(
       (stopMicrophone) => {
         if (phase === "closed") {

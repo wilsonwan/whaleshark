@@ -22,6 +22,22 @@ export { movedSpeech, recordingsTurnedOn } from "./moved";
 export { DictationTerms } from "./DictationTerms";
 export type { Microphone } from "./microphone";
 export {
+  type MicrophoneTest,
+  type MicrophoneTestState,
+  startMicrophoneTest,
+} from "./microphone-test";
+export {
+  addMicrophone,
+  maxMicrophones,
+  microphoneIds,
+  moveMicrophone,
+  removeMicrophone,
+  renameMicrophones,
+  type SavedMicrophone,
+  usedMicrophone,
+  useMicrophones,
+} from "./microphones";
+export {
   chooseSpeech,
   cloudReady,
   missingForCloud,

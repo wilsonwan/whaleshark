@@ -1,11 +1,11 @@
 import { errorCode, type Params } from "@whaleshark/protocol";
+import { microphoneIds } from "../dictation";
 import type { Microphone } from "../dictation/microphone";
 import { busyMessage, encodePcm, maxInFlight, microphoneFailure } from "../dictation/record";
 import type { DictationEvent, DictationSource } from "../dictation/source";
 import { type Player, type VoiceRequest } from "../read-aloud";
 import type { Ears, Mouth, Said, Transcriber, Transcription } from "./conversation";
 import type { Failure } from "../sessions";
-import { readSavedSetting } from "../saved-settings/store";
 
 /** The microphone with the browser engine's echo cancellation. */
 export function microphoneEars(
@@ -17,13 +17,7 @@ export function microphoneEars(
       const abort = new AbortController();
       let stop: () => Promise<void>;
       try {
-        stop = await microphone.start(
-          readSavedSetting("dictation.microphone"),
-          chunk,
-          lost,
-          abort.signal,
-          true,
-        );
+        stop = await microphone.start(microphoneIds(), chunk, lost, abort.signal, true);
       } catch (error) {
         throw new Error(await microphoneFailure(source, error));
       }

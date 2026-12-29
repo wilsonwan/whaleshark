@@ -48,8 +48,9 @@ export function createSoundFeed(): SoundFeed & { hear: (pcm: Int16Array) => void
   };
 }
 
+export const silentLine = "No sound from the microphone. Is it muted?";
 const unheardLines = {
-  silent: "No sound from the microphone. Is it muted?",
+  silent: silentLine,
   quiet: "Nothing heard. Check the microphone.",
 } as const;
 
