@@ -89,6 +89,8 @@ internal class MissionThread(
     val asks: List<MissionAsk>,
     /** Null for a thread at rest that the server does not list any more. */
     private val listed: EntityData.MissionThread?,
+    /** The other computer that it runs on, or null for one that runs here. */
+    val on: ThreadElsewhere? = null,
     /** Whether a pause cut off its own session, which did nothing since. */
     private val isCutOff: Boolean = false,
     inArchive: Boolean = false,
@@ -112,9 +114,6 @@ internal class MissionThread(
     private val failed = session?.state == SessionState.ERROR && !stopsAtLimit
     private val queues =
         session != null && session.state != SessionState.STOPPED && (session.queue?.count ?: 0) > 0
-
-    /** The other computer that it runs on, or null for one that runs here. */
-    val on = if (listed != null) listed.on else part.on
 
     private val isPutAway =
         if (own != null) session == null || session.archivedAt != null else on != null && inArchive
@@ -270,8 +269,9 @@ internal fun missionThreads(detail: MissionDetail, directory: DirectorySnapshot)
         detail.asks.groupBy { ask -> ask.part?.takeIf { it in parts } ?: partOf[ask.session] }
     val threads =
         detail.parts.map { part ->
-            val sessions = byPart[part.id].orEmpty()
             val listed = directory.threadOf(mission, part.id)
+            val on = if (listed != null) listed.on else part.on
+            val sessions = if (on == null) byPart[part.id].orEmpty() else emptyList()
             val own = if (listed != null) listed.session else part.session ?: sessions.own()?.id
             val session = own?.let(directory::session)?.data as? EntityData.Session
             MissionThread(
@@ -281,7 +281,8 @@ internal fun missionThreads(detail: MissionDetail, directory: DirectorySnapshot)
                 sessions,
                 asks[part.id].orEmpty(),
                 listed,
-                own in cutOff || listed?.on?.let { on -> cutOff.any(on::isSession) } == true,
+                on,
+                own in cutOff || on?.let { cutOff.any(it::isSession) } == true,
                 detail.mission.archivedAt != null,
             )
         }

@@ -204,6 +204,7 @@ class ThreadLinesTest : ProjectChatFixture() {
         go("projects-archived", "project-${id("shop")}")
         assertEquals("Started the thread The cart, working", heard("cart"))
         assertEquals("Started the thread The payment page, archived, On Desk", heard("pay"))
+        threadLine("pay").assertHasNoClickAction()
         assertEquals(1, fake.reads())
         gone("first-threads")
     }

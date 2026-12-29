@@ -503,6 +503,12 @@ class MissionThreadsTest {
         assertEquals("On Desk", there.line()?.words)
         assertEquals(SUGGESTED, never.group)
         assertEquals(IDLE, thread(ran).group)
+
+        val local = own(works(SessionState.WORKING))
+        val fromPlan = missionThreads(archived, snapshot(local)).threads.first()
+        assertEquals(ARCHIVED, fromPlan.group)
+        assertNull(fromPlan.own)
+        assertEquals(IDLE, thread(ran, local).group)
     }
 
     @Test
