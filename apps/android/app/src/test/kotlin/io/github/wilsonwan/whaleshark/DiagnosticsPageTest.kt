@@ -504,10 +504,56 @@ class DiagnosticsPageTest : ShellFixture() {
 
     @Test
     fun thePageIsFoundByWhatAPersonWouldType() {
-        for (word in listOf("slow", "log", "errors", "telemetry", "performance")) assertTrue(
+        for (word in
+            listOf(
+                "slow",
+                "log",
+                "errors",
+                "telemetry",
+                "performance",
+                "crash",
+                "closed",
+            )) assertTrue(
             word,
             settingsMatches(word).any { it.id == "diagnostics" },
         )
+    }
+
+    @Test
+    fun thisPhoneSaysThatTheAppDidNotCloseByItself() = runTest {
+        open("desk" to computer())
+        compose.onNodeWithText("This phone").assertExists()
+        tag("diagnostics-not-closed")
+            .assertTextEquals("The app did not close by itself in the last seven days.")
+        tag("diagnostics-closing").assertDoesNotExist()
+    }
+
+    @Test
+    fun aReportIsReadAndMarkedWithoutAnyConnection() {
+        closedByItself(app)
+        openSettings("diagnostics")
+        compose.onNodeWithText("Add a connection to see what was slow or failed.").assertExists()
+        tag("diagnostics-closing").performScrollTo().assertTextContains("Why the app closed")
+        tap("diagnostics-closing")
+        awaitTag("closing")
+        compose.waitUntil(10_000) { app.closing.report?.seen == true }
+        systemBack()
+        awaitTag("diagnostics-closing")
+    }
+
+    @Test
+    fun theReportDoesNotDependOnWhatIsChosen() = runTest {
+        val desk = computer()
+        val held = desk.hold("record.report")
+        closedByItself(app)
+        open("desk" to desk, "shelf" to computer())
+        tag("diagnostics-closing").assertExists()
+        held.complete(Unit)
+        tap("range-day")
+        tap("choose-connection")
+        tap("connection-shelf")
+        flush()
+        tag("diagnostics-closing").assertExists()
     }
 
     @Test

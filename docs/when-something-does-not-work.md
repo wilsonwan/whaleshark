@@ -119,6 +119,17 @@ the command, and leave out the `~/`.
 
 To let someone else look, [make a file to pass on](what-stays-private.md#a-file-to-pass-on).
 
+## When the phone app closed by itself
+
+Open it again. A line above your sessions says that it closed and when. Press **See why** to read the
+reason, also without any connection. From there you can copy or share the report.
+
+To find it later, open **Settings**, then **Diagnostics**, then **Why the app closed**. The phone keeps
+only the last report, for seven days, and [sends it nowhere](what-stays-private.md). Read it before you
+pass it on: a message in it can quote something that was open in the app.
+
+There is no line after you closed or stopped the app yourself, or after an update.
+
 ## Report a problem
 
 1. On the desktop, choose **Help**, then **Report a problem…**. On the phone, open **Settings**, then
