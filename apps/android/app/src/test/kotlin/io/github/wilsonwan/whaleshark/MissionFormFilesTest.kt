@@ -168,6 +168,24 @@ class MissionFormFilesTest : LibraryFixture() {
     }
 
     @Test
+    fun readingTheFullNameAndTheActionKeepsTheFile() = runTest {
+        form()
+        val name = "the-colour-of-the-tea-timer-on-the-first-page.md"
+        choose(picked.files(name))
+        untilRow(name)
+        compose.onNodeWithText(name).reach().performClick()
+        compose.onAllNodesWithText(name).assertCountEquals(2)
+        compose.mainClock.advanceTimeBy(6000)
+        compose.onAllNodesWithText(name).assertCountEquals(1)
+        hold("project-file-out-$name")
+        compose.onNodeWithText("Take out $name").assertIsDisplayed()
+        tag("project-file-$name").assertExists()
+        press("project-file-out-$name")
+        tag("project-file-$name").assertDoesNotExist()
+        tag("project-context").assertIsFocused()
+    }
+
+    @Test
     fun hiddenCharactersAreNamedInTheLabelToo() = runTest {
         form()
         val name = "guide\u202Etxt"

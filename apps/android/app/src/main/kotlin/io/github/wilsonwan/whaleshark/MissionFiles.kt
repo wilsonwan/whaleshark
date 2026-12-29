@@ -1,6 +1,9 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,36 +16,42 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Text
-import androidx.compose.material3.TooltipAnchorPosition
-import androidx.compose.material3.TooltipBox
-import androidx.compose.material3.TooltipDefaults
-import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.PopupProperties
 import io.github.wilsonwan.whaleshark.theme.LineIcons
+import kotlinx.coroutines.delay
 
 internal const val TAKES_NO_FILES =
     "The Whaleshark on this computer is too old to keep files. Take them out, or choose another computer."
 
 private const val ROWS_SHOWN = 8
 private const val REFUSALS_SHOWN = 5
+private const val TIP_MS = 3000L
 private val rowHeight = 56.dp
 
 private fun leftOutWords(count: Int) =
@@ -130,20 +139,60 @@ internal fun FileProblems(files: MissionDraftFiles, takes: Boolean, refused: Mis
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FileTip(label: String, content: @Composable () -> Unit) =
-    TooltipBox(
-        positionProvider =
-            TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
-        tooltip = {
-            PlainTooltip {
-                FileWords(label, MaterialTheme.typography.bodySmall, lines = Int.MAX_VALUE)
+private fun FileTip(
+    label: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    takeOut: (() -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
+    var open by remember(label) { mutableStateOf(false) }
+    val interactions = remember { MutableInteractionSource() }
+    val hovered by interactions.collectIsHoveredAsState()
+    val show = { open = true }
+    Box(
+        modifier.combinedClickable(
+            enabled = enabled,
+            role = Role.Button,
+            onLongClick = show,
+            interactionSource = interactions,
+            onClick = takeOut ?: show,
+        ),
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
+        if (open) {
+            val duration =
+                LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(
+                    TIP_MS,
+                    containsText = true,
+                ) ?: TIP_MS
+            LaunchedEffect(duration) {
+                delay(duration)
+                open = false
             }
-        },
-        state = rememberTooltipState(),
-        content = content,
-    )
+        }
+        if (open || hovered) {
+            val colors = MaterialTheme.colorScheme
+            DropdownMenu(
+                expanded = true,
+                onDismissRequest = { open = false },
+                properties = PopupProperties(focusable = false),
+                shape = MaterialTheme.shapes.extraSmall,
+                containerColor = colors.inverseSurface,
+            ) {
+                FileWords(
+                    label,
+                    MaterialTheme.typography.bodySmall,
+                    Modifier.padding(horizontal = 12.dp),
+                    color = colors.inverseOnSurface,
+                    lines = Int.MAX_VALUE,
+                )
+            }
+        }
+    }
+}
 
 @Composable
 private fun FileInForm(row: DraftRow, enabled: Boolean, takeOut: () -> Unit) {
@@ -171,13 +220,19 @@ private fun FileInForm(row: DraftRow, enabled: Boolean, takeOut: () -> Unit) {
             if (row.leftOut > 0) QuietWords(leftOutWords(row.leftOut))
         }
         val label = "Take out ${row.name}"
-        FileTip(label) {
-            IconAction(
+        FileTip(
+            label,
+            Modifier.size(touchTarget).clip(CircleShape).testTag("project-file-out-${row.name}"),
+            enabled,
+            takeOut,
+        ) {
+            Icon(
                 LineIcons.x,
                 remember(label) { revealHidden(label.oneLine()).text },
-                "project-file-out-${row.name}",
-                enabled = enabled,
-                onClick = takeOut,
+                Modifier.size(iconSize),
+                tint =
+                    if (enabled) LocalContentColor.current
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
