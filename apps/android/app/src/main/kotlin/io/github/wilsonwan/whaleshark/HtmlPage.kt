@@ -1,0 +1,123 @@
+package io.github.wilsonwan.whaleshark
+
+import android.graphics.Color
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.withContext
+
+private class HtmlText(val bytes: ByteArray, val leftOut: Boolean)
+
+/**
+ * An HTML file as a page that runs no script and reaches nothing. It is [side] wider than its place
+ * on both sides. When the file changes, the page is drawn again from its top.
+ */
+@Composable
+internal fun HtmlPage(files: SessionFiles, book: FileBook, side: Dp) {
+    val connection = files.pictures.connection
+    LaunchedEffect(book.changed, files.visible, connection) { if (book.changed) files.reload() }
+    LaunchedEffect(book.revision, files.loading) { files.nextPage() }
+    if (!book.whole || book.changed) return
+    val worker = files.machine.worker
+    val text =
+        produceState<HtmlText?>(null, book) {
+                val html = book.contents.toString().removePrefix("\uFEFF")
+                value =
+                    withContext(worker) {
+                        HtmlText(html.encodeToByteArray(), hasPartsLeftOut(html))
+                    }
+            }
+            .value
+    var attempt by remember { mutableIntStateOf(0) }
+    var stop by remember { mutableStateOf<PageStop?>(null) }
+    var lost by remember { mutableStateOf(false) }
+    // Android ends the process of a page that nobody sees when it needs the memory.
+    LaunchedEffect(lost, files.visible) {
+        if (lost && files.visible) {
+            lost = false
+            attempt++
+        }
+    }
+    Column(Modifier.fillMaxSize()) {
+        if (text?.leftOut == true)
+            Caption(
+                "Scripts and linked files are left out.",
+                Modifier.padding(bottom = 8.dp).testTag("page-left-out"),
+            )
+        when {
+            stop == PageStop.UPDATE -> Text("Update Android System WebView to see this page.")
+            stop != null -> {
+                Text("This page could not be shown.")
+                Action("Try again", "page-retry") {
+                    stop = null
+                    attempt++
+                }
+            }
+            text == null || lost -> Loading()
+            else ->
+                key(attempt) {
+                    StillPage(
+                        text.bytes,
+                        "Page ${fileLabel(book.path).text}",
+                        Modifier.weight(1f).bleed(side),
+                    ) {
+                        if (it == PageStop.GONE && !files.visible) lost = true else stop = it
+                    }
+                }
+        }
+    }
+}
+
+@Composable
+private fun Loading(modifier: Modifier = Modifier) =
+    Caption("Loading…", modifier.padding(8.dp).testTag("page-loading"))
+
+/** A page is made for white paper, so it is told that the scheme is light. */
+@Composable
+private fun StillPage(
+    bytes: ByteArray,
+    name: String,
+    modifier: Modifier,
+    stopped: (PageStop) -> Unit,
+) {
+    val context = LocalContext.current
+    val frame = remember {
+        PageFrame(context.themed(dark = false)).apply {
+            whole = true
+            setBackgroundColor(Color.WHITE)
+        }
+    }
+    val zoom = visualZoom(LocalDensity.current)
+    var ready by remember { mutableStateOf(false) }
+    DisposableEffect(frame) {
+        frame.finished = { ready = true }
+        frame.load(bytes, { true }, stopped, scripts = false)
+        onDispose { frame.release() }
+    }
+    Box(modifier) {
+        AndroidView(
+            { frame },
+            Modifier.fillMaxSize()
+                .alpha(if (ready) 1f else 0f)
+                .semantics {
+                    contentDescription = name
+                    isTraversalGroup = true
+                }
+                .testTag("file-page"),
+        ) {
+            it.textZoom = zoom
+        }
+        if (!ready) Loading(Modifier.padding(horizontal = 12.dp))
+    }
+}

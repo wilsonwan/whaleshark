@@ -189,7 +189,9 @@ internal fun HeaderSurface(
     }
 }
 
-/** The [state] is also a dot on the button. */
+/**
+ * The [state] is also a dot on the button. A [muted] one looks disabled, but says why if pressed.
+ */
 @Composable
 internal fun RoundAction(
     icon: ImageVector,
@@ -199,6 +201,7 @@ internal fun RoundAction(
     enabled: Boolean = true,
     active: Boolean = false,
     state: String? = null,
+    muted: Boolean = false,
     shape: Shape = CircleShape,
     focus: FocusRequester? = null,
     onClick: () -> Unit,
@@ -220,7 +223,7 @@ internal fun RoundAction(
             shape,
             if (active) colors.primaryContainer else fillColor(),
             when {
-                !enabled -> colors.onSurfaceVariant
+                !enabled || muted -> colors.onSurfaceVariant
                 active -> colors.primary
                 else -> colors.onSurface
             },

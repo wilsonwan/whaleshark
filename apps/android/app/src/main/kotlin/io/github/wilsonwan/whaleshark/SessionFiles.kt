@@ -8,6 +8,7 @@ import io.github.wilsonwan.whaleshark.sessions.SessionResult.*
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 
 internal fun searchInput(previous: String, value: String): String =
     if ('\u0000' in value) previous
@@ -167,7 +168,9 @@ internal class SessionFiles(
     val opensFirst
         get() = first != null && book == null
 
-    private var visible = false
+    var visible by mutableStateOf(false)
+        private set
+
     private var source: Connected? = null
     private var task: Job? = null
     private val requests = machine.fileRequests
@@ -383,6 +386,21 @@ internal class SessionFiles(
 
     fun nextPage() {
         if (!loading && failure == null && book?.next != null) read(false)
+    }
+
+    /**
+     * The whole text of [file] once the rest of it is read, or null when that does not work out.
+     */
+    suspend fun whole(file: FileBook): String? {
+        while (file === book && !file.whole && file.next != null && failure == null) {
+            val from = file.next
+            val starts = !loading
+            nextPage()
+            snapshotFlow { loading }.first { !it }
+            if (starts && file.next == from) return null
+        }
+        return if (file === book && file.whole) file.contents.toString().removePrefix("\uFEFF")
+        else null
     }
 
     private fun read(check: Boolean, opening: FileBook? = null) {

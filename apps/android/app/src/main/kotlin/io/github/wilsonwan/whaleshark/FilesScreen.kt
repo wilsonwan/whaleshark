@@ -24,6 +24,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.theme.LineIcons
+import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 
 internal fun fileLabel(text: String) =
     revealHidden(
@@ -130,6 +131,8 @@ internal fun FilesRoute(
     }
 }
 
+private val filesSide = 12.dp
+
 @Composable
 internal fun FilesScreen(
     files: SessionFiles,
@@ -144,6 +147,7 @@ internal fun FilesScreen(
     val back = { if (!files.back()) close() }
     BackHandler(book != null || files.returning != null || files.searching) { back() }
     val context = LocalContext.current
+    val contents = book?.let { key(it) { rememberContentsCopy(files, it) } }
     val opened = book?.path ?: (files.returning ?: files.first)?.path
     Page(
         opened?.let { fileLabel(it.substringAfterLast('/')).text } ?: "Files",
@@ -157,7 +161,8 @@ internal fun FilesScreen(
                             .getSystemService(ClipboardManager::class.java)
                             .setPrimaryClip(ClipData.newPlainText("Path", it.path))
                     }
-                }
+                },
+                contents?.action(large = !book.fitsInMemory),
             ),
         detail = {
             Text(
@@ -173,10 +178,11 @@ internal fun FilesScreen(
         },
     ) {
         Column(
-            Modifier.padding(horizontal = 12.dp)
+            Modifier.padding(horizontal = filesSide)
                 .padding(top = if (opened != null) cornerRoom() else 12.dp)
         ) {
             if (opened == null) FileField(files)
+            contents?.Problem()
             files.failure?.let {
                 Column(Modifier.padding(8.dp)) {
                     MessageLine(files.message(it))
@@ -224,7 +230,7 @@ private fun FileLines(files: SessionFiles, book: FileBook) {
         files.line = { if (shown == null) state.firstVisibleItemIndex + 1L else null }
         onDispose { files.line = { null } }
     }
-    if (book.changed) {
+    if (book.changed && shown != FileView.Html) {
         Text("This file changed on disk.")
         Action("Reload", "file-reload") { files.reload() }
     }
@@ -240,6 +246,7 @@ private fun FileLines(files: SessionFiles, book: FileBook) {
         }
         return
     }
+    if (shown == FileView.Html) return HtmlPage(files, book, filesSide)
     if (shown != null && shown != FileView.Svg) return ShownText(files, book, shown)
     if (book.kind != ContentKind.TEXT || shown == FileView.Svg) {
         val notice =
@@ -275,6 +282,8 @@ private fun FileLines(files: SessionFiles, book: FileBook) {
         }
         return
     }
+    LaunchedEffect(book) { book.colours.follow(files.machine.worker) }
+    if (book.colours.tooLarge) Caption("This file is too large for colours.")
     if (book.beyond) Text("This line is beyond what can be shown on the phone.")
     if (book.clipped)
         Text("The rest of this file (${fileSize(book.size)}) is not shown on the phone.")
@@ -293,6 +302,7 @@ private fun FileLines(files: SessionFiles, book: FileBook) {
             .collect { if (it) files.nextPage() }
     }
     val revision = book.revision
+    val palette = LocalWhalesharkColors.current
     val digits = book.lines.toString().length
     val complete = book.quotable && !files.loading && files.failure == null
     val content: @Composable () -> Unit = {
@@ -315,11 +325,20 @@ private fun FileLines(files: SessionFiles, book: FileBook) {
                         )
                     }
                     if (complete) DisableSelection(label) else label()
+                    val inked = book.colours.lines.getOrNull(index).orEmpty()
                     Text(
-                        remember(index, revision) {
+                        remember(index, revision, inked, palette) {
+                            val code = buildAnnotatedString {
+                                append(book.line(index))
+                                for ((start, end, ink) in inked) addStyle(
+                                    SpanStyle(palette[ink.token]),
+                                    start,
+                                    end,
+                                )
+                            }
                             buildAnnotatedString {
                                 pushStringAnnotation("line", number.toString())
-                                append(revealHidden(book.line(index)))
+                                append(markedText(code))
                                 pop()
                             }
                         },
