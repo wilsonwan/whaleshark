@@ -305,7 +305,7 @@ On a computer, the [project pane](#the-project-pane) beside the chat shows how t
 your phone, press **Overview** above the chat. That button also shows how many things need you.
 
 - **Threads**: the work of the project. Each thread is one subject with its own session. On a
-  computer, the goal and how many parts are done stand at the top, and then come the
+  computer, the goal and how many threads are done stand at the top, and then come the
   [threads by their state](#threads). A question about no thread has a line between them, which leads
   to its card in the chat. While there is no chat yet, everything can be answered there.
 - **Context**: what every thread can use: the beginning of your rules, and below it the

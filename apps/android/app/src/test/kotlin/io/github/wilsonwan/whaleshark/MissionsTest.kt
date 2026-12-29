@@ -885,7 +885,7 @@ class MissionsTest : ShellFixture() {
         overview()
         go("overview-RULES")
         compose.onNodeWithText("People can order in the new shop.").assertExists()
-        tag("project-progress").assertTextEquals("1 of 3 parts done")
+        tag("project-progress").assertTextEquals("1 of 3 threads done")
         above("project-progress", "text-rules")
     }
 

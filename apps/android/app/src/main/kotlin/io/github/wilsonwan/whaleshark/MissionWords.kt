@@ -29,7 +29,7 @@ internal fun waiting(since: Long, now: Long) =
     lasting(now - since).let { if (now - since < MINUTE) it else "waiting $it" }
 
 internal fun progressWords(done: Long, total: Long) =
-    if (total == 0L) "No parts yet" else "$done of ${counted(total, "part")} done"
+    if (total == 0L) "No threads yet" else "$done of ${counted(total, "thread")} done"
 
 /** Null while it goes on. */
 internal val EntityData.Mission.end
