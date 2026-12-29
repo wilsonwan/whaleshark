@@ -11,6 +11,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -31,6 +32,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.MissionColor
 import io.github.wilsonwan.whaleshark.protocol.MissionLimits
 
 /** What the person is asked before something is done to the projects with these keys. */
@@ -70,6 +72,7 @@ internal class MissionQuestion(
 internal fun MissionChoice.question(rows: List<MissionRow>) =
     when (this) {
         MissionChoice.RENAME -> MissionQuestion(this, rows.map { it.key }, rows.single().title)
+        MissionChoice.ICON -> MissionQuestion(this, rows.map { it.key }, rows.single().icon)
         MissionChoice.ARCHIVE -> MissionQuestion(this, rows.map { it.key })
         else -> null
     }
@@ -88,12 +91,15 @@ internal fun AskMissions(
         LaunchedEffect(question) { close(false) }
         return
     }
-    if (question.choice == MissionChoice.RENAME) RenameDialog(question, row, changes(row), close)
-    else
-        Confirm(archiveQuestion(rows), "Archive", { close(false) }) {
-            act(MissionChoice.ARCHIVE, rows)
-            close(true)
-        }
+    when (question.choice) {
+        MissionChoice.RENAME -> RenameDialog(question, row, changes(row), close)
+        MissionChoice.ICON -> LookSheet(question, row, changes(row), close)
+        else ->
+            Confirm(archiveQuestion(rows), "Archive", { close(false) }) {
+                act(MissionChoice.ARCHIVE, rows)
+                close(true)
+            }
+    }
 }
 
 internal fun archiveQuestion(rows: List<MissionRow>): String {
@@ -172,6 +178,57 @@ private fun RenameDialog(
         },
         dismissButton = { Action("Cancel", "cancel") { leave(false) } },
     )
+}
+
+@Composable
+private fun LookSheet(
+    question: MissionQuestion,
+    row: MissionRow,
+    changes: MissionChanges?,
+    close: (done: Boolean) -> Unit,
+) {
+    if (changes != null) DisposableEffect(changes, row.id) { onDispose(changes.showLook(row.id)) }
+    val problem = changes?.lookProblems?.get(row.id)
+    var icon by remember { mutableStateOf(row.icon) }
+    LaunchedEffect(row.icon) { icon = row.icon }
+    // The word that was pressed last, until the server says the same or refuses it.
+    var pressed by remember { mutableStateOf<String?>(null) }
+    val saved = row.color?.wire.orEmpty()
+    LaunchedEffect(pressed, saved) { if (pressed == saved) pressed = null }
+    LaunchedEffect(problem) {
+        if (problem?.change?.icon != null) {
+            question.text = TextFieldValue(row.icon)
+            icon = row.icon
+        }
+        if (problem?.change?.color != null) pressed = null
+    }
+    val color = pressed ?: saved
+    MissionLook(
+        question.text,
+        { question.text = it },
+        MissionColor.entries.find { it.wire == color },
+        row.colors,
+        when {
+            question.text.text.trim().points() > MissionLimits.ICON -> "Take one emoji."
+            !row.reachable -> "Not connected"
+            else -> problem?.text
+        },
+        row.reachable,
+        { change ->
+            val next =
+                LookChange(
+                    change.icon?.takeIf { it != icon && it.points() <= MissionLimits.ICON },
+                    change.color?.takeIf { it != color },
+                )
+            if (row.reachable && next != LookChange()) {
+                next.icon?.let { icon = it }
+                next.color?.let { pressed = it }
+                changes?.setLook(row, next)
+            }
+        },
+    ) {
+        close(true)
+    }
 }
 
 /** What can be done to one project from its own pages. */

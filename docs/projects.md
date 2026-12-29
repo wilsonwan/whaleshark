@@ -119,8 +119,8 @@ The button beside the magnifying glass chooses what the list shows: **All projec
 ### Pin, mark and select
 
 Hold a row to select it, and press others to add them. **Archive** and a menu with the rest stand at
-the top: **Pin**, **Mark as unread**, and for one project also **Rename**. The cross ends it. While
-rows are selected, no row moves.
+the top: **Pin**, **Mark as unread**, and for one project also **Rename** and **Icon and colour**.
+The cross ends it. While rows are selected, no row moves.
 
 For one project you can also swipe. To the right pins it or takes the pin away. To the left opens
 **Rename** and **Archive**. An archived project has only **Bring back**.
@@ -139,6 +139,18 @@ time, you see that name, and your text stays until you save it or cancel. The me
 The phone always asks before it archives a project, because its sessions stop. To get the project
 back, choose the filter **Archived** and then **Bring back**, which does not ask. It is pinned again
 only if it was pinned before.
+
+### Choose an icon and a colour
+
+**Icon and colour** takes an emoji and one of the nine colours. A colour is saved as soon as you
+press it, and the emoji when you leave its field. **Reset** takes away both. If something cannot be
+saved, the sheet says why and shows what the project had. The menu of the **Overview** has this
+entry too.
+
+The colour stands behind the emoji in the list, or on the usual picture when there is no emoji. Your
+own messages in the chat with the coordinator and in the sessions of its threads have it too.
+
+If the server on the computer is older, the entry is called **Icon** and offers no colours.
 
 ## Follow it
 

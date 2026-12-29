@@ -15,7 +15,7 @@ internal class SelectionHeader(
 private val besideMenu = setOf(MissionChoice.ARCHIVE, MissionChoice.BRING_BACK)
 
 internal fun MissionChoice.entry(rows: List<MissionRow>, tag: String, act: () -> Unit) =
-    MenuEntry(label, icon, enabled = able(rows), tag = tag, act = act)
+    MenuEntry(labelFor(rows), icon, enabled = able(rows), tag = tag, act = act)
 
 internal fun selectionHeader(
     rows: List<MissionRow>,

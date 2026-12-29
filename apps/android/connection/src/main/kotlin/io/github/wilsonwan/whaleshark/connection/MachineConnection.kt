@@ -10,6 +10,7 @@ import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.Hub
 import io.github.wilsonwan.whaleshark.protocol.ListedComputer
+import io.github.wilsonwan.whaleshark.protocol.MISSION_LOOKS
 import io.github.wilsonwan.whaleshark.protocol.PORT_FAMILY
 import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.protocol.PortStream
@@ -1118,6 +1119,7 @@ internal constructor(
                                     throughHub = road.throughHub,
                                     clockAhead =
                                         open.serverHello.now?.let { it - parts.now() } ?: 0,
+                                    missionLooks = MISSION_LOOKS in open.serverHello.features,
                                 ),
                                 target,
                             )

@@ -42,14 +42,18 @@ abstract class ProjectListFixture : ShellFixture() {
         needsYou: Int = 0,
         archivedAt: Long? = null,
         chat: String? = "chat-$name",
+        icon: String = "",
+        color: String? = null,
     ) =
         missions(
             missions.add(
                 name,
                 title,
+                icon,
                 session = chat,
                 needsYou = needsYou,
                 archivedAt = archivedAt,
+                color = color,
             )
         )
 
@@ -67,6 +71,7 @@ abstract class ProjectListFixture : ShellFixture() {
 
     protected suspend fun TestScope.open(
         go: Boolean = true,
+        said: Map<String, List<JsonObject>> = emptyMap(),
         prepare: suspend FakeMachine.() -> Unit = { three() },
     ): FakeMachine {
         val fake =
@@ -78,6 +83,7 @@ abstract class ProjectListFixture : ShellFixture() {
                     chat("garden", now - 2 * AN_HOUR),
                     chat("letters", now - 3 * AN_HOUR),
                 ),
+                said,
             )
         fake.prepare()
         fake.connect()

@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark.connection
 
 import io.github.wilsonwan.whaleshark.protocol.AppInfo
+import io.github.wilsonwan.whaleshark.protocol.MISSION_LOOKS
 import io.github.wilsonwan.whaleshark.protocol.SESSIONS_GO_ON
 
 /** Each time is in milliseconds since the epoch. */
@@ -26,6 +27,8 @@ sealed interface MachineState {
         val throughHub: Boolean = false,
         /** How far the clock of the server is ahead of the phone's, in milliseconds. */
         val clockAhead: Long = 0,
+        /** Whether the server announced [MISSION_LOOKS], which the phone does not have to. */
+        val missionLooks: Boolean = false,
     ) : MachineState
 
     data class Reconnecting(val nextAttemptAt: Long, val lastFailure: String) : MachineState

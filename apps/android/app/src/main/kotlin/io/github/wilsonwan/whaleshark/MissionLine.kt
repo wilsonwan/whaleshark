@@ -35,7 +35,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.protocol.MissionColor
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
@@ -69,22 +71,28 @@ internal fun MissionRow.swipeSides(): SwipeSides<MissionChoice> {
 
 /** The picture that the person gave the project, or the one of all projects. */
 @Composable
-internal fun MissionIcon(icon: String) =
+internal fun MissionIcon(icon: String, color: MissionColor?, room: Dp) =
     if (icon.isEmpty())
         Icon(
             projectsIcon,
             contentDescription = null,
             Modifier.size(iconSize),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = color?.strong ?: MaterialTheme.colorScheme.onSurfaceVariant,
         )
     else
-        Text(
-            icon,
-            Modifier.clearAndSetSemantics {},
-            maxLines = 1,
-            softWrap = false,
-            style = MaterialTheme.typography.titleLarge,
-        )
+        Box(
+            if (color == null) Modifier
+            else Modifier.size(room).background(color.soft, MaterialTheme.shapes.small),
+            Alignment.Center,
+        ) {
+            Text(
+                icon,
+                Modifier.clearAndSetSemantics {},
+                maxLines = 1,
+                softWrap = false,
+                style = MaterialTheme.typography.titleLarge,
+            )
+        }
 
 /** [chosen] is null while no project is selected. */
 @Composable
@@ -167,10 +175,12 @@ private fun LineContent(
         ) {
             val iconWidth =
                 with(LocalDensity.current) {
-                    MaterialTheme.typography.titleLarge.fontSize.toDp() * 1.4f
+                    maxOf(36.dp, MaterialTheme.typography.titleLarge.fontSize.toDp() * 1.4f)
                 }
             if (chosen != null) SelectionBox(chosen, row.reachable)
-            Box(Modifier.width(iconWidth), Alignment.Center) { MissionIcon(row.icon) }
+            Box(Modifier.width(iconWidth), Alignment.Center) {
+                MissionIcon(row.icon, row.color, iconWidth)
+            }
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(

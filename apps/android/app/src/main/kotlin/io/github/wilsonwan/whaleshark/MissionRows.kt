@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.runtime.Immutable
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.MissionColor
 import io.github.wilsonwan.whaleshark.protocol.MissionThreadState
 import io.github.wilsonwan.whaleshark.protocol.SessionMission
 import io.github.wilsonwan.whaleshark.protocol.SessionState
@@ -67,6 +68,9 @@ internal data class MissionRow(
     val id: String,
     val title: String,
     val icon: String,
+    val color: MissionColor?,
+    /** Whether its server keeps a colour. */
+    val colors: Boolean,
     /** The name of the computer, when there are several. */
     val computer: String?,
     val reachable: Boolean,
@@ -137,6 +141,8 @@ internal fun HomeSource.missionRow(
         id,
         mission.title,
         mission.icon,
+        mission.color,
+        connected?.missionLooks == true,
         name.takeIf { several },
         reachable = connected != null,
         stale = trouble != null && connected == null,

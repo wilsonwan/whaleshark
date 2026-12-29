@@ -1,7 +1,10 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.MISSION_EDITS
+import io.github.wilsonwan.whaleshark.protocol.MISSION_LOOKS
+import io.github.wilsonwan.whaleshark.protocol.MissionColor
 import io.github.wilsonwan.whaleshark.protocol.MissionLimits
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions
@@ -169,5 +172,186 @@ class ProjectChangesTest : ProjectListFixture() {
         compose.onNodeWithText("This project is archived.").assertIsDisplayed()
         press("project-bring-back")
         assertEquals(JsonPrimitive(false), fake.params("missions.archive").last()["archived"])
+    }
+
+    private fun icons(fake: FakeMachine) =
+        fake.params("missions.update").map {
+            assertEquals(setOf("id", "icon"), it.keys)
+            it.getValue("icon").jsonPrimitive.content
+        }
+
+    private fun TestScope.emoji(text: String) {
+        tag("look-icon").performTextReplacement(text)
+        settle()
+    }
+
+    @Test
+    fun theIconIsSavedWithTheKeyboardAndWhenTheSheetCloses() = runTest {
+        val fake = open()
+        fromSelection("garden", "ICON")
+        emoji("\uD83C\uDF3B")
+        assertTrue(icons(fake).isEmpty())
+        tag("look-icon").performImeAction()
+        settle()
+        assertEquals(listOf("\uD83C\uDF3B"), icons(fake))
+        emoji("\uD83C\uDF33")
+        dismissSheet("Icon")
+        settle()
+        assertEquals(listOf("\uD83C\uDF3B", "\uD83C\uDF33"), icons(fake))
+        tag("selection-end").assertDoesNotExist()
+        fromSelection("garden", "ICON")
+        press("look-reset")
+        dismissSheet("Icon")
+        settle()
+        assertEquals("", icons(fake).last())
+        assertEquals(3, icons(fake).size)
+    }
+
+    @Test
+    fun theLastOfSeveralQuickIconsCounts() = runTest {
+        val fake = open()
+        fromSelection("garden", "ICON")
+        val gate = fake.hold("missions.update")
+        for (icon in listOf("\uD83C\uDF3B", "\uD83C\uDF33", "\uD83C\uDF35")) {
+            emoji(icon)
+            tag("look-icon").performImeAction()
+            settle()
+        }
+        gate.complete(Unit)
+        settle()
+        assertEquals(listOf("\uD83C\uDF3B", "\uD83C\uDF35"), icons(fake))
+    }
+
+    @Test
+    fun anIconThatCannotBeSavedShowsTheOldOneAgain() = runTest {
+        val fake = open()
+        fromSelection("garden", "ICON")
+        emoji("a".repeat(MissionLimits.ICON + 1))
+        tag("look-icon").performImeAction()
+        settle()
+        compose.onNodeWithText("Take one emoji.").assertExists()
+        assertTrue(icons(fake).isEmpty())
+        fake.failNext("missions.update", "internal", "The disk is full.")
+        emoji("\uD83C\uDF3B")
+        tag("look-icon").performImeAction()
+        settle()
+        compose.onNodeWithText("The disk is full.").assertExists()
+        tag("look-icon").assertTextEquals("\uD83C\uDF31", includeEditableText = false)
+    }
+
+    private fun looks(fake: FakeMachine) =
+        fake.params("missions.update").map { params ->
+            (params - "id").mapValues { it.value.jsonPrimitive.content }
+        }
+
+    private suspend fun TestScope.openWithLooks() = open {
+        features += MISSION_LOOKS
+        three()
+        project("garden", "Garden for the street", icon = "\uD83C\uDF3B", color = "green")
+    }
+
+    @Test
+    fun aColourIsSavedAtOnceAndTheSheetStays() = runTest {
+        val fake = openWithLooks()
+        hold("garden")
+        press("menu-1 selected")
+        tag("selected-ICON").assertTextEquals("Icon and colour")
+        press("selected-ICON")
+        tag("look-green").assertIsSelected().assertContentDescriptionEquals("Green")
+        press("look-green")
+        assertTrue(looks(fake).isEmpty())
+        press("look-red")
+        assertEquals(listOf(mapOf("color" to "red")), looks(fake))
+        tag("look-red").assertIsSelected()
+        press("look-none")
+        tag("look-none").assertIsSelected()
+        tag("look-red").assertIsNotSelected()
+        assertEquals(mapOf("color" to ""), looks(fake).last())
+        press("look-pink")
+        press("look-reset")
+        tag("look-none").assertIsSelected()
+        tag("look-reset").assertIsNotEnabled()
+        dismissSheet("Icon and colour")
+        settle()
+        assertEquals(mapOf("icon" to "", "color" to ""), looks(fake).last())
+        assertEquals(4, looks(fake).size)
+    }
+
+    @Test
+    fun everyColourCanBePressed() = runTest {
+        openWithLooks()
+        fromSelection("garden", "ICON")
+        for (color in listOf("none") + MissionColor.entries.map { it.wire }) tag("look-$color")
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test
+    fun theLastOfSeveralQuickColoursCounts() = runTest {
+        val fake = openWithLooks()
+        fromSelection("garden", "ICON")
+        val gate = fake.hold("missions.update")
+        emoji("\uD83C\uDF35")
+        tag("look-icon").performImeAction()
+        settle()
+        for (color in listOf("red", "teal", "blue")) press("look-$color")
+        tag("look-blue").assertIsSelected()
+        gate.complete(Unit)
+        settle()
+        assertEquals(
+            listOf(mapOf("icon" to "\uD83C\uDF35"), mapOf("color" to "blue")),
+            looks(fake),
+        )
+        tag("look-blue").assertIsSelected()
+    }
+
+    @Test
+    fun aColourThatCannotBeSavedShowsTheOldOneAgain() = runTest {
+        val fake = openWithLooks()
+        fromSelection("garden", "ICON")
+        emoji("\uD83C\uDF35")
+        repeat(2) {
+            fake.failNext("missions.update", "internal", "The disk is full.")
+            press("look-red")
+            compose.onNodeWithText("The disk is full.").assertExists()
+            tag("look-green").assertIsSelected()
+            tag("look-icon").assertTextEquals("\uD83C\uDF35")
+        }
+        press("look-red")
+        tag("look-red").assertIsSelected()
+        compose.onNodeWithText("The disk is full.").assertDoesNotExist()
+    }
+
+    @Test
+    fun aChangeThatFailsGoesWithTheOneAfterIt() = runTest {
+        val fake = openWithLooks()
+        fromSelection("garden", "ICON")
+        val gate = fake.hold("missions.update")
+        fake.failNext("missions.update", "internal", "The disk is full.")
+        emoji("\uD83C\uDF35")
+        tag("look-icon").performImeAction()
+        settle()
+        press("look-blue")
+        gate.complete(Unit)
+        settle()
+        assertEquals(mapOf("icon" to "\uD83C\uDF35", "color" to "blue"), looks(fake).last())
+        compose.onNodeWithText("The disk is full.").assertDoesNotExist()
+    }
+
+    @Test
+    fun aServerWithoutColoursGetsNone() = runTest {
+        val fake = open()
+        hold("garden")
+        press("menu-1 selected")
+        tag("selected-ICON").assertTextEquals("Icon")
+        press("selected-ICON")
+        tag("look-red").assertDoesNotExist()
+        tag("look-reset").assertIsNotEnabled()
+        emoji("\uD83C\uDF35")
+        press("look-reset")
+        dismissSheet("Icon")
+        settle()
+        assertTrue(looks(fake).none { "color" in it })
     }
 }

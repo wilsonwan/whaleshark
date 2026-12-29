@@ -17,6 +17,7 @@ import kotlinx.serialization.json.putJsonObject
  */
 const val MISSIONS = "missions"
 const val MISSION_EDITS = "mission-edits"
+const val MISSION_LOOKS = "mission-looks"
 const val MISSION_THREADS = "mission-threads"
 const val MISSION_USAGE = "mission-usage"
 const val MISSION_THREAD_EDITS = "mission-thread-edits"
@@ -80,6 +81,19 @@ const val DEFAULT_MISSION_RULES =
         "- Ask before a release, before anything that costs money, and before anything about my accounts.\n" +
         "- Merge when the checks pass.\n" +
         "- Show me what can be seen."
+
+/** Only helps to tell missions apart, and never says anything about them. */
+enum class MissionColor(val wire: String) {
+    GREY("grey"),
+    RED("red"),
+    ORANGE("orange"),
+    BROWN("brown"),
+    GREEN("green"),
+    TEAL("teal"),
+    BLUE("blue"),
+    PURPLE("purple"),
+    PINK("pink"),
+}
 
 /** The mission of a session and the part it works on, which is null for the coordinator. */
 data class SessionMission(val id: String, val part: String? = null)
@@ -164,6 +178,7 @@ data class Mission(
     val standIn: Set<StandIn> = emptySet(),
     /** Null for a mission whose coordinator began at once, or that is older. */
     val opening: MissionOpening? = null,
+    val color: MissionColor? = null,
 )
 
 /** A state this version does not know is read as [NEXT]. */
@@ -301,6 +316,12 @@ internal fun Fields.threadMentions() =
         )
     }
 
+/** A word this version does not know, and anything that is no word, is read as no colour. */
+private fun Fields.missionColor(): MissionColor? {
+    val word = (json["color"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+    return MissionColor.entries.find { it.wire == word }
+}
+
 internal fun readMissionData(f: Fields) =
     EntityData.Mission(
         f.text("title", MissionLimits.TITLE),
@@ -315,6 +336,7 @@ internal fun readMissionData(f: Fields) =
         f.count("updatedAt"),
         f.nullable("archivedAt", ::readCount),
         f.notices(),
+        f.missionColor(),
     )
 
 internal fun readMissionThread(f: Fields): EntityData.MissionThread {
@@ -382,6 +404,7 @@ private fun readMission(f: Fields) =
         f.notices(),
         f.standIn(),
         f.opening(),
+        f.missionColor(),
     )
 
 private fun readPart(f: Fields): MissionPart {
@@ -580,6 +603,20 @@ object Missions {
             call(id) {
                 put("title", title)
                 if (expected != null) putJsonObject("ifUnchanged") { put("title", expected) }
+            },
+        )
+
+    /**
+     * Changes only what is not null: the [icon], an emoji or empty for none, and the [color], the
+     * word of a [MissionColor] or empty for none. Only a server with [MISSION_LOOKS] takes a color.
+     */
+    fun look(id: String, icon: String? = null, color: String? = null) =
+        SessionCall(
+            updating,
+            call(id) {
+                require(icon != null || color != null)
+                icon?.let { put("icon", it) }
+                color?.let { put("color", it) }
             },
         )
 

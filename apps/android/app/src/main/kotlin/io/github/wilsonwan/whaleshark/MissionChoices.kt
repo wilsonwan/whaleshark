@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -12,6 +13,8 @@ import io.github.wilsonwan.whaleshark.theme.LineIcons
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
+
+internal const val ICON_AND_COLOR = "Icon and colour"
 
 /** What the person can do to a project without opening it. */
 internal enum class MissionChoice(
@@ -25,12 +28,16 @@ internal enum class MissionChoice(
     READ("Mark as read", LineIcons.circleCheck, "mark as read"),
     UNREAD("Mark as unread", LineIcons.circleDot, "mark as unread"),
     RENAME("Rename", LineIcons.pencil, "rename"),
+    ICON("Icon", LineIcons.image, "change the icon of"),
     ARCHIVE("Archive", LineIcons.archive, "archive"),
     BRING_BACK("Bring back", LineIcons.archive, "bring back");
 
     /** Whether it is done to the chat and not to the project itself. */
     private val ofChat
         get() = this in setOf(PIN, UNPIN, READ, UNREAD)
+
+    fun labelFor(rows: List<MissionRow>) =
+        if (this == ICON && rows.any { it.colors }) ICON_AND_COLOR else label
 
     fun able(rows: List<MissionRow>) =
         rows.isNotEmpty() && rows.all { it.reachable && (!ofChat || it.chat != null) }
@@ -46,6 +53,7 @@ internal fun List<MissionRow>.choices(): List<MissionChoice> {
         if (any { !it.pinned }) MissionChoice.PIN else MissionChoice.UNPIN,
         if (any { it.unread }) MissionChoice.READ else MissionChoice.UNREAD,
         MissionChoice.RENAME.takeIf { size == 1 },
+        MissionChoice.ICON.takeIf { size == 1 },
         MissionChoice.ARCHIVE,
     )
 }
@@ -69,6 +77,14 @@ internal class MissionSaving(val id: String) {
     /** Whether it failed because the project had changed. */
     var conflict by mutableStateOf(false)
 }
+
+/** What is null stays as it is, and what is empty goes. */
+internal data class LookChange(val icon: String? = null, val color: String? = null)
+
+private operator fun LookChange?.plus(later: LookChange) =
+    LookChange(later.icon ?: this?.icon, later.color ?: this?.color)
+
+internal class LookProblem(val change: LookChange, val text: String)
 
 /** What the person does to the projects of one connection from outside of them. */
 internal class MissionChanges(private val machine: MachineSessions) {
@@ -106,6 +122,45 @@ internal class MissionChanges(private val machine: MachineSessions) {
                 }
             }
             current.busy = false
+        }
+    }
+
+    private val looks = mutableMapOf<String, LookChange>()
+    private val sending = mutableSetOf<String>()
+
+    /** Why the last look could not be saved, by the ids of the projects whose sheet is open. */
+    val lookProblems = mutableStateMapOf<String, LookProblem>()
+
+    /** Saves the look after the one that is on its way, so that the last one counts. */
+    fun setLook(row: MissionRow, change: LookChange) {
+        val connection = machine.connection ?: return
+        looks[row.id] = looks[row.id] + change
+        lookProblems -= row.id
+        if (!sending.add(row.id)) return
+        machine.scope.launch {
+            while (true) {
+                val next = looks.remove(row.id) ?: break
+                val call = Missions.look(row.id, next.icon, next.color)
+                val result = machine.actions.missions(connection, call)
+                if (result !is SessionResult.Failure) continue
+                val later = looks[row.id]
+                val problem = result.missionMessage()
+                if (later != null) looks[row.id] = next + later
+                else if (row.id in showsLook) lookProblems[row.id] = LookProblem(next, problem)
+                else failure = MissionFailure(MissionChoice.ICON, listOf(row.name), problem)
+            }
+            sending -= row.id
+        }
+    }
+
+    private val showsLook = mutableSetOf<String>()
+
+    /** Says that the sheet of the project is open until the returned function is called. */
+    fun showLook(id: String): () -> Unit {
+        showsLook += id
+        return {
+            showsLook -= id
+            lookProblems -= id
         }
     }
 
