@@ -8,6 +8,7 @@ import { goOnAfterMs } from "../cut-off.ts";
 import { PatientDatabase, refuseWhenFull } from "../full-disk.ts";
 import { MethodError } from "../method-error.ts";
 import { migrations } from "../migrations.ts";
+import { findMatches } from "../tools/find-tools.ts";
 import { newsQuietMs } from "./hold.ts";
 import { fullPlan } from "./old-parts.ts";
 import { newId } from "./store.ts";
@@ -93,6 +94,23 @@ async function suggested(h: Harness, changes: object, ...titles: string[]) {
   await h.end(chief);
   return { id, chief, threads };
 }
+
+test("a coordinator that knows only the line of the search suggests at its first call", async () => {
+  const h = setup();
+  const { chief } = await begin(h);
+  const entries = [...h.optionsForTools.catalogue.entries.values()];
+  const line = findMatches("mission_suggest", entries).text.split("\n")[0];
+  expect(line).toMatch(/^mission_suggest: /);
+  for (const field of ["threads", "title", "about", "text"])
+    expect(line).toMatch(new RegExp(`\\b${field}\\b`));
+  const threads = JSON.stringify([work("One"), work("Two")]);
+  expect(await h.result("mission_suggest", { threads }, chief)).toMatchObject({
+    threads: [
+      { title: "One", state: "suggested" },
+      { title: "Two", state: "suggested" },
+    ],
+  });
+});
 
 test("suggestions stand on one card in the chat, and nothing starts", async () => {
   const h = setup();

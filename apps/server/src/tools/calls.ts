@@ -1,3 +1,4 @@
+import type { z } from "zod";
 import type { BrowserShares } from "../browser-shares.ts";
 import type { AgentDevices } from "../devices/agent-devices.ts";
 import type { Screenshots } from "../devices/screenshots.ts";
@@ -9,6 +10,7 @@ import { cutString } from "../item-size.ts";
 import {
   maxResultBytes,
   type Catalogue,
+  type ToolEntry,
   type ToolOutcome,
   type ToolSessions,
 } from "./catalogue.ts";
@@ -47,6 +49,32 @@ export function invalidInputText(issues: readonly { path: readonly PropertyKey[]
         : cutString(issue.path.map(String).join("."), maxPathLength),
     );
   return `The input does not fit the tool's schema at: ${paths.join(", ")}.`;
+}
+
+/** The input with JSON read from the fields that came as text where another type belongs, if any. */
+function withReadText(input: unknown, issues: readonly z.core.$ZodIssue[]): object | undefined {
+  const given = input as Record<string, unknown>;
+  const read = new Map<string, unknown>();
+  for (const { code, path } of issues) {
+    const [field] = path;
+    if (code !== "invalid_type" || path.length !== 1 || typeof field !== "string") continue;
+    const text = given[field];
+    if (typeof text !== "string") continue;
+    try {
+      read.set(field, JSON.parse(text));
+    } catch {
+      continue;
+    }
+  }
+  return read.size === 0 ? undefined : { ...given, ...Object.fromEntries(read) };
+}
+
+/** An agent that has not seen a schema sends lists, numbers and booleans as JSON text. */
+function parseInput({ input }: ToolEntry, args: unknown) {
+  const parsed = input.safeParse(args);
+  if (parsed.success) return parsed;
+  const read = withReadText(args, parsed.error.issues);
+  return read ? input.safeParse(read) : parsed;
 }
 
 const cancellationCodes = new Map([
@@ -118,7 +146,7 @@ export class ToolCalls {
         "unknown_tool",
       );
     }
-    const parsed = entry.input.safeParse(request.args ?? {});
+    const parsed = parseInput(entry, request.args ?? {});
     if (!parsed.success) {
       if (
         (entry.area === "sessions" || entry.area === "schedules" || entry.area === "subagents") &&
