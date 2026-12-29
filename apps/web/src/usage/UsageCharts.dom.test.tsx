@@ -1,8 +1,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import { ok, SourceProvider, type MachineSettings, type SessionSource } from "../sessions";
-import { sampleSettings } from "../sessions/mock";
-import { createMockSource, renderApp } from "../test/app";
+import { createMockSource, renderApp, sampleSettings } from "../test/app";
 import { project, session } from "../test/sessions";
 import { UsageCharts } from "./UsageCharts";
 import type { Report } from "./report";

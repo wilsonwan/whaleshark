@@ -2,9 +2,8 @@ import { render } from "@testing-library/react";
 import { agentColours } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
 import { SourceProvider } from "../sessions";
-import { createMockSource, sampleSettings } from "../sessions/mock";
-import { chosen, derive } from "../theme";
-import { luminance, markColour } from "../theme/colours";
+import { createMockSource, sampleSettings } from "../test/app";
+import { chosen, derive, luminance, markColour } from "../theme";
 import css from "../theme/tokens.css?raw";
 import { AgentMark } from "./AgentMark";
 

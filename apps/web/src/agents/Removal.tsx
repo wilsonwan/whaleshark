@@ -1,5 +1,5 @@
 import { useEffect, useState, type RefObject } from "react";
-import { AgentMark } from "../agent-line/AgentMark";
+import { AgentMark } from "../agent-line";
 import type { Agent } from "../sessions";
 import { listNames, SettingsGroup, useTargetSetting, type SettingsTarget } from "../settings";
 import { Button } from "../ui/Button";
