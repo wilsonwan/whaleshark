@@ -9,8 +9,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.dp
 
-/** A mark without colours of its own is [tinted] with the colour of the text around it. */
-class AgentMark(val image: ImageVector, val tinted: Boolean)
+/**
+ * A mark without colours of its own is [tinted] with the colour of the text around it. The [plain]
+ * one is the shape alone, for a colour that a person chose.
+ */
+class AgentMark(val image: ImageVector, val tinted: Boolean, val plain: ImageVector = image)
 
 internal class RadialLayer(
     val x: Float,
@@ -74,5 +77,9 @@ internal fun gradientMark(
             }
             clearGroup()
         }
-    return AgentMark(image.build(), tinted = false)
+    return AgentMark(
+        image.build(),
+        tinted = false,
+        plain = agentMark(id, size, outline to Color.Black).image,
+    )
 }

@@ -151,11 +151,14 @@ data class SettingsChange(
     val quickReplies: Map<String, Boolean>? = null,
     /** Only for a server that announces [USAGE_CHOICE]. */
     val usageSources: Map<String, Boolean>? = null,
+    /** Replaces the details of every agent. Only for a server that gives them. */
+    val agentDetails: Map<String, AgentDetail>? = null,
     val scope: SettingsScope? = null,
     /**
      * The entries that this changes or removes, by the setting whose list they are in. The server
      * keeps its other entries. Requires [CHANGED_QUICK_REPLIES] for quick replies, [USAGE_CHOICE]
-     * for the sources of usage and [CHANGED_SETTINGS] for other lists.
+     * for the sources of usage and [CHANGED_SETTINGS] for other lists. A server that gives the
+     * details of agents takes those too.
      */
     val changed: Map<String, List<String>>? = null,
 ) {
@@ -213,6 +216,7 @@ data class SettingsChange(
         quickReplies?.let { put("quickReplies", switchesJson(it)) }
         usageSources?.let { put("usageSources", switchesJson(it)) }
         onlyModels?.let { put("onlyModels", onlyModelsJson(it)) }
+        agentDetails?.let { put("agentDetails", agentDetailsJson(it)) }
     }
 
     /** The settings this changes, by their names on the server. */
@@ -232,6 +236,7 @@ fun changeSettings(change: SettingsChange): SessionCall<Unit> {
     change.newSessionAgent?.let { require(agentId.matches(it.agent)) }
     change.agentPreferences?.let(::checkAgentPreferences)
     change.onlyModels?.let(::checkOnlyModels)
+    change.agentDetails?.let(::checkAgentDetails)
     change.usageSources?.let { sources ->
         require(sources.size <= Limits.MAX_AGENTS && sources.keys.all(agentId::matches))
     }

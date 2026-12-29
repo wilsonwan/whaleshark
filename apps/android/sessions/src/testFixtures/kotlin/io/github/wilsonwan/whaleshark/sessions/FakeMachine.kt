@@ -71,9 +71,37 @@ import kotlinx.serialization.json.putJsonObject
 private fun JsonObject.string(key: String) = getValue(key).jsonPrimitive.content
 
 /** What a list becomes when a change names the entries it [changed], or [value] without names. */
-private fun merged(before: JsonElement?, value: JsonElement, changed: JsonElement?): JsonElement {
+/** The answer of a server that gives each agent the name in the settings. */
+private fun named(answer: JsonObject, details: JsonObject?): JsonObject {
+    val listed = answer["agents"] as? JsonArray ?: return answer
+    return answer.updated {
+        putJsonArray("agents") {
+            for (agent in listed.map { it.jsonObject }) {
+                val name = (details?.get(agent.string("id")) as? JsonObject)?.get("name")
+                add(
+                    if (name == null) agent
+                    else
+                        agent.updated {
+                            put("name", name)
+                            put("usualName", agent.getValue("name"))
+                        }
+                )
+            }
+        }
+    }
+}
+
+private fun merged(
+    setting: String,
+    before: JsonElement?,
+    value: JsonElement,
+    changed: JsonElement?,
+): JsonElement {
     if (changed == null || before !is JsonObject || value !is JsonObject) return value
-    val names = changed.jsonArray.map { it.jsonPrimitive.content }.toSet()
+    val entries = changed.jsonArray.map { it.jsonPrimitive.content }
+    val names =
+        (if (setting == "agentPreferences") entries.map { it.substringBefore('/') } else entries)
+            .toSet()
     return JsonObject(before - names + value.filterKeys { it in names })
 }
 
@@ -1205,7 +1233,7 @@ class FakeMachine(
                             "data",
                             data.updated {
                                 chosen.forEach { (name, value) ->
-                                    put(name, merged(data[name], value, changed?.get(name)))
+                                    put(name, merged(name, data[name], value, changed?.get(name)))
                                 }
                                 if (onlyHere != null) put("onlyHere", JsonArray(onlyHere.toList()))
                             },
@@ -1408,7 +1436,16 @@ class FakeMachine(
                     ?: refused("unsupported")
             "agents.setupInput",
             "agents.setupStop" -> return ok()
-            "agents.list" -> return ok(agents)
+            "agents.list" ->
+                return ok(
+                    named(
+                        agents,
+                        entries[EntityKey("settings", "machine")]
+                            ?.get("data")
+                            ?.jsonObject
+                            ?.get("agentDetails") as? JsonObject,
+                    )
+                )
             "files.list",
             "files.read",
             "files.search" -> {

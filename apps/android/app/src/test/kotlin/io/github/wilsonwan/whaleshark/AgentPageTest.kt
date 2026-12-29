@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.AddedModel
 import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.AgentModel
@@ -393,8 +394,8 @@ class AgentPageTest : ShellFixture() {
                 listOf(FakeMachine.project(), FakeMachine.session("s"), settings),
             )
         fake.features += features
-        fake.prepare()
         fake.agents = catalogue(agent)
+        fake.prepare()
         fake.models["fake"] = listing(model("a", default = true), model("b"), model("c"))
         fake.connect()
         supply(fake)
@@ -647,6 +648,229 @@ class AgentPageTest : ShellFixture() {
         tag("agent-show-a").assertDoesNotExist()
         tag("agent-model-c").performScrollTo().assertExists()
         assertTrue(fake.params("settings.update").isEmpty())
+    }
+
+    private val none = "agentPreferences" to buildJsonObject {}
+
+    private fun details(text: String) = "agentDetails" to Json.parseToJsonElement(text)
+
+    private fun FakeMachine.looks() =
+        params("settings.update").map { it.getValue("agentDetails").toString() }
+
+    private suspend fun TestScope.named(details: String = "{}") =
+        connected(FakeMachine.settings(none, details(details))) {
+            agents = catalogue(capable("fake", "models"), agentEntry("other"))
+        }
+
+    private fun TestScope.type(name: String) {
+        tag("agent-name").performTextReplacement(name)
+        tag("agent-name").performImeAction()
+        settle()
+    }
+
+    @Test
+    fun aNameIsSavedWhenItIsDoneAndAnEmptyOneIsTheUsualNameAgain() = runTest {
+        val fake = named()
+        tag("agent-usual-name").assertDoesNotExist()
+        compose.onAllNodesWithText("Agent fake", useUnmergedTree = true).assertCountEquals(2)
+        type("  Night shift ")
+        val sent = fake.params("settings.update").single()
+        assertEquals("""{"fake":{"name":"Night shift"}}""", sent["agentDetails"].toString())
+        assertEquals("""{"agentDetails":["fake"]}""", sent["changed"].toString())
+        assertFalse("agentPreferences" in sent)
+        assertFalse("scope" in sent)
+        tag("agent-usual-name").assertTextEquals("Agent fake")
+        tag("agent-name").assertTextContains("Night shift")
+        val sessions = shell.machines.value!!.single().sessions!!
+        assertEquals("Night shift", sessions.agents.name("fake"))
+        type("Agent fake")
+        assertEquals("{}", fake.looks().last())
+        tag("agent-usual-name").assertDoesNotExist()
+        type("Night shift")
+        type("")
+        assertEquals("{}", fake.looks().last())
+        assertEquals(4, fake.looks().size)
+        type("")
+        assertEquals(4, fake.looks().size)
+    }
+
+    @Test
+    fun aNameThatCannotBeSavedStaysAsTypedWithTheReason() = runTest {
+        val fake = named("""{"fake":{"name":"Night shift"}}""")
+        for ((name, reason) in
+            listOf(
+                "x".repeat(41) to "Use a name of 40 characters at most.",
+                "a\u0007b" to "Use a name without line breaks, tabs and other control characters.",
+                "agent OTHER" to "Another agent already has this name.",
+            )) {
+            type(name)
+            compose.onNodeWithText(reason).assertExists()
+            tag("agent-name").assertTextContains(name)
+        }
+        tag("agent-name").performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Escape) }
+        settle()
+        tag("agent-name").assertTextContains("Night shift")
+        compose.onNodeWithText("Another agent already has this name.").assertDoesNotExist()
+        assertTrue(fake.looks().isEmpty())
+        type("\uD83D\uDE42".repeat(40))
+        assertEquals(1, fake.looks().size)
+    }
+
+    @Test
+    fun aNameIsSavedWhenThePersonLeavesThePageAndAFailureShowsWhatIsSaved() = runTest {
+        val fake = named()
+        tag("agent-name").performTextInput("Lamp")
+        tag("back").performClick()
+        settle()
+        assertEquals(listOf("""{"fake":{"name":"Lamp"}}"""), fake.looks())
+        tag("agent-fake").performClick()
+        settle()
+        fake.failNext("settings.update", "failed", "No room")
+        type("Lantern")
+        compose.onNodeWithText("No room").assertExists()
+        tag("agent-name").assertTextContains("Lamp")
+    }
+
+    @Test
+    fun aColourIsChosenInItsSheetOrTypedAndTakenAway() = runTest {
+        val fake = named("""{"fake":{"name":"Lamp"}}""")
+        fun open() {
+            tag("agent-colour").performClick()
+            settle()
+        }
+        open()
+        val swatches =
+            io.github.wilsonwan.whaleshark.protocol.agentColours.map {
+                tag("agent-colour-${it.value}").assertContentDescriptionEquals(it.name)
+            }
+        for (swatch in swatches) swatch
+            .assertIsNotSelected()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+        assertEquals(
+            listOf(6, 6),
+            swatches.groupBy { it.getBoundsInRoot().top }.values.map { it.size },
+        )
+        tag("agent-colour-usual").assertIsNotEnabled()
+        tag("agent-colour-#2e9457").performClick()
+        settle()
+        assertEquals("""{"fake":{"name":"Lamp","colour":"#2e9457"}}""", fake.looks().last())
+        tag("agent-colour").assert(hasText("Green"))
+        open()
+        tag("agent-colour-#2e9457").assertIsSelected()
+        tag("agent-colour-other").performTextInput("12345")
+        tag("agent-colour-use").performClick()
+        settle()
+        compose.onNodeWithText("Type six digits", substring = true).assertExists()
+        assertEquals(1, fake.looks().size)
+        tag("agent-colour-other").performTextReplacement("12ABef")
+        tag("agent-colour-use").performClick()
+        settle()
+        assertEquals("""{"fake":{"name":"Lamp","colour":"#12abef"}}""", fake.looks().last())
+        tag("agent-colour").assert(hasText("#12abef"))
+        open()
+        tag("agent-colour-other").assertTextContains("#12abef")
+        tag("agent-colour-usual").performClick()
+        settle()
+        assertEquals("""{"fake":{"name":"Lamp"}}""", fake.looks().last())
+    }
+
+    @Test
+    fun aNameAndAColourChosenRightAfterItAreBothKept() = runTest {
+        val fake = named()
+        val held = fake.hold("settings.update")
+        type("Lamp")
+        tag("agent-colour").performClick()
+        settle()
+        tag("agent-colour-#d14343").performClick()
+        settle()
+        assertEquals("""{"fake":{"name":"Lamp","colour":"#d14343"}}""", fake.looks().last())
+        held.complete(Unit)
+        settle()
+        tag("agent-name").assertTextContains("Lamp")
+        tag("agent-colour").assert(hasText("Red"))
+    }
+
+    @Test
+    fun anAgentIsRemovedAfterAQuestionAndComesBackAsItWas() = runTest {
+        val fake =
+            connected(
+                FakeMachine.settings(
+                    "agentPreferences" to Json.parseToJsonElement("""{"fake":{"hidden":["b"]}}"""),
+                    details("""{"fake":{"name":"Lamp","colour":"#2e9457"}}"""),
+                ),
+                listOf(CHANGED_SETTINGS),
+            )
+        tag("agent-remove").performClick()
+        settle()
+        compose
+            .onNodeWithText("The program, its sign-in, your settings for it and", substring = true)
+            .assertExists()
+        assertTrue(fake.params("settings.update").isEmpty())
+        tag("confirm").performClick()
+        settle()
+        assertEquals(
+            Json.parseToJsonElement(
+                """{"agentPreferences":{"fake":{"off":true,"hidden":["b"]}},
+                "agentDetails":{"fake":{"name":"Lamp","colour":"#2e9457","removed":true}},
+                "changed":{"agentPreferences":["fake/off"],"agentDetails":["fake"]}}"""
+            ),
+            fake.params("settings.update").single(),
+        )
+        tag("agent-page").assertDoesNotExist()
+        compose.onNodeWithText("Removed").assertExists()
+        tag("agent-fake").performClick()
+        settle()
+        tag("agent-removed").assertExists()
+        tag("agent-on").assertDoesNotExist()
+        tag("agent-remove").assertDoesNotExist()
+        tag("agent-name").assertTextContains("Lamp")
+        tag("agent-add-back").performClick()
+        settle()
+        val back = fake.params("settings.update").last()
+        assertEquals("""{"fake":{"hidden":["b"]}}""", back["agentPreferences"].toString())
+        assertEquals(
+            """{"fake":{"name":"Lamp","colour":"#2e9457"}}""",
+            back["agentDetails"].toString(),
+        )
+        tag("agent-on").assertIsOn()
+        tag("agent-remove").assertExists()
+    }
+
+    @Test
+    fun theAgentOfNewSessionsCannotBeRemoved() = runTest {
+        val start =
+            Json.parseToJsonElement(
+                """{"agent":"fake","model":"a","thinkingLevel":null,"fast":false}"""
+            )
+        connected(FakeMachine.settings(none, details("{}"), "newSessionAgent" to start))
+        tag("agent-remove").assertIsNotEnabled()
+        compose
+            .onNodeWithText("New sessions start with it. Choose another in Sessions first.")
+            .assertExists()
+    }
+
+    @Test
+    fun aServerWithoutNamesAndColoursIsSentNone() = runTest {
+        val fake = connected(FakeMachine.settings(none))
+        tag("agent-on").assertExists()
+        tag("agent-look").assertDoesNotExist()
+        tag("agent-remove").assertDoesNotExist()
+        tag("agent-on").performClick()
+        settle()
+        assertEquals(setOf("agentPreferences"), fake.params("settings.update").single().keys)
+    }
+
+    @Test
+    fun turningARemovedAgentOnOrOffElsewhereMakesItNoRemovedOneAgain() = runTest {
+        val fake = connected(FakeMachine.settings(none, details("""{"fake":{"removed":true}}""")))
+        tag("agent-on").assertIsOn().performClick()
+        settle()
+        val sent = fake.params("settings.update").single()
+        assertEquals("""{"fake":{"off":true}}""", sent["agentPreferences"].toString())
+        assertEquals("{}", sent["agentDetails"].toString())
+        tag("agent-on").assertIsOff()
+        tag("agent-removed").assertDoesNotExist()
     }
 
     private fun FakeMachine.refreshes() =

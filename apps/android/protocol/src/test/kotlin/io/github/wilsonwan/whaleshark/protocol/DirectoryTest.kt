@@ -467,6 +467,8 @@ class DirectoryTest {
                         "updateByItself":false,
                         "updateAgents":true,
                         "usageSources":{"codex":true,"pi":false},
+                        "agentDetails":{"codex":{"name":"Night shift","colour":"#7757dc","later":1},
+                        "pi":{"removed":true,"colour":"teal"},"grok":{"later":1},"Bad id":{"removed":true}},
                         "onlyHere":["branchPrefix","later"],"later":1}""",
                     )
                 )
@@ -493,6 +495,11 @@ class DirectoryTest {
                 updateAgents = true,
                 onlyHere = setOf(FollowedSetting.BRANCH_PREFIX),
                 usageSources = mapOf("codex" to true, "pi" to false),
+                agentDetails =
+                    mapOf(
+                        "codex" to AgentDetail("Night shift", "#7757dc"),
+                        "pi" to AgentDetail(removed = true),
+                    ),
             ),
             full,
         )
@@ -610,6 +617,59 @@ class DirectoryTest {
         )
         assertThrows(IllegalArgumentException::class.java) {
             changeSettings(SettingsChange(onlyModels = mapOf("codex" to List(501) { "m$it" })))
+        }
+    }
+
+    @Test
+    fun theColoursOfAgentsAreTheOnesEveryOtherAppOffers() {
+        assertEquals(
+            ExportedExamples.root.objects("agentColours").map { it.str("name") to it.str("value") },
+            agentColours.map { it.name to it.value },
+        )
+    }
+
+    @Test
+    fun removingAnAgentIsOneChangeOfBothSettings() {
+        val change =
+            SettingsChange(
+                agentPreferences = mapOf("codex" to AgentPreference(off = true)),
+                agentDetails =
+                    mapOf(
+                        "codex" to AgentDetail("Second pair of eyes", "#1c9488", removed = true),
+                        "pi" to AgentDetail(),
+                    ),
+                changed =
+                    mapOf(
+                        "agentPreferences" to listOf("codex/off"),
+                        "agentDetails" to listOf("codex"),
+                    ),
+            )
+        val example =
+            ExportedExamples.table("methods").obj("settings.update").objects("params").single {
+                "agentPreferences" in it && "agentDetails" in it
+            }
+        assertEquals(example, changeSettings(change).params)
+    }
+
+    @Test
+    fun refusesDetailsOfAgentsThatTheServerWouldRefuse() {
+        val name = "é".repeat(39) + "🐋"
+        val good = mapOf("codex" to AgentDetail(name, agentColours.first().value))
+        changeSettings(SettingsChange(agentDetails = good))
+        for (bad in
+            listOf(
+                AgentDetail(name = name + "x"),
+                AgentDetail(name = " x"),
+                AgentDetail(name = "a\tb"),
+                AgentDetail(name = ""),
+                AgentDetail(colour = "#D14343"),
+                AgentDetail(colour = "d14343"),
+            )) assertThrows("$bad", IllegalArgumentException::class.java) {
+            changeSettings(SettingsChange(agentDetails = mapOf("codex" to bad)))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            val many = List(65) { "a$it" to AgentDetail(removed = true) }.toMap()
+            changeSettings(SettingsChange(agentDetails = many))
         }
     }
 
