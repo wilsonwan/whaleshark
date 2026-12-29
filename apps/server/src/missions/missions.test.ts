@@ -2248,6 +2248,36 @@ test("what rests in a resolved thread takes no answer, and stays away with its s
   expect(await asksOf(h, id)).toMatchObject([{ id: look, part, session: null }]);
 });
 
+test("a question of the coordinator about an answer outlives the session, also from a resolved thread", async () => {
+  const h = setup();
+  const { id, chief, part, session } = await oneThread(h);
+  const [other] = await addParts(h, chief, "Till");
+  const second = await launchPart(h, chief, other!);
+  const ask = async (about: string) => {
+    await h.end(about, "It is done.");
+    const item = h.sessions.fetch({ session: about }).items.findLast((one) => one.kind === "agent");
+    return askPerson(h, chief, { blocks: true, session: about, item: item!.id });
+  };
+  const open = await ask(session);
+  const rests = await ask(second);
+  await h.end(chief);
+  h.clock.advance(1000);
+  await changeThread(h, id, other!, { resolved: true });
+  for (const gone of [session, second]) {
+    await h.ask("sessions.archive", { session: gone, archived: true });
+    h.sessions.deleteArchived(gone);
+  }
+  await settle();
+  expect(await asksOf(h, id)).toMatchObject([{ id: open, part, session: null }]);
+
+  const after = setup({ db: h.db });
+  await changeThread(after, id, other!, { resolved: false });
+  expect(await asksOf(after, id)).toMatchObject([
+    { id: open, part, session: null },
+    { id: rests, part: other, session: null },
+  ]);
+});
+
 test("a notice about something in a thread ends with the thread and is not made again", async () => {
   const { h, told, id, chief, part, session, standing } = await notices("needs-you");
   await h.end(session);

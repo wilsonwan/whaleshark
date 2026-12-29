@@ -39,7 +39,7 @@ export class PlainAsks {
     this.#host = host;
   }
 
-  /** Those of a mission. An ask loses its session, and keeps the item, when that is deleted. */
+  /** Those of a mission. Such an ask loses its session, and keeps the item, when that is deleted. */
   #of(mission: string): MissionAsk[] {
     return this.#host.store.asks(mission).filter((ask) => {
       if (ask.kind !== "question" || !ask.blocks || ask.choices.length) return false;
