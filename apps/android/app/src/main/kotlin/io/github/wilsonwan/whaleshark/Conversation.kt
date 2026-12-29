@@ -424,15 +424,15 @@ internal fun Conversation(
             cardRows.map { row -> row.key to row.stand?.takeIf { it.answer }?.told }
         }
     fun cardAtEnd(): Int? {
-        val last = rows.indexOfLast { !it.endsTurn }
-        val row = rows.getOrNull(last) ?: return null
+        val last = shownRows.indexOfLast { !it.endsTurn }
+        val row = shownRows.getOrNull(last) ?: return null
         val card = row.card ?: return null
         // LazyColumn fills the space above a short final row when scrolling to its start.
         if (card.open && row.stand?.answer == true) return last
         val height = list.layoutInfo.visibleItemsInfo.find { it.key == row.key }?.size ?: 0
         return last.takeIf { height > list.layoutInfo.viewportSize.height }
     }
-    fun showEnd() {
+    val showEnd = {
         if (cards?.writing == null) list.requestScrollToItem(cardAtEnd() ?: counted(page))
     }
     DisposableEffect(shownCards) {
@@ -638,7 +638,7 @@ internal fun Conversation(
         else if (from < top.floatValue) list.dispatchRawDelta(grown)
     }
     if (cards != null)
-        FollowCards(cards, list, rows, resting && !page.snapshot.detached, ::showEnd, keepPlace)
+        FollowCards(cards, list, rows, resting && !page.snapshot.detached, showEnd, keepPlace)
     val newest = onTheirWay.lastOrNull()
     LaunchedEffect(newest?.key) {
         if (newest == null || !resting || page.snapshot.detached) return@LaunchedEffect
