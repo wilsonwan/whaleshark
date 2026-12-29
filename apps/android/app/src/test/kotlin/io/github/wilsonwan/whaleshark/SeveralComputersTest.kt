@@ -927,6 +927,28 @@ class SeveralComputersTest : ComputersFixture() {
     }
 
     @Test
+    fun foldersKeptApartStaySeparateWhenThePhoneRestartsOffline() = runTest {
+        val laptop = "laptop" to listOf(notes, FakeMachine.session("s", "n"))
+        val other = FakeMachine.project("m", "notes", "/home/notes", sharedKey = "folder:notes")
+        val office = "office" to listOf(other, FakeMachine.session("u", "m"))
+        computers(laptop, office)
+        filterBy("filter-laptop", "project-n")
+        assertEquals(mapOf("laptop" to "n", "office" to "m"), app.shownOnly.filter.project?.places)
+        openSettings("projects")
+        press("project-row-n")
+        fromMenu("notes", "keep-apart")
+        assertEquals(mapOf("laptop" to "n"), app.shownOnly.filter.project?.places)
+        afterRestart(laptop, office) {
+            showOnly("all-computers")
+            tag("session-s").assertExists()
+            tag("session-u").assertDoesNotExist()
+            press("session-filters")
+            tag("show-folder-laptop/n").assertIsSelected()
+            tag("show-folder-office/m").assertIsNotSelected()
+        }
+    }
+
+    @Test
     fun aFolderOnSeveralComputersIsShownFromEachAfterARestart() = runTest {
         computers(onLaptop, onOffice)
         showOnly("folder-shared:$KEY")

@@ -41,14 +41,9 @@ internal class KeptShownOnly(
         if (filter != before || stored != null && !filter.active) save()
     }
 
-    fun choose(next: HomeFilter) = change {
-        if (it.project?.id == next.project?.id) next.withPlacesOf(it) else next
-    }
+    fun choose(next: HomeFilter) = change { next.withPlacesOf(it) }
 
-    /**
-     * Keeps the filter as [now], which is what it means with the folders the computers have.
-     * Limited to one computer, it says nothing about the places of its folder on the others.
-     */
+    /** Keeps other places of the same folder when [now] covers just one computer. */
     fun follow(now: HomeFilter) {
         val next = if (now.connection == null) now else now.withPlacesOf(filter)
         if (next != filter) change { next }
@@ -71,8 +66,11 @@ internal class KeptShownOnly(
     }
 }
 
-private fun HomeFilter.withPlacesOf(earlier: HomeFilter) =
-    copy(project = project?.run { copy(places = earlier.project?.places.orEmpty() + places) })
+private fun HomeFilter.withPlacesOf(earlier: HomeFilter): HomeFilter {
+    val previous = earlier.project ?: return this
+    if (project == null || project.id != previous.id) return this
+    return copy(project = project.copy(places = previous.places + project.places))
+}
 
 private fun HomeFilter.without(machine: String): HomeFilter {
     val left = project?.run { copy(places = places - machine) }

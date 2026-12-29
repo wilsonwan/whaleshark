@@ -107,7 +107,7 @@ export function followAgentNames(sessions: readonly Named[]) {
   for (const session of sessions) {
     if (lacksName(session)) continue;
     const key = keyOf(session);
-    if (pending.has(session.agentName) && !notNamedYet.has(key)) continue;
+    if (pending.has(session.agentName) && !allows(chosen.agents, chosenAmong.get(key))) continue;
     now.set(key, session.agentName);
     notNamedYet.delete(key);
   }

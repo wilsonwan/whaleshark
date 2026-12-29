@@ -16,7 +16,7 @@ import {
 } from "../test/machines";
 import { agent, flush, machine, result, sessionEntity } from "../test/server";
 import { day, needing, project, session, sourceOf } from "../test/sessions";
-import { chooseShowOnly, followAgentNames } from "./show-only";
+import { chooseShowOnly, followAgentNames, initShowOnly } from "./show-only";
 
 const list = () => screen.getByRole("list", { name: "Sessions" });
 const headings = () =>
@@ -286,6 +286,37 @@ test.each(["local", forgeId])("follows the agent id when %s replies first", asyn
   if (first === "local") await app.sendAgents(forgeId, "Day shift");
   expect(rows()).toEqual(["local/here"]);
   expect(JSON.parse(kept()!).agents).toEqual([{ name: "fake", of: [["local", "fake"]] }]);
+});
+
+test("a chosen agent can take the name of another chosen agent that is still offline", async () => {
+  const laptop = session("here", { agentName: "Day shift" });
+  const office = session("away", { machine: "office", agentName: "Night shift" });
+  initShowOnly();
+  chooseShowOnly({ agents: new Set(["Day shift", "Night shift"]) }, [laptop, office]);
+  const source = sourceOf([project("p1")], [laptop, session("other", { agent: "sample-careful" })]);
+  const rename = (name: string) =>
+    source.updateSettings({ agentDetails: { [laptop.agent]: { name } } });
+  await rename("Day shift");
+  const { user } = renderApp({ source });
+  expect(notice()!.textContent).toContain("Only Day shift, Night shift");
+  await act(() => rename("Night shift"));
+  expect(notice()!.textContent).toContain("Only Night shift");
+  expect(rows()).toEqual(["here"]);
+  expect(JSON.parse(kept()!).agents).toEqual([
+    {
+      name: "Night shift",
+      of: [
+        ["local", laptop.agent],
+        ["office", office.agent],
+      ],
+    },
+  ]);
+  await user.click(filter());
+  const agents = within(await screen.findByRole("group", { name: "Agents" }));
+  await user.click(agents.getByRole("button", { name: "Night shift" }));
+  expect(notice()).toBeNull();
+  expect(kept()).toBeNull();
+  expect(new Set(rows())).toEqual(new Set(["here", "other"]));
 });
 
 test("an agent already named by its id at startup keeps its choice", async () => {
