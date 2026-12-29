@@ -11,8 +11,8 @@ import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.part
 import java.math.BigInteger
 import java.time.LocalDateTime
 import java.time.ZoneOffset
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
 import org.junit.Assert.assertEquals
@@ -219,6 +219,7 @@ class MissionUsageTest : ProjectChatFixture() {
         compose.onNodeWithText("too old", substring = true).assertExists()
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun twoTurnsEndingCloseTogetherRefreshTheReportOnce() = runTest {
         val fake = openWith()
