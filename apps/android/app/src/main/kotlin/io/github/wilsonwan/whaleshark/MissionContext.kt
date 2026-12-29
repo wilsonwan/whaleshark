@@ -265,8 +265,10 @@ private fun AdderSheet(
 ) {
     val directory = source.directory
     val trusting = adder.trusting?.let { id -> directory.project(id)?.let { id to it } }
+    val withoutCommit = adder.withoutCommit?.noCommit
     val title =
         when {
+            withoutCommit != null -> "No first commit yet"
             trusting != null -> "Trust this folder?"
             step == ContextStep.REPOSITORIES -> "Choose a repository"
             else -> "Add a folder"
@@ -276,6 +278,14 @@ private fun AdderSheet(
         val connection = source.connected
         if (connection == null) Box(missionSide) { ConnectionStatus(source.state) }
         when {
+            withoutCommit != null ->
+                FirstCommitStep(
+                    withoutCommit,
+                    source.name,
+                    connection != null && !sessions.projects.adding,
+                ) {
+                    connection?.let(sessions.projects::goOn)
+                }
             trusting != null ->
                 TrustStep(sessions.projects, trusting.first, trusting.second, connection != null)
             step == ContextStep.REPOSITORIES ->

@@ -263,6 +263,22 @@ class ProjectFormTest : ShellFixture() {
         assertEquals(1, compose.onAllNodes(folderRow).fetchSemanticsNodes().size)
     }
 
+    @Test
+    fun aNewFolderWithoutAFirstCommitSaysSoBeforeItIsAdded() = runTest {
+        val fake = open { noCommit = buildJsonObject { put("reason", "identity") } }
+        press("project-context", "project-add-folder", "project-folder-agree")
+        press("project-folder-elsewhere")
+        write("find", "site")
+        press("make-folder")
+        compose.onNodeWithText("No first commit yet").assertExists()
+        tag("first-commit-step").assertExists()
+        val added = checkNotNull(fake.added)
+        press("first-commit-go-on")
+        assertForm()
+        tag("project-folder-$added").assertExists()
+        assertTrue(fake.params("sessions.create").isEmpty())
+    }
+
     private val folderRow =
         SemanticsMatcher("a folder of the project") { node ->
             node.config.getOrNull(SemanticsProperties.TestTag).orEmpty().let {
