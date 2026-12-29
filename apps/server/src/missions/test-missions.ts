@@ -115,6 +115,19 @@ export function setup(options: Parameters<typeof sessionSetup>[0] = {}) {
 }
 export type Harness = ReturnType<typeof setup>;
 
+/** A server that knows these folders too. */
+export function withFolders(
+  options: Parameters<typeof setup>[0],
+  ...folders: readonly (readonly [id: string, name: string, path: string])[]
+) {
+  const { db } = setup();
+  const add = db.prepare(
+    "INSERT INTO projects (id, name, path, trust) VALUES (?, ?, ?, 'trusted')",
+  );
+  for (const folder of folders) add.run(...folder);
+  return setup({ ...options, db });
+}
+
 export async function begin(
   h: Harness,
   changes: Partial<ParsedParams<"missions.create">> = {},

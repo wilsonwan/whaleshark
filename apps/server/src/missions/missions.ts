@@ -54,7 +54,9 @@ import { instructionsVersion, leftThreads, newInstructions } from "./instruction
 import { LeftThreads } from "./left-threads.ts";
 import { modelLine, type ModelChoice } from "./model-line.ts";
 import { filesNamed, namedNote, namesIn, type SentWords } from "./named.ts";
+import { folderNamed } from "./named-folder.ts";
 import { personMessage } from "./person-message.ts";
+import { PlainAsks } from "./plain-asks.ts";
 import { RuleChanges, type RuleEdit } from "./rule-changes.ts";
 import { Telling } from "./telling.ts";
 import { threadLink } from "./thread-link.ts";
@@ -219,6 +221,7 @@ export class Missions {
   #telling: Telling;
   #left: LeftThreads;
   #rules: RuleChanges;
+  #plainAsks: PlainAsks;
   /** Since when each piece of news can be told, by its id. */
   #tellableSince = new Map<string, ReadonlyMap<number, number>>();
   /** The threads that said in their running turn that nothing is left to do. */
@@ -271,6 +274,17 @@ export class Missions {
     this.#untold = new Untold(this.#store);
     this.#telling = new Telling(options.db);
     this.#left = new LeftThreads(options.db);
+    this.#plainAsks = new PlainAsks({
+      store: this.#store,
+      newest: (session) => this.#newest(session),
+      itemKind: (session, item) => options.items.itemKind(session, item),
+      clean: (text) => options.sessions.hideGiven(text),
+      open: (id, ask) => void this.ask(id, ask),
+      close: (id, ask) => void this.closeAsk(id, ask),
+      isAnswering: (ask) => this.#answering.has(ask),
+      carried: (id) => this.#carriedNews(id),
+      log: options.log,
+    });
     this.suggestions = new Suggestions({
       ...options,
       store: this.#store,
@@ -372,7 +386,11 @@ export class Missions {
     }
     const missions = this.#store.all().map(({ id }) => id);
     for (const id of missions) {
-      for (const ask of this.#store.asks(id)) this.#noticed.add(ask.id);
+      const open = this.#store.parts(id).filter(({ state }) => state !== "done");
+      const openParts = new Set(open.map((part) => part.id));
+      this.#plainAsks.tidy(id, openParts);
+      const untold = this.#plainAsks.untold(id);
+      for (const ask of this.#store.asks(id)) if (!untold.has(ask.id)) this.#noticed.add(ask.id);
       this.#publish(id);
       this.#arm(id);
     }
@@ -478,6 +496,7 @@ export class Missions {
     this.#toldFailures.delete(session);
     this.#said.delete(session);
     this.#closing.delete(session);
+    this.#plainAsks.end(member.mission, session);
     this.#touch(member.mission);
     if (member.part !== null) this.#arm(member.mission);
     if (member.part === null) {
@@ -603,9 +622,8 @@ export class Missions {
     }
     if (data.queue && data.queue.version !== before.queue?.version) this.#closing.delete(session);
     if (!runs(before.state) && runs(data.state)) {
-      const coordinator = this.#coordinator(mission)?.session;
-      const carried = coordinator === undefined ? [] : this.#telling.carried(coordinator);
-      this.#store.forgetEnd(mission, session, carried);
+      this.#store.forgetEnd(mission, session, this.#carriedNews(mission));
+      this.#plainAsks.end(mission, session);
       this.#publishWaiting(mission);
     }
     if (runs(before.state) && !runs(data.state) && !this.#resolving.has(member.part!)) {
@@ -618,6 +636,24 @@ export class Missions {
       this.#membersOf(mission).findLast((other) => other.part === member.part) !== member
     )
       this.#touch(mission);
+  }
+
+  #carriedNews(mission: string): number[] {
+    const coordinator = this.#coordinator(mission)?.session;
+    return coordinator === undefined ? [] : this.#telling.carried(coordinator);
+  }
+
+  #endQuestions(mission: string, part: string): void {
+    for (const member of this.#membersOf(mission))
+      if (member.part === part) this.#plainAsks.end(mission, member.session);
+  }
+
+  /** Whether a thread that ended its turn well does nothing more by itself, and is not resolved. */
+  #rests({ mission, part, session }: Member): boolean {
+    const { sessions } = this.#options;
+    const state = this.#store.parts(mission).find(({ id }) => id === part)?.state;
+    if (state === undefined || state === "done") return false;
+    return !sessions.sendsQueue(session) && !sessions.hasRunningChildren(session);
   }
 
   #waits(member: Member, { request }: Session): void {
@@ -634,12 +670,16 @@ export class Missions {
       this.#store.forgetStand(member.mission, member.session);
       return this.#publishWaiting(member.mission);
     }
+    const shown = kind === "stopped" ? "" : this.#shown(member.session);
+    const asked =
+      kind === "done" && this.#rests(member) ? this.#plainAsks.ask(member, shown) : undefined;
+    if (asked !== undefined) return this.#tell(member, "waits", asked);
     this.#tell(
       member,
       kind,
       kind === "stopped"
         ? "Go on with it only if that is right."
-        : this.#shown(member.session) + this.#lastWords(member.session),
+        : shown + this.#lastWords(member.session),
     );
   }
 
@@ -738,7 +778,10 @@ export class Missions {
     const { reached, archivedAt } = this.#store.get(id);
     if (archivedAt !== null || this.#archiving.has(id)) return;
     const open = this.#store.asks(id);
-    const asks = open.filter((ask) => ask.blocks && !this.#noticed.has(ask.id));
+    const untold = this.#plainAsks.untold(id);
+    const asks = open.filter(
+      (ask) => ask.blocks && !this.#noticed.has(ask.id) && !untold.has(ask.id),
+    );
     for (const ask of asks) this.#noticed.add(ask.id);
     const isReached = this.#justReached.delete(id) && !!reached;
     const last = asks.at(-1);
@@ -1193,6 +1236,11 @@ export class Missions {
       : folders.find(({ id }) => id === folder);
   }
 
+  /** The id of the folder that an agent names in its own way. */
+  folderNamed(id: string, given: string | undefined): string | undefined {
+    return given === undefined ? undefined : folderNamed(this.#folders(this.#store.get(id)), given);
+  }
+
   /** The project's choice for threads, or what is wanted in its place. */
   #worker(
     { worker }: StoredMission,
@@ -1420,7 +1468,11 @@ export class Missions {
     }
     if (isDone) this.#store.resolveThread(id, part.id, by, now, now);
     else this.#store.reopenThread(id, part.id, now);
-    return this.#noteEdit(id, part.id, isDone ? "resolved" : "reopened", by);
+    const settle = this.#noteEdit(id, part.id, isDone ? "resolved" : "reopened", by);
+    return () => {
+      settle();
+      if (isDone) this.#endQuestions(id, part.id);
+    };
   }
 
   #noteEdit(id: string, part: string, act: ThreadAct, by: Actor): () => void {
@@ -1726,6 +1778,7 @@ export class Missions {
       return settled;
     });
     for (const settle of settled) settle?.();
+    for (const key of dropped) this.#endQuestions(id, key);
     const resolved = this.#parts(id).filter(
       (part) =>
         part.state === "done" && changed.has(part.id) && before.get(part.id)?.state !== "done",

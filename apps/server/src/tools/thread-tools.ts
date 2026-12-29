@@ -11,6 +11,7 @@ import { z } from "zod";
 import { takenKinds } from "../adapter.ts";
 import { cutString } from "../item-size.ts";
 import { chooseAnew } from "../missions/suggestions.ts";
+import { quietWords } from "../missions/quiet-words.ts";
 import { threadLink } from "../missions/thread-link.ts";
 import { ActionError, maxForwardedMessageLength, sender, type SentBy } from "../sessions.ts";
 import { textInput } from "./catalogue.ts";
@@ -102,7 +103,9 @@ async function start(
   started: number,
 ) {
   server.missions.checkMayStart(caller);
-  const { part, title, text, personsWords, begins, wakeMe, ...choices } = given;
+  const { part, title, text, personsWords, begins, wakeMe, ...wanted } = given;
+  const project = server.missions.coordinated(caller).id;
+  const choices = { ...wanted, folder: server.missions.folderNamed(project, wanted.folder) };
   const kept = part === undefined ? undefined : server.missions.keptSuggestion(caller, part);
   const { agent, model, thinkingLevel, folder, worktree, baseBranch, branch } = kept
     ? chooseAnew(kept.start, choices)
@@ -175,6 +178,9 @@ function openQuestion(server: Conversation, session: string): string | undefined
   );
 }
 
+/** Reaches the coordinator at the moment when it would write that it passed something on. */
+const lineNote = `The person sees a line for this. If you have nothing else to tell them, write only ${quietWords}.`;
+
 async function followUp(
   server: Conversation,
   caller: string,
@@ -209,7 +215,7 @@ async function followUp(
       ...(message.passed && { forwarded: message.passed.forwarded }),
     },
   };
-  const result = { thread, session };
+  const result = { thread, session, note: lineNote };
   if (request !== undefined) {
     const written = server.forwarded(caller, message.text, maxWrittenLength);
     const takes = { ...takenKinds(adapter), audio: false };
@@ -255,7 +261,7 @@ export const threadTools = [
   tool({
     name: "mission_start_session",
     title: "Start a thread",
-    description: `For the coordinator of a project: start a thread for a new subject with a title, or for work in the plan with its part. The task goes in text as the first message. For a suggestion that the person said yes to, its id as part is enough: text and all that you leave out comes from the suggestion. ${personsWordsHelp} The thread gets the goal, rules and memory by itself, and at most your permissions. It uses the agent and model that the person chose for the project; give others only when the person wants them for this task. ${wakeMeHelp} Refused while as many threads work as the person allows: a task with a title is then kept in the plan. You are woken when there is news.`,
+    description: `For the coordinator of a project: start a thread for a new subject with a title, or for work in the plan with its part. The task goes in text as the first message. For a suggestion that the person said yes to, its id as part is enough: text and all that you leave out comes from the suggestion. ${personsWordsHelp} The thread gets the goal, rules and memory by itself, and at most your permissions. It uses the agent and model that the person chose for the project; give others only when the person wants them for this task. folder takes the name or the id of a folder of the project. ${wakeMeHelp} Refused while as many threads work as the person allows: a task with a title is then kept in the plan. You are woken when there is news.`,
     input: startInput,
     askFirst: true,
     run: start,
@@ -272,7 +278,7 @@ export const threadTools = [
     name: "mission_reports",
     title: "Choose when to report on threads",
     description:
-      "For the coordinator of a project: set each to true when the person wants to hear of each thread as soon as it is done, and to false when they want one message once no thread works any more, which is how it is at first.",
+      "For the coordinator of a project: set each to true when the person wants to hear of each thread as soon as it is done, and to false when they want one message once no thread works any more, which is how it is at first. “Only tell me when something is finished” is a wish for that one message, so leave it as it is.",
     input: z.strictObject({ each: z.boolean() }),
     run(server, caller, { each }) {
       server.missions.setReports(server.missions.coordinated(caller).id, each);

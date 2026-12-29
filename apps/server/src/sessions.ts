@@ -5,6 +5,7 @@ import { linkOf, missionAnswer, newsOf } from "./missions/link.ts";
 import type { ModelChoice } from "./missions/model-line.ts";
 import type { SentWords } from "./missions/named.ts";
 import { markedText } from "./missions/passed-on.ts";
+import { withoutQuietWords } from "./missions/quiet-words.ts";
 import { join } from "node:path";
 import { existsSync, realpathSync, rmSync } from "node:fs";
 import { osReason } from "./exit.ts";
@@ -5585,6 +5586,10 @@ export class Sessions implements ToolSessions {
           granted?.revoke();
           this.#endHold(live, generation);
         };
+        const report = (event: AdapterEvent) => this.#report(live, generation, event);
+        const mission = this.#options.mission?.(id, null);
+        const isCoordinator = mission !== undefined && mission.part === undefined;
+        const take = isCoordinator ? withoutQuietWords(report) : report;
         const opening = turn.record
           .step("open_agent", () =>
             adapter.open({
@@ -5632,7 +5637,7 @@ export class Sessions implements ToolSessions {
               }),
               report: (event) => {
                 if (event.type === "exited") release();
-                this.#report(live, generation, event);
+                take(event);
                 if (event.type === "exited") live.secrets.forget(generation);
               },
               drop: (reason) => {

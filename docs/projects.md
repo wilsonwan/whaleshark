@@ -261,10 +261,12 @@ work on. The coordinator hears of them and goes on in them.
 
 While other threads work, a finished one waits. When the last one has ended, the coordinator writes
 one message about all of them. It tells you about a failure at once, and brings you what a thread
-needs from you.
+needs from you. A question that a thread ends its turn with counts as such too: it comes to you at
+once, also while other threads work.
 
 To change this, ask for it in the chat: "tell me about each one as soon as it is done", and later "one
-message at the end is enough". This holds until you say otherwise.
+message at the end is enough". With "only tell me when something is finished", the chat says nothing
+in between, not even that threads have started. This holds until you say otherwise.
 
 When a refresh shows that pending or failed checks have passed on a part’s pull request, the
 coordinator gets the news automatically.
@@ -549,6 +551,9 @@ On a computer, a question or a permission stands as a card in the chat of the pr
 where it came up. When the coordinator then writes about it, the card stands below that message. It
 scrolls with the chat, so you can write to the coordinator first and answer later. On your phone,
 answer in the **Overview**.
+
+A question that a thread asks in plain words at the end of its turn stands there as a card too. It
+goes away once it is answered, in the card, in the chat or in the thread itself.
 
 - **One press on a choice is the answer.** Then the thread goes on. A question with several answers,
   or several questions at once, have **Send**.

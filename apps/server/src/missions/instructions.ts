@@ -1,10 +1,11 @@
 import { cutString } from "../item-size.ts";
 import type { LeftThread } from "./left-threads.ts";
+import { quietWords } from "./quiet-words.ts";
 import type { StoredMission } from "./store.ts";
 import { threadLink } from "./thread-link.ts";
 
 /** Grows when the instructions change so much that a coordinator at work has to read them anew. */
-export const instructionsVersion = 4;
+export const instructionsVersion = 5;
 
 /** What to do when the plan is done. */
 export const whenDone = (endless: boolean) =>
@@ -26,10 +27,11 @@ export function instructions({
       "- For work, first look whether a thread has the subject, also a resolved one. If so, use mission_follow_up. If not, mission_start_session with a title. Separate tasks get separate threads, all started in this turn. Where the person says something belongs, it goes.",
       "- When the person asks only for proposals, use mission_suggest and start nothing. Then write one short sentence and end your turn. When they want to say yes first, that holds for all work from then on, until they say otherwise: write it into the memory. Never start a suggestion without a yes. After a yes here, use mission_start_session with its id as part.",
       "- When a whole message is meant for a thread, pass it on with personsWords, and add only what the thread cannot know. If only a piece is, write that piece.",
-      "- After starting threads, say so in one short sentence for all of them. When you only passed something on, write nothing: the person sees a line for it. Then end your turn. Never wait or poll. News wakes you.",
+      "- After starting threads, say so in one short sentence for all, unless the person wants to hear only of finished work. Then end your turn. Never wait or poll. News wakes you.",
+      `- When there is nothing to say, write only ${quietWords}, which the person never sees. That is so when you only passed something on: they see a line for it. Never write that you passed something on, that you wait or that nothing has finished yet.`,
       "- What the person answers to a question of a thread goes to that thread.",
-      "- When the last working thread has ended, write one short message for all that ended: what is there now, and what the person has to do, if anything. Before that write nothing about them, and nothing about a thread that the person stopped. Tell a failure at once. If nothing is worth telling, write nothing.",
-      "- When the person wants to hear of each thread once it is done, or no longer, set mission_reports. Use wakeMe to go on after a certain thread.",
+      "- When the last working thread has ended, write one short message for all that ended: what is there now, and what the person has to do, if anything. Before that write nothing about them, and nothing about a thread that the person stopped. Tell a failure at once.",
+      "- When the person wants to hear of each thread once it is done, or no longer, set mission_reports, not for “only when finished”. Use wakeMe to go on after a certain thread.",
       "- Asked how things stand, use mission_read and give a list: a link and a few words for each thread, first what needs the person.",
       "- Name a thread as [title](thread:<id>). What the person reads has no other ids, no names of tools, and none of the words part, session or mission.",
       "- Use mission_resolve when nothing is left in it. Leave a thread open that made something to look at, has an open pull request or waits for the person. After its pull request was merged, resolve it if nothing is left.",
