@@ -11,7 +11,7 @@ import { mayHaveMore } from "./news";
 import { NewsLine, NewsText } from "./NewsLine";
 import { OpenedPulls } from "./OpenedPulls";
 import { placeOf, type RowGroup } from "./row-groups";
-import { StepView, WorkView, type RowLook } from "./Rows";
+import { StepView, TurnDivider, WorkView, type RowLook } from "./Rows";
 import type { StepRow, TimelineRow } from "./work";
 
 export interface CardFacts {
@@ -92,6 +92,7 @@ export const RowGroupView = memo(function RowGroupView({
         return (
           <Fragment key={rowKey(row)}>
             {row.mark && <RowMarks mark={row.mark} now={look.now} />}
+            {row.divider && <TurnDivider words={row.divider} />}
             <div data-seq={placeOf(row) ?? undefined} className="flex min-w-0 flex-col gap-3">
               <NewsLine
                 news={row.news}

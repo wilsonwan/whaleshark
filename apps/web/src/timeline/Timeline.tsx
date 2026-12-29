@@ -816,13 +816,12 @@ export function Timeline({
   )?.id;
   const chatThreads = useChatThreads(session);
   const asked = isInProject ? ownMessages(live)[0] : undefined;
-  const askedLast = useRef<number | null>(null);
+  const newestBefore = useRef<number | null>(null);
   useLayoutEffect(() => {
     if (!loaded) return;
-    const seq = asked?.seq ?? 0;
-    if (askedLast.current !== null && seq > askedLast.current) clearNew();
-    askedLast.current = seq;
-  }, [loaded, asked, clearNew]);
+    if (asked && newestBefore.current !== null && asked.seq > newestBefore.current) clearNew();
+    newestBefore.current = newest;
+  }, [loaded, asked, newest, clearNew]);
   const isWhole = loaded && !hasOlder && !gap;
   const { item: firstItem, since: firstSince } = useMemo(
     () => (chatThreads && firstLines(shown, asked, isWhole)) || { item: null, since: 0 },
