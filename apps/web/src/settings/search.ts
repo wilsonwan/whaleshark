@@ -116,6 +116,27 @@ export const settingsItems: readonly SettingsItem[] = [
     terms: "remove merged worktrees automatically cleanup",
   },
   {
+    page: "commits",
+    name: "Style",
+    terms:
+      "commit message pull request title description conventional commits like this repository your rules ticket",
+  },
+  {
+    page: "commits",
+    name: "Your rules",
+    terms: "commit message pull request title description instructions custom ticket",
+  },
+  {
+    page: "commits",
+    name: "Use the repository's template",
+    terms: "pull request template description form",
+  },
+  {
+    page: "commits",
+    name: "Leave out agent credit",
+    terms: "co-author co-authored-by attribution merge squash commit message pull request",
+  },
+  {
     page: "windows",
     name: "Keep running in the background",
     terms: "windows wsl tray close window sign in startup autostart phone",

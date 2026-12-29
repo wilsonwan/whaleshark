@@ -314,6 +314,10 @@ test("a value it cannot use is kept and passed on, and counts as nothing chosen"
   expect(one.values()).toMatchObject({
     branchPrefix: defaultBranchPrefix,
     branchInstructions: "",
+    gitTextStyle: "repository",
+    gitTextRules: "",
+    pullRequestTemplate: true,
+    dropAgentCredit: false,
     onlyModels: { other: ["a"] },
   });
   carry(one, two);

@@ -329,6 +329,10 @@ export const sampleSettings: MachineSettings = {
   branchPrefix: "whaleshark/",
   branchNaming: "prefix",
   branchInstructions: "",
+  gitTextStyle: "repository",
+  gitTextRules: "",
+  pullRequestTemplate: true,
+  dropAgentCredit: false,
   worktreeIdleDays: 14,
   worktreeSweep: false,
   continueAfterLimit: false,
@@ -2401,7 +2405,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       };
     },
     listProjectIcons: (id) => Promise.resolve(ok(options.iconChoices?.[id] ?? [])),
-    setProjectChoices(id, { startAgent, startMode, icon, commands }) {
+    setProjectChoices(id, { startAgent, startMode, icon, commands, gitText }) {
       const project = state.projects.find((candidate) => candidate.id === id);
       if (!project)
         return Promise.resolve(
@@ -2409,6 +2413,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         );
       const next = { ...project };
       if (commands) next.commands = commands;
+      if (gitText) next.gitText = gitText;
       if (startAgent) next.startAgent = startAgent;
       else if (startAgent === null) delete next.startAgent;
       if (startMode) next.startMode = startMode;

@@ -182,6 +182,7 @@ describe("compatibility", () => {
       "cli-conversations",
       "usage-choice",
       "schedule-delivery",
+      "git-text-rules",
     ]);
   });
 

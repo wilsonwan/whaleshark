@@ -73,6 +73,7 @@ import {
   quickRepliesFeature,
   usageChoiceFeature,
   deleteSessionWorktreeFeature,
+  gitTextRulesFeature,
   settingsEntityId,
   type AppWork,
   messageKeysFeature,
@@ -367,6 +368,14 @@ const pageOf = ({ items, older }: Result<"timeline.fetch">): TimelinePage => ({
 
 const sameCursor = (a: Cursor, b: Cursor | undefined) => a.epoch === b?.epoch && a.seq === b.seq;
 
+const gitTextSettings = [
+  "gitTextStyle",
+  "gitTextRules",
+  "pullRequestTemplate",
+  "dropAgentCredit",
+] as const;
+const updateForGitText = "Update the server to choose how commits and pull requests are written.";
+
 type SharedFields = {
   [
     Name in
@@ -378,6 +387,7 @@ type SharedFields = {
       | "startMode"
       | "icon"
       | "commands"
+      | "gitText"
   ]?: Project[Name] | undefined;
 };
 
@@ -390,6 +400,7 @@ const sharing = ({
   startMode,
   commands,
   icon,
+  gitText,
 }: SharedFields): Partial<Project> => ({
   ...(withoutFolder && { withoutFolder }),
   ...(sharedKey !== undefined && { sharedKey }),
@@ -399,6 +410,7 @@ const sharing = ({
   ...(commands && { commands }),
   ...(startMode !== undefined && { startMode }),
   ...(icon !== undefined && { icon }),
+  ...(gitText && { gitText }),
 });
 
 export function createServerSource(
@@ -678,6 +690,10 @@ export function createServerSource(
           branchPrefix,
           branchNaming,
           branchInstructions,
+          gitTextStyle,
+          gitTextRules,
+          pullRequestTemplate,
+          dropAgentCredit,
           displayName,
           displayIcon,
           worktreeIdleDays,
@@ -716,6 +732,10 @@ export function createServerSource(
           ...(branchPrefix !== undefined && { branchPrefix }),
           ...(branchNaming !== undefined && { branchNaming }),
           ...(branchInstructions !== undefined && { branchInstructions }),
+          ...(gitTextStyle !== undefined && { gitTextStyle }),
+          ...(gitTextRules !== undefined && { gitTextRules }),
+          ...(pullRequestTemplate !== undefined && { pullRequestTemplate }),
+          ...(dropAgentCredit !== undefined && { dropAgentCredit }),
           ...(displayName !== undefined && { displayName }),
           ...(displayIcon !== undefined && { displayIcon }),
           ...(worktreeIdleDays !== undefined && { worktreeIdleDays }),
@@ -2358,8 +2378,10 @@ export function createServerSource(
     relocateProject: (project, path, confirm) =>
       call("projects.relocate", { project, path, ...(confirm && { confirm }) }, (result) => result),
     holdsSomethingToTrust: (project) => call("projects.toTrust", { project }, ({ holds }) => holds),
-    setProjectChoices: (project, change) =>
-      call("projects.setChoices", { project, ...change }, () => undefined),
+    setProjectChoices: async (project, change) =>
+      change.gitText && !announces(gitTextRulesFeature)
+        ? failed(updateForGitText, errorCode.unsupported)
+        : call("projects.setChoices", { project, ...change }, () => undefined),
     listProjectIcons: (project) =>
       call("projects.icons", { project, types: [...iconTypes] }, ({ icons }) =>
         icons.map(({ path, type, data }) => ({ path, url: `data:${type};base64,${data}` })),
@@ -2449,6 +2471,8 @@ export function createServerSource(
       const { changed, ...values } = change;
       if ("usageSources" in change && !announces(usageChoiceFeature))
         return failed("Update the server to choose what Usage reads.", errorCode.unsupported);
+      if (gitTextSettings.some((name) => name in change && settings?.[name] === undefined))
+        return failed(updateForGitText, errorCode.unsupported);
       const feature = changed?.quickReplies ? changedQuickRepliesFeature : changedSettingsFeature;
       const takesChanged = changed?.agentDetails ? settings?.agentDetails : announces(feature);
       return error

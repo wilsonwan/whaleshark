@@ -102,8 +102,9 @@ export interface AgentAdapter {
   title?(options: TitleOptions): Promise<string>;
   /** The same for a branch's name. `instructions` say what to write about the text. */
   branchName?(options: TitleOptions & { instructions: string }): Promise<string>;
-  pullRequestText?: IsolatedTextOperation;
-  commitText?: IsolatedTextOperation;
+  /** `added` goes to the model after the adapter's own instructions, as instructions too. */
+  pullRequestText?: GitTextOperation;
+  commitText?: GitTextOperation;
   cleanUp?: IsolatedTextOperation;
   /**
    * The models the agent offers now, in its order, each checked by the server against the
@@ -170,6 +171,12 @@ export interface TitleOptions extends CheckOptions {
   folder: string;
   processes: AgentProcessRecorder;
 }
+
+export interface GitTextOptions extends TitleOptions {
+  added?: string;
+}
+
+type GitTextOperation = (options: GitTextOptions) => Promise<string>;
 
 export interface CheckOptions {
   env: AgentEnvironment;

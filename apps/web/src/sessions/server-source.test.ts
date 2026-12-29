@@ -4,6 +4,8 @@ import {
   agentsListResultSchema,
   changedSettingsFeature,
   usageChoiceFeature,
+  gitTextRulesFeature,
+  settingsEntityId,
   queueActionRevisionsFeature,
   changedVariablesFeature,
   entityListSchema,
@@ -16,6 +18,7 @@ import type { RequestOutcome } from "../desktop/server";
 import {
   connectedState,
   fakeServer,
+  liveSource,
   machine,
   onLocal,
   result as resultOf,
@@ -1419,6 +1422,44 @@ describe("answering and the other actions", () => {
     await flush();
     const request = fake.requests.find(({ method }) => method === "settings.update");
     expect(request?.params).toEqual({ quickReplies });
+  });
+
+  test("how commits and pull requests are written is sent only to a server that has it", async () => {
+    const gitText = { style: "custom", rules: "Start with TEA:" } as const;
+    const values = { gitTextStyle: "custom", gitTextRules: "Start with TEA:" } as const;
+    for (const known of [true, false]) {
+      const features = known ? [gitTextRulesFeature] : [];
+      const { fake, source } = await liveSource({
+        state: connectedState(1, "0.0.0", features),
+        entities: [
+          {
+            kind: "settings",
+            id: settingsEntityId,
+            seq: 1,
+            data: {
+              defaultPermissionMode: "ask",
+              defaultProjectTrust: "ask",
+              ...(known && { ...values, pullRequestTemplate: true }),
+            },
+          } as Entity,
+        ],
+      });
+      expect(source.getState()?.settings?.gitTextRules).toBe(known ? "Start with TEA:" : undefined);
+      const outcomes = [
+        source.updateSettings({ pullRequestTemplate: false }),
+        source.setProjectChoices("p1", { gitText }),
+        source.updateSettings({ dropAgentCredit: true }),
+      ];
+      await flush();
+      const sent = fake.requests
+        .filter(({ method }) => method === "settings.update" || method === "projects.setChoices")
+        .map(({ params }) => params);
+      expect(sent).toEqual(
+        known ? [{ pullRequestTemplate: false }, { project: "p1", gitText }] : [],
+      );
+      for (const outcome of known ? outcomes.slice(2) : outcomes)
+        expect(await outcome).toMatchObject({ ok: false, failure: { code: "unsupported" } });
+    }
   });
 
   test("what Usage may read is known and sent only with usage-choice", async () => {

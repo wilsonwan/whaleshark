@@ -81,6 +81,7 @@ export async function compareChanges(
   return work.comparison;
 }
 
+/** What the branch has that `base` has not, and the commit it is compared with, if there is one. */
 export async function compareBranch(
   location: ForgeLocation,
   remote: string,
@@ -91,6 +92,7 @@ export async function compareBranch(
 ) {
   const work = newComparison(location);
   const { comparison, git } = work;
+  const from = (start: string | null) => ({ comparison, start });
   const head = await refCommit(location, "HEAD");
   const target = head && (await refCommit(location, "refs/remotes/" + remote + "/" + base));
   let start = head;
@@ -121,14 +123,14 @@ export async function compareBranch(
       start = id;
     }
   }
-  if (!includeChanges && (!head || start === head)) return comparison;
+  if (!includeChanges && (!head || start === head)) return from(start);
   if (includeChanges && paths) {
     const only = new Set(paths);
     if (head && start && start !== head)
       await addTracked(work, [start, head], dataPath, undefined, only);
     if (start) await addTracked(work, [start], dataPath, only);
     await addUntracked(work, location, dataPath, only);
-    return comparison;
+    return from(start);
   }
   const staged = includeChanges && (await work.isStaged());
   if (head || staged)
@@ -142,7 +144,7 @@ export async function compareBranch(
       dataPath,
     );
   if (includeChanges && !staged) await addUntracked(work, location, dataPath);
-  return comparison;
+  return from(start);
 }
 
 async function addTracked(

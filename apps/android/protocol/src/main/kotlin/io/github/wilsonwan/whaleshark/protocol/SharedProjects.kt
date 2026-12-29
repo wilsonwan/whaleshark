@@ -17,7 +17,14 @@ private const val FOLDER = "folder:"
 fun folderKey(folder: String) = FOLDER + folder
 
 private val projectLists =
-    setOf("projectNames", "projectWorktrees", "projectsApart", "projectAgents", "projectIcons")
+    setOf(
+        "projectNames",
+        "projectWorktrees",
+        "projectsApart",
+        "projectAgents",
+        "projectIcons",
+        "projectGitText",
+    )
 private val removalKeptMs = DAYS.toMillis(180)
 private val unusedKeptMs = DAYS.toMillis(30)
 

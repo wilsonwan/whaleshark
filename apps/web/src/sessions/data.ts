@@ -13,6 +13,7 @@ import type {
   Agent as ProtocolAgent,
   ArchiveAfterMerge,
   BranchNamingChoice,
+  GitTextStyle,
   KnownEvent,
   ListedRepository,
   MachineIcon,
@@ -82,6 +83,10 @@ export interface MachineSettings {
   branchPrefix?: string;
   branchNaming?: BranchNamingChoice;
   branchInstructions?: string;
+  gitTextStyle?: GitTextStyle;
+  gitTextRules?: string;
+  pullRequestTemplate?: boolean;
+  dropAgentCredit?: boolean;
   /** Absent or empty while the machine goes by its host name. */
   displayName?: string;
   displayIcon?: string;
@@ -159,6 +164,10 @@ export type SettingsChange = {
   | { branchPrefix: string }
   | { branchNaming: BranchNamingChoice }
   | { branchInstructions: string }
+  | { gitTextStyle: GitTextStyle }
+  | { gitTextRules: string }
+  | { pullRequestTemplate: boolean }
+  | { dropAgentCredit: boolean }
   | { displayName: string; displayIcon?: MachineIcon | "" }
   | { defaultPermissionMode: PermissionMode; defaultProjectTrust?: ProjectTrust }
   | { defaultPermissionMode?: PermissionMode; defaultProjectTrust: ProjectTrust }

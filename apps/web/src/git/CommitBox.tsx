@@ -71,7 +71,7 @@ function MessageField({ store, snapshot }: Pick<CommitBoxProps, "store" | "snaps
           onKeyDown={onKeyDown}
           className={cx(
             fieldLook,
-            "max-h-48 min-h-14 w-full min-w-0 resize-y px-3 py-2 text-small",
+            "field-sizing-content max-h-48 min-h-14 w-full min-w-0 resize-y px-3 py-2 text-small",
             writes && "pr-10",
           )}
         />

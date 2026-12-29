@@ -12,6 +12,8 @@ import {
   followedLists,
   type NewSessionAgent,
   newSessionAgentUpdateSchema,
+  type ProjectGitText,
+  projectGitTextSchema,
   projectIconSchema,
   projectNameSchema,
   readAddress,
@@ -54,7 +56,7 @@ interface SharedValue<Value> {
 
 /**
  * Tells which projects are the same as ones on the person's other computers, and keeps their name,
- * their icon and how their sessions start the same. Nothing that decides what an agent may do is among it.
+ * their icon, how their sessions start and how their commits are written the same. Nothing that decides what an agent may do is among it.
  */
 export class SharedProjects {
   readonly #options: Options;
@@ -99,7 +101,18 @@ export class SharedProjects {
       use: (value, { id }) =>
         void projects.setChoices({ project: id, icon: value === false ? null : value }),
     };
-    this.#values = [name, worktree, agent, icon] as SharedValue<unknown>[];
+    const gitText: SharedValue<ProjectGitText | false> = {
+      list: followedLists.projectGitText,
+      read: (kept) => (kept === false ? kept : projectGitTextSchema.safeParse(kept).data),
+      here: ({ choices }) => choices?.gitText ?? false,
+      isOwnDefault: (value) => value === false,
+      use: (value, { id }) =>
+        void projects.setChoices({
+          project: id,
+          gitText: value || { style: "inherit", rules: "" },
+        }),
+    };
+    this.#values = [name, worktree, agent, icon, gitText] as SharedValue<unknown>[];
   }
 
   start(): void {
@@ -199,6 +212,8 @@ export class SharedProjects {
       this.#give(followedLists.projectAgents, project, params.startAgent ?? false);
     if (params.icon !== undefined)
       this.#give(followedLists.projectIcons, project, params.icon ?? false);
+    if (params.gitText !== undefined)
+      this.#give(followedLists.projectGitText, project, project.choices?.gitText ?? false);
   }
 
   async setApart({ project: id, apart }: ParsedParams<"projects.setApart">): Promise<void> {

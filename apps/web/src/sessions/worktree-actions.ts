@@ -3,6 +3,7 @@ import { moving, folderOwner, type Session } from "./model";
 import {
   branchInstructionsSchema,
   branchPrefixSchema,
+  gitTextRulesSchema,
   copyIgnoredSchema,
   maxCopyIgnoredEntries,
   sessionWorktreeStartSchema,
@@ -54,6 +55,8 @@ export function machineSettingsError(change: SettingsChange) {
     !branchInstructionsSchema.safeParse(change.branchInstructions).success
   )
     return "Use at most 480 UTF-8 bytes without control characters.";
+  if ("gitTextRules" in change && !gitTextRulesSchema.safeParse(change.gitTextRules).success)
+    return "Use at most 2,000 UTF-8 bytes, without control characters other than line breaks and tabs.";
   return null;
 }
 

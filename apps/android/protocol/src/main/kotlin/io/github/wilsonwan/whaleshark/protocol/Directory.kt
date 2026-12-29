@@ -63,6 +63,7 @@ sealed interface EntityData {
         val startMode: String? = null,
         val icon: String? = null,
         val commands: List<FolderCommand>? = null,
+        val gitText: ProjectGitText? = null,
     ) : EntityData {
         override val kind: String
             get() = "project"
@@ -183,6 +184,11 @@ sealed interface EntityData {
         val branchPrefix: String? = null,
         val branchNaming: BranchNaming? = null,
         val branchInstructions: String? = null,
+        val gitTextStyle: GitTextStyle? = null,
+        /** Followed only while [gitTextStyle] is [GitTextStyle.CUSTOM]. */
+        val gitTextRules: String? = null,
+        val pullRequestTemplate: Boolean? = null,
+        val dropAgentCredit: Boolean? = null,
         val continueAfterLimit: Boolean? = null,
         val archiveAfterMerge: String? = null,
         val snoozeUntilLimit: Boolean? = null,
@@ -474,6 +480,10 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                         data.optional("branchInstructions") { value, path ->
                             readBounded(value, path, ProtocolLimits.MAX_PATH_LENGTH)
                         },
+                    gitTextStyle = data.optional("gitTextStyle", ::readGitTextStyle),
+                    gitTextRules = data.optional("gitTextRules", ::readGitTextRules),
+                    pullRequestTemplate = data.optional("pullRequestTemplate", ::readBoolean),
+                    dropAgentCredit = data.optional("dropAgentCredit", ::readBoolean),
                     continueAfterLimit = data.optional("continueAfterLimit", ::readBoolean),
                     archiveAfterMerge = data.optional("archiveAfterMerge", ::readString),
                     snoozeUntilLimit = data.optional("snoozeUntilLimit", ::readBoolean),
@@ -545,6 +555,7 @@ internal fun readProject(data: Fields) =
                     FolderCommand(it.text("name", 32), it.text("line", 1024))
                 }
             },
+        gitText = data.optional("gitText", ::readProjectGitText),
         startAgent = data.optional("startAgent", ::readNewSessionAgent),
         startMode =
             data.optional("startMode") { value, path ->

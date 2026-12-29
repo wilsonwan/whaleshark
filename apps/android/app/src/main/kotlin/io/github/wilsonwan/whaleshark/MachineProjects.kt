@@ -23,12 +23,16 @@ internal enum class StartPart {
     PLACE,
     TRUST,
     ICON,
+    GIT_TEXT,
 }
 
 /** The open page of a project. [alone] tells that it was not opened from the list of projects. */
 internal class ProjectEditor(val id: String, val epoch: String, val alone: Boolean = false) {
     var rename by mutableStateOf<Draft?>(null)
     var error by mutableStateOf<String?>(null)
+
+    /** Why computers did not change how texts are written in the folder. */
+    val gitTextFailures = mutableStateListOf<String>()
 
     var choosing by mutableStateOf<StartPart?>(null)
     val agents = AgentSheetState()
@@ -97,6 +101,9 @@ internal class MachineProjects(private val machine: MachineSessions) {
         get() = machine.link.directory.snapshot.value
 
     val commandEdits = mutableStateMapOf<String, CommandEdit>()
+
+    /** Rules for texts that were typed and not saved, by the project they are for. */
+    val gitTextDrafts = mutableStateMapOf<String, String>()
 
     private val changes = mutableStateMapOf<String, Unit>()
 
@@ -448,6 +455,9 @@ internal class MachineProjects(private val machine: MachineSessions) {
 
     fun setMode(id: String, mode: PermissionMode?, failed: (String) -> Unit) =
         send(id, setProjectMode(id, mode), failed)
+
+    fun setGitText(id: String, text: ProjectGitText, failed: (String) -> Unit) =
+        send(id, setProjectGitText(id, text), failed)
 
     fun setIcon(id: String, icon: String, failed: (String) -> Unit) =
         send(id, setProjectIcon(id, icon), failed)

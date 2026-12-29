@@ -130,6 +130,37 @@ test("typed text stays when a text arrives late or the page opens again, and the
   expect(within(tools()).queryByRole("button", { name: "Undo" })).toBeNull();
 });
 
+const whole = "TEA: Add the discount code\n\n- Checks the code\n- Shows the new price";
+
+test("a body stands below the message in one text, which is undone and committed whole", async () => {
+  const { calls, choose, user } = await start({}, { commitText: () => whole });
+  await waitFor(() => expect(field().value).toBe(whole));
+  expect(field().className).toContain("field-sizing-content");
+  await user.clear(field());
+  await user.type(field(), "Mine{Enter}{Enter}With more");
+  await user.click(button("Write the message again"));
+  await waitFor(() => expect(field().value).toBe(whole));
+  expect(within(tools()).getByText("Your text was replaced")).toBeTruthy();
+  await user.click(button("Undo"));
+  expect(field().value).toBe("Mine\n\nWith more");
+  await user.click(button("Write the message again"));
+  await waitFor(() => expect(field().value).toBe(whole));
+  await choose(/^Commit only/);
+  await waitFor(() => expect(calls("commit")).toMatchObject([{ params: { message: whole } }]));
+});
+
+test("a branch is named after the first line only", async () => {
+  const main = { branch: "main", upstream: { name: "origin/main" } };
+  const hint = "TEA: Add the discount code";
+  const { calls, choose, user } = await start(main, { commitText: () => whole });
+  await waitFor(() => expect(field().value).toBe(whole));
+  await user.click(button("Start a branch"));
+  await findButton("Commit and push");
+  await choose(/^Commit on a new branch$/);
+  await waitFor(() => expect(calls("commit")).toMatchObject([{ params: { message: whole } }]));
+  expect(calls("startBranch")).toMatchObject([{ params: { hint } }, { params: { hint } }]);
+});
+
 test("changes can move to a new branch when main falls behind", async () => {
   const { calls, user } = await start({
     branch: "main",

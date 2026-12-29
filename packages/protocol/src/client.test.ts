@@ -244,6 +244,7 @@ describe("client connection", () => {
           "cli-conversations",
           "usage-choice",
           "schedule-delivery",
+          "git-text-rules",
           ...(preview
             ? [
                 "portForwardStreams",

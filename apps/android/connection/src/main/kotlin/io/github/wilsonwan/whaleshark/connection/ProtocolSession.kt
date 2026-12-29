@@ -62,6 +62,7 @@ import io.github.wilsonwan.whaleshark.protocol.GIT_PUSH_CHECKOUT
 import io.github.wilsonwan.whaleshark.protocol.GIT_PUSH_EXPECTED
 import io.github.wilsonwan.whaleshark.protocol.GIT_STATUS_PAGES
 import io.github.wilsonwan.whaleshark.protocol.GIT_SWITCH
+import io.github.wilsonwan.whaleshark.protocol.GIT_TEXT_RULES
 import io.github.wilsonwan.whaleshark.protocol.GOING_BACK
 import io.github.wilsonwan.whaleshark.protocol.GO_ON
 import io.github.wilsonwan.whaleshark.protocol.GROWN_ITEMS
@@ -293,6 +294,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         CHANGED_QUICK_REPLIES,
         USAGE_CHOICE,
         SCHEDULE_DELIVERY,
+        GIT_TEXT_RULES,
         GITHUB_SIGN_IN,
         GITHUB_TOOL,
         "forge-confirmation",

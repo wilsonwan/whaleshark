@@ -25,6 +25,7 @@ import {
   priceOverridesSchema,
   type PriceRow,
 } from "./directory.ts";
+import { gitTextRulesSchema, gitTextStyleSchema, type GitTextStyle } from "./git-text.ts";
 import { permissionModeSchema, projectTrustSchema } from "./permissions.ts";
 import type { PermissionMode, ProjectTrust } from "./permissions.ts";
 import { controlCharacter } from "./projects.ts";
@@ -73,6 +74,10 @@ export type SettingsValues = {
   branchPrefix: string;
   branchNaming?: BranchNamingChoice;
   branchInstructions?: string;
+  gitTextStyle?: GitTextStyle;
+  gitTextRules?: string;
+  pullRequestTemplate?: boolean;
+  dropAgentCredit?: boolean;
   /** Absent or empty while the machine goes by its host name. */
   displayName?: string;
   /** Absent or empty while the machine has its detected icon. */
@@ -148,6 +153,11 @@ export const settingsUpdateParamsSchema = z
     branchPrefix: branchPrefixSchema.optional(),
     branchNaming: branchNamingSchema.optional(),
     branchInstructions: branchInstructionsSchema.optional(),
+    /** This and the next three require `git-text-rules`. */
+    gitTextStyle: gitTextStyleSchema.optional(),
+    gitTextRules: gitTextRulesSchema.optional(),
+    pullRequestTemplate: z.boolean().optional(),
+    dropAgentCredit: z.boolean().optional(),
     /** Empty restores the host name. */
     displayName: displayNameSchema.optional(),
     /** Empty restores the detected icon. */
@@ -202,6 +212,10 @@ export const settingsUpdateParamsSchema = z
       params.branchPrefix !== undefined ||
       params.branchNaming !== undefined ||
       params.branchInstructions !== undefined ||
+      params.gitTextStyle !== undefined ||
+      params.gitTextRules !== undefined ||
+      params.pullRequestTemplate !== undefined ||
+      params.dropAgentCredit !== undefined ||
       params.displayName !== undefined ||
       params.displayIcon !== undefined ||
       params.allowPortForwardStreams !== undefined ||

@@ -2,7 +2,9 @@ package io.github.wilsonwan.whaleshark
 
 import android.graphics.Bitmap
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_PINS
+import io.github.wilsonwan.whaleshark.protocol.GIT_TEXT_RULES
 import io.github.wilsonwan.whaleshark.protocol.LETTER_ICON
 import io.github.wilsonwan.whaleshark.protocol.MAX_FOLDER_COMMANDS
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_CHOICES
@@ -352,6 +354,91 @@ class ProjectPageTest : ComputersFixture() {
             all.getValue("office").chosen().last()["startMode"],
         )
         assertEquals(1, all.getValue("laptop").chosen().size)
+    }
+
+    private fun FakeMachine.writesTexts() {
+        features = features + GIT_TEXT_RULES
+    }
+
+    private fun gitText(style: String, rules: String) = buildJsonObject {
+        put("style", style)
+        put("rules", rules)
+    }
+
+    @Test
+    fun theFolderHasItsOwnWayToWriteCommitsWhoseRulesStay() = runTest {
+        val laptop =
+            shown(
+                    "laptop" to
+                        listOf(
+                            atlas("a"),
+                            FakeMachine.settings("gitTextStyle" to JsonPrimitive("conventional")),
+                        )
+                ) {
+                    writesTexts()
+                }
+                .getValue("laptop")
+        scrollTo("project-git-text")
+            .assertHeightIsAtLeast(48.dp)
+            .assertTextContains("As set for this computer (Conventional Commits)")
+        tag("project-git-rules").assertDoesNotExist()
+        press("project-git-text")
+        tag("git-text-inherit").assertIsSelected()
+        press("git-text-custom")
+        assertEquals(gitText("custom", ""), laptop.chosen().last()["gitText"])
+        scrollTo("project-git-text")
+            .assertTextContains("until you write a rule below", substring = true)
+        tag("project-git-rules").assertIsFocused().performTextInput("Start with TEA:")
+        compose.activityRule.scenario.recreate()
+        settle()
+        scrollTo("project-git-text")
+        tag("project-git-rules").assert(hasText("Start with TEA:"))
+        laptop.drop()
+        settle()
+        tag("project-git-rules").assertDoesNotExist()
+        laptop.connect()
+        settle()
+        press("project-git-rules-save")
+        val kept = "Start with TEA:"
+        assertEquals(gitText("custom", kept), laptop.chosen().last()["gitText"])
+        press("project-git-text")
+        press("git-text-repository")
+        assertEquals(gitText("repository", kept), laptop.chosen().last()["gitText"])
+        tag("project-git-rules").assertDoesNotExist()
+        press("project-git-text")
+        press("git-text-inherit")
+        assertEquals(gitText("inherit", kept), laptop.chosen().last()["gitText"])
+        assertTrue(laptop.params("settings.update").isEmpty())
+    }
+
+    @Test
+    fun theWayToWriteCommitsGoesToEachComputerThatOffersItAndARefusalIsNamed() = runTest {
+        val all =
+            shown(
+                "laptop" to listOf(atlas("a"), FakeMachine.settings()),
+                "office" to listOf(atlas("b"), FakeMachine.settings()),
+            ) {
+                writesTexts()
+            }
+        val office = all.getValue("office")
+        office.failNext("projects.setChoices", "failed", "The disk is full.")
+        open("project-git-text")
+        press("git-text-conventional")
+        for (fake in all.values) assertEquals(
+            gitText("conventional", ""),
+            fake.chosen().single()["gitText"],
+        )
+        tag("project-rows").performScrollToNode(hasText("office did not change: The disk is full."))
+    }
+
+    @Test
+    fun aFolderWithoutGitOrTheFeatureHasNoWayToWriteCommits() = runTest {
+        shown("laptop" to listOf(atlas("a"), FakeMachine.settings())) {
+            writesTexts()
+            failNext("worktrees.bases", "not_a_repository", "No Git")
+        }
+        scrollTo("project-trust").assertExists()
+        tag("project-git-text").assertDoesNotExist()
     }
 
     @Test

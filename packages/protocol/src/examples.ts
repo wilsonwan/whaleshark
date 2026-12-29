@@ -1201,6 +1201,10 @@ const settings = (seq: number, defaultPermissionMode: string, defaultProjectTrus
     titleWriter: { agent: "fake", model: "fake-large", thinkingLevel: "low" },
     branchNaming: "prefix",
     branchInstructions: "",
+    gitTextStyle: "repository",
+    gitTextRules: "",
+    pullRequestTemplate: true,
+    dropAgentCredit: false,
     continueAfterLimit: true,
     snoozeUntilLimit: false,
     worktreeSweep: false,
@@ -2747,6 +2751,7 @@ const scheduleDirectory = [
           startAgent: { agent: "claudecode", model: "opus", thinkingLevel: "high", fast: false },
           startMode: "ask",
           icon: "public/logo.png",
+          gitText: { style: "custom", rules: "Start every title with API:" },
         },
       },
     ],
@@ -3052,6 +3057,11 @@ const projectsSetChoices = {
     },
     { project: apiId, startAgent: null, startMode: null, icon: null },
     { project: apiId, icon: "" },
+    {
+      project: apiId,
+      gitText: { style: "custom", rules: "Start every title with API:\nIn English." },
+    },
+    { project: apiId, gitText: { style: "inherit", rules: "" } },
   ],
   result: [{}],
 };
@@ -3727,6 +3737,12 @@ const settingsUpdate = {
     { branchPrefix: "" },
     { branchNaming: "semantic" },
     { branchNaming: "custom", branchInstructions: "Start with the issue number." },
+    { gitTextStyle: "conventional" },
+    {
+      gitTextStyle: "custom",
+      gitTextRules: "Start every title with the ticket number\nfrom the branch name.",
+    },
+    { pullRequestTemplate: false, dropAgentCredit: true },
     { displayName: "Studio" },
     { displayName: "" },
     { displayName: "Studio", displayIcon: "laptop" },
@@ -8986,6 +9002,11 @@ const gitWriteMessage = {
   ],
   result: [
     { message: "Add the discount code", generated: true },
+    {
+      message: "TEA: Add the discount code",
+      body: "- Checks the code at checkout\n- Shows why a code is refused",
+      generated: true,
+    },
     { message: "", generated: false },
   ],
 };

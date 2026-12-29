@@ -1,7 +1,7 @@
 import { plainText } from "./clean-text.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test, vi } from "vite-plus/test";
+import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { claudeCodeAdapter, notInstalledText } from "./claude-code.ts";
 import { claudeCodeTitle, messageOnly, readClaudeTitle } from "./claude-code-title.ts";
 import { MemoryProcesses } from "./test-sessions.ts";
@@ -175,3 +175,28 @@ test("a program that keeps running is told to end as soon as its title is not wa
   await expect.poll(() => existsSync(join(home.path, "ended")), { timeout: 1500 }).toBe(true);
   await result;
 });
+
+test.each(["commitText", "pullRequestText"] as const)(
+  "%s has what is added after its own instructions, and without it only those",
+  async (operation) => {
+    const home = await temporaryFolder();
+    onTestFinished(home.remove);
+    const adapter = claudeCodeAdapter({ locate: () => standIn(standInVersion, "title-normal") });
+    const told = async (added?: string) => {
+      await adapter[operation]!({
+        clean: plainText,
+        text: "First",
+        ...(added && { added }),
+        folder: home.path,
+        env: { HOME: home.path, PATH: process.env.PATH ?? "" },
+        processes: new MemoryProcesses(),
+        signal: new AbortController().signal,
+      });
+      const calls = readFileSync(join(home.path, "title-calls"), "utf8").trim().split("\n");
+      return (JSON.parse(calls.at(-1)!) as { instructions: string[] }).instructions.join("");
+    };
+    const usual = await told();
+    expect(usual.endsWith(messageOnly)).toBe(true);
+    expect(await told("Start with TEA:")).toBe(usual + " Start with TEA:");
+  },
+);

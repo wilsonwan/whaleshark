@@ -189,6 +189,8 @@ test("permissions, trust, variables and what worktrees copy stay with their comp
       },
     ],
     ["projectIcons", "../../secret.png"],
+    ["projectGitText", { style: "own", rules: "" }],
+    ["projectGitText", { style: "custom", rules: "a\u0000" }],
   ] as const)
     laptop.put([
       {
@@ -224,6 +226,38 @@ test("the agent, the model and the icon count on every computer, and so does tak
   carry(office, laptop);
   expect(office.kept()).toEqual(settled);
   expect(laptop.kept()).toEqual(settled);
+});
+
+test("how a project's commits are written counts on every computer, and its rules stay with every style", async () => {
+  const [office, laptop] = [computer(), computer()];
+  const here = await office.add("atlas", "https://github.com/acme/atlas");
+  const there = await laptop.add("atlas", "https://github.com/acme/atlas");
+  const other = await office.add("other", "https://github.com/acme/other");
+  const rules = "Start every title with TEA:\nIn English.";
+  await office.shared.setChoices({ project: here, gitText: { style: "custom", rules } });
+  carry(office, laptop);
+  expect(laptop.entity(there)).toMatchObject({ gitText: { style: "custom", rules } });
+  expect(office.project(other).choices?.gitText).toBeUndefined();
+  await laptop.shared.setChoices({ project: there, gitText: { style: "inherit", rules } });
+  carry(office, laptop);
+  await office.shared.setChoices({ project: here, icon: "a.png" });
+  await office.restart();
+  expect(office.project(here).choices).toEqual({
+    icon: "a.png",
+    gitText: { style: "inherit", rules },
+  });
+  await office.shared.setChoices({ project: here, gitText: { style: "inherit", rules: "" } });
+  carry(office, laptop);
+  for (const [place, id] of [
+    [office, here],
+    [laptop, there],
+  ] as const)
+    expect(place.project(id).choices?.gitText).toBeUndefined();
+  const later = computer();
+  const joined = await later.add("atlas", "https://github.com/acme/atlas");
+  await later.shared.setChoices({ project: joined, gitText: { style: "conventional", rules: "" } });
+  carry(office, later);
+  expect(office.project(here).choices?.gitText).toEqual({ style: "conventional", rules: "" });
 });
 
 test("a computer that gets the project later has its agent, model and icon", async () => {

@@ -1806,6 +1806,50 @@ class SessionCommitTest : ShellFixture() {
     }
 
     @Test
+    fun aBodyStandsBelowTheMessageAndABranchIsNamedAfterTheFirstLine() = runTest {
+        val fake = openList()
+        val files = fake.files
+        fake.pull()
+        val rows = List(5) { "- Row $it" }.joinToString("\n")
+        val whole = "TEA: Add the form\n\n$rows"
+        files.commitText = "TEA: Add the form"
+        files.commitBody = rows
+        files.status = files.status(files.changed("a.kt"))
+        files.after["git.startBranch"] =
+            files.status(files.changed("a.kt"), branch = "add-the-form")
+        openChanges()
+        fun lines(): Int {
+            val layouts = mutableListOf<TextLayoutResult>()
+            tag("git-message").performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+                assertTrue(it(layouts))
+            }
+            return layouts.single().lineCount
+        }
+        tag("git-message").assert(hasText(whole))
+        assertEquals(7, lines())
+        val shown = tag("git-message").getUnclippedBoundsInRoot().let { it.bottom - it.top }
+        val line = 24.dp
+        assertTrue("$shown", shown >= line * 6)
+
+        tag("git-message").performTextReplacement("Mine\n\nWith more")
+        press("git-write")
+        tag("git-message").assert(hasText(whole))
+        press("git-undo-text")
+        tag("git-message").assert(hasText("Mine\n\nWith more"))
+        press("git-write")
+        press("git-branch")
+        way("commit-new-branch")
+        assertEquals(
+            listOf("TEA: Add the form", "TEA: Add the form"),
+            fake.params("git.startBranch").map { it.getValue("hint").jsonPrimitive.content },
+        )
+        assertEquals(
+            whole,
+            fake.params("git.commit").single().getValue("message").jsonPrimitive.content,
+        )
+    }
+
+    @Test
     fun aMainBranchThatIsBehindCanStillStartABranch() = runTest {
         val fake = openList()
         fake.pull()

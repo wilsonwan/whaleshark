@@ -9,6 +9,8 @@ import { GitHubAway, untilAborted } from "./forge-run.ts";
 import { privateDataPath } from "./files-call.ts";
 import { compareBranch } from "./pull-request-comparison.ts";
 import { proposalInput } from "./pull-request-input.ts";
+import { pullRequestTemplate } from "./pull-request-template.ts";
+import type { GitTextRules } from "./git-text-rules.ts";
 import { plainProposal, readProposal } from "./pull-request-text.ts";
 import { gitTimeLimitMs } from "./git.ts";
 import { type ForgeRequest, UnsupportedRemote, type ForgeLocation, type Forges } from "./forge.ts";
@@ -68,6 +70,8 @@ interface Options {
   forges: Forges;
   writer: GitWriter;
   slots: GitWriteSlots;
+  /** Whether suggested descriptions fill in the template of the repository. */
+  template: () => boolean;
   clock: SessionClock;
   log: (line: string) => void;
   fail: (error: unknown) => void;
@@ -162,7 +166,13 @@ export class PullRequests {
   #lastWatch = new Map<number, number>();
   #generating = new Map<
     string,
-    { params: Generate; checkout: Promise<GenerationCheckout>; result: Promise<Proposal> }
+    {
+      params: Generate;
+      rules: GitTextRules;
+      template: boolean;
+      checkout: Promise<GenerationCheckout>;
+      result: Promise<Proposal>;
+    }
   >();
   #publishing = new Set<string>();
   #running = new Map<string, Refresh>();
@@ -789,6 +799,8 @@ export class PullRequests {
     let outcome: string = errorCode.internal;
     let cut = false;
     try {
+      const writer = this.#options.sessions.pullRequestWriter(session);
+      const template = this.#options.template();
       let current = this.#generating.get(session);
       const sameCheckout = async (original: Promise<GenerationCheckout>) => {
         const [before, now] = await Promise.all([
@@ -806,6 +818,8 @@ export class PullRequests {
         (current.params.base !== params.base ||
           current.params.includeChanges !== params.includeChanges ||
           !isDeepStrictEqual(current.params.paths, params.paths) ||
+          !isDeepStrictEqual(current.rules, writer.rules) ||
+          current.template !== template ||
           !(await sameCheckout(current.checkout)))
       )
         throw new MethodError(
@@ -813,12 +827,11 @@ export class PullRequests {
           "A title and description are already being written for this session.",
         );
       if (!current) {
-        const writer = this.#options.sessions.pullRequestWriter(session);
         const checkout = this.#generationCheckout(session, request);
-        const result = this.#generate(params, request, checkout, writer).finally(() =>
+        const result = this.#generate(params, request, checkout, writer, template).finally(() =>
           this.#generating.delete(session),
         );
-        current = { params, result, checkout };
+        current = { params, rules: writer.rules, template, result, checkout };
         this.#generating.set(session, current);
       }
       const proposal = await current.result;
@@ -842,6 +855,7 @@ export class PullRequests {
     request: ForgeRequest,
     checkout: Promise<GenerationCheckout>,
     writer: ReturnType<Sessions["pullRequestWriter"]>,
+    template: boolean,
   ): Promise<Proposal> {
     const { clock } = this.#options;
     const deadline = request.startedAt + gitTimeLimitMs;
@@ -853,13 +867,15 @@ export class PullRequests {
     const expired = new Promise<never>((_, reject) => {
       timer = clock.setTimeout(() => reject(timeout), Math.max(0, deadline - clock.now()));
     });
-    const { input, base, branch } = await Promise.race([
-      checkout.then((current) => this.#gather(params, request, writer, current)),
+    const { input, base, branch, filled } = await Promise.race([
+      checkout.then((current) => this.#gather(params, request, writer, current, template)),
       expired,
     ]).finally(() => clock.clearTimeout(timer));
     if (clock.now() >= deadline) throw timeout;
-    const answer = input.empty ? undefined : await writer.write(input.text, request.startedAt);
-    const proposal = answer && readProposal(answer, writer.scrub);
+    const answer = input.empty
+      ? undefined
+      : await writer.write(input.text, request.startedAt, filled);
+    const proposal = answer && readProposal(answer, writer.scrub, writer.rules.style === "custom");
     return {
       base,
       cut: input.cut,
@@ -873,6 +889,7 @@ export class PullRequests {
     request: ForgeRequest,
     writer: ReturnType<Sessions["pullRequestWriter"]>,
     { location, branch }: GenerationCheckout,
+    withTemplate: boolean,
   ) {
     const { forges, dataDir } = this.#options;
     const { session, includeChanges } = params;
@@ -895,7 +912,7 @@ export class PullRequests {
     if (!pullRequestBranchSchema.safeParse(base).success)
       throw new MethodError(errorCode.invalidParams, "Use a branch name in this repository.");
     const dataPath = privateDataPath(location.repository.root, dataDir, writer.worktree);
-    const comparison = await compareBranch(
+    const { comparison, start } = await compareBranch(
       location,
       remote,
       base,
@@ -903,8 +920,16 @@ export class PullRequests {
       dataPath,
       params.paths,
     );
-    const input = await proposalInput(writer.request, branch, base, comparison, writer.scrub);
-    return { base, branch, input };
+    const template = withTemplate && start ? await pullRequestTemplate(location, start) : undefined;
+    const input = await proposalInput(
+      writer.request,
+      branch,
+      base,
+      comparison,
+      writer.scrub,
+      template,
+    );
+    return { base, branch, input, filled: template !== undefined };
   }
 
   publish(params: Publish) {

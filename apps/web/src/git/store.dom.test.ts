@@ -1425,3 +1425,19 @@ describe("a commit on a new branch", () => {
     });
   });
 });
+
+test("without a suggestion the first line of the message is the title and the rest the description", async () => {
+  const { source, store } = await started(
+    { files: [files[2]!], suggestedBase: "main", upstream: { name: "origin/a" } },
+    {
+      commitText: () => "Add it\n\n- Checks it\n- Shows it",
+      failures: [{ action: "generate", code: errorCode.unsupported, message: "Too old" }],
+    },
+  );
+  await flush();
+  expect(store.getSnapshot().message).toBe("Add it\n\n- Checks it\n- Shows it");
+  await store.publishNow();
+  expect(callsOf(source, "publish")).toMatchObject([
+    { params: { title: "Add it", body: "- Checks it\n- Shows it" } },
+  ]);
+});

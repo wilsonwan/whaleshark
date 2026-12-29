@@ -66,6 +66,7 @@ export function deleteProjectRecords(
   const files = deleteRecords(db, ofProject, project);
   db.prepare("DELETE FROM worktrees WHERE project_id = ?").run(project);
   db.prepare("DELETE FROM settings WHERE name = 'folder-commands:' || ?").run(project);
+  db.prepare("DELETE FROM settings WHERE name = 'git-text:' || ?").run(project);
   db.prepare("DELETE FROM word_list_terms WHERE project_id = ?").run(project);
   db.prepare("DELETE FROM settings WHERE name = ?").run(projectIdentityKey(project));
   db.prepare("DELETE FROM settings WHERE name GLOB ?").run(previousFolderKey(project, "*"));

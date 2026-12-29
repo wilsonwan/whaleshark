@@ -187,8 +187,9 @@ export async function liveSource({
   entities = [] as Entity[],
   agents = [agent("fake", "Fake agent")],
   seq = 1,
+  state = connectedState(1),
 } = {}) {
-  const fake = fakeServer(connectedState(1));
+  const fake = fakeServer(state);
   const source = createServerSource(fake.server);
   await flush();
   fake.replyTo("agents.list", result({ agents }));

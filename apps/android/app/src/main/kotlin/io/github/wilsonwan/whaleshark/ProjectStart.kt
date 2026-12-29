@@ -20,6 +20,7 @@ import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
 import io.github.wilsonwan.whaleshark.protocol.FileTarget
+import io.github.wilsonwan.whaleshark.protocol.GIT_TEXT_RULES
 import io.github.wilsonwan.whaleshark.protocol.NewSessionAgent
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_CHOICES
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
@@ -68,6 +69,7 @@ internal val ProjectTrust.words
 @Composable
 internal fun ProjectStart(
     sheet: ProjectEditor,
+    projects: MachineProjects,
     places: List<StartPlace>,
     keeping: List<StartPlace>,
     several: Boolean,
@@ -84,12 +86,19 @@ internal fun ProjectStart(
         StartRow("Permissions", "project-permissions", mode, LineIcons.shield, enabled) {
             sheet.choosing = StartPart.PERMISSIONS
         }
-    PlaceStart(sheet, places, enabled, failed)
+    val offers = remember(first.sessions) { WorktreeChoice(first.sessions) }
+    LaunchedEffect(first.connection, first.project.id) {
+        offers.observe(first.connection, first.project.id)
+    }
+    PlaceStart(sheet, places, offers, enabled, failed)
     val trust = data.trust
     if (!several && trust != null)
         StartRow(OWN_SETTINGS, "project-trust", trust.words, LineIcons.settings, enabled) {
             sheet.choosing = StartPart.TRUST
         }
+    val writing = places.filter { GIT_TEXT_RULES in it.connection.features }
+    if (writing.isNotEmpty() && offers.bases != null)
+        GitTextStart(sheet, projects, writing, several, enabled)
     if (sheet.choosing == StartPart.PERMISSIONS)
         Sheet("Permissions", close) {
             ModeOptions(first.machine, data, enabled) {
@@ -109,7 +118,7 @@ internal fun ProjectStart(
 }
 
 @Composable
-private fun StartRow(
+internal fun StartRow(
     title: String,
     tag: String,
     value: String,
@@ -196,14 +205,11 @@ private fun StartPlace.lacks(wanted: NewSessionAgent): Boolean {
 private fun PlaceStart(
     sheet: ProjectEditor,
     places: List<StartPlace>,
+    offers: WorktreeChoice,
     enabled: Boolean,
     failed: (String) -> Unit,
 ) {
     val lead = places.first()
-    val offers = remember(lead.sessions) { WorktreeChoice(lead.sessions) }
-    LaunchedEffect(lead.connection, lead.project.id) {
-        offers.observe(lead.connection, lead.project.id)
-    }
     if (offers.failure?.code == ErrorCodes.NOT_A_REPOSITORY) {
         StartGit(
             lead.sessions,
