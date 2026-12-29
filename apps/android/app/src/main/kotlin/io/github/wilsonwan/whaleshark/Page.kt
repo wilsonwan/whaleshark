@@ -446,6 +446,17 @@ internal fun SearchHeader(search: HeaderSearch) {
     }
 }
 
+/**
+ * Handles Back before the pages do, also in a list beside them. The handler that was added last is
+ * asked first, so this one is added once the pages of a recreated window have theirs.
+ */
+@Composable
+internal fun BackBeforePages(back: () -> Unit) {
+    var placed by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { placed = true }
+    if (placed) BackHandler(onBack = back)
+}
+
 @Composable
 private fun SearchField(search: HeaderSearch, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
@@ -462,7 +473,7 @@ private fun SearchField(search: HeaderSearch, modifier: Modifier) {
         snapshotFlow { field.text.toString() }
             .collect { if (it != current.text) current.change(it) }
     }
-    BackHandler(onBack = search.close)
+    BackBeforePages(search.close)
     Surface(modifier, CircleShape, fillColor(), colors.onSurface) {
         Row(
             Modifier.padding(start = 16.dp),

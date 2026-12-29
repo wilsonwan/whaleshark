@@ -252,6 +252,32 @@ class ProjectSelectionTest : ProjectListFixture() {
     }
 
     @Test
+    @Config(qualifiers = "w1000dp-h800dp")
+    fun backAfterARecreatedActivityLeavesTheOpenProjectBesideTheList() = runTest {
+        open()
+        press(row("shop"))
+        hold("garden")
+        compose.activityRule.scenario.recreate()
+        settle()
+        compose.onNodeWithText("1 selected").assertIsDisplayed()
+        systemBack()
+        settle()
+        tag("selection-end").assertDoesNotExist()
+        tag("project-overview").assertIsDisplayed()
+        press("projects-search-open")
+        compose.activityRule.scenario.recreate()
+        settle()
+        tag("projects-search").assertIsDisplayed()
+        systemBack()
+        settle()
+        tag("projects-search").assertDoesNotExist()
+        tag("project-overview").assertIsDisplayed()
+        systemBack()
+        settle()
+        tag("project-overview").assertDoesNotExist()
+    }
+
+    @Test
     fun aScreenReaderHearsTheChoicesAndWhatIsSelected() = runTest {
         open()
         assertEquals(listOf("Pin", "Rename", "Archive", "Select"), choices("shop"))

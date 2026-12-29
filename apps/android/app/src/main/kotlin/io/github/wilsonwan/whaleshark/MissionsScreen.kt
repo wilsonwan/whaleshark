@@ -1,6 +1,5 @@
 package io.github.wilsonwan.whaleshark
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -178,7 +177,7 @@ internal fun MissionsScreen(
             },
         )
     val endSelection = { view.selected = emptyList() }
-    if (selecting) BackHandler(onBack = endSelection)
+    if (selecting) BackBeforePages(endSelection)
     val selection =
         if (!selecting) null
         else
