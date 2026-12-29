@@ -71,6 +71,9 @@ internal class MachineSessions(
     /** Whether a new worktree from a remote branch fetches it first, as this phone is set. */
     var fetchFirst: () -> Boolean = { true }
 
+    /** Whether messages wait for the end of a turn, as this person set it. */
+    var waitForEnd: () -> Boolean = { false }
+
     /** How files in Changes start, as this person set it. */
     var changesStart: () -> String = { Settings.changesStart.initial }
 

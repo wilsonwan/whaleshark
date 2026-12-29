@@ -1205,6 +1205,208 @@ class UnsentMessagesTest {
         assertTrue(held.isEmpty())
     }
 
+    private fun tries() = sends.map {
+        it.getValue("text").jsonPrimitive.content to it["delivery"]?.jsonPrimitive?.content
+    }
+
+    private fun waiting() =
+        machine.waiting("s").map { row ->
+            fun text(name: String) = row.getValue(name).jsonPrimitive.content
+            text("text") to text("kind")
+        }
+
+    private fun TestScope.listSteers() {
+        machine.capabilities("steer")
+        owner.agents.refresh(checkNotNull(owner.connection), fresh = true)
+        rest()
+    }
+
+    /** Sends "first", whose turn runs without the app having heard of it. */
+    private suspend fun TestScope.openUnheard(
+        vararg features: String = arrayOf(MESSAGE_KEYS),
+        steers: Boolean = true,
+        queue: Boolean = true,
+    ) {
+        open(*features)
+        if (steers) listSteers()
+        write("first")
+        machine.change(FakeMachine.session("s"))
+        if (queue) machine.setQueue("s", emptyList())
+        rest()
+    }
+
+    private val steered = listOf("first" to null, "second" to null, "second" to "steer")
+    private val queued = steered.take(2) + ("second" to "queue")
+
+    private fun assertNothingLeft() {
+        assertTrue(controls.draft.empty)
+        assertNull(controls.failure)
+        assertTrue(held.isEmpty())
+    }
+
+    @Test
+    fun aSecondMessageRightAfterTheFirstGoesIntoTheTurnThatItBegan() = runTest {
+        openUnheard()
+        write("second")
+        assertEquals(steered, tries())
+        assertNotNull(keys()[1])
+        assertEquals(keys()[1], keys()[2])
+        assertEquals(listOf("second" to "steer"), waiting())
+        assertNothingLeft()
+    }
+
+    @Test
+    fun aSecondMessageIsQueuedWhenMessagesWaitForTheEnd() = runTest {
+        openUnheard(MESSAGE_KEYS, SavedSettings.FEATURE)
+        owner.waitForEnd = { true }
+        write("second")
+        assertEquals(queued, tries())
+        assertEquals(keys()[1], keys()[2])
+        assertEquals(listOf("second" to "follow-up"), waiting())
+        assertNothingLeft()
+    }
+
+    @Test
+    fun aServerWithoutTheSettingGetsTheSecondMessageInTheTurn() = runTest {
+        openUnheard()
+        owner.waitForEnd = { true }
+        write("second")
+        assertEquals(steered, tries())
+    }
+
+    @Test
+    fun aSecondMessageIsQueuedForAnAgentKnownToTakeNoneInATurn() = runTest {
+        openUnheard(steers = false)
+        write("second")
+        assertEquals(queued, tries())
+        assertEquals(listOf("second" to "follow-up"), waiting())
+        assertNothingLeft()
+    }
+
+    @Test
+    fun aSecondMessageIsQueuedWhenTheAgentTurnsOutToTakeNoneInATurn() = runTest {
+        openUnheard()
+        machine.capabilities()
+        write("second")
+        assertEquals(steered + ("second" to "queue"), tries())
+        assertEquals(1, keys().drop(1).distinct().size)
+        assertEquals(listOf("second" to "follow-up"), waiting())
+        assertNothingLeft()
+    }
+
+    @Test
+    fun messagesSentWhileTheFirstIsOnItsWayGoIntoItsTurnInOrder() = runTest {
+        open()
+        listSteers()
+        machine.setQueue("s", emptyList())
+        rest()
+        val first = machine.stall("sessions.send")
+        for (text in listOf("first", "second", "third")) write(text)
+        assertEquals(listOf("first" to null), tries())
+        first.complete(Unit)
+        rest()
+        assertEquals(listOf("first"), arrived().map { it.second })
+        assertEquals(listOf("second" to "steer", "third" to "steer"), waiting())
+        assertEquals(3, keys().distinct().size)
+        assertNothingLeft()
+    }
+
+    @Test
+    fun aMessageRefusedInEveryWayIsInTheBoxOnceWithTheLastReason() = runTest {
+        openUnheard()
+        machine.sends("sessions.send") {
+            val way = it["delivery"]?.jsonPrimitive?.content ?: "start"
+            ReplyError(ErrorCodes.SESSION_BUSY, "Not taken as $way")
+        }
+        write("second")
+        testScheduler.advanceTimeBy(5000)
+        rest()
+        assertEquals(steered + ("second" to "queue"), tries())
+        assertEquals("second", controls.draft.text)
+        assertEquals("Not taken as queue", controls.failure)
+        assertTrue(held.isEmpty())
+    }
+
+    @Test
+    fun anotherRefusalAtFirstIsNotSentInAnotherWay() = runTest {
+        for (code in listOf("internal", ErrorCodes.UNSUPPORTED)) {
+            openUnheard()
+            machine.failNext("sessions.send", code, "not this one")
+            write("second")
+            assertEquals(steered.take(2), tries())
+            assertEquals("second", controls.draft.text)
+            assertNotNull(controls.failure)
+        }
+    }
+
+    @Test
+    fun aMessageInThePlaceOfAnotherIsNotSentInAnotherWayWhenTheSessionIsBusy() = runTest {
+        openUnheard(MESSAGE_KEYS, GUARDED_EDITS)
+        controls.editSent("u1", ItemContent.User("first words"))
+        controls.draft = controls.draft.edit("better words", ProtocolLimits.MAX_MESSAGE_LENGTH)
+        machine.failNext("sessions.send", ErrorCodes.SESSION_BUSY, "busy")
+        assertTrue(controls.send(owner.connection, controls.draft, "fake", SendAction.SEND))
+        rest()
+        assertEquals(2, sends.size)
+        assertEquals("better words", controls.draft.text)
+        assertEquals("u1", controls.replacing)
+        assertNotNull(controls.failure)
+    }
+
+    @Test
+    fun aSecondTryThatDidNotLeaveThePhoneGoesWhenTheComputerIsBack() = runTest {
+        openUnheard()
+        val refusal = machine.stall("sessions.send")
+        write("second")
+        refusal.complete(Unit)
+        backgroundScope.launch { machine.drop() }
+        rest()
+        assertEquals(steered.take(2), tries())
+        assertEquals("second", held.single().text)
+        assertTrue(controls.draft.empty)
+        back()
+        assertEquals(steered.take(2) + queued.drop(1), tries())
+        assertEquals(2, keys().distinct().size)
+        assertEquals(listOf("second" to "follow-up"), waiting())
+        assertNothingLeft()
+    }
+
+    @Test
+    fun aSecondTryWhoseReplyIsLostIsTakenOnce() = runTest {
+        openUnheard()
+        machine.hold("sessions.send").complete(Unit)
+        val reply = machine.hold("sessions.send")
+        write("second")
+        assertEquals(steered, tries())
+        away()
+        reply.complete(Unit)
+        assertTrue(controls.draft.empty)
+        back()
+        assertEquals(4, sends.size)
+        assertEquals(2, keys().distinct().size)
+        assertEquals(listOf("second" to "steer"), waiting())
+        assertNothingLeft()
+    }
+
+    @Test
+    fun aSecondMessageIsTakenByAServerWithoutKeys() = runTest {
+        openUnheard(*emptyArray())
+        write("second")
+        assertEquals(steered, tries())
+        assertTrue(keys().all { it == null })
+        assertEquals(listOf("second" to "steer"), waiting())
+        assertNothingLeft()
+    }
+
+    @Test
+    fun aSessionWithoutAQueueRefusesTheSecondMessage() = runTest {
+        openUnheard(queue = false)
+        write("second")
+        assertEquals(steered.take(2), tries())
+        assertEquals("second", controls.draft.text)
+        assertNotNull(controls.failure)
+    }
+
     @Test
     fun aWaitingMessageCanBeChangedRemovedAndPutBack() = runTest {
         open()
