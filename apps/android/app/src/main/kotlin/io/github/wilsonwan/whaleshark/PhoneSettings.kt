@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import android.app.UiModeManager
 import android.content.Context
+import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,11 +28,11 @@ internal enum class Theme(val label: String, val night: Int) {
     val word = name.lowercase()
 }
 
-/** How the app looks and starts sessions, which the person's other devices share. */
+/** How the app looks and starts sessions, including choices that stay on this phone. */
 @Stable
 internal class PhoneSettings(
     scope: CoroutineScope? = null,
-    context: Context? = null,
+    private val context: Context? = null,
     io: CoroutineDispatcher = Dispatchers.IO,
     private val shared: SharedSettings = sharedSettings(scope, context, io),
 ) {
@@ -67,10 +68,42 @@ internal class PhoneSettings(
     private fun changeColours() =
         ChangeColours.entries.first { it.word == shared[Settings.changesColours] }
 
-    var colours by mutableStateOf(themes())
-        private set
+    private var sharedColours by mutableStateOf(themes())
+    private var lightWallpaper by mutableStateOf(WallpaperChoice())
+    private var darkWallpaper by mutableStateOf(WallpaperChoice())
+    private var lightWallpaperChosen = false
+    private var darkWallpaperChosen = false
+
+    val colours: ColourThemes
+        get() {
+            val light = lightWallpaper.active
+            val dark = darkWallpaper.active
+            if (light == null && dark == null) return sharedColours
+            return sharedColours.copy(lightOverride = light, darkOverride = dark)
+        }
+
+    fun wallpaper(dark: Boolean) = if (dark) darkWallpaper else lightWallpaper
+
+    fun refreshWallpaper(scheme: (Boolean) -> ColorScheme? = { context?.wallpaperScheme(it) }) {
+        lightWallpaper = lightWallpaper.copy(palette = wallpaperPalette(false, scheme))
+        darkWallpaper = darkWallpaper.copy(palette = wallpaperPalette(true, scheme))
+    }
+
+    fun chooseWallpaper(dark: Boolean) = useWallpaper(dark, true)
+
+    private fun useWallpaper(dark: Boolean, selected: Boolean) {
+        if (dark) {
+            darkWallpaperChosen = true
+            darkWallpaper = darkWallpaper.copy(selected = selected)
+        } else {
+            lightWallpaperChosen = true
+            lightWallpaper = lightWallpaper.copy(selected = selected)
+        }
+        store.save { putBoolean(if (dark) WALLPAPER_DARK else WALLPAPER_LIGHT, selected) }
+    }
 
     fun chooseColour(dark: Boolean, id: String) {
+        useWallpaper(dark, false)
         shared[if (dark) Settings.darkTheme else Settings.lightTheme] = id
     }
 
@@ -119,12 +152,15 @@ internal class PhoneSettings(
     private var loaded = false
 
     init {
+        refreshWallpaper()
         shared.onChange { name ->
             when (name) {
                 Settings.lightTheme.name ->
-                    colours = colours.copy(light = shared[Settings.lightTheme])
-                Settings.darkTheme.name -> colours = colours.copy(dark = shared[Settings.darkTheme])
-                Settings.changesColours.name -> colours = colours.copy(changes = changeColours())
+                    sharedColours = sharedColours.copy(light = shared[Settings.lightTheme])
+                Settings.darkTheme.name ->
+                    sharedColours = sharedColours.copy(dark = shared[Settings.darkTheme])
+                Settings.changesColours.name ->
+                    sharedColours = sharedColours.copy(changes = changeColours())
                 Settings.changesStart.name -> changesStart = shared[Settings.changesStart]
                 Settings.issueFilters.name -> issueFilters = shared[Settings.issueFilters]
                 Settings.pullRequestFilters.name ->
@@ -134,7 +170,7 @@ internal class PhoneSettings(
                 Settings.waitForEnd.name -> waitForEnd = shared[Settings.waitForEnd]
                 Settings.snoozeTimes.name -> snoozeTimes = shared[Settings.snoozeTimes]
                 Settings.fetchFirst.name -> fetchBeforeWorktree = shared[Settings.fetchFirst]
-                else -> if (name.startsWith("colourTheme/")) colours = themes()
+                else -> if (name.startsWith("colourTheme/")) sharedColours = themes()
             }
         }
     }
@@ -149,26 +185,40 @@ internal class PhoneSettings(
     /** Android keeps the choice for the next launch. */
     private fun keepColours() = modes?.setApplicationNightMode(theme.night)
 
+    private class Stored(
+        val fetch: Boolean?,
+        val theme: String?,
+        val fullScreen: Boolean,
+        val steps: Boolean,
+        val lightWallpaper: Boolean,
+        val darkWallpaper: Boolean,
+    )
+
     suspend fun load() {
         shared.load()
-        var steps = false
-        val (fetch, theme, fullScreen) =
+        val stored =
             store.read {
                 if (it.contains(FORMER_ICON)) it.edit { remove(FORMER_ICON) }
-                steps = it.getBoolean(PROJECT_STEPS, false)
-                Triple(
-                    if (it.contains(FETCH)) it.getBoolean(FETCH, true) else null,
-                    it.getString(THEME, null),
-                    it.getBoolean(FULL_SCREEN_SESSIONS, false),
+                Stored(
+                    fetch = if (it.contains(FETCH)) it.getBoolean(FETCH, true) else null,
+                    theme = it.getString(THEME, null),
+                    fullScreen = it.getBoolean(FULL_SCREEN_SESSIONS, false),
+                    steps = it.getBoolean(PROJECT_STEPS, false),
+                    lightWallpaper = it.getBoolean(WALLPAPER_LIGHT, false),
+                    darkWallpaper = it.getBoolean(WALLPAPER_DARK, false),
                 )
             } ?: return
         shared.moveEarlier("phone") {
-            this[Settings.fetchFirst] = fetch
-            this[Settings.theme] = Theme.entries.find { it.name == theme }?.word
+            this[Settings.fetchFirst] = stored.fetch
+            this[Settings.theme] = Theme.entries.find { it.name == stored.theme }?.word
         }
         loaded = true
-        if (!fullScreenChosen) fullScreenSessions = fullScreen
-        if (!projectStepsChosen) projectSteps = steps
+        if (!fullScreenChosen) fullScreenSessions = stored.fullScreen
+        if (!projectStepsChosen) projectSteps = stored.steps
+        if (!lightWallpaperChosen)
+            lightWallpaper = lightWallpaper.copy(selected = stored.lightWallpaper)
+        if (!darkWallpaperChosen)
+            darkWallpaper = darkWallpaper.copy(selected = stored.darkWallpaper)
     }
 
     fun choose(theme: Theme) {
@@ -202,6 +252,8 @@ internal class PhoneSettings(
         const val FETCH = "fetch-before-worktree"
         const val FULL_SCREEN_SESSIONS = "full-screen-sessions"
         const val PROJECT_STEPS = "project-steps"
+        const val WALLPAPER_LIGHT = "wallpaper-light"
+        const val WALLPAPER_DARK = "wallpaper-dark"
         const val THEME = "theme"
     }
 }

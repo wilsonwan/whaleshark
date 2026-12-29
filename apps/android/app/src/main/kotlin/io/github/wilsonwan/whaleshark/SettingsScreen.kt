@@ -49,7 +49,7 @@ internal val settingsEntries =
             "Appearance",
             "This phone",
             LineIcons.moon,
-            "theme colours colour color mode light dark system full screen sessions message size code font",
+            "theme colours colour color mode light dark system wallpaper full screen sessions message size preview code font",
         ),
         SettingsEntry(
             "speech",

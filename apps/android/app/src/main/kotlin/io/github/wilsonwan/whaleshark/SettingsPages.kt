@@ -114,7 +114,10 @@ internal fun AppearancePage(back: (() -> Unit)?) {
     val phone = LocalPhoneSettings.current
     Page("Appearance", back, Modifier.testTag("appearance")) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
-            Group("Colours", "System follows this phone")
+            Group(
+                "Colours",
+                "System switches between light and dark with Android. Wallpaper applies only to this phone.",
+            )
             Segments(
                 Theme.entries.map { Segment(it.label, "theme-$it") },
                 Theme.entries.indexOf(phone.theme),

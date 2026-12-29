@@ -71,8 +71,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        (application as WhalesharkApp).shell.refreshPermission()
-        (application as WhalesharkApp).lookForUpdates()
+        val app = application as WhalesharkApp
+        app.phone.refreshWallpaper()
+        app.shell.refreshPermission()
+        app.lookForUpdates()
         refreshNotifications()
     }
 
