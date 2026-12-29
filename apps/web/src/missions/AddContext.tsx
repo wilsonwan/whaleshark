@@ -1,9 +1,9 @@
 import { missionLimits } from "@whaleshark/protocol";
-import { FileText, Files, Folder, FolderInput, Image, Plus, X } from "lucide-react";
+import { FileText, Files, Folder, FolderInput, Image, MessageSquare, Plus, X } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { AddFolderDialog, ProjectIcon, useOffersRepositories } from "../projects";
 import { FieldError } from "../schedules";
-import { useSource, type Project } from "../sessions";
+import { sessionTitle, useSource, type Project, type Session } from "../sessions";
 import { cx } from "../ui/classes";
 import { GitHubMark } from "../ui/GitHubMark";
 import { IconButton } from "../ui/IconButton";
@@ -17,6 +17,8 @@ import { FileInput } from "./FileInput";
 import { FolderUse } from "./FolderUse";
 import { useFormFiles, type FormFiles } from "./form-files";
 import { FormFileRows } from "./FormFileRows";
+import { ChooseSessions } from "./move-in/ChooseSessions";
+import type { Moving } from "./move-in/mover";
 import { useDialogDrop } from "./use-dialog-drop";
 
 /** What a project gets to know its subject by. */
@@ -27,9 +29,11 @@ export interface Context {
   clones: readonly PendingClone[];
   /** Whether the person read what a folder means, and went on. */
   isAgreed: boolean;
+  /** The sessions that become its threads once it is there. */
+  sessions: readonly Moving[];
 }
 
-export const noContext: Context = { folders: [], clones: [], isAgreed: false };
+export const noContext: Context = { folders: [], clones: [], isAgreed: false, sessions: [] };
 export const filesTooOld =
   "The Whaleshark on this computer is too old to keep files. Take them out, or choose another computer.";
 
@@ -37,8 +41,8 @@ export const filesTooOld =
 type Place = "folder" | "repository";
 /** What is copied from the device of the person. */
 type Copied = "files" | "copy";
-type Kind = Place | Copied;
-type Layer = Place | "find" | "use";
+type Kind = Place | Copied | "sessions";
+type Layer = Place | "sessions" | "find" | "use";
 
 interface Entry {
   kind: Kind;
@@ -63,6 +67,12 @@ const entries: readonly Entry[] = [
     detail: "Its files are copied into the project.",
     icon: <FolderInput />,
   },
+  {
+    kind: "sessions",
+    name: "Sessions",
+    detail: "They move in as threads.",
+    icon: <MessageSquare />,
+  },
 ];
 
 const isPlace = (kind: Kind): kind is Place => kind === "folder" || kind === "repository";
@@ -76,13 +86,14 @@ export function AddContext({
   value,
   filledIn,
   projects,
+  movable = [],
+  error,
+  cloneError,
+  isOptional = true,
   files,
   takesFiles,
   isBusy,
   onDropped,
-  error,
-  cloneError,
-  isOptional = true,
   onChange,
 }: {
   value: Context;
@@ -90,6 +101,12 @@ export function AddContext({
   filledIn?: string | undefined;
   /** The folders on its computer. */
   projects: readonly Project[];
+  /** The sessions on its computer that can become threads. */
+  movable?: readonly Session[];
+  error: string | undefined;
+  /** Stands at each repository that is not there yet. */
+  cloneError: string | undefined;
+  isOptional?: boolean;
   files: FormFiles;
   /** Whether its computer keeps files for projects. */
   takesFiles: boolean;
@@ -97,10 +114,6 @@ export function AddContext({
   isBusy: boolean;
   /** Called when files were dropped on the form. */
   onDropped: () => void;
-  error: string | undefined;
-  /** Stands at each repository that is not there yet. */
-  cloneError: string | undefined;
-  isOptional?: boolean;
   onChange: (change: (before: Context) => Context) => void;
 }) {
   const source = useSource();
@@ -116,7 +129,7 @@ export function AddContext({
   const [chosen, setChosen] = useState<Place>("folder");
   const { rows, isReading, question, report, said } = useFormFiles(files);
   const offersRepositories = useOffersRepositories();
-  const { folders, clones, isAgreed } = value;
+  const { folders, clones, isAgreed, sessions } = value;
   const isFull = folders.length + clones.length >= missionLimits.folders;
   const left = projects.filter(({ id }) => !folders.includes(id));
   const toPlus = () => plus.current ?? true;
@@ -142,8 +155,10 @@ export function AddContext({
   }, [report]);
 
   function choose(kind: Kind) {
-    if (!isPlace(kind)) return (kind === "files" ? filesDialog : folderDialog).current?.click();
+    if (kind === "files") return filesDialog.current?.click();
+    if (kind === "copy") return folderDialog.current?.click();
     isLeaving.current = true;
+    if (kind === "sessions") return setLayer(kind);
     setChosen(kind);
     setLayer(isAgreed ? kind : "use");
   }
@@ -188,7 +203,7 @@ export function AddContext({
               ref={plus}
               label="Add context"
               icon={<Plus />}
-              disabled={isFull && !takesFiles}
+              disabled={isFull && !takesFiles && movable.length === 0}
               focusableWhenDisabled
             />
           }
@@ -199,14 +214,16 @@ export function AddContext({
           }}
         >
           {entries
-            .filter(({ kind }) =>
-              isPlace(kind) ? kind === "folder" || offersRepositories : takesFiles,
-            )
+            .filter(({ kind }) => {
+              if (kind === "sessions") return movable.length > 0;
+              if (isPlace(kind)) return kind === "folder" || offersRepositories;
+              return takesFiles;
+            })
             .map(({ kind, name, detail, icon }) => (
               <MenuItem
                 key={kind}
                 icon={icon}
-                detail={takesFiles && detail}
+                detail={(takesFiles || kind === "sessions") && detail}
                 disabled={isFull && isPlace(kind)}
                 onClick={() => choose(kind)}
               >
@@ -215,7 +232,7 @@ export function AddContext({
             ))}
         </Menu>
       </div>
-      {folders.length + clones.length + rows.length > 0 ? (
+      {folders.length + clones.length + rows.length + sessions.length > 0 ? (
         <ul
           aria-labelledby={heading}
           className="flex max-h-76 min-w-0 flex-col gap-1 overflow-y-auto pb-1"
@@ -260,6 +277,27 @@ export function AddContext({
             />
           ))}
           <FormFileRows rows={rows} onTakeOut={takeOutFile} />
+          {sessions.map(({ id, title: chosenTitle }) => {
+            const now = movable.find((session) => session.id === id);
+            const title = now ? sessionTitle(now) : chosenTitle;
+            return (
+              <li key={id} className="flex min-h-8.5 items-center gap-2.5">
+                <MessageSquare aria-hidden className="size-4 shrink-0 stroke-[1.75] text-muted" />
+                <span className="min-w-0 flex-1 truncate">{title}</span>
+                <IconButton
+                  label={`Take out ${title}`}
+                  icon={<X />}
+                  onClick={() => {
+                    onChange((before) => ({
+                      ...before,
+                      sessions: before.sessions.filter((session) => session.id !== id),
+                    }));
+                    plus.current?.focus();
+                  }}
+                />
+              </li>
+            );
+          })}
         </ul>
       ) : takesFiles ? (
         <Empty />
@@ -357,6 +395,28 @@ export function AddContext({
             />
           )}
         </AnchoredPopover>
+      )}
+      {layer === "sessions" && (
+        <ChooseSessions
+          sessions={movable.filter(({ id }) => !sessions.some((session) => session.id === id))}
+          projects={projects}
+          finalFocus={toPlus}
+          onClose={close}
+          onAdd={(added) => {
+            onChange((before) => ({
+              ...before,
+              sessions: [
+                ...before.sessions,
+                ...added.map((session) => ({
+                  id: session.id,
+                  machine: session.machine,
+                  title: sessionTitle(session),
+                })),
+              ],
+            }));
+            close();
+          }}
+        />
       )}
       {layer === "find" && (
         <AddFolderDialog onFolder={add} onClone={addClone} onClose={close} finalFocus={toPlus} />

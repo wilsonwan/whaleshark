@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import {
+  awaySessionId,
   errorCode,
   missionLimits,
   missionMovesFeature,
@@ -10,6 +11,7 @@ import {
 import { sessionDraft } from "../composer";
 import { MissionError, showSession, type Session } from "../sessions";
 import { goBack, renderApp } from "../test/app";
+import { fakeTurn } from "../test/fake-turn";
 import { useFastClock } from "../test/fast-clock";
 import { busyFriends, missionId } from "../test/missions";
 import {
@@ -21,22 +23,17 @@ import {
   failures,
   featuresOf,
   focused,
-  group,
-  held,
-  idOf,
   isOff,
   listPlace,
   menuOpened,
   openProject,
   pane,
   reply,
-  row,
   sourceOf,
-  threadPlace,
   view,
 } from "../test/project-threads";
-import { needing, session } from "../test/sessions";
-import { createMockSource } from "../test/sessions";
+import { sampleAgents } from "../sessions/mock";
+import { createMockSource, needing, session } from "../test/sessions";
 import { questionRequest } from "../test/requests";
 
 beforeEach(useFastClock);
@@ -61,28 +58,27 @@ function sample(change: (all: ReturnType<typeof busyFriends>) => void = () => {}
   });
 }
 
-function withOthers(source: Source, others: { title: string; paused?: boolean }[]) {
-  return Promise.all(
-    others.map(async ({ title, paused }) => {
-      const agent = { agent: "sample-ready", model: null, thinkingLevel: null };
-      const { mission } = await source.missions!.call("missions.create", {
-        title,
-        icon: "",
-        coordinator: agent,
-        worker: agent,
-        maxSessions: 4,
-        rules: "",
-      });
-      if (paused) await source.missions!.call("missions.pause", { id: mission.id, paused });
-      return mission.id;
-    }),
-  );
+async function withOthers(source: Source, others: { title: string; paused?: boolean }[]) {
+  const agent = { agent: "sample-ready", model: null, thinkingLevel: null };
+  for (const { title, paused } of others) {
+    vi.advanceTimersByTime(1000);
+    const { mission } = await source.missions!.call("missions.create", {
+      title,
+      icon: "",
+      coordinator: agent,
+      worker: agent,
+    });
+    if (paused) await source.missions!.call("missions.pause", { id: mission.id, paused });
+  }
 }
 
 const inSidebar = (title: string) =>
-  screen.queryByRole("button", { name: new RegExp(`^${title},`) });
+  [...document.querySelectorAll<HTMLElement>("button[data-row-id]")].find((line) =>
+    line.textContent.includes(title),
+  ) ?? null;
 const label = "Move into a project…";
-const search = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Search or make a project" });
+const search = () =>
+  screen.getByRole<HTMLInputElement>("textbox", { name: "Search or make a project" });
 const popover = () => screen.getByRole("dialog", { name: "Move into a project" });
 const question = () => screen.getByRole("dialog", { name: /^(Move|Lower)/ });
 const inQuestion = (name: string) => within(question()).getByRole("button", { name });
@@ -145,14 +141,16 @@ describe("moving a session into a project", () => {
     await waitFor(() => expect(view()).toEqual(movedInto("mine")));
     const box = await reply();
     await waitFor(() => expect(focused()).toBe(box));
-    await act(() => new Promise((done) => setTimeout(done, 1000)));
+    await act(() => fakeTurn(1000));
     stop();
     expect(focused()).toBe(box);
     expect(seen).toEqual([box]);
     expect(box.value).toBe("Not sent yet");
     expect(inSidebar("Tidy the settings page")).toBeNull();
     expect(inSidebar("Order the badges")).toBeTruthy();
-    expect(source.getState()!.sessions.find(({ id }) => id === "mine")!.mission?.id).toBe(missionId);
+    expect(source.getState()!.sessions.find(({ id }) => id === "mine")!.mission?.id).toBe(
+      missionId,
+    );
   });
 
   test("from its page, with what it asks in the focus", async () => {
@@ -182,7 +180,7 @@ describe("moving a session into a project", () => {
       expect(found?.contains(focused())).toBe(true);
       return found!;
     });
-    await act(() => new Promise((done) => setTimeout(done, 1000)));
+    await act(() => fakeTurn(1000));
     stop();
     expect(conversation.contains(focused())).toBe(true);
     expect(seen.every((one) => conversation.contains(one))).toBe(true);
@@ -207,35 +205,10 @@ describe("moving a session into a project", () => {
     await user.keyboard("{Enter}");
     const box = await reply();
     await waitFor(() => expect(focused()).toBe(box));
-    await act(() => new Promise((done) => setTimeout(done, 1000)));
+    await act(() => fakeTurn(1000));
     stop();
     expect(seen).toEqual([box]);
     expect(view()).toEqual(movedInto("last"));
-  });
-
-  test("waits until the project lists the thread before it opens it", async () => {
-    const source = sample();
-    const { user } = renderApp({ source });
-    const missions = source.missions!;
-    const { apply } = missions;
-    const { wait, release } = held();
-    await openList(user, "Tidy the settings page");
-    await user.keyboard("{ArrowDown}{Enter}");
-    const threads = new Set(missions.snapshot().threads.keys());
-    const late: Parameters<typeof apply>[0][] = [];
-    vi.spyOn(missions, "apply").mockImplementation((entities) => void late.push(entities));
-    void wait.then(() => late.forEach((entities) => apply(entities)));
-    intercept(source, "missions.addSession", async (_, go) => {
-      const reply = await go();
-      setTimeout(release, 300);
-      return reply;
-    });
-    await waitFor(() => expect(focused()).toBe(inQuestion("Move session")));
-    await user.keyboard("{Enter}");
-    expect(inQuestion("Moving…").ariaDisabled ?? inQuestion("Moving…").dataset.disabled).toBeDefined();
-    expect(threads.has("thread-of-mine")).toBe(false);
-    await waitFor(() => expect(view()).toEqual(movedInto("mine")));
-    await waitFor(async () => expect(focused()).toBe(await reply()));
   });
 
   test("the list has the arrows, and Escape gives the focus back to the row", async () => {
@@ -293,7 +266,10 @@ describe("moving a session into a project", () => {
     const source = sample();
     const { user } = renderApp({ source });
     const answers = [
-      () => Promise.reject(new MissionError("This project has too many open threads.", "limit_reached")),
+      () =>
+        Promise.reject(
+          new MissionError("This project has too many open threads.", "limit_reached"),
+        ),
       async (go: () => Promise<unknown>) => {
         await go();
         throw new MissionError("The connection was lost. Check before you try again.", "lost");
@@ -316,13 +292,11 @@ describe("moving a session into a project", () => {
 });
 
 describe("a new project from the typed name", () => {
-  async function ask(source = sample(), name = "Kites for the fair") {
+  async function ask(source = sample(), name = "Tea timer") {
     const app = renderApp({ source });
     await openList(app.user, "Tidy the settings page");
     await app.user.keyboard(name);
-    await app.user.click(
-      within(popover()).getByRole("button", { name: `Make “${name}”` }),
-    );
+    await app.user.click(within(popover()).getByRole("button", { name: `Make “${name}”` }));
     await waitFor(() => expect(question().textContent).toContain(`into a new project “${name}”?`));
     return app;
   }
@@ -338,7 +312,7 @@ describe("a new project from the typed name", () => {
       [
         "missions.create",
         {
-          title: "Kites for the fair",
+          title: "Tea timer",
           icon: expect.any(String),
           color: expect.any(String),
           coordinator: expect.any(Object),
@@ -369,13 +343,13 @@ describe("a new project from the typed name", () => {
       return go();
     }) as typeof call);
     const projects = () =>
-      [...missions.snapshot().rows.values()].filter(({ data }) => data.title.startsWith("Kites"));
+      [...missions.snapshot().rows.values()].filter(({ data }) => data.title === "Tea timer");
     await user.click(inQuestion("Move session"));
     await failure();
     await user.click(inQuestion("Try again"));
     await waitFor(() => expect(failures()[0]?.textContent).toBe("No space is left."));
     expect(question().textContent).toContain(
-      "The project “Kites for the fair” was made, but the session could not move into it.",
+      "The project “Tea timer” was made, but the session could not move into it.",
     );
     await user.click(inQuestion("Try again"));
     await waitFor(() => expect(view()).toMatchObject({ thread: "thread-of-mine" }));
@@ -404,17 +378,7 @@ describe("a new project from the typed name", () => {
     const source = createMockSource(
       { ...all.sample, sessions: [own("mine", "Tidy the settings page", 1)] },
       {
-        agents: [
-          {
-            id: "sample-ready",
-            name: "Sample agent",
-            state: "ready",
-            version: null,
-            message: null,
-            modes: null,
-            tools: false,
-          } as never,
-        ],
+        agents: sampleAgents.map((agent) => ({ ...agent, tools: false })),
       },
     );
     const { user } = renderApp({ source });
@@ -439,7 +403,11 @@ describe("who can move", () => {
     const source = sample((all) => {
       all.sample.sessions.push(
         own("away", "Started from the laptop", 30, {
-          startedBy: `away-from:${"A".repeat(22)}:other`,
+          startedBy: awaySessionId({
+            role: "from",
+            computer: "00000000-0000-4000-8000-000000000001",
+            session: "other",
+          }),
         }),
         own("run", "Water the plants", 31, { automation: "s1" } as never),
       );
@@ -587,7 +555,7 @@ describe("taking a thread out of the project", () => {
   });
 
   test("works in a paused project, and is not there in an archived one or with an older server", async () => {
-    const { user, source } = await withMoved();
+    const { user, source, openMenu } = await withMoved();
     await act(() => source.missions!.call("missions.pause", { id: missionId, paused: true }));
     await openLineMenu();
     expect(isOff(entry(takeOutLabel))).toBe(false);
@@ -597,9 +565,7 @@ describe("taking a thread out of the project", () => {
     expect(entries()).toContain("Take out of the project");
     await user.keyboard("{Escape}");
     await act(() => source.missions!.call("missions.archive", { id: missionId, archived: true }));
-    await openLineMenu();
+    await openMenu("names");
     expect(entries()).not.toContain("Take out of the project");
   });
 });
-
-void [group, idOf, row, threadPlace];

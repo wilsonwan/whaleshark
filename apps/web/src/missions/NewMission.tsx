@@ -47,6 +47,8 @@ import {
 } from "./Fields";
 import type { Look } from "./IconPicker";
 import { adderOf } from "./library-add";
+import { movableSessions } from "./move-in/movable";
+import { moverOf } from "./move-in/mover";
 import { Failure } from "./rows";
 import { WorkFields, type Work } from "./WorkFields";
 
@@ -90,7 +92,7 @@ const holdsSomething = (
   title !== "" ||
   goal !== "" ||
   !!(look?.icon || look?.color) ||
-  context.folders.length + context.clones.length > 0 ||
+  context.folders.length + context.clones.length + context.sessions.length > 0 ||
   !isSame(coordinator, starting) ||
   !isSame(work.worker, starting) ||
   work.maxSessions !== defaultMissionSessions ||
@@ -138,7 +140,7 @@ export function NewMission({
           files.setAwaited(false);
           setDraft((before) => ({
             ...before,
-            context: { ...before.context, folders: [], clones: [] },
+            context: { ...before.context, folders: [], clones: [], sessions: [] },
             tookOut: false,
             coordinator: null,
             work: { ...before.work, worker: null },
@@ -199,11 +201,12 @@ function NewMissionDialog({
   const lastField = useRef<HTMLElement>(null);
   const store = source.missions;
   const snapshot = store?.snapshot();
+  const takesFiles = snapshot?.hasLibrary ?? false;
+  const { rows, isReading, isAwaited } = useFormFiles(files);
   const isAway = snapshot?.connection === undefined;
   const isShort = snapshot?.takesOnlyNames ?? true;
   const hasLooks = snapshot?.hasLooks ?? false;
-  const takesFiles = snapshot?.hasLibrary ?? false;
-  const { rows, isReading, isAwaited } = useFormFiles(files);
+  const movable = snapshot?.movesSessions ? movableSessions(state?.sessions, machine) : [];
   const { failure, call } = useCall(store);
 
   const { title, goal, context, work, mode, rules } = draft;
@@ -300,6 +303,7 @@ function NewMissionDialog({
     onClose();
     showView({ kind: "mission", machine, id });
     if (session) focusComposer(source.forMachine ? `${machine}/${session}` : session, "end");
+    if (store) moverOf(store, id).move(context.sessions);
   }
 
   const goOn = useEffectEvent(() => void create());
@@ -393,13 +397,14 @@ function NewMissionDialog({
           value={{ ...context, folders }}
           filledIn={context.folders.length ? undefined : only[0]}
           projects={projects}
+          movable={movable}
+          error={problems.folders}
+          cloneError={problems.clones}
+          isOptional={isShort}
           files={files}
           takesFiles={takesFiles}
           isBusy={isBusy || isAsking}
           onDropped={() => titleField.current?.focus()}
-          error={problems.folders}
-          cloneError={problems.clones}
-          isOptional={isShort}
           onChange={(next) => {
             setDraft((before) => {
               const { folders: own } = before.context;

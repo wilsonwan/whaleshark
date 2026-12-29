@@ -3,6 +3,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import type { Session } from "../sessions";
 import { Button } from "../ui/Button";
 import { AddingInChat } from "./AddingInChat";
+import { MovingLines } from "./move-in/MovingLines";
 import { PauseLines } from "./PauseLines";
 import { SilentBar } from "./SilentBar";
 import { reopen } from "./thread-acts";
@@ -19,8 +20,9 @@ import { useDeskLeftBy } from "./take-out";
 import { NoticeClock, ThreadNotices } from "./ThreadFloat";
 
 /**
- * Shows resolved threads and problems outside the project pane. In the project chat it also shows
- * when the coordinator goes silent, progress adding files and what a pause left unfinished.
+ * Shows resolved threads and problems the project pane does not show. In the project chat it also
+ * shows when the coordinator goes silent, how file uploads and session moves are progressing,
+ * and what a pause left unfinished.
  */
 export function ThreadBar({ session, as }: { session: Session; as: "page" | "chat" | "thread" }) {
   const { machine, mission, parent } = session;
@@ -31,6 +33,7 @@ export function ThreadBar({ session, as }: { session: Session; as: "page" | "cha
       {as === "chat" && (
         <>
           <AddingInChat desk={desk} chat={session.id} />
+          <MovingLines desk={desk} chat={session.id} />
           <PauseLines desk={desk} session={session} />
         </>
       )}
