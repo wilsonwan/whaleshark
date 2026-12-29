@@ -452,12 +452,14 @@ for five again. The project keeps this until the app starts again. A search show
 finds, and a list that is not grouped shows all of its threads.
 
 You resolve a thread when you are done with it. The coordinator does so when nothing is left to do
-in it, and the thread then says "The coordinator resolved this thread." A small task with nothing to
-look at can also end by itself, and its thread says "This thread resolved itself." A thread with an
-open pull request never does that. The session, branch and pull request of a resolved thread stay as
-they are. If the thread only waits for the answer to a question, its turn is stopped and the question
-is closed. A new message to a resolved thread opens it again, whether you, the coordinator, another
-session or an automation writes it. If the project had reached its goal, it is at work again.
+in it, and the thread then says "The coordinator resolved this thread." A thread that made or changed
+a file stays under **Idle** until you or the coordinator resolve it, so that you can look at the
+file. A small task without one can also end by itself, and its thread says "This thread resolved
+itself." A thread with an open pull request never does that. The session, branch and pull request of
+a resolved thread stay as they are. If the thread only waits for the answer to a question, its turn
+is stopped and the question is closed. A new message to a resolved thread opens it again, whether
+you, the coordinator, another session or an automation writes it. If the project had reached its
+goal, it is at work again.
 
 In a project without an end, an idle thread in which nothing happens for a week is resolved by itself.
 It then says "This thread was resolved after a week in which nothing happened." It stays open while

@@ -775,7 +775,7 @@ test("a thread that has nothing left resolves itself when its turn ends well", a
   const h = setup();
   const { id, chief, threads } = await working(h, "One");
   const { id: thread, session } = threads[0]!;
-  await h.result("mission_close", {}, session);
+  await h.result("mission_close", { changedFiles: false }, session);
   expect((await partsOf(h, id))[0]!.state).toBe("working");
   await h.end(session, "All there.");
   expect((await partsOf(h, id))[0]!.state).toBe("done");
@@ -814,7 +814,7 @@ const forgets: Record<string, Ends> = {
 test.each(Object.keys(forgets))("a thread stays open when %s", async (name) => {
   const h = setup();
   const { id, threads } = await working(h, "One", "Two");
-  await h.result("mission_close", {}, threads[0]!.session);
+  await h.result("mission_close", { changedFiles: false }, threads[0]!.session);
   await forgets[name]!(h, threads[0]!);
   await settle();
   expect((await partsOf(h, id))[0]!.state).not.toBe("done");
@@ -828,7 +828,7 @@ test("only a thread can resolve itself, and a restart forgets it", async () => {
   expect(await refused(h, chief, "mission_close", {})).toMatch(/^not_allowed/);
   expect(await refused(h, h.caller, "mission_close", {})).toMatch(/^not_allowed/);
   h.report(session, { type: "reference", reference: "one" });
-  await h.result("mission_close", {}, session);
+  await h.result("mission_close", { changedFiles: false }, session);
   const after = setup({ db: h.db });
   await after.wake(goOnAfterMs);
   await after.end(session);
@@ -838,7 +838,7 @@ test("only a thread can resolve itself, and a restart forgets it", async () => {
 test("the instructions are short, and a title stays whole in a link", async () => {
   const title = "x".repeat(200);
   for (const endless of [true, false])
-    expect(instructions({ title, maxSessions: 32, endless }).length).toBeLessThanOrEqual(4670);
+    expect(instructions({ title, maxSessions: 32, endless }).length).toBeLessThanOrEqual(4820);
   const h = setup();
   const { chief, threads } = await working(h, "A [b] \\ c](d");
   await h.end(threads[0]!.session);
@@ -1348,7 +1348,7 @@ const asksNothing: Record<string, Ends> = {
     await forgets["the turn is stopped"]!(h, { id: "", session });
   },
   "it resolves itself": async (h, { session }) => {
-    await h.result("mission_close", {}, session);
+    await h.result("mission_close", { changedFiles: false }, session);
     await h.end(session, which);
   },
   "a message of its queue goes out": async (h, { session }) => {

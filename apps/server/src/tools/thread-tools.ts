@@ -289,11 +289,15 @@ export const threadTools = [
     name: "mission_close",
     title: "Resolve this thread",
     description:
-      "For a thread of a project: call it when the task is finished and there is nothing to look at, then write your last message. The thread is resolved when this turn ends well. Refused while it has an open pull request.",
-    input: z.strictObject({}),
-    run(server, caller) {
-      server.missions.closeThread(caller);
-      return { resolves: "when this turn ends" };
-    },
+      "For a thread of a project: call it when the task is finished, no file was made or changed, and there is nothing else to look at, then write your last message. The thread is resolved when this turn ends well. It stays open when there is something to look at, and a file is that also when it is committed or merged. Refused while it has an open pull request.",
+    input: z.strictObject({
+      changedFiles: z
+        .boolean()
+        .optional()
+        .describe(
+          "Always say it. true when any file was made, changed, moved or removed in this thread, also with a command, and also when it is committed or merged by now. Files that were only there for the work itself and are gone, or lie in a temporary folder, do not count.",
+        ),
+    }),
+    run: (server, caller, { changedFiles }) => server.missions.closeThread(caller, changedFiles),
   }),
 ];

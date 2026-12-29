@@ -322,7 +322,7 @@ export function partBrief(around: Around & { part: StoredPart | undefined }): st
       "- Write your last message for a person: what is there now, how you checked it, what you assumed and what is left. Use no ids and no names of tools.",
       "- When something is missing or was refused, say first what it is and how to fix it.",
       "- If you need an answer from the person to go on, ask with your question tool. If you have none, put the question at the very end of your last message. Never end with a question when you can finish without the answer.",
-      "- When a small task is finished and there is nothing to look at, call mission_close, and then write your last message.",
+      "- When a small task is finished, you made and changed no file, and there is nothing else to look at, call mission_close, and then write your last message. A file is something to look at, also when it is committed or merged.",
       "- You cannot start other sessions. If the subject is too big, say so to the coordinator.",
     ].join("\n"),
     goalOf("goal of the project", givenGoal(mission)),

@@ -52,6 +52,7 @@ import { startMode } from "../tools/session-tools.ts";
 import { longestNewsQuietMs, newsQuietMs, tellable } from "./hold.ts";
 import { instructionsVersion, leftThreads, newInstructions } from "./instructions.ts";
 import { LeftThreads } from "./left-threads.ts";
+import { hasLeftToSee, saysNothingOfFiles, staysOpen } from "./left-to-see.ts";
 import { Members } from "./members.ts";
 import { modelLine, type ModelChoice } from "./model-line.ts";
 import { filesNamed, namedNote, namesIn, threadsNamed, type SentWords } from "./named.ts";
@@ -1474,8 +1475,8 @@ export class Missions {
     this.#arm(id);
   }
 
-  /** A thread says that nothing is left to do. It is resolved when this turn ends well. */
-  closeThread(session: string): void {
+  /** A thread says that nothing is left to do. With nothing to look at, this turn resolves it. */
+  closeThread(session: string, changedFiles: boolean | undefined) {
     const member = this.#members.get(session);
     if (!member || member.part === null)
       throw new ActionError(errorCode.notAllowed, "Only the session of a thread can use this tool");
@@ -1487,7 +1488,20 @@ export class Missions {
         errorCode.notAllowed,
         "The thread has an open pull request, so it stays open until that is merged or closed",
       );
+    const leaves = changedFiles || this.#hasLeftToSee(session);
+    if (changedFiles === undefined || leaves) {
+      this.#closing.delete(session);
+      return { resolves: false, note: leaves ? staysOpen : saysNothingOfFiles };
+    }
     this.#closing.add(session);
+    return { resolves: "when this turn ends" };
+  }
+
+  #hasLeftToSee(session: string): boolean {
+    const { db, sessions, project } = this.#options;
+    const record = sessions.scheduleTarget(session);
+    const folder = record.worktree?.sessionFolder ?? project(record.project)?.path ?? "";
+    return hasLeftToSee(db, session, folder);
   }
 
   #hasOpenPull({ mission, part }: Member): boolean {
@@ -1502,6 +1516,7 @@ export class Missions {
     const part = this.#part(mission, member.part!);
     if (!part || part.state === "done" || this.#store.get(mission).archivedAt !== null) return;
     if (background?.some(({ end }) => !end) || this.#hasOpenPull(member)) return;
+    if (this.#hasLeftToSee(session)) return;
     if (this.#threads.working(mission, part.id).length) return;
     this.#editThreads(mission, new Set([part.id]), ["resolved"], "thread");
     this.#say([session], resolvedItselfNotice);
