@@ -13,6 +13,8 @@ export const missionAnswer = Symbol("mission answer");
 export const missionNews = Symbol("mission news");
 export interface NewsDelivery {
   news: MissionNews;
+  /** It only begins the project. Nothing has happened that the coordinator is told. */
+  begins: boolean;
   accepted: () => void;
 }
 

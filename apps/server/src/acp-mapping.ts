@@ -117,8 +117,10 @@ const silentTypes = new Set([
 
 const detailedKinds = new Set<string | null>(["edit", "delete", "move", "read", "fetch"]);
 
+type MappingHooks = Pick<AcpHooks, "name" | "tool" | "mcpTool" | "commandField" | "programSays">;
+
 export class AcpMapping {
-  readonly #hooks: Pick<AcpHooks, "name" | "tool" | "mcpTool" | "commandField">;
+  readonly #hooks: MappingHooks;
   readonly #sink: AcpMappingSink;
   #session: string | undefined;
   #turn = 0;
@@ -175,10 +177,7 @@ export class AcpMapping {
   #kept = 0;
   #capLogged = false;
 
-  constructor(
-    hooks: Pick<AcpHooks, "name" | "tool" | "mcpTool" | "commandField">,
-    sink: AcpMappingSink,
-  ) {
+  constructor(hooks: MappingHooks, sink: AcpMappingSink) {
     this.#hooks = hooks;
     this.#sink = sink;
     this.#clean = sink.clean;
@@ -377,6 +376,9 @@ export class AcpMapping {
     if (!isObject(content)) return this.#sink.drop("a chunk without content");
     const text = blockText(content);
     if (text === undefined) return this.#sink.drop("a content block that could not be read");
+    const said = group === "agent" ? this.#hooks.programSays?.(text) : undefined;
+    if (said === "aside") return;
+    if (said === "no-answer") return this.#addNotice(acpTexts.noAnswer(this.#hooks.name), true);
     const id = typeof messageId === "string" ? wholeId(messageId) : null;
     if (this.#open && (this.#open.group !== group || this.#open.messageId !== id)) {
       if (text !== "") this.#finishText();
@@ -439,7 +441,7 @@ export class AcpMapping {
     this.#addNotice(text);
   }
 
-  #addNotice(text: string): void {
+  #addNotice(text: string, noAnswer = false): void {
     const cut = this.#clean.cut(text, maxNoticeLength);
     if (cut === "") return this.#sink.drop("a notice without text");
     this.#finishText();
@@ -447,6 +449,7 @@ export class AcpMapping {
       type: "item-added",
       key: `${this.#turn}/notice/${this.#notices++}`,
       content: { kind: "notice", text: cut },
+      ...(noAnswer && { noAnswer }),
     });
   }
 

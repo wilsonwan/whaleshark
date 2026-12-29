@@ -2768,6 +2768,7 @@ export class Missions {
       text,
       [missionNews]: {
         news,
+        begins: news === noNews,
         accepted: () => {
           requireDurableWrite(this.#options.db);
           accepted();

@@ -46,6 +46,43 @@ import {
 } from "./test-missions.ts";
 import { maxRestingAtFirst, maxDirectoryThreads } from "./threads.ts";
 
+test("a coordinator with nothing to say to news leaves no trace of that", async () => {
+  const h = setup();
+  const text = "The agent gave no answer. Send your message again.";
+  const silent = async (session: string) => {
+    h.report(session, {
+      type: "item-added",
+      key: newId(),
+      content: { kind: "notice", text },
+      noAnswer: true,
+    });
+    await h.end(session);
+  };
+  const kinds = () => h.sessions.fetch({ session: chief }).items.map(({ kind }) => kind);
+  const { chief } = await begin(h);
+  await silent(chief);
+  expect(kinds()).toEqual(["user", "notice"]);
+
+  const [part] = await addParts(h, chief, "Basket");
+  h.sessions.send({ session: chief, text: "Go" });
+  await settle();
+  const thread = await launchPart(h, chief, part!);
+  await h.end(chief, "The basket is on its way.");
+  h.clock.advance(1);
+  await h.end(thread, "The basket works.");
+  const before = kinds();
+  await h.wake(newsQuietMs);
+  expect(h.chat(chief).at(-1)).toMatchObject({ news: { reported: 1 } });
+  await silent(chief);
+  expect(kinds().slice(before.length)).toEqual(["user"]);
+  expect(h.data(chief).line).toEqual({ kind: "answer", text: "The basket is on its way." });
+
+  h.sessions.send({ session: chief, text: "And?" });
+  await settle();
+  await silent(chief);
+  expect(kinds().slice(-2)).toEqual(["user", "notice"]);
+});
+
 test("the coordinator keeps its first folder when the project is edited", async () => {
   const h = setup();
   const { id, chief } = await begin(h, { folders: [project, "other"] });

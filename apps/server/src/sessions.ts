@@ -6200,6 +6200,7 @@ export class Sessions implements ToolSessions {
           return this.#drop(live, "a subagent from an agent that reports none");
         if (!turn && !(subagent && event.type === "item-changed"))
           return this.#drop(live, "an item event while no turn runs");
+        if (event.type === "item-added" && event.noAnswer && turn?.beganWithNews) return;
         const { timeline } = live;
         let reason: string | undefined;
         if (typeof event.key !== "string") reason = "an item event with no key";
@@ -7698,6 +7699,7 @@ export class Sessions implements ToolSessions {
       preparing: input.kind !== "own",
       compact: input.kind === "compact",
       own: input.kind === "own",
+      beganWithNews: input.kind === "message" && input.automatic === "mission" && !input.begins,
       firstChildTurn: !!starting,
       requests: new Map(),
       requestKeys: new Set(),

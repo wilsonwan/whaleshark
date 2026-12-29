@@ -38,7 +38,7 @@ afterEach(() => {
 });
 
 function start(
-  hooks: Pick<AcpHooks, "name" | "tool">,
+  hooks: Pick<AcpHooks, "name" | "tool" | "programSays">,
   options: { turn?: boolean } = {},
 ): Run {
   const events: AdapterEvent[] = [];
@@ -173,6 +173,81 @@ test("Antigravity waits for a kind before interpreting CommandLine", () => {
   );
   expect(toolOf(run.events[0])?.kind).toBe("other");
   expect(toolOf(run.events.at(-1))).toMatchObject({ kind: "command", command: "ls" });
+});
+
+describe("what GitHub Copilot CLI says itself", () => {
+  const { name } = copilot;
+  const cancelled = "Info: Operation cancelled by user";
+  const noAnswer = "Error: No response was returned. Send your message again to retry.";
+  const asides = [
+    cancelled,
+    "Info: /home/sam/.whaleshark/worktrees/shop/total.txt",
+    "Info: /home/sam/my shop/new notes.txt",
+    "Info: C:\\Users\\Sam\\shop\\total.txt",
+    "Info: \\\\nas\\shop\\total.txt",
+  ];
+
+  test.each(asides)("%j is no answer of the agent", (text) => {
+    const alone = start(copilot);
+    alone.feed(message(text));
+    expect(alone.events).toEqual([]);
+
+    const within = start(copilot);
+    within.feed(message("Half ", "m1"), message(text, "m2"), message("of it", "m1"));
+    expect(within.events).toEqual([
+      added("1/text/0", agentItem(name, "Half ", true)),
+      appended("1/text/0", "of it"),
+    ]);
+    expect(within.drops).toEqual([]);
+  });
+
+  test("a turn without an answer says so in our words, and is marked", () => {
+    const alone = start(copilot);
+    alone.feed(message(noAnswer));
+    const notice = {
+      ...added("1/notice/0", {
+        kind: "notice",
+        text: "GitHub Copilot CLI gave no answer. Send your message again.",
+      }),
+      noAnswer: true,
+    };
+    expect(alone.events).toEqual([notice]);
+
+    const within = start(copilot);
+    within.feed(message("Half"), message(noAnswer));
+    expect(within.events).toEqual([
+      added("1/text/0", agentItem(name, "Half", true)),
+      changed("1/text/0", agentItem(name, "Half", false)),
+      notice,
+    ]);
+  });
+
+  test.each([
+    `It says “${cancelled}”.`,
+    `${cancelled}.`,
+    `${noAnswer} So I did.`,
+    "Info: /srv/shop/total.txt\nThat is the file.",
+    "Info: /srv/shop/total.txt was written",
+    "Info: /srv/shop/a.txt and /srv/shop/b.txt",
+    "Info: /srv/shop/a.txt and b.txt",
+    "Info: shop/total.txt",
+    "Info: ",
+  ])("%j stays", (text) => {
+    const run = start(copilot);
+    run.feed(message(text));
+    expect(run.events).toEqual([added("1/text/0", agentItem(name, text, true))]);
+  });
+
+  test("a thought and another agent keep the same words", () => {
+    const thinks = start(copilot);
+    thinks.feed(thought(cancelled));
+    expect(thinks.events).toEqual([added("1/text/0", thinkingItem(cancelled, true))]);
+    for (const text of [...asides, noAnswer]) {
+      const run = start(acpTest);
+      run.feed(message(text));
+      expect(run.events).toEqual([added("1/text/0", agentItem(acpTest.name, text, true))]);
+    }
+  });
 });
 
 describe("the search of GitHub Copilot CLI for tools", () => {

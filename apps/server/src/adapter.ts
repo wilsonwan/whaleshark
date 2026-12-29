@@ -541,6 +541,8 @@ export type AdapterEvent =
       replacesSubagent?: string;
       omittedSubagents?: number;
       refusedByAgent?: true;
+      /** A notice that the agent ended its turn without a word. */
+      noAnswer?: true;
     }
   /**
    * The whole new content of an item it added. With `keepOutput`, a tool keeps the output that the
