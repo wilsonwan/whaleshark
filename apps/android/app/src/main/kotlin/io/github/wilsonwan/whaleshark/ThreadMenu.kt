@@ -177,7 +177,7 @@ internal fun ThreadMenu(
 private val ThreadShown.tiles
     get() =
         listOf(endsThread, setOf(ThreadAct.RENAME), pinsThread).mapNotNull { kind ->
-            offers.find { it in kind }
+            offers.find { it in kind && (it !in endsThread || ThreadAct.TAKE_OUT !in offers) }
         }
 
 @Composable
@@ -220,11 +220,11 @@ private fun ColumnScope.Main(
                     act(one)
                 }
             }
-            if (ThreadAct.RESOLVE in thread.offers) now.hold?.let { HoldWords(it) }
+            if (ThreadAct.RESOLVE in thread.tiles) now.hold?.let { HoldWords(it) }
         }
         SheetGroup {
+            if (ThreadAct.TAKE_OUT in thread.offers) ThreadRows(thread, act, pins = false)
             for (one in thread.offers) {
-                if (one == ThreadAct.TAKE_OUT) TakeOutRow(thread, act)
                 if (one != ThreadAct.SUGGEST && !(marksRead && one in marksThread)) continue
                 MenuRow(one.label, one.icon, "thread-${one.name}", thread.able(one)) { act(one) }
             }
@@ -316,10 +316,18 @@ private fun TakeOutRow(thread: ThreadShown, act: (ThreadAct) -> Unit) {
 
 /** What the menu of the thread's own session has at its top. */
 @Composable
-internal fun ThreadRows(thread: ThreadShown, act: (ThreadAct) -> Unit) {
-    for (one in thread.offers) {
-        if (one == ThreadAct.TAKE_OUT) TakeOutRow(thread, act)
-        if (one !in endsThread && one !in pinsThread) continue
+internal fun ThreadRows(thread: ThreadShown, act: (ThreadAct) -> Unit, pins: Boolean = true) {
+    if (pins)
+        for (one in thread.offers.filter { it in pinsThread }) MenuRow(
+            one.label,
+            one.icon,
+            "thread-${one.name}",
+            thread.able(one),
+        ) {
+            act(one)
+        }
+    if (ThreadAct.TAKE_OUT in thread.offers) TakeOutRow(thread, act)
+    for (one in thread.offers.filter { it in endsThread }) {
         MenuRow(one.label, one.icon, "thread-${one.name}", thread.able(one)) { act(one) }
         if (one == ThreadAct.RESOLVE)
             thread.now.hold?.let {

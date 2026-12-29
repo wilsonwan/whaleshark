@@ -53,7 +53,6 @@ private const val MOST_USED = 3
 private val ringSize = 20.dp
 private val readLimitsEvery = 5.minutes
 
-/** The ring under the message box of a session of a project, and what a press on it shows. */
 @Stable
 internal class UsageRing(
     val sessions: MachineSessions,
@@ -71,7 +70,8 @@ internal fun rememberUsageRing(
     row: SessionRow?,
     openSession: (String) -> Unit,
 ): UsageRing? {
-    val of = (row?.owner as? MissionOf)?.takeIf { it.session == row.id }
+    if (row == null) return null
+    val of = (row.owner as? MissionOf)?.takeIf { it.session == row.id }
     val open by rememberUpdatedState(openSession)
     return remember(sessions, of) {
         if (sessions == null || of == null) null else UsageRing(sessions, of) { open(it) }
@@ -267,18 +267,19 @@ private fun ColumnScope.RingSheet(ring: UsageRing, facts: RingFacts, agent: Stri
     val of = ring.of
     val counts = sessions.missions.usage
     val used = remember(sessions, of) { sessions.projectUsage.of(of.mission, of.part) }
-    LaunchedEffect(used, sessions.connection) { used.read() }
+    LaunchedEffect(used, sessions.connection, counts) { if (counts) used.read() }
     val leave = { act: () -> Unit ->
         ring.shown = false
         act()
     }
-    val parts = buildList {
-        if (of.part != null && counts) add(@Composable { ThisThread(ring, used) })
-        facts.context?.let { add(@Composable { ContextUsed(it, facts.compacts) }) }
-        if (facts.windows.isNotEmpty() || facts.unanswered)
-            add(@Composable { LimitsUsed(sessions, facts, agent, leave) })
-        if (of.part == null && counts) add(@Composable { MostUsed(ring, used, leave) })
-    }
+    val parts =
+        buildList<@Composable () -> Unit> {
+            if (of.part != null && counts) add { ThisThread(ring, used) }
+            facts.context?.let { add { ContextUsed(it, facts.compacts) } }
+            if (facts.windows.isNotEmpty() || (facts.unanswered && LocalOpenLimits.current != null))
+                add { LimitsUsed(sessions, facts, agent, leave) }
+            if (of.part == null && counts) add { MostUsed(ring, used, leave) }
+        }
     Column(
         Modifier.weight(1f, fill = false)
             .verticalScroll(rememberScrollState())
@@ -393,12 +394,11 @@ private fun ContextUsed(context: SessionContext, compacts: Boolean) {
     }
 }
 
-/** The answer to one question about the use, or in its place why there is none. */
 @Composable
 private fun ColumnScope.Answered(ring: UsageRing, used: ReadUsage, rows: Int) {
     val connected = ring.sessions.connection != null
-    ReadFailure(used)
-    if (used.report == null && used.failure == null) {
+    if (connected) ReadFailure(used)
+    if (used.report == null && (!connected || used.failure == null)) {
         if (connected) Spacer(Modifier.height(touchTarget * rows).testTag("ring-loading"))
         else Box(missionSide) { QuietWords(NEEDS_CONNECTION) }
     }

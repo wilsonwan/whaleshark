@@ -168,7 +168,7 @@ internal fun SessionMenu(
         val back = {
             when {
                 step == MenuStep.SNOOZE_UNTIL -> go(MenuStep.SNOOZE)
-                step == MenuStep.PROJECT && sessions?.projectMoves?.of(row.id)?.back() == true -> {}
+                step == MenuStep.PROJECT && sessions?.projectMoves?.back(row.id) == true -> {}
                 start == MenuStep.MAIN -> go(MenuStep.MAIN)
                 else -> dismiss()
             }

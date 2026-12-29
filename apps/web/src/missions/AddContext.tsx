@@ -86,7 +86,7 @@ export function AddContext({
   value,
   filledIn,
   projects,
-  movable = [],
+  movable,
   error,
   cloneError,
   isOptional = true,
@@ -102,7 +102,7 @@ export function AddContext({
   /** The folders on its computer. */
   projects: readonly Project[];
   /** The sessions on its computer that can become threads. */
-  movable?: readonly Session[];
+  movable: readonly Session[];
   error: string | undefined;
   /** Stands at each repository that is not there yet. */
   cloneError: string | undefined;

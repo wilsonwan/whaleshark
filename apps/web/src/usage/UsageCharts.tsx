@@ -8,10 +8,10 @@ import { agentShares, idleAgents, trends } from "./dashboard";
 import { useAgentNames } from "./looks";
 import { BreakdownRows } from "./BreakdownRows";
 import { ranked } from "./breakdown";
+import { compact, mix } from "./mix";
 import { combine, dollars, tokens, type Query, type Report, type Figures } from "./report";
 import { LineMark, UsageGraph } from "./UsageGraph";
 
-const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 2 });
 const small = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 4 });
 const columns =
   "grid grid-cols-1 gap-x-12 gap-y-8 @3xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)] @3xl:grid-rows-[auto_auto_1fr]";
@@ -36,12 +36,6 @@ function Heading({ children }: { children: ReactNode }) {
   return <h2 className="text-ui font-semibold">{children}</h2>;
 }
 
-const mix = [
-  { key: "input", label: "Input", color: "var(--usage-input)" },
-  { key: "output", label: "Output", color: "var(--usage-output)" },
-  { key: "cacheRead", label: "Cache read", color: "var(--usage-cache-read)" },
-  { key: "cacheWrite", label: "Cache write", color: "var(--usage-cache-write)" },
-] as const;
 const ringGap = 0.8;
 
 const TokenMix = memo(function TokenMix({ total }: { total: Figures }) {

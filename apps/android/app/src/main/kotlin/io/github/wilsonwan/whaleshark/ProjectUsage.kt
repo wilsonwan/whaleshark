@@ -6,15 +6,15 @@ import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.MissionUsage
 import io.github.wilsonwan.whaleshark.protocol.Missions
-import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import java.math.BigInteger
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.conflate
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 
-/** The shortest time from one read of what a project used to the next. */
 private val readEvery = 10.seconds
 
 /** What a [mission], or only one [thread] of it, used as last read. */
@@ -30,44 +30,42 @@ internal class ReadUsage(
     var failure by mutableStateOf<String?>(null)
         private set
 
-    private var reads = false
+    private var asked = 0
+    private var lastRead: TimeMark? = null
 
     suspend fun read() {
         val connection = machine.connection ?: return
-        if (reads || !machine.missions.usage) return
-        reads = true
-        try {
-            val call = Missions.usage(mission, thread = thread)
-            when (val result = machine.actions.missions(connection, call)) {
-                is SessionResult.Success -> {
-                    report = result.value
-                    failure = null
-                }
-                is SessionResult.Failure ->
-                    if (machine.connection === connection) failure = result.displayMessage()
-            }
-        } finally {
-            reads = false
+        if (!machine.missions.usage) return
+        val request = ++asked
+        lastRead = machine.clock.markNow()
+        failure = null
+        val call = Missions.usage(mission, thread = thread)
+        val result = machine.actions.missions(connection, call)
+        if (request != asked || machine.connection !== connection) return
+        when (result) {
+            is SessionResult.Success -> report = result.value
+            is SessionResult.Failure -> failure = result.displayMessage()
         }
     }
 
-    /** Reads now, and later each time that a session of the project has ended a turn. */
-    suspend fun follow() {
-        var last = machine.clock.markNow()
-        read()
-        endedTurns().conflate().collect {
-            delay(readEvery - last.elapsedNow())
-            last = machine.clock.markNow()
-            read()
-        }
-    }
-
-    private fun endedTurns() = flow {
-        var before = emptySet<String>()
-        machine.link.directory.snapshot.collect { directory ->
-            val working = directory.workingIn(mission)
-            if (!working.containsAll(before)) emit(Unit)
+    /** Reads on opening, then once for turns that end within ten seconds of a reading. */
+    suspend fun follow(): Unit = coroutineScope {
+        val directory = machine.link.directory.snapshot
+        var before = directory.value.workingIn(mission)
+        var scheduledAfter = -1
+        launch(start = CoroutineStart.UNDISPATCHED) { read() }
+        directory.collect { snapshot ->
+            val working = snapshot.workingIn(mission)
+            val ended = !working.containsAll(before)
             before = working
+            if (ended && scheduledAfter != asked) {
+                val request = asked
+                scheduledAfter = request
+                launch {
+                    lastRead?.let { delay(readEvery - it.elapsedNow()) }
+                    if (request == asked) read()
+                }
+            }
         }
     }
 }
@@ -76,12 +74,11 @@ private fun DirectorySnapshot.workingIn(mission: String) =
     entities.values
         .filter { entity ->
             (entity.data as? EntityData.Session)?.let {
-                it.mission?.id == mission && it.state == SessionState.WORKING
+                it.mission?.id == mission && it.running
             } == true
         }
         .mapTo(HashSet()) { it.id }
 
-/** What the projects of one computer used, as far as somebody looked at it. */
 internal class ProjectUsage(private val machine: MachineSessions) {
     private val read = mutableMapOf<Pair<String, String?>, ReadUsage>()
 

@@ -56,7 +56,7 @@ class MovingIntoProjectTest : ProjectChatFixture() {
     fun aSessionBecomesAThreadAndBackLeadsToTheProject() = runTest {
         val fake = openWith()
         openProjects()
-        tag("into-project-search").assertIsNotFocused()
+        tag("into-project-search").assertIsFocused()
         gone("into-project-${id("old")}")
         tag("into-project-${id("paused")}")
             .assertIsNotEnabled()
@@ -82,6 +82,21 @@ class MovingIntoProjectTest : ProjectChatFixture() {
             1,
             compose.onAllNodesWithTag("thread-${id("of-mine")}").fetchSemanticsNodes().size,
         )
+    }
+
+    @Test
+    fun backKeepsTheSearchUntilTheProjectListCloses() = runTest {
+        val fake = openWith()
+        openProjects()
+        type("Letters")
+        go("into-new-project", "menu-back")
+        tag("into-new-project").assertTextContains("Make “Letters”")
+        go("menu-back")
+        tag("menu-into-project").performScrollTo()
+        go("menu-into-project")
+        gone("into-new-project")
+        tag("into-project-${id("shop")}").assertIsEnabled()
+        assertEquals(emptyList<JsonObject>(), fake.sent("missions.create"))
     }
 
     @Test
@@ -139,6 +154,20 @@ class MovingIntoProjectTest : ProjectChatFixture() {
     }
 
     @Test
+    fun tryingAgainAfterARefusalDoesNotGivePermissionToLowerTheMode() = runTest {
+        val fake = openWith { moves.tooHigh += "mine" }
+        openProjects()
+        go("into-project-${id("shop")}", "into-project-move")
+        fake.moves.refusal = "session_busy" to "It is busy."
+        go("into-project-move")
+        tag("into-project-move").assertTextEquals("Try again")
+        fake.moves.refusal = null
+        go("into-project-move")
+        assertFalse("lowerMode" in fake.sent("missions.addSession").last())
+        tag("into-project-move").assertTextEquals("Move and lower it")
+    }
+
+    @Test
     fun aRefusalStaysUntilItWorks() = runTest {
         val fake = openWith { moves.refusal = "limit_reached" to "The project has no room left." }
         openProjects()
@@ -170,7 +199,7 @@ class MovingIntoProjectTest : ProjectChatFixture() {
         go("into-project-move")
         val made = fake.sent("missions.create").single()
         assertEquals(JsonPrimitive("Letters"), made["title"])
-        assertFalse("folders" in made || "goal" in made)
+        assertEquals(setOf("title", "icon", "coordinator", "worker"), made.keys - "color")
         tag("into-project-made").assertTextContains("“Letters” was made", substring = true)
         compose.onNodeWithText("It is busy.").assertExists()
         fake.moves.refusal = null
@@ -222,6 +251,7 @@ class MovingIntoProjectTest : ProjectChatFixture() {
         tag("menu-into-project").assertDoesNotExist()
         tag("thread-TAKE_OUT").performScrollTo().assertIsEnabled()
         go("thread-TAKE_OUT")
+        tag("open-taken-out").assertIsEnabled()
         assertEquals(
             JsonPrimitive(id("of-mine")),
             fake.sent("missions.takeOut").single()["thread"],
@@ -244,10 +274,15 @@ class MovingIntoProjectTest : ProjectChatFixture() {
         openProjects()
         go("into-project-${id("shop")}", "into-project-move")
         loaded("message")
+        tag("message").performTextInput("Check the letterhead")
+        settle()
         compose.onNodeWithContentDescription("Menu").performClick()
         settle()
         tag("thread-TAKE_OUT").performScrollTo()
-        go("thread-TAKE_OUT", "undo")
+        go("thread-TAKE_OUT")
+        tag("message").assertTextContains("Check the letterhead")
+        go("undo")
+        tag("message").assertTextContains("Check the letterhead")
         assertEquals(2, fake.sent("missions.addSession").size)
         assertEquals(
             id("shop"),

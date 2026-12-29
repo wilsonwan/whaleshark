@@ -11,11 +11,9 @@ import { isNamedLike } from "../arrange";
 
 /** A row is 48 px high at the normal size of the app. The place of a row follows from it. */
 const rowHeight = 48;
-/** The rows that fill the list, with some more above and below for a quick scroll. */
 const shownRows = 6;
 const spareRows = 6;
 
-/** The numbers of the rows to draw: those in view, and the one that the keys are on. */
 function drawn(first: number, current: number, count: number) {
   const from = Math.max(0, Math.min(first, count - shownRows) - spareRows);
   const to = Math.min(count, first + shownRows + spareRows);
@@ -25,7 +23,6 @@ function drawn(first: number, current: number, count: number) {
   return rows;
 }
 
-/** Ticks sessions that a new project is to have as its threads. */
 export function ChooseSessions({
   sessions,
   projects,

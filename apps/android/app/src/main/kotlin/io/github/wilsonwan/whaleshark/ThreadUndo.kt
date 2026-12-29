@@ -1,11 +1,18 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.theme.LineIcons
 import kotlinx.coroutines.delay
 
 /** Offers to take back what was done last on any of the [machines]. There is only one such line. */
@@ -49,15 +56,15 @@ private fun ThreadUndoLine(machine: MachineSessions) {
     val isResolved = done is ThreadDone.Resolved
     if (isResolved && acts.isShown(done.thread)) return
     FloatingLine(Modifier.testTag("undo-line")) {
+        if (done is ThreadDone.Left) {
+            LeftLine(machine, done)
+            return@FloatingLine
+        }
         SlimLine(
             done.text,
             "Undo",
             "undo",
-            when (done) {
-                is ThreadDone.Resolved -> ThreadAct.RESOLVE
-                is ThreadDone.Named -> ThreadAct.RENAME
-                is ThreadDone.Left -> ThreadAct.TAKE_OUT
-            }.icon,
+            (if (isResolved) ThreadAct.RESOLVE else ThreadAct.RENAME).icon,
             dismiss = acts::dismissDone,
             announced = true,
             enabled = machine.connection != null,
@@ -69,5 +76,27 @@ private fun ThreadUndoLine(machine: MachineSessions) {
                     },
             onClick = acts::undo,
         )
+    }
+}
+
+@Composable
+private fun LeftLine(machine: MachineSessions, done: ThreadDone.Left) {
+    val acts = machine.missions.threads
+    val doors = LocalProjectDoors.current
+    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 10.dp)) {
+        Text(
+            done.text,
+            Modifier.padding(end = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            Chip("Undo", "undo", enabled = machine.connection != null, onClick = acts::undo)
+            if (doors != null)
+                Chip("Open", "open-taken-out") {
+                    acts.dismissDone()
+                    doors.session(machine.machineId, done.session)
+                }
+            IconAction(LineIcons.x, "Dismiss", "dismiss-undo", onClick = acts::dismissDone)
+        }
     }
 }

@@ -341,7 +341,7 @@ class FakeMachine(
     val usage = ScriptedUsage()
     val schedules = ScriptedSchedules()
     val missions = ScriptedMissions()
-    val moves = ScriptedMoves()
+    val moves = ScriptedMoves(missions)
     val forge by lazy { ScriptedForge() }
     /** How many favourite models the server keeps. */
     var favoriteLimit = 50

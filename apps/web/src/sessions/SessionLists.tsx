@@ -738,10 +738,14 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     [rowElement, fallbackFocus],
   );
 
-  /** Whether the person went into a project with the session, where its thread gets the focus. */
   const isShownInProject = (id: string) => {
-    const mission = latest.current.sessions.get(id)?.mission;
-    return view.kind === "mission" && view.id === mission?.id && view.thread === mission.part;
+    const session = latest.current.sessions.get(id);
+    return (
+      view.kind === "mission" &&
+      view.machine === session?.machine &&
+      view.id === session.mission?.id &&
+      view.thread === session.mission.part
+    );
   };
 
   const focused = useRef<{ id: string; element: HTMLElement; index: number } | null>(null);

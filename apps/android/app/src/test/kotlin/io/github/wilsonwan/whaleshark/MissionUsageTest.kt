@@ -29,7 +29,9 @@ class MissionUsageTest : ProjectChatFixture() {
             put("turns", turns)
             put("reportedCostMicros", 0)
             put("estimatedCostMicros", 0)
-            put("savingsMicros", 0)
+            put("cacheSavingsMicros", 0)
+            put("cacheHitRate", JsonNull)
+            put("priced", "estimated")
             put("unpricedTokens", 0)
         }
 
@@ -110,7 +112,7 @@ class MissionUsageTest : ProjectChatFixture() {
     fun thePageShowsWhatEachThreadUsed() = runTest {
         openWith()
         openPage()
-        assertEquals("996K", texts("project-tokens").single())
+        compose.onNodeWithTag("project-tokens", useUnmergedTree = true).assertTextEquals("996K")
         assertEquals(listOf("Coordinator", "100K", "10%"), texts("used-coordinator"))
         assertEquals(
             listOf(cart.second, "2 pull requests", "890K", "89%"),
@@ -144,7 +146,7 @@ class MissionUsageTest : ProjectChatFixture() {
     fun aProjectThatUsedNothing() = runTest {
         openWith(emptyList()) { answers("missions.usage") { report(emptyList(), coordinator = 0) } }
         openPage()
-        assertEquals("0", texts("project-tokens").single())
+        compose.onNodeWithTag("project-tokens", useUnmergedTree = true).assertTextEquals("0")
         assertEquals(
             listOf("Coordinator", "0"),
             texts("used-coordinator").filter { it.isNotEmpty() },
@@ -164,6 +166,22 @@ class MissionUsageTest : ProjectChatFixture() {
     }
 
     @Test
+    fun theCountsAreReadyWhileTheReportIsOnItsWay() = runTest {
+        val fake = openWith()
+        val answer = fake.hold("missions.usage")
+        openPage()
+        compose.onNodeWithText("Threads done").assertExists()
+        tag("project-usage-loading").assertExists()
+        answer.complete(Unit)
+        settle()
+        tag("used-coordinator").assertExists()
+        gone("project-usage-loading")
+        fake.drop()
+        settle()
+        tag("used-coordinator").assertExists()
+    }
+
+    @Test
     fun anOlderServerSaysThatItIsTooOld() = runTest {
         open()
         openPage()
@@ -172,14 +190,23 @@ class MissionUsageTest : ProjectChatFixture() {
     }
 
     @Test
-    fun aTurnThatEndsIsReadButNotAtOnce() = runTest {
+    fun twoTurnsEndingCloseTogetherRefreshTheReportOnce() = runTest {
         val fake = openWith()
         openPage()
         assertEquals(1, fake.params("missions.usage").size)
         fake.change(member("one", "cart", "idle"))
         settle()
+        fake.change(member("two", "pay", "working"))
+        settle()
+        fake.change(member("two", "pay", "idle"))
+        settle()
         assertEquals(1, fake.params("missions.usage").size)
         testScheduler.advanceTimeBy(10_000)
+        compose.mainClock.advanceTimeBy(10_000)
+        settle()
+        assertEquals(2, fake.params("missions.usage").size)
+        testScheduler.advanceTimeBy(10_000)
+        compose.mainClock.advanceTimeBy(10_000)
         settle()
         assertEquals(2, fake.params("missions.usage").size)
     }
@@ -280,6 +307,82 @@ class MissionUsageTest : ProjectChatFixture() {
         tag("message").performClick()
         settle()
         tag("model").assertExists()
+        gone("usage-ring")
+    }
+
+    @Test
+    fun aThreadStillShowsItsContextWithoutProjectUsage() = runTest {
+        val fake = open {
+            shop()
+            agents = catalogue(capable("fake", "contextUsage", "compact"))
+            change(
+                member("one", "cart").sessionData {
+                    putJsonObject("context") {
+                        put("used", 80_000)
+                        put("limit", 200_000)
+                    }
+                }
+            )
+        }
+        openChat()
+        go("project-overview")
+        val thread = "thread-${id("cart")}"
+        tag("overview-list").performScrollToNode(hasTestTag(thread))
+        go(thread, "message")
+        tag("usage-ring").assertContentDescriptionEquals("Context: 40% used")
+        go("usage-ring")
+        compose.onNodeWithText("40% used").assertExists()
+        compose.onNodeWithText("80,000 of 200,000 tokens").assertExists()
+        compose.onNodeWithText("compacts the conversation", substring = true).assertExists()
+        gone("ring-this-thread")
+        gone("see-project-usage")
+        assertEquals(0, fake.params("missions.usage").size)
+    }
+
+    @Test
+    fun aFailedReadingInTheRingLeavesTheLimitsAndCanBeTriedAgain() = runTest {
+        val fake = openWith {
+            usage.limits = buildJsonObject {
+                putJsonArray("agents") {
+                    add(
+                        usage.agentLimits(
+                            "fake",
+                            "pro",
+                            usage.window("week", "Weekly", 604_800_000, 62.0, null),
+                        )
+                    )
+                }
+            }
+        }
+        fake.failNext("missions.usage", "timed_out", "That took too long.")
+        openChat()
+        go("message", "usage-ring")
+        compose.onNodeWithText("62% used").assertExists()
+        compose.onNodeWithText("That took too long.").assertExists()
+        tag("see-all-limits").assertExists()
+        go("project-usage-retry")
+        tag("ring-thread-${id("cart")}").assertExists()
+        dismissSheet()
+        settle()
+        val next = fake.hold("missions.usage")
+        go("usage-ring")
+        tag("ring-thread-${id("cart")}").assertExists()
+        assertEquals(3, fake.params("missions.usage").size)
+        next.complete(Unit)
+        settle()
+    }
+
+    @Test
+    fun aPausedProjectHasNoMessageBoxOrRing() = runTest {
+        open {
+            features += MISSION_USAGE
+            missions(
+                missions.add("shop", "Shop", session = "chat").sessionData { put("pausedAt", 2) }
+            )
+        }
+        openChat()
+        tag("paused-bar").assertExists()
+        gone("message")
         gone("usage-ring")
     }
 }

@@ -32,6 +32,16 @@ Two things in the form help the coordinator, and both can come later:
   [files of its own](#give-a-project-files). You can also drop files and folders anywhere on the form.
   A dropped folder is always copied. The form tells you which files it cannot take and why.
 
+To bring conversations along, press **Add context**, then **Sessions**. Search by the title of a
+session or the name of its folder. Tick the ones you want and press **Add**. The ticks stay when you
+change the search. The cross beside a title takes it out of the form. Choosing another computer
+clears the selected sessions.
+
+Once the project opens, the sessions [move in as threads](#move-a-session-into-a-project) one at a
+time. You can leave the page while they move. The line above the message box tells you if one could
+not move and why. Press **Try again** to retry those sessions. If some need a lower permission,
+choose **Move and lower them** or **Leave them**.
+
 If the first project on a computer has a goal, a folder or files, the coordinator looks at what you
 gave it and suggests where to begin. It waits for your files. If some are missing, it goes ahead
 after a minute without another file or ten minutes in all. You can write at any time. It starts no
@@ -67,6 +77,7 @@ and press **Create project**.
   it stays as it is when you change the name.
 - With **Add context**, choose a folder on the computer or a repository on GitHub. You can also copy
   photos, files or a whole folder from your phone into the project.
+- To bring a session along, [move it from its own menu](#move-a-session-into-a-project).
 - When a project needs a goal and a folder because the server on the computer is older, the page says
   so.
 
@@ -258,6 +269,22 @@ line **New** stands above the first message that you have not seen on this phone
 the coordinator told it in its own words is one line, "Task from the coordinator" or "From the
 coordinator". A thread that began as a suggestion says "Started from a suggestion" instead. Press the
 line to read the words, and **Show the chat** to go to the coordinator.
+
+### The ring under the message box
+
+Beside the model in the chat or a thread, a ring shows how much of a plan limit you have used.
+Of the limits that apply to this agent and model it takes the one with the least left. When the
+agent gives no limit, the ring shows how full the context is. It stays empty when neither figure
+is known. It warns you when less than 15% of the limit is left or the context is nearly full.
+
+Press the ring to see when each limit resets. **See all** opens **Limits** on the page **Usage**.
+In the chat you also see the three threads that used the most tokens. Press one to open it. In a
+thread you see its share of the project and how much of its context it has used. **See the usage of
+the project** opens the [full report](#the-settings-of-a-project).
+
+On your phone, open the message box to see the ring. On a computer, when you open a session as a
+page, the figures are in its summary. While the project is paused or archived you can still read
+the report.
 
 ### What you write in the chat
 
@@ -561,6 +588,27 @@ threads by date or not at all, sort them by their last activity or their name, a
 resolved or archived ones. How you group and sort the threads and what you leave out stays on this device and
 counts for all projects. Which groups are folded is kept for each project.
 
+#### Move a session into a project
+
+Open the menu on a session of yours, in the list or on its page, and choose **Move into a
+project…**. Search for a project on the same computer and press its name. To start a project
+with this session, type a new name and choose **Make**. Check the two names and press **Move
+session**. The project opens with the thread beside its chat. On your phone the thread opens
+first and **Back** takes you to the project.
+
+The session itself becomes a thread. Its messages, unsent draft, folder, agent and model stay
+with it. Work in progress continues. The session leaves your own list on every device. From the
+next message it follows the rules of the project, and the coordinator can read it and write to it.
+
+If the session may do more than the project allows, the app asks again. **Move and lower it**
+lowers its permission to that of the project. It keeps the lower permission even if you take it
+out later. To keep its present permission, press **Cancel**.
+
+To get the session back in your list, choose **Take out of the project** in the thread menu.
+You can do this while it works, after it was resolved and while the project is paused. The notice
+offers **Undo** for 8 seconds and **Open** to go to the session. If you are on its page, stay
+there and use the ordinary session menu. To move it to another project, take it out first.
+
 #### The menu of a thread
 
 **On your phone**, swipe the row of a thread to the left. That shows **Pin**, **Rename** and
@@ -569,12 +617,16 @@ one of them. Hold the row, or a line about the thread in the chat, for the whole
 
 - **Resolve** or **Open again**, **Rename**, and **Pin** or **Unpin**. When a thread cannot be
   resolved, the menu says why.
+- **Take out of the project** returns a session that you moved in to your list. A thread that
+  began in the project stays in it.
 - **Mark as unread** or **Mark as read**, in the overview only.
 - **Suggest a new name** gives the thread a written name, when a name can be written. A line at the
   bottom offers **Undo**.
 - **Earlier sessions** lists the sessions that worked on the thread before.
 
-The menu on the page of a thread has **Resolve** or **Open again**, and **Pin** or **Unpin**, too.
+The menu on the page of a thread also has **Take out of the project**, **Resolve** or **Open
+again**, and **Pin** or **Unpin**. After taking a session out you stay on its page or in the
+overview.
 Whatever you change shows on all your devices. A computer with an older version of the server offers
 only what it can do.
 
@@ -587,11 +639,14 @@ press Shift+F10. While it is open, a letter presses an entry:
   Escape keeps the old name. The new name also shows in the chat and on the phone.
 - **Suggest a new name** gives the thread a written name, when a name can be written.
 - **Pin** or **Unpin** (P).
+- **Take out of the project** returns a session to your list. Only a thread that you
+  [moved in](#move-a-session-into-a-project) can leave.
 - **Earlier sessions** lists the sessions that worked on the thread before.
 - **Resolve** or **Open again** (A).
 
 The **Thread menu** of the open thread has these entries too, except **Mark as unread**. It also has
-**Previous thread** and **Next thread**. The menu of its page has **Resolve** and **Open again**.
+**Previous thread** and **Next thread**. The menu of its page has **Take out of the project**
+and **Resolve** or **Open again**.
 
 #### Resolving threads
 
@@ -876,7 +931,7 @@ settings stays quiet, whatever you choose here.
 ## The settings of a project
 
 In a browser and on a computer, press the gear above an open project, or choose **Project settings**
-in its menu. Everything is in one dialog with five sections. A small window has them in a row at the
+in its menu. Everything is in one dialog with six sections. A small window has them in a row at the
 top.
 
 There is no button that saves it all. A switch or a choice counts at once, also on your other
@@ -894,8 +949,18 @@ your words stay with the reason, and closing the dialog asks first.
 - **Places to work**: the computer, the folders of the project, and whether each new session in a
   folder gets a copy of its own. That last one belongs to the folder, so it also counts outside the
   project.
+- **Usage** shows how many threads are done, how many files the project has and how many tokens
+  the coordinator and each thread used. A turn counts when it ends.
 - **Advanced**: **Pause**, and **Restart the coordinator** for one that no longer answers, see
   [When the coordinator does not answer](#when-the-coordinator-does-not-answer).
+
+Under **Usage**, the coordinator comes first, then the threads that used the most. **Made** lists
+the files and pull requests of each thread. **Share** is its part of all the tokens the project
+used. Press a thread name to open it. **Show more** below the first five rows reveals the rest.
+
+**Copy the report** includes every row, even the hidden ones. It gives full numbers for input,
+output, cache writes and cache reads. If a thread changed models, each model has a line of its own.
+An older server may give only the names of the models.
 
 To give the project another folder, choose one that the computer has in Whaleshark, or press **Find,
 make or clone one…**. A repository joins the project when its clone is done. If you close the dialog
@@ -919,7 +984,8 @@ While the project is archived, or its computer is away, you can read everything 
 it. Only how much an archived project notifies can still be chosen. A project that you did not open
 since the app started can be read once its computer is back.
 
-On your phone, **Change the project** in the menu holds the most important of these.
+On your phone, choose **Usage** in the menu of the project to read the report and open a thread.
+Copying the report is available on a computer. **Change the project** holds the main settings.
 
 ## Pause a project
 

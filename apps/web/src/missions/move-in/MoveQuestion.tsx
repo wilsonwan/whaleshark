@@ -18,9 +18,7 @@ import type { Destination } from "./ProjectChoice";
 interface QuestionProps {
   session: Session;
   into: Destination;
-  /** The source of every computer that the page shows. */
   source: SessionSource;
-  /** Where the focus goes when nothing was moved. */
   returnFocus: () => HTMLElement | boolean;
   onClose: () => void;
   /** Called once the session is a thread, which the project lists then. */
@@ -28,20 +26,15 @@ interface QuestionProps {
 }
 
 interface Make {
-  /** Gives the id of the new project. */
   run: () => Promise<string>;
-  /** Whether it is not known yet if the agent can coordinate. */
   isLoading: boolean;
-  /** Why the project cannot be made now. */
   refusal: string | undefined;
 }
 
-/** Asks whether a session is to move into a project, moves it, and says what went wrong. */
 export function MoveQuestion(props: QuestionProps & { store: Missions }) {
   return props.into.id === undefined ? <IntoNewProject {...props} /> : <Question {...props} />;
 }
 
-/** The project gets what the form for a new one begins with, and no folder. */
 function IntoNewProject({ store, ...props }: QuestionProps & { store: Missions }) {
   const { title } = props.into;
   const from = useStartingAgent();
@@ -95,8 +88,9 @@ function Question({
       onMoved(id, thread);
     } catch (thrown) {
       const found = problemOf(thrown);
-      if (found.code === errorCode.modeTooHigh) setLowers(true);
-      else setProblem(found);
+      const asksToLower = found.code === errorCode.modeTooHigh;
+      setLowers(asksToLower);
+      if (!asksToLower) setProblem(found);
       setStep("rests");
     }
   }
@@ -125,7 +119,7 @@ function Question({
         <span className="line-clamp-3 wrap-anywhere whitespace-normal">
           {lowers ? (
             <>Lower the permission of {own}?</>
-          ) : into.id === undefined ? (
+          ) : mission === undefined ? (
             <>
               Move {own} into a new project {project}?
             </>
@@ -173,12 +167,12 @@ function Question({
       ) : (
         <Text>
           <p>
-            The session itself becomes a thread. Nothing is copied, archived or deleted, and what it
-            does now goes on.
+            This session becomes a thread and keeps working without being copied, archived or
+            deleted.
           </p>
           <p>
-            From its next message on it follows the rules of the project, and the coordinator can
-            read it and write to it.
+            From the next message it follows the project’s rules, and the coordinator can read it
+            and write to it.
           </p>
           <p>You can take it out again.</p>
         </Text>
@@ -203,7 +197,6 @@ const Named = ({ text }: { text: string }) => (
   </>
 );
 
-/** `isNew` says that it takes the place of another text, which a screen reader has to hear. */
 function Text({ isNew = false, children }: { isNew?: boolean; children: ReactNode }) {
   return (
     <div role={isNew ? "alert" : undefined} className="flex flex-col gap-2">

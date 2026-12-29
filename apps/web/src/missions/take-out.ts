@@ -1,8 +1,7 @@
 import { useSyncExternalStore } from "react";
-import { focusComposer } from "../composer";
 import { currentView, getHistory } from "../history";
 import { areThreadsShown } from "../layout";
-import { coordinatorOf, leaveThread, type Session, wantThreadFocus } from "../sessions";
+import { leaveThread, type Session, wantThreadFocus } from "../sessions";
 import { ownId } from "./move-in/move-in";
 import {
   act,
@@ -27,13 +26,20 @@ import {
   type ThreadNotice,
 } from "./thread-desk";
 
-/** The session whose page is open and that left its project there. */
 let onPage: { desk: ThreadDesk; session: string } | undefined;
 const listeners = new Set<() => void>();
 
 function showOnPage(next: typeof onPage) {
   onPage = next;
   for (const listener of listeners) listener();
+  if (!next) return;
+  const stop = next.desk.subscribe(() => {
+    const { notice, troubles } = next.desk.read();
+    if (notice?.kind === "left" && notice.session === next.session) return;
+    if (troubles.length && !notice) return;
+    stop();
+    if (onPage === next) showOnPage(undefined);
+  });
 }
 
 function subscribe(listener: () => void) {
@@ -72,7 +78,10 @@ export async function takeOut(desk: ThreadDesk, id: string, at: ActPlace, from: 
     rowsOf(desk).map((row) => row.id),
     id,
   );
-  desk.leaving.set(id, next);
+  if (at !== "page") {
+    desk.leaving.set(id, next);
+    desk.change({ keepSearch: true });
+  }
   const isDone = settle(
     desk,
     title,
@@ -91,22 +100,15 @@ export async function takeOut(desk: ThreadDesk, id: string, at: ActPlace, from: 
     return;
   }
   const left = { kind: "left", thread: id, title, session: session.id } as const;
-  if (at === "page") showOnPage({ desk, session: session.id });
   tell(desk, left, at === "page");
-  if (document.activeElement === document.body && !desk.board.threads().length) toChat(desk);
+  if (at === "page") showOnPage({ desk, session: session.id });
 }
 
-/** The list has nothing left that could take the focus. */
-function toChat({ source, machine, mission }: ThreadDesk) {
-  const chat = coordinatorOf(source, { kind: "mission", machine, id: mission });
-  if (chat) focusComposer(chat);
-}
-
-/** Moves a session back in that left just now. In the list its row gets the focus. */
 async function moveBack(desk: ThreadDesk, { title, thread, session: id }: LeftNotice) {
   const { store, board, mission, machine, project } = desk;
   const from = document.activeElement;
   let back = thread;
+  desk.leaving.delete(thread);
   const result = await act(desk, thread, async () => {
     const session: Pick<Session, "id" | "machine"> = { id, machine };
     ({ thread: back } = await store.call("missions.addSession", {
@@ -122,7 +124,6 @@ async function moveBack(desk: ThreadDesk, { title, thread, session: id }: LeftNo
     wantThreadFocus({ project, thread: view.thread, on: "box", from });
 }
 
-/** Takes back what a notice tells of. */
 export const takeBack = (desk: ThreadDesk, notice: ThreadNotice) =>
   notice.kind === "left" ? moveBack(desk, notice) : undo(desk, notice);
 

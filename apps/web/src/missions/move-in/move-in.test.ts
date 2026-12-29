@@ -5,7 +5,6 @@ import { moveIn, problemOf, projectMaker } from "./move-in";
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
 
-/** A computer whose lists change only when the test says so. */
 function computer() {
   const listeners = new Set<() => void>();
   const threads = new Map<string, object>();
@@ -68,7 +67,6 @@ describe("moving in", () => {
     list();
     join();
     tell();
-    // The project was read before it changed, so an open thread would be closed again.
     expect(await isSettled(moved)).toBe(false);
     read([], true);
     tell();
@@ -106,4 +104,15 @@ test("a project whose answer was lost is found by its name, among those that are
   expect(await make(params)).toBe("new");
   expect(await make(params)).toBe("new");
   expect(call).toHaveBeenCalledTimes(1);
+});
+
+test("a definite refusal does not let a different project of the same name take the session", async () => {
+  const { missions, call, rows } = computer();
+  const params = { title: "Kites", icon: "" } as Parameters<ReturnType<typeof projectMaker>>[0];
+  const make = projectMaker(missions);
+  call.mockRejectedValueOnce(new MissionError("The disk is full.", "storage_full"));
+  await expect(make(params)).rejects.toThrow("full");
+  rows.set("other", { id: "other", data: { title: "Kites", archivedAt: null } });
+  expect(await make(params)).toBe("made");
+  expect(call).toHaveBeenCalledTimes(2);
 });

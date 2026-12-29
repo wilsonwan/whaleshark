@@ -16,7 +16,6 @@ export interface Destination {
   title: string;
 }
 
-/** The projects of one computer that a session can move into, and a new one from what is typed. */
 export function ProjectChoice({
   machine,
   store,
@@ -61,7 +60,13 @@ export function ProjectChoice({
       : []),
   ];
   return (
-    <ChoiceList label="Search or make a project" text={text} onText={setText} rows={rows}>
+    <ChoiceList
+      label="Search or make a project"
+      text={text}
+      onText={setText}
+      rows={rows}
+      chooseOnEmpty
+    >
       {rows.length === 0 && (
         <p role="status" className="px-2.5 py-2 text-small text-muted">
           {projects.length > 0

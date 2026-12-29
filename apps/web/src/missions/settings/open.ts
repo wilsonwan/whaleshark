@@ -1,6 +1,12 @@
 import { useSyncExternalStore } from "react";
 
-export type ProjectSettingsSection = "general" | "notifications" | "memory" | "places" | "advanced";
+export type ProjectSettingsSection =
+  | "general"
+  | "notifications"
+  | "memory"
+  | "places"
+  | "usage"
+  | "advanced";
 
 export interface ProjectPlace {
   machine: string;

@@ -1,2 +1,2 @@
-export { MoveDialogs, MoveItem, MoveStatus, useIsSending } from "./Moves";
+export { MoveDialogs, MoveItem, MoveStatus } from "./Moves";
 export { MoveLine } from "./MoveLine";

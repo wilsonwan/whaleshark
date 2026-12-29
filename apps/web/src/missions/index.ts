@@ -39,6 +39,7 @@ export { useProjectFolder } from "./ProjectFolder";
 export { ProjectGreeting, useGreeting } from "./ProjectGreeting";
 export { changeProjectChat, modeWithSteps, useProjectChat } from "./project-chat";
 export { ThreadBar } from "./ThreadBar";
+export { UsageRing } from "./usage/UsageRing";
 export { RulesLine } from "./RulesLine";
 export { ThreadCard } from "./ThreadCard";
 export { ThreadPageItem } from "./ThreadPageItem";

@@ -3786,12 +3786,12 @@ where they are left out. The figures and prices are those of
   after the first 200. `null` when there is nothing.
 - `pricesAsOf` and `overridden`, as in `usage.report`.
 
-The coordinator and each thread also have `models`: up to eight pairs of `agent`
-and `model`, the one with the most tokens first. Each has `tokens` with the
-`input`, `output`, `cacheRead` and `cacheWrite` that this model used there, also
-when the thread has another model now. What more models used is the rest: the
-figures of the coordinator or the thread less the sum of its `models`. An older
-server leaves `tokens` out, and then only the names are known.
+The coordinator and each thread also have `models`, up to eight pairs of `agent`
+and `model` with the most tokens first. The server includes `tokens` for each
+pair. Its `input`, `output`, `cacheRead` and `cacheWrite` are numbers or decimal
+strings and count only the turns that used that model. To find what the models
+beyond the first eight used, subtract the eight counts of each kind from that
+kind in the row. Older servers omit `tokens`, so only the names are known.
 
 The tokens, turns, unpriced tokens and reported costs of `coordinator`,
 `threads` and `others` add up to those of `totals`. Estimated costs are rounded

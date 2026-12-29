@@ -51,7 +51,6 @@ internal val SessionRow.movesIntoProject
 /** Where a session is to go: the project [id], or with null one that is made with the [name]. */
 internal data class ProjectAhead(val id: String?, val name: String)
 
-/** The way of one [session] into a project, from the list of projects to the answer. */
 @Stable
 internal class MoveIn(
     private val machine: MachineSessions,
@@ -80,7 +79,6 @@ internal class MoveIn(
     var moved by mutableStateOf(false)
         private set
 
-    /** The projects there were before the call to make one, whose answer was lost. */
     private var before: Set<String>? = null
 
     fun choose(destination: ProjectAhead) {
@@ -106,8 +104,13 @@ internal class MoveIn(
         if (busy) return
         val connection = machine.connection
         problem = null
+        if (connection == null || !machine.missions.moves) lowers = false
         if (connection == null) {
             problem = NEEDS_CONNECTION
+            return
+        }
+        if (!machine.missions.moves) {
+            problem = "Whaleshark on this computer is too old to move sessions into projects."
             return
         }
         busy = true
@@ -131,7 +134,8 @@ internal class MoveIn(
                 }
         }
         val there = known ?: directory.snapshot.value.activeProjects().mapTo(HashSet()) { it.first }
-        return when (val result = machine.actions.missions(connection, Missions.create(plan))) {
+        val call = Missions.create(plan, nameOnly = true)
+        return when (val result = machine.actions.missions(connection, call)) {
             is SessionResult.Success -> madeAs(result.value.id, plan.title)
             is SessionResult.Failure -> {
                 if (result.replyLost) before = there
@@ -151,23 +155,26 @@ internal class MoveIn(
         val call = Missions.addSession(id, session, lowerMode = lowers)
         when (val result = machine.actions.missions(connection, call)) {
             is SessionResult.Success -> {
-                machine.link.directory.awaitListed(session, id)
+                machine.link.directory.awaitListed(id, result.value)
                 moved = true
                 moves.arrived(this)
             }
-            is SessionResult.Failure ->
-                if (result.code == "mode_too_high") lowers = true
-                else problem = if (result.replyLost) MOVE_LOST else result.missionMessage()
+            is SessionResult.Failure -> {
+                lowers = result.code == "mode_too_high"
+                if (!lowers) problem = if (result.replyLost) MOVE_LOST else result.message
+            }
         }
     }
 
-    private suspend fun DirectoryStore.awaitListed(session: String, mission: String) =
+    private suspend fun DirectoryStore.awaitListed(mission: String, thread: String) =
         withTimeoutOrNull(LISTED_MS) {
-            snapshot.first { it.missionOf(session)?.mission == mission }
+            snapshot.first {
+                it.missionOf(session) == MissionOf(mission, session, thread) &&
+                    it.threadOf(mission, thread)?.session == session
+            }
         }
 }
 
-/** The sessions of one computer that go into its projects and come out of them. */
 @Stable
 internal class ProjectMoves(private val machine: MachineSessions) {
     private val ways = mutableMapOf<String, MoveIn>()
@@ -178,7 +185,13 @@ internal class ProjectMoves(private val machine: MachineSessions) {
 
     fun of(session: String) = ways.getOrPut(session) { MoveIn(machine, this, session) }
 
-    /** The person closed the sheet, so nothing opens by itself any more. */
+    fun back(session: String): Boolean {
+        if (ways[session]?.back() == true) return true
+        close(session)
+        return false
+    }
+
+    /** Prevents a late reply from opening a session after the person left the picker. */
     fun close(session: String) {
         ways.remove(session)
     }
@@ -194,7 +207,6 @@ internal class ProjectMoves(private val machine: MachineSessions) {
     }
 }
 
-/** Opens the thread that has just moved in. */
 @Composable
 internal fun OpenMovedIn(moves: ProjectMoves, open: (String) -> Unit) {
     val session = moves.opens
@@ -210,7 +222,6 @@ private fun DirectorySnapshot.activeProjects() =
         (entity.data as? EntityData.Mission)?.takeIf { it.archivedAt == null }?.let { key.id to it }
     }
 
-/** What the menu shows from the choice of a project until the session has moved. */
 @Composable
 internal fun ColumnScope.IntoProject(
     row: SessionRow,
@@ -236,7 +247,7 @@ private fun ColumnScope.Projects(sessions: MachineSessions, way: MoveIn) {
     val name = way.search.text.toString().oneLine().trim()
     val found = remember(rows, name) { rows.named(name) }
     val makes = name.isNotEmpty() && sessions.missions.names && rows.none { it.name == name }
-    SheetSearch(way.search, SEARCH_PROJECTS, "into-project-search")
+    SheetSearch(way.search, SEARCH_PROJECTS, "into-project-search", focusWithoutKeyboard = true)
     LazyColumn(
         Modifier.weight(1f, fill = false).fillMaxWidth().testTag("into-projects"),
         contentPadding = PaddingValues(bottom = 16.dp),
@@ -279,7 +290,6 @@ private fun ColumnScope.Projects(sessions: MachineSessions, way: MoveIn) {
     }
 }
 
-/** What a project with only a [name] is made from, and what keeps it from being made. */
 @Composable
 private fun rememberNewProject(
     sessions: MachineSessions,
@@ -338,10 +348,10 @@ private fun ColumnScope.Question(
             Text("It keeps the lower permission when it leaves the project again.")
         } else {
             Text(
-                "The session itself becomes a thread. Nothing is copied, archived or deleted, and what it does now goes on."
+                "This session becomes a thread and keeps working without being copied, archived or deleted."
             )
             Text(
-                "From its next message on it follows the rules of the project, and the coordinator can read it and write to it."
+                "From the next message it follows the project’s rules, and the coordinator can read it and write to it."
             )
             Text("You can take it out again.")
         }

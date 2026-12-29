@@ -646,6 +646,8 @@ test("a sample project takes a session in and lets it out again", async () => {
     store.call("missions.takeOut", { id: missionId, thread: began }),
   ).rejects.toMatchObject({ code: "not_allowed" });
   await store.call("missions.takeOut", { id: missionId, thread });
+  expect(await store.call("missions.takeOut", { id: missionId, thread })).toEqual({});
+  expect(rows.get("mine")!.mode).toBe("ask");
   expect(rows.get("mine")!.mission).toBeUndefined();
   expect(store.snapshot().threads.has(thread)).toBe(false);
   await store.call("missions.pause", { id: missionId, paused: true });

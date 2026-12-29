@@ -24,6 +24,7 @@ import { inSentence, useMachineName } from "../machines";
 import { useAgentName, useModelName } from "../new-session";
 import { isPermissionMode, modeItems, type PermissionMode } from "../permissions";
 import { FieldError, Line } from "../schedules";
+import { useIsSending } from "../session-move/Moves";
 import { SourceProvider, splitId, useSource, useSourceState } from "../sessions";
 import { focusAfterNewProject } from "../shell";
 import { Button } from "../ui/Button";
@@ -206,7 +207,10 @@ function NewMissionDialog({
   const isAway = snapshot?.connection === undefined;
   const isShort = snapshot?.takesOnlyNames ?? true;
   const hasLooks = snapshot?.hasLooks ?? false;
-  const movable = snapshot?.movesSessions ? movableSessions(state?.sessions, machine) : [];
+  const isSending = useIsSending();
+  const movable = snapshot?.movesSessions
+    ? movableSessions(state?.sessions, machine, isSending)
+    : [];
   const { failure, call } = useCall(store);
 
   const { title, goal, context, work, mode, rules } = draft;

@@ -111,6 +111,7 @@ export function Composer({
   name,
   placeholder,
   threads,
+  usageRing,
   timeline,
   FolderDialog,
   answer,
@@ -125,6 +126,7 @@ export function Composer({
   placeholder?: string;
   /** The threads that a message can name, in the chat of a project. */
   threads?: ThreadsToName | undefined;
+  usageRing?: ReactNode;
   /** The conversation above the box, for the messages sent before and the folder it is about. */
   timeline?: RefObject<TimelineHandle | null>;
   /** Shows the folders of the computer, to name one in the message. */
@@ -737,6 +739,7 @@ export function Composer({
         action={
           <>
             <AgentPicker session={session} />
+            {usageRing}
             <DictationControls
               bar={dictation}
               records={recordsAsIs}

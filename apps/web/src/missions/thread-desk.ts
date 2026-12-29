@@ -36,6 +36,7 @@ export interface Trouble {
 interface DeskState {
   /** The words in the search. */
   query: string;
+  keepSearch: boolean;
   ticked: ReadonlySet<string>;
   /** The threads that something is done with now. */
   busy: ReadonlySet<string>;
@@ -57,6 +58,7 @@ const nobody: ReadonlySet<string> = new Set();
 /** What ends when the person leaves the project. */
 const fresh = {
   query: "",
+  keepSearch: false,
   ticked: nobody,
   renaming: undefined,
   notice: undefined,

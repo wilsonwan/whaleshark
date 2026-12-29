@@ -8,9 +8,6 @@ import { Revealed } from "../../ui/Revealed";
 import { isAway, type ThreadDesk, useOnStore } from "../thread-desk";
 import { type Moving, useMover } from "./mover";
 
-const mostNamed = 5;
-
-/** How far the sessions of a new project are, and which of them did not move, above its chat. */
 export function MovingLines({ desk, chat }: { desk: ThreadDesk; chat: string }) {
   const { step, tooHigh, notMoved, said, mover } = useMover(desk.store, desk.mission);
   const isOff = useOnStore(desk, isAway) ?? false;
@@ -19,8 +16,11 @@ export function MovingLines({ desk, chat }: { desk: ThreadDesk; chat: string }) 
     focusComposer(chat);
   };
   const reasons = new Map<string, Moving[]>();
-  for (const { session, reason } of notMoved)
-    reasons.set(reason, [...(reasons.get(reason) ?? []), session]);
+  for (const { session, reason } of notMoved) {
+    const group = reasons.get(reason);
+    if (group) group.push(session);
+    else reasons.set(reason, [session]);
+  }
   return (
     <>
       <p role="status" className="sr-only">
@@ -92,19 +92,17 @@ export function MovingLines({ desk, chat }: { desk: ThreadDesk; chat: string }) 
 }
 
 function Titles({ sessions }: { sessions: readonly Moving[] }) {
-  const rows = useSourceState()?.sessions ?? [];
-  const more = sessions.length - mostNamed;
+  const rows = new Map(useSourceState()?.sessions.map((row) => [row.id, row]));
   return (
     <span className="text-primary">
-      {sessions.slice(0, mostNamed).map(({ id, title }, index) => {
-        const row = rows.find((one) => one.id === id);
+      {sessions.map(({ id, title }, index) => {
+        const row = rows.get(id);
         return (
           <span key={id}>
             {index > 0 && ", "}“<Revealed text={row ? sessionTitle(row) : title} />”
           </span>
         );
       })}
-      {more > 0 && ` and ${more} more`}
     </span>
   );
 }
@@ -128,11 +126,11 @@ function Box({
     >
       <div
         role={isAlert ? "alert" : undefined}
-        className="flex min-w-0 flex-1 basis-60 flex-col gap-1 wrap-anywhere"
+        className="flex max-h-32 min-w-0 flex-1 basis-60 flex-col gap-1 overflow-y-auto wrap-anywhere"
       >
         {children}
       </div>
-      {buttons && <span className="flex shrink-0 items-center gap-1">{buttons}</span>}
+      {buttons && <span className="flex flex-wrap items-center gap-1">{buttons}</span>}
     </div>
   );
 }

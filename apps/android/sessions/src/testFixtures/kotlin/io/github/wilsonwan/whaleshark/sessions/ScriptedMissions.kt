@@ -277,6 +277,20 @@ class ScriptedMissions {
     /** The rules before each change that the coordinator made to them. */
     val rulesBefore = mutableMapOf<String, String>()
 
+    internal fun movedIn(id: String, thread: String, title: String, session: String): JsonObject {
+        val detail = details.getValue(id)
+        val next = part(thread, title, "working", session = session, updatedAt = ++clock)
+        val parts = JsonArray(detail.getValue("parts").jsonArray + next)
+        details[id] = JsonObject(detail + ("parts" to parts))
+        change(id, emptyMap())
+        return entity(id)
+    }
+
+    internal fun takenOut(id: String, thread: String): JsonObject {
+        drop(id, "parts", JsonPrimitive(thread))
+        return entity(id)
+    }
+
     /** Resolves the part [thread], or opens it again. False when there is no such part. */
     internal fun changeThread(id: String, thread: String, resolved: Boolean): Boolean {
         val detail = details[id] ?: return false

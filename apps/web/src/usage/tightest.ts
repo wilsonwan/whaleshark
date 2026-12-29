@@ -53,6 +53,7 @@ export interface TightestLimit {
   tightest: ReturnType<typeof tightestWindow>;
   windows: readonly LimitWindow[];
   agent: string;
+  plan: string | null;
 }
 
 /**
@@ -98,7 +99,12 @@ export function useSessionLimits(session: Session): {
   if (!windows.length)
     return { ...none, isUnanswered: entry.choice === "open" && answer === undefined };
   return {
-    limit: { tightest: tightestWindow(windows, model, Date.now()), windows, agent: entry.agent },
+    limit: {
+      tightest: tightestWindow(windows, model, Date.now()),
+      windows,
+      agent: entry.agent,
+      plan: entry.limits?.plan ?? null,
+    },
     isUnanswered: false,
   };
 }

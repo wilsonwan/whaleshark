@@ -41,14 +41,13 @@ export function ThreadBar({ session, as }: { session: Session; as: "page" | "cha
   );
 }
 
-/** Tells on its page that a session left its project, for as long as that can be undone. */
 function LeftBar({ session }: { session: string }) {
   const desk = useDeskLeftBy(session);
   if (!desk) return null;
   return (
     <div className="flex min-w-0 flex-col gap-2 has-[>:not(:empty)]:pb-2">
       <NoticeClock desk={desk} />
-      <ThreadNotices desk={desk} isOnPage />
+      <ThreadNotices desk={desk} />
     </div>
   );
 }

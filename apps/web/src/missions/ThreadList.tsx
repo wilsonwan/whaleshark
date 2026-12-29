@@ -191,7 +191,7 @@ export function ThreadList({
   });
   const [handlers] = useState(() => forwarding(latest));
 
-  if (!threads.length)
+  if (!threads.length && !state.keepSearch)
     return (
       <p className="text-small text-muted">
         Work runs in threads beside the chat. Each one will be listed here.
@@ -295,7 +295,11 @@ export function ThreadList({
       </div>
       {!groups.length && (
         <p role="status" className="text-small text-muted">
-          {isSearching ? "No thread has that name." : "The view leaves out every thread."}
+          {isSearching
+            ? "No thread has that name."
+            : !threads.length
+              ? "There are no threads in this project."
+              : "The view leaves out every thread."}
         </p>
       )}
       <div

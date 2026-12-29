@@ -14,17 +14,17 @@ import { flushSync } from "react-dom";
 import {
   missionsOf,
   moving,
+  openMissionWithThread,
   type Session,
   type SessionSource,
   SourceProvider,
   useSource,
   useSourceState,
 } from "../../sessions";
-import { useIsSending } from "../../session-move";
+import { useIsSending } from "../../session-move/Moves";
 import { MenuItem } from "../../ui/Menu";
 import { AnchoredPopover } from "../../ui/Popover";
 import { isMovable } from "./movable";
-import { openMovedIn } from "./move-in";
 import { MoveQuestion } from "./MoveQuestion";
 import { type Destination, ProjectChoice } from "./ProjectChoice";
 
@@ -34,7 +34,6 @@ interface Place {
 
 interface Target {
   session: Session;
-  /** Where the list of projects opens. */
   at: Place | null;
   /** What gets the focus back when nothing was moved. */
   invoker: () => HTMLElement | null;
@@ -42,7 +41,6 @@ interface Target {
 
 const OpenContext = createContext<((target: Target) => void) | null>(null);
 
-/** The upper edge of an open menu, for a list that takes its place. */
 function placeOf(menu: Element | null | undefined): Place | null {
   const box = menu?.getBoundingClientRect();
   if (!box) return null;
@@ -51,7 +49,6 @@ function placeOf(menu: Element | null | undefined): Place | null {
   return { getBoundingClientRect: () => edge };
 }
 
-/** Holds the way of a session into a project, which its menu begins, for everything on the page. */
 export function MovesIntoProjects({
   source,
   children,
@@ -110,7 +107,7 @@ function Way({
         onClose={onClose}
         onMoved={(mission, thread) => {
           flushSync(onClose);
-          openMovedIn(session, mission, thread);
+          openMissionWithThread(machine, mission, thread);
         }}
       />
     );
@@ -151,12 +148,14 @@ export function IntoProjectItem({
   const read = () => store?.missions();
   const snapshot = useSyncExternalStore(store?.subscribe ?? nothing, read, read);
   const rows = useSourceState()?.sessions;
-  const isSending = useIsSending(session.id);
+  const isSending = useIsSending();
   if (!open || !snapshot?.movesSessions || !isMovable(rows, session)) return null;
   return (
     <MenuItem
       icon={<Waypoints />}
-      disabled={busy || moving(session) || isSending || snapshot.connection === undefined}
+      disabled={
+        busy || moving(session) || isSending(session.id) || snapshot.connection === undefined
+      }
       onClick={({ currentTarget }: MouseEvent<HTMLElement>) =>
         open({ session, at: placeOf(currentTarget.closest('[role="menu"]')), invoker })
       }

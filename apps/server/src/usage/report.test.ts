@@ -552,7 +552,11 @@ test("the tokens of a thread stand under the model that used them, also after it
       model: "large",
       tokens: { input: 40, output: 10, cacheRead: 20, cacheWrite: 30 },
     },
-    { agent: "fake", model: "small", tokens: { input: 10, output: 2, cacheRead: 4, cacheWrite: 6 } },
+    {
+      agent: "fake",
+      model: "small",
+      tokens: { input: 10, output: 2, cacheRead: 4, cacheWrite: 6 },
+    },
   ]);
   expect(threads[0]).toMatchObject({ input: 50, output: 12, cacheRead: 24, cacheWrite: 36 });
   expect(coordinator.models[0]?.tokens?.input).toBe("9007199254740992");

@@ -764,6 +764,16 @@ describe("sessions", () => {
         }),
         session("badges", { title: "Order the badges", lastActivity: daysAgo(3) }),
         session("gone", { title: "Archived", archivedAt: now }),
+        session("packing", {
+          title: "On the way",
+          move: {
+            step: "packing",
+            bytes: 0,
+            total: 1000,
+            computer: "00000000-0000-4000-8000-000000000001",
+            name: "Laptop",
+          },
+        }),
         ...more,
       ],
     });
@@ -960,6 +970,31 @@ describe("sessions", () => {
     isRefused = false;
     await user.click((await failed()).getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(missionOf(source, "badges")).toBeTruthy());
+    expect(screen.queryByRole("group", { name: "Sessions that did not move" })).toBeNull();
+    await isChat();
+  });
+
+  test("every failed session is named even when many have the same reason", async () => {
+    const titles = Array.from({ length: 6 }, (_, index) => `New design ${index + 1}`);
+    const source = withSessions(
+      titles.map((title, index) => session(`design-${index}`, { title, lastActivity: now })),
+    );
+    const real = source.missions!.call;
+    const { user, call } = await open(source);
+    call.mockImplementation((async (method: never, params: never) => {
+      if (method === "missions.addSession")
+        throw new MissionError("This computer has no space left.", "storage_full");
+      return real.call(source.missions, method, params);
+    }) as never);
+    await user.keyboard("Designs");
+    await choose(user, ...titles);
+    await user.click(button("Create project"));
+    await isShown();
+    const failed = within(await screen.findByRole("group", { name: "Sessions that did not move" }));
+    const text = failed.getByRole("alert").textContent;
+    for (const title of titles) expect(text).toContain(title);
+    expect(text).toContain("This computer has no space left.");
+    await user.click(failed.getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByRole("group", { name: "Sessions that did not move" })).toBeNull();
     await isChat();
   });

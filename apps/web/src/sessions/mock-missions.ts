@@ -274,6 +274,7 @@ export function mockMissions(
   sessions?: SampleSessions,
 ) {
   const held = new Map(given.map((one) => [one.mission.id, { ...one }]));
+  const left = new Set<string>();
   for (const { mission, library } of given) libraries.add(mission.id, library);
   const versions = new Map<string, number>();
   const version = (mission: Mission, name: string) =>
@@ -386,9 +387,11 @@ export function mockMissions(
     const one = held.get(id);
     const moved = sessions?.find(session);
     if (!one || !moved) return { code: "not_found", message: "There is no such session here." };
+    if (one.mission.archivedAt !== null)
+      return { code: "session_archived", message: "This project is archived." };
     const there = one.parts?.find((part) => part.session === session);
     if (there) return there.id;
-    if (one.mission.pausedAt)
+    if (one.mission.pausedAt != null)
       return {
         code: "project_paused",
         message: "This project is paused. Resume it to go on.",
@@ -430,6 +433,10 @@ export function mockMissions(
   function takeOut({ id, thread }: Params<"missions.takeOut">): Refusal | undefined {
     const one = held.get(id);
     const part = one?.parts?.find((other) => other.id === thread);
+    const key = id + "/" + thread;
+    if (one && one.mission.archivedAt !== null)
+      return { code: "session_archived", message: "This project is archived." };
+    if (one && !part && left.has(key)) return undefined;
     if (!one || !part) return { code: "not_found", message: "There is no such thread here." };
     if (!one.movedIn?.includes(thread))
       return {
@@ -445,6 +452,7 @@ export function mockMissions(
       },
     );
     store.apply([{ kind: "mission-thread", id: thread, seq: ++sequence, data: { removed: true } }]);
+    left.add(key);
     if (part.session !== null) sessions!.change(part.session, { mission: undefined });
     return undefined;
   }

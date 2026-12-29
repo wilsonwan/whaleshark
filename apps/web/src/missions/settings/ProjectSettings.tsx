@@ -85,6 +85,7 @@ function Shown({ opened }: { opened: OpenedSettings }) {
   const [drafts] = useState(createDrafts);
   const [question, setQuestion] = useState<Question>();
   const isClosing = useRef(false);
+  const isLeaving = useRef(false);
   const isGone = !project;
   useEffect(() => {
     if (isGone) closeProjectSettings();
@@ -105,20 +106,30 @@ function Shown({ opened }: { opened: OpenedSettings }) {
     },
     [drafts],
   );
-  const close = useCallback(async () => {
-    if (isClosing.current) return;
-    isClosing.current = true;
-    const ready = drafts.unsaved().filter((draft) => problemOf(draft) === undefined);
-    await Promise.all(ready.map((draft) => draft.save()));
-    isClosing.current = false;
-    const left = drafts.unsaved();
-    if (left.length) ask({ drafts: left, isClosing: true, next: closeProjectSettings });
-    else closeProjectSettings();
-  }, [drafts, ask]);
+  const close = useCallback(
+    async (goOn?: () => void) => {
+      if (isClosing.current) return;
+      isClosing.current = true;
+      const ready = drafts.unsaved().filter((draft) => problemOf(draft) === undefined);
+      await Promise.all(ready.map((draft) => draft.save()));
+      isClosing.current = false;
+      const next = () => {
+        isLeaving.current = !!goOn;
+        closeProjectSettings();
+        goOn?.();
+      };
+      const left = drafts.unsaved();
+      if (left.length) ask({ drafts: left, isClosing: true, next });
+      else next();
+    },
+    [drafts, ask],
+  );
   const askAbout = useCallback(
     (draft: Draft, next?: () => void) => ask({ drafts: [draft], isClosing: false, next }),
     [ask],
   );
+
+  const leave = useCallback((next: () => void) => void close(next), [close]);
 
   if (!project || !shown) return null;
   const { detail, failure, store } = shown;
@@ -128,7 +139,7 @@ function Shown({ opened }: { opened: OpenedSettings }) {
       ref={setPopup}
       onOpenChange={(open) => !open && void close()}
       initialFocus={() => startOf(popup, at) ?? popup}
-      finalFocus={() => opener?.() ?? true}
+      finalFocus={() => !isLeaving.current && (opener?.() ?? true)}
       className="top-1/2 left-1/2 h-200 max-h-[calc(100dvh-64px)] w-240 max-w-[calc(100vw-64px)] -translate-1/2 overflow-hidden"
     >
       <div className="flex shrink-0 items-start gap-3 pt-3.5 pr-3.5 pb-3 pl-6">
@@ -139,7 +150,7 @@ function Shown({ opened }: { opened: OpenedSettings }) {
         <DialogCloseButton />
       </div>
       {detail ? (
-        <Loaded {...{ opened, project, detail, drafts, isWide, popup, ask: askAbout }} />
+        <Loaded {...{ opened, project, detail, drafts, isWide, popup, ask: askAbout, leave }} />
       ) : project.isAway ? (
         <div className="px-6 py-3">
           <AwayBar
@@ -193,7 +204,8 @@ function Loaded({
   isWide,
   popup,
   ask,
-}: Pick<Settings, "project" | "detail" | "drafts" | "isWide" | "ask"> & {
+  leave,
+}: Pick<Settings, "project" | "detail" | "drafts" | "isWide" | "ask" | "leave"> & {
   opened: OpenedSettings;
   popup: HTMLElement | null;
 }) {
@@ -253,6 +265,7 @@ function Loaded({
     at,
     goTo,
     ask,
+    leave,
     file,
     openFile,
     lastFile,

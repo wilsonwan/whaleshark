@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import {
   awaySessionId,
   errorCode,
@@ -9,10 +9,14 @@ import {
   type Params,
 } from "@whaleshark/protocol";
 import { sessionDraft } from "../composer";
+import { createMachinesStore } from "../machines";
 import { MissionError, showSession, type Session } from "../sessions";
+import { mergedSource } from "../sessions/merged-source";
 import { goBack, renderApp } from "../test/app";
+import { machinesConnected } from "../test/connections";
 import { fakeTurn } from "../test/fake-turn";
 import { useFastClock } from "../test/fast-clock";
+import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
 import { busyFriends, missionId } from "../test/missions";
 import {
   button,
@@ -45,7 +49,6 @@ const own = (id: string, title: string, age: number, fields: Partial<Session> = 
 
 type Source = ReturnType<typeof createMockSource>;
 
-/** The project with three sessions of the person beside it, and a second project that is paused. */
 function sample(change: (all: ReturnType<typeof busyFriends>) => void = () => {}) {
   return sourceOf((all) => {
     all.sample.sessions = [
@@ -100,7 +103,6 @@ async function openList(user: ReturnType<typeof renderApp>["user"], title: strin
   await waitFor(() => expect(focused()).toBe(search()));
 }
 
-/** Everything that ever had the focus since then, so that a stolen one shows. */
 function watchFocus() {
   const seen: Element[] = [];
   const note = ({ target }: Event) => seen.push(target as Element);
@@ -124,6 +126,42 @@ const intercept = (
 const movedInto = (name: string) => ({ ...listPlace, thread: `thread-of-${name}` });
 
 describe("moving a session into a project", () => {
+  test("the two move commands are together and only projects on the session’s computer appear", async () => {
+    const machines = fakeMachines([
+      localSummary(),
+      sshSummary(forgeId, "Forge", undefined, { serverId: "22222222-0000-4000-8000-000000000000" }),
+    ]);
+    const store = createMachinesStore(machines.part);
+    const here = sample();
+    const there = sample(({ sample, mission }) => {
+      mission.mission.title = "Garden plans";
+      sample.sessions.find(({ id }) => id === "mine")!.title = "Choose the plants";
+    });
+    const source = mergedSource(store, (row) => (row.id === forgeId ? there : here));
+    const stop = store.start();
+    onTestFinished(() => {
+      stop();
+      source.close();
+    });
+    const { user } = renderApp({ source: source.root });
+    await machinesConnected(source.root, 2);
+    await openRowMenu("Choose the plants");
+    const commands = entries();
+    expect(commands[commands.indexOf(label) + 1]).toBe("Move to another computer…");
+    await user.click(entry(label));
+    await waitFor(() => expect(focused()).toBe(search()));
+    expect(choices()).toEqual(["Garden plans"]);
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(focused()).toBe(inQuestion("Move session")));
+    const move = vi.spyOn(there.missions!, "call");
+    await user.keyboard("{Enter}");
+    expect(move).toHaveBeenCalledWith("missions.addSession", { id: missionId, session: "mine" });
+    await waitFor(() => expect(view()).toEqual({ ...movedInto("mine"), machine: forgeId }));
+    await waitFor(async () => expect(focused()).toBe(await reply()));
+    expect(here.getState()!.sessions.find(({ id }) => id === "mine")!.mission).toBeUndefined();
+    expect(there.getState()!.sessions.find(({ id }) => id === "mine")!.mission?.id).toBe(missionId);
+  });
+
   test("from its row: the project opens with the thread, and nothing takes the focus from it", async () => {
     const source = sample();
     const { user } = renderApp({ source });
@@ -235,6 +273,30 @@ describe("moving a session into a project", () => {
     await waitFor(() => expect(focused()).toBe(inSidebar("Tidy the settings page")));
   });
 
+  test("Enter takes the first project, then the answer can come before its thread is listed", async () => {
+    const source = sample();
+    const { user } = renderApp({ source });
+    let publish: (() => Promise<unknown>) | undefined;
+    intercept(source, "missions.addSession", async (_, go) => {
+      publish = go;
+      return { thread: "thread-of-mine" };
+    });
+    await openList(user, "Tidy the settings page");
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(focused()).toBe(inQuestion("Move session")));
+    await user.keyboard("{Enter}");
+    await act(() => fakeTurn(1500));
+    expect(inQuestion("Moving…").getAttribute("aria-disabled")).toBe("true");
+    expect(inQuestion("Cancel").getAttribute("aria-disabled")).toBe("true");
+    expect(view()).not.toEqual(movedInto("mine"));
+    await act(async () => {
+      await publish!();
+    });
+    await waitFor(() => expect(view()).toEqual(movedInto("mine")));
+    const box = await reply();
+    await waitFor(() => expect(focused()).toBe(box));
+  });
+
   test("a higher permission is lowered only after a second press", async () => {
     const source = sample((all) => {
       for (const one of all.sample.sessions as { id: string; mode: string | null }[]) {
@@ -260,6 +322,26 @@ describe("moving a session into a project", () => {
     await waitFor(() => expect(view()).toEqual(movedInto("mine")));
     expect(asked()).toEqual([undefined, true]);
     expect(source.getState()!.sessions.find(({ id }) => id === "mine")!.mode).toBe("ask");
+  });
+
+  test("Try again after a refusal never carries the permission to lower the mode", async () => {
+    const source = sample();
+    const { user } = renderApp({ source });
+    const calls: Params<"missions.addSession">[] = [];
+    intercept(source, "missions.addSession", async (params) => {
+      calls.push(params);
+      if (calls.length === 2) throw new MissionError("The project is paused.", "project_paused");
+      throw new MissionError("The permission is higher.", errorCode.modeTooHigh);
+    });
+    await openList(user, "Tidy the settings page");
+    await user.keyboard("{Enter}");
+    await user.click(await waitFor(() => inQuestion("Move session")));
+    await user.click(inQuestion("Move and lower it"));
+    expect((await failure()).textContent).toBe("The project is paused.");
+    await user.click(inQuestion("Try again"));
+    expect(inQuestion("Move and lower it")).toBeTruthy();
+    expect(calls.map((call) => call.lowerMode)).toEqual([undefined, true, undefined]);
+    expect(calls[2]).not.toHaveProperty("lowerMode");
   });
 
   test("a refusal and a lost connection stand in the question, which can be asked again", async () => {
@@ -449,7 +531,6 @@ describe("who can move", () => {
 
 describe("taking a thread out of the project", () => {
   const takeOutLabel = /^Take out of the project/;
-  /** The project after the session “mine” moved in, at its list or at that thread. */
   async function withMoved(at: "list" | "thread" = "list") {
     const source = sample();
     await source.missions!.call("missions.addSession", { id: missionId, session: "mine" });
@@ -516,6 +597,30 @@ describe("taking a thread out of the project", () => {
     expect(sessionDraft(source, "mine").read().text).toBe("Not sent yet");
   });
 
+  test("the last open thread leaves the focus on the search, also after the notice ends", async () => {
+    const source = sample(({ mission, sample }) => {
+      mission.parts = [];
+      sample.sessions = sample.sessions.filter((session) => !session.mission?.part);
+    });
+    await source.missions!.call("missions.addSession", { id: missionId, session: "mine" });
+    const { user } = await openProject({ source });
+    act(() => showSession(source, "mine"));
+    await reply();
+    await user.click(button("Thread menu"));
+    await menuOpened();
+    await user.click(entry(takeOutLabel));
+    const search = await screen.findByRole("searchbox", { name: "Search threads" });
+    await waitFor(() => expect(focused()).toBe(search));
+    const undo = await pane().findByRole("button", { name: "Undo" });
+    await user.hover(undo);
+    await act(() => fakeTurn(8100));
+    expect(undo.isConnected).toBe(true);
+    await user.unhover(undo);
+    await act(() => fakeTurn(8100));
+    expect(undo.isConnected).toBe(false);
+    expect(focused()).toBe(search);
+  });
+
   test("from its page, which stays and is that of an ordinary session", async () => {
     const { user, source } = await withMoved("thread");
     await user.click(button("Thread menu"));
@@ -528,7 +633,11 @@ describe("taking a thread out of the project", () => {
     await user.click(entry(takeOutLabel));
     await screen.findByText("“Tidy the settings page” left the project.");
     expect(view()).toMatchObject({ kind: "session", id: "mine" });
-    expect(screen.queryByRole("button", { name: "Open" })).toBeNull();
+    await user.click(button("Open"));
+    await waitFor(() => expect(focused()).toBe(chatBox()));
+    expect(view()).toMatchObject({ kind: "session", id: "mine" });
+    await act(() => fakeTurn(8100));
+    expect(button("Undo")).toBeTruthy();
     await user.click(button("Session menu"));
     await menuOpened();
     expect(entries()).toContain(label);

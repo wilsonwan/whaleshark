@@ -166,8 +166,10 @@ class MissionsTest {
     @Test
     fun aNameIsEnoughForAProject() {
         val agent = MissionAgent("claudecode")
-        val sent = Missions.create(MissionPlan("Kites", "", "", emptyList(), agent, agent)).params
+        val plan = MissionPlan("Kites", "", "", emptyList(), agent, agent)
+        val sent = Missions.create(plan).params
         val shown = params("missions.create").last()
+        assertEquals(shown, Missions.create(plan, nameOnly = true).params)
         assertEquals(shown, JsonObject(sent.filterKeys { it in shown }))
         assertEquals(setOf("endless", "maxSessions", "rules"), sent.keys - shown.keys)
         assertEquals(JsonPrimitive(true), sent["endless"])

@@ -41,13 +41,11 @@ private const val OUT_OF_PLAN = "Threads that are not in the plan any more"
 private const val SHOWN_AT_FIRST = 5
 private const val WAIT_FOR_SHAPES_MS = 300L
 
-/** The kinds of tokens in the order in which a project shows them. */
 private val kinds =
     listOf("Input", "Output", "Cache write", "Cache read").map { label ->
         mix.first { it.label == label }
     }
 
-/** What each thread of a project used, in a sheet of its own. */
 @Composable
 internal fun MissionUsageSheet(
     sessions: MachineSessions,
@@ -83,7 +81,10 @@ internal fun ColumnScope.MissionUsagePage(
     val files = row.library?.files
     DisposableEffect(sessions, mission) { onDispose(sessions.missions.open(mission)) }
     KeepLibrary(sessions, mission, (files ?: 0) > 0)
-    LaunchedEffect(used, connection) { if (connection != null) used.follow() }
+    val supported = sessions.missions.usage
+    LaunchedEffect(used, connection, supported) {
+        if (connection != null && supported) used.follow()
+    }
     Column(
         Modifier.weight(1f, fill = false)
             .verticalScroll(rememberScrollState())
@@ -97,13 +98,13 @@ internal fun ColumnScope.MissionUsagePage(
         }
         val report = used.report
         when {
-            report != null -> {
+            report != null && supported -> {
                 if (connection == null) Box(missionSide) { ConnectionStatus(state) }
-                ReadFailure(used)
+                else ReadFailure(used)
                 Report(sessions, mission, row, report, directory, openThread)
             }
             connection == null -> Box(missionSide) { ConnectionStatus(state) }
-            !sessions.missions.usage ->
+            !supported ->
                 Column(missionSide, Arrangement.spacedBy(8.dp)) {
                     Text(TOO_OLD_FOR_USAGE)
                     UpdateHere(sessions)
@@ -114,7 +115,6 @@ internal fun ColumnScope.MissionUsagePage(
     }
 }
 
-/** Why the last reading failed, with a way to read again. */
 @Composable
 internal fun ReadFailure(used: ReadUsage) {
     val scope = rememberCoroutineScope()
@@ -136,7 +136,6 @@ private fun Count(name: String, value: Long, modifier: Modifier) =
         )
     }
 
-/** Keeps the place of the report while it is read for the first time. */
 @Composable
 private fun Shapes() {
     var shown by remember { mutableStateOf(false) }
@@ -217,7 +216,6 @@ private fun pullsCounted(count: Int) =
         else -> "$count pull requests"
     }
 
-/** The bar with its four parts, and what each of them is. */
 @Composable
 private fun Kinds(figures: UsageFigures) {
     val palette = LocalWhalesharkColors.current
@@ -229,7 +227,11 @@ private fun Kinds(figures: UsageFigures) {
             .background(track)
             .clearAndSetSemantics {}
     ) {
-        val sizes = kinds.map { it.pick(figures).toFloat() }
+        val total = figures.tokens.toDouble().coerceAtLeast(1.0)
+        val sizes = kinds.map {
+            val used = it.pick(figures)
+            if (used.signum() == 0) 0f else (used.toDouble() / total).toFloat().coerceAtLeast(1e-9f)
+        }
         val parts = barParts(sizes, size.width, 2.dp.toPx())
         var left = 0f
         parts.forEachIndexed { index, width ->
@@ -260,12 +262,19 @@ private fun Kinds(figures: UsageFigures) {
 
 /** How [width] is shared by the [sizes], so that none but zero is narrower than [least]. */
 internal fun barParts(sizes: List<Float>, width: Float, least: Float): List<Float> {
-    val total = sizes.sum()
-    if (total <= 0f) return sizes.map { 0f }
-    val small = sizes.map { it > 0f && it / total * width < least }
-    val rest = sizes.filterIndexed { index, _ -> !small[index] }.sum()
-    val room = width - small.count { it } * least
-    return sizes.mapIndexed { index, size -> if (small[index]) least else size / rest * room }
+    val shown = sizes.indices.filter { sizes[it] > 0f }.sortedBy { sizes[it] }
+    val parts = MutableList(sizes.size) { 0f }
+    if (shown.isEmpty()) return parts
+    val minimum = minOf(least, width / shown.size)
+    var room = width
+    var total = sizes.sum()
+    for (index in shown) {
+        val part = maxOf(minimum, sizes[index] / total * room)
+        parts[index] = part
+        total -= sizes[index]
+        room -= part
+    }
+    return parts
 }
 
 private class UsedRow(

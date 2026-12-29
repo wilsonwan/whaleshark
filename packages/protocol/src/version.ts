@@ -321,6 +321,7 @@ export const supportedFeatures: readonly string[] = [
   missionLibraryFeature,
   missionPauseFeature,
   missionLimitsFeature,
+  missionMovesFeature,
   missionKeptFilesFeature,
   missionMessagesFeature,
   missionRestartFeature,

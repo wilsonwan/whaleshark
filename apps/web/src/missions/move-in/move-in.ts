@@ -2,13 +2,11 @@ import type { Params } from "@whaleshark/protocol";
 import {
   MissionError,
   missionsOf,
-  openMissionWithThread,
   type Missions,
   type Session,
   type SessionSource,
 } from "../../sessions";
 
-/** The longest that the app takes to list what the server has answered already. */
 const listedMs = 2000;
 
 export interface Problem {
@@ -31,7 +29,6 @@ export function problemOf(problem: unknown): Problem {
 export const ownId = ({ id, machine }: Pick<Session, "id" | "machine">) =>
   id.startsWith(`${machine}/`) ? id.slice(machine.length + 1) : id;
 
-/** Whether an open thread stays open, because the project lists it or is still to be read. */
 function isListed(store: Missions, mission: string, thread: string) {
   const { threads } = store.snapshot();
   const detail = store.known(mission);
@@ -44,9 +41,10 @@ function whenListed(
   store: Missions,
   { mission, thread, session }: { mission: string; thread: string; session: string },
 ) {
-  const isThere = () =>
-    isListed(store, mission, thread) &&
-    source.getState()?.sessions.find(({ id }) => id === session)?.mission?.id === mission;
+  const isThere = () => {
+    const place = source.getState()?.sessions.find(({ id }) => id === session)?.mission;
+    return place?.id === mission && place.part === thread && isListed(store, mission, thread);
+  };
   return new Promise<void>((resolve) => {
     if (isThere()) return resolve();
     const end = () => {
@@ -57,8 +55,10 @@ function whenListed(
     const look = () => {
       if (isThere()) end();
     };
-    const stops = [store.subscribe(look), source.subscribe(look), store.follow(mission)];
+    const stops = [store.follow(mission)];
     const timer = setTimeout(end, listedMs);
+    stops.push(store.subscribe(look), source.subscribe(look));
+    look();
   });
 }
 
@@ -80,10 +80,6 @@ export async function moveIn(
   return thread;
 }
 
-/** Shows the thread that a session became, beside the chat of its project and with the focus. */
-export const openMovedIn = (session: Pick<Session, "machine">, mission: string, thread: string) =>
-  openMissionWithThread(session.machine, mission, thread);
-
 /**
  * Makes one project, however often it is asked. When the answer was lost, it first looks for a
  * project with the name that was not there before.
@@ -101,8 +97,17 @@ export function projectMaker(store: Missions) {
         ({ id, data }) => !known.has(id) && data.title === params.title && data.archivedAt === null,
       );
     if (found) return (made = found.id);
-    before ??= new Set(rows.keys());
-    const { mission } = await store.call("missions.create", params);
-    return (made = mission.id);
+    try {
+      const { mission } = await store.call("missions.create", params);
+      return (made = mission.id);
+    } catch (problem) {
+      if (
+        problem instanceof MissionError &&
+        problem.code === "lost" &&
+        problem.message !== "Disconnected."
+      )
+        before ??= new Set(rows.keys());
+      throw problem;
+    }
   };
 }

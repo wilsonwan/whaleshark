@@ -20,6 +20,7 @@ const val MISSION_EDITS = "mission-edits"
 const val MISSION_LOOKS = "mission-looks"
 const val MISSION_THREADS = "mission-threads"
 const val MISSION_USAGE = "mission-usage"
+const val MISSION_MOVES = "mission-moves"
 const val MISSION_THREAD_EDITS = "mission-thread-edits"
 const val MISSION_RULE_CHANGES = "mission-rule-changes"
 const val MISSION_THREAD_ITEMS = "mission-thread-items"
@@ -34,7 +35,6 @@ const val MISSION_MESSAGES = "mission-messages"
 const val MISSION_RESTART = "mission-restart"
 const val MISSION_SUGGESTIONS = "mission-suggestions"
 const val MISSION_FOLDER_ASKS = "mission-folder-asks"
-const val MISSION_MOVES = "mission-moves"
 
 /** How much a mission notifies. */
 enum class MissionNotices(val wire: String) {
@@ -738,26 +738,29 @@ object Missions {
     /**
      * Makes a mission and its coordinator. An empty goal and no folders are left out, which only a
      * server with [MISSION_NAMES] takes. Without a goal it has no end. Only a server with
-     * [MISSION_LOOKS] takes a color. The app adds so many [files] right after it, which the first
-     * turn of the coordinator waits for. An older server drops the number.
+     * [MISSION_LOOKS] takes a color. The coordinator waits for the [files] the app will add before
+     * its first turn. Older servers ignore the count. With [nameOnly], the app sends only the name,
+     * look and agents and lets the server choose the other defaults.
      */
-    fun create(plan: MissionPlan, files: Int = 0) =
+    fun create(plan: MissionPlan, files: Int = 0, nameOnly: Boolean = false) =
         SessionCall(
             creating,
             buildJsonObject {
+                require(files in 0..LibraryLimits.FILES)
                 put("title", plan.title)
                 put("icon", plan.icon)
                 plan.color?.let { put("color", it.wire) }
-                if (plan.goal.isNotEmpty()) put("goal", plan.goal)
-                put("endless", plan.endless || plan.goal.isEmpty())
-                if (plan.folders.isNotEmpty()) putFolders(plan.folders)
                 put("coordinator", plan.coordinator.json())
                 put("worker", plan.worker.json())
-                put("maxSessions", plan.maxSessions)
-                put("rules", plan.rules)
-                plan.mode?.let { put("mode", it.wire) }
-                require(files in 0..LibraryLimits.FILES)
-                if (files > 0) put("files", files)
+                if (!nameOnly) {
+                    if (plan.goal.isNotEmpty()) put("goal", plan.goal)
+                    put("endless", plan.endless || plan.goal.isEmpty())
+                    if (plan.folders.isNotEmpty()) putFolders(plan.folders)
+                    put("maxSessions", plan.maxSessions)
+                    put("rules", plan.rules)
+                    plan.mode?.let { put("mode", it.wire) }
+                    if (files > 0) put("files", files)
+                }
             },
         )
 

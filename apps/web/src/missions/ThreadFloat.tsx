@@ -54,22 +54,18 @@ function closedWords(notice: ThreadNotice) {
 const box =
   "floating-layer pointer-events-auto flex max-w-full min-w-0 items-center gap-2 rounded-card py-1.5 pr-1.5 pl-3 text-small";
 
-/**
- * What was done last with threads and can be undone, and what went wrong. `isOnPage` says that it
- * stands on the page of the session that left.
- */
+/** What was done last with threads and can be undone, and what went wrong. */
 export function ThreadNotices({
   desk,
   onlyTroubles = false,
-  isOnPage = false,
 }: {
   desk: ThreadDesk;
   onlyTroubles?: boolean;
-  isOnPage?: boolean;
 }) {
   const notice = useOnDesk(desk, (state) => state.notice);
   const troubles = useOnDesk(desk, (state) => state.troubles) ?? [];
   const isBusy = useOnDesk(desk, ({ busy }) => busy.size > 0) ?? false;
+  const hovered = useRef<HTMLDivElement | null>(null);
   const hold = (isHeld: boolean) => desk.change({ isHeld });
   const shown = onlyTroubles ? undefined : notice;
   const words = shown && wordsOf(shown);
@@ -81,12 +77,18 @@ export function ThreadNotices({
           <div
             key={shown.key}
             className={box}
-            onPointerEnter={() => hold(true)}
-            onPointerLeave={({ currentTarget }) =>
-              hold(currentTarget.contains(document.activeElement))
-            }
+            onPointerEnter={({ currentTarget }) => {
+              hovered.current = currentTarget;
+              hold(true);
+            }}
+            onPointerLeave={({ currentTarget }) => {
+              hovered.current = null;
+              hold(currentTarget.contains(document.activeElement));
+            }}
             onFocus={() => hold(true)}
-            onBlur={() => hold(false)}
+            onBlur={({ currentTarget, relatedTarget }) =>
+              hold(hovered.current === currentTarget || currentTarget.contains(relatedTarget))
+            }
           >
             <span className="flex min-w-0 flex-col">
               <span title={words} className="truncate">
@@ -102,7 +104,7 @@ export function ThreadNotices({
             >
               Undo
             </Button>
-            {shown.kind === "left" && !isOnPage && (
+            {shown.kind === "left" && (
               <Button size="small" onClick={() => openLeft(desk, shown)}>
                 Open
               </Button>

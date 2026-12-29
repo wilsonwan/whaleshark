@@ -314,6 +314,7 @@ private fun ConversationBody(
     var stepsOpen by rememberSaveable { mutableStateOf(false) }
     val low = LocalWindowInfo.current.containerDpSize.height < lowForWriting
     val archivedProject = directory.archivedProjectOf(id)
+    val paused = row?.session?.mission?.let { directory.mission(it.id)?.pausedAt } != null
     val box: @Composable (Dp) -> Unit = { room ->
         val inCard = sessions?.cards?.chat?.takeIf { it.chat == id }?.writing != null
         if (!low || !inCard)
@@ -330,6 +331,10 @@ private fun ConversationBody(
                     MoveStatus(moving, id, move, connection, room) { menu = MenuStep.MOVE }
                 if (archivedProject != null && sessions != null)
                     ArchivedBar(sessions, archivedProject, connection != null)
+                else if (paused)
+                    Box(Modifier.fillMaxWidth().padding(20.dp).testTag("paused-bar")) {
+                        QuietWords("This project is paused. Resume it to send a message.")
+                    }
                 else if (
                     row != null &&
                         controls != null &&
