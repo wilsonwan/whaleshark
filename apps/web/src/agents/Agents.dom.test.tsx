@@ -87,7 +87,7 @@ async function manyAgentsPage() {
 
 test("Settings show the machine’s agents in order, with their messages, versions and only offered actions", async () => {
   const { page } = await manyAgentsPage();
-  const rows = await page.findAllByRole("group");
+  const rows = await page.findAllByRole("group", { name: /./ });
   const names = (agents: readonly Agent[]) => agents.map((a) => a.name);
   expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual([
     ...names(sampleAgents.filter((a) => a.state !== "missing")),
@@ -96,7 +96,7 @@ test("Settings show the machine’s agents in order, with their messages, versio
     "Manual",
   ]);
   const absent = within(page.getByRole("region", { name: "Not installed" }));
-  expect(absent.getAllByRole("group")).toHaveLength(2);
+  expect(absent.getAllByRole("group", { name: /./ })).toHaveLength(2);
   for (const [index, state] of [
     "Ready",
     "Ready",
@@ -470,6 +470,100 @@ test("one press installs in the row, with the output only in the closed details,
   expect(screen.queryByText("Details")).toBeNull();
 });
 
+const willRun = () => screen.queryByText("What will run")?.closest("details") ?? null;
+const prepared: Agent = {
+  ...missing,
+  setup: {
+    ...sampleSetup,
+    install: { ...sampleSetup.install, preparation: "First gets a runtime from example.org." },
+  },
+};
+
+test("the command of an install is there before it, closed, and reading and copying it asks nothing", async () => {
+  const { fake, user } = await pageWith(prepared);
+  await act(async () => fake.replyTo("agents.setupRuns", result({ runs: [] })));
+  expect(willRun()?.open).toBe(false);
+  expect(willRun()?.querySelector("summary")?.getAttribute("aria-label")).toBe(
+    "What will run: Install Future",
+  );
+  const sent = fake.requests.length;
+  const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  await user.click(screen.getByText("What will run"));
+  expect(willRun()?.open).toBe(true);
+  expect([...willRun()!.querySelectorAll("p")].map((each) => each.textContent)).toEqual([
+    "First gets a runtime from example.org.",
+    "sample install",
+  ]);
+  expect(screen.getByRole("link", { name: "Instructions for Future" })).toBeTruthy();
+  await user.click(button("Copy"));
+  expect(write).toHaveBeenCalledWith("sample install");
+  await user.click(screen.getByText("What will run"));
+  expect(willRun()?.open).toBe(false);
+  expect(fake.requests).toHaveLength(sent);
+});
+
+test.each([true, false])(
+  "What will run becomes Details and comes back after Cancel, and stays as it was (open %s)",
+  async (open) => {
+    const { fake, user, run, output } = await pageWith(prepared);
+    await act(async () => fake.replyTo("agents.setupRuns", result({ runs: [] })));
+    if (open) await user.click(screen.getByText("What will run"));
+    const line = willRun();
+    const isSame = (now: HTMLDetailsElement | null) => {
+      expect(now).toBe(line);
+      expect(now!.open).toBe(open);
+      expect(screen.getAllByText("sample install")).toHaveLength(1);
+      expect(screen.getAllByText("First gets a runtime from example.org.")).toHaveLength(1);
+    };
+    await user.click(button("Install Future"));
+    expect(fake.requests[0]?.params).toStrictEqual({ agent: "future", action: "install" });
+    expect(willRun()).toBeNull();
+    isSame(details());
+    await act(async () => fake.replyTo("agents.setupStart", result({ run })));
+    output("working");
+    isSame(details());
+    expect(details().textContent).toContain("working");
+    await user.click(cancel());
+    await act(async () => fake.replyTo("agents.setupStop", result({})));
+    changed(fake, { ...run, state: "stopped", check: "missing", ended: 9 });
+    isSame(details());
+    await act(async () => fake.replyTo("agents.list", result({ agents: [prepared] })));
+    expect(screen.queryByText("Details")).toBeNull();
+    isSame(willRun());
+    expect(willRun()!.textContent).not.toContain("working");
+  },
+);
+
+test("an agent that needs an update shows the command of the update", async () => {
+  const install = { ...sampleSetup.install, command: "future update" };
+  await pageWith({ ...missing, state: "outdated", setup: { ...sampleSetup, install } });
+  expect(willRun()?.textContent).toContain("future update");
+  expect(willRun()?.querySelector("summary")?.getAttribute("aria-label")).toBe(
+    "What will run: Update Future",
+  );
+});
+
+test("an older server's installer is shown too, and an agent in an unknown state where it can be installed", async () => {
+  await pageWith({ ...asking, state: "unknown" });
+  expect(button("Install Future").disabled).toBe(true);
+  expect(willRun()?.textContent).toContain("sample install");
+});
+
+test.each<[string, Agent]>([
+  ["is ready", { ...missing, state: "ready", message: null }],
+  ["is signed out", target],
+  [
+    "has only documentation",
+    {
+      ...missing,
+      setup: { install: { command: null, docs: "https://example.org/how" }, signIn: null },
+    },
+  ],
+])("nothing will run for an agent that %s", async (_, agent) => {
+  await pageWith(agent);
+  expect(willRun()).toBeNull();
+});
+
 test("an installed agent whose sign-in is unknown offers Sign in in its row until it is ready", async () => {
   const installed = { ...target, state: "ready", message: null, signInUnknown: true } as const;
   const { fake, source } = await pageWith(installed);
@@ -504,6 +598,7 @@ test("a failed install says why in the row, keeps its log closed, and tries agai
   await act(async () => fake.replyTo("agents.list", result({ agents: [missing] })));
   expect(screen.getByRole("alert").textContent).toBe(reason);
   expect(details().open).toBe(false);
+  expect(willRun()).toBeNull();
   const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
   await user.click(screen.getByText("Details"));
   await user.click(button("Copy"));
@@ -562,6 +657,7 @@ test("a refused install says why in the row, without details, and can be tried a
   );
   expect(screen.getByRole("alert").textContent).toBe(message);
   expect(screen.queryByText("Details")).toBeNull();
+  expect(willRun()?.textContent).toContain("sample install");
   await user.click(button("Try again: Install Future"));
   await act(async () => fake.replyTo("agents.setupStart", result({ run })));
   expect(screen.queryByRole("alert")).toBeNull();
@@ -1921,6 +2017,11 @@ describe("the agents of several computers", () => {
     const missing = { ...target, state: "missing" as const, setup: sampleSetup };
     await listed([missing], true);
     expect(await screen.findByRole("heading", { name: "Future" })).toBeTruthy();
+    expect(
+      screen
+        .getAllByText("What will run")
+        .map((line) => line.closest("summary")!.getAttribute("aria-label")),
+    ).toEqual(["desk", long].map((name) => `What will run: Install Future on ${name}`));
     await user.click(button("Install"));
     const desk = screen.getByRole<HTMLInputElement>("checkbox", { name: "desk" });
     expect(desk.checked).toBe(true);

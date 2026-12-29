@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -195,9 +196,17 @@ private fun SetupButton(
     }
 }
 
-/** Under an agent: why something did not work, and the closed details of its install. */
+/**
+ * Under an agent: why something did not work, and what its install will run or, closed too, the
+ * details of it. [onPage] is whether [OtherAgentActions] are there as well.
+ */
 @Composable
-internal fun AgentNote(setups: AgentSetups, agent: Agent, computer: String? = null) {
+internal fun AgentNote(
+    setups: AgentSetups,
+    agent: Agent,
+    computer: String? = null,
+    onPage: Boolean = false,
+) {
     val prefix = computer?.let { "$it · " }.orEmpty()
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val failure = setups.installFailure(agent)
@@ -223,17 +232,33 @@ internal fun AgentNote(setups: AgentSetups, agent: Agent, computer: String? = nu
                     ?: "${agent.displayName.marked()} was not installed. Details says more.")
         )
     run?.let { setups.error(it.id) }?.let { MessageLine(prefix + it) }
-    if (failure != null || run != null)
-        InstallDetails(agent, failure?.log ?: run?.let { setups.tail(it.id) }?.text.orEmpty())
+    val hasBegun =
+        failure?.refused == false || agent.unattended && setups.installWords(agent) != null
+    if (hasBegun || setups.offersInstall(agent, onPage))
+        InstallDetails(
+            agent,
+            failure?.log ?: run?.let { setups.tail(it.id) }?.text.orEmpty(),
+            hasBegun,
+            computer?.let { " on $it" }.orEmpty(),
+        )
 }
 
 @Composable
-internal fun DetailsToggle(label: String, tag: String, open: Boolean, toggle: () -> Unit) {
+internal fun DetailsToggle(
+    label: String,
+    tag: String,
+    open: Boolean,
+    spoken: String = label,
+    toggle: () -> Unit,
+) {
     Row(
         Modifier.heightIn(min = touchTarget)
             .clickable(role = Role.Button, onClick = toggle)
             .testTag(tag)
-            .semantics { stateDescription = if (open) "Open" else "Closed" },
+            .semantics {
+                stateDescription = if (open) "Open" else "Closed"
+                if (spoken != label) contentDescription = spoken
+            },
         Arrangement.spacedBy(4.dp),
         Alignment.CenterVertically,
     ) {
@@ -249,22 +274,40 @@ internal fun DetailsToggle(label: String, tag: String, open: Boolean, toggle: ()
 }
 
 @Composable
-private fun InstallDetails(agent: Agent, log: String) {
+private fun InstallDetails(agent: Agent, log: String, hasBegun: Boolean, on: String) {
     val context = LocalContext.current
     var open by rememberSaveable(agent.id) { mutableStateOf(false) }
     val install = agent.setup?.install
     val command = install?.command
-    DetailsToggle("Details", "install-details-${agent.id}", open) { open = !open }
+    val action = if (agent.state == AgentState.OUTDATED) "Update" else "Install"
+    val label = if (hasBegun) "Details" else "What will run"
+    DetailsToggle(
+        label,
+        "install-${if (hasBegun) "details" else "command"}-${agent.id}",
+        open,
+        if (hasBegun) label else "$label: $action ${agent.displayName.marked()}$on",
+    ) {
+        open = !open
+    }
     if (!open) return
     Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+        install?.preparation?.let {
+            Text(
+                it.oneLine(),
+                Modifier.testTag("setup-preparation"),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
         ProvideTextStyle(MaterialTheme.typography.bodySmall) {
             if (command != null)
-                Text(
-                    remember(command) { revealHidden(command) },
-                    Modifier.testTag("setup-command"),
-                    inlineContent = marks,
-                    fontFamily = FontFamily.Monospace,
-                )
+                SelectionContainer {
+                    Text(
+                        remember(command) { revealHidden(command) },
+                        Modifier.testTag("setup-command"),
+                        inlineContent = marks,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
             if (log.isNotEmpty()) SetupOutput(log)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

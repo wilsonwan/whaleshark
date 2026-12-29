@@ -1,5 +1,5 @@
 import { piCli } from "./cli-files.ts";
-import { nodeForPi } from "./agent-setup/pi-node.ts";
+import { nodeForPi, nodeForPiWords } from "./agent-setup/pi-node.ts";
 import { piSkills } from "./skills/folders.ts";
 import { piProviders } from "./agent-setup/pi-providers.ts";
 import { piBranchName, piTitle } from "./pi-title.ts";
@@ -43,6 +43,7 @@ export function piAdapter(
         docs: "https://docs.pi.dev/latest/quickstart",
         update: ["update"],
         before: nodeForPi,
+        preparation: nodeForPiWords,
       },
       signIn: {
         program: locate,

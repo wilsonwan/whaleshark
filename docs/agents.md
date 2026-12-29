@@ -66,6 +66,10 @@ every app that is connected shows it. With more than one, the next waits for the
 needs Node.js. If the computer has none, or one that is too old, Whaleshark gets one that only Pi
 uses.
 
+**What will run** under an agent shows the command before you press **Install** or **Update**, and
+what Whaleshark gets first, if anything. Whaleshark saves the installer's script and then runs it, so
+that it cannot stop to ask something.
+
 With two or more updates, press **Update all**. Whaleshark skips agents at work and goes on if one
 fails.
 

@@ -203,7 +203,7 @@ internal fun AgentPage(
                             Box(Modifier.weight(1f)) { AgentStatus(agent, sessions.setups) }
                             AgentAction(sessions, agent, connection)
                         }
-                        AgentNote(sessions.setups, agent)
+                        AgentNote(sessions.setups, agent, onPage = true)
                         OtherAgentActions(sessions.setups, agent, connection)
                         AcpActions(agent, sessions, connection, sessions.name.marked()) {
                             updating = connection to it
@@ -427,7 +427,7 @@ private fun ComputerAgent(copy: AgentCopy, update: (AcpEntry) -> Unit, edit: () 
                 AgentAction(sessions, agent, copy.connection, name)
                 OtherAgentActions(sessions.setups, agent, copy.connection, name)
             }
-            AgentNote(sessions.setups, agent, name)
+            AgentNote(sessions.setups, agent, name, onPage = true)
             AcpActions(agent, sessions, copy.connection, name, update)
             sessions.agentPreferences.failure?.let { MessageLine("$name · $it") }
             sessions.serverSettings.failure?.let { MessageLine("$name · $it") }

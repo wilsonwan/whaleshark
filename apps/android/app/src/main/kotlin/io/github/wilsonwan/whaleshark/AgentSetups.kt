@@ -105,8 +105,11 @@ internal class SetupView(
     var problem by mutableStateOf<String?>(null)
 }
 
-/** Why the last install of an agent did not work, with the end of what it wrote. */
-internal class InstallFailure(val reason: String?, val log: String)
+/**
+ * Why the last install of an agent did not work, with the end of what it wrote. With [refused] it
+ * did not even start.
+ */
+internal class InstallFailure(val reason: String?, val log: String, val refused: Boolean = false)
 
 internal class AgentSetups(private val machine: MachineSessions) {
     /** Whether it follows the runs, and so reads the agents again when one ends. */
@@ -407,6 +410,17 @@ internal class AgentSetups(private val machine: MachineSessions) {
     fun installFailure(agent: Agent) =
         failures[agent.id]?.takeIf { agent.offers(INSTALL) && installWords(agent) == null }
 
+    /**
+     * Whether a button beside [agent] installs or updates it with a command. For one in an unknown
+     * state only its page has that button, unless an install failed.
+     */
+    fun offersInstall(agent: Agent, onPage: Boolean) =
+        !unsupported &&
+            agent.offers(INSTALL) &&
+            agent.setup?.install?.command != null &&
+            busyWords(agent) == null &&
+            (onPage || agent.state != AgentState.UNKNOWN || installFailure(agent) != null)
+
     fun error(run: String) = errors[run]
 
     fun tail(id: String) = tails[id]
@@ -520,7 +534,9 @@ internal class AgentSetups(private val machine: MachineSessions) {
                 launching.remove(agent)
                 when (result) {
                     is Success -> if (result.value.id !in active) change(result.value)
-                    is Failure -> failures[agent] = InstallFailure(failed(null, null, result), "")
+                    is Failure ->
+                        failures[agent] =
+                            InstallFailure(failed(null, null, result), "", refused = true)
                     null -> Unit
                 }
             }

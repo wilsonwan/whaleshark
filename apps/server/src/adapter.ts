@@ -31,6 +31,8 @@ export interface AgentInstall {
   env?: Readonly<Record<string, string>>;
   /** A Bash script that gets what the agent needs. `command` or the update runs in its shell. */
   before?: string;
+  /** What `before` does, for people. Goes with `before`. */
+  preparation?: string;
 }
 
 /** What an adapter says itself. Whether its agent has side chats follows from the adapter. */

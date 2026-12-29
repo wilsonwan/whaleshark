@@ -69,7 +69,7 @@ export function AgentRows({
                 look="single"
               />
             )}
-            <InstallNote agent={agent} setups={setups} className="basis-full pl-9" />
+            <InstallNote agent={agent} setups={setups} look="single" className="basis-full pl-9" />
           </div>
         );
       })}
