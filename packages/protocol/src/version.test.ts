@@ -170,6 +170,7 @@ describe("compatibility", () => {
       "mission-names",
       "mission-pause",
       "mission-limits",
+      "mission-moves",
       "mission-kept-files",
       "mcp-apps",
       "mcp-edits",

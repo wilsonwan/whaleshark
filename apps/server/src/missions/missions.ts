@@ -87,6 +87,7 @@ import { ScheduledThreads } from "./scheduled.ts";
 import { Suggestions } from "./suggestions.ts";
 import { Library, type LibraryOptions } from "./library.ts";
 import { fileList, fileNews, type ToldFiles } from "./library-words.ts";
+import { Moves } from "./moves.ts";
 import { isPaused, Pauses, refusePaused } from "./pause.ts";
 import {
   MissionStore,
@@ -221,6 +222,7 @@ const chosen = ({ agent, model, thinkingLevel }: Mission["coordinator"]) => ({
 export class Missions {
   readonly library: Library;
   readonly suggestions: Suggestions;
+  readonly moves: Moves;
   readonly scheduled: ScheduledThreads;
   /** Called when room may have come free in a project, or it was paused or archived. */
   onRoom?: () => void;
@@ -375,6 +377,44 @@ export class Missions {
       turned: (id) => this.#turned(id),
       changed: (id) => this.#publishWaiting(id),
     });
+    this.moves = new Moves({
+      ...options,
+      store: this.#store,
+      path: (folder) => options.project(folder)?.path,
+      isArchived: ({ id, archivedAt }) => archivedAt !== null || this.#archiving.has(id),
+      owner: (session) => this.#owner(session),
+      members: (id) => this.#membersOf(id),
+      coordinator: (id) => this.#coordinator(id)?.session,
+      ceiling: (id) => this.#ceiling(id),
+      part: (id, part) => this.#part(id, part),
+      states: (id, parts) => this.#threads.states(id, parts),
+      room: this.#room,
+      isChanging: (id, part) => !!this.#starting.get(id)?.has(part) || this.#resolving.has(part),
+      carried: (id) => this.#carriedNews(id),
+      isHeld: (session) => this.pauseHook.of(session) !== undefined,
+      forget: (id, part, sessions) => {
+        this.#telling.forget(id, part);
+        for (const session of sessions) this.#pauses.removed(session);
+        return this.#untold.forget(id, part);
+      },
+      entered: (member) => this.#entered(member),
+      left: (id, session) => {
+        this.#forget(session);
+        this.#plainAsks.end(id, session);
+      },
+      save: (mission, isWork) => this.#markChanged(isWork ? atWork(mission) : mission),
+      durable: (write) => this.#durable(write),
+      changed: (id, parts, added) => {
+        this.#publish(id);
+        this.#refreshThreads(id, new Set(parts), new Set(added));
+        this.#arm(id);
+      },
+      line: (coordinator, act, thread) =>
+        this.#guard(() => {
+          const mention = this.#mention(coordinator, thread, thread.session);
+          options.sessions.addThreads(coordinator, act, [mention]);
+        }),
+    });
     this.#quiet = new QuietWeeks({
       ...options,
       store: this.#store,
@@ -401,6 +441,7 @@ export class Missions {
   start(): void {
     const { db, clock, log } = this.#options;
     const halfMade = this.#store.halfMade();
+    this.moves.start();
     try {
       inTransaction(db, () => this.#store.tidyThreads(clock.now()));
     } catch (error) {
@@ -528,10 +569,7 @@ export class Missions {
     if (!member) return;
     this.finishNews(session, false);
     this.#pauses.removed(session);
-    this.#members.delete(session);
-    this.#toldFailures.delete(session);
-    this.#said.delete(session);
-    this.#closing.delete(session);
+    this.#forget(session);
     this.#plainAsks.end(member.mission, session);
     this.#touch(member.mission);
     if (member.part !== null) this.#arm(member.mission);
@@ -540,6 +578,22 @@ export class Missions {
       this.#noticeQuestions(member.mission);
       this.#arm(member.mission);
     } else this.#refreshThreads(member.mission, new Set([member.part]));
+  }
+
+  #forget(session: string): void {
+    this.#members.delete(session);
+    this.#toldFailures.delete(session);
+    this.#said.delete(session);
+    this.#closing.delete(session);
+  }
+
+  /** The session is a thread now. What was so before is no news and makes no notice. */
+  #entered(member: Member): void {
+    const { session, state } = member;
+    this.#members.set(session, member);
+    if (state === "error") this.#toldFailures.add(session);
+    const request = this.#data(session)?.request;
+    if (request) this.#noticed.add(request.id);
   }
 
   #threadChanged(previous: SessionEntity | undefined, current: SessionEntity): void {
@@ -774,9 +828,11 @@ export class Missions {
   }
 
   finishNews(session: string, done: boolean): void {
+    this.moves.finish(session, done);
     const member = this.#members.get(session);
     if (member?.part !== null) return;
     this.#telling.finish(session, member.mission, done);
+    this.moves.dropNews(member.mission);
     this.#untold.finish(member.mission, done);
     this.#left.finish(session, done);
     const taughtIn = this.#teaching.get(session);
@@ -1176,6 +1232,7 @@ export class Missions {
       return {
         ...part,
         thread: states.get(part.id),
+        ...(rows.get(part.id)?.origin === "moved" && { isMovedIn: true }),
         ...((by === "person" || by === "quiet") && { resolvedBy: by }),
         ...(dismissed.has(part.id)
           ? { turnedDownAt: dismissed.get(part.id) }
@@ -1432,7 +1489,7 @@ export class Missions {
     const { id, opening } = this.coordinated(session);
     if (
       opening !== undefined &&
-      this.#membersOf(id).every(({ part }) => part === null) &&
+      this.#membersOf(id).every(({ part }) => part === null || this.moves.isMovedIn(id, part)) &&
       !this.#store.hasPersonWritten(session)
     )
       throw new ActionError(errorCode.notAllowed, beforeTheFirstMessage);
@@ -1901,6 +1958,16 @@ export class Missions {
       });
   }
 
+  #checkDrop(id: string, part: StoredPart): void {
+    if (part.session !== null && this.moves.isMovedIn(id, part.id))
+      throw refusedEdit(
+        part,
+        errorCode.notAllowed,
+        "is a session that the person moved in, so it cannot be dropped. Resolve it with mission_resolve, or ask the person to take it out",
+      );
+    this.#checkPart(id, part.id);
+  }
+
   /** The change gets the parts of the plan, and those of `named` that left it. */
   changeParts<T>(
     id: string,
@@ -1918,7 +1985,7 @@ export class Missions {
     const added = new Set([...changed].filter((key) => !before.has(key)));
     const size = { adds: added.size, back: changed, drops: dropped, named: [...named, ...changed] };
     this.#room.check(id, size);
-    for (const key of dropped) this.#checkPart(id, key);
+    for (const key of dropped) this.#checkDrop(id, before.get(key)!);
     if (dropped.size) {
       for (const { session } of [...dropped].flatMap((key) => this.#members.ofPart(id, key))) {
         if (this.#options.sessions.hasRunningChildren(session))
@@ -2092,10 +2159,12 @@ export class Missions {
   brief(session: string, isNew: boolean) {
     const member = this.#members.get(session);
     const mission = member && this.#store.find(member.mission);
-    if (!mission) return undefined;
-    const cutOff = member.part === null ? this.#pauses.brief(mission.id, isNew) : undefined;
+    const left = this.moves.leftBrief(session, !!mission);
+    const cutOff =
+      mission && member.part === null ? this.#pauses.brief(mission.id, isNew) : undefined;
     const texts = [
-      ...this.#standingBrief(member, mission, isNew),
+      ...(left === undefined ? [] : [left]),
+      ...(mission ? this.#standingBrief(member, mission, isNew) : []),
       ...(cutOff === undefined ? [] : [cutOff]),
     ];
     return texts.length ? this.#options.sessions.hideGiven(texts.join("\n\n")) : undefined;
@@ -2114,7 +2183,8 @@ export class Missions {
       previous.goal === goal &&
       previous.folders === folders &&
       (!coordinator || previous.endless === endless);
-    const news = coordinator ? this.#threadNews(mission.id) : undefined;
+    const news = coordinator ? this.#coordinatorNews(session, mission.id) : undefined;
+    const isMovedIn = !coordinator && this.moves.wasMovedIn(mission.id, session);
     const left = coordinator ? this.#leftThreads(session, mission.id) : undefined;
     const isTaught = !coordinator || this.#isTaught(session, mission);
     const files = this.library.files(mission.id);
@@ -2124,16 +2194,17 @@ export class Missions {
           ? fileNews(previous.library, files)
           : fileList(files)
         : undefined;
-    const texts = isNew
-      ? [this.#firstBrief(member, mission, news, fileList(files))]
-      : [
-          ...(isTaught ? [] : [newInstructions(mission)]),
-          ...(isSame
-            ? []
-            : [projectUpdate(goal, rules, coordinator ? endless : undefined, folders)]),
-          ...(news === undefined ? [] : [news]),
-          ...(newFiles === undefined ? [] : [newFiles]),
-        ];
+    const texts =
+      isNew || (isMovedIn && !previous)
+        ? [this.#firstBrief(member, mission, news, fileList(files), isMovedIn)]
+        : [
+            ...(isTaught ? [] : [newInstructions(mission)]),
+            ...(isSame
+              ? []
+              : [projectUpdate(goal, rules, coordinator ? endless : undefined, folders)]),
+            ...(news === undefined ? [] : [news]),
+            ...(newFiles === undefined ? [] : [newFiles]),
+          ];
     if (left !== undefined) texts.push(left);
     if (coordinator && (isNew || !isTaught))
       this.#teaching.set(session, this.#latestMessage(session));
@@ -2173,8 +2244,19 @@ export class Missions {
     const member = this.#members.get(session);
     if (member?.part !== null) return;
     if (returns) this.#left.returning(session, from);
-    else this.#left.leaving(session, from);
+    else {
+      this.moves.forgetTold(member.mission, session, from);
+      this.#left.leaving(session, from);
+    }
     this.suggestions.leaving(member.mission, session);
+  }
+
+  /** What happened beside the chat and the coordinator was not told. */
+  #coordinatorNews(session: string, id: string): string | undefined {
+    const news = [this.#threadNews(id), this.moves.news(id, session)].filter(
+      (text) => text !== undefined,
+    );
+    return news.length ? news.join("\n\n") : undefined;
   }
 
   /** What still holds of what happened to the threads and the coordinator was not told. */
@@ -2213,6 +2295,7 @@ export class Missions {
     mission: StoredMission,
     news: string | undefined,
     library: string | undefined,
+    isMovedIn: boolean,
   ) {
     const around = {
       mission,
@@ -2224,7 +2307,8 @@ export class Missions {
         .filter((name) => name !== missionIndexFile),
       library,
     };
-    if (part !== null) return partBrief({ ...around, part: this.#store.part(mission.id, part) });
+    if (part !== null)
+      return partBrief({ ...around, part: this.#store.part(mission.id, part), isMovedIn });
     return coordinatorBrief({
       ...around,
       parts: this.#markedParts(mission.id),
@@ -2266,6 +2350,7 @@ export class Missions {
       if (part === null || !runs(this.#data(session)?.state)) continue;
       const known = this.#handed.get(member) ?? this.#briefs.get(member);
       if (known?.rules === rules && known.goal === goal) continue;
+      if (!known && this.moves.wasMovedIn(id, session)) continue;
       try {
         if (sessions.tellTurn(session, coordinator, changedRules(goal, rules)))
           this.#handed.set(member, { goal, rules, endless });

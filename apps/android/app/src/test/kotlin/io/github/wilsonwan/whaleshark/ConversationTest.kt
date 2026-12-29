@@ -262,6 +262,8 @@ class ConversationTest {
                 792 to "Started 2 threads: Pair a phone, Check it on Windows",
                 793 to "Thread: Check it on Windows",
                 794 to "Suggested 2 threads: Check it on Windows, Pair a phone",
+                795 to "Moved a session into the project: Pair a phone",
+                796 to "Took a thread out: Pair a phone",
                 80 to "You: Continue where you stopped.",
                 81 to "Subagent: general-purpose, Lamp, Running",
                 82 to "Subagent: Check the build",

@@ -671,8 +671,8 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("threads"),
     /**
-     * What happened: `started`, `sent` or `suggested`. An open word. For one you do not know, show
-     * only the titles.
+     * What happened: `started`, `sent`, `suggested`, `moved` or `left`. An open word. For one you
+     * do not know, show only the titles.
      */
     act: linkWordSchema,
     threads: threadMentionsSchema,

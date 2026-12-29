@@ -218,6 +218,24 @@ describe("the state in a line", () => {
     expect(view()).toEqual({ kind: "session", id: "mine" });
   });
 
+  test("a session that was moved in or taken out is told on a line of its own", async () => {
+    const { user } = await open(
+      sourceWith([
+        asks("Go"),
+        says("I look."),
+        about("moved", mention("laptop")),
+        about("left", mention("gone", "Basket", "mine")),
+      ]),
+    );
+    await waitFor(() => line(/^Moved into the project: Laptop between two networks, /));
+    order("I look.", "Laptop between two networks", "Basket");
+    await user.click(line("Left the project: Basket"));
+    expect(view()).toEqual({ kind: "session", id: "mine" });
+    act(() => goBack());
+    await user.click(await waitFor(() => line(/^Moved into the project: Laptop/)));
+    expect(view()).toEqual(threadPlace("laptop"));
+  });
+
   test("before the project was read, a line has the name of that time and opens the thread", async () => {
     const source = sourceWith([asks("Go"), about("put-aside", mention("laptop", "Old name"))]);
     vi.spyOn(source.missions!, "known").mockReturnValue(undefined);

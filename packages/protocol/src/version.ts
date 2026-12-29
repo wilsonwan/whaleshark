@@ -24,6 +24,7 @@ import {
   missionKeptFilesFeature,
   missionLimitsFeature,
   missionLooksFeature,
+  missionMovesFeature,
   missionNamesFeature,
   missionNoticesFeature,
   missionPauseFeature,
@@ -511,6 +512,9 @@ export const androidAppName = "whaleshark-android";
  * `missions.tellNews` and the fields `pausedAt`, `cutOff` and `newsWaiting`.
  * `mission-limits`: a mission keeps whether its sessions go on by themselves after a usage limit, as
  * `continueAfterLimit`.
+ * `mission-moves`: a person makes a session a thread of a mission, with `missions.addSession`, and
+ * takes it out again, with `missions.takeOut`. The chat of a mission holds `threads` items with the
+ * acts `moved` and `left`.
  * `mission-kept-files`: a memory file that `missions.writeFile` removes is kept in the database.
  * `usage-choice`: it reads usage outside Whaleshark only of the agents that `usageSources` allows,
  * takes `changed.usageSources`, and lists what can be read with `usage.sources`.
@@ -687,6 +691,7 @@ export const serverFeatures: readonly string[] = [
   missionNamesFeature,
   missionPauseFeature,
   missionLimitsFeature,
+  missionMovesFeature,
   missionKeptFilesFeature,
   mcpAppsFeature,
   mcpEditsFeature,

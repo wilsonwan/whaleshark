@@ -24,6 +24,8 @@ const methodNames = {
   "missions.changeThread": 1,
   "missions.startThreads": 1,
   "missions.changeTask": 1,
+  "missions.addSession": 1,
+  "missions.takeOut": 1,
   "missions.undoRules": 1,
   "missions.archive": 1,
   "missions.answer": 1,

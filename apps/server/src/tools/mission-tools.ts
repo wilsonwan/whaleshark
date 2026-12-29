@@ -64,6 +64,7 @@ const partRow = ({
   resolvedBy,
   turnedDownAt,
   isSuggestion,
+  isMovedIn,
 }: MarkedPart) => ({
   id,
   title,
@@ -74,6 +75,7 @@ const partRow = ({
   ...(resolvedBy && { resolvedBy }),
   ...(turnedDownAt !== undefined && { turnedDown: true }),
   ...(isSuggestion && { waitsForThePerson: true }),
+  ...(isMovedIn && { movedInByThePerson: true }),
   ...(detail && { detail: cutString(detail, 1000) }),
 });
 

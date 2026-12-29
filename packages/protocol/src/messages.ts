@@ -166,6 +166,8 @@ export const errorCode = {
   sessionArchived: "session_archived",
   /** The mission is paused, and this would start or answer something in it. */
   projectPaused: "project_paused",
+  /** The session may do more than the mission allows. It can join with a lower permission mode. */
+  modeTooHigh: "mode_too_high",
   /** The connection already holds its most timeline subscriptions. */
   tooManySubscriptions: "too_many_subscriptions",
   forgeUnavailable: "forge_unavailable",

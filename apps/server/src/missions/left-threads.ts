@@ -41,8 +41,8 @@ export function goOnThere(links: string, count: number, waitsInLine: boolean): s
 const key = (session: string) => "mission-left:" + session;
 
 /**
- * The threads that a coordinator started or wrote to in the part of its chat that the person took
- * back, until a turn told it. The methods that write run in the caller's transaction.
+ * The threads that a coordinator started or wrote to, or that were moved in, in the part of its chat
+ * that the person took back, until a turn told it. The methods that write run in the caller's transaction.
  */
 export class LeftThreads {
   readonly #db: DatabaseSync;
