@@ -738,6 +738,12 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     [rowElement, fallbackFocus],
   );
 
+  /** Whether the person went into a project with the session, where its thread gets the focus. */
+  const isShownInProject = (id: string) => {
+    const mission = latest.current.sessions.get(id)?.mission;
+    return view.kind === "mission" && view.id === mission?.id && view.thread === mission.part;
+  };
+
   const focused = useRef<{ id: string; element: HTMLElement; index: number } | null>(null);
   const pendingFocus = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -752,6 +758,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     const active = document.activeElement;
     if (active && active !== document.body) return;
     focused.current = null;
+    if (isShownInProject(last.id)) return;
     focusTarget(last.id, last.index)?.focus();
   });
 

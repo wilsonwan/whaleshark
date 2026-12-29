@@ -6,7 +6,8 @@ import { plainText } from "../git";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { Revealed } from "../ui/Revealed";
-import { clearTicks, resolveTicked, undo } from "./thread-acts";
+import { openLeft, takeBack } from "./take-out";
+import { clearTicks, resolveTicked } from "./thread-acts";
 import {
   isAway,
   type ThreadDesk,
@@ -37,6 +38,7 @@ function Clock({ desk, notice }: { desk: ThreadDesk; notice: ThreadNotice }) {
 }
 
 function wordsOf(notice: ThreadNotice) {
+  if (notice.kind === "left") return `“${notice.title}” left the project.`;
   if (notice.kind === "named") return `Renamed to “${plainText(notice.name)}”.`;
   const [first, ...others] = notice.threads;
   return others.length
@@ -45,20 +47,25 @@ function wordsOf(notice: ThreadNotice) {
 }
 
 function closedWords(notice: ThreadNotice) {
-  if (notice.kind === "named" || !notice.closedQuestion) return "";
+  if (notice.kind !== "resolved" || !notice.closedQuestion) return "";
   return notice.threads.length > 1 ? "A question was closed." : "Its question was closed.";
 }
 
 const box =
   "floating-layer pointer-events-auto flex max-w-full min-w-0 items-center gap-2 rounded-card py-1.5 pr-1.5 pl-3 text-small";
 
-/** What was done last with threads and can be undone, and what went wrong. */
+/**
+ * What was done last with threads and can be undone, and what went wrong. `isOnPage` says that it
+ * stands on the page of the session that left.
+ */
 export function ThreadNotices({
   desk,
   onlyTroubles = false,
+  isOnPage = false,
 }: {
   desk: ThreadDesk;
   onlyTroubles?: boolean;
+  isOnPage?: boolean;
 }) {
   const notice = useOnDesk(desk, (state) => state.notice);
   const troubles = useOnDesk(desk, (state) => state.troubles) ?? [];
@@ -91,10 +98,15 @@ export function ThreadNotices({
               size="small"
               disabled={isBusy}
               focusableWhenDisabled
-              onClick={() => void undo(desk, shown)}
+              onClick={() => void takeBack(desk, shown)}
             >
               Undo
             </Button>
+            {shown.kind === "left" && !isOnPage && (
+              <Button size="small" onClick={() => openLeft(desk, shown)}>
+                Open
+              </Button>
+            )}
           </div>
         )}
       </div>

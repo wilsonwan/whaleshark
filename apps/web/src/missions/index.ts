@@ -12,6 +12,7 @@ export {
   useMissionSearch,
   useMissionWithin,
 } from "./use-search";
+export { IntoProjectItem, MovesIntoProjects } from "./move-in";
 export { MissionMenu } from "./MissionMenu";
 export { MissionOf } from "./MissionOf";
 export { MissionTitle } from "./MissionTitle";

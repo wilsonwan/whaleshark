@@ -21,7 +21,8 @@ import {
 import { cx } from "../ui/classes";
 import { Input } from "../ui/Input";
 import { AnchoredMenu } from "../ui/Menu";
-import { keepTicks, rename, toggleTick, undo } from "./thread-acts";
+import { takeBack } from "./take-out";
+import { keepTicks, rename, toggleTick } from "./thread-acts";
 import {
   canName,
   canTick,
@@ -215,7 +216,7 @@ export function ThreadList({
       const { notice } = desk.read();
       if (event.key.toLowerCase() !== "z" || !notice) return;
       event.preventDefault();
-      void undo(desk, notice);
+      void takeBack(desk, notice);
       return;
     }
     const at = threadAt(event.target);

@@ -4,6 +4,7 @@ import {
   ArrowUp,
   Check,
   History,
+  LogOut,
   Mail,
   MailOpen,
   Pencil,
@@ -22,6 +23,7 @@ import {
   useSourceState,
 } from "../sessions";
 import { MenuItem, MenuSeparator, MenuSubmenu } from "../ui/Menu";
+import { canTakeOut, takeOut, wasMovedIn } from "./take-out";
 import { markUnread, openPage, pin, reopen, resolve, suggest, type ActPlace } from "./thread-acts";
 import {
   canEdit,
@@ -160,6 +162,7 @@ function LiveItems({
           {isPinned ? "Unpin" : "Pin"}
         </MenuItem>
       )}
+      <TakeOutItem {...props} />
       <EarlierSessions {...props} shown={session.id} />
       {canEdit(desk, thread) && (
         <>
@@ -168,6 +171,35 @@ function LiveItems({
         </>
       )}
     </>
+  );
+}
+
+/** Takes the thread out of the project, when the person moved it in. */
+export function TakeOutItem({
+  desk,
+  id,
+  at,
+  from,
+}: {
+  desk: ThreadDesk;
+  id: string;
+  at: ActPlace;
+  from: () => Element | null;
+}) {
+  const isBusy = useOnDesk(desk, ({ busy }) => busy.has(id)) ?? false;
+  const isOff = useOnStore(desk, isAway) ?? true;
+  const isThere = useOnStore(desk, canTakeOut);
+  const canLeave = useOnStore(desk, (one) => wasMovedIn(one, id));
+  if (!isThere) return null;
+  return (
+    <MenuItem
+      icon={<LogOut />}
+      disabled={isBusy || isOff}
+      refusal={canLeave ? undefined : "It began in this project and stays in it."}
+      onClick={() => void takeOut(desk, id, at, from())}
+    >
+      Take out of the project
+    </MenuItem>
   );
 }
 

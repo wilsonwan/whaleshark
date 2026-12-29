@@ -10,6 +10,7 @@ import {
   type MissionRulesChange,
   type MissionThread,
   type Params,
+  permissionModes,
   type Result,
 } from "@whaleshark/protocol";
 import type { RequestOutcome } from "../desktop";
@@ -31,6 +32,8 @@ export interface MockMission {
   library?: readonly MockFile[];
   /** The threads that the person started and that have no session yet, in their order. */
   queued?: readonly string[];
+  /** The parts whose session the person moved in. */
+  movedIn?: readonly string[];
   /** Names the threads as a server does that knows them, each with what differs from its part. */
   named?: Readonly<Record<string, Partial<MissionThread>>>;
   cutOff?: string[];
@@ -38,6 +41,17 @@ export interface MockMission {
   silentSince?: number;
   /** The rules before and after each change that the coordinator made to them. */
   ruleChanges?: Readonly<Record<string, { before: string; after: string }>>;
+}
+
+/** The sessions of the sample, for those that move into a project and out again. */
+export interface SampleSessions {
+  find: (
+    id: string,
+  ) => { title: string; mode: string | null; mission?: { id: string } } | undefined;
+  change: (
+    id: string,
+    fields: { mission?: { id: string; part: string } | undefined; mode?: string | null },
+  ) => void;
 }
 
 /** Reads the line about a change of the rules in the chat with a coordinator, and writes it anew. */
@@ -129,7 +143,7 @@ function changeThread(
 }
 
 function threadOf(
-  { mission, turnedDown = {}, resolvedByPerson = [], queued = [] }: MockMission,
+  { mission, turnedDown = {}, resolvedByPerson = [], queued = [], movedIn = [] }: MockMission,
   part: MissionPart,
 ): MissionThread {
   const isDone = part.state === "done";
@@ -150,7 +164,7 @@ function threadOf(
     since: turnedDownAt ?? part.updatedAt,
     session: part.session,
     about: part.session === null ? part.detail.slice(0, maxThreadAboutLength) : "",
-    origin: "coordinator",
+    origin: movedIn.includes(part.id) ? "moved" : "coordinator",
     ...(isQueued && { suggestion: { card: null } }),
     resolvedAt: isDone ? part.updatedAt : null,
     resolvedBy: isDone ? (resolvedByPerson.includes(part.id) ? "person" : "coordinator") : null,
@@ -169,11 +183,15 @@ function threadsOf(
   return { threads: shown.reverse(), next: first > 0 ? first + 1 : null };
 }
 
-const usageOf = (scale: number) => ({
+const tokensOf = (scale: number) => ({
   input: 400 * scale,
   output: 900 * scale,
   cacheRead: 52_000 * scale,
   cacheWrite: 3_100 * scale,
+});
+
+const usageOf = (scale: number) => ({
+  ...tokensOf(scale),
   turns: scale,
   reportedCostMicros: 41_000 * scale,
   estimatedCostMicros: 0,
@@ -190,7 +208,7 @@ function usedBy(
 ): Result<"missions.usage"> | undefined {
   const share = (scale: number, { agent, model }: Mission["worker"]) => ({
     ...usageOf(scale),
-    models: scale ? [{ agent, model }] : [],
+    models: scale ? [{ agent, model, tokens: tokensOf(scale) }] : [],
   });
   const used = parts.map(({ id, title, session }, index) => ({
     scale: session === null ? 0 : index + 1,
@@ -253,6 +271,7 @@ export function mockMissions(
   startCoordinator?: (mission: Mission) => { session: string; folder: string },
   libraries = mockLibraries(),
   ruleLines?: RuleLines,
+  sessions?: SampleSessions,
 ) {
   const held = new Map(given.map((one) => [one.mission.id, { ...one }]));
   for (const { mission, library } of given) libraries.add(mission.id, library);
@@ -295,6 +314,18 @@ export function mockMissions(
         if (one && Object.keys(more).length)
           change(one, isOpening ? { state: "working", reached: null } : {}, more);
         return { outcome: "result", connection: 0, result: {} as Result<M> };
+      }
+      if (method === "missions.addSession") {
+        const reply = addSession(params as Params<"missions.addSession">);
+        return typeof reply === "string"
+          ? { outcome: "result", connection: 0, result: { thread: reply } as Result<M> }
+          : { outcome: "error", ...reply };
+      }
+      if (method === "missions.takeOut") {
+        const refusal = takeOut(params as Params<"missions.takeOut">);
+        return refusal
+          ? { outcome: "error", ...refusal }
+          : { outcome: "result", connection: 0, result: {} as Result<M> };
       }
       if (isLibraryMethod(method)) {
         const reply = answerLibrary(method, params as Params<typeof method>);
@@ -351,6 +382,73 @@ export function mockMissions(
   store.sync({ source: "sample" });
   const now = () => Date.now();
 
+  function addSession({ id, session, lowerMode }: Params<"missions.addSession">): string | Refusal {
+    const one = held.get(id);
+    const moved = sessions?.find(session);
+    if (!one || !moved) return { code: "not_found", message: "There is no such session here." };
+    const there = one.parts?.find((part) => part.session === session);
+    if (there) return there.id;
+    if (one.mission.pausedAt)
+      return {
+        code: "project_paused",
+        message: "This project is paused. Resume it to go on.",
+      };
+    if (moved.mission)
+      return { code: "not_allowed", message: "This session is in another project." };
+    const orderOf = (mode: string | null | undefined) =>
+      permissionModes.findIndex((known) => known === mode);
+    const most = one.mission.session && sessions!.find(one.mission.session)?.mode;
+    const isTooHigh = !!most && orderOf(moved.mode) > orderOf(most);
+    if (isTooHigh && !lowerMode)
+      return {
+        code: "mode_too_high",
+        message: "This session may do more than the project allows.",
+      };
+    const thread = `thread-of-${session}`;
+    const part: MissionPart = {
+      id: thread,
+      title: moved.title,
+      detail: "",
+      state: "working",
+      session,
+      note: "",
+      pullRequests: [],
+      updatedAt: now(),
+    };
+    change(
+      one,
+      { state: "working", reached: null },
+      { parts: [...(one.parts ?? []), part], movedIn: [...(one.movedIn ?? []), thread] },
+    );
+    sessions!.change(session, {
+      mission: { id, part: thread },
+      ...(isTooHigh && { mode: most }),
+    });
+    return thread;
+  }
+
+  function takeOut({ id, thread }: Params<"missions.takeOut">): Refusal | undefined {
+    const one = held.get(id);
+    const part = one?.parts?.find((other) => other.id === thread);
+    if (!one || !part) return { code: "not_found", message: "There is no such thread here." };
+    if (!one.movedIn?.includes(thread))
+      return {
+        code: "not_allowed",
+        message: "This thread began in this project, so it stays there.",
+      };
+    change(
+      one,
+      {},
+      {
+        parts: one.parts!.filter((other) => other !== part),
+        movedIn: one.movedIn.filter((other) => other !== thread),
+      },
+    );
+    store.apply([{ kind: "mission-thread", id: thread, seq: ++sequence, data: { removed: true } }]);
+    if (part.session !== null) sessions!.change(part.session, { mission: undefined });
+    return undefined;
+  }
+
   function answerLibrary(
     method: Extract<MissionMethod, `missions.library${string}`>,
     params: Params<typeof method>,
@@ -401,15 +499,17 @@ export function mockMissions(
           silentSince: archivedAt === null ? (one.silentSince ?? null) : null,
         },
       },
-      ...(one.named ? (one.parts ?? []) : []).map((part) => ({
-        kind: "mission-thread" as const,
-        id: part.id,
-        seq: ++sequence,
-        data:
-          archivedAt === null
-            ? { ...threadOf(one, part), ...one.named![part.id] }
-            : { removed: true as const },
-      })),
+      ...(one.parts ?? [])
+        .filter(({ id }) => one.named || one.movedIn?.includes(id))
+        .map((part) => ({
+          kind: "mission-thread" as const,
+          id: part.id,
+          seq: ++sequence,
+          data:
+            archivedAt === null
+              ? { ...threadOf(one, part), ...one.named?.[part.id] }
+              : { removed: true as const },
+        })),
     ]);
   }
 

@@ -25,6 +25,7 @@ import {
   MissionsPage,
   MissionView,
   MissionTitle,
+  MovesIntoProjects,
   NewProject,
   ProjectLinks,
   ProjectPane,
@@ -1186,10 +1187,12 @@ export function Shell({
       <WorktreeDialogs gitFor={gitFor} view={shown?.session.id}>
         <ProjectLinks source={directory ?? scope}>
           <MoveDialogs source={directory ?? scope}>
-            <TakeableConversations>{layout}</TakeableConversations>
-            {project !== null && mission && (
-              <FileBesideChat key={project} view={mission} chat={drawChat} thread={drawThread} />
-            )}
+            <MovesIntoProjects source={directory ?? scope}>
+              <TakeableConversations>{layout}</TakeableConversations>
+              {project !== null && mission && (
+                <FileBesideChat key={project} view={mission} chat={drawChat} thread={drawThread} />
+              )}
+            </MovesIntoProjects>
           </MoveDialogs>
         </ProjectLinks>
       </WorktreeDialogs>

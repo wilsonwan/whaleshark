@@ -70,7 +70,7 @@ export function AnchoredPopover({
   children,
 }: {
   label: string;
-  anchor: () => Element | null;
+  anchor: () => Element | { getBoundingClientRect: () => DOMRect } | null;
   /** Where the focus goes when it closes. True for where it was. */
   finalFocus: () => HTMLElement | boolean;
   /** `list` is for a search field over rows, which scroll by themselves. */

@@ -15,7 +15,8 @@ import {
   useThreadDesk,
   useThreadOf,
 } from "./thread-desk";
-import { ThreadNotices } from "./ThreadFloat";
+import { useDeskLeftBy } from "./take-out";
+import { NoticeClock, ThreadNotices } from "./ThreadFloat";
 
 /**
  * Shows resolved threads and problems outside the project pane. In the project chat it also shows
@@ -24,7 +25,7 @@ import { ThreadNotices } from "./ThreadFloat";
 export function ThreadBar({ session, as }: { session: Session; as: "page" | "chat" | "thread" }) {
   const { machine, mission, parent } = session;
   const desk = useThreadDesk(machine, parent == null ? mission?.id : undefined);
-  if (!desk) return null;
+  if (!desk) return as === "page" ? <LeftBar session={session.id} /> : null;
   return (
     <Shown desk={desk} session={session} thread={mission?.part} as={as}>
       {as === "chat" && (
@@ -34,6 +35,18 @@ export function ThreadBar({ session, as }: { session: Session; as: "page" | "cha
         </>
       )}
     </Shown>
+  );
+}
+
+/** Tells on its page that a session left its project, for as long as that can be undone. */
+function LeftBar({ session }: { session: string }) {
+  const desk = useDeskLeftBy(session);
+  if (!desk) return null;
+  return (
+    <div className="flex min-w-0 flex-col gap-2 has-[>:not(:empty)]:pb-2">
+      <NoticeClock desk={desk} />
+      <ThreadNotices desk={desk} isOnPage />
+    </div>
   );
 }
 
