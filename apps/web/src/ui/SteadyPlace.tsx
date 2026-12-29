@@ -39,3 +39,11 @@ export class SteadyPlace extends Component<Props> {
     return <div ref={this.#box}>{this.props.children}</div>;
   }
 }
+
+/** To keep what follows `item` in its place, when the start of `item` is above the view. */
+export function keepNext(item: Element | null, scroller: Element | null | undefined) {
+  const next = item?.nextElementSibling;
+  if (!next || !scroller) return null;
+  const { top } = scroller.getBoundingClientRect();
+  return topOf(item) < top ? { scroller, keep: [next] } : null;
+}

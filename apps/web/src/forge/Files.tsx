@@ -24,7 +24,7 @@ import { Checkbox } from "../ui/Checkbox";
 import { cx } from "../ui/classes";
 import { ScrollRootContext, useScrollRoot } from "../ui/keep-in-place";
 import { Revealed } from "../ui/Revealed";
-import { SteadyPlace } from "../ui/SteadyPlace";
+import { keepNext, SteadyPlace } from "../ui/SteadyPlace";
 import { useNear } from "../ui/use-near";
 import { useRead } from "./reads";
 import type { Reply, Request } from "./source";
@@ -453,14 +453,9 @@ function FileDiff({
   );
 }
 
-/** The file after this one, when the start of this one is above the view. */
 function nextFile(box: HTMLElement) {
   const item = box.closest("li");
-  const scroller = item && scrollerOf(item);
-  const next = item?.nextElementSibling;
-  if (!next || !scroller) return null;
-  const top = scroller.getBoundingClientRect().top;
-  return item.getBoundingClientRect().top < top ? { scroller, keep: [next] } : null;
+  return keepNext(item, item && scrollerOf(item));
 }
 
 function InView({ children }: { children: ReactNode }) {

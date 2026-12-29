@@ -61,6 +61,7 @@ import { count } from "../ui/count";
 import { IconButton } from "../ui/IconButton";
 import { ScrollRootContext } from "../ui/keep-in-place";
 import { Select } from "../ui/Select";
+import { keepNext, SteadyPlace } from "../ui/SteadyPlace";
 import { CommentBar } from "./CommentBar";
 import { commentsOf, type Section, type SessionComments } from "./comments";
 import { useEarlierEdits, withEarlier } from "./earlier-edits";
@@ -534,8 +535,11 @@ function useDiff(
       gone.abort();
     };
   }, [session, key, attempt, asOf, diffs, drawn]);
+  const current = read?.key === key;
   return {
-    read: read?.key === key ? read.value : ({ kind: "reading" } as const),
+    read: current ? read.value : ({ kind: "reading" } as const),
+    /** What stays in place until the diff is read in another way. */
+    former: !current && read && "result" in read.value ? read.value.result : undefined,
     retry:
       read?.value.kind === "failed" && read.value.attempt === attempt
         ? () => setAttempt(attempt + 1)
@@ -694,7 +698,7 @@ function DiffSection({
 }) {
   const { filling } = look;
   const { element, seen, drawn } = useDrawn(filling, sectionKey);
-  const { read, retry } = useDiff(session, request, asOf, look.diffs, {
+  const { read, former, retry } = useDiff(session, request, asOf, look.diffs, {
     seen,
     drawn: drawn || !!look.find.search,
   });
@@ -719,7 +723,7 @@ function DiffSection({
     if (commentPath && section && hunks)
       return look.comments.showSection(commentPath, section, hunks);
   }, [look.comments, commentPath, section, hunks]);
-  const result = "result" in read ? read.result : null;
+  const result = "result" in read ? read.result : former;
   const shown = result ? contentOf(result, request.path, { ...look, section, commentPath }) : null;
   const file: Shown = {
     key: sectionKey,
@@ -732,14 +736,20 @@ function DiffSection({
     stamp: read.kind === "read" ? (shown?.stamp ?? null) : undefined,
     failure: read.kind === "failed" && <Failure text={read.message} retry={retry} />,
     body:
-      read.kind === "reading" ? (
+      read.kind === "reading" && !former ? (
         <Status>Reading the diff…</Status>
       ) : (
         (shown?.body ?? (read.kind === "gone" ? noChange : null))
       ),
   };
-  return <FileSection file={file} look={look} element={element} />;
+  return (
+    <SteadyPlace change={result} find={nextSection}>
+      <FileSection file={file} look={look} element={element} />
+    </SteadyPlace>
+  );
 }
+
+const nextSection = (box: HTMLElement) => keepNext(box, box.parentElement);
 
 function useFolderStatus(session: Session, branch: string | undefined) {
   const source = useGitSource();

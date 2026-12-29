@@ -199,6 +199,19 @@ describe("while the answer is not there", () => {
     expect(names()).toEqual(["src/real.ts"]);
   });
 
+  test("the diffs stay as they were until they are read again", async () => {
+    const { git, page, ignore, release } = await open([spaces]);
+    const comment = () => page.queryAllByRole("button", { name: /^Comment on/ });
+    await waitFor(() => expect(comment()).toHaveLength(2));
+    git.setHold(["diff", "whitespaceOnly"]);
+    await ignore();
+    await waitFor(() => expect(git.pending()).toHaveLength(3));
+    expect(comment()).toHaveLength(2);
+    expect(page.queryByText("Reading the diff…")).toBeNull();
+    await release();
+    await page.findByText(oneHidden);
+  });
+
   test("the last answer counts until the list that was read again has its own", async () => {
     const { git, page, names, ignore, release, asked } = await open([real, spaces]);
     await ignore();
