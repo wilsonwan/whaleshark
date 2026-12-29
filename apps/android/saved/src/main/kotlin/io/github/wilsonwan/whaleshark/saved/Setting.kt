@@ -334,6 +334,7 @@ object SettingNames {
             setOf(
                 "font",
                 "codeFont",
+                "sidebar.projectOrder",
                 "sidebar.grouping",
                 "sidebar.sort",
                 "sidebar.foldAfter",

@@ -62,22 +62,43 @@ class ColourThemesTest {
                 assertTrue((high + 0.05f) / (low + 0.05f) >= 4.5f)
             }
             if (colors.original) continue
+            val (soft, looks) =
+                ColorTokens.entries
+                    .filter { it.cssName.startsWith("--look-") }
+                    .partition { it.cssName.endsWith("-soft") }
+            assertEquals(9, looks.size)
+            assertEquals(
+                looks.map { "${it.cssName}-soft" }.toSet(),
+                soft.map { it.cssName }.toSet(),
+            )
+            fun assertContrast(ground: ColorToken, ink: ColorToken, minimum: Float) {
+                val (low, high) =
+                    listOf(colors[ground].luminance(), colors[ink].luminance()).sorted()
+                assertTrue(
+                    "${theme.name} ${ink.cssName} on ${ground.cssName}",
+                    (high + 0.05f) / (low + 0.05f) >= minimum,
+                )
+            }
+            for (ground in soft + ColorTokens.bgWindow + ColorTokens.bgSheet) {
+                for (look in looks) assertContrast(ground, look, 3f)
+            }
             with(ColorTokens) {
                 for (ground in
-                    listOf(
-                        bgWindow,
-                        bgSheet,
-                        bgWindowHover,
-                        bgWindowChosen,
-                        bgFill,
-                        bgFillStrong,
-                        userMsgBg,
-                        accentSoft,
-                        diffAddBg,
-                        diffDelBg,
-                        diffHunkBg,
-                        statusApprBadgeBg,
-                    )) {
+                    soft +
+                        listOf(
+                            bgWindow,
+                            bgSheet,
+                            bgWindowHover,
+                            bgWindowChosen,
+                            bgFill,
+                            bgFillStrong,
+                            userMsgBg,
+                            accentSoft,
+                            diffAddBg,
+                            diffDelBg,
+                            diffHunkBg,
+                            statusApprBadgeBg,
+                        )) {
                     for (text in
                         listOf(
                             textPrimary,
@@ -91,12 +112,7 @@ class ColourThemesTest {
                             synNum,
                             synStr,
                         )) {
-                        val (low, high) =
-                            listOf(colors[ground].luminance(), colors[text].luminance()).sorted()
-                        assertTrue(
-                            "${theme.name} ${text.cssName} on ${ground.cssName}",
-                            (high + 0.05f) / (low + 0.05f) >= 4.5f,
-                        )
+                        assertContrast(ground, text, 4.5f)
                     }
                 }
             }

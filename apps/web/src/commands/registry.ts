@@ -81,7 +81,6 @@ import {
   toggleTerminals,
   terminalFocus,
 } from "../terminals";
-import { canStartProject, openNewProject } from "../missions/new-project";
 import { showsDark, systemDark } from "../theme";
 import { projectOnPage, toggleProjectPane } from "../layout";
 import { toggleSidebar, toggleTools } from "../layout/layout";
@@ -92,11 +91,13 @@ import {
   openedSession,
 } from "../sessions/current";
 import {
+  canStartProject,
   getOverlays,
   openAddProject,
   openCleanup,
   openCli,
   openFilePalette,
+  openNewProject,
   openPalette,
   openSettings,
   openSettingsOnce,
