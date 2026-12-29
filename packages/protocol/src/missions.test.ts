@@ -7,6 +7,7 @@ import {
   missionMethods,
   missionNoticeLevels,
   missionSchema,
+  threadPieces,
   withThreadTitles,
 } from "./missions.ts";
 
@@ -127,4 +128,27 @@ test("a link to a thread is reduced to its title, and other links stay", () => {
     ["[Order form](https://example.com) and [x] (thread:a)", undefined],
   ] as const)
     expect(withThreadTitles(text)).toBe(words ?? text);
+});
+
+test("a text is cut where the links to threads in it begin and end", () => {
+  const thread = "766izfh9qBxFkaLASMFc1w";
+  const words = (text: string) => ({ text, address: null });
+  for (const [text, pieces] of [
+    ["", []],
+    ["Nothing [here](https://example.com)", [words("Nothing [here](https://example.com)")]],
+    [
+      String.raw`See [Old \[one\]](thread:${thread}), [Two](thread:short)[Three](thread:)!`,
+      [
+        words("See "),
+        { text: "Old [one]", address: thread },
+        words(", "),
+        { text: "Two", address: "short" },
+        { text: "Three", address: "" },
+        words("!"),
+      ],
+    ],
+  ] as const) {
+    expect(threadPieces(text)).toEqual(pieces);
+    expect(pieces.map((piece) => piece.text).join("")).toBe(withThreadTitles(text));
+  }
 });
