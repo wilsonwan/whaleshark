@@ -87,7 +87,7 @@ import { useNewLine } from "./use-new-line";
 import { itemsOf, type StepRow } from "./work";
 import { useTarget, useQuoteAction, useArrival } from "./use-place";
 import { useFeed, useSubagentStop } from "./use-feed";
-import { pageSize, type TimelineItem } from "./model";
+import { pageSize, type TimelineItem, type UserMessage } from "./model";
 import { keepPlace, keptPlace, type KeptPlace } from "./kept-place";
 
 const intentWindow = 250;
@@ -144,6 +144,19 @@ function seqShown(column: HTMLElement | null, seq: number) {
 export interface TimelineHandle {
   /** Goes to the end at once, and follows it. */
   followEnd(): void;
+  /** What the person wrote in the newest part of the conversation that is loaded. */
+  written(): WrittenMessages;
+  readonly ownMessages: typeof ownMessages;
+  /** The folder the session works in, or null while it is not known. */
+  readonly folder: string | null;
+}
+
+export interface WrittenMessages {
+  /** Newest first. */
+  messages: readonly UserMessage[];
+  /** Where the part begins: Infinity before the first page. */
+  from: number;
+  hasOlder: boolean;
 }
 
 export function Timeline({
@@ -852,8 +865,15 @@ export function Timeline({
         const element = scroller.current;
         if (element) element.scrollTop = element.scrollHeight;
       },
+      written: () => ({
+        messages: ownMessages(live),
+        from: gap?.tail ?? view.timeline.from,
+        hasOlder: !!gap || view.timeline.hasOlder,
+      }),
+      ownMessages,
+      folder,
     }),
-    [follow, feed, place, clearNew],
+    [follow, feed, place, clearNew, live, gap, view.timeline, folder],
   );
 
   const machine = machineOf(connection);

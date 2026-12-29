@@ -100,7 +100,8 @@ internal fun Notices(room: Dp, content: @Composable ColumnScope.() -> Unit) {
  * under the text, with [middle] between them, and a closed one is a single row. While the owner
  * dictates, the row holds the recording and the [actions]. A [prediction] takes the place of the
  * [placeholder]. The line of a [waiting] request stands above the text, with what else goes [above]
- * it under that line. A [textOnly] box offers no attachments.
+ * it under that line. A [textOnly] box offers no attachments. The sheet that names a folder on the
+ * computer begins in [folder], or in the home folder.
  */
 @Composable
 internal fun MessageBox(
@@ -122,6 +123,7 @@ internal fun MessageBox(
     above: (@Composable () -> Unit)? = null,
     textOnly: Boolean = false,
     unattachable: String? = null,
+    folder: String? = null,
     onReturn: (() -> Unit)? = null,
     expand: () -> Unit = {},
     share: Float = messageMotion(open || owner.dictating, open && owner.input.focused).value,
@@ -185,6 +187,7 @@ internal fun MessageBox(
                                 busy,
                                 expand,
                                 unattachable,
+                                folder,
                                 focus,
                             )
                     }
@@ -243,11 +246,13 @@ private fun Plus(
     busy: Boolean,
     expand: () -> Unit,
     unattachable: String?,
+    folder: String?,
     focus: FocusRequester,
 ) {
     var open by input::showAdd
     var kept by input::showKept
     var prompts by input::showPrompts
+    var folders by input::showFolders
     val keyboard = LocalSoftwareKeyboardController.current
     fun write(act: MessageInput.() -> Unit) {
         expand()
@@ -265,6 +270,11 @@ private fun Plus(
                 open = false
                 expand()
                 input.browseFiles()
+            }
+        if (input.machine.connection != null)
+            PlusRow("A folder on the computer", "add-folder", LineIcons.folder) {
+                open = false
+                folders = true
             }
         if (input.listsSkills)
             PlusRow("Skills", "add-skill", LineIcons.wandSparkles) {
@@ -327,6 +337,8 @@ private fun Plus(
         }
     if (prompts)
         PromptSheet(input.draft.text, { prompts = false }) { text -> write { putIn(text) } }
+    if (folders)
+        NameFolderSheet(input, folder, { folders = false }) { path -> write { nameFolder(path) } }
 }
 
 /** Gives what stands in the box fills that can be told from it in both themes. */

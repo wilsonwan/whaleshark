@@ -8,7 +8,17 @@ import { arrivedAs, useUnsent } from "./unsent";
 import type { UnsentMessage } from "./unsent-store";
 import { Menu, MenuItem } from "../ui/Menu";
 import { ArrowRight, ArrowUp, ChevronDown, Clock, Square } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import type { FolderDialog as FolderList } from "../projects";
+import type { TimelineHandle } from "../timeline";
 import { commandById, openAfterSend, registerSendNext } from "../commands";
 import {
   type DictationControl,
@@ -59,6 +69,7 @@ import {
 import { blockedBy } from "./attachments";
 import { worktreeBlock } from "./worktree-block";
 import { DictationControls } from "./DictationControls";
+import { useEarlierMessages } from "./earlier-messages";
 import { EditingSent } from "./EditingSent";
 import { EndButton, sendHints, sendWaits, type EndAction, type SendLabel } from "./EndButton";
 import { MessageField } from "./MessageField";
@@ -95,6 +106,8 @@ export function Composer({
   name,
   placeholder,
   threads,
+  timeline,
+  FolderDialog,
   children,
 }: {
   session: Session;
@@ -105,6 +118,10 @@ export function Composer({
   placeholder?: string;
   /** The threads that a message can name, in the chat of a project. */
   threads?: ThreadsToName | undefined;
+  /** The conversation above the box, for the messages sent before and the folder it is about. */
+  timeline?: RefObject<TimelineHandle | null>;
+  /** Shows the folders of the computer, to name one in the message. */
+  FolderDialog: typeof FolderList;
   children?: ReactNode;
 }) {
   const source = useSource();
@@ -160,6 +177,10 @@ export function Composer({
   useEscapeToCancel(draft);
   const running = agentRunning(session);
   const conversing = useConversationSession() === id;
+  const earlier = useEarlierMessages({ session: id, draft, field, timeline, blocked: conversing });
+  const hasFolder = useFromSource(
+    (state) => !state?.projects.find((row) => row.id === session.project)?.withoutFolder,
+  );
   const startConversation = useStartConversation(id);
   const hasRunningBelow = useFromSource(
     (state) => runningBelow(families(state?.sessions), id).length > 0,
@@ -597,6 +618,11 @@ export function Composer({
         onChange={type}
         onSend={(alt) => submit(alt ? alternate : enterDelivery)}
         onAltArrowUp={() => editNewest.current?.() ?? false}
+        onArrow={earlier.keyDown}
+        folderPlace={{
+          Dialog: FolderDialog,
+          start: () => (hasFolder ? (timeline?.current?.folder ?? undefined) : undefined),
+        }}
         name={name}
         threads={threads}
         placeholder={placeholder ?? `Message ${session.agentName}`}
@@ -655,6 +681,9 @@ export function Composer({
           </>
         }
       />
+      <div aria-live="polite" className="sr-only">
+        {earlier.said && <p key={earlier.said.key}>{earlier.said.text}</p>}
+      </div>
     </div>
   );
 }

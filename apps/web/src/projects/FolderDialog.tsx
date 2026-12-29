@@ -113,8 +113,9 @@ export function FolderDialog({
     title: string;
     parent?: string;
     useField?: boolean;
-    choose: (path?: string) => void;
-    focus: RefObject<HTMLButtonElement | null>;
+    /** May say why the folder cannot be taken, which then stands below the path. */
+    choose: (path?: string) => void | Promise<string | undefined>;
+    focus: RefObject<HTMLElement | null>;
   };
   /** Makes the chosen folder a project, and hears of it. */
   onAdded?: (project: Project) => void;
@@ -377,6 +378,16 @@ export function FolderDialog({
     } else setAddFailure(outcome.failure.message);
   }
 
+  async function pick(path: string) {
+    const answer = picker?.choose(path);
+    if (!answer) return;
+    setAdding(true);
+    const problem = await answer;
+    if (!mounted.current) return;
+    setAdding(false);
+    if (problem) setAddFailure(problem);
+  }
+
   let message: string | null = null;
   if (failure !== null) message = failure;
   else if (listing && entries.length === 0) {
@@ -561,10 +572,10 @@ export function FolderDialog({
           {picker ? (
             <Button
               variant="primary"
-              disabled={!live || loading || !listing}
+              disabled={!live || loading || !listing || adding}
               onClick={() => {
                 if (!pending.current && listing)
-                  picker.choose(picker.useField && field ? field : listing.path);
+                  void pick(picker.useField && field ? field : listing.path);
               }}
             >
               Use this folder

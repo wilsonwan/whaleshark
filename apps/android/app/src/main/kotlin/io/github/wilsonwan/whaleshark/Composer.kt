@@ -306,6 +306,7 @@ internal fun Composer(
                             .takeIf {
                                 connection == null
                             },
+                    folder = workingFolder(controls.id, controls.machine),
                     open = open,
                     share = expansion.value,
                     expand = { if (!controls.input.focused) expanded = true },
