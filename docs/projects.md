@@ -107,7 +107,7 @@ do with it. A right click on the card or the row opens the same menu. While it i
 at the end of an entry does the same as pressing it.
 
 - **Pin** (P) and **Mark as unread** (U) are the pin and the mark of the chat with the coordinator, so
-  they are the same on every device.
+  they are the same on every device. Opening the project clears the mark.
 - **Copy link** (C) puts a link to the project on the clipboard. The link holds no name and no address,
   only the id of the project. It works inside Whaleshark, in two places:
   - in a message, of yours or of an agent, in every conversation. It shows the icon and the name of the

@@ -325,6 +325,27 @@ describe("in projects", () => {
     expect(focus.mock.calls[at]).toEqual([{ focusVisible: true }]);
   });
 
+  test("a mark that a person set goes when it leads there from elsewhere, and not inside", async () => {
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    onTestFinished(() => focus.mockRestore());
+    const { user, source } = await open();
+    const isUnread = () => source.getState()!.sessions.find(({ id }) => id === "chat")!.unread;
+    const mark = () =>
+      act(async () => {
+        await source.markUnread("chat");
+      });
+    await mark();
+    await user.keyboard(key);
+    await isFocused(windows);
+    expect(isUnread()).toBe(false);
+    await mark();
+    act(() => showView({ ...place }));
+    await user.click(screen.getByRole("textbox", { name: "Message" }));
+    await user.keyboard(key);
+    await isFocused(windows);
+    expect(isUnread()).toBe(true);
+  });
+
   test("an archived project and an automation are left out", async () => {
     const { source } = await open({
       change: ({ sample }) => {

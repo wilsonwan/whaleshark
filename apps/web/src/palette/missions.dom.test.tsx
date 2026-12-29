@@ -420,3 +420,16 @@ describe("from the message box of a project", () => {
     expect(message().value).toBe("");
   });
 });
+
+test("a project that the search opens loses the mark that a person set", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const { user, source } = start();
+  await act(async () => {
+    await source.markUnread("new-chat");
+  });
+  await openPalette(user, "the new shop");
+  await waitFor(() => expect(highlighted()).toBe("The new shop"));
+  await user.keyboard("{Enter}");
+  await closed();
+  expect(source.getState()!.sessions.find(({ id }) => id === "new-chat")!.unread).toBe(false);
+});

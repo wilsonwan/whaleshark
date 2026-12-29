@@ -1,5 +1,5 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
-import { expect, onTestFinished, test } from "vite-plus/test";
+import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { createMachinesStore } from "../machines";
 import { currentView, getHistory, renderApp, showView } from "../test/app";
 import { machinesConnected } from "../test/connections";
@@ -17,7 +17,7 @@ import {
   session,
 } from "../test/sessions";
 import { mergedSource } from "./merged-source";
-import { currentConversation } from "./current";
+import { commandSource, currentConversation } from "./current";
 import type { Session } from "./model";
 
 const title = "First release for friends";
@@ -192,4 +192,29 @@ test("a new project keeps its words when changing computers", async () => {
   expect(
     screen.getByText("Folders and repositories help the agents to know the subject."),
   ).toBeTruthy();
+});
+
+test("opening a project of another computer takes away the mark that a person set", async () => {
+  const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  onTestFinished(() => hasFocus.mockRestore());
+  const { user, there } = await onForge([session("mine")]);
+  const marked = vi.spyOn(there, "markRead");
+  const isUnread = () => there.getState()!.sessions.find(({ id }) => id === "chat")!.unread;
+  const isListedUnread = () =>
+    commandSource()!
+      .getState()!
+      .sessions.find(({ id }) => id === `${forgeId}/chat`)!.unread;
+  await act(async () => {
+    await there.markUnread("chat");
+  });
+  await waitFor(() => expect(isListedUnread()).toBe(true));
+  await user.click(await sidebar().findByRole("button", { name: title }));
+  await waitFor(() => expect(isUnread()).toBe(false));
+  expect(marked.mock.calls.map(([id]) => id)).toEqual(["chat"]);
+  await screen.findByRole("textbox", { name: "Message" });
+  await act(async () => {
+    await there.markUnread("chat");
+  });
+  act(() => void window.dispatchEvent(new Event("focus")));
+  expect(isUnread()).toBe(true);
 });

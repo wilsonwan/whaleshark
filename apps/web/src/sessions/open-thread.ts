@@ -17,13 +17,16 @@ import {
   coverChat,
   coversChat,
   getLayout,
+  pageCovered,
   projectOverlay,
   projectPaneOf,
   showThreads,
   uncoverChat,
 } from "../layout";
+import { commandSource } from "./current";
+import { opening } from "./opening";
 import { wantThreadFocus } from "./thread-focus";
-import { projectKey } from "./thread-session";
+import { coordinatorOf, projectKey } from "./thread-session";
 
 const isNarrow = () => projectOverlay(getLayout().window);
 
@@ -64,11 +67,28 @@ export function showOpenThread() {
   wantThreadFocus({ project, thread: view.thread, on: "box", from });
 }
 
-/** Opens a project as the person left it, with the thread that was open. */
+function openingChat(place: MissionPlace) {
+  const source = commandSource();
+  const chat = source && coordinatorOf(source, place);
+  const session = chat && source.getState()?.sessions.find(({ id }) => id === chat);
+  if (!session) return undefined;
+  return opening(source, session, () => pageCovered() || coversChat(projectKey(place)));
+}
+
+/** Opens a project as the person left it, with the thread that was open, and marks its chat read. */
 export function openMission(machine: string, mission: string, onShown?: () => void) {
   const place: MissionPlace = { kind: "mission", machine, id: mission };
   const { thread } = projectPaneOf(projectKey(place));
-  showView(thread === undefined ? place : { ...place, thread }, onShown);
+  const read = openingChat(place);
+  showView(thread === undefined ? place : { ...place, thread }, () => {
+    onShown?.();
+    read?.();
+  });
+}
+
+/** Opens a project as `openMission` does, with this thread beside its chat as `openThread` shows it. */
+export function openMissionWithThread(machine: string, mission: string, thread: string) {
+  openThread(machine, mission, thread, openingChat({ kind: "mission", machine, id: mission }));
 }
 
 /** Leads from the open thread to the list of the threads of its project, there to its row or `next`. */
