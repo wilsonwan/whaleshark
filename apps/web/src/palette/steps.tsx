@@ -31,6 +31,7 @@ export type Step =
   | "appearance"
   | "automation"
   | "connection"
+  | "mission"
   | "snooze";
 
 export const stepTitles: Record<Step, string> = {
@@ -39,6 +40,7 @@ export const stepTitles: Record<Step, string> = {
   appearance: "Colour mode…",
   automation: "Open automation…",
   connection: "Go to connection…",
+  mission: "Search in a project…",
   snooze: "Snooze this session…",
 };
 
@@ -47,6 +49,7 @@ const stepWords: Record<Step, readonly string[]> = {
   project: ["project", "page", "go", "show"],
   appearance: ["theme", "color", "dark", "light", "system", "appearance"],
   automation: ["schedule", "find", "show"],
+  mission: ["find", "thread", "conversation", "filter"],
   connection: ["machine", "computer", "server", "switch", "filter"],
   snooze: ["session", "later", "remind", "hide"],
 };

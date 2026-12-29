@@ -271,3 +271,44 @@ test("the titles of threads follow the directory", () => {
   store.apply([], true);
   expect(store.threadTitle("p")).toBeUndefined();
 });
+
+const thread = (seq: number, title: string | null, id = "t1") =>
+  ({
+    kind: "mission-thread",
+    id,
+    seq,
+    data: title === null ? { removed: true } : { mission: missionId, title, state: "idle" },
+  }) as Entity;
+
+test("the threads are kept as the server names them", () => {
+  const { store } = setup();
+  const titles = () => [...store.snapshot().threads.values()].map((one) => one.title);
+  store.sync(live(1));
+  store.apply([row(1, 10), thread(2, "Window"), thread(3, "Door", "t2")]);
+  expect(titles()).toEqual(["Window", "Door"]);
+  store.apply([thread(5, "Wide window")]);
+  store.apply([thread(4, "Old window")]);
+  expect(titles()).toEqual(["Wide window", "Door"]);
+  store.sync({ ...live(1), live: false });
+  expect(titles()).toEqual(["Wide window", "Door"]);
+  store.apply([thread(6, null)]);
+  expect(titles()).toEqual(["Door"]);
+  store.apply([row(9, 20)], true);
+  expect(titles()).toEqual([]);
+});
+
+test("many threads at once are told once, and leave the projects as they were", () => {
+  const { store } = setup();
+  store.sync(live(1));
+  store.apply([row(1, 10)]);
+  const told = vi.fn();
+  store.subscribe(told);
+  const before = store.missions();
+  store.apply([thread(2, "Window"), thread(3, "Door", "t2"), thread(4, "Roof", "t3")]);
+  expect(told).toHaveBeenCalledTimes(1);
+  expect(store.missions()).toBe(before);
+  store.apply([thread(2, "Window")]);
+  expect(told).toHaveBeenCalledTimes(1);
+  store.apply([row(5, 20)]);
+  expect(store.missions()).not.toBe(before);
+});

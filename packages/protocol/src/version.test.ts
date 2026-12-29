@@ -100,6 +100,7 @@ describe("compatibility", () => {
       "change-notices",
       "conversation-search",
       "project-conversation-search",
+      "mission-conversation-search",
       "session-search",
       "dictation-recommend",
       "answer-attachments",

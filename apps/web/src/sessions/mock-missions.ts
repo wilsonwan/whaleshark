@@ -7,6 +7,7 @@ import {
   type MissionAsk,
   type MissionDecision,
   type MissionPart,
+  type MissionThread,
   type Params,
   type Result,
 } from "@whaleshark/protocol";
@@ -24,6 +25,8 @@ export interface MockMission {
   turnedDown?: Readonly<Record<string, number>>;
   /** The parts that the person resolved, and not the coordinator. */
   resolvedByPerson?: readonly string[];
+  /** Names the threads as a server does that knows them, each with what differs from its part. */
+  named?: Readonly<Record<string, Partial<MissionThread>>>;
 }
 
 const plannedParts = ({ parts = [], turnedDown = {} }: MockMission) =>
@@ -54,34 +57,40 @@ function changeThread(
   return { turnedDown: dismissed ? { ...others, [thread]: now } : others };
 }
 
+function threadOf(
+  { mission, turnedDown = {}, resolvedByPerson = [] }: MockMission,
+  part: MissionPart,
+): MissionThread {
+  const isDone = part.state === "done";
+  const turnedDownAt = turnedDown[part.id];
+  return {
+    mission: mission.id,
+    title: part.title,
+    state: isDone
+      ? "resolved"
+      : turnedDownAt !== undefined
+        ? "archived"
+        : part.session === null
+          ? "suggested"
+          : "idle",
+    since: turnedDownAt ?? part.updatedAt,
+    session: part.session,
+    about: part.session === null ? part.detail.slice(0, maxThreadAboutLength) : "",
+    origin: "coordinator",
+    resolvedAt: isDone ? part.updatedAt : null,
+    resolvedBy: isDone ? (resolvedByPerson.includes(part.id) ? "person" : "coordinator") : null,
+    createdAt: part.updatedAt,
+  };
+}
+
 function threadsOf(
-  { mission, parts = [], turnedDown = {}, resolvedByPerson = [] }: MockMission,
-  { before = parts.length + 1, limit = missionLimits.threads }: Params<"missions.threads">,
+  one: MockMission,
+  { before, limit = missionLimits.threads }: Params<"missions.threads">,
 ): Result<"missions.threads"> {
-  const first = Math.max(0, before - 1 - limit);
-  const shown = parts.slice(first, before - 1).map((part) => {
-    const isDone = part.state === "done";
-    const turnedDownAt = turnedDown[part.id];
-    return {
-      id: part.id,
-      mission: mission.id,
-      title: part.title,
-      state: isDone
-        ? "resolved"
-        : turnedDownAt !== undefined
-          ? "archived"
-          : part.session === null
-            ? "suggested"
-            : "idle",
-      since: turnedDownAt ?? part.updatedAt,
-      session: part.session,
-      about: part.session === null ? part.detail.slice(0, maxThreadAboutLength) : "",
-      origin: "coordinator",
-      resolvedAt: isDone ? part.updatedAt : null,
-      resolvedBy: isDone ? (resolvedByPerson.includes(part.id) ? "person" : "coordinator") : null,
-      createdAt: part.updatedAt,
-    };
-  });
+  const parts = one.parts ?? [];
+  const end = before === undefined ? parts.length : before - 1;
+  const first = Math.max(0, end - limit);
+  const shown = parts.slice(first, end).map((part) => ({ id: part.id, ...threadOf(one, part) }));
   return { threads: shown.reverse(), next: first > 0 ? first + 1 : null };
 }
 
@@ -202,6 +211,15 @@ export function mockMissions(given: readonly MockMission[] = []) {
           archivedAt,
         },
       },
+      ...(one.named ? (one.parts ?? []) : []).map((part) => ({
+        kind: "mission-thread" as const,
+        id: part.id,
+        seq: ++sequence,
+        data:
+          archivedAt === null
+            ? { ...threadOf(one, part), ...one.named![part.id] }
+            : { removed: true as const },
+      })),
     ]);
   }
 

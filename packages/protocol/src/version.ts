@@ -37,6 +37,7 @@ import { fileNamesFeature, fileViewsFeature } from "./files.ts";
 import { goingBackFeature, guardedEditsFeature } from "./going-back.ts";
 import {
   conversationSearchFeature,
+  missionConversationSearchFeature,
   projectConversationSearchFeature,
   sessionSearchFeature,
 } from "./session-search.ts";
@@ -395,6 +396,7 @@ export const androidAppName = "whaleshark-android";
  * was shared through the hub, with a notification that names the change.
  * `conversation-search`: it finds words inside conversations with `sessions.search`.
  * `project-conversation-search`: `sessions.search` accepts a project id.
+ * `mission-conversation-search`: `sessions.search` accepts the id of a mission.
  * `dictation-recommend`: it says which speech model suits a person with `dictation.recommend`.
  * `shared-projects`: it tells which projects are the same on several computers, shares their name
  * and how their sessions start, and gets one from another computer with `projects.bring`.
@@ -563,6 +565,7 @@ export const serverFeatures: readonly string[] = [
   changeNoticesFeature,
   conversationSearchFeature,
   projectConversationSearchFeature,
+  missionConversationSearchFeature,
   sessionSearchFeature,
   speechRecommendationFeature,
   answerAttachmentsFeature,

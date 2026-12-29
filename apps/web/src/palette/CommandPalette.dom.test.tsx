@@ -965,7 +965,7 @@ test("a linked number and a full branch come before titles, with the reason belo
     await user.clear(input);
     await user.type(input, text);
     await waitFor(() => expect(options(dialog, "Sessions")).toEqual(expected));
-    expect(within(dialog).getByText(reason)).toBeTruthy();
+    expect(within(dialog).getByText(reason, { ignore: "b" })).toBeTruthy();
   }
   await find("142", ["Review changes", "Check 142 and fix/cache"], "#142 Refresh tokens");
   await find("#142", ["Review changes"], "#142 Refresh tokens");

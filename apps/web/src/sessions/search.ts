@@ -7,7 +7,8 @@ import { families, type Families } from "./subagents";
 
 export const paletteSessionLimit = 10;
 
-function queryWords(query: string) {
+/** The words that are searched for, in small letters. */
+export function queryWords(query: string) {
   return query.toLowerCase().split(/\s+/).filter(Boolean);
 }
 
@@ -16,10 +17,9 @@ export function sessionMatches(session: Session, project: string, query: string)
 }
 
 const ownerBadges = { automation: "Automation", mission: "Project" } as const;
-export type OwnerBadge = (typeof ownerBadges)[keyof typeof ownerBadges];
 
 /** Says what a session belongs to instead of the person's list. */
-export function ownerBadge(session: Session, tree: Families): OwnerBadge | undefined {
+export function ownerBadge(session: Session, tree: Families) {
   const owner = ownerOf(session, tree);
   return owner && ownerBadges[owner.kind];
 }
@@ -28,8 +28,31 @@ export interface SessionMatch {
   session: Session;
   reason?: string;
   project: string;
-  /** An archived session of an automation says that it is one of an automation. */
-  badge: OwnerBadge | "Snoozed" | "Archived" | null;
+  /**
+    One of a project has the name of that. An archived session of an automation says that it is one
+    of an automation.
+  */
+  badge: string | null;
+}
+
+/** The sessions that others stand for in the search, and the project that each session is in. */
+export interface SessionPlaces {
+  elsewhere: ReadonlySet<string>;
+  missionOf: (session: Session) => string | undefined;
+}
+
+/** The computers whose server knows no branches and links of a session. */
+export function titlesOnly(machines: SourceState["machines"]): ReadonlySet<string> {
+  return new Set(
+    machines
+      .filter(
+        ({ connection }) =>
+          connection.source === "server" &&
+          connection.state.state === "connected" &&
+          !connection.state.features.includes(sessionSearchFeature),
+      )
+      .map((machine) => machine.id),
+  );
 }
 
 /**
@@ -39,24 +62,17 @@ export function matchingSessions(
   state: SourceState | undefined,
   query: string,
   now: number,
+  places?: SessionPlaces,
 ): SessionMatch[] {
   if (!state) return [];
   const tree = families(state.sessions);
   const names = new Map(state.projects.map((project) => [project.id, project.name]));
   const words = queryWords(query);
-  const older = new Set(
-    state.machines
-      .filter(
-        ({ connection }) =>
-          connection.source === "server" &&
-          connection.state.state === "connected" &&
-          !connection.state.features.includes(sessionSearchFeature),
-      )
-      .map((machine) => machine.id),
-  );
+  const older = titlesOnly(state.machines);
   const hits = new Map<Session, SessionHit>();
   for (const session of state.sessions) {
     if (state.filter && session.machine !== state.filter) continue;
+    if (places?.elsewhere.has(session.id)) continue;
     const project = names.get(session.project) ?? "Unknown folder";
     const hit = older.has(session.machine)
       ? matchSession({ title: session.title, worktree: null }, project, words)
@@ -84,6 +100,7 @@ export function matchingSessions(
       reason: hits.get(session)?.reason,
       project: projectName(state, session.project),
       badge:
+        places?.missionOf(session) ??
         ownerBadge(session, tree) ??
         (session.archivedAt !== null
           ? "Archived"

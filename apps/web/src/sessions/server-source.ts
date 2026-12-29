@@ -48,6 +48,8 @@ import {
   sideChatKeysFeature,
   replaceVariableFeature,
   conversationSearchFeature,
+  maxFoundSessions,
+  missionConversationSearchFeature,
   projectRemovalCountFeature,
   faviconFeature,
   GrowingItems,
@@ -112,7 +114,7 @@ import type {
 } from "./data";
 import { noArchived, noCapabilities } from "./data";
 import { hasFeature } from "./ready";
-import type { SearchInside } from "./conversation-search";
+import { placesWithin, type SearchInside } from "./conversation-search";
 import type { PlanStep, Project, Session, SessionState } from "./model";
 import {
   leftQueueText,
@@ -1347,12 +1349,14 @@ export function createServerSource(
     );
   }
 
-  const searchInside: SearchInside = (text, answer) => {
+  const searchInside: SearchInside = (text, answer, within) => {
     const whose = { computer: "", name: "" };
     const query = cutQuery(text.trim());
     const status = state;
     const can = status.state === "connected" && status.features.includes(conversationSearchFeature);
     if (!query || !can) return () => {};
+    const limits = !!within && status.features.includes(missionConversationSearchFeature);
+    const params = limits ? { query, mission: within.mission } : { query };
     let stopped = false;
     answer({ ...whose, state: "searching" });
     const sentOn = cursor?.epoch;
@@ -1362,7 +1366,7 @@ export function createServerSource(
     }
     async function search(refresh: boolean) {
       if (stopped || closed) return;
-      const outcome = await ask("sessions.search", { query });
+      const outcome = await ask("sessions.search", params);
       if (stopped || closed) return;
       if (outcome.outcome !== "result") {
         if (refresh) return retrySoon();
@@ -1375,14 +1379,17 @@ export function createServerSource(
       }
       foundInside = new Set(entities.map(({ id }) => id));
       report({ ...noChange, sessions: holdAll(entities, epoch) });
+      const known = places.flatMap(({ session: id, seq, time, line }) => {
+        const session = sessions.get(id);
+        return session ? [{ session, seq, time, line }] : [];
+      });
+      const chosen = within && !limits;
       answer({
         ...whose,
         state: "found",
         complete,
-        places: places.flatMap(({ session: id, seq, time, line }) => {
-          const session = sessions.get(id);
-          return session ? [{ session, seq, time, line }] : [];
-        }),
+        places: chosen ? placesWithin(known, [...sessions.values()], within.mission) : known,
+        ...(chosen && places.length === maxFoundSessions && { cut: true }),
       });
       if (!complete) retrySoon();
     }
