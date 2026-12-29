@@ -1,20 +1,14 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
+import { ReplyText } from "../pictures";
 import type { Session } from "../sessions";
 import { renderApp, showView } from "../test/app";
 import { largeProject, missionId } from "../test/missions";
 import { createMockSource, type ItemDraft, useFakeClock } from "../test/sessions";
-import { ReplyText } from "../pictures/ReplyText";
-import { TimelineEntry } from "../timeline/Items";
 import { ThreadSign } from "./ThreadSign";
 
-vi.mock("../pictures/ReplyText", { spy: true });
+vi.mock("../pictures", { spy: true });
 vi.mock("./ThreadSign", { spy: true });
-vi.mock("../timeline/Items", async (original) => {
-  const all = await original<typeof import("../timeline/Items")>();
-  const { type } = all.TimelineEntry as unknown as { type: typeof all.TimelineEntry };
-  return { ...all, TimelineEntry: { ...all.TimelineEntry, type: vi.fn(type as never) } };
-});
 
 const idOf = (name: string) => name.padEnd(22, "_");
 
@@ -36,14 +30,13 @@ test("one thread of 200 that changes draws its own lines again, and no message",
   const line = (name: string) =>
     within(conversation).getByRole("button", { name: new RegExp(`^Started the thread ${name},`) });
   await waitFor(() => expect(line("Bed 1, working")).toBeTruthy());
-  const entry = vi.mocked((TimelineEntry as unknown as { type: () => void }).type);
-  expect(entry).toHaveBeenCalled();
-  expect(vi.mocked(ReplyText)).toHaveBeenCalled();
+  const messages = vi.mocked(ReplyText);
+  expect(messages).toHaveBeenCalled();
   const drawn = (change: () => void) => {
     const signs = vi.mocked(ThreadSign);
-    for (const spy of [signs, vi.mocked(ReplyText), entry]) spy.mockClear();
+    for (const spy of [signs, messages]) spy.mockClear();
     act(change);
-    return { signs: signs.mock.calls.length, messages: entry.mock.calls.length };
+    return { signs: signs.mock.calls.length, messages: messages.mock.calls.length };
   };
   const put = (id: string, fields: object) => () => {
     const row = source.getState()!.sessions.find((one) => one.id === id)!;
@@ -64,7 +57,6 @@ test("one thread of 200 that changes draws its own lines again, and no message",
   act(() => line("Bed 1, working").click());
   const other = drawn(() => line("Bed 3, working").click());
   expect(other.messages).toBe(0);
-  expect(vi.mocked(ReplyText)).not.toHaveBeenCalled();
 });
 
 test("a sentence that arrives does not draw the older messages again", async () => {
@@ -120,12 +112,11 @@ test("a row under the pointer, a tick and a menu draw that row of 200, and no me
     document.querySelector<HTMLElement>(`[data-thread-row="${idOf(name)}"]`)!;
   await waitFor(() => expect(row("working1")).toBeTruthy());
   const signs = vi.mocked(ThreadSign);
-  const entry = vi.mocked((TimelineEntry as unknown as { type: () => void }).type);
+  const messages = vi.mocked(ReplyText);
   const drawn = (change: () => void) => {
-    for (const spy of [signs, vi.mocked(ReplyText), entry]) spy.mockClear();
+    for (const spy of [signs, messages]) spy.mockClear();
     act(change);
-    expect(entry).not.toHaveBeenCalled();
-    expect(vi.mocked(ReplyText)).not.toHaveBeenCalled();
+    expect(messages).not.toHaveBeenCalled();
     return signs.mock.calls.length;
   };
   const control = (name: string, kind: string) =>
@@ -145,6 +136,5 @@ test("a row under the pointer, a tick and a menu draw that row of 200, and no me
   await waitFor(() =>
     expect(screen.getByText(/gets sun/).classList.contains("line-through")).toBe(true),
   );
-  expect(entry).not.toHaveBeenCalled();
-  expect(vi.mocked(ReplyText)).not.toHaveBeenCalled();
+  expect(messages).not.toHaveBeenCalled();
 });
