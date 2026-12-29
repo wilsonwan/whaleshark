@@ -165,6 +165,32 @@ class MissionCardsTest {
     }
 
     @Test
+    fun aQuestionDoesNotSeparateSuggestionsFromTheirSentence() =
+        check(
+            listOf(
+                case(
+                    "the suggestion came first",
+                    "i1 i3 i2 stray? i4",
+                    stray(2.5),
+                    ask(1),
+                    line(2, SUGGESTED_ACT, "a"),
+                    say(3),
+                    ask(4),
+                ),
+                case(
+                    "a question of the coordinator",
+                    "i1 i2 i3 i4 ask? i5",
+                    wish(2.5),
+                    ask(1),
+                    say(2),
+                    line(3, SUGGESTED_ACT, "a"),
+                    line(4, SUGGESTED_ACT, "b"),
+                    ask(5),
+                ),
+            )
+        )
+
+    @Test
     fun theRequestOfAThread() =
         check(
             listOf(

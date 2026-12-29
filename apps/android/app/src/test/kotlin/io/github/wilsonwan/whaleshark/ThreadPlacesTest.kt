@@ -368,6 +368,54 @@ class ThreadPlacesTest {
     }
 
     @Test
+    fun timesAndTheNewLineFollowTheWordsWhenACardMoves() {
+        val page = view(seen = 1, older = false)
+        val moved =
+            chat(ask(1), suggested(2, "cart"), say(3, time = start + 61 * MINUTE), view = page)
+        assertEquals(
+            listOf("TIME time-i1", "ITEM i1", "TIME time-i3", "NEW new", "ITEM i3", "SUGGESTED i2"),
+            moved.shown(),
+        )
+        val fresh = chat(ask(1), say(2), suggested(3, "cart"), view = page.copy(seen = 2))
+        assertEquals(listOf("ITEM i2", "NEW new", "SUGGESTED i3"), fresh.shown().takeLast(3))
+        assertEquals("i2", fresh[fresh.indexOf("missing", 3)].key)
+        val old = at("2026-03-09T10:00:00")
+        val folded =
+            chat(
+                ask(1, old),
+                say(2, time = old),
+                line(3, SUGGESTED_ACT, "cart", time = old),
+                ask(4),
+                say(5),
+                view = page.copy(seen = 2, showsEarlier = false),
+            )
+        assertEquals(
+            listOf("NEW new", "EARLIER earlier", "TIME time-i4", "ITEM i4", "ITEM i5"),
+            folded.shown(),
+        )
+    }
+
+    @Test
+    fun aCardDoesNotCrossAGapAndHasItsRowsAgainAfterGoingBack() {
+        val old = suggested(1, "pay", "mail")
+        val latest = suggested(4, "pay")
+        val gap = chat(old, say(3), latest, view = view(boundary = 3))
+        assertEquals(listOf("SUGGESTED i1", "ITEM i3", "SUGGESTED i4"), gap.shown())
+        assertEquals(listOf(setOf("pay") to true, emptySet<String>() to false), later(gap))
+        val whole = chat(old, say(2), say(3), latest)
+        assertEquals(setOf("pay"), later(whole).first().first)
+        val back = chat(old, say(2))
+        assertEquals(listOf("ITEM i2", "SUGGESTED i1"), back.shown())
+        assertEquals(listOf(emptySet<String>() to false), later(back))
+    }
+
+    @Test
+    fun theLineForAStartFromACardComesAfterTheCard() {
+        val rows = chat(ask(1), say(2), suggested(3, "a"), started(4, "a"))
+        assertEquals(listOf("ITEM i1", "ITEM i2", "SUGGESTED i3", "ITEM i4"), rows.shown())
+    }
+
+    @Test
     fun theKeysStayWhileASentenceGrows() {
         fun rows(text: String) =
             conversationRows(listOf(ask(1), step(2), started(3, "a"), step(4), say(5, text)))

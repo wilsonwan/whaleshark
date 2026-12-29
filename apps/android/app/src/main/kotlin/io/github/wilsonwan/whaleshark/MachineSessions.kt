@@ -308,6 +308,7 @@ internal class MachineSessions(
                 links.observe()
                 automations.observe()
                 missions.observe()
+                suggestions.observe()
                 library.observe()
                 archives.observe()
                 moving.observe(snapshot)

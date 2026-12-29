@@ -1,15 +1,13 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldState
@@ -21,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -37,7 +36,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -51,10 +49,10 @@ import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.MissionLimits
 import io.github.wilsonwan.whaleshark.protocol.ThreadMention
 import io.github.wilsonwan.whaleshark.theme.LineIcons
+import java.util.Locale
 
 private val sheetSide = Modifier.padding(horizontal = 20.dp)
 
-/** With less room than this between the name and the buttons, all of the sheet scrolls. */
 private val roomForTask = 120.dp
 
 /** From this length on, the sheet says how long the task is. */
@@ -92,9 +90,8 @@ internal class TaskDraft(
     val length
         get() = field.text.let { Character.codePointCount(it, 0, it.length) }
 
-    /** Whether the server would take what is written. */
-    val fits
-        get() = !changed || field.text.isNotBlank() && length <= MissionLimits.DETAIL
+    val valid
+        get() = field.text.isNotBlank() && length <= MissionLimits.DETAIL
 
     fun begin() {
         val task = known ?: return
@@ -103,13 +100,15 @@ internal class TaskDraft(
     }
 
     /** Takes the [task] that the project had [at] this time. */
-    fun learn(task: String, at: Long) {
-        if (at <= knownAt) return
+    fun learn(task: String, at: Long, saving: Boolean) {
+        if (at < knownAt) return
         knownAt = at
         val other = task != known
         known = task
         when {
             base == null || !other -> Unit
+            task == base -> conflict = false
+            saving -> conflict = task != text
             !changed || task == text -> {
                 if (task != text) field.setTextAndPlaceCursorAtEnd(task)
                 base = task
@@ -119,9 +118,20 @@ internal class TaskDraft(
         }
     }
 
-    fun saved(task: String) {
+    /** Whether the saved words are still the ones the person asked to start with. */
+    fun saved(task: String, before: String?): Boolean {
+        if (known != before && known != task) {
+            conflict = true
+            return false
+        }
         known = task
+        if (task != text) {
+            base = task
+            conflict = false
+            return false
+        }
         leave()
+        return true
     }
 
     /** Drops what the person wrote. */
@@ -193,7 +203,7 @@ private fun SuggestionSheet(suggestions: ChatSuggestions, open: OpenTask) {
     }
     val part = desk.detail?.parts?.find { it.id == thread.id }
     LaunchedEffect(part?.detail, part?.updatedAt) {
-        if (part != null) draft.learn(part.detail, part.updatedAt)
+        if (part != null) draft.learn(part.detail, part.updatedAt, face.act == SuggestionAct.CHANGE)
     }
     fun close() {
         suggestions.close()
@@ -207,14 +217,9 @@ private fun SuggestionSheet(suggestions: ChatSuggestions, open: OpenTask) {
     val density = LocalDensity.current
     var head by remember { mutableIntStateOf(0) }
     var foot by remember { mutableIntStateOf(0) }
-    val room =
-        LocalWindowInfo.current.containerSize.height -
-            maxOf(
-                WindowInsets.ime.getBottom(density),
-                WindowInsets.safeDrawing.getBottom(density),
-            ) -
-            WindowInsets.safeDrawing.getTop(density)
-    val low = room - head - foot < with(density) { (roomForTask + 48.dp).roundToPx() }
+    var room by remember { mutableIntStateOf(Int.MAX_VALUE) }
+    val scrollTitle = room - head - foot < with(density) { roomForTask.roundToPx() }
+    val scrollButtons = room - foot < with(density) { touchTarget.roundToPx() }
     val top =
         @Composable {
             SheetTop(face, Modifier.onSizeChanged { head = it.height }) { leave() }
@@ -223,26 +228,36 @@ private fun SuggestionSheet(suggestions: ChatSuggestions, open: OpenTask) {
         revealHidden(face.title.oneLine()).text,
         { leave() },
         heading = false,
-        under = { if (!low) top() },
+        under = {
+            BoxWithConstraints {
+                val available = constraints.maxHeight
+                SideEffect { room = available }
+                if (!scrollTitle) top()
+            }
+        },
     ) {
         SuggestionOutcome(suggestions)
         val whole = rememberScrollState()
         val body = rememberScrollState()
         Column(
             Modifier.weight(1f, fill = false)
-                .then(if (low) Modifier.verticalScroll(whole) else Modifier)
+                .then(if (scrollButtons) Modifier.verticalScroll(whole) else Modifier)
                 .testTag("suggestion-sheet")
         ) {
-            if (low) top()
             Column(
-                (if (low) Modifier else Modifier.weight(1f, fill = false).verticalScroll(body))
-                    .testTag("suggestion-body")
-                    .then(sheetSide)
-                    .fillMaxWidth()
-                    .padding(top = 8.dp, bottom = 12.dp),
-                Arrangement.spacedBy(12.dp),
+                if (scrollButtons) Modifier
+                else Modifier.weight(1f, fill = false).verticalScroll(body)
             ) {
-                Task(suggestions, desk, face, draft)
+                if (scrollTitle) top()
+                Column(
+                    Modifier.testTag("suggestion-body")
+                        .then(sheetSide)
+                        .fillMaxWidth()
+                        .padding(top = 8.dp, bottom = 12.dp),
+                    Arrangement.spacedBy(12.dp),
+                ) {
+                    Task(suggestions, desk, face, draft)
+                }
             }
             Column(
                 Modifier.onSizeChanged { foot = it.height }
@@ -280,6 +295,7 @@ private class SheetActs(
     /** Saves over the task that the change was made from, or with [over] over any other. */
     fun save(over: Boolean = false, then: () -> Unit = {}) {
         val task = draft.text
+        val before = draft.known
         acts.change(
             mission,
             thread,
@@ -290,8 +306,7 @@ private class SheetActs(
                 readAgain()
             },
         ) {
-            draft.saved(task)
-            then()
+            if (draft.saved(task, before)) then()
         }
     }
 
@@ -302,11 +317,11 @@ private class SheetActs(
     }
 
     private fun startAsRead() =
-        acts.start(mission, listOf(thread)) {
+        suggestions.start(listOf(thread)) {
             if (suggestions.reading === open) suggestions.close()
         }
 
-    fun putAway(away: Boolean) = acts.putAway(mission, thread, away)
+    fun putAway(away: Boolean) = suggestions.putAway(thread, away)
 }
 
 @Composable
@@ -319,7 +334,7 @@ private fun SheetTop(face: SuggestionFace, modifier: Modifier, leave: () -> Unit
                 remember(face.title) { revealHidden(face.title.oneLine()) },
                 Modifier.weight(1f).padding(vertical = 10.dp).semantics { heading() },
                 inlineContent = marks,
-                maxLines = linesFor(3),
+                maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.titleLarge,
             )
@@ -372,7 +387,11 @@ private fun Task(
             Text(sentence)
         }
     }
-    if (draft.base != null && stand.startable) return TaskField(draft, face.act != null)
+    val failure = desk.failure
+    if (failure != null && draft.known != null && suggestions.connected)
+        FailureLine(failure, "read-task-again") { desk.retry() }
+    if (draft.base != null && stand.startable)
+        return TaskField(draft, !suggestions.able || face.act != null)
     if (draft.changed) {
         Written("What you wrote", draft.text, "suggestion-written")
         draft.known?.let { Written("The task", it.ifBlank { NO_TASK }, "suggestion-task") }
@@ -386,7 +405,6 @@ private fun Task(
         stand == SuggestionStand.GONE -> Unit
         !suggestions.connected -> QuietWords("Without a connection, the task cannot be read.")
         else -> {
-            val failure = desk.failure
             if (failure == null) QuietWords("Loading the task…")
             else FailureLine(failure, "read-task-again") { desk.retry() }
         }
@@ -415,10 +433,11 @@ private fun TaskText(text: String, tag: String) = Selectable {
 }
 
 @Composable
-private fun TaskField(draft: TaskDraft, waits: Boolean) {
+private fun TaskField(draft: TaskDraft, readOnly: Boolean) {
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(focus) {
+        if (readOnly) return@LaunchedEffect
         withFrameNanos {}
         focus.requestFocus()
         keyboard?.show()
@@ -433,7 +452,13 @@ private fun TaskField(draft: TaskDraft, waits: Boolean) {
                 .focusRequester(focus)
                 .testTag("suggestion-field")
                 .semantics { contentDescription = "The task" },
-            readOnly = waits,
+            readOnly = readOnly,
+            outputTransformation = {
+                for (offset in length - 1 downTo 0) {
+                    val mark = charAt(offset)
+                    if (mark in hiddenCharacters) replace(offset, offset + 1, hiddenMark(mark))
+                }
+            },
             placeholder = { Text("What should the agent do?") },
             isError = tooLong,
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
@@ -442,8 +467,8 @@ private fun TaskField(draft: TaskDraft, waits: Boolean) {
             Text(
                 if (tooLong)
                     "The task is too long. It has %,d characters and may have %,d."
-                        .format(length, MissionLimits.DETAIL)
-                else "%,d of %,d characters".format(length, MissionLimits.DETAIL),
+                        .format(Locale.US, length, MissionLimits.DETAIL)
+                else "%,d of %,d characters".format(Locale.US, length, MissionLimits.DETAIL),
                 Modifier.padding(top = 4.dp).testTag("suggestion-length").semantics {
                     if (tooLong) liveRegion = LiveRegionMode.Polite
                 },
@@ -472,8 +497,8 @@ private fun SheetFoot(
     val canPutAway = suggestions.canPutAway && face.act == null
     val conflict = draft.conflict && stand.startable
     if (conflict) MessageLine(CHANGED_ELSEWHERE)
-    if (suggestions.paused && stand != SuggestionStand.STARTED)
-        ProjectPausedNote(suggestions.machine, suggestions.mission, suggestions.connected)
+    if (suggestions.paused && suggestions.starts)
+        ProjectPausedNote(suggestions.machine, suggestions.mission)
     FlowRow(
         Modifier.fillMaxWidth(),
         Arrangement.spacedBy(8.dp, Alignment.End),
@@ -485,14 +510,14 @@ private fun SheetFoot(
                 Action(
                     "Take the other one",
                     "take-other",
-                    enabled = draft.known != draft.base,
+                    enabled = able && draft.known != draft.base,
                     look = Look.TONAL,
                     onClick = draft::leave,
                 )
                 Action(
                     "Keep mine",
                     "keep-mine",
-                    enabled = able && draft.fits,
+                    enabled = able && draft.valid,
                     look = Look.FILLED,
                 ) {
                     acts.save(over = true)
@@ -511,7 +536,7 @@ private fun SheetFoot(
                     Action(
                         "Save",
                         "save-task",
-                        enabled = able && draft.changed && draft.fits,
+                        enabled = able && draft.changed && draft.valid,
                         look = Look.TONAL,
                     ) {
                         acts.save()
@@ -519,7 +544,7 @@ private fun SheetFoot(
                 Action(
                     if (stand == SuggestionStand.FAILED) "Try again" else "Start",
                     "start-suggestion",
-                    enabled = able && draft.fits,
+                    enabled = able && (!draft.changed || draft.valid),
                     look = Look.FILLED,
                     onClick = acts::start,
                 )

@@ -5,14 +5,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -21,11 +19,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.MISSION_SUGGESTIONS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_EDITS
 import io.github.wilsonwan.whaleshark.protocol.ThreadMention
-import kotlinx.coroutines.flow.combine
 
 /** One suggested thread as a row or a sheet shows it. */
 @Immutable
@@ -59,22 +55,32 @@ internal class ChatSuggestions(
         acts.reading[place] = OpenTask(thread)
     }
 
+    fun read(row: ThreadFacts) {
+        val about = row.line?.words.takeIf { row.state == ThreadState.SUGGESTED }
+        read(ThreadMention(row.id, null, row.title, about))
+    }
+
     fun close() {
         acts.reading.remove(place)
     }
 
-    private var directory by mutableStateOf(machine.shownDirectory())
+    fun start(threads: List<String>, done: () -> Unit = {}) =
+        acts.start(mission, threads, place, done)
+
+    fun putAway(thread: String, away: Boolean) = acts.putAway(mission, thread, away, place)
+
+    val outcomes
+        get() = acts.outcomes(place)
+
     private val rests = mutableMapOf<String, CardRest>()
-    private val project by derivedStateOf { directory.mission(mission) }
+    private val project by derivedStateOf { acts.directory.mission(mission) }
+    private val desk = machine.missions.desk(mission)
+    private val plan by derivedStateOf { desk.detail?.parts?.associateBy { it.id } }
 
-    var connected by mutableStateOf(machine.connection != null)
-        private set
+    val connected
+        get() = acts.connected
 
-    /** Whether the server can start suggestions, as far as it said. */
-    var starts by mutableStateOf(true)
-        private set
-
-    private var edits by mutableStateOf(true)
+    val starts by derivedStateOf { MISSION_SUGGESTIONS in machine.missions.threads.features }
 
     val archived by derivedStateOf { project?.archivedAt != null }
 
@@ -83,20 +89,13 @@ internal class ChatSuggestions(
     /** Whether anything can be done to a suggestion now. */
     val able by derivedStateOf { connected && starts && project != null && !archived && !paused }
 
-    val canPutAway by derivedStateOf { able && edits }
+    val canPutAway by derivedStateOf { able && putsAway }
 
-    val putsAway by derivedStateOf { starts && edits }
+    val putsAway by derivedStateOf {
+        starts && MISSION_THREAD_EDITS in machine.missions.threads.features
+    }
 
     fun rest(card: String) = rests.getOrPut(card) { CardRest() }
-
-    fun observe() {
-        directory = machine.shownDirectory()
-        val connection = machine.connection
-        connected = connection != null
-        if (connection == null) return
-        starts = MISSION_SUGGESTIONS in connection.features
-        edits = MISSION_THREAD_EDITS in connection.features
-    }
 
     /** How the [thread] stands, also on the [card] that was written at [since]. */
     fun face(
@@ -105,27 +104,27 @@ internal class ChatSuggestions(
         later: LaterCards = LaterCards(),
         since: Long = 0,
     ): SuggestionFace {
-        val entity = directory.threadEntity(thread.id)
-        val now = (entity?.data as? EntityData.MissionThread)?.takeIf { it.mission == mission }
-        val detail = machine.missions.desk(mission).detail.takeIf { now == null }
-        val part = detail?.parts?.find { it.id == thread.id }
-        val act = acts.onItsWay(thread.id, entity)
+        val directory = acts.directory
+        val now = directory.threadOf(mission, thread.id)
+        val part = plan?.get(thread.id)
+        val progress = acts.progress(thread.id)
         val stand =
             suggestionStand(
                 now,
-                act == SuggestionAct.START,
+                progress?.starting == true,
                 part,
-                detail != null && detail.mission.updatedAt >= since,
+                (desk.detail?.mission?.updatedAt ?: -1L) >= since,
                 thread.id,
                 card,
                 later,
+                progress?.answer,
             )
-        val session = if (now != null) now.session else part?.session
+        val session = now?.session ?: part?.session
         return SuggestionFace(
             now?.title ?: part?.title ?: thread.title,
             now?.about?.ifBlank { null } ?: thread.about.orEmpty(),
             stand,
-            act,
+            progress?.act,
             session?.takeIf { directory.session(it) != null },
         )
     }
@@ -144,15 +143,9 @@ internal fun rememberSuggestions(
 ): ChatSuggestions? {
     if (mission == null) return null
     val open by rememberUpdatedState(openSession)
-    val suggestions =
-        remember(machine, mission, place) {
-            ChatSuggestions(machine, mission, { open?.invoke(it) }, place).also { it.observe() }
-        }
-    LaunchedEffect(suggestions) {
-        combine(machine.link.directory.snapshot, machine.link.state) { _, _ -> }
-            .collect { suggestions.observe() }
+    return remember(machine, mission, place) {
+        ChatSuggestions(machine, mission, { open?.invoke(it) }, place)
     }
-    return suggestions
 }
 
 internal fun chatPlace(session: String) = "chat/$session"
@@ -176,11 +169,12 @@ internal fun ReturnToTask(machine: MachineSessions, place: String) {
 /** Lets a screen reader say once what came of a press. */
 @Composable
 internal fun SuggestionOutcome(suggestions: ChatSuggestions) {
-    val words = suggestions.acts.outcome ?: return
-    Box(
-        Modifier.size(1.dp).testTag("suggestion-outcome").semantics {
-            contentDescription = words
-            liveRegion = LiveRegionMode.Polite
-        }
-    )
+    for (notice in suggestions.outcomes) key(notice) {
+        Box(
+            Modifier.size(1.dp).testTag("suggestion-outcome").semantics {
+                contentDescription = notice.words
+                liveRegion = LiveRegionMode.Polite
+            }
+        )
+    }
 }

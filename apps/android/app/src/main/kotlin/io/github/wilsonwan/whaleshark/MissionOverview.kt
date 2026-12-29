@@ -135,6 +135,11 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
     val sessions = source.sessions
     val desk = sessions?.missions?.desk(id)
     val detail = desk?.detail
+    if (sessions != null) ReturnToTask(sessions, overviewPlace(id))
+    val suggestions = sessions?.let {
+        rememberSuggestions(it, id, overviewPlace(id), doors.session)
+    }
+    if (suggestions != null) SuggestionReader(suggestions)
     val now = clock(60_000)
     var chosen by
         rememberSaveable(stateSaver = nameSaver(MissionTab.THREADS)) {
@@ -148,11 +153,6 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
     val inFiles = tab == MissionTab.FILES
     KeepLibrary(sessions, id, files != null && (inFiles || (row?.library?.files ?: 0) > 0))
     if (sessions != null) DisposableEffect(sessions, id) { onDispose(sessions.missions.open(id)) }
-    if (sessions != null) ReturnToTask(sessions, overviewPlace(id))
-    val suggestions = sessions?.let {
-        rememberSuggestions(it, id, overviewPlace(id), doors.session)
-    }
-    if (suggestions != null) SuggestionReader(suggestions)
     val own = row?.let { ownChoices(source, id, it) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val visible = lifecycle.currentStateAsState().value == Lifecycle.State.RESUMED

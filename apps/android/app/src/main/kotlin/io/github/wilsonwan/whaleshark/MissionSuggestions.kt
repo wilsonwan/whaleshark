@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material3.Icon
@@ -31,7 +32,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
@@ -70,6 +70,23 @@ internal const val NEWER_HAS_ALL = "Replaced by a newer card below."
 internal fun linesFor(lines: Int) =
     if (LocalDensity.current.fontScale > LARGE_TEXT) lines + 1 else lines
 
+@Composable
+internal fun LazyListState.suggestionAtFoot(buttonHeight: Int): Boolean {
+    val overlaps by
+        remember(this, buttonHeight) {
+            derivedStateOf {
+                val info = layoutInfo
+                val foot = info.viewportEndOffset - info.afterContentPadding
+                info.visibleItemsInfo.any {
+                    it.contentType == RowPart.SUGGESTED &&
+                        it.offset < foot &&
+                        it.offset + it.size > foot - buttonHeight
+                }
+            }
+        }
+    return overlaps
+}
+
 /** The threads that the coordinator suggested at this place of the chat. */
 @Composable
 internal fun SuggestionCard(row: ConversationRow) {
@@ -80,14 +97,14 @@ internal fun SuggestionCard(row: ConversationRow) {
     val later = row.later ?: LaterCards()
     val threads = remember(row.item) { row.suggested.distinctBy { it.id } }
     val faces =
-        remember(suggestions, threads, later) {
+        remember(suggestions, threads, later, card, since) {
             threads.map { thread ->
                 derivedStateOf { suggestions.face(thread, card, later, since) }
             }
         }
     val rest = remember(suggestions, card) { suggestions.rest(card) }
     val height = remember { intArrayOf(0) }
-    var kept by remember { mutableIntStateOf(0) }
+    var kept by remember(threads, later.taken) { mutableIntStateOf(0) }
     rest.Settles()
     Box(
         Modifier.fillMaxWidth()
@@ -109,9 +126,8 @@ internal fun SuggestionCard(row: ConversationRow) {
         ) {
             OnBox {
                 CardContent(suggestions, threads, faces, rest) { ids ->
-                    // What is below stays where it is when the button for all goes away.
                     kept = height[0]
-                    suggestions.acts.start(suggestions.mission, ids)
+                    suggestions.start(ids)
                 }
             }
         }
@@ -154,7 +170,7 @@ private fun CardContent(
             }
         }
         Column(Modifier.fillMaxWidth().padding(horizontal = cardSide)) {
-            UnderRows(suggestions, threads, faces, shown.size < threads.size)
+            UnderRows(suggestions, threads, faces, shown)
             if (rest.guard.covered) MessageLine(COVERS_CARD)
             StartAll(suggestions, threads, faces, Modifier.align(Alignment.End), start)
         }
@@ -167,30 +183,25 @@ private fun UnderRows(
     suggestions: ChatSuggestions,
     threads: List<ThreadMention>,
     faces: List<State<SuggestionFace>>,
-    lost: Boolean,
+    shown: List<Int>,
 ) {
     val startable by remember(faces) { derivedStateOf { faces.any { it.value.stand.startable } } }
-    if (lost)
+    if (shown.size < threads.size)
         Text(
             if (startable) NEWER_HAS_OTHERS else NEWER_HAS_ALL,
             Modifier.padding(vertical = 8.dp).testTag("suggestions-replaced"),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = quietText,
         )
-    val ids = remember(threads) { threads.map { it.id } }
-    for (failure in suggestions.acts.failuresOf(ids)) key(failure) {
+    val here = remember(threads, shown) { shown.map { threads[it].id } }
+    for (failure in suggestions.acts.failuresOf(here)) key(failure) {
         SuggestionProblem(suggestions, failure, named = threads.size > 1) { id ->
-            faces[ids.indexOf(id)].value.title
+            faces[shown[here.indexOf(id)]].value.title
         }
     }
-    val waits by remember(faces) { derivedStateOf { faces.any { it.value.stand.waits } } }
-    if (suggestions.paused && suggestions.starts && waits)
-        ProjectPausedNote(suggestions.machine, suggestions.mission, suggestions.connected)
+    if (suggestions.paused && suggestions.starts)
+        ProjectPausedNote(suggestions.machine, suggestions.mission)
 }
-
-/** Whether something could be done to it, were the project not paused. */
-private val SuggestionStand.waits
-    get() = startable || this == SuggestionStand.IN_LINE || this == SuggestionStand.PUT_AWAY
 
 /** Why something the person pressed had no effect. It comes into view and can be dismissed. */
 @Composable
@@ -229,7 +240,7 @@ private fun StartAll(
     val startable by
         remember(faces) {
             derivedStateOf {
-                threads.indices.filter { faces[it].value.stand.startable }.map { threads[it].id }
+                threads.indices.filter { faces[it].value.ready }.map { threads[it].id }
             }
         }
     if (startable.size < 2 || !suggestions.starts) return
@@ -243,6 +254,9 @@ private fun StartAll(
         start(startable)
     }
 }
+
+private val SuggestionFace.ready
+    get() = stand.startable && act == null
 
 private val SuggestionStand.opensTask
     get() =
@@ -331,7 +345,7 @@ private fun SuggestionRow(
                     customActions =
                         listOf(
                             CustomAccessibilityAction("Put away") {
-                                suggestions.acts.putAway(suggestions.mission, thread.id, true)
+                                suggestions.putAway(thread.id, true)
                                 true
                             }
                         )
@@ -412,10 +426,9 @@ private fun SuggestionEnd(
                     enabled = suggestions.canPutAway && face.act == null,
                     look = Look.TONAL,
                 ) {
-                    suggestions.acts.putAway(suggestions.mission, id, false)
+                    suggestions.putAway(id, false)
                 }
         SuggestionStand.STARTING ->
-            // A second press at this place is meant for the button that stood here.
             InPlaceOfStart(Modifier.pointerInput(Unit) { detectTapGestures {} }) {
                 ThreadSign(
                     ThreadState.WORKING,
@@ -444,11 +457,18 @@ private const val START_ONE = "Start"
 
 @Composable
 private fun InPlaceOfStart(modifier: Modifier = Modifier, sign: @Composable () -> Unit) =
-    Box(modifier, Alignment.Center) {
-        Box(Modifier.alpha(0f).clearAndSetSemantics {}) {
+    Layout(
+        {
             Action(START_ONE, "", enabled = false, look = Look.TONAL) {}
+            Box { sign() }
+        },
+        modifier,
+    ) { (action, icon), constraints ->
+        val place = action.measure(constraints)
+        val mark = icon.measure(constraints)
+        layout(place.width, place.height) {
+            mark.placeRelative((place.width - mark.width) / 2, (place.height - mark.height) / 2)
         }
-        sign()
     }
 
 /** Puts the [end] at the end of the [words], or under them where these would get too narrow. */
@@ -468,7 +488,9 @@ private fun BesideOrUnder(
         val width = constraints.maxWidth
         val placedEnd = button.measure(Constraints(maxWidth = width))
         val taken = if (placedEnd.width == 0) 0 else placedEnd.width + 12.dp.roundToPx()
-        val under = taken > 0 && width - taken < (wordsWidth * fontScale).roundToPx()
+        val under =
+            taken > 0 &&
+                (fontScale > LARGE_TEXT || width - taken < (wordsWidth * fontScale).roundToPx())
         val placedWords = text.measure(Constraints(maxWidth = if (under) width else width - taken))
         val content =
             if (under) placedWords.height + placedEnd.height

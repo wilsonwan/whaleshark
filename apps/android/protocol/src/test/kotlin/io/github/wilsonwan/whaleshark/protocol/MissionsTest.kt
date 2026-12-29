@@ -589,6 +589,8 @@ class MissionsTest {
             detail(whole.with("parts", JsonArray(listOf(part)))).parts.single().detail
         assertEquals(sent.str("detail"), read(sent))
         assertEquals("One\n  two", read(sent.with("detail", JsonPrimitive("One\n  two"))))
+        val long = "🌱".repeat(4_000)
+        assertEquals(long, read(sent.with("detail", JsonPrimitive(long))))
         assertEquals("", read(sent.with("detail", JsonPrimitive(""))))
         assertEquals("", read(JsonObject(sent - "detail")))
     }

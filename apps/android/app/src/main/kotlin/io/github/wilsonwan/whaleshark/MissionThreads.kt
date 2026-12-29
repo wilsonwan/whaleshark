@@ -228,12 +228,17 @@ internal fun MissionDetail.partsAsked(directory: DirectorySnapshot): Map<String,
 internal fun missionThreads(detail: MissionDetail, directory: DirectorySnapshot): MissionThreads {
     val mission = detail.mission.id
     val byPart = HashMap<String?, MutableList<ThreadSession>>()
+    val parts = detail.parts.mapTo(HashSet()) { it.id }
+    val putAway = mutableListOf<MissionThread>()
     for (entity in directory.entities.values) {
+        val thread = entity.data as? EntityData.MissionThread
+        if (thread != null && thread.isPutAwayFrom(mission) && entity.id !in parts)
+            putAway +=
+                MissionThread(thread.part(entity.id), null, null, emptyList(), emptyList(), thread)
         val session = entity.data as? EntityData.Session ?: continue
         val of = session.mission?.takeIf { it.id == mission } ?: continue
         byPart.getOrPut(of.part) { mutableListOf() } += ThreadSession(entity.id, session)
     }
-    val parts = detail.parts.mapTo(HashSet()) { it.id }
     val partOf = HashMap<String, String>()
     val cutOff = directory.mission(mission)?.cutOff.orEmpty()
     for (part in detail.parts) {
@@ -258,12 +263,6 @@ internal fun missionThreads(detail: MissionDetail, directory: DirectorySnapshot)
                 own in cutOff,
             )
         }
-    val putAway =
-        directory.entities.values.mapNotNull { entity ->
-            val thread = entity.data as? EntityData.MissionThread
-            if (thread?.isPutAwayFrom(mission) != true || entity.id in parts) null
-            else MissionThread(thread.part(entity.id), null, null, emptyList(), emptyList(), thread)
-        }
     val others =
         byPart
             .filterKeys { it !in parts }
@@ -271,7 +270,7 @@ internal fun missionThreads(detail: MissionDetail, directory: DirectorySnapshot)
             .sortedWith(oldestFirst)
     val coordinator = directory.mission(mission)?.session ?: detail.mission.session
     return MissionThreads(
-        threads + putAway,
+        if (putAway.isEmpty()) threads else threads + putAway,
         others.find { it.id == coordinator },
         others.filter { it.id != coordinator },
         asks[null].orEmpty(),

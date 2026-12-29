@@ -72,6 +72,12 @@ class SuggestionRowsTest {
         assertEquals(SuggestionStand.GONE, none.stands(read = true))
         assertEquals(SuggestionStand.SUGGESTED, none.stands(part = part(PartState.NEXT)))
         assertEquals(SuggestionStand.STARTED, none.stands(part = part(PartState.WORKING, "one")))
+        assertEquals(
+            "the plan already lists the session while the directory is catching up",
+            SuggestionStand.STARTED,
+            thread(MissionThreadState.SUGGESTED)
+                .stands(starts = true, part = part(PartState.WORKING, "one")),
+        )
         assertEquals(SuggestionStand.RESOLVED, none.stands(part = part(PartState.DONE)))
     }
 

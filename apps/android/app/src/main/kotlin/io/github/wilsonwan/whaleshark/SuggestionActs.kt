@@ -11,6 +11,7 @@ import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.Entity
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
+import io.github.wilsonwan.whaleshark.protocol.MISSION_PAUSE
 import io.github.wilsonwan.whaleshark.protocol.MISSION_SUGGESTIONS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_EDITS
 import io.github.wilsonwan.whaleshark.protocol.MissionThreadState
@@ -19,19 +20,19 @@ import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.protocol.ThreadSuggestion
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.transformLatest
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** The server lists a thread as waiting for a moment also when there is room for it. */
 private const val LINE_SETTLES = 400L
 
-/** After an answer, the directory says how a thread stands well before this. */
-private const val DIRECTORY_FOLLOWS = 5_000L
 private const val START_TAKES = 120_000L
 private const val OUTCOME_STAYS = 4_000L
 
@@ -45,22 +46,43 @@ internal enum class SuggestionAct {
 /** Why something the person did to the [threads] had no effect. */
 @Immutable internal class SuggestionFailure(val threads: Set<String>, val words: String)
 
+@Immutable
+internal class SuggestionNotice(val place: String, val threads: List<String>, val words: String)
+
+/** The call while it is on its way, then its answer until the directory catches up. */
+@Immutable
+internal data class SuggestionProgress(
+    val act: SuggestionAct? = null,
+    val answer: MissionThreadState? = null,
+    val starting: Boolean = false,
+)
+
 private class SuggestionPress(val act: SuggestionAct, val seq: Long?) {
     var answer by mutableStateOf<MissionThreadState?>(null)
     var settled by mutableStateOf(false)
 
-    /** Whether the directory, which says [now] of the thread, shows what came of it. */
     fun isOver(now: Entity?): Boolean {
         val answer = answer ?: return false
-        if (act == SuggestionAct.CHANGE || answer == MissionThreadState.SUGGESTED) return true
-        if (now == null || now.seq == seq) return false
+        if (now == null) return seq != null
+        if (now.seq == seq) return false
         val thread = now.data as? EntityData.MissionThread ?: return false
         return when {
             act != SuggestionAct.START -> true
+            thread.session != null -> true
             thread.state == MissionThreadState.QUEUED -> settled || thread.suggestion.isStarting
             else ->
-                thread.state != MissionThreadState.SUGGESTED || thread.suggestion?.failed == true
+                thread.state != MissionThreadState.SUGGESTED ||
+                    thread.suggestion?.failed == true ||
+                    answer == MissionThreadState.SUGGESTED
         }
+    }
+
+    fun progress(now: Entity?): SuggestionProgress {
+        if (answer != null && (settled || answer != MissionThreadState.QUEUED))
+            return SuggestionProgress(answer = answer)
+        val thread = now?.data as? EntityData.MissionThread
+        val failed = now?.seq != seq && thread?.suggestion?.failed == true
+        return SuggestionProgress(act, starting = act == SuggestionAct.START && !failed)
     }
 }
 
@@ -78,6 +100,47 @@ internal class SuggestionActs(private val machine: MachineSessions) {
     private val presses = mutableStateMapOf<String, SuggestionPress>()
     private val failures = mutableStateListOf<SuggestionFailure>()
     private val started = mutableSetOf<String>()
+    private val resumes = mutableStateMapOf<String, String?>()
+    private val watching = mutableMapOf<String, Job>()
+    private val notices = mutableStateListOf<SuggestionNotice>()
+
+    var directory by mutableStateOf(machine.shownDirectory())
+        private set
+
+    var connected by mutableStateOf(machine.connection != null)
+        private set
+
+    fun observe() {
+        val next = machine.shownDirectory()
+        val changed = next.cursor != null && directory.cursor?.epoch != next.cursor?.epoch
+        directory = next
+        connected = machine.connection != null
+        if (!connected || next.cursor == null) return
+        for (id in resumes.toMap().keys) if (next.mission(id)?.pausedAt == null) resumes.remove(id)
+        for ((id, press) in presses.toMap()) if (
+            press.answer != null && (changed || press.isOver(next.threadEntity(id)))
+        )
+            presses.remove(id)
+    }
+
+    fun resuming(mission: String) = resumes.containsKey(mission) && resumes[mission] == null
+
+    fun resumeFailure(mission: String) = resumes[mission]
+
+    fun resume(mission: String) {
+        val connection = machine.connection ?: return
+        if (MISSION_PAUSE !in connection.features || resuming(mission)) return
+        val paused = machine.shownDirectory().mission(mission)?.pausedAt ?: return
+        resumes[mission] = null
+        machine.scope.launch {
+            val result = machine.actions.missions(connection, Missions.pause(mission, false))
+            if (
+                result is SessionResult.Failure &&
+                    machine.shownDirectory().mission(mission)?.pausedAt == paused
+            )
+                resumes[mission] = result.missionMessage()
+        }
+    }
 
     /**
      * The tasks that are open, by the page. A turn of the phone may put a page elsewhere in the
@@ -85,36 +148,45 @@ internal class SuggestionActs(private val machine: MachineSessions) {
      */
     val reading = mutableStateMapOf<String, OpenTask>()
 
-    /** What came of the last press, for a screen reader, while it is new. */
-    var outcome by mutableStateOf<String?>(null)
-        private set
+    fun outcomes(place: String) = notices.filter { it.place == place }
 
-    /** What is on its way for a thread, of which the directory says [now]. */
-    fun onItsWay(thread: String, now: Entity?): SuggestionAct? =
-        presses[thread]?.takeUnless { it.isOver(now) }?.act
+    fun progress(thread: String): SuggestionProgress? =
+        presses[thread]?.progress(directory.threadEntity(thread))
 
     fun failuresOf(threads: Collection<String>) = failures.filter { failure ->
         failure.threads.any(threads::contains)
     }
 
     /** Whether the thread was started here, so that the person expects the line that says so. */
-    fun startedHere(thread: String) = thread in started
+    fun startedHere(thread: String) =
+        thread in started || presses[thread]?.act == SuggestionAct.START
 
     fun dismiss(failure: SuggestionFailure) {
         failures.remove(failure)
     }
 
-    /** Forgets what failed before for the [threads]. */
-    fun forget(threads: Collection<String>) {
+    private fun forget(threads: Collection<String>) {
+        for (thread in threads) watching.remove(thread)?.cancel()
+        notices.removeAll { notice -> notice.threads.any(threads::contains) }
         failures.removeAll { failure -> failure.threads.any(threads::contains) }
     }
 
     /** Starts those of the [threads] that are not on their way yet, with one call. */
-    fun start(mission: String, threads: List<String>, done: () -> Unit = {}) {
-        val directory = machine.link.directory.snapshot.value
-        val free = threads.filter { onItsWay(it, directory.threadEntity(it)) == null }
+    fun start(mission: String, threads: List<String>, place: String, done: () -> Unit = {}) {
+        val current = machine.shownDirectory()
+        val parts = machine.missions.desk(mission).detail?.parts.orEmpty()
+        val free =
+            threads.distinct().filter { thread ->
+                val progress = progress(thread)
+                val listed = current.threadOf(mission, thread)
+                val part = parts.find { it.id == thread }
+                progress?.act == null &&
+                    suggestionStand(listed, part = part, answer = progress?.answer).startable
+            }
         if (free.isEmpty()) return
+        val before = free.associateWith { current.threadEntity(it)?.seq }
         send(
+            mission,
             free,
             SuggestionAct.START,
             MISSION_SUGGESTIONS,
@@ -122,7 +194,7 @@ internal class SuggestionActs(private val machine: MachineSessions) {
             { answer -> answer.associate { it.id to it.state } },
         ) {
             started += free
-            tell(mission, free)
+            tell(mission, free, before, place)
             done()
         }
     }
@@ -140,6 +212,7 @@ internal class SuggestionActs(private val machine: MachineSessions) {
         saved: () -> Unit,
     ) =
         send(
+            mission,
             listOf(thread),
             SuggestionAct.CHANGE,
             MISSION_SUGGESTIONS,
@@ -148,18 +221,26 @@ internal class SuggestionActs(private val machine: MachineSessions) {
             done = saved,
         )
 
-    fun putAway(mission: String, thread: String, away: Boolean) =
+    fun putAway(mission: String, thread: String, away: Boolean, place: String) =
         send(
+            mission,
             listOf(thread),
             if (away) SuggestionAct.PUT_AWAY else SuggestionAct.BRING_BACK,
             MISSION_THREAD_EDITS,
             Missions.dismissThread(mission, thread, away),
+            {
+                mapOf(
+                    thread to
+                        if (away) MissionThreadState.ARCHIVED else MissionThreadState.SUGGESTED
+                )
+            },
         ) {
             val name = machine.shownDirectory().nameOf(thread)
-            say(if (away) "Put away $name" else "Brought back $name")
+            say(place, listOf(thread), if (away) "Put away $name" else "Brought back $name")
         }
 
     private fun <T> send(
+        mission: String,
         threads: List<String>,
         act: SuggestionAct,
         feature: String,
@@ -168,33 +249,56 @@ internal class SuggestionActs(private val machine: MachineSessions) {
         conflict: (() -> Unit)? = null,
         done: () -> Unit,
     ) {
-        val connection = machine.connection ?: return
-        val directory = machine.link.directory.snapshot.value
-        if (threads.any { onItsWay(it, directory.threadEntity(it)) != null }) return
+        val connection = machine.connection
+        val current = machine.link.directory.snapshot.value
+        val project = current.mission(mission)
+        if (threads.any { progress(it)?.act != null }) return
         forget(threads)
-        if (feature !in connection.features) {
+        if (connection == null || project == null) {
+            failures += SuggestionFailure(threads.toSet(), "Not connected.")
+            return
+        }
+        if (MISSION_SUGGESTIONS !in connection.features || feature !in connection.features) {
             failures += SuggestionFailure(threads.toSet(), MISSIONS_UPDATE)
             return
         }
-        val own = threads.associateWith { SuggestionPress(act, directory.threadEntity(it)?.seq) }
+        if (project.pausedAt != null || project.archivedAt != null) return
+        val own = threads.associateWith { SuggestionPress(act, current.threadEntity(it)?.seq) }
         presses += own
         machine.scope.launch {
             when (val result = machine.actions.missions(connection, call)) {
                 is SessionResult.Success -> {
-                    val now = states(result.value)
-                    for ((thread, press) in own) press.answer =
-                        now[thread] ?: MissionThreadState.IDLE
+                    if (act == SuggestionAct.CHANGE) end(own)
+                    else {
+                        val now = states(result.value)
+                        for ((thread, press) in own) {
+                            val state = now[thread]
+                            if (state != null) press.answer = state
+                            else {
+                                presses.remove(thread)
+                                failures += SuggestionFailure(setOf(thread), MISSION_LOST)
+                            }
+                        }
+                    }
+                    observe()
+                    if (act == SuggestionAct.START && own.values.all { it.answer == null })
+                        return@launch
                     done()
-                    delay(LINE_SETTLES)
-                    for (press in own.values) press.settled = true
-                    delay(DIRECTORY_FOLLOWS)
-                    end(own)
+                    if (act == SuggestionAct.START) {
+                        delay(LINE_SETTLES)
+                        for (press in own.values) press.settled = true
+                        observe()
+                    }
                 }
                 is SessionResult.Failure -> {
                     end(own)
                     if (conflict != null && result.code == "conflict" && !result.replyLost)
                         conflict()
-                    else failures += SuggestionFailure(threads.toSet(), result.missionMessage())
+                    else {
+                        val reason =
+                            if (result.replyLost) result.missionMessage() else result.message
+                        failures += SuggestionFailure(threads.toSet(), reason)
+                    }
                 }
             }
         }
@@ -205,28 +309,40 @@ internal class SuggestionActs(private val machine: MachineSessions) {
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private fun tell(mission: String, threads: List<String>) {
-        machine.scope.launch {
-            val words =
-                withTimeoutOrNull(START_TAKES) {
-                    machine.link.directory.snapshot
-                        .map { it.outcomeOf(mission, threads) }
-                        .distinctUntilChanged()
-                        .transformLatest { words ->
-                            delay(LINE_SETTLES)
-                            if (words != null) emit(words)
+    private fun tell(
+        mission: String,
+        threads: List<String>,
+        before: Map<String, Long?>,
+        place: String,
+    ) {
+        val report =
+            machine.scope.launch {
+                try {
+                    val words =
+                        withTimeoutOrNull(START_TAKES) {
+                            machine.link.directory.snapshot
+                                .map { it.outcomeOf(mission, threads, before) }
+                                .distinctUntilChanged()
+                                .transformLatest { words ->
+                                    delay(LINE_SETTLES)
+                                    if (words != null) emit(words)
+                                }
+                                .first()
                         }
-                        .first()
+                    if (words != null) say(place, threads, words)
+                } finally {
+                    for (thread in threads) watching.remove(thread, coroutineContext.job)
                 }
-            if (words != null) say(words)
-        }
+            }
+        for (thread in threads) watching[thread] = report
     }
 
-    private fun say(words: String) {
-        outcome = words
+    private fun say(place: String, threads: List<String>, words: String) {
+        val notice = SuggestionNotice(place, threads, words)
+        notices += notice
         machine.scope.launch {
             delay(OUTCOME_STAYS)
-            if (outcome === words) outcome = null
+            notices -= notice
         }
     }
 }
@@ -235,8 +351,15 @@ private fun DirectorySnapshot.nameOf(thread: String) =
     revealHidden(missionThread(thread)?.title.orEmpty().oneLine()).text.ifBlank { "The thread" }
 
 /** What came of starting the [threads], or null while one is still being started. */
-private fun DirectorySnapshot.outcomeOf(mission: String, threads: List<String>): String? {
-    val now = threads.map { it to (threadOf(mission, it) ?: return null) }
+private fun DirectorySnapshot.outcomeOf(
+    mission: String,
+    threads: List<String>,
+    before: Map<String, Long?>,
+): String? {
+    val now = threads.map {
+        if (threadEntity(it)?.seq == before[it]) return null
+        it to (threadOf(mission, it) ?: return null)
+    }
     val waits = now.filter { (_, thread) -> thread.waitsForRoom }
     val failed = now.filter { (_, thread) -> thread.suggestion?.failed == true }
     val begun = now.filter { (_, thread) -> thread.session != null }
@@ -254,7 +377,7 @@ private fun DirectorySnapshot.outcomeOf(mission: String, threads: List<String>):
                     "${names(waits)} ${if (waits.size == 1) "starts" else "start"} when there is room"
                 )
             if (failed.isNotEmpty()) add("Could not start ${names(failed)}")
-            failed.singleOrNull()?.let { (_, thread) -> add(thread.about) }
+            failed.singleOrNull()?.let { (_, thread) -> add(revealHidden(thread.about).text) }
         }
         .filter { it.isNotBlank() }
         .joinToString(". ")

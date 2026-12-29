@@ -142,8 +142,13 @@ internal fun List<ConversationRow>.withThreadLines(
         val threads = row.threads
         when {
             threads != null -> {
-                val named = cards[before].orEmpty().flatMap { it.suggested }.map { it.id }
-                val underCard = threads.act == STARTED && threads.threads.any { it.id in named }
+                val underCard =
+                    threads.act == STARTED &&
+                        cards[before].orEmpty().any { card ->
+                            card.suggested.any { named ->
+                                threads.threads.any { it.id == named.id }
+                            }
+                        }
                 val around =
                     Around(
                         before.takeUnless { underCard },
@@ -152,10 +157,9 @@ internal fun List<ConversationRow>.withThreadLines(
                         answersNews,
                     )
                 val place = places[threads.act]?.invoke(around)
-                if (turns[index] != null && place != null) {
+                if (turns[index] != null && place != null && place.sentence >= first) {
                     moved += index
-                    if (place.sentence < first) Unit
-                    else if (row.suggests)
+                    if (row.suggests)
                         cards.getOrPut(place.sentence, ::mutableListOf) += row.asCard(moved = true)
                     else
                         (if (place.below) below else above)

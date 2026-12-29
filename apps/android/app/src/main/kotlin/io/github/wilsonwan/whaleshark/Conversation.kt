@@ -931,12 +931,14 @@ internal fun Conversation(
             !state.detached &&
                 (lastCard != null && (near || showsLastCard) ||
                     near && rows.lastOrNull()?.part == RowPart.SUGGESTED)
+        val overCard = suggestions != null && list.suggestionAtFoot(threshold)
         Row(
-            Modifier.align(Alignment.BottomEnd).padding(horizontal = 16.dp, vertical = 12.dp),
+            Modifier.align(if (overCard) Alignment.BottomStart else Alignment.BottomEnd)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             Arrangement.spacedBy(8.dp),
         ) {
-            if (toOwn != null && !endsWithCard) OwnMessageButton(toOwn)
-            if (state.detached || !near && !returning) {
+            if (toOwn != null && !endsWithCard && !overCard) OwnMessageButton(toOwn)
+            if (state.detached || !near && !returning && !overCard) {
                 val fresh = if (state.detached) 0L else (state.appended - seen).coerceAtLeast(0)
                 JumpButton(fresh, enabled = !state.detached || connected) { jumpToLatest() }
             }

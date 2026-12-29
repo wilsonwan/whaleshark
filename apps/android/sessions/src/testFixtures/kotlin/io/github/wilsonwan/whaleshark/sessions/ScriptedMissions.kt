@@ -165,13 +165,13 @@ class ScriptedMissions {
         needsYou: Int = asks.size,
         newDecisions: Int = 0,
         archivedAt: Long? = null,
+        pausedAt: Long? = null,
         createdAt: Long = ++clock,
         notify: String? = "coordinator-and-needs-you",
         color: String? = null,
         standIn: List<String> = emptyList(),
         opening: String? = null,
         projectMessages: Boolean? = null,
-        pausedAt: Long? = null,
     ): JsonObject {
         val id = id(name)
         val updatedAt = ++clock
@@ -195,11 +195,11 @@ class ScriptedMissions {
                 put("createdAt", createdAt)
                 put("updatedAt", updatedAt)
                 put("archivedAt", archivedAt)
+                if (pausedAt != null) put("pausedAt", pausedAt)
                 if (notify != null) put("notify", notify)
                 if (standIn.isNotEmpty()) putJsonArray("standIn") { standIn.forEach(::add) }
                 if (opening != null) put("opening", opening)
                 if (projectMessages != null) put("projectMessages", projectMessages)
-                if (pausedAt != null) put("pausedAt", pausedAt)
             }
             put("parts", JsonArray(parts))
             put("decisions", JsonArray(decisions))

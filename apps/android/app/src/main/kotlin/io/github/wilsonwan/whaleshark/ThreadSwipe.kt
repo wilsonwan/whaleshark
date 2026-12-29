@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -20,7 +21,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.selected
-import io.github.wilsonwan.whaleshark.protocol.ThreadMention
 
 /** What the row of a thread shows and offers. A row is drawn again only when this changes. */
 @Immutable
@@ -30,8 +30,6 @@ internal data class ThreadFacts(
     val opens: String?,
     /** Whether its conversation is open beside the list. */
     val isOpen: Boolean,
-    /** The thread while it has not started, for its task that a press opens. */
-    val planned: ThreadMention?,
     val title: String,
     val state: ThreadState,
     val unread: Boolean,
@@ -46,6 +44,7 @@ internal data class ThreadFacts(
     val held: Boolean,
     val hasMenu: Boolean,
     val connected: Boolean,
+    val readsTask: Boolean,
 ) {
     /** What a swipe to the left opens. No swipe does anything by itself. */
     val sides
@@ -68,9 +67,6 @@ internal fun MissionView.facts(thread: MissionThread): ThreadFacts {
         thread.id,
         thread.own?.takeIf { session(it) != null },
         thread.own != null && thread.own == doors.pane?.session,
-        ThreadMention(thread.id, null, thread.title, thread.about).takeIf {
-            suggestions?.starts == true && thread.isNotStarted
-        },
         thread.title,
         thread.state,
         thread.unread,
@@ -84,6 +80,7 @@ internal fun MissionView.facts(thread: MissionThread): ThreadFacts {
         stands.hold != null,
         sessions.hasThreadMenu(stands),
         source.connected != null,
+        thread.isNotStarted && suggestions?.starts == true,
     )
 }
 
@@ -92,7 +89,7 @@ internal fun MissionView.facts(thread: MissionThread): ThreadFacts {
 internal class ThreadRowActs(
     val swipes: Swipes,
     val open: (session: String) -> Unit,
-    val read: (ThreadMention) -> Unit,
+    val read: (ThreadFacts) -> Unit,
     val choose: (thread: String, ThreadAct) -> Unit,
     val showMenu: (thread: String) -> Unit,
 )
@@ -104,7 +101,7 @@ internal fun rememberThreadRowActs(
     list: LazyListState,
     menu: ThreadMenuPlace,
     open: (session: String) -> Unit,
-    read: (ThreadMention) -> Unit,
+    read: (ThreadFacts) -> Unit,
 ): ThreadRowActs {
     val swipes = rememberSwipes(list)
     val opens by rememberUpdatedState(open)
@@ -167,25 +164,21 @@ internal fun ThreadSwipe(
         },
     ) { openedOr ->
         val session = facts.opens
-        val planned = facts.planned
         val presses =
-            if (session == null && planned == null && !facts.hasMenu) Modifier
+            if (facts.readsTask)
+                Modifier.clickable(role = Role.Button, onClickLabel = "Read the task") {
+                    openedOr { acts.read(facts) }
+                }
+            else if (session == null && !facts.hasMenu) Modifier
             else
                 Modifier.combinedClickable(
                     role = Role.Button,
-                    onClickLabel = "Read the task".takeIf { planned != null },
                     onLongClickLabel = OPEN_THREAD_MENU.takeIf { facts.hasMenu },
                     // Without an action, a hold would open the thread like a press.
                     onLongClick = { if (facts.hasMenu) acts.showMenu(id) },
                     hapticFeedbackEnabled = facts.hasMenu,
                     onClick = {
-                        openedOr {
-                            when {
-                                planned != null -> acts.read(planned)
-                                session != null -> acts.open(session)
-                                else -> acts.showMenu(id)
-                            }
-                        }
+                        openedOr { if (session != null) acts.open(session) else acts.showMenu(id) }
                     },
                 )
         row(

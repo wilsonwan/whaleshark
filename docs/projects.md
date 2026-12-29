@@ -327,29 +327,32 @@ before stays above. A new thread starts only when you ask for something else or 
 
 ### Suggested threads on your phone
 
-When the coordinator suggests threads, a card with all of them stands below its message in the chat.
-Each row has the name and one line about the work. Nothing starts until you press something.
+Ask the coordinator to suggest a few things first. A **Suggested threads** card appears below its
+message. Nothing starts by itself.
 
-- **Start** lets an agent begin with that thread. The card stays open, so you can start the next one.
-  The button for all, such as **Start 3 threads**, starts everything on the card that can still start.
-- Press the row itself to read the whole task. **Change the task** lets you write it differently
-  before an agent gets it. **Save** keeps your words for later, and **Start** saves them and begins. If
-  the task was changed elsewhere in the meantime, you choose between the two. A task can have up to
-  4,000 characters.
-- **Put away** in the same sheet removes a suggestion that you do not want. **Bring back** undoes it.
+- Press a row to read or copy the whole task. **Change the task** lets you edit it before the agent
+  gets it. **Save** keeps up to 4,000 characters for later. **Start** saves your changes first. If
+  someone else changed the task too, choose **Take the other one** or **Keep mine**.
+- Press **Start** beside a name to start that thread. **Start 3 threads** starts all three in one
+  go. If you start one first, the button says **Start 2 threads**. It goes away when only one is
+  left. You stay in the chat. Once a row has a tick, press it to open the thread.
+- Press **Put away** in the task sheet to set a suggestion aside. **Bring back** undoes this in
+  the same sheet or on the card.
 
-The row then shows how it goes on. A thread for which there is no room yet "Starts when there is
-room", and you can still put it away. A thread that could not start says why and has **Try again**.
-Once it has started, the row has a tick, and a press opens the thread.
+If all the agents are busy, the row says "Starts when there is room". You can still put it away
+while it waits. If a thread could not start, its row tells you why and offers **Try again**.
 
-When the coordinator suggests a thread again, it moves to the newer card. The older card says so, and
-keeps only what is not on the newer one.
+When the coordinator suggests a thread again, it moves to the newest card. The older card keeps the
+threads you started. If there is nothing left to start there, it says "Replaced by a newer card
+below."
 
-While the project is paused, nothing on the card can start. Press **Resume** on it to go on.
+For suggestions without a card and threads the coordinator has only planned, open **Overview**,
+then **Threads**, and look under **Suggested**. Threads waiting for room are under **Working**.
+Open **Archived** to find suggestions you put away. Bring one back to read its task.
 
-All suggestions also stand in the **Overview** under **Suggested**, and the ones you put away under
-**Archived**. Press one there to open the same sheet. With an older Whaleshark on the computer, the
-card has no buttons. Tell the coordinator in the chat what to start, or update the computer.
+While the project is paused, you can read tasks. Press **Resume** on the card or in the sheet to
+start, edit or put suggestions away again. With an older server the card has no buttons. You can
+still tell the coordinator in the chat what to start.
 
 ### When you hear about finished threads
 
@@ -426,10 +429,11 @@ part with the session that works on it. The threads stand in groups, by what eac
 - **Resolved** and **Archived**: finished work, and work that was put away, also suggestions. Both are
   folded at first.
 
-Press a thread to open its session, and the name of a group to fold or open it. A group that you fold
-stays folded in that project, on this phone. **Resolved** and **Archived** are folded again each time
-the app starts. **Go back** from a session leads to where you opened it: the overview, the chat or
-the search. To pin, rename or resolve a thread, swipe its row to the left or hold it. See
+Press a thread that has started to open its session, or a suggestion to read its task. Press the name
+of a group to fold or open it. A group that you fold stays folded in that project, on this phone.
+**Resolved** and **Archived** are folded again each time the app starts. **Go back** from a session
+leads to the overview, the chat or the search where you opened it. To pin, rename or resolve a
+thread that has started, swipe its row to the left or hold it. See
 [the menu of a thread](#the-menu-of-a-thread).
 
 On a tablet, or a phone that folds open, the overview can stand beside the chat. Press **Overview**
@@ -1038,8 +1042,8 @@ After that, up to two lines stand above the message box of the chat:
   **Go on** to tell it now, or write to it, which takes the reports along. This line also comes when
   you stopped the coordinator yourself.
 
-On your phone you cannot pause a project yet. When one is paused, **Resume** on a
-[card of suggested threads](#suggested-threads-on-your-phone) lets it go on.
+Use the computer to pause a project. On your phone, press **Resume** on a
+[card of suggested threads](#suggested-threads-on-your-phone) or in a suggestion’s task sheet.
 
 ## When it is done
 

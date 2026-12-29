@@ -7,10 +7,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.MISSION_SUGGESTIONS
 import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions
@@ -491,6 +493,29 @@ class MissionsTest : ShellFixture() {
                 "The mail after an order, suggested, Waits for the texts"
             )
             .assertHasNoClickAction()
+    }
+
+    @Test
+    fun aPlannedPartOpensItsTaskWhenTheComputerOffersSuggestions() = runTest {
+        val fake = open {
+            sixPieces()
+            features = features + MISSION_SUGGESTIONS
+        }
+        overview()
+        val row = scrollTo("thread-${id("next")}")
+        val config = row.assertHasClickAction().fetchSemanticsNode().config
+        assertEquals("Read the task", config[SemanticsActions.OnClick].label)
+        assertTrue(config.getOrNull(SemanticsActions.CustomActions).isNullOrEmpty())
+        assertFalse(SemanticsActions.OnLongClick in config)
+        row.performClick()
+        settle()
+        tag("suggestion-sheet").assertExists()
+        compose.onNodeWithText(NO_TASK).assertExists()
+        tag("start-suggestion").assertIsEnabled()
+        tag("put-away").assertDoesNotExist()
+        go("close-suggestion")
+        tag("overview").assertExists()
+        assertTrue(fake.params("missions.startThreads").isEmpty())
     }
 
     @Test

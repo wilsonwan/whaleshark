@@ -209,17 +209,18 @@ private class Spots(
             while (index < rows.size) {
                 while (index < rows.lastIndex && rows[index].part in marks) index++
                 val row = rows[index]
-                val under = rows.endOfSentence(index)
-                val led =
-                    (row.lines.map { it.item } + rows.slice(index + 1..under).map { it.item.id })
-                        .mapNotNull { written[it] }
-                        .minOrNull()
-                val began =
-                    if (row.part == RowPart.NEWS || led == null) row.begins
-                    else minOf(led, row.begins)
+                var began = row.begins
                 if (row.part == RowPart.NEWS) index = rows.endOfNews(index)
-                else if (row.part == RowPart.THREADS && index < rows.lastIndex) index++
-                index = rows.endOfSentence(index)
+                else {
+                    for (line in row.lines) written[line.item]?.let { began = minOf(began, it) }
+                    if (row.part == RowPart.THREADS && index < rows.lastIndex) index++
+                    val end = rows.endOfSentence(index)
+                    for (below in index + 1..end) {
+                        val card = rows[below]
+                        if (card.isMovedCard) began = minOf(began, card.item.time)
+                    }
+                    index = end
+                }
                 while (rows.getOrNull(index + 1)?.part in summaries) index++
                 add(Block(index, began))
                 index++

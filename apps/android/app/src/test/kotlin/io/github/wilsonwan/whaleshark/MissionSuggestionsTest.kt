@@ -1,14 +1,16 @@
 package io.github.wilsonwan.whaleshark
 
+import android.view.MotionEvent
 import androidx.compose.runtime.Composer
 import androidx.compose.runtime.CompositionTracer
 import androidx.compose.runtime.InternalComposeTracingApi
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.protocol.MISSION_PAUSE
 import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_EDITS
 import kotlin.math.abs
 import kotlinx.coroutines.test.runTest
@@ -106,7 +108,9 @@ class MissionSuggestionsTest : SuggestionFixture() {
         assertEquals(listOf(listOf("cart")), fake.starts())
         assertEquals("The cart, Keeps what the person wants to buy., starting", said("cart"))
         tag("start-suggestions").assertTextEquals("Start 2 threads")
-        row("cart").performTouchInput { click(centerRight - Offset(60f, 0f)) }
+        compose.onNodeWithTag("starting-${id("cart")}", useUnmergedTree = true).performTouchInput {
+            click(center)
+        }
         settle()
         gone("suggestion-sheet")
         assertEquals(1, fake.starts().size)
@@ -145,6 +149,45 @@ class MissionSuggestionsTest : SuggestionFixture() {
     }
 
     @Test
+    fun aLateDirectoryNeverPutsTheStartButtonBack() = runTest {
+        val fake = shop()
+        openChat()
+        press(start("cart"))
+        pass(6_000)
+        assertEquals("The cart, Starts when there is room", said("cart"))
+        gone(start("cart"))
+        tag("start-suggestions").assertTextEquals("Start 2 threads")
+        press("start-suggestions")
+        assertEquals(listOf(listOf("cart"), listOf("pay", "mail")), fake.starts())
+        fake.change(listed(cart, why = "There is no room on the disk."))
+        settle()
+        tag(start("cart")).assertTextEquals("Try again").assertIsEnabled()
+    }
+
+    @Test
+    fun aFastFailureIsNeverHiddenBehindALateAnswer() = runTest {
+        val fake = shop()
+        openChat()
+        val held = fake.hold("missions.startThreads")
+        press(start("cart"))
+        fake.change(listed(cart, why = "The folder is gone."))
+        settle()
+        tag(start("cart")).assertTextEquals("Try again").assertIsNotEnabled()
+        tag("start-suggestions").assertTextEquals("Start 2 threads")
+        held.complete(Unit)
+        settle()
+        tag(start("cart")).assertIsEnabled()
+        press(start("cart"))
+        gone(start("cart"))
+        assertEquals(2, fake.starts().size)
+        pass(500)
+        assertNull(outcome())
+        fake.change(listed(cart, "working", session = "one"))
+        pass(500)
+        assertEquals("Started the thread The cart", outcome())
+    }
+
+    @Test
     fun aThreadThatFailsAtOnceCanBeTriedAgain() = runTest {
         val fake = shop()
         openChat()
@@ -169,6 +212,27 @@ class MissionSuggestionsTest : SuggestionFixture() {
         assertEquals(listOf(listOf("cart"), listOf("mail")), fake.starts())
         gone("start-suggestions")
         tag(start("pay")).assertExists()
+    }
+
+    @Test
+    fun twoStartsAreHeardSeparatelyAndOnlyOnThePageThatStartedThem() = runTest {
+        val fake = shop()
+        openChat()
+        press(start("cart"))
+        press(start("pay"))
+        fake.change(listed(cart, "working", session = "one"))
+        fake.change(listed(pay, "queued"))
+        pass(500)
+        val acts = checkNotNull(shell.machines.value).single().sessions!!.suggestions
+        assertTrue(acts.outcomes(chatPlace("another")).isEmpty())
+        assertTrue(acts.outcomes(overviewPlace(id("shop"))).isEmpty())
+        compose.onAllNodesWithTag("suggestion-outcome").assertCountEquals(2)
+        compose.onNodeWithContentDescription("Started the thread The cart").assertExists()
+        compose
+            .onNodeWithContentDescription("The payment page starts when there is room")
+            .assertExists()
+        pass(5000)
+        gone("suggestion-outcome")
     }
 
     @Test
@@ -200,7 +264,7 @@ class MissionSuggestionsTest : SuggestionFixture() {
     fun aRefusedStartSaysWhyAndCanBeRepeated() = runTest {
         val fake = shop()
         openChat()
-        fake.failNext("missions.startThreads", "failed", "The disk is full.")
+        fake.failNext("missions.startThreads", "conflict", "The disk is full.")
         press(start("cart"))
         tag("suggestion-problem").assertExists()
         assertTrue(has("The cart: The disk is full."))
@@ -224,6 +288,7 @@ class MissionSuggestionsTest : SuggestionFixture() {
         fake.drop()
         settle()
         tag("suggestion-problem").assertExists()
+        assertTrue(has(MISSION_LOST))
         tag(start("cart")).assertIsNotEnabled()
         fake.connect()
         settle()
@@ -235,11 +300,44 @@ class MissionSuggestionsTest : SuggestionFixture() {
     fun whatAnotherDeviceStartsIsNoError() = runTest {
         val fake = shop()
         openChat()
-        fake.failNext("missions.startThreads", "conflict", "It is on its way already.")
+        fake.answers("missions.startThreads") {
+            buildJsonObject { put("threads", JsonArray(listOf(answer("cart", "working")))) }
+        }
+        press(start("cart"))
+        assertEquals(listOf(listOf("cart")), fake.starts())
+        assertEquals("The cart, Keeps what the person wants to buy., started", said("cart"))
+        row("cart").assertHasNoClickAction()
         fake.change(listed(cart, "working", session = "one"))
         settle()
         gone("suggestion-problem")
+        row("cart").assertHasClickAction()
         assertEquals("The cart, Keeps what the person wants to buy., started", said("cart"))
+    }
+
+    @Test
+    fun eachRowUsesItsOwnAnswerUntilTheDirectoryArrives() = runTest {
+        val fake = shop()
+        openChat()
+        fake.answers("missions.startThreads") {
+            buildJsonObject {
+                putJsonArray("threads") {
+                    add(answer("cart", "resolved"))
+                    add(answer("pay", "queued"))
+                    add(answer("mail", "idle"))
+                }
+            }
+        }
+        press("start-suggestions")
+        pass(500)
+        assertEquals("The cart, Resolved", said("cart"))
+        assertEquals("The payment page, Starts when there is room", said("pay"))
+        assertTrue(said("mail").endsWith(", started"))
+        gone("start-suggestions")
+        fake.change(listed(cart, "archived", session = "one"))
+        fake.change(listed(pay, "queued", starting = true))
+        settle()
+        assertTrue(said("cart").endsWith(", started"))
+        assertTrue(said("pay").endsWith(", starting"))
     }
 
     @Test
@@ -271,6 +369,49 @@ class MissionSuggestionsTest : SuggestionFixture() {
         settle()
         assertTrue(has(NEWER_HAS_ALL))
         assertEquals("The cart, Keeps what the person wants to buy., started", said("cart"))
+    }
+
+    @Test
+    fun onlyTheNewestCardCanBringASuggestionBack() = runTest {
+        val fake = shop()
+        openChat()
+        fake.publish("chat", say(4, "One more idea."), suggests(5, pay))
+        fake.change(listed(pay, "archived"))
+        settle()
+        find("item-l3")
+        assertTrue(has(NEWER_HAS_OTHERS))
+        val putAway = "bring-back-${id("pay")}"
+        val button = tag(putAway)
+        button.assert(hasAnyAncestor(hasTestTag("item-l5")))
+        button.performScrollTo()
+        settle()
+        press(putAway)
+        assertEquals(JsonPrimitive(false), fake.sent("changeThread").single()["dismissed"])
+        tag(start("pay")).assert(hasAnyAncestor(hasTestTag("item-l5")))
+        fake.change(listed(pay, card = 5))
+        settle()
+        gone(putAway)
+    }
+
+    @Test
+    fun loadingAnOlderPageKeepsAThreadOnlyOnTheLastCard() = runTest {
+        val first = listOf(ask(1, "Plan."), suggests(2, cart, pay), say(3, "Two ideas."))
+        val next = (4..60).map { ask(it, "Message $it") }
+        val fake = shop(first + next + say(61, "Just one now.") + suggests(62, pay))
+        openChat()
+        val store = checkNotNull(shell.machines.value).single().sessions!!.timeline.value!!
+        store.loadOlder()
+        settle()
+        tag("timeline").performScrollToKey("l2")
+        settle()
+        tag(start("cart")).assertIsDisplayed()
+        gone(start("pay"))
+        assertTrue(has(NEWER_HAS_OTHERS))
+        press(start("cart"))
+        assertEquals(listOf(listOf("cart")), fake.starts())
+        tag("timeline").performScrollToKey("l62")
+        settle()
+        tag(start("pay")).assertIsDisplayed()
     }
 
     @Test
@@ -308,6 +449,20 @@ class MissionSuggestionsTest : SuggestionFixture() {
         assertEquals(JsonPrimitive(false), fake.sent("pause").last()["paused"])
         gone("project-paused")
         tag(start("cart")).assertIsEnabled()
+    }
+
+    @Test
+    fun aServerThatDidNotOfferResumeNeverGetsTheCall() = runTest {
+        val fake =
+            shop(prepare = { suggestions(pausedAt = 5, offers = everything - MISSION_PAUSE) })
+        openChat()
+        assertTrue(has("The project is paused."))
+        gone("project-resume")
+        tag(start("cart")).assertIsNotEnabled()
+        press("suggestion-${id("cart")}")
+        gone("project-resume")
+        tag("start-suggestion").assertIsNotEnabled()
+        assertTrue(fake.sent("pause").isEmpty())
     }
 
     @Test
@@ -356,6 +511,16 @@ class MissionSuggestionsTest : SuggestionFixture() {
         gone(start("cart"))
         gone("start-suggestions")
         row("cart").assertHasNoClickAction()
+        val acts = checkNotNull(shell.machines.value).single().sessions!!.suggestions
+        val threads = listOf(id("cart"))
+        acts.start(id("shop"), threads, chatPlace("chat"))
+        assertEquals(MISSIONS_UPDATE, acts.failuresOf(threads).single().words)
+        acts.change(id("shop"), id("cart"), "Write it.", "", { fail() }) { fail() }
+        assertEquals(MISSIONS_UPDATE, acts.failuresOf(threads).single().words)
+        acts.putAway(id("shop"), id("cart"), true, chatPlace("chat"))
+        settle()
+        assertTrue(fake.sent("changeTask").isEmpty())
+        assertTrue(fake.sent("changeThread").isEmpty())
         assertEquals(emptyList<List<String>>(), fake.starts())
     }
 
@@ -468,7 +633,11 @@ class MissionSuggestionsTest : SuggestionFixture() {
         }
         assertEquals("The cart, Starts when there is room", said("cart"))
         assertEquals(1, drawn.count { it == "SuggestionRow" })
-        assertFalse("SuggestionCard" in drawn)
+        for (name in
+            listOf("SuggestionCard", "ConversationItem", "AgentText", "UserText")) assertFalse(
+            "$name in $drawn",
+            name in drawn,
+        )
     }
 
     @Test
@@ -486,12 +655,54 @@ class MissionSuggestionsTest : SuggestionFixture() {
     }
 
     @Test
+    fun aCoveredStartDoesNotSendAnything() = runTest {
+        val fake = shop()
+        openChat()
+        compose.touch(tag(start("cart")), MotionEvent.FLAG_WINDOW_IS_OBSCURED)
+        settle()
+        assertTrue(fake.starts().isEmpty())
+        assertTrue(has("Another app covers this card."))
+        compose.touch(tag(start("cart")), 0)
+        settle()
+        assertEquals(listOf(listOf("cart")), fake.starts())
+    }
+
+    @Test
+    fun enterReadsTheTaskOnTheRowAndStartsOnlyOnTheButton() = runTest {
+        val fake = shop()
+        openChat()
+        row("cart").performSemanticsAction(SemanticsActions.RequestFocus).performKeyInput {
+            pressKey(Key.Enter)
+        }
+        settle()
+        tag("suggestion-sheet").assertExists()
+        assertTrue(fake.starts().isEmpty())
+        press("close-suggestion")
+        tag(start("cart")).performSemanticsAction(SemanticsActions.RequestFocus).performKeyInput {
+            pressKey(Key.Enter)
+        }
+        settle()
+        assertEquals(listOf(listOf("cart")), fake.starts())
+        fake.change(listed(cart, "working", session = "one"))
+        settle()
+        compose.onNodeWithTag("started-${id("cart")}", useUnmergedTree = true).performTouchInput {
+            click(center)
+        }
+        settle()
+        assertTrue(has("Session one"))
+    }
+
+    @Test
     @Config(qualifiers = "w320dp-h640dp")
     fun largeTextOnANarrowScreenPutsTheButtonUnderTheWords() = runTest {
         RuntimeEnvironment.setFontScale(2f)
         shop(listOf(say(2, "Here."), suggests(3, cart, pay)))
         openChat()
         find(card)
+        row("cart").performScrollTo()
+        settle()
+        gone("jump-latest")
+        gone("own-message")
         val row = row("cart").fetchSemanticsNode().boundsInRoot
         val button = tag(start("cart")).fetchSemanticsNode().boundsInRoot
         assertTrue("$button is in the lower half of $row", button.top > row.center.y)

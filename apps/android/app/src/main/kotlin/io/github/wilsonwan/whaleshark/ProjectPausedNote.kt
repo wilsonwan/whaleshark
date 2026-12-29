@@ -7,37 +7,19 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import io.github.wilsonwan.whaleshark.protocol.Missions
-import io.github.wilsonwan.whaleshark.sessions.SessionResult
-import kotlinx.coroutines.launch
+import io.github.wilsonwan.whaleshark.protocol.MISSION_PAUSE
 
 /** Says why nothing goes on in the project [mission], and lets it go on. */
 @Composable
 internal fun ProjectPausedNote(
     machine: MachineSessions,
     mission: String,
-    connected: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    var asks by remember(machine, mission) { mutableStateOf(false) }
-    var failure by remember(machine, mission) { mutableStateOf<String?>(null) }
-    fun resume() {
-        val connection = machine.connection ?: return
-        asks = true
-        failure = null
-        machine.scope.launch {
-            val result = machine.actions.missions(connection, Missions.pause(mission, false))
-            failure = (result as? SessionResult.Failure)?.missionMessage()
-            asks = false
-        }
-    }
+    val acts = machine.suggestions
     Column(modifier.fillMaxWidth().testTag("project-paused")) {
         FlowRow(
             Modifier.fillMaxWidth(),
@@ -49,14 +31,16 @@ internal fun ProjectPausedNote(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = quietText,
             )
-            Action(
-                "Resume",
-                "project-resume",
-                enabled = connected && !asks,
-                look = Look.TONAL,
-                onClick = ::resume,
-            )
+            if (MISSION_PAUSE in machine.missions.threads.features)
+                Action(
+                    "Resume",
+                    "project-resume",
+                    enabled = acts.connected && !acts.resuming(mission),
+                    look = Look.TONAL,
+                ) {
+                    acts.resume(mission)
+                }
         }
-        failure?.let { MessageLine(it) }
+        acts.resumeFailure(mission)?.let { MessageLine(it) }
     }
 }

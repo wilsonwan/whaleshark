@@ -50,32 +50,28 @@ internal fun suggestionStand(
     thread: String = "",
     card: String? = null,
     later: LaterCards = LaterCards(),
+    answer: MissionThreadState? = null,
 ): SuggestionStand {
     val newest = now?.suggestion?.card
     val taken = thread in later.taken || later.mayMiss && newest != null && newest != card
+    val state = answer ?: now?.state
     return when {
         card != null && taken -> SuggestionStand.TAKEN
-        now?.session != null || now == null && part?.session != null -> SuggestionStand.STARTED
+        now?.session != null || part?.session != null -> SuggestionStand.STARTED
         starts -> SuggestionStand.STARTING
-        now == null ->
-            when {
-                part?.state == PartState.DONE -> SuggestionStand.RESOLVED
-                part != null -> SuggestionStand.SUGGESTED
-                read -> SuggestionStand.GONE
-                else -> SuggestionStand.UNKNOWN
-            }
-        else ->
-            when (now.state) {
-                MissionThreadState.QUEUED ->
-                    if (now.suggestion.isStarting) SuggestionStand.STARTING
-                    else SuggestionStand.IN_LINE
-                MissionThreadState.ARCHIVED -> SuggestionStand.PUT_AWAY
-                MissionThreadState.RESOLVED -> SuggestionStand.RESOLVED
-                MissionThreadState.SUGGESTED ->
-                    if (now.suggestion?.failed == true) SuggestionStand.FAILED
-                    else SuggestionStand.SUGGESTED
-                else -> SuggestionStand.UNKNOWN
-            }
+        state == MissionThreadState.QUEUED ->
+            if (now?.suggestion.isStarting) SuggestionStand.STARTING else SuggestionStand.IN_LINE
+        state == MissionThreadState.ARCHIVED -> SuggestionStand.PUT_AWAY
+        state == MissionThreadState.RESOLVED -> SuggestionStand.RESOLVED
+        state == MissionThreadState.SUGGESTED ->
+            if (answer == null && now?.suggestion?.failed == true) SuggestionStand.FAILED
+            else SuggestionStand.SUGGESTED
+        answer != null -> SuggestionStand.STARTED
+        now != null -> SuggestionStand.UNKNOWN
+        part?.state == PartState.DONE -> SuggestionStand.RESOLVED
+        part != null -> SuggestionStand.SUGGESTED
+        read -> SuggestionStand.GONE
+        else -> SuggestionStand.UNKNOWN
     }
 }
 
