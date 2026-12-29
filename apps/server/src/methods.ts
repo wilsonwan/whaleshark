@@ -95,6 +95,7 @@ import { Favicons } from "./favicons.ts";
 import { Images } from "./images.ts";
 import { computerReader } from "./computer-use.ts";
 import { listSessionPorts } from "./session-ports.ts";
+import { gitTextRules } from "./git-text-rules.ts";
 import { GitReader } from "./git.ts";
 import { gitRunner, type RunGit } from "./git-run.ts";
 import { GitTargets } from "./git-target.ts";
@@ -802,6 +803,7 @@ function serverHandlers(
     threadTitle: (session, thread) => missions.threadTitle(session, thread),
     titleWriter: () => settings.values.titleWriter,
     titleApi,
+    gitText: (project) => gitTextRules(projects.get(project)?.choices?.gitText, settings.values),
     writerChecks: checks,
     agentReady: async (adapter) => {
       refuseTurnedOff(adapter.id);

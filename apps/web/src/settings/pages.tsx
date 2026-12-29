@@ -17,6 +17,7 @@ import {
   BotMessageSquare,
   Folder,
   GitBranch,
+  GitPullRequestArrow,
   Info,
   Keyboard,
   MessagesSquare,
@@ -44,6 +45,7 @@ import { ConnectionsPage } from "./ConnectionsPage";
 import { ConversationPage } from "./ConversationPage";
 import { DictationPage } from "./DictationPage";
 import { GeneralPage } from "./GeneralPage";
+import { GitTextPage } from "./GitTextPage";
 import { WorktreesPage } from "./MachineWorktrees";
 import { NotificationsPage } from "./NotificationsPage";
 import { ProjectsPage } from "./ProjectsPage";
@@ -175,6 +177,15 @@ const categories: readonly Category[] = [
           "worktree fetch folder branch prefix branch name semantic custom instructions cleanup clean up remove merged unused",
         machines: "all",
         render: () => <WorktreesPage />,
+      },
+      {
+        id: "commits",
+        icon: GitPullRequestArrow,
+        title: "Commits and PRs",
+        terms:
+          "commit message pull request text rules conventional commits template ticket co-author co-authored-by attribution credit merge squash",
+        machines: "all",
+        render: () => <GitTextPage />,
       },
       {
         id: "connections",

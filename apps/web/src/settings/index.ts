@@ -1,8 +1,20 @@
 export { EditingComputer, useEditingComputer } from "./editing";
 export { ColourThemes } from "./ColourThemes";
+export {
+  gitTextRulesError,
+  gitTextRulesExample,
+  gitTextRulesLook,
+  gitTextStyleLine,
+} from "./GitTextPage";
 export { InStepText } from "./InStepLine";
 export { InUseNow } from "./InUseNow";
-export { defaultPermissionMode, keepRecord, newSessionAgent } from "./machine-settings";
+export {
+  defaultPermissionMode,
+  gitTextStyleItems,
+  gitTextStyleName,
+  keepRecord,
+  newSessionAgent,
+} from "./machine-settings";
 export { DefaultPermissionMode } from "./MachineSetting";
 export { SharedOrOnlyHere } from "./OnlyHere";
 export {

@@ -95,8 +95,14 @@ data class GitWritten(
     val branch: String? = null,
 )
 
-/** One line, empty when there is nothing to describe. It is [generated] when a model wrote it. */
-data class WrittenMessage(val message: String, val generated: Boolean)
+/**
+ * [message] is one line, empty when there is nothing to describe, and [body] stands below it. It is
+ * [generated] when a model wrote it.
+ */
+data class WrittenMessage(val message: String, val generated: Boolean, val body: String? = null) {
+    val text
+        get() = if (body == null) message else "$message\n\n$body"
+}
 
 data class BranchFile(val path: String, val change: String)
 
@@ -353,7 +359,11 @@ object GitWrites {
         }
     val writeMessage =
         SessionMethod("git.writeMessage") {
-            WrittenMessage(it.bounded("message", MAX_WRITTEN_MESSAGE), it.boolean("generated"))
+            WrittenMessage(
+                it.bounded("message", MAX_WRITTEN_MESSAGE),
+                it.boolean("generated"),
+                it.optional("body") { value, path -> readText(value, path, MAX_WRITTEN_BODY) },
+            )
         }
 }
 
@@ -361,6 +371,7 @@ object GitWrites {
 const val MAX_STAGED_PATHS = 1000
 
 private const val MAX_WRITTEN_MESSAGE = 200
+private const val MAX_WRITTEN_BODY = 4000
 
 const val MAX_COMMIT_MESSAGE = 20_000
 

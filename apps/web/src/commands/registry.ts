@@ -261,6 +261,13 @@ const definitions: readonly Command[] = [
     run: () => openSettings("worktrees"),
   },
   {
+    id: "settings.commits",
+    title: "Open commit and pull request settings",
+    words: ["settings", "message", "template", "conventional", "PR"],
+    available: always,
+    run: () => openSettings("commits"),
+  },
+  {
     id: "settings.about",
     title: "Open about",
     words: ["settings", "version", "updates", "releases"],

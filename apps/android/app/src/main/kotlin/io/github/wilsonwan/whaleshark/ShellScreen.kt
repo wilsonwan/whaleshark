@@ -2319,6 +2319,7 @@ private fun SettingsPage(
         "appearance" -> AppearancePage(back)
         "new-sessions" -> NewSessionsPage(machine, machines, pick, back)
         "worktrees" -> WorktreesPage(machine, machines, pick, back)
+        "commits" -> GitTextPage(machine, machines, pick, back)
         "mcp" -> McpPage(machine, machines, pick, back, open)
         "projects" -> if (machine != null) ProjectsScreen(machine, machines, pick, back, leave)
         "about" -> AboutPage(machines, back, open)

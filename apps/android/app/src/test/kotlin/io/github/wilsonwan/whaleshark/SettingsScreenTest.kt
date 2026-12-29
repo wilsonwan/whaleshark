@@ -8,6 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.SUGGEST_NAME
 import io.github.wilsonwan.whaleshark.protocol.SessionMethods
 import io.github.wilsonwan.whaleshark.saved.Setting
@@ -735,6 +736,120 @@ class SettingsScreenTest : ShellFixture() {
             .getString("setting.${setting.name}", null)
             ?.let { Json.parseToJsonElement(it).jsonObject["value"] }
 
+    private fun String.isSent(fake: FakeMachine) =
+        fake.lastChange().getValue(this).jsonPrimitive.content
+
+    @Test
+    fun howCommitsAndPullRequestsAreWrittenIsChosenHere() = runTest {
+        val fake = connected(FakeMachine.settings())
+        openSettings("commits")
+        settle()
+        text("You can still change each text before it is used.").assertExists()
+        tag("git-text-style").assertTextContains("Like this repository")
+        tag("git-text-rules").assertDoesNotExist()
+        tap("git-text-style")
+        settle()
+        tag("git-text-repository").assertIsSelected()
+        tap("git-text-conventional")
+        settle()
+        assertEquals("conventional", "gitTextStyle".isSent(fake))
+        tag("git-text-style").assertTextContains("like feat: add search", substring = true)
+        tap("git-text-style")
+        settle()
+        tap("git-text-custom")
+        settle()
+        tag("git-text-style").assertTextContains("until you write a rule below", substring = true)
+        val rules = "Start every title with TEA:\nIn English."
+        tag("git-text-rules").performScrollTo().performTextInput(rules)
+        settle()
+        tag("git-text-rules-save").performScrollTo().performClick()
+        settle()
+        assertEquals(rules, "gitTextRules".isSent(fake))
+        tag("git-text-rules-save").assertDoesNotExist()
+        for ((row, setting, on) in
+            listOf(
+                Triple("pull-request-template", "pullRequestTemplate", false),
+                Triple("drop-agent-credit", "dropAgentCredit", true),
+            )) {
+            tag(row).performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
+            settle()
+            assertEquals("$on", setting.isSent(fake))
+        }
+        tap("back")
+        tag("settings-list").performScrollToNode(hasTestTag("settings-commits"))
+        tag("settings-commits").assertTextContains("Your rules")
+    }
+
+    @Test
+    fun rulesThatWereTypedStayThroughRotationAndALostConnection() = runTest {
+        val fake = connected(FakeMachine.settings("gitTextStyle" to JsonPrimitive("custom")))
+        openSettings("commits")
+        settle()
+        tag("git-text-rules").performScrollTo().performTextInput("Start with TEA:")
+        compose.activityRule.scenario.recreate()
+        settle()
+        tag("git-text-rules").assert(hasText("Start with TEA:"))
+        fake.drop()
+        settle()
+        tag("git-text-rules-save").assertIsNotEnabled()
+        fake.connect()
+        settle()
+        tag("git-text-rules").assert(hasText("Start with TEA:"))
+        tag("git-text-rules").performTextReplacement("é".repeat(1001))
+        settle()
+        tag("git-text-rules").performScrollTo()
+        text("Use at most 2,000 bytes, without unusual control characters.").assertExists()
+        tag("git-text-rules-save").performScrollTo().assertIsNotEnabled()
+        assertTrue(fake.params("settings.update").isEmpty())
+    }
+
+    @Test
+    fun aServerWithoutTheChoicesForCommitsSaysThatItNeedsAnUpdate() = runTest {
+        val old = FakeMachine.settings()
+        val data = JsonObject(old.getValue("data").jsonObject.filterKeys { it !in gitTextNames })
+        connected(JsonObject(old + ("data" to data)))
+        openSettings("commits")
+        settle()
+        text("Update the server on office to choose how commits and pull requests are written.")
+            .assertExists()
+        for (row in listOf("git-text-style", "pull-request-template", "drop-agent-credit")) tag(row)
+            .assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp", fontScale = 2f)
+    fun theChoicesForCommitsFitWithTheLargestText() = runTest {
+        connected(FakeMachine.settings("gitTextStyle" to JsonPrimitive("custom")))
+        openSettings("commits")
+        settle()
+        for (row in listOf("git-text-style", "pull-request-template", "drop-agent-credit")) tag(row)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+        tag("git-text-style").performScrollTo().performClick()
+        settle()
+        for (choice in listOf("repository", "conventional", "custom")) tag("git-text-$choice")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test
+    fun searchFindsHowCommitsAndPullRequestsAreWritten() {
+        for (words in
+            listOf(
+                "commit message",
+                "pull request",
+                "conventional",
+                "template",
+                "ticket",
+                "co-author",
+                "attribution",
+            )) assertTrue(words, settingsMatches(words).any { it.id == "commits" })
+        val ids = settingsMatches("").map { it.id }
+        assertEquals(ids.indexOf("worktrees") + 1, ids.indexOf("commits"))
+    }
+
     @Test
     fun fetchingBeforeAWorktreeIsKeptOnThePhone() = runTest {
         val fake = connected(FakeMachine.settings())
@@ -807,3 +922,6 @@ class SettingsScreenTest : ShellFixture() {
         }
     }
 }
+
+private val gitTextNames =
+    setOf("gitTextStyle", "gitTextRules", "pullRequestTemplate", "dropAgentCredit")

@@ -96,6 +96,7 @@ describe("command palette", () => {
       "Open keyboard shortcuts in Settings",
       "Open folder settings",
       "Open worktree settings",
+      "Open commit and pull request settings",
       "Open about",
       "Show keyboard shortcuts",
       "What's new",
@@ -217,7 +218,7 @@ describe("command palette", () => {
     await user.keyboard("{ArrowDown}");
     expect(highlighted()).toBe("Open worktree settings");
     await user.hover(screen.getByRole("option", { name: /Open about/ }));
-    await user.keyboard("{ArrowUp}{ArrowUp}");
+    await user.keyboard("{ArrowUp}{ArrowUp}{ArrowUp}");
     expect(highlighted()).toBe("Open folder settings");
     await user.clear(within(dialog).getByRole("combobox"));
     await user.paste("op");

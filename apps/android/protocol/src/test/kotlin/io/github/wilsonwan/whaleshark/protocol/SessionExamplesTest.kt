@@ -700,8 +700,18 @@ class SessionExamplesTest {
             "projects.setApart" ->
                 setProjectApart(p.str("project"), p.getValue("apart").jsonPrimitive.boolean)
             "projects.setChoices" ->
-                if (p.keys != setOf("project", "icon")) null
-                else setProjectIcon(p.str("project"), p.str("icon"))
+                when (p.keys - "project") {
+                    setOf("icon") -> setProjectIcon(p.str("project"), p.str("icon"))
+                    setOf("gitText") -> {
+                        val text = p.getValue("gitText").jsonObject
+                        val style = GitTextStyle.of(text.str("style"))
+                        setProjectGitText(
+                            p.str("project"),
+                            ProjectGitText(style, text.str("rules")),
+                        )
+                    }
+                    else -> null
+                }
             "projects.icons" ->
                 if (p["types"] != JsonArray(projectIconTypes.map(::JsonPrimitive))) null
                 else iconChoices(p.str("project"))
@@ -2306,6 +2316,10 @@ private val changeKeys =
         "branchPrefix",
         "branchNaming",
         "branchInstructions",
+        "gitTextStyle",
+        "gitTextRules",
+        "pullRequestTemplate",
+        "dropAgentCredit",
         "continueAfterLimit",
         "archiveAfterMerge",
         "snoozeUntilLimit",
@@ -2359,6 +2373,10 @@ private fun settingsChange(p: JsonObject): SettingsChange? {
                 BranchNaming.entries.first { it.wire == wire }
             },
         branchInstructions = text("branchInstructions"),
+        gitTextStyle = text("gitTextStyle")?.let(GitTextStyle::of),
+        gitTextRules = text("gitTextRules"),
+        pullRequestTemplate = flag("pullRequestTemplate"),
+        dropAgentCredit = flag("dropAgentCredit"),
         continueAfterLimit = flag("continueAfterLimit"),
         archiveAfterMerge = text("archiveAfterMerge"),
         snoozeUntilLimit = flag("snoozeUntilLimit"),

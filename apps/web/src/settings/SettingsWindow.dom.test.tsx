@@ -264,6 +264,7 @@ describe("settings window", () => {
       "Dictation and voice",
       "Folders",
       "Worktrees",
+      "Commits and PRs",
       "Connections",
       "Hub",
       "Agents",
@@ -825,6 +826,94 @@ describe("Notifications page", () => {
   });
 });
 
+describe("Commits and PRs page", () => {
+  async function page(settings = {}) {
+    const source = createMockSource({
+      projects: [],
+      sessions: [],
+      settings: { ...sampleSettings, ...settings },
+    });
+    const save = vi.spyOn(source, "updateSettings");
+    const { user } = renderApp({ source });
+    act(() => openSettings("commits"));
+    const commits = within(await screen.findByRole("group", { name: "Commits and PRs" }));
+    const style = () => commits.getByRole("combobox", { name: "Style" });
+    const choose = async (name: string) => {
+      await user.click(style());
+      await user.click(await screen.findByRole("option", { name }));
+      await waitFor(() => expect(style().textContent).toBe(name));
+    };
+    const rules = () => commits.queryByRole<HTMLTextAreaElement>("textbox", { name: "Your rules" });
+    return { user, save, commits, choose, rules };
+  }
+  const everywhere = { scope: "everywhere" };
+
+  test("each choice says what it does, and the rules come and go with theirs and keep their text", async () => {
+    const { user, save, commits, choose, rules } = await page();
+    expect(commits.getByText("You can still change each text before it is used.")).toBeTruthy();
+    expect(commits.getByText("Written like the earlier commits")).toBeTruthy();
+    await choose("Conventional Commits");
+    expect(save).toHaveBeenLastCalledWith({ gitTextStyle: "conventional", ...everywhere });
+    expect(commits.getByText(/like feat: add search/)).toBeTruthy();
+    expect(rules()).toBeNull();
+    await choose("Your rules");
+    expect(commits.getByText(/until you write a rule below/)).toBeTruthy();
+    const text = "Start every title with TEA:\n\tIn English.";
+    await user.click(rules()!);
+    await user.paste(text);
+    await user.tab();
+    expect(save).toHaveBeenLastCalledWith({ gitTextRules: text, ...everywhere });
+    expect(await commits.findByText("Written the way your rules say")).toBeTruthy();
+    await choose("Like this repository");
+    expect(rules()).toBeNull();
+    await choose("Your rules");
+    expect(rules()!.value).toBe(text);
+  });
+
+  test("rules that are too long are counted in bytes and stay in the field with the reason", async () => {
+    const { user, save, commits, rules } = await page({ gitTextStyle: "custom" });
+    const long = "é".repeat(1001);
+    await user.click(rules()!);
+    await user.paste(long);
+    await user.tab();
+    expect((await commits.findByRole("alert")).textContent).toContain("at most 2,000 UTF-8 bytes");
+    expect(rules()!.value).toBe(long);
+    expect(save).not.toHaveBeenCalled();
+    await user.clear(rules()!);
+    await user.paste(long.slice(1));
+    await user.tab();
+    expect(save).toHaveBeenLastCalledWith({ gitTextRules: long.slice(1), ...everywhere });
+    expect(commits.queryByRole("alert")).toBeNull();
+  });
+
+  test("the template and the credit are switches, on and off at first", async () => {
+    const { user, save, commits } = await page();
+    for (const [name, id, first] of [
+      ["Use the repository's template", "pullRequestTemplate", true],
+      ["Leave out agent credit", "dropAgentCredit", false],
+    ] as const) {
+      const control = commits.getByRole("switch", { name });
+      expect(control.getAttribute("aria-checked")).toBe(String(first));
+      await user.click(control);
+      expect(save).toHaveBeenLastCalledWith({ [id]: !first, ...everywhere });
+    }
+  });
+
+  test.each([
+    ["commit message", 3],
+    ["pull request", 4],
+    ["conventional", 1],
+    ["template", 1],
+    ["ticket", 2],
+    ["co-author", 1],
+    ["attribution", 1],
+  ])("the search finds it by %s", (query, rows) => {
+    expect(findSettings(query, undefined).filter((item) => item.page === "commits")).toHaveLength(
+      rows,
+    );
+  });
+});
+
 describe("Applies to, with two connections", () => {
   type Settings = Record<string, unknown>;
   const { onlyHere: _onlyHere, ...older } = sampleSettings;
@@ -1019,6 +1108,30 @@ describe("Applies to, with two connections", () => {
     await user.click(screen.getByRole("combobox", { name }));
     await user.click(await screen.findByRole("option", { name: "After a day" }));
     expect([updates(a), updates(b)]).toEqual([[], [{ archiveAfterMerge: "day" }]]);
+  });
+
+  test("a computer without the choices for commits and pull requests gets none, and one that is alone says so", async () => {
+    const old = {
+      gitTextStyle: undefined,
+      gitTextRules: undefined,
+      pullRequestTemplate: undefined,
+      dropAgentCredit: undefined,
+    };
+    const { user, a, b } = await start({ harbor: old });
+    const commits = await page("commits", "Commits and PRs");
+    expect(commits.getAllByText(/The server on harbor is too old for this setting/)).toHaveLength(
+      3,
+    );
+    await user.click(commits.getByRole("switch", { name: "Leave out agent credit" }));
+    expect([updates(a), updates(b)]).toEqual([[{ dropAgentCredit: true }], []]);
+    await choose(user, "harbor");
+    expect(
+      commits.getByText(
+        "Update the server on harbor to choose how commits and pull requests are written.",
+      ),
+    ).toBeTruthy();
+    expect(commits.queryByRole("switch")).toBeNull();
+    expect(commits.queryByRole("combobox", { name: "Style" })).toBeNull();
   });
 
   test("a shared setting changes everywhere, but not where a connection has its own", async () => {

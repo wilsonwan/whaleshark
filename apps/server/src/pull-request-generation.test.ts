@@ -36,8 +36,10 @@ async function setup(installed = true, privateDir = dataDir) {
   const logs: string[] = [];
   const { adapter } = testAdapter();
   const texts: string[] = [];
-  adapter.pullRequestText = async ({ text }) => {
-    texts.push(text);
+  const added: (string | undefined)[] = [];
+  adapter.pullRequestText = async (options) => {
+    texts.push(options.text);
+    added.push(options.added);
     return "Proposed title\nBody";
   };
   const clock = scene.gh.clock;
@@ -76,6 +78,7 @@ async function setup(installed = true, privateDir = dataDir) {
     adapter,
     clock,
     texts,
+    added,
     environment,
     options,
   };
@@ -584,4 +587,66 @@ test("another branch cannot borrow a pending description", async () => {
   finish!("First description");
   await first;
   await expect(second).rejects.toMatchObject({ code: "generation_busy" });
+});
+
+const own = (gitTextRules: string) => ({ gitTextStyle: "custom" as const, gitTextRules });
+
+test("own rules reach the model as an instruction and never as data, those of the folder first", async () => {
+  const { generate, handlers, call, project, texts, added, logs, adapter } = await setup();
+  write(folder, "a", "edited");
+  await generate({ includeChanges: true });
+  await handlers["settings.update"](own("Start every title with TEA:"), call);
+  await generate({ includeChanges: true });
+  await handlers["projects.setChoices"](
+    { project, gitText: { style: "conventional", rules: "Start every title with CUP:" } },
+    call,
+  );
+  await generate({ includeChanges: true });
+  expect(added).toEqual([
+    undefined,
+    expect.stringContaining("Start every title with TEA:"),
+    expect.stringMatching(/^(?!.*(?:TEA|CUP):).*`type: what it does`/s),
+  ]);
+  expect(new Set(texts).size).toBe(1);
+  expect(texts[0]).not.toContain("TEA:");
+  expect(logs.join("\n")).not.toMatch(/TEA:|CUP:/);
+  await handlers["projects.setChoices"](
+    { project, gitText: { style: "custom", rules: "End every title with a full stop" } },
+    call,
+  );
+  adapter.pullRequestText = async () => '{"title":"Edit it.","description":"Closes TEA-1"}';
+  expect(await generate({ includeChanges: true })).toMatchObject({
+    title: "Edit it.",
+    body: "Closes TEA-1",
+    generated: true,
+  });
+});
+
+test("rules with a known secret ask no model, and rules changed while it writes are not mixed in", async () => {
+  const { generate, handlers, call, project, texts, adapter } = await setup();
+  write(folder, "a", "edited");
+  await handlers["projects.setSecret"](
+    { project, name: "SHOP_TOKEN", value: "made-up-token" },
+    call,
+  );
+  await handlers["settings.update"](own("Name made-up-token"), call);
+  expect(await generate({ includeChanges: true })).toMatchObject({ generated: false });
+  expect(texts).toEqual([]);
+  await handlers["settings.update"](own("Start with TEA:"), call);
+  let answer!: (text: string) => void;
+  const text = new Promise<string>((resolve) => (answer = resolve));
+  const asked = new Promise<void>((resolve) => {
+    adapter.pullRequestText = () => {
+      resolve();
+      return text;
+    };
+  });
+  const first = generate({ includeChanges: true });
+  await asked;
+  await handlers["settings.update"](own("Start with CUP:"), call);
+  await expect(generate({ includeChanges: true })).rejects.toMatchObject({
+    code: "generation_busy",
+  });
+  answer("TEA: Edit it");
+  expect(await first).toMatchObject({ title: "TEA: Edit it" });
 });

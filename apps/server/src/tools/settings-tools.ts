@@ -5,19 +5,17 @@ import {
   displayIconSchema,
   displayNameSchema,
   maxDisplayNameLength,
+  maxGitTextRulesBytes,
   maxMachineIconLength,
   errorCode,
+  gitTextRulesSchema,
+  gitTextStyleSchema,
   maxBranchInstructionsBytes,
   maxBranchPrefixBytes,
   maxModeIdLength,
   maxModelIdLength,
-  maxModelNameLength,
-  addedModelSchema,
   agentIdSchema,
-  agentPreferenceSchema,
-  maxAddedModels,
   maxOnlyModels,
-  maxPreferredModels,
   maxPathLength,
   maxThinkingLevelIdLength,
   modelIdSchema,
@@ -96,6 +94,7 @@ const {
   agentDetails: _agentDetails,
   keepRecord: _,
   archiveAfterMerge: _archive,
+  agentPreferences: _agentPreferences,
   ...settingsForAgents
 } = settingsUpdateParamsSchema.shape;
 
@@ -109,6 +108,8 @@ const values = z
     branchInstructions: branchInstructionsSchema
       .meta({ maxLength: maxBranchInstructionsBytes })
       .optional(),
+    gitTextStyle: gitTextStyleSchema.meta({ maxLength: 12 }).optional(),
+    gitTextRules: gitTextRulesSchema.meta({ maxLength: maxGitTextRulesBytes }).optional(),
     displayName: displayNameSchema.meta({ maxLength: maxDisplayNameLength }).optional(),
     displayIcon: displayIconSchema.meta({ maxLength: maxMachineIconLength }).optional(),
     newSessionAgent: toolAgent.nullable().optional(),
@@ -125,28 +126,6 @@ const values = z
         }),
       )
       .max(200)
-      .optional(),
-    agentPreferences: z
-      .record(
-        agentIdSchema,
-        agentPreferenceSchema.omit({ env: true }).extend({
-          hidden: z.array(toolModelId).max(maxPreferredModels).optional(),
-          order: z.array(toolModelId).max(maxPreferredModels).optional(),
-          added: z
-            .array(
-              addedModelSchema.extend({
-                id: toolModelId,
-                name: addedModelSchema.shape.name
-                  .unwrap()
-                  .meta({ maxLength: maxModelNameLength })
-                  .optional(),
-              }),
-            )
-            .max(maxAddedModels)
-            .optional(),
-          startWith: toolModelId.nullable().optional(),
-        }),
-      )
       .optional(),
     onlyModels: z.record(agentIdSchema, z.array(toolModelId).max(maxOnlyModels)).optional(),
     agentSettingsAccess: settingsUpdateParamsSchema.shape.agentSettingsAccess

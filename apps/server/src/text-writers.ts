@@ -1,5 +1,6 @@
 import type { AgentAdapter, TitleOptions } from "./adapter.ts";
 import { GivenSecrets } from "./given-secrets.ts";
+import { gitTextInstructions, gitTextRules } from "./git-text-rules.ts";
 import type { Live } from "./live-session.ts";
 import { MethodError } from "./method-error.ts";
 import { unavailablePullRequestText } from "./session-errors.ts";
@@ -8,8 +9,10 @@ import type { CleanUpResult, TitleQueue } from "./title-queue.ts";
 
 type Settings = Pick<
   SessionsOptions,
-  "titleWriter" | "titleApi" | "writerChecks" | "variables" | "projectVariables" | "log"
+  "titleWriter" | "titleApi" | "writerChecks" | "variables" | "projectVariables" | "gitText" | "log"
 >;
+
+type Operation = "title" | "branchName" | "pullRequestText" | "commitText" | "cleanUp";
 
 interface WritingSessions {
   titles: TitleQueue;
@@ -19,6 +22,28 @@ interface WritingSessions {
   /** The secrets that were given to any session in memory. */
   secrets(): Iterable<GivenSecrets>;
   now(): number;
+}
+
+function operationOf(
+  adapter: AgentAdapter,
+  operation: Operation,
+  instructions: string,
+): AgentAdapter["title"] {
+  switch (operation) {
+    case "branchName": {
+      const write = adapter.branchName?.bind(adapter);
+      return write && ((options) => write({ ...options, instructions }));
+    }
+    case "pullRequestText":
+    case "commitText": {
+      const write = adapter[operation]?.bind(adapter);
+      return (
+        write && ((options) => write(instructions ? { ...options, added: instructions } : options))
+      );
+    }
+    default:
+      return adapter[operation]?.bind(adapter);
+  }
 }
 
 /** Writes short texts, such as titles and commit messages, with the agent or service chosen for that. */
@@ -53,7 +78,7 @@ export class TextWriters {
   writer(
     agent: string | undefined,
     project: string | undefined,
-    operation: "title" | "branchName" | "pullRequestText" | "commitText" | "cleanUp",
+    operation: Operation,
     instructions = "",
   ) {
     const choice = this.#options.titleWriter?.();
@@ -76,11 +101,7 @@ export class TextWriters {
     if (!id) return;
     const adapter = this.#sessions.adapter(id);
     if (!adapter) return;
-    const branch = adapter.branchName?.bind(adapter);
-    const write =
-      operation === "branchName"
-        ? branch && ((options: TitleOptions) => branch({ ...options, instructions }))
-        : adapter[operation]?.bind(adapter);
+    const write = operationOf(adapter, operation, instructions);
     if (!write) return;
     const different = id !== agent;
     const safe = (text: string) =>
@@ -145,8 +166,11 @@ export class TextWriters {
   #git(session: string, operation: "pullRequestText" | "commitText") {
     const { record, secrets } = this.#sessions.live(session);
     const { agent, title, worktree, project } = record;
+    const rules = this.#options.gitText?.(project) ?? gitTextRules(undefined, {});
+    const instructions = gitTextInstructions(operation, rules);
     let redacted = false;
     return {
+      rules,
       title,
       worktree: worktree?.folder,
       request: this.#sessions.firstRequest(session),
@@ -157,12 +181,17 @@ export class TextWriters {
         return clean;
       },
       write: (text: string, startedAt: number) => {
-        const writer = this.writer(agent, project, operation);
+        const writer = this.writer(agent, project, operation, instructions);
         if (!writer) {
           if (operation === "pullRequestText") throw unavailablePullRequestText();
           return Promise.resolve(undefined);
         }
-        if ((writer.different && redacted) || !writer.safe(text)) return Promise.resolve(undefined);
+        if (
+          (writer.different && redacted) ||
+          !writer.safe(text) ||
+          !this.safe(rules.rules, agent, project)
+        )
+          return Promise.resolve(undefined);
         const kind = operation === "commitText" ? "commit" : "pull_request";
         return this.#sessions.titles.gitText(kind, text, startedAt, writer.title, writer.id);
       },

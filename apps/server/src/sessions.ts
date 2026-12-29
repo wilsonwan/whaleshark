@@ -127,6 +127,7 @@ import { goBackNote, Pages, type PageStorage } from "./pages/pages.ts";
 import type { PageInput } from "./tools/show-page.ts";
 import { cleanIssue, cleanPull } from "./link-text.ts";
 import { TextCleaner } from "./clean-text.ts";
+import type { GitTextRules } from "./git-text-rules.ts";
 import { GivenSecrets, maxGivenSecrets, secretMark, type ScrubOptions } from "./given-secrets.ts";
 import { deleteSessionRecords, previousFolderKey, projectSessionIds } from "./project-records.ts";
 import { quote } from "./log.ts";
@@ -403,6 +404,8 @@ export interface SessionsOptions {
   /** Whether an agent can start a session now. Rejects for one that is turned off. */
   agentReady?: AgentChecks["get"];
   titleApi?: TitleService;
+  /** How the commits and pull requests of a project are written now. */
+  gitText?: (project: string) => GitTextRules;
   answerScope?: () => "started" | "any" | undefined;
   subagentSettings?: () => Partial<typeof defaultSubagentSettings>;
   promptSuggestions?: () => boolean;

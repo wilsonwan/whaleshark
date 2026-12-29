@@ -60,7 +60,7 @@ fun setFolderCommands(
         putJsonArray("expectedCommands") { expectedCommands.forEach { add(it.json()) } }
     }
 
-private fun choose(project: String, choice: JsonObjectBuilder.() -> Unit) =
+internal fun choose(project: String, choice: JsonObjectBuilder.() -> Unit) =
     SessionCall(
         SessionMethods.setProjectChoices,
         buildJsonObject {

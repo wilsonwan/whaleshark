@@ -10,6 +10,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -771,24 +773,47 @@ internal fun TextSetting(
     save: (String) -> Unit,
 ) {
     var typed by rememberSaveable(owner, saved) { mutableStateOf(saved) }
+    TypedSetting(title, tag, typed, saved, help, enabled, { typed = it }, lines, save = save)
+}
+
+/** A field whose text the caller holds, with what to do while it is not what is [saved]. */
+@Composable
+internal fun TypedSetting(
+    title: String,
+    tag: String,
+    typed: String,
+    saved: String,
+    help: String,
+    enabled: Boolean,
+    type: (String) -> Unit,
+    lines: Int = 1,
+    refused: Boolean = false,
+    focus: FocusRequester? = null,
+    save: (String) -> Unit,
+) {
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
         Arrangement.spacedBy(8.dp),
     ) {
         OutlinedTextField(
             typed,
-            { typed = it },
-            Modifier.fillMaxWidth().testTag(tag),
+            type,
+            Modifier.fillMaxWidth()
+                .testTag(tag)
+                .then(if (focus == null) Modifier else Modifier.focusRequester(focus)),
             enabled = enabled,
             label = { Text(title) },
             supportingText = { Text(help) },
+            isError = refused,
             singleLine = lines == 1,
             minLines = lines,
         )
         if (typed != saved)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Action("Save", "$tag-save", enabled = enabled, look = Look.FILLED) { save(typed) }
-                Action("Undo", "$tag-undo") { typed = saved }
+                Action("Save", "$tag-save", enabled = enabled && !refused, look = Look.FILLED) {
+                    save(typed)
+                }
+                Action("Undo", "$tag-undo") { type(saved) }
             }
     }
 }

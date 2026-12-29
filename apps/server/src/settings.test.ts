@@ -68,6 +68,10 @@ describe("the defaults", () => {
       branchPrefix: "whaleshark/",
       branchNaming: "prefix",
       branchInstructions: "",
+      gitTextStyle: "repository",
+      gitTextRules: "",
+      pullRequestTemplate: true,
+      dropAgentCredit: false,
       subagentDepth: 4,
       subagentsRunning: 4,
       subagentFailures: 3,
@@ -126,6 +130,10 @@ describe("an update", () => {
       branchPrefix: "whaleshark/",
       branchNaming: "prefix",
       branchInstructions: "",
+      gitTextStyle: "repository",
+      gitTextRules: "",
+      pullRequestTemplate: true,
+      dropAgentCredit: false,
       subagentDepth: 4,
       subagentsRunning: 4,
       subagentFailures: 3,
@@ -168,6 +176,10 @@ describe("an update", () => {
           branchPrefix: "whaleshark/",
           branchNaming: "prefix",
           branchInstructions: "",
+          gitTextStyle: "repository",
+          gitTextRules: "",
+          pullRequestTemplate: true,
+          dropAgentCredit: false,
           subagentDepth: 4,
           subagentsRunning: 4,
           subagentFailures: 3,
@@ -213,6 +225,10 @@ describe("an update", () => {
       branchPrefix: "whaleshark/",
       branchNaming: "prefix",
       branchInstructions: "",
+      gitTextStyle: "repository",
+      gitTextRules: "",
+      pullRequestTemplate: true,
+      dropAgentCredit: false,
       subagentDepth: 4,
       subagentsRunning: 4,
       subagentFailures: 3,
@@ -276,6 +292,10 @@ describe("an update", () => {
       branchPrefix: "whaleshark/",
       branchNaming: "prefix",
       branchInstructions: "",
+      gitTextStyle: "repository",
+      gitTextRules: "",
+      pullRequestTemplate: true,
+      dropAgentCredit: false,
       subagentDepth: 4,
       subagentsRunning: 4,
       subagentFailures: 3,
@@ -465,6 +485,25 @@ describe("the models an agent is limited to", () => {
       );
     expect(settings.values.onlyModels?.codex).toHaveLength(500);
   });
+});
+
+test("the rules for commits and pull requests are kept, and never stand in the log", () => {
+  const { db, settings, logs } = setup();
+  settings.load();
+  const own = {
+    gitTextStyle: "custom",
+    gitTextRules: "Start every title with TEA:\n\tIn English.",
+    pullRequestTemplate: false,
+    dropAgentCredit: true,
+  } as const;
+  settings.update("person", own);
+  expect(logs).toHaveLength(4);
+  expect(logs.join("\n")).not.toContain("TEA:");
+  for (const gitTextRules of ["é".repeat(1001), "a\u0000"])
+    expect(() => settings.update("person", { gitTextRules })).toThrow("Invalid settings");
+  const later = setup(db).settings;
+  later.load();
+  expect(later.values).toMatchObject(own);
 });
 
 describe("the entity's size", () => {

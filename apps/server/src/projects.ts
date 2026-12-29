@@ -9,6 +9,8 @@ import {
   type FolderCommand,
   type AgentVariable,
   copyIgnoredSchema,
+  type ProjectGitText,
+  projectGitTextSchema,
   defaultCopyIgnored,
   errorCode,
   maxAgentVariables,
@@ -78,6 +80,7 @@ export interface ProjectChoices {
   startAgent?: NewSessionAgent;
   startMode?: PermissionMode;
   icon?: string;
+  gitText?: ProjectGitText;
 }
 
 export type StoredProject = Pick<Project, "id" | "name" | "path"> & {
@@ -111,7 +114,8 @@ export class Projects {
     const rows = this.#options.db
       .prepare(
         `SELECT id, name, path, trust, env, start_agent, start_mode, icon,
-          (SELECT value FROM settings WHERE name = 'folder-commands:' || projects.id) AS commands
+          (SELECT value FROM settings WHERE name = 'folder-commands:' || projects.id) AS commands,
+          (SELECT value FROM settings WHERE name = 'git-text:' || projects.id) AS git_text
           FROM projects WHERE removed_at IS NULL ORDER BY rowid`,
       )
       .all();
@@ -389,15 +393,8 @@ export class Projects {
     const choices = withoutNull({ ...current.choices, ...sent });
     if (isDeepStrictEqual(choices, current.choices ?? {})) return current;
     this.#transaction((db) => {
-      if (sent.commands !== undefined) {
-        const key = "folder-commands:" + id;
-        if (choices.commands)
-          db.prepare("INSERT OR REPLACE INTO settings(name, value) VALUES (?, ?)").run(
-            key,
-            JSON.stringify(choices.commands),
-          );
-        else db.prepare("DELETE FROM settings WHERE name = ?").run(key);
-      }
+      if (sent.commands !== undefined) keepValue(db, "folder-commands:" + id, choices.commands);
+      if (sent.gitText !== undefined) keepValue(db, "git-text:" + id, choices.gitText);
       db.prepare("UPDATE projects SET start_agent = ?, start_mode = ?, icon = ? WHERE id = ?").run(
         choices.startAgent ? JSON.stringify(choices.startAgent) : null,
         choices.startMode ?? null,
@@ -499,11 +496,24 @@ function projectData({ name, path, trust, env, shared, choices, withoutFolder }:
   };
 }
 
+/** A row of the settings with this name, or none for a value that is not there. */
+function keepValue(db: DatabaseSync, name: string, value: object | undefined) {
+  if (value)
+    db.prepare("INSERT OR REPLACE INTO settings(name, value) VALUES (?, ?)").run(
+      name,
+      JSON.stringify(value),
+    );
+  else db.prepare("DELETE FROM settings WHERE name = ?").run(name);
+}
+
+const isNoGitText = ({ style, rules }: ProjectGitText) => style === "inherit" && rules === "";
+
 function withoutNull({
   commands,
   startAgent,
   startMode,
   icon,
+  gitText,
 }: {
   [Name in keyof ProjectChoices]?: ProjectChoices[Name] | null | undefined;
 }): ProjectChoices {
@@ -512,6 +522,7 @@ function withoutNull({
     ...(startAgent && { startAgent }),
     ...(startMode && { startMode }),
     ...(typeof icon === "string" && { icon }),
+    ...(gitText && !isNoGitText(gitText) && { gitText }),
   };
 }
 
@@ -522,6 +533,7 @@ function storedChoices(row: Record<string, unknown>): ProjectChoices {
     startAgent: newSessionAgentUpdateSchema.safeParse(parseJson(row.start_agent)).data,
     startMode: permissionModeSchema.safeParse(row.start_mode).data,
     icon: projectIconSchema.safeParse(row.icon).data,
+    gitText: projectGitTextSchema.safeParse(parseJson(row.git_text)).data,
   });
 }
 

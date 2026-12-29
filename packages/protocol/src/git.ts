@@ -404,6 +404,7 @@ export const gitWriteMessageParamsSchema = z.object({
 
 /** In characters. */
 export const maxGitWrittenMessageLength = 200;
+export const maxGitWrittenBodyLength = 4000;
 
 export const gitWriteMessageResultSchema = z.object({
   /** One line, empty when there is nothing to describe. */
@@ -413,6 +414,15 @@ export const gitWriteMessageResultSchema = z.object({
       (message) => !longerThan(message, maxGitWrittenMessageLength) && !/[\r\n]/.test(message),
       `expected one line of at most ${maxGitWrittenMessageLength} characters`,
     ),
+  /** What stands below the message, an empty line apart. Absent when there is nothing. */
+  body: z
+    .string()
+    .min(1)
+    .refine(
+      (body) => !longerThan(body, maxGitWrittenBodyLength) && !/(?![\n\t])\p{Cc}/u.test(body),
+      `expected at most ${maxGitWrittenBodyLength} characters without control characters except line feeds and tabs`,
+    )
+    .optional(),
   /** False when no model wrote it, and it is the title of the session. */
   generated: z.boolean(),
 });

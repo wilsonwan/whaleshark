@@ -1,4 +1,4 @@
-import { maxTitleLength } from "@whaleshark/protocol";
+import { maxGitWrittenBodyLength, maxTitleLength, type Result } from "@whaleshark/protocol";
 import { agentTitle, prefix } from "./session-title.ts";
 
 function normalise(text: string) {
@@ -143,21 +143,21 @@ function protect(text: string, limit: number): string {
 type Scrub = (text: string) => string;
 const unchanged: Scrub = (text) => text;
 
-function subjectLine(text: string, scrub: Scrub) {
+function subjectLine(text: string, scrub: Scrub, keepStop = false) {
   const line = normalise(scrub(text)).replace(/(?!\n)\p{Cc}/gu, " ");
-  return scrub(agentTitle(line));
+  return scrub(agentTitle(line, keepStop));
 }
 
-function title(text: string, scrub: Scrub) {
-  return protect(subjectLine(text, scrub), maxTitleLength);
+function title(text: string, scrub: Scrub, keepStop = false) {
+  return protect(subjectLine(text, scrub, keepStop), maxTitleLength);
 }
 
 /** The first line of an answer as a commit's text, which a forge shows without Markdown. */
-export function textLine(text: string, scrub: Scrub = unchanged) {
-  return subjectLine(text, scrub).trim();
+export function textLine(text: string, scrub: Scrub = unchanged, keepStop = false) {
+  return subjectLine(text, scrub, keepStop).trim();
 }
 
-function body(text: string, scrub: Scrub) {
+function body(text: string, scrub: Scrub, limit = 8000) {
   const clean = normalise(scrub(text))
     .replace(/(?![\n\t])\p{Cc}/gu, "")
     .split("\n")
@@ -165,18 +165,34 @@ function body(text: string, scrub: Scrub) {
     .join("\n")
     .replace(/\n{4,}/g, "\n\n\n")
     .trim();
-  return protect(scrub(clean), 8000);
+  return protect(scrub(clean), limit);
 }
 
-export function readProposal(answer: string, scrub: Scrub = unchanged) {
-  const bounded = prefix(answer, 20_000);
-  let text = bounded.replace(/\r\n?/g, "\n").trim();
+/** What a fence around the whole answer holds, the answer without one, or undefined for a fence without an end. */
+function unfenced(answer: string) {
+  const text = answer.replace(/\r\n?/g, "\n").trim();
   const fence = /^(`{3,}|~{3,})[^\n]*\n/u.exec(text);
-  if (fence) {
-    const closing = "\n" + fence[1];
-    if (!text.endsWith(closing)) return;
-    text = text.slice(fence[0].length, -closing.length).trim();
-  }
+  if (!fence) return text;
+  const closing = "\n" + fence[1];
+  return text.endsWith(closing) ? text.slice(fence[0].length, -closing.length).trim() : undefined;
+}
+
+/** A commit's text that follows a person's own rules, which may ask for more than one line. */
+export function readRuledCommit(
+  answer: string,
+  scrub: Scrub = unchanged,
+): Pick<Result<"git.writeMessage">, "message" | "body"> {
+  const text = normalise(scrub(unfenced(prefix(answer, 20_000)) ?? "")).trimStart();
+  const end = text.indexOf("\n");
+  if (end < 0) return { message: textLine(text, scrub, true) };
+  const below = body(text.slice(end), scrub, maxGitWrittenBodyLength);
+  return { message: textLine(text.slice(0, end), scrub, true), ...(below && { body: below }) };
+}
+
+export function readProposal(answer: string, scrub: Scrub = unchanged, keepStop = false) {
+  const bounded = prefix(answer, 20_000);
+  const text = unfenced(bounded);
+  if (text === undefined) return;
   let subject: string;
   let description: string;
   if (text.startsWith("{")) {
@@ -202,7 +218,7 @@ export function readProposal(answer: string, scrub: Scrub = unchanged) {
     subject = end < 0 ? text : text.slice(0, end);
     description = end < 0 ? "" : text.slice(end + 1);
   }
-  const clean = title(subject, scrub);
+  const clean = title(subject, scrub, keepStop);
   if (clean) return { title: clean, body: body(description, scrub) };
 }
 

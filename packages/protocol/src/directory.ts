@@ -5,6 +5,7 @@ import { agentVariablesSchema } from "./agent-variables.ts";
 import { agentDetailsSchema } from "./agent-details.ts";
 import { agentIdSchema, agentText } from "./agent-identity.ts";
 import { folderCommandsSchema } from "./folder-commands.ts";
+import { gitTextRulesSchema, gitTextStyleSchema, projectGitTextSchema } from "./git-text.ts";
 import { z } from "zod";
 import { titleApiSchema } from "./title-api.ts";
 import { boundedText, jsonObject, safeCount } from "./messages.ts";
@@ -637,6 +638,11 @@ export const entityKinds = {
          * while it has the one `projects.icon` finds, and from older servers.
          */
         icon: z.string().max(maxProjectIconLength).optional(),
+        /**
+         * How its commits and pull requests are written, on all of the person's computers. Absent
+         * while nobody chose it, and from older servers.
+         */
+        gitText: projectGitTextSchema.optional(),
       }),
     ]),
   },
@@ -785,6 +791,14 @@ export const entityKinds = {
       branchNaming: branchNamingSchema.optional(),
       /** What a name follows while `branchNaming` is `custom`. Absent from older servers. */
       branchInstructions: z.string().max(maxPathLength).optional(),
+      /** How commits and pull requests are written. Absent from older servers, as the next three. */
+      gitTextStyle: gitTextStyleSchema.optional(),
+      /** What they follow while `gitTextStyle` is `custom`. */
+      gitTextRules: gitTextRulesSchema.optional(),
+      /** Whether a written description follows the template of its repository. */
+      pullRequestTemplate: z.boolean().optional(),
+      /** Whether merge and squash messages lose the lines that credit an agent. */
+      dropAgentCredit: z.boolean().optional(),
       /** Absent or empty while the machine goes by its host name. */
       displayName: z.string().max(maxMachineNameLength).optional(),
       /** Absent or empty while the machine has its detected icon. */

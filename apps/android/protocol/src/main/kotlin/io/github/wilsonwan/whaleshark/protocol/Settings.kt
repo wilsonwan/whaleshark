@@ -133,6 +133,11 @@ data class SettingsChange(
     val branchPrefix: String? = null,
     val branchNaming: BranchNaming? = null,
     val branchInstructions: String? = null,
+    /** This and the next three only for a server that gives them. */
+    val gitTextStyle: GitTextStyle? = null,
+    val gitTextRules: String? = null,
+    val pullRequestTemplate: Boolean? = null,
+    val dropAgentCredit: Boolean? = null,
     val continueAfterLimit: Boolean? = null,
     val archiveAfterMerge: String? = null,
     val snoozeUntilLimit: Boolean? = null,
@@ -201,6 +206,10 @@ data class SettingsChange(
         branchPrefix?.let { put("branchPrefix", it) }
         branchNaming?.let { put("branchNaming", it.wire) }
         branchInstructions?.let { put("branchInstructions", it) }
+        gitTextStyle?.let { put("gitTextStyle", it.wire) }
+        gitTextRules?.let { put("gitTextRules", it) }
+        pullRequestTemplate?.let { put("pullRequestTemplate", it) }
+        dropAgentCredit?.let { put("dropAgentCredit", it) }
         continueAfterLimit?.let { put("continueAfterLimit", it) }
         archiveAfterMerge?.let { put("archiveAfterMerge", it) }
         snoozeUntilLimit?.let { put("snoozeUntilLimit", it) }
@@ -233,6 +242,7 @@ fun changeSettings(change: SettingsChange): SessionCall<Unit> {
     require(!(change.clearProjectsFolder && change.projectsFolder != null))
     change.projectsFolder?.let { require(validClientPath(it)) }
     change.worktreeIdleDays?.let { require(it in 1..365) }
+    change.gitTextRules?.let { require(validGitTextRules(it)) }
     change.newSessionAgent?.let { require(agentId.matches(it.agent)) }
     change.agentPreferences?.let(::checkAgentPreferences)
     change.onlyModels?.let(::checkOnlyModels)

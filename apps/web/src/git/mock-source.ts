@@ -105,7 +105,7 @@ export interface MockGitOptions {
   connected?: boolean;
   account?: Account;
   suggestion?: Suggestion;
-  /** What `writeMessage` answers. Without it the text is empty. */
+  /** What `writeMessage` answers, with a body after the first line. Without it the text is empty. */
   commitText?: () => string;
   onPullRequest?: (
     session: string,
@@ -341,7 +341,9 @@ export function createMockGitSource(options: MockGitOptions): MockGitSource {
     writeMessage: (session, staged) =>
       run({ action: "writeMessage", session, params: { staged } }, () => {
         const message = options.commitText?.() ?? "";
-        return ok({ message, generated: message !== "" });
+        const [title = "", ...rest] = message.split("\n");
+        const body = rest.join("\n").trim();
+        return ok({ message: title, ...(body && { body }), generated: message !== "" });
       }),
     canCreateBranch: () => true,
     canSwitch: () => true,

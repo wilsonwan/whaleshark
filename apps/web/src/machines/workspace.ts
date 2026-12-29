@@ -29,6 +29,7 @@ import {
   deleteSessionWorktreeFeature,
   sayInsteadFeature,
   usageChoiceFeature,
+  gitTextRulesFeature,
 } from "@whaleshark/protocol";
 import { sampleBrowser } from "../browser/mock";
 import type { Desktop } from "../desktop/desktop";
@@ -103,6 +104,7 @@ function sampleConnection(id: string, name: string): MachineState {
       moveSettingsFeature,
       sayInsteadFeature,
       usageChoiceFeature,
+      gitTextRulesFeature,
       newFolderFeature,
       firstCommitFeature,
       noFolderFeature,

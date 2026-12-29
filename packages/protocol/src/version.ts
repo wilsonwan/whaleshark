@@ -1,3 +1,4 @@
+import { gitTextRulesFeature } from "./git-text.ts";
 import { hubDevicesFeature } from "./hub-devices.ts";
 import { moveSettingsFeature, moveHistoryFeature, sessionMoveFeature } from "./session-move.ts";
 import { webhooksFeature } from "./webhooks.ts";
@@ -323,6 +324,7 @@ export const supportedFeatures: readonly string[] = [
   cliConversationsFeature,
   usageChoiceFeature,
   scheduleDeliveryFeature,
+  gitTextRulesFeature,
 ];
 
 /**
@@ -520,6 +522,9 @@ export const androidAppName = "whaleshark-android";
  * takes `changed.usageSources`, and lists what can be read with `usage.sources`.
  * `schedule-delivery`: the `self` target of a schedule takes `delivery`, to join the running turn or to
  * start the agent anew for each run.
+ * `git-text-rules`: commits and pull requests are written as the person says, with the settings
+ * `gitTextStyle`, `gitTextRules`, `pullRequestTemplate` and `dropAgentCredit`, and with `gitText` in
+ * `projects.setChoices` for one project.
  * `browserPreview`: the desktop can share a page at a chosen size and colour scheme.
  * `browserFilm`: with `browserActions` also in use, it may ask the client to film the browser that is
  * shared for use, with the client method `browser.film`.
@@ -703,6 +708,7 @@ export const serverFeatures: readonly string[] = [
   cliConversationsFeature,
   usageChoiceFeature,
   scheduleDeliveryFeature,
+  gitTextRulesFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

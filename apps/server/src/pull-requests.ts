@@ -9,6 +9,7 @@ import { GitHubAway, untilAborted } from "./forge-run.ts";
 import { privateDataPath } from "./files-call.ts";
 import { compareBranch } from "./pull-request-comparison.ts";
 import { proposalInput } from "./pull-request-input.ts";
+import type { GitTextRules } from "./git-text-rules.ts";
 import { plainProposal, readProposal } from "./pull-request-text.ts";
 import { gitTimeLimitMs } from "./git.ts";
 import { type ForgeRequest, UnsupportedRemote, type ForgeLocation, type Forges } from "./forge.ts";
@@ -162,7 +163,12 @@ export class PullRequests {
   #lastWatch = new Map<number, number>();
   #generating = new Map<
     string,
-    { params: Generate; checkout: Promise<GenerationCheckout>; result: Promise<Proposal> }
+    {
+      params: Generate;
+      rules: GitTextRules;
+      checkout: Promise<GenerationCheckout>;
+      result: Promise<Proposal>;
+    }
   >();
   #publishing = new Set<string>();
   #running = new Map<string, Refresh>();
@@ -789,6 +795,7 @@ export class PullRequests {
     let outcome: string = errorCode.internal;
     let cut = false;
     try {
+      const writer = this.#options.sessions.pullRequestWriter(session);
       let current = this.#generating.get(session);
       const sameCheckout = async (original: Promise<GenerationCheckout>) => {
         const [before, now] = await Promise.all([
@@ -806,6 +813,7 @@ export class PullRequests {
         (current.params.base !== params.base ||
           current.params.includeChanges !== params.includeChanges ||
           !isDeepStrictEqual(current.params.paths, params.paths) ||
+          !isDeepStrictEqual(current.rules, writer.rules) ||
           !(await sameCheckout(current.checkout)))
       )
         throw new MethodError(
@@ -813,12 +821,11 @@ export class PullRequests {
           "A title and description are already being written for this session.",
         );
       if (!current) {
-        const writer = this.#options.sessions.pullRequestWriter(session);
         const checkout = this.#generationCheckout(session, request);
         const result = this.#generate(params, request, checkout, writer).finally(() =>
           this.#generating.delete(session),
         );
-        current = { params, result, checkout };
+        current = { params, rules: writer.rules, result, checkout };
         this.#generating.set(session, current);
       }
       const proposal = await current.result;
@@ -859,7 +866,7 @@ export class PullRequests {
     ]).finally(() => clock.clearTimeout(timer));
     if (clock.now() >= deadline) throw timeout;
     const answer = input.empty ? undefined : await writer.write(input.text, request.startedAt);
-    const proposal = answer && readProposal(answer, writer.scrub);
+    const proposal = answer && readProposal(answer, writer.scrub, writer.rules.style === "custom");
     return {
       base,
       cut: input.cut,

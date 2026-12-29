@@ -80,6 +80,7 @@ export {
   sampleLibrary,
 } from "./mock-library";
 export { mockNetwork } from "./mock-network";
+export { machineSettingsError } from "./worktree-actions";
 export { putBack, type Removed, removedFrom } from "./queue-order";
 export { arrivedAt, showAnswer, openSessionAt, useShownPlace } from "./shown-place";
 export { HeaderTitle } from "./HeaderTitle";

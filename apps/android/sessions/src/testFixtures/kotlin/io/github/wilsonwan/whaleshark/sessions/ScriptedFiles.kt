@@ -33,6 +33,7 @@ class ScriptedFiles {
 
     /** The text that `git.writeMessage` answers. */
     var commitText = ""
+    var commitBody: String? = null
 
     /** Whether the session's branch has commits of its own. */
     var ahead = false

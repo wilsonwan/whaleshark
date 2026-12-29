@@ -39,6 +39,7 @@ import {
   leftOutPaths,
   movedText,
   newBranchAvailability,
+  titleAndBody,
   nothingToCommit,
   diffRequest,
   pathsOf,
@@ -621,7 +622,8 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       });
       return;
     }
-    const { message } = outcome.value;
+    const { body } = outcome.value;
+    const message = outcome.value.message + (body ? "\n\n" + body : "");
     if (before !== edits || message === "") return set({ writing: false });
     const replaced = typed && snapshot.message !== message ? snapshot.message : snapshot.replaced;
     typed = false;
@@ -724,7 +726,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       async () => {
         const before = await sameCheckout(current, null);
         if (!before.ok) return before;
-        const made = await newBranch(message.trim());
+        const made = await newBranch(titleAndBody(message).title);
         if (!made.ok) return made;
         branch = made.value.branch;
         const moved = { ...current, branch };
@@ -825,7 +827,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       if (!proposal.ok && proposal.failure.code !== errorCode.unsupported) return proposal;
       if (!base && !proposal.ok)
         return { ok: false, failure: { message: "Choose a base branch in Publish." } };
-      const { title, body } = proposal.ok ? proposal.value : { title: message, body: "" };
+      const { title, body } = proposal.ok ? proposal.value : titleAndBody(message);
       const result = await publishChanges({
         expected,
         base: base ?? (proposal.ok ? proposal.value.base : undefined),
@@ -1184,7 +1186,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       return outcome;
     },
     startBranch: async () => {
-      const hint = snapshot.message.trim() || "changes";
+      const hint = titleAndBody(snapshot.message).title || "changes";
       const outcome = await write(
         "branch",
         writable(),

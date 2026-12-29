@@ -160,6 +160,10 @@ export const followedSettings = {
   branchPrefix: whole,
   branchNaming: whole,
   branchInstructions: whole,
+  gitTextStyle: whole,
+  gitTextRules: whole,
+  pullRequestTemplate: whole,
+  dropAgentCredit: whole,
   promptSuggestions: whole,
   continueAfterLimit: whole,
   snoozeUntilLimit: whole,
@@ -202,6 +206,8 @@ export const followedLists = {
   projectAgents: "projectAgents",
   /** Its icon, or false for the one a server finds, by the same key. */
   projectIcons: "projectIcons",
+  /** How its commits and pull requests are written, or false for nothing chosen, by the same key. */
+  projectGitText: "projectGitText",
   /** True for each `sharedKey` whose projects are different ones. */
   projectsApart: "projectsApart",
 } as const;

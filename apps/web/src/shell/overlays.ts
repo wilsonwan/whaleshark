@@ -35,6 +35,7 @@ export type SettingsPage =
   | "agent-tools"
   | "projects"
   | "worktrees"
+  | "commits"
   | "about"
   | "licence"
   | "licences"

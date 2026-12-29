@@ -205,6 +205,10 @@ class FakeMachine(
                         put("branchPrefix", "whaleshark/")
                         put("branchNaming", "prefix")
                         put("branchInstructions", "")
+                        put("gitTextStyle", "repository")
+                        put("gitTextRules", "")
+                        put("pullRequestTemplate", true)
+                        put("dropAgentCredit", false)
                         put("continueAfterLimit", false)
                         put("archiveAfterMerge", "off")
                         put("snoozeUntilLimit", false)
@@ -1509,6 +1513,7 @@ class FakeMachine(
                 return ok(
                     buildJsonObject {
                         put("message", files.commitText)
+                        files.commitBody?.let { put("body", it) }
                         put("generated", files.commitText.isNotEmpty())
                     }
                 )

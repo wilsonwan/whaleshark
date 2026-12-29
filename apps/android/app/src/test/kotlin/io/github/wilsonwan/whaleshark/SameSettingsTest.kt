@@ -605,6 +605,41 @@ class SameSettingsTest : ShellFixture() {
     }
 
     @Test
+    fun rulesForCommitsGoToEveryComputerAndNeverToAnother() = runTest {
+        val forge = computer("gitTextStyle" to JsonPrimitive("custom"))
+        val kiln =
+            computer(
+                "gitTextStyle" to JsonPrimitive("custom"),
+                "gitTextRules" to JsonPrimitive("Of kiln"),
+                "onlyHere" to buildJsonArray { add("gitTextRules") },
+            )
+        open("forge" to forge, "kiln" to kiln)
+        openSettings("commits")
+        flush()
+        tag("apart-gitTextRules").assertTextEquals("Only on Kiln: Of kiln")
+        tag("git-text-rules").performScrollTo().performTextInput("Of all")
+        tap("choose-connection")
+        tap("connection-kiln")
+        flush()
+        tag("git-text-rules").assert(hasText("Of kiln"))
+        tag("git-text-rules-save").assertDoesNotExist()
+        tap("choose-connection")
+        tap("connection-all")
+        flush()
+        tag("git-text-rules").performScrollTo().assert(hasText("Of all"))
+        tag("git-text-rules-save").performScrollTo().performClick()
+        flush()
+        val wanted = change("gitTextRules" to "Of all", "scope" to "everywhere")
+        assertEquals(listOf(wanted), forge.updates())
+        assertEquals(emptyList<Any>(), kiln.updates())
+        tag("drop-agent-credit").performScrollTo().performClick()
+        flush()
+        val credit = change("dropAgentCredit" to true, "scope" to "everywhere")
+        assertEquals(credit, forge.updates().last())
+        assertEquals(listOf(credit), kiln.updates())
+    }
+
+    @Test
     fun theFolderForProjectsIsChosenForEachComputer() = runTest {
         val forge = computer()
         forge.features = forge.features + PROJECT_PLACES
