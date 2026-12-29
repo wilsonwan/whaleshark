@@ -43,10 +43,11 @@ internal fun overviewAction(mission: EntityData.Mission?, open: () -> Unit) =
 private fun OverviewButton(mission: EntityData.Mission?, shape: Shape, open: () -> Unit) {
     val waits = mission?.needsYou?.takeIf { it > 0 && mission.archivedAt == null }
     val beside = LocalOverviewSwitch.current
-    val active = beside?.open == true
+    val close = beside?.close
+    val active = close != null
     val colors = MaterialTheme.colorScheme
     HeaderSurface(
-        open,
+        close ?: open,
         Modifier.heightIn(min = touchTarget),
         (if (beside == null) Modifier else Modifier.focusRequester(beside.focus).focusable())
             .testTag("project-overview")

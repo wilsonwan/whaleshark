@@ -15,6 +15,7 @@ import io.github.wilsonwan.whaleshark.protocol.NoticeAbout
 import io.github.wilsonwan.whaleshark.protocol.NoticeSubject
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedDevices
+import io.github.wilsonwan.whaleshark.sessions.ScriptedLibrary
 import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions
 import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.decision
 import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.part
@@ -120,10 +121,11 @@ class OverviewBesideTest : MissionCardFixture() {
     private suspend fun TestScope.start(
         messages: Int = 0,
         others: Map<String, List<JsonObject>> = emptyMap(),
+        said: List<JsonObject> = talk(messages),
         prepare: suspend FakeMachine.() -> Unit = {},
     ): FakeMachine {
         val fake =
-            open(talk(messages), threads = emptyList(), others = others) {
+            open(said, threads = emptyList(), others = others) {
                 missions(
                     usual(),
                     missions.add("garden", "The garden", session = "garden-chat"),
@@ -159,8 +161,9 @@ class OverviewBesideTest : MissionCardFixture() {
     private suspend fun TestScope.chat(
         messages: Int = 0,
         others: Map<String, List<JsonObject>> = emptyMap(),
+        said: List<JsonObject> = talk(messages),
         prepare: suspend FakeMachine.() -> Unit = {},
-    ) = start(messages, others, prepare).also { openChat() }
+    ) = start(messages, others, said, prepare).also { openChat() }
 
     private fun TestScope.back() {
         systemBack()
@@ -202,6 +205,9 @@ class OverviewBesideTest : MissionCardFixture() {
 
     private fun scrolled(list: String) =
         tag(list).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+
+    private fun inOverview(name: String) =
+        compose.onNode(hasTestTag(name) and hasAnyAncestor(hasTestTag("overview-beside")))
 
     private fun choice() = overviewStore.open("m", id("shop"))
 
@@ -397,6 +403,67 @@ class OverviewBesideTest : MissionCardFixture() {
         tab("SCHEDULED")
         go("automation-${ScriptedSchedules.id("review")}")
         tag("automation-page").assertExists()
+    }
+
+    @Test
+    fun whatShowsTheRulesNeverClosesTheOverview() = runTest {
+        val changed = buildJsonObject {
+            put("kind", "notice")
+            put("id", "n2")
+            put("seq", 2)
+            put("rev", 2)
+            put("time", now + 2000)
+            put("text", "The rules changed.")
+            putJsonObject("rules") {
+                put("change", id("change"))
+                put("added", "- Ask first.")
+                put("removed", "")
+                put("undone", false)
+            }
+        }
+        chat(said = listOf(ask(1, "Ask first."), changed, say(3, "The rules now say so.")))
+        go("show-rules")
+        assertAt("chat", overview = true)
+        tag("overview-RULES").assertIsSelected()
+        automation()
+        go("show-rules")
+        gone("automation-page")
+        tag("overview-RULES").assertIsSelected()
+        go("overview-close")
+        assertAt("chat", overview = false)
+        go("show-rules")
+        assertAt("chat", overview = true)
+        assertEquals(true, choice())
+        tag("overview-RULES").assertIsSelected()
+    }
+
+    @Test
+    @Config(qualifiers = "w1000dp-h800dp")
+    fun aFolderOfTheFilesStaysOpenBesideTheChat() = runTest {
+        val library = ScriptedLibrary()
+        library.file("Plans/Spring/beds.md")
+        library.file("poem.txt")
+        chat { missions(missions.keeps("shop", library)) }
+        tab("FILES")
+        go("file-Plans", "file-Plans/Spring")
+        for (name in listOf("back", "overview-close", "menu-Overview", "files-add")) {
+            val button = inOverview(name).assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue("$name $button", button.width >= 48.dp && button.right <= 1000.dp)
+        }
+        turn(400, 900)
+        assertAt("chat", overview = false)
+        gone("files-path")
+        turn(1000, 800)
+        tag("file-Plans/Spring/beds.md").assertExists()
+        back()
+        tag("file-Plans/Spring").assertExists()
+        assertAt("chat", overview = true)
+        back()
+        tag("file-poem.txt").assertExists()
+        gone("files-path")
+        assertAt("chat", overview = true)
+        back()
+        gone("conversation")
     }
 
     @Test

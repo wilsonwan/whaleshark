@@ -97,7 +97,11 @@ internal fun HomeSource.projectOf(session: String): ChatOfProject? {
 }
 
 /** What the button of the overview needs in a window with room for both. */
-internal data class OverviewSwitch(val open: Boolean, val focus: FocusRequester)
+internal class OverviewSwitch(
+    val focus: FocusRequester,
+    /** Null while the overview is closed. */
+    val close: (() -> Unit)?,
+)
 
 /** Null where the overview is a page of its own. */
 internal val LocalOverviewSwitch = compositionLocalOf<OverviewSwitch?> { null }
@@ -156,7 +160,11 @@ internal fun Modifier.onAnyPress(press: () -> Unit) =
 
 /** Holds the overview at the right of the conversation, in the room that both share. */
 @Composable
-internal fun OverviewSide(modifier: Modifier, content: @Composable () -> Unit) {
+internal fun OverviewSide(
+    modifier: Modifier,
+    floating: FloatingPlace,
+    content: @Composable () -> Unit,
+) {
     Box(
         modifier
             .layout { child, constraints ->
@@ -168,7 +176,11 @@ internal fun OverviewSide(modifier: Modifier, content: @Composable () -> Unit) {
             .semantics { paneTitle = OVERVIEW_TITLE }
             .testTag("overview-beside")
     ) {
-        CompositionLocalProvider(LocalGround provides Ground.CARD, content = content)
+        CompositionLocalProvider(
+            LocalGround provides Ground.CARD,
+            LocalFloatingPlace provides floating,
+            content = content,
+        )
     }
 }
 
