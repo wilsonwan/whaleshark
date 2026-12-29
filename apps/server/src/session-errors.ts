@@ -15,11 +15,10 @@ export function busySubagents() {
   );
 }
 
-export function switchFailed() {
-  return new MethodError(
-    errorCode.agentUnavailable,
-    "Whaleshark could not switch the agent. Try again.",
-  );
+export class SwitchFailed extends MethodError {
+  constructor() {
+    super(errorCode.agentUnavailable, "Whaleshark could not switch the agent. Try again.");
+  }
 }
 
 export const trustChangedReason = "the trust of its project changed";

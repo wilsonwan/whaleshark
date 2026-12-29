@@ -31,6 +31,7 @@ import { Dialog } from "../ui/Dialog";
 import { IconButton } from "../ui/IconButton";
 import { Tabs } from "../ui/Tabs";
 import {
+  closeAndMoveFocus,
   startTerminal,
   newTerminal,
   requestFocus,
@@ -272,7 +273,9 @@ function SessionTerminals({
               <Button ref={cancel} onClick={list.cancel}>
                 Cancel
               </Button>
-              <Button onClick={() => void list.close(confirmation, true)}>Close</Button>
+              <Button onClick={() => void closeAndMoveFocus(list, confirmation, true)}>
+                Close
+              </Button>
             </>
           }
         />

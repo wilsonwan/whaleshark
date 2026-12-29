@@ -14,6 +14,7 @@ import {
   useFakeClock,
 } from "../test/sessions";
 import { openSessionAt, type Session, showSession } from "../sessions";
+import { queryChatCard, settledCard } from "../test/cards";
 import { restoreRealTimers } from "../test/timers";
 import { agentWith, createAgentSource, deferred } from "../test/agents";
 import { coordinatorProblem, unable } from "./AgentLine";
@@ -29,12 +30,18 @@ const title = "First release for friends";
 const sidebar = () => within(screen.getByRole("navigation", { name: "Projects" }));
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const view = () => currentView(getHistory());
+const windows = "Permission for the thread Windows installer";
+const look = "The coordinator asks";
 
 async function open(options: Parameters<typeof renderApp>[0] = {}) {
   const source = friendsSource();
   const app = renderApp({ source, ...options });
   await app.user.click(sidebar().getByRole("button", { name: title }));
   return { ...app, source };
+}
+async function openRules(user: Awaited<ReturnType<typeof open>>["user"]) {
+  await user.click(await screen.findByRole("button", { name: "Open a tab" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Rules" }));
 }
 const tab = async ({ user }: Awaited<ReturnType<typeof open>>, name: RegExp) =>
   user.click(await screen.findByRole("tab", { name }));
@@ -74,7 +81,7 @@ test("Settings ends Undo when the coordinator chat releases later messages", asy
 test("unfinished rules survive a visit to Settings", async () => {
   const app = await open();
   const { user } = app;
-  await tab(app, /^Rules/);
+  await openRules(app.user);
   await user.click(button("Change Rules"));
   const field = () => screen.getByRole("textbox", { name: "Rules" });
   await user.clear(field());
@@ -170,7 +177,7 @@ test("the chat holds what was said, and folds reports and the days before", asyn
   const { user } = await open();
   expect(await screen.findByText(/^Joining works now/)).toBeTruthy();
   expect(screen.queryByText("Start with the hub.")).toBeNull();
-  await user.click(button("Yesterday and before · 2 messages"));
+  await user.click(button("Yesterday and before · 4 messages"));
   expect(await screen.findByText("Start with the hub.")).toBeTruthy();
   expect(screen.queryByText(/200 computers joined/)).toBeNull();
   await user.click(button("2 threads"));
@@ -189,9 +196,9 @@ test("Stop in the chat stops the coordinator", async () => {
   await waitFor(() => expect(screen.queryByRole("button", { name: "Stop" })).toBeNull());
 });
 
-test("a permission of any session is answered beside the chat", async () => {
+test("a permission of any session is answered in the chat", async () => {
   const { user, source } = await open();
-  await user.click(await screen.findByRole("button", { name: "Allow" }));
+  await user.click((await settledCard(windows)).getByRole("button", { name: "Allow" }));
   await waitFor(() =>
     expect(source.getState()?.sessions.find(({ id }) => id === "windows")?.state).not.toBe(
       "needs-you",
@@ -199,7 +206,7 @@ test("a permission of any session is answered beside the chat", async () => {
   );
 });
 
-test("a child of the coordinator can be answered on the overview", async () => {
+test("a child of the coordinator can be answered in the chat", async () => {
   const { mission, sample } = friends();
   const membership = { id: missionId };
   const question = questionRequest();
@@ -220,15 +227,17 @@ test("a child of the coordinator can be answered on the overview", async () => {
   );
   const { user } = await open({ source });
   await screen.findByText("Which part first?");
-  await user.click(screen.getByRole("radio", { name: /Ports/ }));
-  await user.click(screen.getByRole("checkbox", { name: /Tests/ }));
-  await user.click(button("Send answers"));
+  const card = await settledCard("Question from Session child");
+  await user.click(card.getByRole("radio", { name: /Ports/ }));
+  await user.click(card.getByRole("checkbox", { name: /Tests/ }));
+  await user.click(card.getByRole("button", { name: "Send" }));
   await waitFor(() =>
     expect(source.getState()?.sessions.find(({ id }) => id === "child")?.state).not.toBe(
       "needs-you",
     ),
   );
-  expect(screen.queryByText("Which part first?")).toBeNull();
+  expect(await card.findByText("2 questions answered")).toBeTruthy();
+  expect(card.queryByRole("button", { name: "Send" })).toBeNull();
 });
 
 test("finished work opens in the review that its session has", async () => {
@@ -237,8 +246,9 @@ test("finished work opens in the review that its session has", async () => {
   const source = friendsSource({ missions: [mission] });
   const { user } = await open({ source });
   const call = vi.spyOn(source.missions!, "call");
-  expect(await screen.findByText(/^Before and after · Pairing a phone · waiting/)).toBeTruthy();
-  await user.click(button("Look"));
+  const card = await settledCard(look);
+  expect(card.getByText("Before and after")).toBeTruthy();
+  await user.click(card.getByRole("button", { name: "Look" }));
   const review = within(await screen.findByRole("dialog", { name: "Pairing a phone" }));
   await user.click(review.getByRole("button", { name: "Take it" }));
   await waitFor(() => expect(screen.queryByText(/^Look at/)).toBeNull());
@@ -251,8 +261,9 @@ test("finished work opens in the review that its session has", async () => {
 
 test("a result can be waved through, and then nothing asks for it any more", async () => {
   const { user } = await open();
-  await user.click(await screen.findByRole("button", { name: "Looks good" }));
+  await user.click((await settledCard(look)).getByRole("button", { name: "Looks good" }));
   await waitFor(() => expect(screen.queryByText(/^Look at/)).toBeNull());
+  expect(queryChatCard(look)).toBeNull();
 });
 
 test("a thread opens as a page, and Back leads to the project", async () => {
@@ -301,7 +312,7 @@ test("the sample rejects a memory write based on an old timestamp", async () => 
 
 test("another memory save waits for the timestamp of the first", async () => {
   const app = await open();
-  await tab(app, /^Rules/);
+  await openRules(app.user);
   await app.user.click(await screen.findByRole("button", { name: "Change Memory" }));
   const field = screen.getByRole("textbox", { name: "Memory" });
   const store = app.source.missions!;
@@ -334,7 +345,7 @@ test("another memory save waits for the timestamp of the first", async () => {
 test.each(["Rules", "Memory"])("saving %s keeps later typing", async (name) => {
   const app = await open();
   const { user, source } = app;
-  await tab(app, /^Rules/);
+  await openRules(app.user);
   await user.click(await screen.findByRole("button", { name: `Change ${name}` }));
   const field = screen.getByRole("textbox", { name });
   fireEvent.change(field, { target: { value: "One" } });
@@ -359,7 +370,7 @@ test("a failed memory read keeps the server’s reason and explains how to retry
   const app = await open({ source });
   await screen.findByText("14 of 19 done");
   delete mission.files!["index.md"];
-  await tab(app, /^Rules/);
+  await openRules(app.user);
   expect(
     await screen.findByText(
       "Could not open this project’s memory file. Close and reopen the project to try again. No such project",
@@ -370,7 +381,7 @@ test("a failed memory read keeps the server’s reason and explains how to retry
 test("the rules and the memory can be read and changed", async () => {
   const app = await open();
   const { user, source } = app;
-  await tab(app, /^Rules/);
+  await openRules(app.user);
   expect(await screen.findByText("Ask before a release.")).toBeTruthy();
   expect(await screen.findByText("The hub is the first thing to finish.")).toBeTruthy();
   await user.click(button("Change Rules"));
@@ -389,7 +400,7 @@ test("an archived project opens with read-only rules and memory", async () => {
   const { user } = renderApp({ source });
   await user.click(sidebar().getByRole("button", { name: "Projects" }));
   await user.click(button(title));
-  await user.click(await screen.findByRole("tab", { name: "Rules" }));
+  await openRules(user);
   expect(await screen.findByText("The hub is the first thing to finish.")).toBeTruthy();
   expect(button("Change Rules").hasAttribute("disabled")).toBe(true);
   expect(button("Change Memory").hasAttribute("disabled")).toBe(true);
@@ -473,14 +484,20 @@ test("a new project cannot use the only folder when it belongs to a private sess
   await user.click(sidebar().getByRole("button", { name: "Projects" }));
   await user.click(await screen.findByRole("button", { name: "New project" }));
   const dialog = within(await screen.findByRole("dialog", { name: "New project" }));
-  expect(dialog.getByRole("button", { name: "Add a folder" })).toBeTruthy();
+  await user.click(dialog.getByRole("button", { name: "Add context" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Folder" }));
+  await user.click(await screen.findByRole("button", { name: "Choose" }));
+  const list = within(await screen.findByRole("dialog", { name: "Add a folder" }));
+  expect(list.getAllByRole("button").map((row) => row.textContent)).toEqual([
+    "Find, make or clone another folder…",
+  ]);
 });
 
 test("a new project survives a visit to Settings", async () => {
   const { user } = renderApp({ source: friendsSource() });
   await user.click(sidebar().getByRole("button", { name: "Projects" }));
   await user.click(await screen.findByRole("button", { name: "New project" }));
-  await user.type(screen.getByRole("textbox", { name: "Title" }), "Kite");
+  await user.type(screen.getByRole("textbox", { name: "Name" }), "Kite");
   await user.type(screen.getByRole("textbox", { name: "Goal" }), "Fly");
   await user.keyboard("{Control>},{/Control}");
   await screen.findByRole("group", { name: "General" });
@@ -489,7 +506,7 @@ test("a new project survives a visit to Settings", async () => {
   await user.keyboard("{Escape}");
   await user.keyboard("{Escape}");
   await screen.findByRole("dialog", { name: "New project" });
-  expect(screen.getByRole("textbox", { name: "Title" })).toHaveProperty("value", "Kite");
+  expect(screen.getByRole("textbox", { name: "Name" })).toHaveProperty("value", "Kite");
   expect(screen.getByRole("textbox", { name: "Goal" })).toHaveProperty("value", "Fly");
 });
 
@@ -499,7 +516,7 @@ test("a new project survives losing the connection before the first project star
   await user.click(sidebar().getByRole("button", { name: "Projects" }));
   await user.click(await screen.findByRole("button", { name: "New project" }));
   const form = () => within(screen.getByRole("dialog", { name: "New project" }));
-  await user.type(form().getByRole("textbox", { name: "Title" }), "Kite school");
+  await user.type(form().getByRole("textbox", { name: "Name" }), "Kite school");
   await user.type(form().getByRole("textbox", { name: "Goal" }), "Book a lesson.");
   await user.click(form().getByRole("button", { name: "Models, limits and rules" }));
   const rules = form().getByRole("textbox", { name: "Rules" });
@@ -514,60 +531,15 @@ test("a new project survives losing the connection before the first project star
       tooOld: false,
     }),
   );
-  const start = () => form().getByRole("button", { name: "Start" });
-  expect(start().hasAttribute("disabled")).toBe(true);
+  const call = vi.spyOn(source.missions!, "call");
+  await user.click(form().getByRole("button", { name: "Create project" }));
+  expect(form().getByRole("alert").textContent).toMatch(/not connected/);
+  expect(call).not.toHaveBeenCalled();
   act(() => source.missions!.sync({ source: "sample" }));
-  expect(start().hasAttribute("disabled")).toBe(false);
+  expect(form().queryByRole("alert")).toBeNull();
   expect(form().getByDisplayValue("Ask first.")).toBeTruthy();
   expect(form().getByDisplayValue("Kite school")).toBeTruthy();
   expect(form().getByDisplayValue("Book a lesson.")).toBeTruthy();
-});
-
-test("a new project needs a title, a goal and a folder, and starts at once", async () => {
-  const source = createMockSource({
-    projects: [project("p1", "whale"), project("p2", "website")],
-    sessions: [session("mine")],
-  });
-  const { user } = renderApp({ source });
-  await user.click(sidebar().getByRole("button", { name: "Projects" }));
-  await user.click(await screen.findByRole("button", { name: "New project" }));
-  const dialog = within(await screen.findByRole("dialog", { name: "New project" }));
-  await waitFor(() =>
-    expect(document.activeElement).toBe(dialog.getByRole("textbox", { name: "Title" })),
-  );
-  await user.click(dialog.getByRole("button", { name: "Start" }));
-  for (const problem of [
-    "Give it a title.",
-    "Say what the goal is.",
-    "Choose a folder to work in.",
-  ])
-    expect(dialog.getByText(problem)).toBeTruthy();
-  await user.type(dialog.getByRole("textbox", { name: "Title" }), "The new shop");
-  await user.type(dialog.getByRole("textbox", { name: "Goal" }), "People can order.");
-  await user.click(dialog.getByRole("combobox", { name: "Add a folder" }));
-  await user.click(await screen.findByRole("option", { name: /website/ }));
-  await user.click(dialog.getByRole("button", { name: "Start" }));
-  await waitFor(() => expect(view().kind).toBe("mission"));
-  const [row] = source.missions!.snapshot().rows.values();
-  const { mission } = await source.missions!.call("missions.get", { id: row!.id });
-  expect(mission).toMatchObject({
-    title: "The new shop",
-    goal: "People can order.",
-    folders: ["p2"],
-    maxSessions: 4,
-    endless: false,
-  });
-  expect(mission.rules).toContain("Ask before a release");
-});
-
-test("changing a project offers only ordinary folders", async () => {
-  const { user, source } = await open();
-  act(() => source.put({ projects: [{ ...project("private"), withoutFolder: true }] }));
-  await user.click(await screen.findByRole("button", { name: "Project menu" }));
-  await user.click(await screen.findByRole("menuitem", { name: "Change the project" }));
-  await user.click(await screen.findByRole("combobox", { name: "Add a folder" }));
-  expect(await screen.findByRole("option", { name: /website/ })).toBeTruthy();
-  expect(screen.queryByRole("option", { name: /private/ })).toBeNull();
 });
 
 test("the coordinator's own session shows as its project", async () => {
@@ -622,81 +594,34 @@ test.each(["Ask about this", "Ask in side chat"])(
   },
 );
 
-test.each(["Start", "Save"])("%s prevents edits until the project is saved", async (action) => {
-  const source =
-    action === "Save"
-      ? friendsSource()
-      : createMockSource({ projects: [project("p1")], sessions: [] });
+test("Create project prevents edits until the project is saved", async () => {
+  const source = createMockSource({ projects: [project("p1")], sessions: [] });
   const { user } = renderApp({ source });
-  if (action === "Save") {
-    await user.click(sidebar().getByRole("button", { name: title }));
-    await user.click(await screen.findByRole("button", { name: "Project menu" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Change the project" }));
-  } else {
-    await user.click(sidebar().getByRole("button", { name: "Projects" }));
-    await user.click(await screen.findByRole("button", { name: "New project" }));
-    await user.type(await screen.findByRole("textbox", { name: "Title" }), "Kite school");
-  }
+  await user.click(sidebar().getByRole("button", { name: "Projects" }));
+  await user.click(await screen.findByRole("button", { name: "New project" }));
+  await user.type(await screen.findByRole("textbox", { name: "Name" }), "Kite school");
   const goal = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Goal" });
   await user.clear(goal);
   await user.type(goal, "Book a lesson");
   vi.spyOn(source.missions!, "call").mockReturnValueOnce(new Promise(() => {}));
-  await user.click(button(action));
-  expect(button(action).hasAttribute("disabled")).toBe(true);
+  await user.click(button("Create project"));
+  expect(button("Creating…").ariaDisabled).toBe("true");
   await user.type(goal, " later");
   expect(goal.value).toBe("Book a lesson");
 });
 
-test("renaming a project keeps the goal saved on another device", async () => {
+test("a stale edit of the rules stays open and shows a conflict", async () => {
   const { user, source } = await open();
-  await user.click(await screen.findByRole("button", { name: "Project menu" }));
-  await user.click(await screen.findByRole("menuitem", { name: "Change the project" }));
-  const field = await screen.findByRole("textbox", { name: "Title" });
+  await openRules(user);
+  await user.click(await screen.findByRole("button", { name: "Change Rules" }));
+  const field = await screen.findByRole("textbox", { name: "Rules" });
   await act(async () => {
-    await source.missions!.call("missions.update", { id: missionId, goal: "New goal" });
-  });
-  await user.clear(field);
-  await user.type(field, "New title");
-  const call = vi.spyOn(source.missions!, "call");
-  await user.click(button("Save"));
-  expect(call).toHaveBeenCalledWith("missions.update", {
-    id: missionId,
-    title: "New title",
-    ifUnchanged: { title },
-  });
-  const { mission } = await source.missions!.call("missions.get", { id: missionId });
-  expect(mission).toMatchObject({ title: "New title", goal: "New goal" });
-});
-
-test("saving an unchanged project closes without writing it", async () => {
-  const { user, source } = await open();
-  await user.click(await screen.findByRole("button", { name: "Project menu" }));
-  await user.click(await screen.findByRole("menuitem", { name: "Change the project" }));
-  const call = vi.spyOn(source.missions!, "call");
-  await user.click(button("Save"));
-  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull());
-  expect(call).not.toHaveBeenCalledWith("missions.update", expect.anything());
-});
-
-test.each(["Goal", "Rules"])("a stale %s edit stays open and shows a conflict", async (name) => {
-  const app = await open();
-  const { user, source } = app;
-  if (name === "Goal") {
-    await user.click(await screen.findByRole("button", { name: "Project menu" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Change the project" }));
-  } else {
-    await tab(app, /^Rules/);
-    await user.click(await screen.findByRole("button", { name: "Change Rules" }));
-  }
-  const field = await screen.findByRole("textbox", { name });
-  const key = name === "Goal" ? "goal" : "rules";
-  await act(async () => {
-    await source.missions!.call("missions.update", { id: missionId, [key]: "Phone" });
+    await source.missions!.call("missions.update", { id: missionId, rules: "Phone" });
   });
   await user.clear(field);
   await user.type(field, "Desktop");
   await user.click(button("Save"));
-  expect((await source.missions!.call("missions.get", { id: missionId })).mission[key]).toBe(
+  expect((await source.missions!.call("missions.get", { id: missionId })).mission.rules).toBe(
     "Phone",
   );
   expect(await screen.findByText(/changed elsewhere/)).toBeTruthy();
@@ -710,7 +635,7 @@ test.each([true, false])("approval answers only blocking work, blocks %s", async
   const source = friendsSource({ missions: [mission] });
   const call = vi.spyOn(source.missions!, "call");
   const { user } = await open({ source });
-  await user.click(await screen.findByRole("button", { name: "Looks good" }));
+  await user.click((await settledCard(look)).getByRole("button", { name: "Looks good" }));
   expect(call).toHaveBeenCalledWith("missions.answer", {
     id: missionId,
     ask: ask.id,
@@ -718,16 +643,10 @@ test.each([true, false])("approval answers only blocking work, blocks %s", async
   });
 });
 
-test.each(["Goal", "Rules", "Memory"])("the %s stays locked until save finishes", async (name) => {
-  const app = await open();
-  const { user, source } = app;
-  if (name === "Goal") {
-    await user.click(await screen.findByRole("button", { name: "Project menu" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Change the project" }));
-  } else {
-    await tab(app, /^Rules/);
-    await user.click(await screen.findByRole("button", { name: "Change " + name }));
-  }
+test.each(["Rules", "Memory"])("the %s stays locked until save finishes", async (name) => {
+  const { user, source } = await open();
+  await openRules(user);
+  await user.click(await screen.findByRole("button", { name: "Change " + name }));
   const field = await screen.findByRole("textbox", { name });
   await user.type(field, " More");
   vi.spyOn(source.missions!, "call").mockReturnValueOnce(new Promise(() => {}));
@@ -777,8 +696,8 @@ test("a thread moves to its group as its session ends, asks, is answered and is 
   });
   expect(rowsIn("Waiting on you")).toHaveLength(2);
 
-  const card = (await screen.findByRole("button", { name: /^Laptop.* · waiting/ })).closest("li")!;
-  await user.click(await within(card).findByRole("button", { name: "Allow" }));
+  const card = await settledCard(`Permission for the thread ${laptop}`);
+  await user.click(card.getByRole("button", { name: "Allow" }));
   await waitFor(() => expect(rowsIn("Waiting on you")).toEqual(["Windows installer"]));
 
   change(source, session("laptop", { ...inLaptop(source), archivedAt: Date.now() }));
@@ -1044,7 +963,7 @@ test("a level of a later server is none of the choices", async () => {
 
 test("a server that sends no level has no choice of notices", async () => {
   await noticeMenu();
-  expect(await screen.findByRole("menuitem", { name: "Change the project" })).toBeTruthy();
+  expect(await screen.findByRole("menuitem", { name: "Project settings" })).toBeTruthy();
   expect(screen.queryByRole("menuitem", { name: /^Notifications/ })).toBeNull();
 });
 

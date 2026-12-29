@@ -152,6 +152,49 @@ class MissionsTest {
     }
 
     @Test
+    fun aPausedProjectSaysWhatWasCutOffAndHowMuchNewsWaits() {
+        val data = directory.first { it.str("kind") == "mission" }.obj("data")
+        fun read(json: JsonObject) = entity("mission", json) as EntityData.Mission?
+        val paused = read(data)!!
+        assertEquals(data.getValue("pausedAt").jsonPrimitive.long, paused.pausedAt)
+        assertEquals(
+            data.getValue("cutOff").jsonArray.map { it.jsonPrimitive.content },
+            paused.cutOff,
+        )
+        assertEquals(3L, paused.newsWaiting)
+
+        val older = JsonObject(data - "pausedAt" - "cutOff" - "newsWaiting")
+        assertEquals(
+            paused.copy(pausedAt = null, cutOff = emptyList(), newsWaiting = 0),
+            read(older),
+        )
+        assertNull(read(data.with("pausedAt", JsonNull))!!.pausedAt)
+        assertNull(read(data.with("cutOff", "all")))
+
+        val mission = whole.obj("mission")
+        assertNull(detail().mission.pausedAt)
+        assertEquals(true, detail().mission.continueAfterLimit)
+        val before = JsonObject(mission - "pausedAt" - "continueAfterLimit")
+        assertNull(detail(whole.with("mission", before)).mission.continueAfterLimit)
+        assertNotNull(
+            Missions.pause(id, true).method.result(results("missions.pause").first()).pausedAt
+        )
+    }
+
+    @Test
+    fun pausingAndGoingOnAreTheCallsOfTheDesktop() {
+        assertEquals(
+            params("missions.pause"),
+            listOf(true, false).map { Missions.pause(id, it).params },
+        )
+        val sent = params("missions.goOn")
+        val sessions = sent.last().getValue("sessions").jsonArray.map { it.jsonPrimitive.content }
+        assertEquals(sent, listOf(Missions.goOn(id), Missions.goOn(id, sessions)).map { it.params })
+        assertThrows(IllegalArgumentException::class.java) { Missions.goOn(id, emptyList()) }
+        assertEquals(params("missions.tellNews").single(), Missions.tellNews(id).params)
+    }
+
+    @Test
     fun aThreadSaysWhereItStands() {
         val sent = directory.filter { it.str("kind") == "mission-thread" }.map { it.obj("data") }
         val threads = sent.map { entity("mission-thread", it) }
@@ -355,6 +398,71 @@ class MissionsTest {
     }
 
     @Test
+    fun aPressStartsSuggestionsAndChangesTheirTask() {
+        val (one, two) = params("missions.startThreads")
+        fun named(sent: JsonObject) =
+            sent.getValue("threads").jsonArray.map { it.jsonPrimitive.content }
+        assertEquals(
+            listOf(one, two),
+            listOf(one, two).map { Missions.startThreads(id, named(it)).params },
+        )
+        val (first, second) = named(two)
+        val method = Missions.startThreads(id, named(two)).method
+        assertEquals(
+            listOf(
+                StartedThread(first, MissionThreadState.QUEUED),
+                StartedThread(second, MissionThreadState.WORKING),
+            ),
+            method.result(results("missions.startThreads").last()),
+        )
+        for (bad in listOf(emptyList(), listOf(first, first), List(21) { "t$it" })) assertThrows(
+            IllegalArgumentException::class.java
+        ) {
+            Missions.startThreads(id, bad)
+        }
+        val (plain, checked) = params("missions.changeTask")
+        assertEquals(
+            listOf(plain, checked),
+            listOf(plain, checked).map {
+                Missions.changeTask(
+                        id,
+                        it.str("thread"),
+                        it.str("task"),
+                        it["ifUnchanged"]?.jsonPrimitive?.content,
+                    )
+                    .params
+            },
+        )
+        val changing = Missions.changeTask(id, first, "Go").method
+        assertEquals(Unit, changing.result(results("missions.changeTask").single()))
+    }
+
+    @Test
+    fun aChangeOfTheRulesIsUndone() {
+        val sent = params("missions.undoRules").single()
+        val call = Missions.undoRules(id, sent.str("change"))
+        assertEquals(sent, call.params)
+        val answer = results("missions.undoRules").single()
+        assertEquals(id, call.method.result(answer).id)
+        assertThrows(IllegalArgumentException::class.java) { Missions.undoRules(id, "last") }
+    }
+
+    @Test
+    fun aNoticeTellsWhatChangedInTheRules() {
+        val notice = itemExamples.first { "rules" in it }
+        val rules = notice.obj("rules")
+        fun read(rules: JsonObject) = notice.with("rules", rules).item().content
+        fun changeOf(rules: JsonObject) = (read(rules) as ItemContent.Notice).rules!!
+        assertEquals("", changeOf(rules.with("added", "")).added)
+        assertEquals(4000, changeOf(rules.with("removed", "x".repeat(4000))).removed.length)
+        assertEquals(ItemContent.Unknown, read(rules.with("removed", "x".repeat(4001))))
+        assertEquals(ItemContent.Unknown, read(rules.with("change", "last")))
+        assertEquals(ItemContent.Unknown, read(JsonObject(rules - "undone")))
+        val older = JsonObject(notice - "rules").item().content
+        assertEquals(ItemContent.Notice(notice.str("text")), older)
+    }
+
+    @Test
     fun checkedEditsSendOnlyTheOriginalValuesThatChanged() {
         val plan = detail().mission.plan
         val next = plan.copy(goal = "New goal")
@@ -372,7 +480,9 @@ class MissionsTest {
         val plan = mission.plan
         assertNull(Missions.change(id, plan, plan.copy(coordinator = MissionAgent("other"))))
         assertEquals(
-            params("missions.update").filter { "color" !in it && "notify" !in it },
+            params("missions.update").filterNot {
+                "color" in it || "notify" in it || "continueAfterLimit" in it
+            },
             listOf(
                     plan.copy(rules = "- Decide by yourself."),
                     plan.copy(

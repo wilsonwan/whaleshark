@@ -12,6 +12,8 @@ export const scheduleDelivery = Symbol("schedule");
 export interface Scheduled {
   id?: string;
   signal: AbortSignal;
+  /** What it does in a session that works, unless it waits there. */
+  into?: "steer" | "fresh";
   mode?: () => PermissionMode;
   guard?: () => void;
   validateFolder?: () => Promise<string>;
@@ -40,6 +42,15 @@ export function scheduleChoices(target: Schedule["target"]) {
     base && base.kind !== "current" ? base.branch : undefined,
     base?.kind === "remote" ? base.remote : undefined,
   ];
+}
+
+/** A target as it is stored: waiting is the same as saying nothing. */
+export function storedTarget(target: Schedule["target"], old?: Schedule["target"]) {
+  if (target.kind === "new") return target;
+  const { delivery, ...rest } = target;
+  const kept = old?.kind === "self" && old.session === target.session ? old.delivery : undefined;
+  const chosen = delivery ?? kept;
+  return chosen === undefined || chosen === "queue" ? rest : { ...rest, delivery: chosen };
 }
 
 export interface DeliverySessions {

@@ -1,0 +1,62 @@
+import { useEffect, useEffectEvent, useState, type RefObject } from "react";
+import { takesFolders } from "../projects";
+import { fromDrop } from "./chosen-files";
+
+/** On the place where files that are dropped are pinned as well. */
+export const pinsDropped = "data-pins-dropped";
+
+const holdsFiles = (event: DragEvent) => !!event.dataTransfer?.types.includes("Files");
+
+/**
+ * Takes files and folders of the computer that are dropped anywhere on the tab that `inside` is
+ * in. Gives that tab while they are over it.
+ */
+export function useFileDrop(
+  inside: RefObject<HTMLElement | null>,
+  isOn: boolean,
+  onDrop: (chosen: ReturnType<typeof fromDrop>, pins: boolean) => void,
+): HTMLElement | null {
+  const [over, setOver] = useState<HTMLElement | null>(null);
+  const take = useEffectEvent(onDrop);
+  useEffect(() => {
+    const tab = inside.current?.closest<HTMLElement>('[role="tabpanel"]');
+    if (!tab || !isOn) return;
+    function onDragOver(event: DragEvent) {
+      if (!holdsFiles(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.dataTransfer!.dropEffect = "copy";
+      setOver(tab!);
+    }
+    function onDragLeave(event: DragEvent) {
+      if (!(event.relatedTarget instanceof Node && tab!.contains(event.relatedTarget)))
+        setOver(null);
+    }
+    function onDropped(event: DragEvent) {
+      setOver(null);
+      if (!holdsFiles(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const { target } = event;
+      take(
+        fromDrop(event.dataTransfer!),
+        target instanceof Element && !!target.closest(`[${pinsDropped}]`),
+      );
+    }
+    tab.setAttribute(takesFolders, "");
+    // A row that moves under the pointer as the files are let go is entered, but not dragged over.
+    tab.addEventListener("dragenter", onDragOver);
+    tab.addEventListener("dragover", onDragOver);
+    tab.addEventListener("dragleave", onDragLeave);
+    tab.addEventListener("drop", onDropped);
+    return () => {
+      setOver(null);
+      tab.removeAttribute(takesFolders);
+      tab.removeEventListener("dragenter", onDragOver);
+      tab.removeEventListener("dragover", onDragOver);
+      tab.removeEventListener("dragleave", onDragLeave);
+      tab.removeEventListener("drop", onDropped);
+    };
+  }, [inside, isOn]);
+  return over;
+}

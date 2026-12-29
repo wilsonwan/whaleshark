@@ -225,6 +225,35 @@ describe("going back on a fresh server", () => {
     expect([read("app.ts"), read("new.txt")]).toEqual(files);
   });
 
+  test("the points wait for the files of a turn that begins, but not for long", async () => {
+    const bin = join(root, "bin");
+    writeGitWrapper(
+      bin,
+      env,
+      `case " $* " in
+        *" write-tree "*) while test -f .git/slow; do touch .git/copying; sleep 0.05; done ;;
+      esac`,
+    );
+    await start("sessions", { GIT_CONFIG_NOSYSTEM: "1", PATH: pathWith(env, bin) });
+    const { client, session } = await begin("remember one");
+    write(".git/slow", "");
+    write(".git/hold", "");
+    const ended = turn(client, session, "write app.ts two");
+    await vi.waitFor(() => expect(existsSync(file(".git/copying"))).toBe(true), 10_000);
+    const [, late] = await points(client, session);
+    expect(late).toMatchObject({ edit: true, goBack: "conversation" });
+    expect(late).not.toHaveProperty("filesStay");
+
+    let answered = false;
+    const asked = points(client, session).finally(() => (answered = true));
+    await client.client.call("sessions.queue", { session });
+    expect(answered).toBe(false);
+    rmSync(file(".git/slow"));
+    expect((await asked).map((point) => point.goBack)).toEqual(["files", "files"]);
+    rmSync(file(".git/hold"));
+    expect(await ended).toBe("done");
+  });
+
   test("after restart, go back and undo leave expired files alone and cleanup retries offline repositories", async () => {
     const server = await start("sessions", { GIT_CONFIG_NOSYSTEM: "1" });
     copyRepository();
@@ -536,7 +565,9 @@ describe("going back to a message", () => {
       session,
     );
     db.close();
-    expect(await points(client, session)).toMatchObject([{ item, goBack: "conversation" }]);
+    expect(await points(client, session)).toMatchObject([
+      { item, goBack: "conversation", filesStay: "too-old" },
+    ]);
     await client.client.call("sessions.goBack", { session, item });
     expect(await timeline(client, session)).toEqual([]);
     expect(read("app.ts")).toBe("two\n");
@@ -829,7 +860,8 @@ describe("keeping changes to files", () => {
   test("outside a repository takes only the conversation back", async () => {
     rmSync(join(folder, ".git"), { recursive: true });
     const { client, session } = await begin("write app.ts two");
-    const { item } = await pointOf(client, session, "write app.ts two", "conversation");
+    const { item, filesStay } = await pointOf(client, session, "write app.ts two", "conversation");
+    expect(filesStay).toBe("no-repository");
     await client.client.call("sessions.goBack", { session, item });
     expect(await timeline(client, session)).toEqual([]);
     expect(read("app.ts")).toBe("two\n");

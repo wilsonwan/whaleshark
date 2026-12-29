@@ -141,7 +141,7 @@ describe("the conversation that a command acts on", () => {
     await waitFor(() => expect(document.activeElement?.closest("[role=dialog]")).toBeTruthy());
     expect(current()).toBe("laptop");
     await user.keyboard("{Escape}");
-    await user.click(screen.getByRole("tab", { name: /^Rules/ }));
+    await user.click(screen.getByRole("tab", { name: "Context" }));
     expect(current()).toBe("laptop");
   });
 
@@ -359,7 +359,9 @@ describe("dictation", () => {
   test("the button of a box starts there without being used first", async () => {
     await dictating("laptop");
     use("laptop");
-    await act(async () => inside("chat").getByRole("button", { name: "Dictate" }).click());
+    // The message box is the last thing in the conversation, below the cards.
+    const button = inside("chat").getAllByRole("button", { name: "Dictate" }).at(-1)!;
+    await act(async () => button.click());
     expect(heard("chat")).toBeTruthy();
     expect(heard("laptop")).toBeNull();
   });
@@ -427,10 +429,10 @@ describe("requests", () => {
   test("a card is found by its session, first in its own conversation", async () => {
     await open("windows");
     const cards = [...document.querySelectorAll<HTMLElement>("[data-request-card]")];
-    expect(cards.map((card) => card.dataset.requestCard)).toEqual(["windows", "windows"]);
+    expect(cards.map((card) => card.dataset.requestCard)).toEqual(["windows"]);
     expect(page("windows").contains(requestCard("windows"))).toBe(true);
     showBeside({ session: "laptop" });
-    expect(requestCard("windows")?.closest("aside")).toBeTruthy();
+    expect(requestCard("windows")).toBeNull();
     expect(requestCard("laptop")).toBeNull();
     act(() => showView({ kind: "session", id: "mine" }));
     expect(requestCard("windows")).toBeNull();

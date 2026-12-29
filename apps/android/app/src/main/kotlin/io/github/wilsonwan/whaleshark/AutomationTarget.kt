@@ -10,6 +10,7 @@ import io.github.wilsonwan.whaleshark.protocol.Base
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.NewSessionAgent
+import io.github.wilsonwan.whaleshark.protocol.ScheduleDelivery
 import io.github.wilsonwan.whaleshark.protocol.ScheduleTarget
 import io.github.wilsonwan.whaleshark.protocol.ScheduleWorktree
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
@@ -59,6 +60,11 @@ internal class AutomationTarget(
     val agent: Agent?,
     val choices: AgentChoices,
     val place: PlaceChoice,
+    /** Whether the computer lets the person choose how each run reaches the one session. */
+    val delivers: Boolean,
+    /** The name of the agent of [session] when it takes no messages while it works. */
+    val deaf: String?,
+    private val before: ScheduleDelivery?,
     private val wasUntouched: Boolean,
     private val byAgent: Boolean,
 ) {
@@ -94,10 +100,20 @@ internal class AutomationTarget(
             }
         }
 
+    private val delivery
+        get() =
+            when {
+                draft.fresh -> ScheduleDelivery.FRESH
+                draft.joins -> ScheduleDelivery.STEER
+                before != null -> ScheduleDelivery.QUEUE
+                else -> null
+            }
+
     /** What to save, or null to leave the target as it was. */
     fun target(): ScheduleTarget? {
         if (wasUntouched) return null
-        if (draft.continues) return ScheduleTarget.Same(checkNotNull(session).id)
+        if (draft.continues)
+            return ScheduleTarget.Same(checkNotNull(session).id, delivery.takeIf { delivers })
         val choice = choices.choice
         return ScheduleTarget.New(
             checkNotNull(project?.id),
@@ -188,11 +204,15 @@ internal fun rememberAutomationTarget(
                 mode = draft.mode.takeIf { id == draft.agent || draft.agent == null },
             )
         )
+    val session = rows.find { it.id == draft.session }
+    val listener = session?.let { row ->
+        sessions.agents.cached.find { it.id == row.session.agent }
+    }
     return AutomationTarget(
         draft,
         project,
         projects,
-        rows.find { it.id == draft.session },
+        session,
         rows,
         agent,
         AgentChoices(
@@ -216,6 +236,9 @@ internal fun rememberAutomationTarget(
             preferences = sessions.agentPreferences.current,
         ),
         FormPlace(offers, draft, sessions.fetchFirst, change),
+        delivers = !webhook && sessions.automations.delivers,
+        deaf = listener?.takeUnless { it.steer }?.name?.oneLine(),
+        before = (values.original?.target as? ScheduleTarget.Same)?.delivery,
         wasUntouched = values.original != null && values.draft.target == null,
         byAgent = creator != null,
     )

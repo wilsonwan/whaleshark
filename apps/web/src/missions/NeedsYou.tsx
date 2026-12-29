@@ -1,13 +1,18 @@
 import type { MissionAsk } from "@whaleshark/protocol";
-import { useState } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import { proofKinds, ProofReview } from "../proofs";
 import { RequestCard } from "../requests";
 import { SourceProvider, useMinuteClock, useSource, type Session } from "../sessions";
+import { LockedLine, useAnswerLock } from "../ui/AnswerLock";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { openById, useCall } from "./act";
+import { PauseLock } from "./PauseLock";
 import { Failure, ItemRow, RowGroup } from "./rows";
 import type { MissionDetail, Missions } from "../sessions";
+import { chatCards } from "./chat-cards";
+import { threadBoard } from "./thread-board";
+import type { ThreadState } from "./threads";
 import { useShownWork, waits, type useSessionsOf, type WaitingSession } from "./use";
 import { lasting } from "./words";
 
@@ -18,12 +23,87 @@ interface NeedsYouProps {
   /** What waits in sessions on other computers that belong to the project. */
   away: readonly WaitingSession[];
   disabled: boolean;
-  /** Shows the chat, where the coordinator's own requests are answered. */
-  toChat: () => void;
+  /** Shows the chat and goes to a card there, or to what the coordinator itself asks. */
+  toChat: (card: string | null) => void;
 }
 
-/** Everything in a project that the person can answer, or nothing when there is nothing. */
-export function NeedsYou({ store, detail, sessions, away, disabled, toChat }: NeedsYouProps) {
+const hasNoRow: ReadonlySet<ThreadState> = new Set(["suggested", "resolved", "archived"]);
+
+function waitText(at: number, now: number) {
+  const text = lasting(now - at);
+  return text === "just now" ? text : `waiting ${text}`;
+}
+
+/** What waits in the chat and has no row in the list of the threads. */
+function WaitingInChat({
+  machine,
+  mission,
+  chat,
+  toChat,
+}: Pick<NeedsYouProps, "toChat"> & { machine: string; mission: string; chat: Session }) {
+  const source = useSource();
+  const now = useMinuteClock();
+  const board = threadBoard(source, machine, mission);
+  const store = useMemo(
+    () => chatCards({ board, machine, mission, source }, chat.id),
+    [board, machine, mission, source, chat.id],
+  );
+  const cards = useSyncExternalStore(store.subscribe, store.cards, store.cards);
+  const threads = useSyncExternalStore(board.subscribe, board.threads, board.threads);
+  const listed = new Set(
+    threads.filter(({ state }) => !hasNoRow.has(state)).map(({ id }) => id as string | null),
+  );
+  const lines = cards.flatMap((card) => {
+    const { key, at, thread } = card.place;
+    if ((card.state !== "open" && card.state !== "away") || listed.has(thread)) return [];
+    const title = card.about === "ask" ? card.ask.text : card.asking!.title;
+    return [{ key, at, title, card: key }];
+  });
+  const own = waits(chat) ? chat.request : null;
+  if (!own && !lines.length) return null;
+  return (
+    <RowGroup title="Needs you">
+      {own && (
+        <ItemRow
+          tone="asks"
+          title="The coordinator asks for something"
+          detail={waitText(own.at, now)}
+          onOpen={() => toChat(null)}
+        />
+      )}
+      {lines.map(({ key, at, card, title }) => (
+        <ItemRow
+          key={key}
+          tone="asks"
+          title={title}
+          detail={waitText(at, now)}
+          onOpen={() => toChat(card)}
+        />
+      ))}
+    </RowGroup>
+  );
+}
+
+/**
+ * What waits for the person in a project beside its list of threads. The chat has a card for all
+ * that waits, so only what has no row in the list has a line here, which leads to the chat. While
+ * there is no chat, everything can be answered here.
+ */
+export function NeedsYou({ toChat, ...props }: NeedsYouProps) {
+  const { sessions, detail } = props;
+  const { id, session, archivedAt } = detail.mission;
+  const chat = sessions.get(session);
+  if (!chat)
+    return (
+      <PauseLock machine={sessions.machine} mission={id}>
+        <AnswerHere {...props} />
+      </PauseLock>
+    );
+  if (archivedAt !== null) return null;
+  return <WaitingInChat machine={sessions.machine} mission={id} chat={chat} toChat={toChat} />;
+}
+
+function AnswerHere({ store, detail, sessions, away, disabled }: Omit<NeedsYouProps, "toChat">) {
   const source = useSource();
   const now = useMinuteClock();
   const { mission, parts, asks } = detail;
@@ -34,47 +114,31 @@ export function NeedsYou({ store, detail, sessions, away, disabled, toChat }: Ne
   const partOf = (id: string | null | undefined) => parts.find((part) => part.id === id);
   const open = (id: string | null) =>
     id === null ? undefined : () => openById(source, sessions.whole(id));
-  const waitText = (at: number) => {
-    const text = lasting(now - at);
-    return text === "just now" ? text : `waiting ${text}`;
-  };
   if (!asking.length && !asks.length) return null;
   return (
     <RowGroup title="Needs you">
-      {asking.map((session) => {
-        const part = partOf(session.mission?.part);
-        if (session.id === sessions.get(mission.session)?.id)
-          return (
-            <ItemRow
-              key={session.id}
-              tone="asks"
-              title="The coordinator asks for something"
-              detail={waitText(session.request.at)}
-              onOpen={toChat}
+      {asking.map((session) => (
+        <li key={session.id} className="min-w-0 py-1">
+          <SourceProvider source={source.forMachine?.(session.machine) ?? source}>
+            <RequestCard
+              session={session}
+              request={session.request}
+              row={{
+                detail: (
+                  <button
+                    type="button"
+                    className="text-left hover:text-primary hover:underline"
+                    onClick={() => openById(source, session.id)}
+                  >
+                    {partOf(session.mission?.part)?.title ?? session.title} ·{" "}
+                    {waitText(session.request.at, now)}
+                  </button>
+                ),
+              }}
             />
-          );
-        return (
-          <li key={session.id} className="min-w-0 py-1">
-            <SourceProvider source={source.forMachine?.(session.machine) ?? source}>
-              <RequestCard
-                session={session}
-                request={session.request}
-                row={{
-                  detail: (
-                    <button
-                      type="button"
-                      className="text-left hover:text-primary hover:underline"
-                      onClick={() => openById(source, session.id)}
-                    >
-                      {part?.title ?? session.title} · {waitText(session.request.at)}
-                    </button>
-                  ),
-                }}
-              />
-            </SourceProvider>
-          </li>
-        );
-      })}
+          </SourceProvider>
+        </li>
+      ))}
       {asks.map((ask) => (
         <Ask
           key={ask.id}
@@ -82,7 +146,7 @@ export function NeedsYou({ store, detail, sessions, away, disabled, toChat }: Ne
           store={store}
           mission={mission.id}
           disabled={disabled}
-          detail={[partOf(ask.part)?.title, waitText(ask.at)].filter(Boolean).join(" · ")}
+          detail={[partOf(ask.part)?.title, waitText(ask.at, now)].filter(Boolean).join(" · ")}
           session={sessions.get(ask.session)}
           look={open(
             ask.session ?? (ask.kind === "look" ? partOf(ask.part)?.session : null) ?? null,
@@ -121,7 +185,8 @@ function Ask({
   const state = work && (kept ? proofKinds[work.shows.kind] : "Not kept any more");
   const answer = (text = looks && ask.blocks ? "Looks good" : undefined) =>
     void call("missions.answer", { id: mission, ask: ask.id, ...(text && { text }) });
-  const off = disabled || busy;
+  const isLocked = useAnswerLock() !== null;
+  const off = disabled || busy || isLocked;
   return (
     <ItemRow tone="asks" title={ask.text} detail={[state, detail].filter(Boolean).join(" · ")}>
       {look && (
@@ -160,6 +225,7 @@ function Ask({
           aria-label={looks ? `What to change about ${ask.text}` : `Your answer to ${ask.text}`}
           placeholder={looks ? "What should be different?" : "Your answer"}
           value={words}
+          readOnly={isLocked}
           onChange={(event) => setWords(event.target.value)}
         />
         {words.trim() && (
@@ -168,6 +234,7 @@ function Ask({
           </Button>
         )}
       </form>
+      <LockedLine />
       <Failure>{failure}</Failure>
       {isReviewing && kept && (
         <ProofReview

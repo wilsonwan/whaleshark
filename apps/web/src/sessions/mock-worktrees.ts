@@ -3,6 +3,7 @@ import {
   isBranchName,
   maxBranchNameBytes,
   maxBranchHintCharacters,
+  type Result,
 } from "@whaleshark/protocol";
 import { agentRunning } from "./current";
 import type {
@@ -295,5 +296,19 @@ export function mockWorktrees(
       return ok({ removed: true });
     },
   };
-  return { actions, create };
+  function deletion(id: string): Result<"sessions.privateFiles">["worktree"] {
+    const result = check(id);
+    if (!result.ok) return undefined;
+    const { present, changed, branch, unpushed, fingerprint } = result.value;
+    const place = {
+      folder: details.get(id)?.folder ?? "/home/dev/.whaleshark/worktrees/" + id,
+      branch: branch.name,
+    };
+    if (!present) return { ...place, state: "missing" };
+    const commits = unpushed.count;
+    return changed.count
+      ? { ...place, state: "changes", files: changed.count, commits }
+      : { ...place, state: "removable", commits, fingerprint };
+  }
+  return { actions, create, deletion };
 }

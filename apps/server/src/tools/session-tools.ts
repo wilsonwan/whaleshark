@@ -39,6 +39,7 @@ import {
   type PullRequestSummary,
   type Attachment,
   type Forwarded,
+  type StartedSuggestion,
 } from "@whaleshark/protocol";
 import { takenKinds, type AdapterCapabilities } from "../adapter.ts";
 import { z } from "zod";
@@ -616,9 +617,13 @@ function refusedStart(code: string) {
 }
 
 export function resolveWorktree(
-  server: Conversation,
+  server: Pick<Conversation, "projects">,
   project: string,
-  input: { worktree?: boolean; baseBranch?: string; branch?: string },
+  input: {
+    worktree?: boolean | undefined;
+    baseBranch?: string | undefined;
+    branch?: string | undefined;
+  },
   child = false,
 ) {
   const { baseBranch, branch } = input;
@@ -647,11 +652,13 @@ export async function startSession(
     child = false,
     place,
     passed,
+    suggestion,
     wakeMe,
   }: {
     child?: boolean;
     place?: ReturnType<Missions["reserve"]>;
     passed?: PassedOn | undefined;
+    suggestion?: StartedSuggestion | undefined;
     wakeMe?: boolean | undefined;
   } = {},
 ) {
@@ -661,6 +668,7 @@ export async function startSession(
       signal,
       started: logDetail,
       ...(passed && { forwarded: passed.forwarded }),
+      ...(suggestion && { suggestion }),
     },
   };
   activeSender(from);

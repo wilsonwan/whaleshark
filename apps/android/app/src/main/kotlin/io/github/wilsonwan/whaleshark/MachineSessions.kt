@@ -53,6 +53,7 @@ internal class MachineSessions(
     val seen: KeptSeen = KeptSeen(),
     places: KeptPlaces = KeptPlaces(),
     val folds: KeptFolds = KeptFolds(),
+    keptCards: KeptCards = KeptCards(),
 ) {
     /** What messages call this connection. */
     var name by mutableStateOf(name)
@@ -150,6 +151,7 @@ internal class MachineSessions(
     val devices = DeviceBook(this)
     val automations = AutomationBook(this)
     val missions = MissionBook(this)
+    val cards = CardBook(this, keptCards)
     val rowActions = RowActions(this)
     val identity = IdentityChange(this)
     val serverSettings = ServerSettings(this)
@@ -357,7 +359,7 @@ internal class MachineSessions(
                 }
                 val controls = if (id != null && row != null) composerFor(id, epoch) else null
                 if (composer !== controls) {
-                    composer?.request?.leave()
+                    composer?.takeUnless { it.besides }?.request?.leave()
                     composer?.forgetAnswered()
                     composer?.input?.leave()
                     composer?.modelSheet?.close()

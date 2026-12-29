@@ -21,19 +21,25 @@ import { mcpAppsFeature, mcpEditsFeature } from "./mcp.ts";
 import {
   missionEditsFeature,
   missionLibraryFeature,
+  missionKeptFilesFeature,
+  missionLimitsFeature,
   missionLooksFeature,
   missionNamesFeature,
   missionNoticesFeature,
+  missionPauseFeature,
+  missionRuleChangesFeature,
   missionsFeature,
   missionThreadEditsFeature,
   missionThreadItemsFeature,
   missionThreadNamesFeature,
+  missionSuggestionsFeature,
   missionThreadsFeature,
   missionUsageFeature,
 } from "./missions.ts";
 import { faviconFeature, imageReadFeature } from "./images.ts";
 import { sessionPortsFeature } from "./ports.ts";
 import type { Hello } from "./messages.ts";
+import { scheduleDeliveryFeature } from "./schedules.ts";
 import { skillsFeature } from "./commands.ts";
 import { fileNamesFeature, fileViewsFeature } from "./files.ts";
 import { goingBackFeature, guardedEditsFeature } from "./going-back.ts";
@@ -72,6 +78,7 @@ import { sharedProjectsFeature, folderPinsFeature } from "./shared-projects.ts";
 import {
   deleteSessionFeature,
   privateFilesFeature,
+  deleteSessionWorktreeFeature,
   keepRunsFeature,
   startAnewFeature,
   checkedSessionActionsFeature,
@@ -217,6 +224,7 @@ export const supportedFeatures: readonly string[] = [
   changeNoticesFeature,
   conversationSearchFeature,
   projectConversationSearchFeature,
+  missionConversationSearchFeature,
   sessionSearchFeature,
   speechRecommendationFeature,
   answerAttachmentsFeature,
@@ -279,17 +287,26 @@ export const supportedFeatures: readonly string[] = [
   suggestNameFeature,
   deleteSessionFeature,
   privateFilesFeature,
+  deleteSessionWorktreeFeature,
   sessionMoveFeature,
   moveHistoryFeature,
   moveSettingsFeature,
   missionsFeature,
   missionEditsFeature,
+  missionLooksFeature,
   missionThreadsFeature,
   missionUsageFeature,
   missionThreadEditsFeature,
+  missionRuleChangesFeature,
   missionThreadItemsFeature,
   missionThreadNamesFeature,
+  missionSuggestionsFeature,
   missionNoticesFeature,
+  missionLibraryFeature,
+  missionPauseFeature,
+  missionLimitsFeature,
+  missionKeptFilesFeature,
+  missionNamesFeature,
   mcpAppsFeature,
   mcpEditsFeature,
   startAnewFeature,
@@ -302,6 +319,7 @@ export const supportedFeatures: readonly string[] = [
   resetIdFeature,
   cliConversationsFeature,
   usageChoiceFeature,
+  scheduleDeliveryFeature,
 ];
 
 /**
@@ -455,6 +473,8 @@ export const androidAppName = "whaleshark-android";
  * `session-move-history`: it can compare Git histories for a manually selected project.
  * `session-move`: it can send and receive sessions over a computer link.
  * `delete-session-files`: apps can check the size of a private folder and ask to delete its files.
+ * `delete-session-worktree`: apps can ask what becomes of a session's worktree when the session is
+ * deleted, and have it removed too.
  * `delete-session`: `sessions.delete` removes one archived session for good.
  * `keep-runs`: `sessions.keep` puts a session that a run started among the sessions of the person.
  * `missions`: it keeps streams of work with a coordinator, with the `missions.*` methods and the
@@ -467,18 +487,31 @@ export const androidAppName = "whaleshark-android";
  * `mission-usage`: it says what each thread of a mission used, with the method `missions.usage`.
  * `mission-thread-edits`: a person resolves a thread, opens it again or turns it down, with
  * `missions.changeThread`.
+ * `mission-rule-changes`: the coordinator changes the rules when the last message of the person asks
+ * for it. A `notice` with `rules` says so, and `missions.undoRules` takes the change back. No client
+ * has to announce it to get the notice.
  * `mission-thread-items`: the chat of a mission holds items of the kind `threads`. A client that does
  * not announce it gets a `notice` with the same words in place of each.
  * `mission-thread-names`: a name that a person gives to the session of a thread is also the title of
  * its part.
+ * `mission-suggestions`: a person starts threads that the coordinator suggested, with
+ * `missions.startThreads`, and changes the task of one before that, with `missions.changeTask`. The
+ * chat of a mission holds `threads` items with the act `suggested`.
  * `mission-library`: a mission keeps files for all its sessions, with the methods
  * `missions.library*`, the field `library` of the entity `mission`, the source of a mission's file in
  * `media.read`, and `asFile` in `attachments.upload`. No client has to announce it.
  * `mission-names`: `missions.create` needs only a name. In a mission of a client that announces it, or
  * of one with only a name, the coordinator is silent until the person writes, except in the first one
  * of the computer.
+ * `mission-pause`: a mission can be paused, with the methods `missions.pause`, `missions.goOn` and
+ * `missions.tellNews` and the fields `pausedAt`, `cutOff` and `newsWaiting`.
+ * `mission-limits`: a mission keeps whether its sessions go on by themselves after a usage limit, as
+ * `continueAfterLimit`.
+ * `mission-kept-files`: a memory file that `missions.writeFile` removes is kept in the database.
  * `usage-choice`: it reads usage outside Whaleshark only of the agents that `usageSources` allows,
  * takes `changed.usageSources`, and lists what can be read with `usage.sources`.
+ * `schedule-delivery`: the `self` target of a schedule takes `delivery`, to join the running turn or to
+ * start the agent anew for each run.
  * `browserPreview`: the desktop can share a page at a chosen size and colour scheme.
  * `browserFilm`: with `browserActions` also in use, it may ask the client to film the browser that is
  * shared for use, with the client method `browser.film`.
@@ -633,17 +666,23 @@ export const serverFeatures: readonly string[] = [
   moveSettingsFeature,
   deleteSessionFeature,
   privateFilesFeature,
+  deleteSessionWorktreeFeature,
   missionsFeature,
   missionEditsFeature,
   missionLooksFeature,
   missionThreadsFeature,
   missionUsageFeature,
   missionThreadEditsFeature,
+  missionRuleChangesFeature,
   missionThreadItemsFeature,
   missionThreadNamesFeature,
+  missionSuggestionsFeature,
   missionNoticesFeature,
   missionLibraryFeature,
   missionNamesFeature,
+  missionPauseFeature,
+  missionLimitsFeature,
+  missionKeptFilesFeature,
   mcpAppsFeature,
   mcpEditsFeature,
   startAnewFeature,
@@ -653,6 +692,7 @@ export const serverFeatures: readonly string[] = [
   resetIdFeature,
   cliConversationsFeature,
   usageChoiceFeature,
+  scheduleDeliveryFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

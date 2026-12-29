@@ -1935,6 +1935,8 @@ const scheduleExamples = {
         trigger: { kind: "time", time: { kind: "every", minutes: 60 } },
         target: { kind: "self", session: sessionId },
       },
+      { ...scheduleKey, target: { kind: "self", session: sessionId, delivery: "queue" } },
+      { ...scheduleKey, target: { kind: "self", session: sessionId, delivery: "steer" } },
       { ...scheduleKey, trigger: { kind: "time", time: { kind: "once", at: 1766134800000 } } },
       { ...scheduleKey, script: null, ifUpdatedAt: schedule.updatedAt },
       { ...scheduleKey, approveScript: true, scriptSha256: scheduleCheck.sha256 },
@@ -1943,6 +1945,12 @@ const scheduleExamples = {
       { schedule },
       { schedule: { ...schedule, check: null } },
       { schedule: checkedSchedule },
+      {
+        schedule: {
+          ...schedule,
+          target: { kind: "self", session: sessionId, delivery: "fresh" },
+        },
+      },
     ],
   },
   "schedules.get": {
@@ -2021,6 +2029,8 @@ const mission = {
   createdAt: 1766048400000,
   updatedAt: 1766048460000,
   archivedAt: null,
+  pausedAt: null,
+  continueAfterLimit: true,
 };
 const { notify: _, ...olderMission } = mission;
 const namedMission = {
@@ -2087,6 +2097,22 @@ const suggestedThread = {
   about: "Every product gets a picture.",
   createdAt: 1766048440000,
 };
+const suggestedWithCard = {
+  ...suggestedThread,
+  about: "One picture for each product.",
+  suggestion: { card: "item-suggested-1" },
+};
+const startingThread = {
+  ...suggestedWithCard,
+  state: "queued",
+  since: 1766048470000,
+  suggestion: { card: "item-suggested-1", starting: true },
+};
+const failedThread = {
+  ...suggestedThread,
+  about: "Git could not make the worktree.",
+  suggestion: { card: null, failed: true },
+};
 const resolvedThread = {
   ...missionThread,
   title: "Prices",
@@ -2106,6 +2132,7 @@ const turnedDownThread = {
 };
 const suggestedThreadId = "Tn5Gb6Hy7Uj8Ik9Ol0Pz1A";
 const resolvedThreadId = "Qa2Ws3Ed4Rf5Tg6Yh7Uj8K";
+const ruleChangeId = "Rb7Nd2Fg9Hk4Jm6Lp8Qs3T";
 const coordinatorUsage = {
   input: 1200,
   output: 800,
@@ -2284,6 +2311,7 @@ export const missionExamples = {
       { ...missionKey, title: "Shop", icon: "", folders: [apiId], maxSessions: 2 },
       { ...missionKey, color: "light-green", ifUnchanged: { color: "" } },
       { ...missionKey, icon: "", color: "" },
+      { ...missionKey, continueAfterLimit: false, ifUnchanged: { continueAfterLimit: true } },
       { ...missionKey, goal: "The shop is quick.", endless: true, worker: missionWorker },
       { ...missionKey, notify: "nothing" },
       { ...missionKey, notify: "all", ifUnchanged: { notify: "coordinator-and-needs-you" } },
@@ -2294,6 +2322,14 @@ export const missionExamples = {
       { mission: { ...mission, notify: "at-night" } },
       { mission: { ...mission, color: undefined } },
       { mission: olderMission },
+      { mission: { ...mission, continueAfterLimit: false } },
+      {
+        mission: {
+          ...mission,
+          folders: [apiId],
+          goneFolders: [{ id: webId, name: "Website", path: "/home/sam/website" }],
+        },
+      },
     ],
   },
   "missions.get": {
@@ -2346,6 +2382,7 @@ export const missionExamples = {
         ],
         next: 2,
       },
+      { threads: [{ id: suggestedThreadId, ...suggestedWithCard }], next: null },
       { threads: [{ id: resolvedThreadId, ...resolvedThread }], next: null },
     ],
   },
@@ -2411,6 +2448,37 @@ export const missionExamples = {
     ],
     result: [{}],
   },
+  "missions.startThreads": {
+    params: [
+      { ...missionKey, threads: [suggestedThreadId] },
+      { ...missionKey, threads: [suggestedThreadId, missionPartId] },
+    ],
+    result: [
+      { threads: [{ id: suggestedThreadId, state: "queued" }] },
+      {
+        threads: [
+          { id: suggestedThreadId, state: "queued" },
+          { id: missionPartId, state: "working" },
+        ],
+      },
+    ],
+  },
+  "missions.changeTask": {
+    params: [
+      { ...missionKey, thread: suggestedThreadId, task: "Give every product a picture." },
+      {
+        ...missionKey,
+        thread: suggestedThreadId,
+        task: "Give every product two pictures.",
+        ifUnchanged: "Give every product a picture.",
+      },
+    ],
+    result: [{}],
+  },
+  "missions.undoRules": {
+    params: [{ ...missionKey, change: ruleChangeId }],
+    result: [{ mission }],
+  },
   "missions.archive": {
     params: [
       { ...missionKey, archived: true },
@@ -2418,6 +2486,18 @@ export const missionExamples = {
     ],
     result: [{ mission: { ...mission, archivedAt: 1766048470000 } }, { mission }],
   },
+  "missions.pause": {
+    params: [
+      { ...missionKey, paused: true },
+      { ...missionKey, paused: false },
+    ],
+    result: [{ mission: { ...mission, pausedAt: 1766048470000 } }, { mission }],
+  },
+  "missions.goOn": {
+    params: [missionKey, { ...missionKey, sessions: [sessionId, otherSessionId] }],
+    result: [{}],
+  },
+  "missions.tellNews": { params: [missionKey], result: [{}] },
   "missions.answer": {
     params: [
       { ...missionKey, ask: missionAsk.id, text: "Yes" },
@@ -2523,6 +2603,9 @@ const missionDirectory = [
           createdAt: mission.createdAt,
           updatedAt: mission.updatedAt,
           archivedAt: null,
+          pausedAt: 1766048470000,
+          cutOff: [sessionId, otherSessionId],
+          newsWaiting: 3,
         },
       },
     ],
@@ -2582,6 +2665,12 @@ const missionDirectory = [
       },
     ],
   },
+  ...[suggestedWithCard, startingThread, failedThread].map((data, index) => ({
+    epoch,
+    previous: 46 + index,
+    seq: 47 + index,
+    entities: [{ kind: "mission-thread", id: suggestedThreadId, seq: 47 + index, data }],
+  })),
 ];
 const scheduleDirectory = [
   {
@@ -3707,13 +3796,48 @@ const sessionsMarkRead = {
   result: [{}],
 };
 
+const deletedWorktree = {
+  folder: "/data/worktrees/api-2f4c9a1e/ws-fix-login",
+  branch: "ws/fix-login",
+};
+const deletionFingerprint = "3c2b1a0f9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b";
 const privateFiles = {
   params: [{ session: otherSessionId }],
-  result: [{ folder: { path: "/data/without-folder/work", bytes: 125, shared: false } }],
+  result: [
+    { folder: { path: "/data/without-folder/work", bytes: 125, shared: false } },
+    {
+      worktree: {
+        ...deletedWorktree,
+        state: "removable",
+        commits: 2,
+        fingerprint: deletionFingerprint,
+      },
+    },
+    { worktree: { ...deletedWorktree, state: "changes", files: 3, commits: 0 } },
+    { worktree: { ...deletedWorktree, state: "shared" } },
+    { worktree: { ...deletedWorktree, state: "missing" } },
+    {
+      worktree: { ...deletedWorktree, state: "kept", message: "Git has the worktree locked." },
+    },
+  ],
 };
 const sessionsDelete = {
-  params: [{ session: otherSessionId }, { session: otherSessionId, deleteFiles: true as const }],
-  result: [{}, { keptPath: "/data/without-folder/work" }],
+  params: [
+    { session: otherSessionId },
+    { session: otherSessionId, deleteFiles: true as const },
+    { session: otherSessionId, removeWorktree: deletionFingerprint },
+  ],
+  result: [
+    {},
+    { keptPath: "/data/without-folder/work" },
+    {
+      keptWorktree: {
+        folder: deletedWorktree.folder,
+        message: "The worktree has uncommitted changes.",
+      },
+    },
+    { keptWorktree: { folder: deletedWorktree.folder } },
+  ],
 };
 const sessionsMarkUnread = { params: [{ session: sessionId }], result: [{}] };
 
@@ -3896,7 +4020,13 @@ const goingBackExamples = {
       {
         points: [
           { item: "item-3", edit: true, goBack: "files", copy: true },
-          { item: "item-9", edit: true, goBack: "conversation", copy: false },
+          {
+            item: "item-9",
+            edit: true,
+            goBack: "conversation",
+            filesStay: "too-old",
+            copy: false,
+          },
           { item: "item-12", edit: true, copy: false },
         ],
       },
@@ -4274,6 +4404,12 @@ const threadItems = [
   { ...envelope(791), kind: "threads", act: "sent", threads: [pairingThread] },
   { ...envelope(792), kind: "threads", act: "started", threads: [pairingThread, windowsThread] },
   { ...envelope(793), kind: "threads", act: "put-aside", threads: [windowsThread] },
+  {
+    ...envelope(794),
+    kind: "threads",
+    act: "suggested",
+    threads: [{ ...windowsThread, about: "The installer and the first start." }, pairingThread],
+  },
 ];
 
 const proofItems = [
@@ -4394,6 +4530,15 @@ export const itemExamples: readonly unknown[] = [
   {
     ...envelope(1),
     kind: "user",
+    text: "@Cups page (x7Kd) say hi, and @Tea poem too",
+    names: [
+      { id: "x7KdQa2Ws3Ed4Rf5Tg6Yh7", name: "Cups page (x7Kd)" },
+      { id: "Tp3oQa2Ws3Ed4Rf5Tg6Yh7", name: "Tea poem" },
+    ],
+  },
+  {
+    ...envelope(1),
+    kind: "user",
     text: "Make the heading blue",
     from: { session: otherSessionId },
     forwarded: {},
@@ -4405,6 +4550,20 @@ export const itemExamples: readonly unknown[] = [
     from: { session: otherSessionId },
     forwarded: { note: "The heading is in `src/header.ts`." },
     attachments: [screenshot],
+  },
+  {
+    ...envelope(1),
+    kind: "user",
+    text: "Give every product a picture.",
+    from: { session: otherSessionId },
+    suggestion: {},
+  },
+  {
+    ...envelope(1),
+    kind: "user",
+    text: "Give every product two pictures.",
+    from: { session: otherSessionId },
+    suggestion: { changed: true },
   },
   { ...envelope(2, 4), kind: "thinking", text: "The browser lists folders.", streaming: false },
   {
@@ -4797,6 +4956,7 @@ export const itemExamples: readonly unknown[] = [
   },
   { ...envelope(28), kind: "turn-end", outcome: "stopped" },
   { ...envelope(29), kind: "turn-end", outcome: "interrupted" },
+  { ...envelope(377), kind: "turn-end", outcome: "stopped", stoppedBy: "pause" },
   {
     ...envelope(31),
     kind: "turn-end",
@@ -4909,6 +5069,23 @@ export const itemExamples: readonly unknown[] = [
     kind: "notice",
     text: "“npm test” failed in the background, so the agent went on by itself.",
     startsTurn: true,
+  },
+  {
+    ...envelope(843),
+    kind: "notice",
+    text: "The rules of the project were changed, as you asked. You can read and change them under Rules.",
+    rules: {
+      change: ruleChangeId,
+      added: "- Merge only after I have looked.\n- Give times in minutes.",
+      removed: "- Merge when the checks pass.",
+      undone: false,
+    },
+  },
+  {
+    ...envelope(844, 845),
+    kind: "notice",
+    text: "The change of the rules of the project was undone. You can read and change them under Rules.",
+    rules: { change: ruleChangeId, added: "- Give times in minutes.", removed: "", undone: true },
   },
   {
     ...envelope(85),
@@ -5530,6 +5707,7 @@ const sessionRefusals = [
     "session_busy",
     "The session is working on a turn, so it cannot be archived until the turn ends",
   ),
+  refusal(1106, "project_paused", "This project is paused. Resume it to go on."),
 ];
 
 const gitRefusals = [
@@ -7772,7 +7950,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.snooze", 1020, sessionsSnooze.params),
     ...requests("sessions.goOn", 1025, sessionsGoOn.params),
     ...requests("sessions.delete", 1035, sessionsDelete.params),
-    ...requests("sessions.privateFiles", 1038, privateFiles.params),
+    ...requests("sessions.privateFiles", 1043, privateFiles.params),
     ...requests("sessions.archive", 1030, sessionsArchive.params),
     ...requests("sessions.markRead", 1040, sessionsMarkRead.params),
     ...requests("sessions.markUnread", 1050, sessionsMarkUnread.params),
@@ -8000,7 +8178,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(1030, sessionsArchive.result),
     ...replies(1040, sessionsMarkRead.result),
     ...replies(1035, sessionsDelete.result),
-    ...replies(1038, privateFiles.result),
+    ...replies(1043, privateFiles.result),
     ...replies(1050, sessionsMarkUnread.result),
     ...replies(1060, sessionsArchived.result),
     ...Object.values(moveExamples).flatMap((examples, index) =>

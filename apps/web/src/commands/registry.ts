@@ -106,7 +106,8 @@ import {
 import { openHelp } from "../help/dialogs";
 import { columnFocus } from "../ui/ListDetail";
 import { hasOpenThread, switchChatAndThread } from "./chat-or-thread";
-import { acceptsFocus, overlap, refusal } from "./choices";
+import { acceptsFocus, overlap } from "./choices";
+import { differentKeys, keysInPlace, sameKeys, type KeyChoices } from "./chosen-keys";
 import { matchesShortcut, withoutShift, type KeyEventLike } from "./shortcuts";
 
 export interface Command {
@@ -121,6 +122,12 @@ export interface Command {
   run: () => void;
   press?: (event: KeyEventLike) => void;
   focusAfter?: () => HTMLElement | null;
+}
+
+/** A command that can have keys of its own. */
+export interface AppCommand extends Command {
+  /** All its keys in use, the first one first. */
+  shortcuts: readonly string[];
 }
 
 function cliTarget() {
@@ -341,6 +348,7 @@ const definitions: readonly Command[] = [
   {
     id: "session.nextRequest",
     title: "Next request",
+    shortcut: "Ctrl+Alt+U",
     words: ["session", "needs you", "waiting", "approval", "question", "trust", "secret"],
     available: hasNextRequest,
     run: openNextRequest,
@@ -836,44 +844,48 @@ const definitions: readonly Command[] = [
   },
 ];
 
-function chosenShortcut(
-  id: string,
-  choices: Readonly<Record<string, string | null>>,
-  normal: string,
-) {
-  const chosen = choices[id];
-  if (chosen === null) return undefined;
-  if (chosen && !refusal(chosen)) return chosen;
-  if (
-    id === "session.sendNext" &&
-    (readSavedSetting("composer.returnKey") === "newline" ||
-      definitions.some(
-        (other) => other.shortcut && choices[other.id] === normal && overlap(id, other.id),
-      ))
-  )
-    return undefined;
-  return normal;
+/** The usual key of a command, unless the command does without it for now. */
+function usualKeys({ id, shortcut }: Command, choices: KeyChoices) {
+  if (id !== "session.sendNext" || !shortcut) return shortcut;
+  const isElsewhere = definitions.some(
+    (other) =>
+      other.id !== id &&
+      overlap(id, other.id) &&
+      keysInPlace(other.id, choices).some(({ keys }) => sameKeys(keys, shortcut)),
+  );
+  return readSavedSetting("composer.returnKey") === "newline" || isElsewhere ? undefined : shortcut;
 }
 
-export const commands: readonly Command[] = definitions.map((command) => {
-  const normalShortcut = command.shortcut;
-  if (!normalShortcut) return command;
-  return {
-    ...command,
-    get title() {
-      return command.title;
-    },
-    normalShortcut,
+export const commands: readonly AppCommand[] = definitions.map((command) => {
+  const shortcuts = () => {
+    const choices = readSavedSetting("keyboard.shortcuts");
+    return differentKeys(command.id, choices, usualKeys(command, choices));
+  };
+  const own: Pick<AppCommand, "normalShortcut" | "shortcut" | "shortcuts"> = {
+    ...(command.shortcut && { normalShortcut: command.shortcut }),
     get shortcut() {
-      return chosenShortcut(command.id, readSavedSetting("keyboard.shortcuts"), normalShortcut);
+      return shortcuts()[0];
+    },
+    get shortcuts() {
+      return shortcuts();
     },
   };
+  return Object.defineProperties({} as AppCommand, {
+    ...Object.getOwnPropertyDescriptors(command),
+    ...Object.getOwnPropertyDescriptors(own),
+  });
 });
 
-export function commandById(id: string): Command {
+export function commandById(id: string): AppCommand {
   const command = commands.find((candidate) => candidate.id === id);
   if (!command) throw new Error(`No command ${id}`);
   return command;
+}
+
+/** The message box of the page that is shown. */
+export function shownComposer() {
+  const isNew = currentView(getHistory()).kind === "new";
+  return composerOf(isNew ? newSessionKey : (currentConversation()?.session.id ?? ""));
 }
 
 /** Runs a command when it is available. Returns whether it ran. */
@@ -883,21 +895,40 @@ export function runCommand(command: Command): boolean {
   return true;
 }
 
-export function commandForKey(event: KeyEventLike, terminal?: boolean): Command | undefined {
-  if (event.getModifierState?.("AltGraph")) return undefined;
+/**
+  The commands that have the keys, in the order in which they are tried: first those somebody chose
+  them for, the newest in front, then those that have them from the start.
+*/
+export function commandsWith(isMeant: (keys: string) => boolean): AppCommand[] {
   const choices = readSavedSetting("keyboard.shortcuts");
-  const matching = (keys: KeyEventLike) =>
-    commands.find((command) => {
-      if (!command.normalShortcut) return false;
-      const shortcut = chosenShortcut(command.id, choices, command.normalShortcut);
-      return (
-        shortcut !== undefined &&
-        (terminal === undefined || acceptsFocus(command.id, terminal)) &&
-        matchesShortcut(keys, shortcut)
-      );
-    });
+  const places = Object.keys(choices);
+  return commands
+    .flatMap((command, index) => {
+      const usual = usualKeys(definitions[index]!, choices);
+      const found = keysInPlace(command.id, choices, usual).filter(({ keys }) => isMeant(keys));
+      if (!found.length) return [];
+      const chosen = found.map(({ place, isUsual }) => (isUsual ? -1 : places.indexOf(place)));
+      return [{ command, chosen: Math.max(...chosen) }];
+    })
+    .toSorted((a, b) => b.chosen - a.chosen)
+    .map(({ command }) => command);
+}
+
+/** The first command for the keys that can run now. If none can, the first of them. */
+export function commandForKey(
+  event: KeyEventLike,
+  terminal?: boolean,
+  canRun: (command: Command) => boolean = (command) => command.available(),
+): Command | undefined {
+  if (event.getModifierState?.("AltGraph")) return undefined;
+  const matching = (pressed: KeyEventLike) =>
+    commandsWith((keys) => matchesShortcut(pressed, keys)).filter(
+      ({ id }) => terminal === undefined || acceptsFocus(id, terminal),
+    );
   const unshifted = withoutShift(event);
-  const command = matching(event) ?? (unshifted && matching(unshifted));
+  const exact = matching(event);
+  const found = exact.length || !unshifted ? exact : matching(unshifted);
+  const command = found.find(canRun) ?? found[0];
   return command?.press ? { ...command, run: () => command.press?.(event) } : command;
 }
 

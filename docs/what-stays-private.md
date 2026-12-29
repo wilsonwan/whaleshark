@@ -7,6 +7,8 @@ your own computers.
 
 - Your sessions, your settings and the list of your folders are kept on the computer with the server, in
   `~/.whaleshark`.
+- The [files of a project](projects.md#give-a-project-files) are kept there too, on the computer of that
+  project. The agents of its threads can read them. Removed ones stay there as well.
 - [Settings that are the same everywhere](same-settings-everywhere.md) are copied between your own
   computers by your app, and go nowhere else. Keys and passwords are not among them.
 - The text of a message you did not send stays on the device you wrote it on.
@@ -27,7 +29,9 @@ your own computers.
 - The private half of the phone's key stays on the phone. The desktop app's own key stays in its data folder.
 - **Usage** always counts your sessions in Whaleshark. It [asks first](#what-usage-reads-from-your-agents)
   before it reads what your agents did outside Whaleshark, and the numbers go only to your own apps.
-- Whaleshark collects no usage statistics and sends no crash reports.
+- Whaleshark collects no usage statistics and sends no crash reports. When the phone app closes by itself,
+  the phone keeps [the reason](when-something-does-not-work.md#when-the-phone-app-closed-by-itself) for
+  seven days, for you alone. Only the last one is kept.
 - Each computer keeps [a record of what happened](#the-record-of-what-happened) for itself.
 - Dictation with **A model on a computer** turns speech into text on the computer you choose. The
   sound goes no further.

@@ -23,6 +23,8 @@ const now = 100 * 24 * 60 * minute;
 const recent = { active: now - 5 * minute, createdAt: now - 60 * minute };
 const reached = { ...listedProject("").data, state: "reached" as const };
 
+const archivedPaused = { ...reached, archivedAt: 1, pausedAt: 5 };
+
 test.each([
   ["nothing", {}, {}, "5m ago"],
   [
@@ -33,6 +35,13 @@ test.each([
   ],
   ["only the coordinator works", { isCoordinating: true }, {}, "working · 5m ago"],
   ["the goal is reached", { data: reached }, {}, "Goal reached · 5m ago"],
+  [
+    "it is paused",
+    { needsYou: 2, working: 3, data: { ...reached, pausedAt: 5 } },
+    {},
+    "!2 for you · Paused · 5m ago",
+  ],
+  ["it is archived and paused", { archivedAt: 1, data: archivedPaused }, {}, "Archived · 5m ago"],
   ["it is archived", { archivedAt: 1 }, {}, "Archived · 5m ago"],
   ["it is sorted by its creation", {}, { sort: "created" }, "1h ago"],
   [

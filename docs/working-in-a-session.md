@@ -72,7 +72,8 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
   On the web and desktop, they go before your unfinished draft. Files can be attached
   only while the computer is connected. On the phone, a message goes out in the background only while
   the app stays connected there. Otherwise it goes out when you open the app again.
-- Type `@` to name a file from the folder, or `/` for the commands of the agent. On the desktop, `/`
+- Type `@` to name a file from the folder, or `/` for the commands of the agent. In the chat of a
+  project, `@` also names a [thread](projects.md#threads-in-the-chat). On the desktop, `/`
   works at the start of any word. It lists the skills, your saved prompts and the commands of the
   agent, and gets shorter with each letter. Both are also in the menu of **+** there. Skills are
   listed before the agent has started, and the commands of some agents only after its first answer.
@@ -849,6 +850,11 @@ at the same time, or when the folder itself must stay as it is.
   Whaleshark leaves the session and changes in place.
 - When you are done, choose **Remove worktree…**. Whaleshark warns you if work would be lost.
 
+When you delete a session that has a worktree, Whaleshark says what happens to it and offers to
+remove it too if no work would be lost. A worktree with changes always stays. To remove one with
+changes, choose **Remove worktree…** in the session's menu on the desktop before you delete the
+session.
+
 A worktree does not hold files that Git ignores, such as installed packages. In **Settings**, then
 **Folders**, you can name ignored files to copy.
 
@@ -873,9 +879,13 @@ If the connection drops while an older result loads, the conversation goes to th
 reconnect. If messages fail to load, choose **Try again**. Leaving the conversation cancels
 the jump.
 
-To change a shortcut on this computer, open **Settings**, then **Keyboard shortcuts**. Choose a
-shortcut and press the keys you want. **Esc** cancels, **Backspace** removes the shortcut, and
-**Reset** or **Reset all** brings back the usual keys.
+To change a shortcut on this computer, open **Settings**, then **Keyboard shortcuts**. Every command
+is there, also those without a key. Search for one by its name or by its keys, such as `ctrl+k`.
+Choose a shortcut and press the keys you want. **Esc** cancels, **Backspace** removes the shortcut,
+and **Reset** or **Reset all** brings back the usual keys. With **Add shortcut**, or **Add another
+shortcut** in the menu of a row, a command gets a second key, and up to four. If another command has
+the key, you can move it or choose **Use for both**. Both rows then say who shares the key, and which
+command runs when both can.
 
 The menu of a session has **Pin**, **Snooze** and **Archive**. If you unpin a session, choose
 **Undo** to put it back in its old place. Choose **Until I wake it** to snooze without a timer.
@@ -884,6 +894,9 @@ If a session starts another on a different computer, you can snooze or archive
 one without hiding the other on Android.
 On Android, a shortcut you pinned to your home screen still opens the archived session.
 To delete it for good, open **Archived** and choose **Delete** in its menu. Files in the folder stay.
+If the session has a worktree, the question shows its branch and folder. **Also remove the worktree**
+is there if nothing in it is changed and no other session uses it. A branch with commits that are
+nowhere else stays.
 
 When you act on several sessions, the sidebar shows which ones failed and why. It counts skipped
 sessions separately. If you choose **Mark as read**, replies that arrive after you press it stay

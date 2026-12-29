@@ -3,12 +3,14 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import { sessionDraft, uploaded } from "../composer";
 import { readDesktop } from "../desktop";
+import { takesFolders } from "../projects";
 import { createMockSource, createWorkspace, folder, renderApp } from "../test/app";
 import { machinesConnected } from "../test/connections";
 import { project, session } from "../test/sessions";
 import { sampleAgents } from "./mock";
 
-const desktop = readDesktop({ platform: "linux", droppedPath: () => "/code/Meadow" });
+const droppedPath = vi.fn(() => "/code/Meadow");
+const desktop = readDesktop({ platform: "linux", droppedPath });
 const row = (id = "a") => document.querySelector<HTMLButtonElement>(`button[data-row-id="${id}"]`)!;
 const drag = { dataTransfer: { types: ["Files"] } };
 const notes = new File(["hello"], "notes.txt", { type: "text/plain" });
@@ -72,6 +74,19 @@ test("a first drop on another computer uploads there, but a folder stays here", 
       .read()
       .chips.map((c) => c.file.name),
   ).toEqual(["notes.txt", "map.txt"]);
+});
+
+test("a folder opens the form for one, except where something takes it itself", () => {
+  const source = sourceFor();
+  renderApp({ source, desktop });
+  const own = document.createElement("div");
+  own.setAttribute(takesFolders, "");
+  document.body.append(own);
+  fireEvent.drop(own, directory);
+  expect(droppedPath).not.toHaveBeenCalled();
+  own.remove();
+  fireEvent.drop(row(), directory);
+  expect(droppedPath).toHaveBeenCalledOnce();
 });
 
 test("an archived session refuses the files", async () => {

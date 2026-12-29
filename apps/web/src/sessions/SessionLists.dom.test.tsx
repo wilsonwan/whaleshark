@@ -1262,6 +1262,122 @@ describe("row actions", () => {
       return { user, source, dialog, remove, check };
     }
 
+    const tree = { folder: "/data/worktrees/api/fix-login", branch: "ws/fix-login" };
+    const print = "a".repeat(64);
+    const removable = { ...tree, state: "removable", commits: 0, fingerprint: print };
+    const offer = "Also remove the worktree";
+
+    test.each([
+      [
+        { ...removable },
+        "The worktree stays unless you remove it too. Nothing in it is changed, and its commits are also elsewhere.",
+      ],
+      [
+        { ...removable, commits: 1 },
+        "Nothing in it is changed. 1 commit is only on this branch, so the branch stays.",
+      ],
+      [
+        { ...removable, commits: 1000 },
+        "1,000 or more commits are only on this branch, so the branch stays.",
+      ],
+      [
+        { ...tree, state: "changes", files: 1, commits: 0 },
+        "1 file in the worktree has changes that are nowhere else, so the worktree stays.",
+      ],
+      [
+        { ...tree, state: "changes", files: 1200, commits: 2 },
+        "1,200 files in the worktree have changes that are nowhere else, so the worktree stays. 2 commits are also only there.",
+      ],
+      [{ ...tree, state: "shared" }, "Another session uses this worktree, so it stays."],
+      [
+        { ...tree, state: "missing" },
+        "The worktree’s folder is already gone. Nothing is removed from the disk.",
+      ],
+      [
+        { ...tree, state: "kept", message: "Git has the worktree locked." },
+        "The worktree stays. Git has the worktree locked.",
+      ],
+      [{ ...tree, state: "asleep", message: "Something new." }, "The worktree stays."],
+    ])("Delete says what becomes of the worktree %o", async (worktree, words) => {
+      const { dialog, user, remove } = await openDelete({ worktree });
+      expect(await within(dialog).findByText(words, { exact: false })).toBeTruthy();
+      const text = dialog.textContent;
+      expect(text).toContain("This cannot be undone.");
+      expect(text).toContain("Worktree on the branch " + tree.branch);
+      expect(text).toContain(tree.folder);
+      expect(text).not.toContain("Files in the folder stay");
+      expect(text).not.toContain("Something new");
+      const choice = within(dialog).queryByRole("checkbox");
+      expect(choice?.getAttribute("aria-checked")).toBe(
+        worktree.state === "removable" ? "false" : undefined,
+      );
+      await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+      expect(remove).toHaveBeenCalledExactlyOnceWith("a");
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    test("Space chooses to remove the worktree, and the choice is not remembered", async () => {
+      const { user, remove } = await openDelete({ worktree: removable });
+      const box = () => screen.findByRole("checkbox", { name: new RegExp("^" + offer) });
+      (await box()).focus();
+      await user.keyboard(" ");
+      expect((await box()).getAttribute("aria-checked")).toBe("true");
+      expect(screen.getByText(/such as installed packages/)).toBeTruthy();
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(remove).not.toHaveBeenCalled();
+      await openMenu("Old work");
+      await user.click(screen.getByRole("menuitem", { name: "Delete" }));
+      expect((await box()).getAttribute("aria-checked")).toBe("false");
+      await user.click(await box());
+      await user.click(screen.getByRole("button", { name: "Delete" }));
+      expect(remove).toHaveBeenCalledExactlyOnceWith("a", undefined, print);
+      expect(screen.queryByText("Old work")).toBeNull();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    test("a worktree that stayed is reported once its session is long gone", async () => {
+      const { user, source, remove } = await openDelete({ worktree: removable });
+      let reply = (_: Awaited<ReturnType<typeof source.deleteSession>>) => {};
+      remove.mockImplementation(() => {
+        source.remove({ sessions: ["a"] });
+        return new Promise((resolve) => (reply = resolve));
+      });
+      await user.click(await screen.findByRole("checkbox"));
+      await user.click(screen.getByRole("button", { name: "Delete" }));
+      expect(screen.queryByText("Old work")).toBeNull();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      const message = "The worktree has uncommitted changes.";
+      await act(async () =>
+        reply({ ok: true, value: { keptWorktree: { folder: tree.folder, message } } }),
+      );
+      const told = await screen.findByRole("dialog", { name: "Could not remove the worktree" });
+      expect(told.textContent).toContain(
+        "The session was deleted, but its worktree is still here.",
+      );
+      expect(told.textContent).toContain(tree.folder);
+      expect(told.textContent).toContain(message);
+    });
+
+    test("a check that is too old leaves the session and asks to check again", async () => {
+      const { user, remove } = await openDelete({ worktree: removable });
+      const message = "Check the worktree again before removing it";
+      remove.mockResolvedValue({ ok: false, failure: { code: "invalid_params", message } });
+      await user.click(await screen.findByRole("checkbox"));
+      await user.click(screen.getByRole("button", { name: "Delete" }));
+      expect((await screen.findAllByText(message, { exact: false })).length).toBeGreaterThan(0);
+      expect(row("Old work")).toBeTruthy();
+      expect(remove).toHaveBeenCalledOnce();
+    });
+
+    test("a session without a worktree gets the question of before", async () => {
+      const { dialog } = await openDelete({});
+      expect(
+        await within(dialog).findByText("This cannot be undone. Files in the folder stay."),
+      ).toBeTruthy();
+      expect(within(dialog).queryByRole("checkbox")).toBeNull();
+    });
+
     test.each([
       { title: "New title", archivedAt: T0 - hour },
       { title: "Old work", archivedAt: T0 },

@@ -193,7 +193,7 @@ internal val settingsEntries =
             "Diagnostics",
             ABOUT,
             LineIcons.activity,
-            "slow failed failures error errors log logs telemetry performance speed time keep a record of what happened delete turn off save to a file export debug problems",
+            "slow failed failures error errors log logs telemetry performance speed time keep a record of what happened delete turn off save to a file export debug problems crash crashed why the app closed by itself this phone",
         ),
         SettingsEntry(
             "about",

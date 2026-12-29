@@ -5,7 +5,9 @@ import { attachmentIdSchema } from "./attachments.ts";
 import {
   entityIdSchema,
   linkWordSchema,
+  maxProjectNameLength,
   missionColorSchema,
+  maxMissionCutOff,
   missionIdSchema,
   missionNoticesSchema,
   missionThreadSchema,
@@ -15,6 +17,7 @@ import {
 } from "./directory.ts";
 import { fileVersionSchema } from "./files.ts";
 import { boundedText, safeCount } from "./messages.ts";
+import { realPathSchema } from "./paths.ts";
 import { permissionModeSchema } from "./permissions.ts";
 import { itemIdSchema } from "./timeline.ts";
 import { usageFiguresSchema } from "./usage.ts";
@@ -29,8 +32,10 @@ export const missionLooksFeature = "mission-looks";
 export const missionThreadsFeature = "mission-threads";
 export const missionUsageFeature = "mission-usage";
 export const missionThreadEditsFeature = "mission-thread-edits";
+export const missionRuleChangesFeature = "mission-rule-changes";
 export const missionThreadItemsFeature = "mission-thread-items";
 export const missionThreadNamesFeature = "mission-thread-names";
+export const missionSuggestionsFeature = "mission-suggestions";
 /** A server that announces it takes, sends and applies `notify`. An app shows and changes it. */
 export const missionNoticesFeature = "mission-notices";
 
@@ -45,6 +50,10 @@ export const missionNoticeLevels = [
 export type MissionNoticeLevel = (typeof missionNoticeLevels)[number];
 export const defaultMissionNotices = "coordinator-and-needs-you";
 export const missionLibraryFeature = "mission-library";
+export const missionPauseFeature = "mission-pause";
+export const missionLimitsFeature = "mission-limits";
+/** A server that announces it keeps a memory file that is removed. An older one deletes it for good. */
+export const missionKeptFilesFeature = "mission-kept-files";
 
 /** An app that announces it shows something useful in a mission whose coordinator is silent. */
 export const missionNamesFeature = "mission-names";
@@ -57,8 +66,12 @@ export const missionLimits = {
   folders: 20,
   sessions: 16,
   parts: 200,
+  /** The coordinator and one session for each part. */
+  cutOff: maxMissionCutOff,
   /** The most threads of one page. */
   threads: 100,
+  /** The most threads that one call starts. */
+  starts: 20,
   /** The most threads and models of a report about usage. */
   usageThreads: 200,
   usageModels: 8,
@@ -156,7 +169,10 @@ const definition = z.object({
   worker: missionAgentSchema,
   /** The most sessions of parts that run at once. */
   maxSessions: z.int().min(1).max(missionLimits.sessions),
-  /** What the person wrote about how the coordinator works. Only a person changes it. */
+  /**
+   * What the person wrote about how the coordinator works. The coordinator changes it only when the
+   * last message of the person asks for that.
+   */
   rules: freeText(missionLimits.rules),
 });
 
@@ -168,6 +184,18 @@ const openWord = z.string().regex(/^[a-z-]{1,32}$/);
 export const missionSchema = definition.extend({
   id: missionIdSchema,
   folders: z.array(entityIdSchema).max(missionLimits.folders),
+  /** Its folders that were removed from the server, which `folders` leaves out. Absent without any. */
+  goneFolders: z
+    .array(
+      z.object({
+        id: entityIdSchema,
+        name: boundedText(maxProjectNameLength),
+        path: realPathSchema,
+      }),
+    )
+    .max(missionLimits.folders)
+    .optional()
+    .catch(undefined),
   state: missionStateSchema,
   /**
    * What the server filled in because the person gave none: `goal`, `folder`. Leave out a word you
@@ -197,6 +225,13 @@ export const missionSchema = definition.extend({
   createdAt: safeCount(),
   updatedAt: safeCount(),
   archivedAt: safeCount().nullable(),
+  /** Since when it is paused. Absent from a server without `mission-pause`. */
+  pausedAt: safeCount().nullable().optional(),
+  /**
+   * Whether its sessions go on by themselves after a usage limit. Absent from a server without
+   * `mission-limits`.
+   */
+  continueAfterLimit: z.boolean().optional(),
 });
 export type Mission = z.output<typeof missionSchema>;
 
@@ -333,7 +368,7 @@ const missionUsageFigures = usageFiguresSchema.extend({
 });
 const edits = definition
   .omit({ coordinator: true })
-  .extend({ notify: z.enum(missionNoticeLevels) })
+  .extend({ notify: z.enum(missionNoticeLevels), continueAfterLimit: z.boolean() })
   .partial();
 
 export const missionMethods = {
@@ -453,8 +488,51 @@ export const missionMethods = {
       .refine(({ resolved, dismissed }) => (resolved === undefined) !== (dismissed === undefined)),
     result: z.object({}),
   },
+  /**
+   * Starts threads that have not started, as a person's wish. Those without room wait and start by
+   * themselves. One that started already, or waits already, is returned as it stands.
+   */
+  "missions.startThreads": {
+    params: one.extend({
+      threads: z
+        .array(missionIdSchema)
+        .min(1)
+        .max(missionLimits.starts)
+        .refine((threads) => new Set(threads).size === threads.length, "each thread once"),
+    }),
+    result: z.object({
+      /** In the order asked, each with its `state` as in the entity `mission-thread`. */
+      threads: z.array(one.extend({ state: linkWordSchema })).max(missionLimits.starts),
+    }),
+  },
+  /** Changes the task of a thread that has not started. */
+  "missions.changeTask": {
+    params: one.extend({
+      thread: missionIdSchema,
+      task: boundedText(missionLimits.detail).refine((text) => /\S/u.test(text)),
+      /** The task that the change was made from. Fails with `conflict` when it is another. */
+      ifUnchanged: freeText(missionLimits.detail).optional(),
+    }),
+    result: z.object({}),
+  },
+  /**
+   * Takes back one change that the coordinator made to the rules. One already undone succeeds. Fails
+   * with `conflict` when the rules were changed again so that it cannot be taken out alone.
+   */
+  "missions.undoRules": { params: one.extend({ change: missionIdSchema }), result },
   /** Stops its sessions and puts it away with them, or brings it back. Nothing is deleted. */
   "missions.archive": { params: one.extend({ archived: z.boolean() }), result },
+  /** Pauses a mission or lets it go on. What is already so succeeds and changes nothing else. */
+  "missions.pause": { params: one.extend({ paused: z.boolean() }), result },
+  /** Lets sessions go on that a pause cut off. All of them when `sessions` is left out. */
+  "missions.goOn": {
+    params: one.extend({
+      sessions: z.array(entityIdSchema).min(1).max(missionLimits.cutOff).optional(),
+    }),
+    result: z.object({}),
+  },
+  /** Tells the coordinator the news that waits, also when the person stopped it. */
+  "missions.tellNews": { params: one, result: z.object({}) },
   /** Closes something the coordinator asked, and tells it the answer. Without a text it only closes. */
   "missions.answer": {
     params: one.extend({

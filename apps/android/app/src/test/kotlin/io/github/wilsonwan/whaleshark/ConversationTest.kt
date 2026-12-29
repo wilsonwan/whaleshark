@@ -230,6 +230,7 @@ class ConversationTest {
                 374 to "Read zod.d.ts?\nWaiting for you",
                 375 to "Edit 2 files?\nWaiting for you",
                 376 to "Install the Android tools on office?\nWaiting for you",
+                377 to "Stopped by the pause",
                 39 to "Use lookup_issue\nWaiting for you",
                 42 to "Use lookup_issue\nCancelled",
                 52 to "Declined rm -rf build",
@@ -260,6 +261,7 @@ class ConversationTest {
                 791 to "Wrote to a thread: Pair a phone",
                 792 to "Started 2 threads: Pair a phone, Check it on Windows",
                 793 to "Thread: Check it on Windows",
+                794 to "Suggested 2 threads: Check it on Windows, Pair a phone",
                 80 to "You: Continue where you stopped.",
                 81 to "Subagent: general-purpose, Lamp, Running",
                 82 to "Subagent: Check the build",
@@ -286,6 +288,11 @@ class ConversationTest {
             val move = item.content as? ItemContent.SessionMove
             if (move != null) {
                 await(hasText(move.moveWords()))
+                continue
+            }
+            val rules = (item.content as? ItemContent.Notice)?.rules
+            if (rules != null) {
+                await(hasText(if (rules.undone) "Change of the rules undone" else "Rules changed"))
                 continue
             }
             val id = item.seq.toInt()

@@ -11,12 +11,23 @@ export { ProjectComputers } from "./ProjectComputers";
 export { gitFolderRowClass, GitFolderRows, inWindowsNote, inWindowsTitle } from "./GitFolderRows";
 export { CliDialog } from "./CliDialog";
 export { useGitFolderSearch, type GitFolderGroup } from "./git-folder-search";
-export { AllCloneNotices, CloneFollower, CloneNotices } from "./Clones";
-export { resetFollowedClones } from "./followed-clones";
+export { AllCloneNotices, CloneFollower, CloneItem, CloneNotices } from "./Clones";
+export { cloneRepository, resetFollowedClones } from "./followed-clones";
 export { FoldersToAdd } from "./FoldersToAdd";
 export { FolderDialog } from "./FolderDialog";
 export { projectLetter } from "./letter";
 export { ProjectIcon } from "./ProjectIcon";
-export { offers, useOffersNewFolder, useStartsWithNewFolder } from "./new-folder";
+export {
+  offers,
+  useOffersNewFolder,
+  useOffersProjectPlaces,
+  useOffersRepositories,
+  useStartsWithNewFolder,
+} from "./new-folder";
 export { RelocateFolder } from "./RelocateFolder";
-export { useFolderDrop } from "./folder-drop";
+export { takesFolders, useFolderDrop } from "./folder-drop";
+export { AddFolderDialog } from "./AddProjectDialog";
+export { TrustStep } from "./TrustStep";
+export { matchingByName } from "./project-places";
+export { readingOf, repositoryLabel, useProjectOf, useRepositories } from "./repositories";
+export { asksForTrust } from "./when-listed";

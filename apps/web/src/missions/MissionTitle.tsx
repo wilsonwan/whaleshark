@@ -1,4 +1,4 @@
-import { Archive } from "lucide-react";
+import { Archive, Pause } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { missionLimits } from "@whaleshark/protocol";
 import type { View } from "../history";
@@ -11,6 +11,7 @@ import { doInHeader, useInHeader } from "./in-header";
 import { LookFields } from "./LookFields";
 import { Failure } from "./rows";
 import { useProject } from "./use";
+import { isPaused } from "./words";
 
 /** The icon and the name of the open project. Pressing one changes it. */
 export function MissionTitle({ view }: { view: Extract<View, { kind: "mission" }> }) {
@@ -22,15 +23,23 @@ export function MissionTitle({ view }: { view: Extract<View, { kind: "mission" }
       <span className="flex min-w-0 items-center gap-2">
         <MissionIcon icon={icon} color={color} />
         <span className="min-w-0 truncate">{title}</span>
-        {archivedAt !== null && (
-          <span className="flex shrink-0 items-center gap-1 text-small text-muted">
-            <Archive aria-hidden className="size-3.5 stroke-[1.75]" />
-            <span className="@max-[26rem]:sr-only">Archived</span>
-          </span>
-        )}
+        <StateMark data={project.data} />
       </span>
     );
   return <Changeable key={project.key} project={project} />;
+}
+
+/** Says beside the name that the project is archived or paused. */
+function StateMark({ data }: { data: Project["data"] }) {
+  const isArchived = data.archivedAt !== null;
+  if (!isArchived && !isPaused(data)) return null;
+  const Icon = isArchived ? Archive : Pause;
+  return (
+    <span className="flex shrink-0 items-center gap-1 text-small text-muted">
+      <Icon aria-hidden className="size-3.5 stroke-[1.75]" />
+      <span className="@max-[26rem]:sr-only">{isArchived ? "Archived" : "Paused"}</span>
+    </span>
+  );
 }
 
 function Changeable({ project }: { project: Project }) {
@@ -96,6 +105,7 @@ function Changeable({ project }: { project: Project }) {
           {title}
         </Named>
       )}
+      <StateMark data={data} />
       <Failure>{failure}</Failure>
     </span>
   );

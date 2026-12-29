@@ -48,7 +48,8 @@ internal class InsteadBox(
     override var conversation: VoiceConversation? = null
 
     override val shown
-        get() = composer.shown && composer.request === request && !request.closed
+        get() =
+            (composer.shown || composer.besides) && composer.request === request && !request.closed
 
     override val place
         get() = composer.place.takeUnless { request.closed }

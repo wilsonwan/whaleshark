@@ -2,7 +2,9 @@ import { z } from "zod";
 import type { Schedules } from "./schedules/schedules.ts";
 import { DeliveryBlockedByMove, scheduled, type Scheduled } from "./schedules/delivery.ts";
 import { linkOf, missionAnswer, newsOf } from "./missions/link.ts";
-import { passedOnText } from "./missions/passed-on.ts";
+import type { ModelChoice } from "./missions/model-line.ts";
+import type { SentWords } from "./missions/named.ts";
+import { markedText } from "./missions/passed-on.ts";
 import { join } from "node:path";
 import { existsSync, realpathSync, rmSync } from "node:fs";
 import { osReason } from "./exit.ts";
@@ -18,12 +20,14 @@ import { isDeepStrictEqual } from "node:util";
 import { randomInt, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import {
+  type AgentModel,
   errorCode,
   type FolderCommand,
   type SessionMove,
   type SessionMoveItem,
   sessionMoveItemSchema,
   itemContentSchema,
+  timelineItemSchema,
   maxAgentTextLength,
   maxEarlierAgents,
   noHandover,
@@ -48,6 +52,8 @@ import {
   type ItemContent,
   type ThreadMention,
   type Forwarded,
+  type NamedThreads,
+  type StartedSuggestion,
   type QuestionAnswer,
   type ParsedParams,
   type Delivery,
@@ -267,7 +273,7 @@ import {
   errorKind,
   trustChangedReason,
   busySubagents,
-  switchFailed,
+  SwitchFailed,
   diagnostic,
   lateSwitch,
 } from "./session-errors.ts";
@@ -290,6 +296,9 @@ export const maxForwardedMessageLength = 20_000;
 
 const maxPageCallsPerMinute = 10;
 const pageCallWindowMs = 60_000;
+const storageRetryMs = 1000;
+const lookAgainMs = 60_000;
+const maxFreshFailures = 10;
 
 /** The longest the server waits between two checks of the snoozed sessions. */
 export const wakeCheckMs = 60_000;
@@ -358,12 +367,14 @@ export interface SessionsOptions {
     ): Promise<Result<"sessions.moveToWorktree">>;
   };
   limits?: Pick<PlanLimits, "latest" | "merge">;
-  limitSettings?: () => LimitSettings;
+  limitSettings?: (session: string) => LimitSettings;
   /** The name of this computer that people see. */
   computerName?: () => string | undefined;
   linkedName?: (id: string) => string | undefined;
   titleWriter?: () => TitleWriter | null | undefined;
   writerChecks?: Pick<AgentChecks, "get">;
+  /** Whether an agent can start a session now. Rejects for one that is turned off. */
+  agentReady?: AgentChecks["get"];
   titleApi?: TitleService;
   answerScope?: () => "started" | "any" | undefined;
   subagentSettings?: () => Partial<typeof defaultSubagentSettings>;
@@ -426,6 +437,10 @@ export interface SessionsOptions {
   beforePullChange?: (session: string) => (() => void) | undefined;
   brief?: (id: string, isNew: boolean) => string | undefined;
   forgetBrief?: (id: string) => void;
+  /** The threads that a message of the person to a session names. */
+  names?: (id: string, text: string) => NamedThreads | undefined;
+  /** What the agent reads before a message of the person, also one that was passed on to it. */
+  aside?: (id: string, message: SentWords) => string | undefined;
   cancelReopening?: (id: string) => void;
   finishNews?: (id: string, done: boolean) => void;
   /** Before the items from `from` on leave the conversation, or give way to those that left. */
@@ -442,9 +457,17 @@ export interface SessionsOptions {
    * commit.
    */
   named?: (id: string, title: string) => (() => void) | undefined;
+  pause?: PauseHook;
   archived?: (id: string) => void;
   agentChanged?: (id: string) => void;
   modeChanged?: (id: string) => void;
+  /** The line that a session of a mission gets for another model or thinking level, if any. */
+  modelLine?: (
+    id: string,
+    before: ModelChoice,
+    now: ModelChoice,
+    offered: AgentModel | undefined,
+  ) => string | undefined;
   jobSecretGiven?: (session: string) => void;
   archiveJobs?: (session: string) => void;
   quickReplies?: () => QuickReplies | undefined;
@@ -455,6 +478,17 @@ export interface SessionsOptions {
   closeTerminals?: (sessionId: string, removal?: boolean) => Promise<void>;
   presence?: Pick<WorktreePresence, "present">;
 }
+
+/** What the pause of a project means for a session of it, and for a subagent below one. */
+export interface PauseHook {
+  /** Whether its project is paused, or a pause cut it off and it did not go on since. */
+  of: (id: string) => "paused" | "cut-off" | undefined;
+  /** Throws while its project is paused. */
+  refuse: (id: string) => void;
+}
+
+/** What a pause ended in a session. */
+export type CutByPause = "turn" | "background" | "queue" | "limit";
 
 /** A session on another computer, as this server lets it act here. */
 export interface AwayCaller {
@@ -478,6 +512,8 @@ const deferredDenial = Symbol("deferred denial");
 interface TurnStart {
   pending?: Promise<Record<string, never>>;
 }
+
+type Notice = Extract<ItemContent, { kind: "notice" }>;
 
 type StoredClosing =
   | Exclude<Closing, { answers: unknown }>
@@ -510,7 +546,7 @@ export class Sessions implements ToolSessions {
   readonly #cutOff: CutOffStore;
   readonly #starterTurns: StarterTurns;
   #goOnTimer: unknown;
-  #waitingDrains = new Map<Live, unknown>();
+  #waitingDrains = new Map<Live, { timer: unknown; ms: number; version: number }>();
   /** The holds that show the sessions as working until they go on after a restart. */
   #goOnHolds = new Map<string, Live["hold"]>();
   readonly usage: UsageHistory;
@@ -519,6 +555,10 @@ export class Sessions implements ToolSessions {
   #failures = new Map<string, number>();
   #starting = new Set<ChildStart>();
   #stopping = new Set<string>();
+  /** Those of them that the pause of their project stops. */
+  #pausing = new Set<string>();
+  /** The sessions whose turn the last restart ended. */
+  #interrupted = new Set<string>();
   #removing = new Set<string>();
 
   #depth(record: SessionRecord) {
@@ -647,9 +687,15 @@ export class Sessions implements ToolSessions {
     return ceiling;
   }
 
-  #message(caller: string, mode: PermissionMode, original?: PermissionMode) {
+  #message(
+    caller: string,
+    mode: PermissionMode,
+    original?: PermissionMode,
+    isPersonsWish: boolean = false,
+  ) {
     const ceiling = this.#ceiling(caller, mode, original);
-    const hops = (this.#awayCaller(caller) ?? this.#get(caller)).hops + 1;
+    const before = isPersonsWish ? 0 : (this.#awayCaller(caller) ?? this.#get(caller)).hops;
+    const hops = before + 1;
     if (hops > 8)
       throw new SessionLimitError(
         errorCode.limitReached,
@@ -698,11 +744,13 @@ export class Sessions implements ToolSessions {
         caller: string,
         target: { mode: PermissionMode } | { session: string },
         original?: PermissionMode,
+        isPersonsWish?: boolean,
       ) =>
         this.#message(
           caller,
           "mode" in target ? target.mode : this.#deliveryMode(this.#get(target.session)),
           original,
+          isPersonsWish,
         ),
       worktree: (caller: string) => {
         const tree = this.#owner(caller).record.worktree;
@@ -930,6 +978,7 @@ export class Sessions implements ToolSessions {
         const canGoOn = record.reference !== undefined || !!this.#lastTurn(record.id).message;
         const stopping = stops.has(record.id) || this.#cutOff.isStopping(record.id);
         const compacted = this.#cutOff.endCompaction(record.id);
+        if (!stopping) this.#interrupted.add(record.id);
         if (canGoOn && !compacted && !compactions.includes("manual"))
           this.#cutOff.setTurn(record.id, stopping ? "told" : "goes-on");
         const starter =
@@ -1092,7 +1141,7 @@ export class Sessions implements ToolSessions {
   ): Result<"sessions.start"> {
     const source = activeSender(params);
     const { adapter, mode } = this.checkStart(params);
-    if (source) this.#message(source.session, mode);
+    if (source) this.#message(source.session, mode, undefined, source.isPersonsWish);
     const schedule = scheduled(params);
     const now = this.#clock.now();
     const record: SessionRecord = {
@@ -1584,7 +1633,7 @@ export class Sessions implements ToolSessions {
           target: source ? "another model" : modelTarget(model, thinkingLevel),
           run: (opened) => opened.setModel(model, thinkingLevel, ultracode, fast),
           store: () =>
-            this.#storeModel(live, model, thinkingLevel, !!source, ultracode, storedFast),
+            this.#storeModel(live, model, thinkingLevel, !!source, ultracode, storedFast, offered),
           refused: (text) => new MethodError(errorCode.modelUnavailable, text),
         },
         params,
@@ -1604,6 +1653,7 @@ export class Sessions implements ToolSessions {
   compact(params: ParsedParams<"sessions.compact">): TurnStart {
     this.#refuseClaim(params.session);
     const live = this.#get(params.session);
+    this.#options.pause?.refuse(params.session);
     this.#refuseSource(live);
     this.#refuseWorktree(live);
     const adapter = this.adapter(live.record.agent);
@@ -1688,13 +1738,16 @@ export class Sessions implements ToolSessions {
     if (params.key !== undefined && this.#hasMessage(live, params.key)) return {};
     this.#refuseSource(live);
     const source = activeSender(params);
+    const isReport = source?.push !== undefined || job !== undefined;
+    if (!isReport) this.#options.pause?.refuse(params.session);
+    const held = isReport ? this.#options.pause?.of(params.session) : undefined;
     const cut = params[cutting]?.();
     if (params.replaces !== undefined && !cut)
       return { pending: this.#replaceOnce(live, params.replaces, params) };
     if (cut && live.turn) throw changeInProgress();
     const instead = this.#cutOff.instead(params.session);
     const behindDenial = !live.turn && !cut && !params[deferredDenial] && instead !== undefined;
-    if (behindDenial && !this.#goOnHolds.has(params.session)) {
+    if (behindDenial && !held && !this.#goOnHolds.has(params.session)) {
       const { pending } = this.send({
         session: params.session,
         text: instead,
@@ -1705,11 +1758,14 @@ export class Sessions implements ToolSessions {
           pending: pending.then(() => this.send({ ...params, delivery: "queue" }).pending ?? {}),
         };
     }
+    const fresh = schedule?.into === "fresh";
     const waiting =
+      fresh ||
       behindDenial ||
+      held !== undefined ||
       (source?.push?.followUp &&
         (live.record.state === "error" || live.record.state === "stopped"));
-    if (!live.turn && !waiting && this.#stopping.has(params.session))
+    if (!live.turn && (!waiting || fresh) && this.#stopping.has(params.session))
       throw new ActionError(errorCode.sessionBusy, "The session is being stopped");
     if (source?.push !== undefined && live.record.archivedAt !== null)
       throw new MethodError(errorCode.sessionArchived, "The session is archived");
@@ -1726,7 +1782,7 @@ export class Sessions implements ToolSessions {
               ceiling: this.#ceiling(source.session, this.#mode(live), source.ceiling),
               hops: live.hops,
             }
-          : this.#message(source.session, this.#mode(live), source.ceiling)));
+          : this.#message(source.session, this.#mode(live), source.ceiling, source.isPersonsWish)));
     if (source?.push) {
       const mode = this.#mode(live);
       this.#ceiling(source.session, mode);
@@ -1783,8 +1839,7 @@ export class Sessions implements ToolSessions {
     };
     if (live.turn === undefined && !waiting) {
       this.#options.attachments.requireFiles(attachments);
-      const automatic =
-        (live.record.state === "idle" || cut?.start === true) && !live.record.titleByUser;
+      const naming = this.#naming(live, text, cut?.start);
       this.#startTurn(
         live,
         adapter,
@@ -1799,34 +1854,27 @@ export class Sessions implements ToolSessions {
           replacingDenial: params[deferredDenial] && instead !== undefined,
           quotes: params.quotes,
           forwarded,
+          suggestion: source?.suggestion,
           ...scheduledInput(schedule),
           ...(watch && { watch, automatic: "watch", automaticId: watch.number }),
           ...(job && { automatic: "job-ended", automaticId: job.id, accepted: job.accepted }),
           ...(params[missionAnswer] && { accepted: params[missionAnswer] }),
           ...(told && { automatic: "mission", ...told }),
         },
-        {
-          ...written,
-          ...(automatic && { title: firstTitle(text) }),
-        },
+        { ...written, ...naming },
         undefined,
         cut,
       );
       if (source) source.delivery = { delivery: "started" };
       source?.accepted?.();
-      if (automatic) {
-        const writer = this.#writers.writer(adapter.id, live.record.project, "title");
-        if (writer && writer.safe(text)) this.#titles.add(params.session, text, now, writer);
-        else {
-          const choice = this.#options.titleWriter?.();
-          if (choice && choice !== "api" && !this.#findAdapter(choice.agent))
-            this.#options.log(`The agent could not write the title of session ${params.session}`);
-        }
-      }
+      if (naming) this.#writeTitle(live, text);
       if (archived) this.#unarchived(live);
       return {};
     }
-    const kind = behindDenial ? "follow-up" : queueKind(params.delivery ?? "start");
+    const joins = schedule?.into === "steer" && this.#takesMessage(live, adapter);
+    const kind = behindDenial
+      ? "follow-up"
+      : queueKind(joins ? "steer" : (params.delivery ?? "start"));
     if (kind === undefined) {
       throw new MethodError(
         errorCode.sessionBusy,
@@ -1850,12 +1898,15 @@ export class Sessions implements ToolSessions {
       job: job?.id,
       watch: watch?.number,
       forwarded,
+      ...(fresh && { fresh }),
     };
     let publishAsked: (() => void) | undefined;
     const publishSchedules = inDurableTransaction(this.#options.db, () => {
       if (!source && !schedule && !job && !watch && !told)
         wroteAgain(this.#options.db, params.session, archived);
       this.#store.appendEntry(live.record.id, { ...entry, text });
+      if ((fresh || (held === "paused" && live.record.state === "done")) && !live.turn)
+        this.#store.delayQueue(live.record.id);
       if (params.quotes?.length)
         this.#store.saveQueueLinks(live.record.id, entry.id, params.quotes);
       this.#store.finishReport(source?.push?.id);
@@ -1885,9 +1936,37 @@ export class Sessions implements ToolSessions {
     if (kind === "steer" && live.turn) {
       if (params[quickMessage] && !source && !schedule && !job && !watch && !told)
         (live.turn.quickMessages ??= new Set()).add(entry.id);
+      if (joins && !live.turn.startedIn) (live.turn.joined ??= new Set()).add(entry.id);
       this.#handSteer(live, live.turn, entry.id, text, attachments);
     }
+    if (fresh && !live.turn) this.#drain(live);
     return {};
+  }
+
+  /** Whether a message can go into the turn that runs without coming between it and the person. */
+  #takesMessage(live: Live, adapter: AgentAdapter): boolean {
+    const { turn } = live;
+    return (
+      !!turn &&
+      !turn.stop &&
+      !turn.compact &&
+      adapter.capabilities.steer &&
+      !openRequests(live).length
+    );
+  }
+
+  /** The title that the first message gives a session, unless the person gave it one. */
+  #naming({ record }: Live, text: string, startsOver = false) {
+    if ((record.state !== "idle" && !startsOver) || record.titleByUser) return undefined;
+    return { title: firstTitle(text) };
+  }
+
+  #writeTitle({ record: { id, agent, project } }: Live, text: string): void {
+    const writer = this.#writers.writer(agent, project, "title");
+    if (writer && writer.safe(text)) return this.#titles.add(id, text, this.#clock.now(), writer);
+    const choice = this.#options.titleWriter?.();
+    if (choice && choice !== "api" && !this.#findAdapter(choice.agent))
+      this.#options.log(`The agent could not write the title of session ${id}`);
   }
 
   /**
@@ -2087,6 +2166,7 @@ export class Sessions implements ToolSessions {
     const live = this.#get(params.session);
     this.#refuseSource(live);
     const entry = this.#queued(live, params.entry);
+    this.#options.pause?.refuse(params.session);
     this.#refuseHanded(entry, "sent again");
     this.#checkRevision(entry, params.revision);
     this.#refuseArchivedQueue(live);
@@ -2307,6 +2387,7 @@ export class Sessions implements ToolSessions {
   goOn(params: ParsedParams<"sessions.goOn">): Result<"sessions.goOn"> {
     this.checkComputerMove(params.session);
     const live = this.#get(params.session);
+    if (params.on) this.#options.pause?.refuse(params.session);
     const { record } = live;
     const resetsAt = record.limit?.resetsAt ?? null;
     const continueAt = params.on && resetsAt !== null ? continueTime(resetsAt) : null;
@@ -2538,7 +2619,11 @@ export class Sessions implements ToolSessions {
     if (live?.record.state !== "done" || !live.queue.some(({ kind }) => kind === "follow-up"))
       return false;
     const { worktree } = this.#owner(id).record;
-    return (worktree === null || worktree.state === "ready") && this.#store.isDelayed(id);
+    return (
+      (worktree === null || worktree.state === "ready") &&
+      this.#store.isDelayed(id) &&
+      this.#options.pause?.of(id) === undefined
+    );
   }
 
   /**
@@ -2802,7 +2887,7 @@ export class Sessions implements ToolSessions {
     this.#ceiling(caller, this.#mode(live));
   }
 
-  #markStopping(ids: readonly string[], root?: string) {
+  #markStopping(ids: readonly string[], root?: string, by?: "pause") {
     const { db } = this.#options;
     const heldQueues: string[] = [];
     const saved = inTransaction(db, () => {
@@ -2810,7 +2895,7 @@ export class Sessions implements ToolSessions {
       for (const id of ids) {
         const live = this.#find(id);
         const turn = live?.turn;
-        if (turn || live?.hold) this.#options.cancelReopening?.(id);
+        if (!by && (turn || live?.hold)) this.#options.cancelReopening?.(id);
         this.#cutOff.clearInstead(id);
         if (!turn && this.#cutOff.left(id)?.turn) this.#cutOff.staysCut(id);
         else if (!turn?.compact) this.#cutOff.setTurn(id, "stopping");
@@ -2836,7 +2921,7 @@ export class Sessions implements ToolSessions {
     });
   }
 
-  async #stopOne(live: Live) {
+  async #stopOne(live: Live, by?: "pause") {
     const turn = live.turn;
     if (turn === undefined && live.hold !== undefined) {
       this.#stopHeld(live);
@@ -2857,7 +2942,7 @@ export class Sessions implements ToolSessions {
       let resolve = () => {};
       const done = new Promise<void>((settled) => (resolve = settled));
       const timer = this.#clock.setTimeout(() => this.#stopTimedOut(live, turn), stopTimeoutMs);
-      turn.stop = { done, resolve, timer };
+      turn.stop = { done, resolve, timer, by };
       this.#options.quickReplies?.()?.end(live.record.id);
       try {
         live.adapter?.interrupt();
@@ -2869,6 +2954,124 @@ export class Sessions implements ToolSessions {
     }
     await turn.stop.done;
     return {};
+  }
+
+  /** Those of a tree that wait for the person, and what is above them. */
+  #waitingIn(tree: readonly string[]): Set<string> {
+    const waiting = new Set<string>();
+    for (const id of tree) {
+      const live = this.#find(id);
+      if (!live || openRequests(live).every(({ kind }) => kind === "trust")) continue;
+      let at: string | null | undefined = id;
+      while (at && !waiting.has(at)) {
+        waiting.add(at);
+        at = this.#find(at)?.record.parent;
+      }
+    }
+    return waiting;
+  }
+
+  /**
+   * What a pause of its project would end in a session and its subagents. Nothing when it rests,
+   * waits for the person or is being stopped. With `afterRestart`, what the restart ended counts.
+   */
+  cutByPause(id: string, afterRestart = false): CutByPause | undefined {
+    const root = this.#find(id);
+    if (!root || root.record.archivedAt !== null || this.#stopping.has(id)) return undefined;
+    const tree = [...this.#tree(id)];
+    if (this.#waitingIn(tree).has(id)) return undefined;
+    const works = tree.flatMap((one) => {
+      const live = this.#stopping.has(one) ? undefined : this.#find(one);
+      return live && worksOrRuns(live) ? [live] : [];
+    });
+    const goesOn = afterRestart || this.#goesOn(root.record);
+    const left = goesOn ? this.#cutOff.left(id) : undefined;
+    if (
+      works.some(({ turn, hold }) => turn || hold) ||
+      (afterRestart ? tree.some((one) => this.#interrupted.has(one)) : left?.turn)
+    )
+      return "turn";
+    if (works.length || left?.works.length) return "background";
+    if (this.sendsQueue(id)) return "queue";
+    return root.record.continueAt === null ? undefined : "limit";
+  }
+
+  /**
+   * Ends what a session and its subagents do because their project was paused: all at once, and
+   * begun when this returns. What waits for the person stays, with what is above it. Gives whether
+   * any of it was cut off, and did not end by itself just before.
+   */
+  async stopByPause(id: string, what: CutByPause | undefined): Promise<boolean> {
+    const root = this.#find(id);
+    if (!root) return false;
+    const tree = [...this.#tree(id)];
+    const waiting = this.#waitingIn(tree);
+    const stopsAlready = tree.filter((one) => this.#stopping.has(one));
+    const free = tree.filter((one) => !waiting.has(one) && !this.#stopping.has(one));
+    const running = free.flatMap((one) => {
+      const live = this.#find(one);
+      return live && worksOrRuns(live) ? [{ live, turn: live.turn }] : [];
+    });
+    const isWhole = !waiting.has(id) && (running.length > 0 || what !== undefined);
+    const ids = isWhole ? free : running.map(({ live }) => live.record.id);
+    for (const one of ids) this.#refuseClaim(one);
+    for (const one of ids) {
+      this.#stopping.add(one);
+      this.#pausing.add(one);
+      this.#find(one)?.turn?.browserActions?.abort();
+    }
+    try {
+      for (const start of this.#starting) {
+        if (!ids.includes(start.parent) && !(start.child && ids.includes(start.child))) continue;
+        start.stopped = true;
+        this.#endStart(start);
+      }
+      const saved = this.#markStopping(ids, id, "pause");
+      if (what && root.record.continueAt !== null) {
+        this.#change(root, { continueAt: null });
+        this.#continues.schedule();
+      }
+      running.sort((a, b) => this.#depth(b.live.record) - this.#depth(a.live.record));
+      const stops = await Promise.allSettled([
+        ...running.map(({ live }) => this.#stopOne(live, "pause")),
+        ...stopsAlready.map((one) => this.#find(one)?.turn?.stop?.done ?? this.#closing.get(one)),
+      ]);
+      this.#finishStopping(ids);
+      const failed = stops.find((stop) => stop.status === "rejected");
+      if (failed) throw failed.reason;
+      if (!saved) throw stopNotSaved();
+      return (
+        running.some(({ turn }) => !turn || turn.stop?.isCut) ||
+        (!running.length && what !== undefined)
+      );
+    } finally {
+      for (const one of ids) {
+        this.#stopping.delete(one);
+        this.#pausing.delete(one);
+      }
+      if (!this.#closed) this.resumeQueues(id);
+    }
+  }
+
+  /** Sends what waits in the queues of a session and its subagents, where it goes out by itself. */
+  resumeQueues(id: string): void {
+    for (const one of this.#tree(id)) if (this.#store.isDelayed(one)) this.resumeQueue(one);
+  }
+
+  /** Sends the next message of the queue on the word of the person. */
+  async sendNext(id: string): Promise<void> {
+    await this.inWorktree(id, () => {
+      const live = this.#get(id);
+      this.#options.pause?.refuse(id);
+      if (live.turn) return;
+      if (this.#stopping.has(id))
+        throw new ActionError(errorCode.sessionBusy, "The session is being stopped");
+      const pending = this.#prepareTurnMode(live, () => {
+        if (!live.turn) this.#deliverNext(live);
+      });
+      if (pending) return pending;
+      this.#deliverNext(live);
+    });
   }
 
   /** How many of the project's sessions run a turn or are held working now. */
@@ -2989,9 +3192,7 @@ export class Sessions implements ToolSessions {
       throw changeInProgress();
     if (
       owner.record.worktree &&
-      (owner === root
-        ? [...this.#store.worktreeUsers(id)].some((key) => key !== id)
-        : !this.#store.descendants(id, true).next().done)
+      (owner === root ? this.#sharesWorktree(id) : !this.#store.descendants(id, true).next().done)
     )
       throw new MethodError(
         errorCode.notAllowed,
@@ -3072,6 +3273,7 @@ export class Sessions implements ToolSessions {
         `The session has no request with the id ${quote(params.request, 64)}`,
       );
     }
+    this.#options.pause?.refuse(params.session);
     if (source) {
       if (request.kind !== "question")
         throw new ActionError(
@@ -3306,6 +3508,8 @@ export class Sessions implements ToolSessions {
   async sessionPoints({
     session,
   }: ParsedParams<"sessions.points">): Promise<Result<"sessions.points">> {
+    if (!this.#keepsPoints(this.#get(session))) return { points: [] };
+    await this.#files?.settledSoon(session);
     const live = this.#get(session);
     if (!this.#keepsPoints(live)) return { points: [] };
     const all = this.#turns(live);
@@ -3313,15 +3517,18 @@ export class Sessions implements ToolSessions {
     const archived = live.record.archivedAt !== null;
     const running = live.turn?.firstSeq;
     const messages = this.#points.messages(session, maxSessionPoints, all.switchedAt);
+    const before = this.#files?.before(session);
     const points = await Promise.all(
       messages.map(async ({ turn, item }) => {
         const index = at.get(turn)!;
         const edit = headBefore(all, index) !== undefined;
-        const files = edit && !archived && (await this.#files?.before(session, all.turns[index]!));
+        const back = edit && !archived;
+        const { target, stay } = (back && (await before?.(all.turns[index]!))) || {};
         return {
           item,
           edit,
-          ...(edit && !archived && { goBack: files ? "files" : "conversation" }),
+          ...(back && { goBack: target ? "files" : "conversation" }),
+          ...(stay && { filesStay: stay }),
           copy: turn !== running && headAfter(all, index) !== undefined,
         };
       }),
@@ -3432,7 +3639,7 @@ export class Sessions implements ToolSessions {
     this.#refuseClaim(session);
     await this.#files?.settled(session);
     const first = this.#cutBefore(live, item);
-    const target = keepFiles ? undefined : await this.#files?.before(session, first.turn);
+    const { target } = (!keepFiles && (await this.#files?.before(session)(first.turn))) || {};
     const plan = async (later: readonly TurnPoint[]) =>
       target &&
       this.#planned(live, target.folder.root, (files) =>
@@ -3838,7 +4045,7 @@ export class Sessions implements ToolSessions {
     const scheduledWork = this.#schedules?.close();
     this.#clock.clearTimeout(this.#wakeTimer);
     this.#clock.clearTimeout(this.#goOnTimer);
-    for (const timer of this.#waitingDrains.values()) this.#clock.clearTimeout(timer);
+    for (const { timer } of this.#waitingDrains.values()) this.#clock.clearTimeout(timer);
     this.#waitingDrains.clear();
     const closing: Promise<void>[] = [this.#titles.close()];
     for (const live of [...this.#sessions.values(), ...this.#heldArchived.values()]) {
@@ -4033,6 +4240,7 @@ export class Sessions implements ToolSessions {
   #goesOn(record: SessionRecord | undefined): boolean {
     if (!record || record.archivedAt !== null) return false;
     const { id } = record;
+    if (this.#options.pause?.of(id)) return false;
     const left = this.#cutOff.left(id);
     const deferred = this.#cutOff.instead(id) !== undefined;
     return (
@@ -4116,16 +4324,17 @@ export class Sessions implements ToolSessions {
     const left = this.#cutOff.left(id);
     if (replacing) return left?.works.length ? { works: left.works } : undefined;
     if (!left?.turn) return left;
-    const last = this.#lastTurn(id);
+    const last = this.#lastTurn(id, (message) => this.#options.aside?.(id, message));
     const isNew = this.#get(id).record.reference === undefined;
     return { ...left, ...last, again: isNew && last.message !== undefined };
   }
 
-  #lastTurn(id: string) {
+  #lastTurn(id: string, asideOf?: (message: SentWords) => string | undefined) {
     const { bodies } = this.#store.page(id);
     return lastTurn(
       bodies.map((body) => JSON.parse(body) as { kind?: string }),
       this.#cutOff.recovery(id),
+      asideOf,
     );
   }
 
@@ -4152,9 +4361,11 @@ export class Sessions implements ToolSessions {
     });
   }
 
+  /** Forgets each wait for a usage limit that is no longer in the database. */
   cancelContinues() {
+    const waiting = this.#store.continuing();
     for (const live of [...this.#sessions.values(), ...this.#heldArchived.values()]) {
-      if (live.record.continueAt === null) continue;
+      if (live.record.continueAt === null || waiting.has(live.record.id)) continue;
       live.record.continueAt = null;
       this.#put(live);
     }
@@ -4174,6 +4385,8 @@ export class Sessions implements ToolSessions {
         const live = this.#get(id);
         const now = this.#clock.now();
         if (live.record.continueAt !== at || now < at) return;
+        if (this.#options.pause?.of(id) === "paused")
+          return this.#change(live, { continueAt: null });
         const adapter = this.#findAdapter(live.record.agent);
         let reason: string | undefined =
           dropReason(live.record, now) ??
@@ -4728,7 +4941,14 @@ export class Sessions implements ToolSessions {
 
   #claims = new Map<
     string,
-    { done: Promise<void>; cancel: () => void; move?: boolean; computer?: boolean }
+    {
+      done: Promise<void>;
+      cancel: () => void;
+      move?: boolean;
+      computer?: boolean;
+      /** The agent starts anew for a message that goes first, so another one waits for that. */
+      sends?: boolean;
+    }
   >();
   #closing = new Map<string, Promise<void>>();
 
@@ -4826,12 +5046,25 @@ export class Sessions implements ToolSessions {
   }
 
   async switchAgent(
+    params: ParsedParams<"sessions.switchAgent">,
+    checks: Pick<AgentChecks, "get">,
+  ): Promise<Result<"sessions.switchAgent">> {
+    this.#get(params.session);
+    this.#refusePendingChange(params.session);
+    return this.#changeAgent(params, checks);
+  }
+
+  /**
+   * With `send`, an agent that knows nothing yet stays, and `send` runs right after the change, in the
+   * same step, so that no other message comes first.
+   */
+  async #changeAgent(
     { session, agent, giveSummary }: ParsedParams<"sessions.switchAgent">,
     checks: Pick<AgentChecks, "get">,
+    send?: () => void,
   ): Promise<Result<"sessions.switchAgent">> {
     const until = this.#clock.now() + 30_000;
     const old = this.#get(session).record.agent;
-    this.#refusePendingChange(session);
     if (Array.from(this.#claims.values()).filter((claim) => !claim.move).length >= 4)
       throw new MethodError(
         errorCode.sessionBusy,
@@ -4856,7 +5089,8 @@ export class Sessions implements ToolSessions {
       errorCode.timedOut,
       "The agent switch took too long. Try again.",
     );
-    const claim = { done, cancel: () => reject(expired) };
+    let isReady = false;
+    const claim = { done, cancel: () => reject(expired), sends: send !== undefined };
     this.#claims.set(session, claim);
     const timer = this.#clock.setTimeout(claim.cancel, Math.max(0, until - this.#clock.now()));
     const active = () => {
@@ -4879,6 +5113,10 @@ export class Sessions implements ToolSessions {
       const live = current(previous);
       if (check.state !== "ready") throw new MethodError(errorCode.agentUnavailable, check.message);
       this.#switchAgentMode(live, adapter);
+      if (send && this.#knowsNothing(live)) {
+        isReady = true;
+        return {};
+      }
       const seq = live.timeline.seq;
       const previousName = this.#findAdapter(old)?.name;
       const removedName = previousName ? undefined : this.#options.removedAgent?.(old);
@@ -4894,7 +5132,7 @@ export class Sessions implements ToolSessions {
       try {
         active();
         if (live.secrets.contains(from.name) || live.secrets.contains(to.name))
-          throw switchFailed();
+          throw new SwitchFailed();
         record =
           giveSummary === false
             ? { handover: noHandover, leftOut: 0, kept: 0 }
@@ -4902,7 +5140,7 @@ export class Sessions implements ToolSessions {
       } catch (error) {
         active();
         if (isStorageError(error)) throw error;
-        throw switchFailed();
+        throw new SwitchFailed();
       }
       active();
       if (live.adapter) {
@@ -4914,10 +5152,10 @@ export class Sessions implements ToolSessions {
             deadline.expired,
             timeout,
           ]);
-          if (closed === "timed-out" || this.#clock.now() >= closeBy) throw switchFailed();
+          if (closed === "timed-out" || this.#clock.now() >= closeBy) throw new SwitchFailed();
         } catch {
           active();
-          throw switchFailed();
+          throw new SwitchFailed();
         } finally {
           deadline.cancel();
         }
@@ -5004,12 +5242,25 @@ export class Sessions implements ToolSessions {
       this.#options.log(
         `Switched session ${session} from ${old} to ${agent}, kept ${kept} entries, left out ${leftOut}, ${characters(handover)} characters`,
       );
+      isReady = true;
       return {};
     } finally {
       this.#clock.clearTimeout(timer);
       this.#claims.delete(session);
-      release();
+      try {
+        if (isReady) send?.();
+      } finally {
+        release();
+      }
     }
+  }
+
+  /** Whether the agent has had no message and is to be given no summary of earlier ones. */
+  #knowsNothing({ record }: Live): boolean {
+    const { id, reference, copyOf, wentBack, pendingHandover } = record;
+    if (pendingHandover !== undefined) return false;
+    if (this.#store.awaitingFirstMessage(id)) return true;
+    return !reference && !copyOf && !wentBack && !this.#store.hasMessages(id);
   }
 
   #deadline(): { expired: Promise<"timed-out">; cancel: () => void } {
@@ -5196,7 +5447,9 @@ export class Sessions implements ToolSessions {
     byAgent: boolean,
     ultracode?: boolean,
     fast?: boolean,
+    offered?: AgentModel,
   ): void {
+    const before = live.record;
     const next = {
       ...live.record,
       model,
@@ -5208,6 +5461,8 @@ export class Sessions implements ToolSessions {
     live.record = next;
     live.suggestion = undefined;
     this.#put(live);
+    const line = this.#options.modelLine?.(next.id, before, next, offered);
+    if (line) this.#notice(live, line);
     if (byAgent) return this.#options.log(`Changed the model of session ${live.record.id}`);
     this.#options.log(
       `Set the model of session ${live.record.id} to ${model ?? "the agent's default"} and its thinking level to ${thinkingLevel ?? "the model's default"}`,
@@ -5432,8 +5687,13 @@ export class Sessions implements ToolSessions {
       else {
         const person =
           !input.automatic && !input.origin && !input.forwarded && input.report === undefined;
-        const message = input.forwarded ? passedOnText(input.forwarded, input.text) : input.text;
+        const aside =
+          person || input.forwarded
+            ? this.#options.aside?.(live.record.id, { ...input, names: turn.names.get("start") })
+            : undefined;
+        const message = markedText(input, input.text, aside);
         let prompt = person ? this.#withNote(live, turn, "start", message) : message;
+        if (person && aside !== undefined) prompt = aside + "\n\n" + prompt;
         const { pendingHandover, id, agent } = live.record;
         if (pendingHandover !== undefined) {
           const handover = this.#store.handover(id, pendingHandover, agent);
@@ -5547,7 +5807,8 @@ export class Sessions implements ToolSessions {
           return;
         }
         if (event.usagePending) live.pendingResult = live.usageTurn;
-        if (turn.stop) return this.#settle(live, { kind: "stopped" });
+        if (turn.stop && (turn.stop.by !== "pause" || event.outcome === "interrupted"))
+          return this.#settle(live, { kind: "stopped" });
         if (event.outcome === "failed") {
           const error =
             typeof event.error === "string" && /\S/u.test(event.error) ? event.error : noErrorGiven;
@@ -5916,6 +6177,7 @@ export class Sessions implements ToolSessions {
     live.record = next;
     live.suggestion = undefined;
     if (live.turn) live.turn.suggestion = undefined;
+    this.#letJoinedWait(live);
     this.#put(live);
     const open = turn.requests.get(request.id);
     if (open?.kind === "question" && !open.personOnly) {
@@ -5927,6 +6189,18 @@ export class Sessions implements ToolSessions {
       }
     }
     this.#options.log(`Opened the ${request.kind} ${request.id} in session ${live.record.id}`);
+  }
+
+  /** What an automation sent into a turn that has yet to start does not follow an answer. */
+  #letJoinedWait(live: Live): void {
+    const { turn } = live;
+    if (!turn?.joined || turn.startedIn) return;
+    const joined = turn.joined;
+    turn.joined = undefined;
+    inTransaction(this.#options.db, () => {
+      for (const id of joined) this.#store.steerWaits(live.record.id, id);
+    });
+    this.#changeQueue(live);
   }
 
   #withdraw(live: Live, key: unknown): void {
@@ -6366,8 +6640,13 @@ export class Sessions implements ToolSessions {
             ),
           }
         : undefined;
+    if (turn.stop) turn.stop.isCut = outcome.kind === "stopped";
     const { turnEnd, state } = settlement(
-      outcome.kind === "failed" ? { ...outcome, limit } : outcome,
+      outcome.kind === "failed"
+        ? { ...outcome, limit }
+        : outcome.kind === "stopped"
+          ? { ...outcome, by: turn.stop?.by }
+          : outcome,
     );
     const next: SessionRecord = {
       ...live.record,
@@ -6423,7 +6702,8 @@ export class Sessions implements ToolSessions {
           next.id,
           this.#hasStarterAway(live) ? this.#endedTurn(live, state, outcome, said) : undefined,
         );
-      if (hearer && !(parent && this.#stopping.has(parent.record.id))) {
+      const isKept = this.#pausing.has(next.id) && outcome.kind !== "stopped";
+      if (hearer && (isKept || !(parent && this.#stopping.has(parent.record.id)))) {
         const report = said === null ? null : this.#cleanPair(live, hearer, said);
         delivery = this.#endReport(live, hearer, outcome, report);
         this.#store.saveReport(delivery.id, hearer.record.id, delivery.notice);
@@ -6463,7 +6743,7 @@ export class Sessions implements ToolSessions {
       }
       next.snoozedUntil = null;
       if (limit) {
-        const settings = this.#options.limitSettings?.() ?? {};
+        const settings = this.#options.limitSettings?.(next.id) ?? {};
         if (settings.snoozeUntilLimit && limit.resetsAt !== null)
           Object.assign(next, this.#snooze(live, limit.resetsAt, now));
         const text = planContinue(next, settings);
@@ -6484,7 +6764,7 @@ export class Sessions implements ToolSessions {
         outcome.kind === "done" &&
         live.queue.length &&
         !turn.move &&
-        !this.#stopping.has(next.id) &&
+        (!this.#stopping.has(next.id) || this.#pausing.has(next.id)) &&
         this.#cutOff.instead(next.id) === undefined
       )
         this.#store.delayQueue(next.id);
@@ -6743,7 +7023,7 @@ export class Sessions implements ToolSessions {
       const hearer = this.#lookup(session);
       if (hearer) this.#notice(hearer, cutString(notice, maxNoticeLength), id);
     };
-    if (this.#stopping.has(session)) {
+    if (this.#stopping.has(session) && !this.#pausing.has(session)) {
       if (!isSubagent) fallBack();
       return;
     }
@@ -6856,6 +7136,7 @@ export class Sessions implements ToolSessions {
     let cutOff: Turn["cutOff"];
     let queuedMessage: Turn["queuedMessage"];
     let messageSeq: number | undefined;
+    let names: NamedThreads | undefined;
     const broughtBack = live.record.archivedAt !== null && next.archivedAt === null;
     let publishSchedules: (() => void) | undefined;
     let publishAsked: (() => void) | undefined;
@@ -6865,6 +7146,7 @@ export class Sessions implements ToolSessions {
       live.timeline.beginTurn();
       this.#beginOwnedTurn(live, input);
       this.#store.clearDelay(next.id);
+      this.#interrupted.delete(next.id);
       if (cut) {
         const result = this.#cut(
           live,
@@ -6979,6 +7261,8 @@ export class Sessions implements ToolSessions {
           ).seq;
         } else if (input.automatic !== "restart") {
           if (!entry && !input.origin) this.#resetWatch(live);
+          if (!input.origin && !input.forwarded && input.report === undefined)
+            names = this.#options.names?.(next.id, input.text);
           live.timeline.withSender(input.origin?.session ?? null, () =>
             live.timeline.addUser(
               input.text,
@@ -6987,7 +7271,7 @@ export class Sessions implements ToolSessions {
               turn,
               entry ?? input.key,
               this.#store.quoteLinks(next.id, input.text, queuedLinks ?? input.quotes),
-              input.forwarded,
+              { ...input, names },
             ),
           );
         }
@@ -7033,6 +7317,7 @@ export class Sessions implements ToolSessions {
       requestKeys: new Set(),
       workingSince: now,
       told: new Map(),
+      names: new Map([["start", names]]),
       filesNewer: next.wentBack?.filesNewer === true,
       cutOff,
       record: new TurnRecord({
@@ -7085,6 +7370,8 @@ export class Sessions implements ToolSessions {
   #startOwnTurn(live: Live, after: BackgroundWork | undefined): void {
     if (live.turn) return;
     try {
+      if (this.#options.pause?.of(live.record.id))
+        throw new MethodError(errorCode.projectPaused, "A pause ended the work of this session");
       this.#startTurn(
         live,
         this.adapter(live.record.agent),
@@ -7133,11 +7420,42 @@ export class Sessions implements ToolSessions {
     if (
       !this.#closed &&
       live &&
-      live.record.state === "done" &&
+      this.#sendsWaiting(live) &&
       live.record.archivedAt === null &&
       !this.#goesOn(live.record)
     )
       this.#drain(live);
+  }
+
+  /** A stop or a failure holds the queue, but not a run that came afterwards for a fresh agent. */
+  #sendsWaiting({ record, queue }: Live): boolean {
+    return record.state === "done" || (queue.some(waitsFresh) && this.#store.isDelayed(record.id));
+  }
+
+  #drainLater(live: Live, ms: number): void {
+    const version = live.stopVersion;
+    const waiting = this.#waitingDrains.get(live);
+    if (this.#closed || (waiting?.version === version && waiting.ms <= ms)) return;
+    if (waiting) this.#clock.clearTimeout(waiting.timer);
+    const timer = this.#clock.setTimeout(
+      () =>
+        this.#guard(() => {
+          this.#waitingDrains.delete(live);
+          if (
+            !this.#closed &&
+            this.#sessions.get(live.record.id) === live &&
+            version === live.stopVersion &&
+            this.#sendsWaiting(live) &&
+            !live.turn &&
+            live.record.archivedAt === null
+          ) {
+            if (ms === lookAgainMs && this.#keepsFresh(live)) this.#drainLater(live, ms);
+            else this.#drain(live);
+          }
+        }),
+      ms,
+    );
+    this.#waitingDrains.set(live, { timer, ms, version });
   }
 
   #drain(live: Live): void {
@@ -7176,31 +7494,16 @@ export class Sessions implements ToolSessions {
     if (
       !live.queue.some((entry) => entry.kind === "follow-up") ||
       this.#cutOff.instead(live.record.id) !== undefined ||
-      this.#stopping.has(live.record.id)
+      this.#stopping.has(live.record.id) ||
+      this.#options.pause?.of(live.record.id)
     )
       return;
     const deferred = (error: unknown) => {
       if (!(error instanceof MethodError)) throw error;
-      if (error.code === errorCode.storageFull && !this.#closed && !this.#waitingDrains.has(live)) {
-        const version = live.stopVersion;
-        const timer = this.#clock.setTimeout(
-          () =>
-            this.#guard(() => {
-              this.#waitingDrains.delete(live);
-              if (
-                !this.#closed &&
-                this.#sessions.get(live.record.id) === live &&
-                version === live.stopVersion &&
-                live.record.state === "done" &&
-                !live.turn &&
-                live.record.archivedAt === null
-              )
-                this.#drain(live);
-            }),
-          1000,
-        );
-        this.#waitingDrains.set(live, timer);
-      }
+      const next = this.#nextToSend(live);
+      if (next?.fresh) return this.#freshFailed(live, next, error);
+      if (error.code === errorCode.storageFull) this.#drainLater(live, storageRetryMs);
+      else if (this.#keepsFresh(live)) this.#drainLater(live, lookAgainMs);
       this.#options.log(`Deferred queue drain for session ${live.record.id}: ${error.code}`);
     };
     try {
@@ -7209,17 +7512,121 @@ export class Sessions implements ToolSessions {
         if (!live.turn && live.record.archivedAt === null) this.#drain(live);
       });
       if (pending) pending.catch(deferred).catch(this.#escalate);
-      else this.#deliverNext(live);
+      else this.#deliverNext(live, (entry) => this.#goesOut(live, entry));
     } catch (error) {
       deferred(error);
     }
   }
 
-  #deliverNext(live: Live): void {
+  #goesOut({ record: { state } }: Live, entry: QueuedEntry): boolean {
+    const isHeld = state === "idle" || state === "error" || state === "stopped";
+    return entry.kind === "follow-up" && (!isHeld || !!entry.fresh);
+  }
+
+  #nextToSend(live: Live): QueuedEntry | undefined {
+    const keepsFresh = this.#keepsFresh(live);
+    return live.queue.find((entry) => this.#goesOut(live, entry) && !(keepsFresh && entry.fresh));
+  }
+
+  /** Whether a message waits for a fresh agent until nothing works in the session any more. */
+  #keepsFresh(live: Live): boolean {
+    return live.queue.some(waitsFresh) && this.#worksStill(live);
+  }
+
+  #deliverNext(
+    live: Live,
+    goesOut = ({ kind }: QueuedEntry): boolean => kind === "follow-up",
+  ): void {
+    const keepsFresh = this.#keepsFresh(live);
+    if (keepsFresh) this.#drainLater(live, lookAgainMs);
     const entry = live.queue.find(
-      (queued) => queued.kind === "follow-up" && this.#canDeliver(live, queued),
+      (queued) =>
+        goesOut(queued) && !(keepsFresh && queued.fresh) && this.#canDeliver(live, queued),
     );
     if (entry === undefined) return;
+    if (entry.fresh) this.#deliverFresh(live, entry).catch(this.#escalate);
+    else this.#deliverEntry(live, entry);
+  }
+
+  /** Starts the agent anew and sends it the message. */
+  async #deliverFresh(live: Live, entry: QueuedEntry): Promise<void> {
+    const { id, agent } = live.record;
+    const version = live.stopVersion;
+    try {
+      await this.#changeAgent({ session: id, agent, giveSummary: false }, this.#freshChecks, () =>
+        this.#sendFresh(live, entry.id, version),
+      );
+    } catch (error) {
+      if (this.#closed) return;
+      if (!(error instanceof MethodError)) throw error;
+      this.#freshFailed(live, entry, error);
+    }
+  }
+
+  #worksStill(live: Live): boolean {
+    if (worksOrRuns(live) || openRequests(live).length) return true;
+    try {
+      this.#checkSwitch(live.record.id, "anew");
+      return false;
+    } catch (error) {
+      if (!(error instanceof MethodError)) throw error;
+      return true;
+    }
+  }
+
+  readonly #freshChecks: Pick<AgentChecks, "get"> = {
+    get: async (adapter) => {
+      const check = await this.#options.agentReady?.(adapter);
+      if (check?.state === "unknown") throw new MethodError(errorCode.timedOut, check.message);
+      return check ?? { state: "ready", version: null };
+    },
+  };
+
+  #sendFresh(live: Live, id: string, version: number): void {
+    if (this.#closed || live.stopVersion !== version || live.record.archivedAt !== null) return;
+    const entry = live.queue.find((queued) => queued.id === id && waitsFresh(queued));
+    const isPaused = this.#options.pause?.of(live.record.id) !== undefined;
+    if (!entry || isPaused || !this.#canDeliver(live, entry))
+      return this.resumeQueue(live.record.id);
+    live.freshFailures = 0;
+    const text = this.#text(live, entry);
+    const naming = this.#naming(live, text);
+    this.#deliverEntry(live, entry, naming);
+    if (naming) this.#writeTitle(live, text);
+  }
+
+  /** Tries again what may pass by itself, and holds the message for the person otherwise. */
+  #freshFailed(live: Live, { id }: QueuedEntry, error: MethodError): void {
+    const isFull = error.code === errorCode.storageFull;
+    const isBusy = isFull || error.code === errorCode.sessionBusy;
+    if (!isBusy) live.freshFailures = (live.freshFailures ?? 0) + 1;
+    const passes = isBusy || error.code === errorCode.timedOut || error instanceof SwitchFailed;
+    if (passes && (live.freshFailures ?? 0) < maxFreshFailures) {
+      this.#drainLater(live, isFull ? storageRetryMs : lookAgainMs);
+      this.#options.log(`Deferred a fresh start of session ${live.record.id}: ${error.code}`);
+      return;
+    }
+    live.freshFailures = 0;
+    const entry = live.queue.find((queued) => queued.id === id && waitsFresh(queued));
+    if (entry) {
+      const why = live.secrets.scrub(error.message);
+      this.#holdMessage(
+        live,
+        entry,
+        cutString(
+          `The message of an automation was held because its agent could not start fresh. ${why}`,
+          maxNoticeLength,
+        ),
+      );
+    }
+    this.resumeQueue(live.record.id);
+  }
+
+  #deliverEntry(
+    live: Live,
+    entry: QueuedEntry,
+    from: Partial<Pick<SessionRecord, "title">> = {},
+  ): void {
     const text = this.#text(live, entry);
     const attachments = this.#entryAttachments(live, entry);
     try {
@@ -7246,7 +7653,7 @@ export class Sessions implements ToolSessions {
         forwarded: entry.forwarded,
         ...automaticInput(entry),
       },
-      { lastActivity: live.record.lastActivity },
+      { lastActivity: live.record.lastActivity, ...from },
       entry,
     );
     this.#options.log(
@@ -7313,20 +7720,25 @@ export class Sessions implements ToolSessions {
     }
     this.#options.attachments.hold(turn, ids(attachments));
     try {
-      const message = entry.forwarded ? passedOnText(entry.forwarded, text) : text;
-      const prompt =
-        entry.origin || entry.forwarded ? message : this.#withNote(live, turn, id, message);
       const session = live.record.id;
+      const isPersons =
+        !entry.origin && !entry.forwarded && !entry.schedule && !entry.job && !entry.watch;
+      const names = isPersons ? this.#options.names?.(session, text) : undefined;
+      turn.names.set(id, names);
+      const { forwarded } = entry;
+      const aside =
+        isPersons || forwarded
+          ? this.#options.aside?.(session, { text, names, forwarded })
+          : undefined;
+      const message = markedText(entry, text, aside);
+      const noted = entry.origin || forwarded ? message : this.#withNote(live, turn, id, message);
+      const prompt = isPersons && aside !== undefined ? aside + "\n\n" + noted : noted;
       const adapter = this.adapter(live.record.agent);
       const canReply = () =>
         live.turn === turn && !turn.stop && !turn.requests.size && !live.beside?.requests.size;
       const quick =
         turn.quickMessages?.delete(id) &&
-        !entry.origin &&
-        !entry.forwarded &&
-        !entry.schedule &&
-        !entry.job &&
-        !entry.watch &&
+        isPersons &&
         canReply() &&
         !startsWithCommand(text) &&
         (text.trim() || attachments.length) &&
@@ -7406,7 +7818,7 @@ export class Sessions implements ToolSessions {
             attachments.map(publicAttachment),
             entry.origin?.session ?? entry.scheduledBy,
             this.#store.quoteLinks(next.id, text, links),
-            entry.forwarded,
+            { ...entry, names: turn.names.get(entry.id) },
           ),
           ...automaticInput(entry),
         },
@@ -7630,7 +8042,8 @@ export class Sessions implements ToolSessions {
       !this.#claims.get(id)?.computer &&
       !live.hold &&
       live.record.archivedAt === null &&
-      !this.#closed
+      !this.#closed &&
+      this.#options.pause?.of(id) === undefined
     );
   }
   async reportWatch(session: string, text: string, delivery: WatchDelivery) {
@@ -7841,6 +8254,23 @@ export class Sessions implements ToolSessions {
   }
 
   /**
+   * The worktree a session works in, also one of another session, and whether any other session
+   * works in it. Undefined without a worktree, or once it was removed.
+   */
+  worktreeUse(sessionId: string): { worktree: SessionWorktree; shared: boolean } | undefined {
+    const owner = this.#owner(sessionId);
+    const { worktree } = owner.record;
+    if (worktree === null || worktree.state === "removed") return undefined;
+    const shared = owner.record.id !== sessionId || this.#sharesWorktree(sessionId);
+    return { worktree, shared };
+  }
+
+  #sharesWorktree(owner: string) {
+    for (const id of this.#store.worktreeUsers(owner)) if (id !== owner) return true;
+    return false;
+  }
+
+  /**
    * Removes a session's worktree with `remove`, once the session runs no turn and is not held
    * working. While it runs, sends, draining and the session's working folder wait for it. `remove`
    * calls `close` once nothing refuses the removal: the agent's process ends, then the session's
@@ -7926,7 +8356,7 @@ export class Sessions implements ToolSessions {
    * Runs `work`, a send or a compaction, at once for a session with no worktree. For one with a
    * worktree, it runs after the session's work that came before it, once no removal of the worktree
    * runs, right after the worktree's presence was checked and marked; `work` refuses a worktree that
-   * is missing or removed.
+   * is missing or removed. While the agent starts anew for a message, it runs after that.
    */
   inWorktree<T>(
     sessionId: string,
@@ -7934,7 +8364,11 @@ export class Sessions implements ToolSessions {
     params?: object,
     active?: () => void,
   ): T | Promise<T> {
-    if (!active) this.#refuseClaim(sessionId);
+    if (!active) {
+      const claim = this.#claims.get(sessionId);
+      if (claim?.sends) return claim.done.then(() => this.inWorktree(sessionId, work, params));
+      this.#refuseClaim(sessionId);
+    }
     const owner = this.#owner(sessionId);
     if (owner.record.worktree === null) return work();
     return this.#inWorktree(owner.record.id, work, params, active);
@@ -8065,9 +8499,54 @@ export class Sessions implements ToolSessions {
     if (!this.isArchived(id)) this.#notice(this.#get(id), text, undefined, accepted);
   }
 
-  /** Adds a line about threads to the chat of their coordinator, and does nothing else. */
-  addThreads(sessionId: string, act: string, threads: ThreadMention[]): void {
-    this.#addItem(this.#get(sessionId), { kind: "threads", act, threads });
+  /**
+   * Adds a line about threads to the chat of their coordinator, and does nothing else. `accepted`
+   * runs in the transaction that writes it, and has to succeed. False when the chat takes none now.
+   */
+  addThreads(
+    sessionId: string,
+    act: string,
+    threads: ThreadMention[],
+    accepted?: () => void,
+  ): boolean {
+    return this.#addItem(this.#get(sessionId), { kind: "threads", act, threads }, accepted);
+  }
+
+  /** Adds a line under an id of the caller, in one transaction with `save`, which must not throw. */
+  addNoticeWith(sessionId: string, id: string, line: Notice, save: () => void): void {
+    const { timeline } = this.#get(sessionId);
+    this.#refuseClaim(sessionId);
+    const add = () => {
+      save();
+      timeline.addNow(id, line, this.#clock.now());
+    };
+    Timeline.commitAll([timeline], add, true);
+  }
+
+  /**
+   * Changes a line in one transaction with `save`, which must not throw. When the line is gone,
+   * `save` runs alone.
+   */
+  rewriteNoticeWith(
+    sessionId: string,
+    id: string,
+    change: (line: Notice) => Notice,
+    save?: () => void,
+  ): void {
+    const timeline = this.#lookup(sessionId)?.timeline;
+    const stored = this.#store.item(sessionId, id);
+    const item = stored && timelineItemSchema.parse(JSON.parse(stored.body));
+    const line = itemContentSchema.safeParse(item).data;
+    const next = line?.kind === "notice" ? change(line) : undefined;
+    if (!timeline || !item || !next || isDeepStrictEqual(next, line)) {
+      if (save) inDurableTransaction(this.#options.db, save);
+      return;
+    }
+    const rewrite = () => {
+      save?.();
+      timeline.rewrite(item, next, this.#clock.now());
+    };
+    Timeline.commitAll([timeline], rewrite, true);
   }
 
   #notice(live: Live, text: string, report?: string, accepted?: () => void) {
@@ -8077,8 +8556,8 @@ export class Sessions implements ToolSessions {
     });
   }
 
-  #addItem(live: Live, content: ItemContent, accepted?: () => void) {
-    if (this.#claims.get(live.record.id)?.computer) return;
+  #addItem(live: Live, content: ItemContent, accepted?: () => void): boolean {
+    if (this.#claims.get(live.record.id)?.computer) return false;
     const next: SessionRecord = { ...live.record };
     live.timeline.commit(() => {
       accepted?.();
@@ -8087,6 +8566,7 @@ export class Sessions implements ToolSessions {
       this.#store.updateSession(next);
     });
     live.record = next;
+    return true;
   }
 
   /**
@@ -8098,6 +8578,7 @@ export class Sessions implements ToolSessions {
     const live = this.#get(sessionId);
     if (hold === undefined) return this.#endHold(live);
     if (this.#claims.get(sessionId)?.move) throw changeInProgress();
+    this.#options.pause?.refuse(sessionId);
     this.#refuseSource(live);
     if (
       live.record.archivedAt !== null ||
@@ -8366,6 +8847,13 @@ export interface SentBy {
     accepted?: () => void;
     /** The text is what the person wrote to the coordinator that sends it. */
     forwarded?: Forwarded;
+    /** The text is the task of a suggestion, which a thread of the coordinator begins with. */
+    suggestion?: StartedSuggestion;
+    /**
+     * A person wants it, now or each time an automation runs, so messages between sessions are
+     * counted anew from here.
+     */
+    isPersonsWish?: true;
   };
 }
 
@@ -8403,6 +8891,8 @@ function automaticInput({ watch, job, schedule }: QueuedEntry) {
 function ids(attachments: readonly StoredAttachment[]): string[] {
   return attachments.map((attachment) => attachment.id);
 }
+
+const waitsFresh = ({ kind, fresh }: QueuedEntry) => kind === "follow-up" && !!fresh;
 
 function queueKind(delivery: Delivery): QueueKind | undefined {
   switch (delivery) {

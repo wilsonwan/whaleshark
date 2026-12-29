@@ -222,6 +222,8 @@ class AutomationDraftTest {
                     true,
                     Base.Remote("origin", "main", false),
                     "fix",
+                    fresh = true,
+                    joins = true,
                 ),
                 "exit 1",
                 true,
@@ -257,6 +259,34 @@ class AutomationDraftTest {
         val latest = ScheduleTarget.New("p", "fake", worktree = ScheduleWorktree(release))
         val kept = draft.keepChanges(saved.copy(target = latest))
         assertEquals(release.copy(fetch = false), kept.target?.base)
+    }
+
+    @Test
+    fun keepingMyChangesKeepsWhatWasChosenHereAndTakesTheRest() {
+        val before = TargetDraft(continues = true, session = "s")
+        fun kept(mine: TargetDraft, latest: ScheduleDelivery?) =
+            AutomationDraft(target = mine, targetBefore = before)
+                .keepChanges(saved.copy(target = ScheduleTarget.Same("t", latest)))
+                .target
+        val moved = before.copy(session = "t")
+        assertEquals(moved.copy(joins = true), kept(before.copy(joins = true), null))
+        assertEquals(moved.copy(fresh = true), kept(before.copy(fresh = true), null))
+        val other = before.copy(session = "mine")
+        assertEquals(other.copy(joins = true), kept(other, ScheduleDelivery.STEER))
+        assertEquals(other.copy(fresh = true), kept(other, ScheduleDelivery.FRESH))
+    }
+
+    @Test
+    fun aFormOfAnOlderVersionWaitsAndGoesOn() {
+        val forms = load()
+        val mine = TargetDraft(continues = true, session = "s")
+        forms[edit] = AutomationDraft(target = mine, typed = true)
+        saveUntil(forms) { file.exists() }
+        val text = file.readText()
+        val older = text.replace(",\"fresh\":false,\"joins\":false", "")
+        assertNotEquals(text, older)
+        file.writeText(older)
+        assertEquals(mine, load()[edit]?.target)
     }
 
     @Test

@@ -10,6 +10,7 @@ import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.RunOutcome
 import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
+import io.github.wilsonwan.whaleshark.protocol.SCHEDULE_DELIVERY
 import io.github.wilsonwan.whaleshark.protocol.Schedule
 import io.github.wilsonwan.whaleshark.protocol.ScheduleRun
 import io.github.wilsonwan.whaleshark.protocol.ScheduleTarget
@@ -161,6 +162,10 @@ internal class AutomationBook(private val machine: MachineSessions) {
     var old by mutableStateOf(false)
         private set
 
+    /** Whether the server lets a message join the running turn or go to a new agent. */
+    var delivers by mutableStateOf(false)
+        private set
+
     var failure by mutableStateOf<String?>(null)
         private set
 
@@ -233,6 +238,7 @@ internal class AutomationBook(private val machine: MachineSessions) {
         val connection = machine.connection
         if (connection != null) {
             old = SCHEDULES !in connection.features
+            delivers = SCHEDULE_DELIVERY in connection.features
             if (connection !== source) failures.clear()
             source = connection
         }

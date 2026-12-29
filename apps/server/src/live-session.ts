@@ -1,12 +1,14 @@
 import type { NewsDelivery } from "./missions/link.ts";
 import type {
   Forwarded,
+  NamedThreads,
   QuoteLink,
   Result,
   SessionContext,
   SessionHold,
   SessionLine,
   SessionState,
+  StartedSuggestion,
 } from "@whaleshark/protocol";
 import type { AdapterSession, BackgroundWork, ConversationPoint, ModelSwitch } from "./adapter.ts";
 import { SessionBackground } from "./session-background.ts";
@@ -46,6 +48,8 @@ export type GivenInput =
       quotes?: QuoteLink[];
       /** The coordinator of a project passed on the words of the person. */
       forwarded?: Forwarded;
+      /** A thread of a project begins with it, which was a suggestion. */
+      suggestion?: StartedSuggestion;
       text: string;
       attachments: readonly StoredAttachment[];
     }
@@ -79,6 +83,8 @@ export interface Switch {
 export interface Turn {
   queuedMessage?: { text: string; files: string[]; quotes?: QuoteLink[] };
   quickMessages?: Set<string>;
+  /** The messages that automations sent into it before its agent started. */
+  joined?: Set<string>;
   browserActions?: AbortController;
   move?: () => Promise<Result<"sessions.moveToWorktree">>;
   handover?: number;
@@ -91,6 +97,8 @@ export interface Turn {
   cutOff?: { text: string; attachments: StoredAttachment[] };
   /** The go-backs the agent was told of in this turn, by the queued message that told it or `start`. */
   told: Map<string, GoBack[]>;
+  /** The threads that its messages name, found when each was handed over: `start` or a queue id. */
+  names: Map<string, NamedThreads | undefined>;
   run?: { id: string; seq: number; time: number };
   firstSeq: number;
   messageSeq?: number;
@@ -99,7 +107,15 @@ export interface Turn {
   briefed?: true;
   firstChildTurn: boolean;
   firstTitle?: { title: string; message?: string };
-  stop?: { done: Promise<void>; resolve: () => void; timer: unknown };
+  stop?: {
+    done: Promise<void>;
+    resolve: () => void;
+    timer: unknown;
+    /** What stopped it, when it was not the person. */
+    by?: "pause";
+    /** Whether it ended as stopped, and not by itself just before. */
+    isCut?: boolean;
+  };
   requests: Map<string, OpenRequest>;
   requestKeys: Set<string>;
   /** When it started, moved on by the time it waited for the person. */
@@ -186,6 +202,8 @@ export interface Live {
   unconfirmedCommands?: boolean;
   /** Runs until what ended in the background is no longer written down. */
   forgetTimer?: unknown;
+  /** How often in a row the agent could not start fresh for the same waiting message. */
+  freshFailures?: number;
   keptBackground?: SessionBackground["unfinished"];
   /** When a turn last ended that the agent did not begin by itself. */
   restedAt?: number;

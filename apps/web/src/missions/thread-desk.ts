@@ -249,6 +249,12 @@ export const isAway = ({ store }: ThreadDesk) => store.snapshot().connection ===
 export const isArchivedProject = ({ store, mission }: ThreadDesk) =>
   typeof store.snapshot().rows.get(mission)?.data.archivedAt === "number";
 
+/** Whether it is paused. One that is archived too counts only as archived. */
+export function isPausedProject({ store, mission }: ThreadDesk) {
+  const data = store.snapshot().rows.get(mission)?.data;
+  return !!data?.pausedAt && data.archivedAt === null;
+}
+
 /** Whether the server gives a thread the name that its session gets. */
 export const canName = ({ store }: ThreadDesk) => store.snapshot().namesThreads;
 

@@ -227,6 +227,9 @@ class ScriptedMissions {
         put("mission", details.getValue(id).getValue("mission"))
     }
 
+    /** The rules before each change that the coordinator made to them. */
+    val rulesBefore = mutableMapOf<String, String>()
+
     /** What a call answers, with the entity it changes. Null when the mission is gone. */
     internal fun respond(method: String, params: JsonObject): Pair<JsonObject, JsonObject?>? {
         if (method == "missions.create") {
@@ -245,6 +248,12 @@ class ScriptedMissions {
                 change(id, params - "id" - "ifUnchanged")
                 mission(id) to entity(id)
             }
+            "missions.undoRules" -> {
+                val before =
+                    rulesBefore[params.getValue("change").jsonPrimitive.content] ?: return null
+                change(id, mapOf("rules" to JsonPrimitive(before)))
+                mission(id) to entity(id)
+            }
             "missions.archive" -> {
                 val archived = params.getValue("archived").jsonPrimitive.boolean
                 change(
@@ -261,6 +270,25 @@ class ScriptedMissions {
                             ("needsYou" to
                                 JsonPrimitive(details.getValue(id).getValue("asks").jsonArray.size))
                     )
+                nothing to entity(id)
+            }
+            "missions.startThreads" ->
+                buildJsonObject {
+                    putJsonArray("threads") {
+                        for (thread in params.getValue("threads").jsonArray) addJsonObject {
+                            put("id", thread)
+                            put("state", "queued")
+                        }
+                    }
+                } to null
+            "missions.changeTask" -> {
+                val parts =
+                    detail.getValue("parts").jsonArray.map {
+                        if (it.jsonObject["id"] != params["thread"]) it
+                        else JsonObject(it.jsonObject + ("detail" to params.getValue("task")))
+                    }
+                details[id] = JsonObject(detail + ("parts" to JsonArray(parts)))
+                change(id, emptyMap())
                 nothing to entity(id)
             }
             "missions.keepDecision" -> {

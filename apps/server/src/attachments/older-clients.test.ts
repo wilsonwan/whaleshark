@@ -109,6 +109,8 @@ describe("lines about threads for a client that does not know them", () => {
     ["started", ["Basket", "Till"], "Started 2 threads: Basket, Till"],
     ["sent", ["Basket"], "Wrote to a thread: Basket"],
     ["sent", ["Basket", "Till"], "Wrote to 2 threads: Basket, Till"],
+    ["suggested", ["Basket"], "Suggested a thread: Basket"],
+    ["suggested", ["A", "B", "C"], "Suggested 3 threads: A, B, C"],
     ["put-aside", ["Basket"], "Thread: Basket"],
     ["constructor", ["Basket", "Till"], "Threads: Basket, Till"],
   ])("%s with %j is a notice with the same words", (act, titles, words) => {

@@ -136,10 +136,8 @@ internal fun List<ConversationRow>.withFold(
     older: Boolean,
     near: (Int) -> List<ConversationRow> = ::drop,
 ): List<ConversationRow> {
-    val start = today.atStartOfDay(zone).toInstant().toEpochMilli()
-    val ofToday = indexOfFirst { it.item.time >= start }
-    val written = indexOfLast { it.isWrittenByPerson }
-    val from = if (ofToday < 0) maxOf(written, 0) else ofToday
+    val start = today.startsAt(zone)
+    val from = foldedUntil(today, zone)
     val folded = take(from).filter { it.part != RowPart.DAY }
     if (folded.isEmpty()) return near(0)
     val messages = folded.count { it.isAnswer || it.isWrittenByPerson }
@@ -148,6 +146,15 @@ internal fun List<ConversationRow>.withFold(
     return listOf(
         ConversationRow(latest, key = FOLDED_DAYS, part = RowPart.EARLIER, words = words)
     ) + near(from)
+}
+
+private fun LocalDate.startsAt(zone: ZoneId) = atStartOfDay(zone).toInstant().toEpochMilli()
+
+/** The place of the first row that is not in the folded days. */
+internal fun List<ConversationRow>.foldedUntil(today: LocalDate, zone: ZoneId): Int {
+    val start = today.startsAt(zone)
+    val ofToday = indexOfFirst { it.item.time >= start }
+    return if (ofToday < 0) maxOf(indexOfLast { it.isWrittenByPerson }, 0) else ofToday
 }
 
 private val ConversationRow.isWrittenByPerson

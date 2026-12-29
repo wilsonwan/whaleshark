@@ -44,6 +44,10 @@ export interface Definition {
   taught?: number;
   /** The message that brought them. */
   taughtIn?: string | undefined;
+  /** Since when it is paused. */
+  pausedAt?: number | null;
+  /** On when absent. */
+  continueAfterLimit?: boolean;
 }
 
 export interface StoredMission extends Definition {
@@ -93,6 +97,8 @@ export interface News {
 
 export interface ThreadRow {
   origin: string;
+  /** What is kept of a suggestion until it starts, as JSON. */
+  start: string | null;
   waitsSince: number | null;
   problem: string | null;
   resolvedAt: number | null;
@@ -171,7 +177,15 @@ export class MissionStore {
       created INTEGER NOT NULL,
       updated INTEGER NOT NULL,
       PRIMARY KEY (mission, part)
-    ) STRICT;`);
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS mission_files_removed (
+      mission TEXT NOT NULL REFERENCES missions (id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      text TEXT NOT NULL,
+      updated INTEGER NOT NULL,
+      removed INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS mission_files_removed_mission ON mission_files_removed (mission);`);
   }
 
   all(): StoredMission[] {
@@ -225,6 +239,15 @@ export class MissionStore {
       .prepare(
         `SELECT 1 FROM timeline_items WHERE session_id=? AND json_extract(body, '$.kind') = 'agent'
         AND trim(json_extract(body, '$.text')) <> '' LIMIT 1`,
+      )
+      .get(session);
+  }
+
+  hasMessage(session: string): boolean {
+    return !!this.#db
+      .prepare(
+        `SELECT 1 FROM timeline_items WHERE session_id=? AND json_extract(body, '$.kind') = 'user'
+        LIMIT 1`,
       )
       .get(session);
   }
@@ -298,6 +321,7 @@ export class MissionStore {
         String(row.part),
         {
           origin: String(row.origin),
+          start: text(row.start),
           waitsSince: time(row.waits_since),
           problem: text(row.problem),
           resolvedAt: time(row.resolved_at),
@@ -322,22 +346,27 @@ export class MissionStore {
   }
 
   /** Makes the row of a thread that has none, with the age that it showed without one. */
-  keepThread(mission: string, part: Pick<StoredPart, "id" | "updatedAt">, now: number): void {
+  keepThread(
+    mission: string,
+    part: Pick<StoredPart, "id" | "updatedAt">,
+    now: number,
+    origin: "coordinator" | "schedule" = "coordinator",
+  ): void {
     this.#db
       .prepare(
         `INSERT INTO mission_threads (mission,part,origin,created,updated)
-        VALUES (?1,?2,'coordinator',coalesce((SELECT min(s.created) FROM mission_sessions m
+        VALUES (?1,?2,?5,coalesce((SELECT min(s.created) FROM mission_sessions m
           JOIN sessions s ON s.id=m.session WHERE m.mission=?1 AND m.part=?2),?3),?4)
         ON CONFLICT(mission,part) DO NOTHING`,
       )
-      .run(mission, part.id, part.updatedAt, now);
+      .run(mission, part.id, part.updatedAt, now, origin);
   }
 
   resolveThread(mission: string, part: string, by: string, at: number, now: number): void {
     this.#db
       .prepare(
-        `UPDATE mission_threads SET resolved_at=?, resolved_by=?, dismissed_at=NULL, updated=?
-        WHERE mission=? AND part=?`,
+        `UPDATE mission_threads SET resolved_at=?, resolved_by=?, dismissed_at=NULL,
+        waits_since=NULL, updated=? WHERE mission=? AND part=?`,
       )
       .run(at, by, now, mission, part);
   }
@@ -394,6 +423,19 @@ export class MissionStore {
       .run(now, mission, part);
   }
 
+  /** The sessions that a start of the line made and gave no message before the server ended. */
+  halfMade(): { mission: string; session: string }[] {
+    return this.#db
+      .prepare(
+        `SELECT m.mission, m.session FROM mission_threads t
+        JOIN mission_sessions m ON m.mission=t.mission AND m.part=t.part
+        JOIN sessions s ON s.id=m.session
+        WHERE t.waits_since IS NOT NULL AND s.seq=0`,
+      )
+      .all()
+      .map((row) => ({ mission: String(row.mission), session: String(row.session) }));
+  }
+
   /** Clears what the parts and their sessions contradict, as after an older server ran. */
   tidyThreads(now: number): void {
     this.#db
@@ -405,10 +447,21 @@ export class MissionStore {
       .run(now);
     this.#db
       .prepare(
-        `UPDATE mission_threads AS t SET start=NULL, waits_since=NULL, updated=?
-        WHERE (start IS NOT NULL OR waits_since IS NOT NULL) AND EXISTS (
+        `UPDATE mission_threads AS t SET waits_since=NULL, updated=?
+        WHERE waits_since IS NOT NULL AND (EXISTS (
+          SELECT 1 FROM missions m WHERE m.id=t.mission AND m.archived_at IS NOT NULL) OR EXISTS (
+          SELECT 1 FROM mission_parts p WHERE p.mission=t.mission AND p.id=t.part AND p.state='done'))`,
+      )
+      .run(now);
+    this.#db
+      .prepare(
+        `UPDATE mission_threads AS t SET start=NULL, waits_since=NULL, problem=NULL, updated=?
+        WHERE (start IS NOT NULL OR waits_since IS NOT NULL OR problem IS NOT NULL) AND EXISTS (
           SELECT 1 FROM mission_parts p WHERE p.mission=t.mission AND p.id=t.part) AND EXISTS (
-          SELECT 1 FROM mission_sessions s WHERE s.mission=t.mission AND s.part=t.part)`,
+          SELECT 1 FROM mission_sessions s WHERE s.mission=t.mission AND s.part=t.part)
+        AND NOT (waits_since IS NOT NULL AND NOT EXISTS (
+          SELECT 1 FROM mission_sessions m JOIN sessions s ON s.id=m.session
+          WHERE m.mission=t.mission AND m.part=t.part AND s.seq>0))`,
       )
       .run(now);
     this.#db
@@ -578,10 +631,17 @@ export class MissionStore {
     return row && { name, text: String(row.text), updatedAt: Number(row.updated) };
   }
 
+  /** Null removes the file and keeps its text apart. Runs in the transaction of the caller. */
   writeFile(mission: string, name: string, content: string | null, now: number): void {
-    if (content === null)
+    if (content === null) {
+      this.#db
+        .prepare(
+          `INSERT INTO mission_files_removed (mission,name,text,updated,removed)
+          SELECT mission,name,text,updated,? FROM mission_files WHERE mission=? AND name=?`,
+        )
+        .run(now, mission, name);
       this.#db.prepare("DELETE FROM mission_files WHERE mission=? AND name=?").run(mission, name);
-    else
+    } else
       this.#db
         .prepare(
           `INSERT INTO mission_files (mission,name,text,updated) VALUES (?,?,?,?)
@@ -618,6 +678,16 @@ export class MissionStore {
         `DELETE FROM mission_news WHERE mission=? AND session=? AND kind IN (${standKinds.map(() => "?").join(",")})`,
       )
       .run(mission, session, ...standKinds);
+  }
+
+  /** Takes back that sessions of a mission go on by themselves after a usage limit. */
+  cancelContinues(mission: string): void {
+    this.#db
+      .prepare(
+        `UPDATE sessions SET continue_at=NULL WHERE continue_at IS NOT NULL
+        AND id IN (SELECT session FROM mission_sessions WHERE mission=?)`,
+      )
+      .run(mission);
   }
 
   cancelReopening(mission: string): void {

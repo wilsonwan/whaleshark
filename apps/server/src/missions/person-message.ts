@@ -1,5 +1,11 @@
 import type { DatabaseSync } from "node:sqlite";
-import { messageAttachmentsSchema, startsWithCommand, type Attachment } from "@whaleshark/protocol";
+import {
+  messageAttachmentsSchema,
+  namedThreadsSchema,
+  startsWithCommand,
+  type Attachment,
+  type NamedThreads,
+} from "@whaleshark/protocol";
 import { ActionError } from "../sessions.ts";
 
 /** How many of the person's messages are looked through for one that begins with given words. */
@@ -8,9 +14,11 @@ export const maxPersonMessages = 50;
 export interface PersonMessage {
   text: string;
   attachments: Attachment[];
+  /** The threads that it names. */
+  names: NamedThreads;
 }
 
-const plain = (text: string) => text.trim().replace(/\s+/gu, " ").toLowerCase();
+export const plain = (text: string) => text.trim().replace(/\s+/gu, " ").toLowerCase();
 
 /**
  * The latest message that the person wrote into a conversation, or the latest of the last ones
@@ -24,7 +32,8 @@ export function personMessage(
   const start = begins === undefined ? "" : plain(begins);
   const rows = db
     .prepare(
-      `SELECT json_extract(body, '$.text') AS text, json_extract(body, '$.attachments') AS files
+      `SELECT json_extract(body, '$.text') AS text, json_extract(body, '$.attachments') AS files,
+         json_extract(body, '$.names') AS names
        FROM timeline_items WHERE session_id = ? AND json_extract(body, '$.kind') = 'user'
          AND json_extract(body, '$.from') IS NULL AND json_extract(body, '$.automatic') IS NULL
          AND json_extract(body, '$.news') IS NULL
@@ -37,8 +46,12 @@ export function personMessage(
     if (text.startsWith("/") && startsWithCommand(text)) continue;
     if (++count > maxPersonMessages || (begins !== undefined && start === "")) break;
     if (!plain(text).startsWith(start)) continue;
-    const files = typeof row.files === "string" ? row.files : "[]";
-    return { text, attachments: messageAttachmentsSchema.safeParse(JSON.parse(files)).data ?? [] };
+    const list = (value: unknown): unknown => JSON.parse(typeof value === "string" ? value : "[]");
+    return {
+      text,
+      attachments: messageAttachmentsSchema.safeParse(list(row.files)).data ?? [],
+      names: namedThreadsSchema.safeParse(list(row.names)).data ?? [],
+    };
   }
   throw new ActionError(
     "invalid_input",

@@ -69,8 +69,9 @@ internal fun ItemContent.Threads.words(): String {
     val count = if (one) "a thread" else counted(threads.size.toLong(), "thread")
     val what =
         when (act) {
-            "started" -> "Started $count"
-            "sent" -> "Wrote to $count"
+            STARTED -> "Started $count"
+            SENT -> "Wrote to $count"
+            SUGGESTED_ACT -> "Suggested $count"
             else -> if (one) "Thread" else "Threads"
         }
     return "$what: ${threads.joinToString { it.title }}"

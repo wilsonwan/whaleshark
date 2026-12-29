@@ -176,15 +176,23 @@ export class PointStore {
       .run(session, reference);
   }
 
+  /** The oldest of the newest `kept` turns, or 0 when there are not more. */
+  oldestKept(session: string, kept: number): number {
+    return Number(
+      this.db
+        .prepare(`SELECT turn FROM turn_points WHERE session_id = ? AND left_at IS NOT 0
+          ORDER BY turn DESC LIMIT 1 OFFSET ?`)
+        .get(session, kept - 1)?.turn ?? 0,
+    );
+  }
+
   /** Lets go of the files of old turns. Returns the turns of each session that still hold some. */
   prune(session: string, before: number, kept: number): TurnPoint[] {
     this.db
       .prepare(`UPDATE turn_points SET files_before = NULL, files_after = NULL
         WHERE session_id = ?1 AND (files_before IS NOT NULL OR files_after IS NOT NULL)
-          AND (at < ?2 OR turn < ifnull(
-          (SELECT turn FROM turn_points WHERE session_id = ?1 AND left_at IS NOT 0 ORDER BY turn DESC
-            LIMIT 1 OFFSET ?3), 0))`)
-      .run(session, before, kept - 1);
+          AND (at < ?2 OR turn < ?3)`)
+      .run(session, before, this.oldestKept(session, kept));
     return this.db
       .prepare(`SELECT * FROM turn_points WHERE session_id = ?
         AND (files_before IS NOT NULL OR files_after IS NOT NULL) ORDER BY turn`)

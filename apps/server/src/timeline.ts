@@ -4,11 +4,11 @@ import {
   errorCode,
   itemContentSchema,
   type ApprovalSubject,
-  type Forwarded,
   type QuoteLink,
   type Attachment,
   type ItemContent,
 } from "@whaleshark/protocol";
+import type { MessageMarks } from "./missions/passed-on.ts";
 import type { ReportedContent } from "./adapter.ts";
 import {
   copyText,
@@ -63,7 +63,7 @@ export function userContent(
   attachments: readonly Attachment[],
   sender?: string,
   quotes?: QuoteLink[],
-  forwarded?: Forwarded,
+  { forwarded, suggestion, names }: MessageMarks = {},
 ): ItemContent {
   return {
     kind: "user",
@@ -72,6 +72,8 @@ export function userContent(
     ...(attachments.length > 0 && { attachments: [...attachments] }),
     ...(sender !== undefined && { from: { session: sender } }),
     ...(forwarded && { forwarded }),
+    ...(names && { names }),
+    ...(suggestion && { suggestion }),
   };
 }
 
@@ -248,9 +250,9 @@ export class Timeline {
     turn?: Extract<ItemContent, { kind: "user" }>["turn"],
     id?: string,
     quotes?: QuoteLink[],
-    forwarded?: Forwarded,
+    marks?: MessageMarks,
   ): void {
-    const content = userContent(text, attachments, this.#sender, quotes, forwarded);
+    const content = userContent(text, attachments, this.#sender, quotes, marks);
     if (turn && content.kind === "user") content.turn = turn;
     const entry = this.#entry(undefined, content, now);
     if (id !== undefined) entry.id = id;

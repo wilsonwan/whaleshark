@@ -7,6 +7,7 @@ import {
   mondayAtNine,
   sinceText,
   tomorrowAtNine,
+  momentText,
   untilText,
 } from "./time";
 
@@ -64,6 +65,12 @@ describe("time until", () => {
     expect(untilText(at(2026, 2, 23, 9), T0)).toBe("until Mon 09:00");
     expect(untilText(at(2026, 2, 19, 7, 30), T0)).toBe("until Thu 07:30");
   });
+});
+
+test("a moment is a clock time today, and has its date on another day", () => {
+  expect(momentText(at(2026, 2, 18, 9, 5), T0)).toBe("09:05");
+  expect(momentText(at(2026, 2, 12, 14, 20), T0)).toBe("12 Mar 14:20");
+  expect(momentText(at(2025, 11, 31, 14, 20), T0)).toBe("31 Dec 2025 14:20");
 });
 
 describe("snooze times", () => {

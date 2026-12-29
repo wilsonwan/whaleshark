@@ -103,10 +103,13 @@ const chatPane = () => within(document.querySelector<HTMLElement>('[data-convers
 const conversation = (id: string) =>
   within(document.querySelector<HTMLElement>(`[data-conversation="${id}"]`)!);
 const line = (name: string | RegExp) => chatPane().getByRole("button", { name });
+/** The lines about threads, without the heads of the cards. */
 const lines = () =>
-  [...document.querySelectorAll('[data-conversation="chat"] [data-thread-line]')].map((element) =>
-    element.getAttribute("aria-label"),
-  );
+  [
+    ...document.querySelectorAll(
+      '[data-conversation="chat"] [data-thread-line]:not([data-chat-card] *)',
+    ),
+  ].map((element) => element.getAttribute("aria-label"));
 const scrollTo = (top: number) => {
   const region = chatPane().getByRole("region", { name: "Conversation" });
   Object.defineProperty(region, "clientHeight", { configurable: true, get: () => 500 });
@@ -239,6 +242,34 @@ describe("the state in a line", () => {
   });
 });
 
+describe("suggested threads", () => {
+  test("are lines with the titles that open nothing until there is a session", async () => {
+    const source = sourceWith(
+      [asks("Go"), says("Shall I?"), about("suggested", mention("guide", "Guide", null))],
+      ({ mission }) => {
+        mission.parts = [partOf("guide", "next", { session: null, title: "Guide" })];
+        mission.named = { [idOf("guide")]: { suggestion: { card: "x" } } };
+      },
+    );
+    await open(source);
+    const row = await waitFor(() => chatPane().getByText("Guide"));
+    expect(row.closest("button, a")).toBeNull();
+    expect(row.closest("[data-column]")!.textContent).toContain("Suggested the thread Guide");
+  });
+
+  test("open the thread that was started from them", async () => {
+    const { user } = await open(
+      sourceWith([
+        asks("Go"),
+        says("Shall I?"),
+        about("suggested", mention("laptop", "Laptop", null)),
+      ]),
+    );
+    await user.click(await waitFor(() => line(/^Suggested the thread Laptop/)));
+    expect(view()).toEqual(threadPlace("laptop"));
+  });
+});
+
 describe("a sentence that is not on the page", () => {
   const alone = () => document.querySelectorAll("[data-loose] [data-thread-line]").length;
 
@@ -331,7 +362,7 @@ describe("a press on a line", () => {
     expect(current()).toEqual(["true", null]);
     await user.click(invite);
     expect(current()).toEqual([null, "true"]);
-    await user.click(screen.getByRole("tab", { name: /^Rules/ }));
+    await user.click(screen.getByRole("tab", { name: /^Context/ }));
     expect(current()).toEqual([null, null]);
     await user.click(screen.getByRole("tab", { name: /^Threads/ }));
     expect(current()).toEqual([null, "true"]);
@@ -710,6 +741,27 @@ describe("what the coordinator tells a thread", () => {
     expect(thread().queryByRole("button", { name: "Task from the coordinator" })).toBeNull();
     await user.click(thread().getByRole("button", { name: "From the coordinator" }));
     expect(thread().getByText("As in the footer.")).toBeTruthy();
+  });
+
+  test.each([
+    ["Started from a suggestion", {}],
+    ["Started from a suggestion that you changed", { changed: true }],
+  ])("reads %j when it began as a suggestion", async (words, suggestion) => {
+    const invite = [
+      asks("Write a page.", { ...from, suggestion }),
+      says("I start."),
+      asks("Make the link short.", from),
+    ];
+    const { user } = await open(sourceWith([asks("Go"), says("Hello.")], () => {}, { invite }));
+    act(() => showView(threadPlace("invite")));
+    const thread = () => conversation("invite");
+    const first = await waitFor(() => thread().getByRole("button", { name: words }));
+    expect(thread().queryByRole("button", { name: "Task from the coordinator" })).toBeNull();
+    expect(thread().getByRole("button", { name: "From the coordinator" })).toBeTruthy();
+    expect(thread().queryByText("Write a page.")).toBeNull();
+    await user.click(first);
+    expect(thread().getByText("Write a page.")).toBeTruthy();
+    expect(thread().getByRole("button", { name: "Show the chat" })).toBeTruthy();
   });
 
   test("leads from the page of the thread to the chat", async () => {

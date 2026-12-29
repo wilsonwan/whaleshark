@@ -259,10 +259,11 @@ test("an archived card can only be made quiet or come back, with the pin of befo
   fireEvent.contextMenu(card("Old"));
   const entries = await screen.findAllByRole("menuitem");
   expect(entries.map((entry) => entry.textContent)).toEqual([
+    "Project settingsS",
     "NotificationsCoordinator and what needs you",
     "Bring backA",
   ]);
-  await user.click(entries[1]!);
+  await user.click(entries[2]!);
   act(() =>
     source.put({
       sessions: [session("Old", { mission: { id: "Old".padEnd(22, "_") }, pinnedAt: 1 })],
@@ -275,9 +276,9 @@ test("an archived card can only be made quiet or come back, with the pin of befo
 test("the dialog of a project opens from its card", async () => {
   const { user } = open();
   fireEvent.contextMenu(card("Letters"));
-  await user.click(await screen.findByRole("menuitem", { name: "Change the project" }));
-  const title = await screen.findByRole("textbox", { name: "Title" });
-  expect((title as HTMLInputElement).value).toBe("Letters");
+  await user.click(await screen.findByRole("menuitem", { name: "Project settings" }));
+  const name = await screen.findByRole<HTMLInputElement>("textbox", { name: "Name" });
+  expect(name.value).toBe("Letters");
   await user.keyboard("{Escape}");
   await vi.waitFor(() => expect(document.activeElement).toBe(card("Letters")));
 });
@@ -321,5 +322,7 @@ test("while a computer is away its projects can only be opened", async () => {
   expect(page().queryByRole("textbox")).toBeNull();
   fireEvent.contextMenu(card("Letters"));
   for (const entry of await screen.findAllByRole("menuitem"))
-    expect(entry.getAttribute("aria-disabled")).toBe("true");
+    expect(entry.getAttribute("aria-disabled") === "true").toBe(
+      !entry.textContent.startsWith("Project settings"),
+    );
 });

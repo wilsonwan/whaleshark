@@ -84,6 +84,7 @@ internal fun DiagnosticsPage(
     back: (() -> Unit)?,
     ask: (Machine) -> Unit,
     open: (Machine, session: String) -> Unit,
+    openClosing: () -> Unit,
 ) {
     var chosen by rememberSaveable { mutableStateOf<String?>(null) }
     var range by rememberSaveable { mutableStateOf(ReportRange.WEEK) }
@@ -156,6 +157,7 @@ internal fun DiagnosticsPage(
                                 )
                         }
                     }
+                    ClosingGroup(openClosing)
                 }
             }
         }

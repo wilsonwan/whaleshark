@@ -1,4 +1,5 @@
 import {
+  BookOpen,
   CalendarClock,
   Maximize2,
   MessagesSquare,
@@ -18,10 +19,13 @@ import { Mark } from "../ui/Mark";
 import { Menu, MenuItem } from "../ui/Menu";
 import { Tabs, type TabItem } from "../ui/Tabs";
 import { beginMessage, openById } from "./act";
+import { ContextTab } from "./ContextTab";
 import { Decisions } from "./Decisions";
-import { Goal, GoalCard } from "./Goal";
+import { GoalCard, GoalOf } from "./Goal";
 import { NeedsYou } from "./NeedsYou";
+import { showCard } from "../requests";
 import { Rules } from "./Rules";
+import { openProjectSettings } from "./settings";
 import { Scheduled } from "./Scheduled";
 import { useHasScheduled } from "./scheduled-reader";
 import type { MissionDetail } from "../sessions";
@@ -38,7 +42,7 @@ import {
   type WaitingSession,
 } from "./use";
 
-type Tab = "threads" | "rules" | "scheduled" | "decisions";
+type Tab = "threads" | "context" | "rules" | "scheduled" | "decisions";
 
 interface Read {
   /** The key under which the choices for the project are kept. */
@@ -50,6 +54,8 @@ interface Read {
   disabled: boolean;
   /** Begins a message to the coordinator, while it can get one. */
   write: ((text: string) => void) | undefined;
+  /** Shows the rules, with the focus on their tab. */
+  openRules: () => void;
 }
 
 interface PaneTab {
@@ -58,6 +64,8 @@ interface PaneTab {
   Icon: LucideIcon;
   /** Whether it is there without being opened by hand. */
   isThere: (shown: ShownMission, hasScheduled: boolean) => boolean;
+  /** Whether it can be opened at all. Always when missing. */
+  isOffered?: (shown: ShownMission) => boolean;
   /** What is counted on it. `name` says the number in words. */
   count?: (
     shown: ShownMission,
@@ -81,13 +89,22 @@ const paneTabs: readonly PaneTab[] = [
     Panel: Threads,
   },
   {
+    value: "context",
+    label: "Context",
+    Icon: BookOpen,
+    isThere: ({ hasLibrary }) => hasLibrary,
+    isOffered: ({ hasLibrary }) => hasLibrary,
+    Panel: ContextTab,
+    keepsPlace: true,
+  },
+  {
     value: "rules",
     label: "Rules",
     Icon: ScrollText,
-    isThere: () => true,
+    isThere: ({ hasLibrary }) => !hasLibrary,
     Panel: ({ shown: { store, offline }, detail, disabled }) => (
       <>
-        {!hasCard(detail) && <Goal goal={detail.mission.goal} />}
+        {!hasCard(detail) && <GoalOf mission={detail.mission} />}
         <Rules store={store} detail={detail} offline={offline} disabled={disabled} />
       </>
     ),
@@ -168,7 +185,7 @@ export interface ProjectPaneProps {
   controls: ReactNode;
 }
 
-/** What stands beside the chat of a project: its threads or one of them, its rules and its decisions. */
+/** What stands beside the chat of a project: its threads or one of them, its files, its rules and its decisions. */
 export const ProjectPane = memo(function ProjectPane({
   view,
   project,
@@ -194,10 +211,11 @@ export const ProjectPane = memo(function ProjectPane({
   }, [desk, visible]);
   if (!shown || !desk) return null;
   const isThere = (entry: PaneTab) => entry.isThere(shown, hasScheduled);
-  const open = paneTabs.filter(
+  const offered = paneTabs.filter(({ isOffered }) => isOffered?.(shown) ?? true);
+  const open = offered.filter(
     (entry) => isThere(entry) || entry.value === tab || added.includes(entry.value),
   );
-  const closed = paneTabs.filter((entry) => !open.includes(entry));
+  const closed = offered.filter((entry) => !open.includes(entry));
   const selected = open.find((entry) => entry.value === tab) ?? open[0]!;
   const choose = (next: Tab) => changeProjectPane(project, { tab: next });
   const chooseWithFocus = (change: Partial<ProjectPaneChoice>) => {
@@ -206,13 +224,21 @@ export const ProjectPane = memo(function ProjectPane({
       pane.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus(),
     );
   };
+  const openTab = (value: Tab) =>
+    chooseWithFocus({ tab: value, added: [...new Set([...added, value])] });
+  const openRules = () =>
+    openProjectSettings(
+      { machine: view.machine, id: view.id },
+      { section: "general", part: "rules" },
+      () => pane.current?.querySelector<HTMLElement>("[data-rules-card]") ?? null,
+    );
   const body = (Panel: PaneTab["Panel"]) => {
     const { detail, store, row, failure, offline } = shown;
     if (detail) {
       const { session, archivedAt } = detail.mission;
       return (
         <Loaded
-          {...{ project, shown, detail, sessions, away, Panel }}
+          {...{ project, shown, detail, sessions, away, Panel, openRules }}
           disabled={offline || archivedAt !== null}
           session={session}
         />
@@ -298,7 +324,7 @@ export const ProjectPane = memo(function ProjectPane({
         onChosenPress={(pressed) => {
           if (pressed === "threads") leaveThread();
         }}
-        className="min-h-0 flex-1 gap-0! [&>[role=tabpanel]]:flex [&>[role=tabpanel]]:min-h-0 [&>[role=tabpanel]]:flex-1 [&>[role=tabpanel]]:flex-col"
+        className="min-h-0 flex-1 gap-0! [&>[role=tabpanel]]:relative [&>[role=tabpanel]]:flex [&>[role=tabpanel]]:min-h-0 [&>[role=tabpanel]]:flex-1 [&>[role=tabpanel]]:flex-col"
         bar={{
           drags: desktop,
           className: hasOneBar
@@ -311,11 +337,7 @@ export const ProjectPane = memo(function ProjectPane({
               trigger={<IconButton label="Open a tab" icon={<Plus />} className="shrink-0" />}
             >
               {closed.map(({ value, label, Icon }) => (
-                <MenuItem
-                  key={value}
-                  icon={<Icon aria-hidden />}
-                  onClick={() => chooseWithFocus({ tab: value, added: [...added, value] })}
-                >
+                <MenuItem key={value} icon={<Icon aria-hidden />} onClick={() => openTab(value)}>
                   {label}
                 </MenuItem>
               ))}
@@ -378,7 +400,7 @@ function Threads({ shown: { store, row }, detail, sessions, away, disabled, writ
         sessions={sessions}
         away={away}
         disabled={disabled}
-        toChat={uncoverChat}
+        toChat={(card) => showCard({ machine, id: row.id, card })}
       />
       {desk && (
         <>

@@ -124,13 +124,18 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
     val desk = sessions?.missions?.desk(id)
     val detail = desk?.detail
     val now = clock(60_000)
-    var tab by
+    var chosen by
         rememberSaveable(stateSaver = nameSaver(MissionTab.THREADS)) {
             mutableStateOf(MissionTab.THREADS)
         }
+    val tab = desk?.wantedTab ?: chosen
     var choosing by rememberSaveable { mutableStateOf(false) }
     if (sessions != null) DisposableEffect(sessions, id) { onDispose(sessions.missions.open(id)) }
     val own = row?.let { ownChoices(source, id, it) }
+    LaunchedEffect(desk, desk?.wantedTab) {
+        chosen = desk?.wantedTab ?: return@LaunchedEffect
+        desk.wantedTab = null
+    }
     LaunchedEffect(tab, detail) { if (tab == MissionTab.DECISIONS) desk?.seen() }
     Page(
         row?.name ?: OF_PROJECT,
@@ -173,7 +178,7 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
             changes.failure?.let { item("failed") { Problem(it.text, changes::dismissFailure) } }
             if (row.session == null && !archived)
                 item("not-started") { Box(missionSide) { QuietWords(NOT_STARTED) } }
-            item("tabs") { Tabs(row, tab) { tab = it } }
+            item("tabs") { Tabs(row, tab) { chosen = it } }
             when (tab) {
                 MissionTab.THREADS -> {
                     detail.mission.reached?.let { item("reached") { Reached(view, it) } }

@@ -1,4 +1,5 @@
 import { useVisibleSession } from "../notifications";
+import { useThreadsToName } from "../missions";
 import { QuickReplies } from "../sessions";
 import { MoveStatus } from "../session-move";
 import { ConversationSchedules } from "../schedules";
@@ -7,7 +8,7 @@ import { WorktreeNotice } from "../worktrees/SessionWorktree";
 import { CopyNotice } from "../worktrees/CopyNotice";
 import { Composer, composerColumn } from "../composer";
 import { DevicesSession } from "../devices";
-import { ThreadBar } from "../missions";
+import { PausedBar, SessionPauseLock, ThreadBar } from "../missions";
 import { useReadAloud, PlayerBar } from "../read-aloud";
 import { useConversationSession } from "../conversation";
 import { useListAgentsWhenShown } from "../new-session/agents";
@@ -23,6 +24,7 @@ import {
 } from "../sessions";
 import { Timeline, type TimelineHandle } from "../timeline/Timeline";
 import { SummaryPage } from "../session-summary";
+import { useAnswerLock } from "../ui/AnswerLock";
 import { ToolsPaneBeside } from "./tools-tab";
 
 const announcementsKept = 3;
@@ -79,12 +81,14 @@ export const SessionView = memo(function SessionView({
                   onFocusCapture={use}
                   onPointerDownCapture={use}
                 >
-                  <Conversation
-                    session={session}
-                    as={as}
-                    visible={visible}
-                    inPlaceOfComposer={inPlaceOfComposer}
-                  />
+                  <SessionPauseLock session={session}>
+                    <Conversation
+                      session={session}
+                      as={as}
+                      visible={visible}
+                      inPlaceOfComposer={inPlaceOfComposer}
+                    />
+                  </SessionPauseLock>
                 </div>
               </ToolsPaneBeside.Provider>
             </ConversationSession.Provider>
@@ -113,9 +117,11 @@ function Conversation({
   session,
   as,
   visible,
-  inPlaceOfComposer,
+  inPlaceOfComposer: given,
 }: Required<Omit<SessionViewProps, "inPlaceOfComposer">> &
   Pick<SessionViewProps, "inPlaceOfComposer">) {
+  const isLocked = useAnswerLock() !== null;
+  const inPlaceOfComposer = given ?? (isLocked && <PausedBar session={session.id} />);
   const conversing = useConversationSession() === session.id;
   const timeline = useRef<TimelineHandle>(null);
   const said = useRequestArrivals(session);
@@ -124,6 +130,7 @@ function Conversation({
   useEffect(() => visitedProject(source, session.project), [source, session.project]);
   const readAloud = useReadAloud();
   useEffect(() => () => readAloud?.player.leave(session.id), [readAloud, session.id]);
+  const threads = useThreadsToName(session);
   const isChat = as === "chat";
   const Page = isChat ? ChatPage : SummaryPage;
   return (
@@ -154,6 +161,7 @@ function Conversation({
                     <Composer
                       session={session}
                       {...boxWords[as]}
+                      threads={threads}
                       onSent={() => {
                         dismiss();
                         timeline.current?.followEnd();

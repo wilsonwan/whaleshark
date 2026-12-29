@@ -2,8 +2,11 @@ import type {
   Attachment,
   QuoteLink,
   MissionNews,
+  MissionRulesChange,
   TimelineItem as ProtocolItem,
   Forwarded,
+  NamedThreads,
+  StartedSuggestion,
 } from "@whaleshark/protocol";
 import type { FileChange } from "../diff";
 import type { RequestRecord } from "../requests/model";
@@ -37,6 +40,10 @@ export interface UserMessage extends ItemFields {
   from?: { session: string };
   /** Present when the coordinator of a project passed on what the person wrote. */
   forwarded?: Forwarded;
+  /** The threads of its project that the text names. */
+  names?: NamedThreads;
+  /** Present in the first message of a thread that began as a suggestion. */
+  suggestion?: StartedSuggestion;
   attachments?: readonly Attachment[];
 }
 
@@ -76,7 +83,8 @@ export type TurnEnd = ItemFields & { kind: "turn-end" } & (
         /** Why it failed, in one plain sentence. */
         why?: string;
       }
-    | { outcome: Exclude<TurnOutcome, "failed">; error?: never }
+    | { outcome: "stopped"; error?: never; stoppedBy?: "pause" }
+    | { outcome: "interrupted"; error?: never }
   );
 
 export const toolStatuses = ["running", "done", "failed", "declined", "cancelled"] as const;
@@ -192,7 +200,12 @@ export type TimelineItem =
   | AgentSwitch
   | Extract<ProtocolItem, { kind: "session-move" }>
   | SubagentItem
-  | (ItemFields & { kind: "notice"; text: string; startsTurn?: true })
+  | (ItemFields & {
+      kind: "notice";
+      text: string;
+      startsTurn?: true;
+      rules?: MissionRulesChange;
+    })
   | PageItem
   | BuildItem
   | ProofItem
@@ -222,8 +235,11 @@ export interface EditsPage extends TimelinePage {
 
 export const pageSize = 50;
 
-export const outcomeLabels: Record<TurnOutcome, string> = {
+const outcomeLabels: Record<TurnOutcome, string> = {
   stopped: "Stopped",
   interrupted: "Interrupted",
   failed: "Failed",
 };
+
+export const outcomeLabel = (end: TurnEnd): string =>
+  end.outcome === "stopped" && end.stoppedBy ? "Stopped by the pause" : outcomeLabels[end.outcome];

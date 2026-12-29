@@ -4,7 +4,8 @@ import {
   type MissionPart,
 } from "@whaleshark/protocol";
 import { createMockSource, type MockOptions } from "./app";
-import type { Session } from "../sessions";
+import { sampleLibrary, type Session } from "../sessions";
+import type { Request } from "../requests";
 import { approvalRequest, questionRequest } from "./requests";
 import { type ItemDraft, needing, openItem, project, session } from "./sessions";
 
@@ -15,6 +16,7 @@ const day = 24 * 60 * minute;
 const idOf = (name: string) => name.padEnd(22, "_");
 
 export const missionId = idOf("friends");
+export const ruleChangeId = idOf("change");
 const inMission = (part?: string) => ({
   mission: { id: missionId, ...(part !== undefined && { part: idOf(part) }) },
 });
@@ -104,6 +106,34 @@ export function friends(now = Date.now()) {
         thread("pairing", "Pairing a phone"),
       ],
       time: now - day + 2 * minute,
+    },
+    {
+      id: "y4",
+      kind: "user",
+      text: "Add to the rules: ask me before a release.",
+      turn,
+      time: now - day + 5 * minute,
+    },
+    {
+      id: "y5",
+      kind: "notice",
+      text: "The rules of the project were changed, as you asked. You can read and change them under Rules.",
+      rules: {
+        change: ruleChangeId,
+        added: "- Ask before a release.",
+        removed: "",
+        undone: false,
+      },
+      time: now - day + 6 * minute,
+    },
+    {
+      id: "y6",
+      kind: "agent",
+      author: "Sample agent",
+      model: null,
+      text: "The rules now say to ask you before a release.",
+      streaming: false,
+      time: now - day + 7 * minute,
     },
     { id: "t1", kind: "user", text: "How far is the hub?", turn, time: ago(50) },
     {
@@ -248,6 +278,16 @@ export function friends(now = Date.now()) {
       "signing.md": "The test certificate lasts until March.",
     },
     needsYou: 2,
+    library: sampleLibrary(now, {
+      thread: { id: idOf("pairing"), title: "Pairing a phone" },
+      session: "pairing",
+    }),
+    ruleChanges: {
+      [ruleChangeId]: {
+        before: "- Decide by yourself and write the decision down.",
+        after: "- Decide by yourself and write the decision down.\n- Ask before a release.",
+      },
+    },
   };
   return {
     sample: {
@@ -302,6 +342,47 @@ export function busyFriends(now = Date.now()) {
         rest("tray", "Icon in the tray", "tray"),
       ],
       timelines: { ...sample.timelines, sound: [openItem(asked, ago(4))] },
+    },
+  };
+}
+
+/** What the thread "Choose the colours" asks. */
+export const colourQuestion = {
+  id: "colour",
+  kind: "question",
+  questions: [
+    {
+      header: null,
+      text: "Which colour for the buttons?",
+      multiple: false,
+      written: true,
+      options: [
+        { label: "Blue (Recommended)", description: "As in the rest of the app" },
+        { label: "Green", description: "Easier to see outside" },
+        { label: "Orange", description: null },
+      ],
+    },
+  ],
+} satisfies Request;
+
+/** The project of the friends with one more thread, which asks for something. */
+export function friendsAsked(request: Request = colourQuestion, now = Date.now()) {
+  const { sample, mission } = friends(now);
+  const at = now - 3 * minute;
+  const title = "Choose the colours";
+  return {
+    sample: {
+      ...sample,
+      sessions: [
+        ...sample.sessions,
+        needing("colours", request.kind, at, { title, ...inMission("colours") }, request),
+      ],
+      timelines: { ...sample.timelines, colours: [openItem(request, at)] },
+    },
+    mission: {
+      ...mission,
+      parts: [...mission.parts!, partsOf(at)("colours", title, "working", { session: "colours" })],
+      needsYou: 3,
     },
   };
 }

@@ -76,7 +76,8 @@ export const ThreadButton = memo(function ThreadButton({
   const chat = useContext(ChatThreadsContext);
   const thread = useThread(mention.id);
   const isOpen = useIsOpen(mention.id);
-  const open = openerOf(chat, mention, thread);
+  const isIdea = act === "suggested" && !thread?.session;
+  const open = isIdea ? undefined : openerOf(chat, mention, thread);
   const title = thread?.title ?? mention.title;
   const content = (
     <>

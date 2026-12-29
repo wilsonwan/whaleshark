@@ -140,9 +140,13 @@ export async function open(options: SceneOptions = {}) {
     ...(options.presenceFiles ? { presenceFiles: options.presenceFiles } : {}),
   });
   const recovered = recover.mock.results.at(-1)!.value as Promise<void>;
-  const call = async <M extends MethodName>(method: M, params: Params<M>): Promise<Result<M>> => {
+  const call = async <M extends MethodName>(
+    method: M,
+    params: Params<M>,
+    features?: string[],
+  ): Promise<Result<M>> => {
     const handler = handlers[method] as (params: unknown, call: Call) => Promise<Result<M>>;
-    return handler(methods[method].params.parse(params), {} as Call);
+    return handler(methods[method].params.parse(params), { features } as Call);
   };
   const add = async (path: string) => {
     const { project } = await call("projects.add", { path: realpathSync(path) });

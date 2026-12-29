@@ -4,6 +4,7 @@ import { createMachinesStore } from "../machines";
 import { currentView, getHistory, renderApp, showView } from "../test/app";
 import { machinesConnected } from "../test/connections";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
+import { settledCard } from "../test/cards";
 import { friends, friendsSource, missionId } from "../test/missions";
 import { approvalRequest } from "../test/requests";
 import {
@@ -70,7 +71,8 @@ test("a project on another computer shows with the sessions of that computer", a
   const { user, there } = await onForge([session("mine")]);
   await user.click(await sidebar().findByRole("button", { name: title }));
   expect(view()).toEqual({ kind: "mission", machine: forgeId, id: missionId });
-  await user.click(await screen.findByRole("button", { name: "Allow" }));
+  const card = await settledCard("Permission for the thread Windows installer");
+  await user.click(card.getByRole("button", { name: "Allow" }));
   await waitFor(() => expect(stateOf(there, "windows")).not.toBe("needs-you"));
   await user.click(await screen.findByRole("button", { name: /^Laptop between two networks/ }));
   const thread = "laptop".padEnd(22, "_");
@@ -135,13 +137,9 @@ test("what a session of a project started on another computer stays inside, and 
   expect(screen.queryByText("Try the other network")).toBeNull();
   await user.click(await sidebar().findByRole("button", { name: title }));
   expect(await screen.findByRole("tab", { name: "Threads, 3 for you" })).toBeTruthy();
-  const way = { name: /^Try the other network · waiting/ };
-  await user.click(await screen.findByRole("button", way));
-  expect(view()).toEqual({ kind: "session", id: "local/far" });
-  await user.click(button("Go back"));
-  expect(view()).toEqual({ kind: "mission", machine: forgeId, id: missionId });
-  const row = (await screen.findByRole("button", way)).closest("li")!;
-  await user.click(await within(row).findByRole("button", { name: "Allow" }));
+  const card = await settledCard("Permission for the thread Laptop between two networks");
+  expect(card.getByText("Asked by Try the other network")).toBeTruthy();
+  await user.click(card.getByRole("button", { name: "Allow" }));
   await waitFor(() => expect(stateOf(here, "far")).not.toBe("needs-you"));
   expect(await screen.findByRole("tab", { name: "Threads, 2 for you" })).toBeTruthy();
 });
@@ -162,16 +160,17 @@ test("a new project stays open when its SSH computer is disconnected and reconne
   await machinesConnected(source.root, 1);
   await user.click(sidebar().getByRole("button", { name: "Projects" }));
   await user.click(await screen.findByRole("button", { name: "New project" }));
-  await user.type(screen.getByRole("textbox", { name: "Title" }), "Kite school");
+  await user.type(screen.getByRole("textbox", { name: "Name" }), "Kite school");
   await user.type(screen.getByRole("textbox", { name: "Goal" }), "Book lessons.");
   act(() => machines.set([{ ...remote, active: false }]));
-  expect(button("Start").hasAttribute("disabled")).toBe(true);
+  await user.click(button("Create project"));
+  expect(await screen.findByText(/^Nothing was sent, because .* is not connected\.$/)).toBeTruthy();
   current = computer();
   act(() => machines.set([remote]));
   await machinesConnected(source.root, 1);
   expect(screen.getByDisplayValue("Kite school")).toBeTruthy();
   expect(screen.getByDisplayValue("Book lessons.")).toBeTruthy();
-  await user.click(button("Start"));
+  await user.click(button("Create project"));
   await waitFor(() => expect(current.missions!.snapshot().rows.size).toBe(1));
   expect(await sidebar().findByRole("button", { name: "Kite school" })).toBeTruthy();
 });
@@ -181,7 +180,7 @@ test("a new project keeps its words when changing computers", async () => {
   await user.click(sidebar().getByRole("button", { name: "Projects" }));
   await user.click(await screen.findByRole("button", { name: "New project" }));
   const field = (name: string) => screen.getByRole("textbox", { name });
-  await user.type(field("Title"), "Shop");
+  await user.type(field("Name"), "Shop");
   await user.type(field("Goal"), "Sell kites");
   await user.click(button("Models, limits and rules"));
   await user.clear(field("Rules"));
@@ -190,6 +189,7 @@ test("a new project keeps its words when changing computers", async () => {
   await user.click(await screen.findByRole("option", { name: "Forge" }));
   for (const value of ["Shop", "Sell kites", "Ask first"])
     expect(screen.getByDisplayValue(value)).toBeTruthy();
-  await user.click(button("Start"));
-  expect(await screen.findByText("Choose a folder to work in.")).toBeTruthy();
+  expect(
+    screen.getByText("Folders and repositories help the agents to know the subject."),
+  ).toBeTruthy();
 });

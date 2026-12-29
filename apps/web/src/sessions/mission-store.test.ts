@@ -1,15 +1,19 @@
 import { expect, test, vi } from "vite-plus/test";
 import {
+  missionKeptFilesFeature,
+  missionLibraryFeature,
+  missionLooksFeature,
   missionMethods,
   missionNamesFeature,
   missionSchema,
   missionsFeature,
+  supportedFeatures,
   type Entity,
 } from "@whaleshark/protocol";
 import type { RequestOutcome } from "../desktop";
 import { flush, connectedState } from "../test/server";
-import { friends, missionId } from "../test/missions";
-import { createMissions, type MissionDetail, type MissionMethod } from "./mission-store";
+import { friends, missionId, ruleChangeId } from "../test/missions";
+import { createMissions, tooOld, type MissionDetail, type MissionMethod } from "./mission-store";
 import { mockMissions } from "./mock-missions";
 
 const live = (connection: number, features: string[] = [missionsFeature]) =>
@@ -178,6 +182,21 @@ test("only a server that lets a person change threads is asked to", async () => 
   expect(request).toHaveBeenCalledWith("missions.changeThread", params);
 });
 
+test("a change of the rules is undone where the server can, which is known without it", async () => {
+  const { store, request } = setup();
+  const params = { id: missionId, change: ruleChangeId };
+  store.sync(live(1));
+  expect(store.snapshot().undoesRules).toBe(false);
+  await expect(store.call("missions.undoRules", params)).rejects.toThrow("too old");
+  expect(request).not.toHaveBeenCalled();
+  const able = live(2, [missionsFeature, "mission-rule-changes"]);
+  store.sync(able);
+  store.sync({ ...able, live: false });
+  expect(store.missions()).toMatchObject({ undoesRules: true, connection: undefined });
+  store.sync(live(3));
+  expect(store.snapshot().undoesRules).toBe(false);
+});
+
 test("the projects without a server resolve threads and turn suggestions down", async () => {
   const id = missionId;
   const part = (key: string, session: string | null) => ({
@@ -209,6 +228,93 @@ test("the projects without a server resolve threads and turn suggestions down", 
   expect(await states()).toEqual(["suggested", "idle"]);
 });
 
+test("only a server with suggestions is asked to start them or to change their task", async () => {
+  const { store, request, replies } = setup();
+  const thread = "t".repeat(22);
+  const start = { id: missionId, threads: [thread] };
+  const change = { id: missionId, thread, task: "Build it", ifUnchanged: "Build" };
+  store.sync(live(1, [missionsFeature, "mission-threads", "mission-thread-edits"]));
+  await expect(store.call("missions.startThreads", start)).rejects.toThrow("too old");
+  await expect(store.call("missions.changeTask", change)).rejects.toThrow("too old");
+  expect(request).not.toHaveBeenCalled();
+  store.sync(live(2, [missionsFeature, "mission-threads", "mission-suggestions"]));
+  const starting = store.call("missions.startThreads", start);
+  const result = { threads: [{ id: thread, state: "queued" }] };
+  replies.shift()!({ outcome: "result", connection: 2, result } as never);
+  expect(await starting).toEqual(result);
+  expect(request).toHaveBeenLastCalledWith("missions.startThreads", start);
+  const changing = store.call("missions.changeTask", change);
+  replies.shift()!({ outcome: "result", connection: 2, result: {} } as never);
+  expect(await changing).toEqual({});
+  expect(request).toHaveBeenLastCalledWith("missions.changeTask", change);
+});
+
+test("a thread keeps what the server says of its suggestion", () => {
+  const { store } = setup();
+  store.sync(live(1, [missionsFeature, "mission-threads", "mission-suggestions"]));
+  const id = "t".repeat(22);
+  const data = {
+    mission: missionId,
+    title: "Cart",
+    state: "queued",
+    since: 1,
+    session: null,
+    about: "Where people pay",
+    origin: "coordinator",
+    suggestion: { card: "c1", starting: true as const },
+    resolvedAt: null,
+    resolvedBy: null,
+    createdAt: 1,
+  } as const;
+  store.apply([{ kind: "mission-thread", id, seq: 1, data }]);
+  expect(store.snapshot().threads.get(id)?.suggestion).toEqual({ card: "c1", starting: true });
+});
+
+test("the projects without a server start suggestions and change their tasks", async () => {
+  const id = missionId;
+  const part = (key: string, session: string | null) => ({
+    id: key.repeat(22),
+    title: key,
+    detail: `Do ${key}`,
+    state: "next",
+    note: "",
+    session,
+    pullRequests: [],
+    updatedAt: 1,
+  });
+  const { mission } = friends(1000).mission;
+  const store = mockMissions([
+    { mission, parts: [part("a", null), part("b", null), part("c", "s")] },
+  ]);
+  const [a, b, c] = ["a", "b", "c"].map((key) => key.repeat(22)) as [string, string, string];
+  const change = (thread: string, task: string, ifUnchanged?: string) =>
+    store.call("missions.changeTask", { id, thread, task, ...(ifUnchanged && { ifUnchanged }) });
+  await change(a, "Do a well", "Do a");
+  await change(a, "Do a well", "Do a");
+  await expect(change(a, "Other", "Do a")).rejects.toMatchObject({ code: "conflict" });
+  await expect(change(c, "Other")).rejects.toMatchObject({ code: "not_allowed" });
+  expect((await store.call("missions.get", { id })).parts[0]).toMatchObject({
+    detail: "Do a well",
+  });
+  await store.call("missions.changeThread", { id, thread: b, dismissed: true });
+  await expect(
+    store.call("missions.startThreads", { id, threads: [a, "x".repeat(22)] }),
+  ).rejects.toMatchObject({ code: "not_found" });
+  expect(await store.call("missions.startThreads", { id, threads: [a, b, c] })).toEqual({
+    threads: [
+      { id: a, state: "queued" },
+      { id: b, state: "queued" },
+      { id: c, state: "idle" },
+    ],
+  });
+  await expect(change(a, "Later")).rejects.toMatchObject({ code: "not_allowed" });
+  const { threads } = await store.call("missions.threads", { id });
+  expect(threads.find((one) => one.id === a)).toMatchObject({
+    state: "queued",
+    suggestion: { card: null },
+  });
+});
+
 test("only a server that announces threads is asked for them", async () => {
   const { store, request, replies } = setup();
   store.sync(live(1));
@@ -231,6 +337,60 @@ test("only a server that announces usage by thread is asked for it", async () =>
   store.sync(live(2, [missionsFeature, "mission-usage"]));
   void store.call("missions.usage", params);
   expect(request).toHaveBeenCalledWith("missions.usage", params);
+});
+
+test.each([
+  ["missions.pause", { id: missionId, paused: true }, "mission-pause"],
+  ["missions.goOn", { id: missionId, sessions: ["s"] }, "mission-pause"],
+  ["missions.tellNews", { id: missionId }, "mission-pause"],
+  ["missions.update", { id: missionId, continueAfterLimit: false }, "mission-limits"],
+] as const)("%s is only sent to a server that announces it", async (method, params, feature) => {
+  const { store, request } = setup();
+  store.sync(live(1, [missionsFeature, "mission-threads"]));
+  await expect(store.call(method, params)).rejects.toMatchObject({
+    message: tooOld,
+    code: "unknown_method",
+  });
+  expect(request).not.toHaveBeenCalled();
+  store.sync(live(2, [missionsFeature, feature]));
+  void store.call(method, params);
+  expect(request).toHaveBeenCalledWith(method, params);
+});
+
+test("what a pause cut off and the news that waits come with the row, without a new reading", async () => {
+  const { store, request, reply } = setup();
+  store.sync(live(1));
+  store.apply([row(1, 10)]);
+  store.follow(missionId);
+  await reply(10);
+  const before = store.snapshot().rows.get(missionId)!;
+  expect(before.data.cutOff).toBeUndefined();
+  const data = { ...before.data, pausedAt: 5, cutOff: ["s"], newsWaiting: 2 };
+  store.apply([{ kind: "mission", id: missionId, seq: 2, data }]);
+  expect(store.snapshot().rows.get(missionId)?.data).toEqual(data);
+  expect(request).toHaveBeenCalledOnce();
+});
+
+test("a sample project is paused, and what it cut off goes on after that", async () => {
+  const { mission } = friends(1000);
+  const cutOff = ["laptop", "invite"];
+  const store = mockMissions([{ ...mission, cutOff, newsWaiting: 2 }]);
+  const data = () => store.snapshot().rows.get(missionId)!.data;
+  const pause = (paused: boolean) => store.call("missions.pause", { id: missionId, paused });
+  expect(data()).toMatchObject({ pausedAt: null, cutOff, newsWaiting: 2 });
+  const { mission: paused } = await pause(true);
+  expect(data().pausedAt).toBe(paused.pausedAt);
+  expect(await pause(true)).toEqual({ mission: paused });
+  for (const method of ["missions.goOn", "missions.tellNews"] as const)
+    await expect(store.call(method, { id: missionId })).rejects.toMatchObject({
+      code: "project_paused",
+    });
+  await pause(false);
+  await store.call("missions.goOn", { id: missionId, sessions: ["invite"] });
+  await store.call("missions.tellNews", { id: missionId });
+  expect(data()).toMatchObject({ pausedAt: null, cutOff: ["laptop"], newsWaiting: 0 });
+  await store.call("missions.goOn", { id: missionId });
+  expect(data().cutOff).toEqual([]);
 });
 
 test("a sample project says what its threads used, and the sums agree", async () => {
@@ -276,6 +436,50 @@ test("the titles of threads follow the directory", () => {
   store.apply([thread(4, { title: "Back" })]);
   store.apply([], true);
   expect(store.threadTitle("p")).toBeUndefined();
+});
+
+test("a change of the files alone tells only those who show the files", () => {
+  const { store } = setup();
+  const withFiles = (seq: number, updatedAt: number, changedAt: number) => {
+    const entity = row(seq, updatedAt);
+    return { ...entity, data: { ...entity.data, library: { files: 1, changedAt } } } as Entity;
+  };
+  store.sync(live(1, [missionsFeature, missionLibraryFeature]));
+  store.apply([withFiles(1, 10, 5)]);
+  const shown = store.snapshot();
+  const changed = vi.fn();
+  const files = vi.fn();
+  store.subscribe(changed);
+  store.subscribeLibrary(files);
+  store.apply([withFiles(2, 10, 6)]);
+  expect(store.snapshot()).toBe(shown);
+  expect(changed).not.toHaveBeenCalled();
+  expect(files).toHaveBeenCalledOnce();
+  expect(store.library(missionId)).toEqual({ files: 1, changedAt: 6 });
+  store.apply([withFiles(1, 10, 4)]);
+  expect(store.library(missionId)?.changedAt).toBe(6);
+  store.apply([withFiles(3, 20, 6)]);
+  expect(changed).toHaveBeenCalledOnce();
+  expect(files).toHaveBeenCalledOnce();
+  store.apply([row(4, 20, true)]);
+  expect(store.library(missionId)).toBeUndefined();
+});
+
+test("files are asked for only from a server that keeps them, also while it is away", async () => {
+  const { store, request } = setup();
+  expect(supportedFeatures).toContain(missionLibraryFeature);
+  store.sync(live(1));
+  expect(store.snapshot().hasLibrary).toBe(false);
+  await expect(store.call("missions.library", { id: missionId })).rejects.toThrow(/too old/);
+  await expect(
+    store.call("missions.libraryPin", { id: missionId, entry: missionId, pinned: true }),
+  ).rejects.toThrow(/too old/);
+  expect(request).not.toHaveBeenCalled();
+  store.sync(live(2, [missionsFeature, missionLibraryFeature]));
+  void store.call("missions.library", { id: missionId });
+  expect(request).toHaveBeenCalledOnce();
+  store.sync({ ...live(2), live: false });
+  expect(store.snapshot().hasLibrary).toBe(true);
 });
 
 const thread = (seq: number, title: string | null, id = "t1") =>
@@ -335,6 +539,29 @@ test("only a server that takes a name alone is asked for a project without the r
   expect(request).toHaveBeenLastCalledWith("missions.create", named);
 });
 
+test("a project that was made is known at once, and is coming until it is listed", async () => {
+  const { store, reply } = setup();
+  store.sync(live(1, [missionsFeature, missionNamesFeature]));
+  const making = store.call("missions.create", named);
+  await reply(10);
+  await making;
+  expect(store.mission(missionId)?.updatedAt).toBe(10);
+  expect(store.isComing(missionId)).toBe(true);
+  store.apply([row(1, 10)]);
+  expect(store.isComing(missionId)).toBe(false);
+  store.apply([row(2, 10, true)]);
+  expect(store.isComing(missionId)).toBe(false);
+});
+
+test("the last word on looks and names stays while the computer is away", () => {
+  const { store } = setup();
+  store.sync(live(1, [missionsFeature, missionNamesFeature, missionLooksFeature]));
+  store.sync({ ...live(1), live: false });
+  expect(store.snapshot()).toMatchObject({ hasLooks: true, takesOnlyNames: true });
+  store.sync(live(2));
+  expect(store.snapshot()).toMatchObject({ hasLooks: false, takesOnlyNames: false });
+});
+
 test("the sample answers a name as a server does", async () => {
   const store = mockMissions();
   const { mission } = await store.call("missions.create", named);
@@ -352,7 +579,39 @@ test("the sample answers a name as a server does", async () => {
   const whole = { ...named, goal: "Sell kites.", folders: ["api"] };
   const older = await store.call("missions.create", whole);
   expect(older.mission).not.toHaveProperty("standIn");
-  expect(older.mission).not.toHaveProperty("opening");
+  expect(older.mission.opening).toBe("waits");
   const first = await mockMissions().call("missions.create", { ...named, goal: "Sell kites." });
   expect(first.mission).toMatchObject({ standIn: ["folder"], opening: "begins", endless: false });
+});
+
+test("an own change shows at once, and the project is read again all the same", async () => {
+  const { store, request, replies, reply } = setup();
+  store.sync(live(1));
+  store.apply([row(1, 10)]);
+  store.follow(missionId);
+  await reply(10);
+  const before = store.known(missionId)!;
+  const change = store.call("missions.update", { id: missionId, title: "Mine" });
+  const mission = { ...before.mission, title: "Mine", updatedAt: 30 };
+  replies.shift()!({ outcome: "result", connection: 1, result: { mission } } as never);
+  await change;
+  expect(store.known(missionId)).toEqual({ ...before, mission });
+  expect(store.known(missionId)).toBe(store.known(missionId));
+  store.apply([row(2, 30)]);
+  expect(request).toHaveBeenCalledTimes(3);
+  await reply(20);
+  expect(store.known(missionId)?.mission.title).toBe("Mine");
+  await reply(30);
+  expect(store.known(missionId)?.mission.title).toBe(before.mission.title);
+});
+
+test("a server says whether it keeps removed files, and that stays known while it is away", () => {
+  const { store } = setup();
+  store.sync(live(1));
+  expect(store.snapshot().keepsFiles).toBe(false);
+  store.sync(live(1, [missionsFeature, missionKeptFilesFeature]));
+  expect(store.snapshot().keepsFiles).toBe(true);
+  store.apply([row(1, 10)]);
+  store.sync({ ...live(1), live: false, state: { ...connectedState(0), state: "lost" } } as never);
+  expect(store.snapshot().keepsFiles).toBe(true);
 });

@@ -37,6 +37,8 @@ import {
   treeLines,
 } from "./subagents";
 import { Dialog } from "../ui/Dialog";
+import { PathText } from "../git";
+import { DeletedWorktree } from "./DeletedWorktree";
 import { ActionNotice } from "./ActionNotice";
 import {
   actionState,
@@ -101,10 +103,11 @@ function DeleteSession({
 }: {
   target: MenuState;
   cancel: () => void;
-  confirm: (remove: boolean) => void;
+  confirm: (deleteFiles: boolean, removeWorktree?: string) => void;
 }) {
   const [preview, setPreview] = useState<Outcome<Result<"sessions.privateFiles">>>();
   const [remove, setRemove] = useState(false);
+  const [removeWorktree, setRemoveWorktree] = useState<string>();
   const check = hasFeature(target.connection, privateFilesFeature);
   useEffect(() => {
     if (!check) return;
@@ -117,6 +120,7 @@ function DeleteSession({
     };
   }, [target, check]);
   const folder = preview?.ok && preview.value.folder;
+  const worktree = preview?.ok && preview.value.worktree;
   return (
     <Dialog
       open
@@ -140,7 +144,9 @@ function DeleteSession({
                   : folder.bytes === undefined
                     ? "Files in the folder stay."
                     : "Files stay here unless you delete them too.")
-              : "This cannot be undone. Files in the folder stay."
+              : worktree
+                ? "This cannot be undone."
+                : "This cannot be undone. Files in the folder stay."
       }
       footer={
         <>
@@ -148,7 +154,7 @@ function DeleteSession({
           <Button
             variant="primary"
             disabled={check && !preview?.ok}
-            onClick={() => confirm(remove)}
+            onClick={() => confirm(remove, removeWorktree)}
           >
             Delete
           </Button>
@@ -167,8 +173,38 @@ function DeleteSession({
           )}
         </>
       )}
+      {worktree && (
+        <DeletedWorktree worktree={worktree} remove={removeWorktree} onRemove={setRemoveWorktree} />
+      )}
     </Dialog>
   );
+}
+
+/** What is still on the disk after a session was deleted. */
+interface Kept {
+  path: string;
+  title: string;
+  description: string;
+  message?: string;
+}
+
+function keptAfter(
+  { keptPath, keptWorktree }: Result<"sessions.delete">,
+  deleteFiles: boolean,
+): Kept | undefined {
+  if (keptWorktree)
+    return {
+      path: keptWorktree.folder,
+      title: "Could not remove the worktree",
+      description: "The session was deleted, but its worktree is still here.",
+      message: keptWorktree.message,
+    };
+  if (keptPath)
+    return {
+      path: keptPath,
+      title: deleteFiles ? "Could not delete all the files" : "Files kept",
+      description: "The session was deleted. You can find the remaining files here.",
+    };
 }
 
 interface RenameState {
@@ -664,7 +700,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   });
 
   const [menu, setMenu] = useState<MenuState | null>(null);
-  const [kept, setKept] = useState<{ path: string; requested: boolean }>();
+  const [kept, setKept] = useState<Kept>();
   const [deleting, setDeleting] = useState<MenuState | null>(null);
   const [archive, setArchive] = useState<{ targets: readonly MenuState[]; left: number } | null>(
     null,
@@ -1343,17 +1379,20 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
         <DeleteSession
           target={deleting}
           cancel={() => setDeleting(null)}
-          confirm={(remove) => {
+          confirm={(deleteFiles, removeWorktree) => {
             setDeleting(null);
             if (!canDelete(deleting)) return;
             if (undo?.targets.some((target) => target.id === deleting.id)) setUndo(undefined);
             void run(deleting.session, "delete", async () => {
-              const result = await (remove
-                ? deleting.source.deleteSession(deleting.id, true)
-                : deleting.source.deleteSession(deleting.id));
+              const { source: owner, id } = deleting;
+              const result = await (removeWorktree
+                ? owner.deleteSession(id, undefined, removeWorktree)
+                : deleteFiles
+                  ? owner.deleteSession(id, true)
+                  : owner.deleteSession(id));
               if (!result.ok) return result;
-              if (result.value.keptPath)
-                setKept({ path: result.value.keptPath, requested: remove });
+              const left = keptAfter(result.value, deleteFiles);
+              if (left) setKept(left);
               return ok(undefined);
             });
           }}
@@ -1365,11 +1404,18 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           onOpenChange={(open) => {
             if (!open) setKept(undefined);
           }}
-          title={kept.requested ? "Could not delete all the files" : "Files kept"}
-          description="The session was deleted. You can find the remaining files here."
+          title={kept.title}
+          description={kept.description}
           footer={<Button onClick={() => setKept(undefined)}>Close</Button>}
         >
-          <p className="font-code wrap-anywhere select-text">{kept.path}</p>
+          <p className="font-code wrap-anywhere select-text">
+            <PathText text={kept.path} />
+          </p>
+          {kept.message && (
+            <p className="wrap-anywhere">
+              <PathText text={kept.message} />
+            </p>
+          )}
         </Dialog>
       )}
       {archive && confirming && confirming.length > 0 && (

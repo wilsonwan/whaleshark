@@ -372,6 +372,44 @@ class MissionThreadsTest {
     }
 
     @Test
+    fun aRowSaysThatThePauseCutItsSessionOffAfterAQuestionOrAFailure() {
+        val said = SessionLine(SessionLineKind.ANSWER, "Half of it")
+        val noted = part(note = "Testing", pulls = listOf(7))
+        fun line(session: EntityData.Session, cutOff: List<String>, part: MissionPart = noted) =
+            thread(
+                    part,
+                    own(session),
+                    SHOP to
+                        EntityData.Mission(
+                            "Shop",
+                            "",
+                            false,
+                            "chat",
+                            0,
+                            1,
+                            0,
+                            0,
+                            1,
+                            1,
+                            null,
+                            pausedAt = 1,
+                            cutOff = cutOff,
+                        ),
+                )
+                .line()
+                ?.words
+        val stopped = works(SessionState.STOPPED).copy(line = said)
+        val cut = listOf("chat", OWN)
+        assertEquals("Stopped by the pause", line(stopped, cut))
+        assertEquals("Stopped by the pause", line(works(SessionState.DONE).copy(line = said), cut))
+        assertEquals("Stopped", line(stopped, listOf("chat")))
+        val asks = works(SessionState.NEEDS_YOU, kind = "approval")
+        assertEquals("Asks for an approval", line(asks, cut))
+        assertEquals("Stopped with an error", line(works(SessionState.ERROR), cut))
+        assertNull(line(stopped, cut, noted.copy(state = PartState.DONE)))
+    }
+
+    @Test
     fun aRowIsHeardAsOneSentence() {
         val session =
             works(SessionState.DONE, at = now - 4 * MINUTE)

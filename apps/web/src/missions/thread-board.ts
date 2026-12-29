@@ -26,7 +26,11 @@ function createBoard(source: SessionSource, machine: string, mission: string): T
   const whole = (id: string) => (source.forMachine ? `${machine}/${id}` : id);
   const listeners = new Set<() => void>();
   let stops: (() => void)[] = [];
-  let from: { detail?: MissionDetail; sessions?: readonly Session[] } = {};
+  let from: {
+    detail?: MissionDetail;
+    sessions?: readonly Session[];
+    cutOff?: readonly string[];
+  } = {};
   let byId: ReadonlyMap<string, Thread> = new Map();
   let threads = none;
 
@@ -37,8 +41,10 @@ function createBoard(source: SessionSource, machine: string, mission: string): T
       state?.projects.some((row) => row.machine === machine) ||
       state?.sessions.some((row) => row.machine === machine);
     const sessions = isListed ? state?.sessions : undefined;
-    if (detail === from.detail && sessions === from.sessions) return threads;
-    from = { ...(detail && { detail }), ...(sessions && { sessions }) };
+    const cutOff = store?.missions().rows.get(mission)?.data.cutOff;
+    if (detail === from.detail && sessions === from.sessions && cutOff === from.cutOff)
+      return threads;
+    from = { ...(detail && { detail }), ...(sessions && { sessions }), ...(cutOff && { cutOff }) };
     const next = detail
       ? threadsOf(
           {
@@ -48,6 +54,7 @@ function createBoard(source: SessionSource, machine: string, mission: string): T
             machine,
             whole,
             sessions,
+            cutOff,
           },
           threads,
         )

@@ -9,17 +9,19 @@ import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.MISSIONS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_EDITS
+import io.github.wilsonwan.whaleshark.protocol.MISSION_SUGGESTIONS
 import io.github.wilsonwan.whaleshark.protocol.Mission
 import io.github.wilsonwan.whaleshark.protocol.MissionDetail
 import io.github.wilsonwan.whaleshark.protocol.MissionPlan
 import io.github.wilsonwan.whaleshark.protocol.MissionText
 import io.github.wilsonwan.whaleshark.protocol.Missions
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
+import io.github.wilsonwan.whaleshark.protocol.StartedThread
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlinx.coroutines.launch
 
 internal const val MISSIONS_UPDATE = "The server on this connection is too old for projects."
-private const val MISSION_LOST = "The connection was lost. Check before you try again."
+internal const val MISSION_LOST = "The connection was lost. Check before you try again."
 private const val TEXT_CONFLICT = "It was changed in the meantime. Close it to see the new text."
 
 internal fun SessionResult.Failure.missionMessage() =
@@ -47,6 +49,9 @@ internal class MissionDesk(private val machine: MachineSessions, val id: String)
 
     var threads = ThreadsPlace(machine, id)
         private set
+
+    /** The part that the overview is to show next, whichever was open there last. */
+    var wantedTab by mutableStateOf<MissionTab?>(null)
 
     /** The next overview of the project starts fresh. */
     fun leave() {
@@ -77,7 +82,7 @@ internal class MissionDesk(private val machine: MachineSessions, val id: String)
             when (val result = machine.actions.missions(connection, Missions.get(id))) {
                 is SessionResult.Success -> {
                     detail = result.value
-                    threads.words.keys.retainAll(result.value.asks.mapTo(HashSet()) { it.id })
+                    drop(result.value.asks.mapTo(HashSet()) { it.id })
                 }
                 is SessionResult.Failure ->
                     if (machine.connection === connection) failure = result.missionMessage()
@@ -100,7 +105,58 @@ internal class MissionDesk(private val machine: MachineSessions, val id: String)
         act(edit) { saved() }
     }
 
-    fun <T> act(call: SessionCall<T>, done: (T) -> Unit = {}) {
+    private val said = mutableMapOf<String, String>()
+    private val unsent = mutableMapOf<String, String>()
+
+    private fun drop(asks: Set<String>) {
+        for (id in threads.words.keys - asks) unsentFor(id)?.let { unsent[id] = it }
+    }
+
+    /** Takes what was written for an ask that ended and was not what answered it. */
+    fun unsentFor(ask: String): String? =
+        (threads.words.remove(ask) ?: unsent.remove(ask))?.takeIf {
+            it.isNotBlank() && it.trim() != said[ask]
+        }
+
+    /** Answers an ask of the coordinator with [text], or only closes it without one. */
+    fun answer(
+        ask: String,
+        text: String?,
+        failed: ((String) -> Unit)? = null,
+        done: () -> Unit = {},
+    ) {
+        if (machine.connection == null || busy) return
+        if (text != null) said[ask] = text
+        act(
+            Missions.answer(id, ask, text),
+            {
+                said.remove(ask)
+                failed?.invoke(it) ?: run { problem = it }
+            },
+        ) {
+            done()
+        }
+    }
+
+    fun startThreads(threads: List<String>, started: (List<StartedThread>) -> Unit = {}) =
+        suggested(Missions.startThreads(id, threads), started)
+
+    /** [before] is the task that the person began to change. */
+    fun changeTask(thread: String, task: String, before: String?, saved: () -> Unit) =
+        suggested(Missions.changeTask(id, thread, task, before)) { saved() }
+
+    private fun <T> suggested(call: SessionCall<T>, done: (T) -> Unit) {
+        val connection = machine.connection ?: return
+        if (MISSION_SUGGESTIONS in connection.features) act(call, done = done)
+        else problem = MISSIONS_UPDATE
+    }
+
+    /** Why it had no effect goes to [failed], or without it to [problem]. */
+    fun <T> act(
+        call: SessionCall<T>,
+        failed: ((String) -> Unit)? = null,
+        done: (T) -> Unit = {},
+    ) {
         val connection = machine.connection
         if (connection == null || busy) return
         busy = true
@@ -108,7 +164,8 @@ internal class MissionDesk(private val machine: MachineSessions, val id: String)
         machine.scope.launch {
             when (val result = machine.actions.missions(connection, call)) {
                 is SessionResult.Success -> done(result.value)
-                is SessionResult.Failure -> problem = result.missionMessage()
+                is SessionResult.Failure ->
+                    result.missionMessage().let { failed?.invoke(it) ?: run { problem = it } }
             }
             busy = false
         }

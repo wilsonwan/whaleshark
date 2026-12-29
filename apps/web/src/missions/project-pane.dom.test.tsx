@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } fro
 import { resetProjectPanes } from "../layout";
 import { writeSavedSetting } from "../saved-settings";
 import { currentView, getHistory, renderApp, setWindowSize, showView } from "../test/app";
+import { settledCard } from "../test/cards";
 import { friends, missionId } from "../test/missions";
 import { markWords } from "../test/selection";
 import { createMockSource, session, useFakeClock } from "../test/sessions";
@@ -53,6 +54,10 @@ const main = () => screen.queryByRole("main", { name: "Main" });
 const tools = () => screen.queryByRole("complementary", { name: "Tools" });
 const toggle = (name: string | RegExp = /^Project pane/) => screen.getByRole("button", { name });
 const tab = (name: string | RegExp) => inPane().getByRole("tab", { name });
+async function openTab(user: Awaited<ReturnType<typeof open>>["user"], name: string) {
+  await user.click(toggle("Open a tab"));
+  await user.click(await screen.findByRole("menuitem", { name }));
+}
 const message = () => screen.getByRole("textbox", { name: "Message" });
 const focused = () => document.activeElement;
 const shortcut = "{Control>}{Alt>}b{/Alt}{/Control}";
@@ -121,7 +126,7 @@ describe("opening and closing", () => {
     await user.click(toggle());
     await user.click(toggle());
     expect(search()).toHaveProperty("value", "phone");
-    await user.click(tab("Rules"));
+    await openTab(user, "Rules");
     await user.click(inPane().getByRole("button", { name: "Change Rules" }));
     await user.type(inPane().getByRole("textbox", { name: "Rules" }), " Ask first.");
     await user.click(toggle());
@@ -260,7 +265,8 @@ describe("the button of a closed pane", () => {
     expect(mark()).toBe("asks");
     await user.click(toggle());
     expect(mark()).toBeUndefined();
-    await user.click(await inPane().findByRole("button", { name: "Looks good" }));
+    const card = await settledCard("The coordinator asks");
+    await user.click(card.getByRole("button", { name: "Looks good" }));
     await waitFor(() => expect(tab("Threads")).toBeTruthy());
     await user.click(toggle());
     expect(toggle("Project pane, something new")).toBeTruthy();
@@ -432,7 +438,7 @@ describe("a window of 600 px", () => {
     const { user } = await open({ width: 420 });
     expect(toggle("Project pane, 2 for you")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Bottom pane" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Change the project" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Project settings" })).toBeNull();
     await user.click(toggle("Project menu"));
     await user.click(await screen.findByRole("menuitem", { name: /^Bottom pane/ }));
     expect(await screen.findByRole("region", { name: "Bottom pane" })).toBeTruthy();
@@ -442,7 +448,7 @@ describe("a window of 600 px", () => {
 describe("the tabs", () => {
   test("each project keeps its tab", async () => {
     const { user } = await open();
-    await user.click(tab("Rules"));
+    await openTab(user, "Rules");
     go(gardenId);
     expect(tab("Threads").getAttribute("aria-selected")).toBe("true");
     reload();
@@ -461,6 +467,23 @@ describe("the tabs", () => {
     expect(tab("Threads, 2 for you").getAttribute("aria-selected")).toBe("true");
   });
 
+  test("Rules stands behind the button after the tabs, and has an X once it is open", async () => {
+    const { user } = await open();
+    await screen.findByText("14 of 19 done");
+    const names = () =>
+      inPane()
+        .getAllByRole("tab")
+        .map((one) => one.textContent);
+    expect(names()).toEqual(["Threads 2", "Context", "Scheduled", "Decisions 1"]);
+    await openTab(user, "Rules");
+    expect(names()).toEqual(["Threads 2", "Context", "Rules", "Scheduled", "Decisions 1"]);
+    await vi.waitFor(() => expect(focused()).toBe(tab("Rules")));
+    expect(screen.queryByRole("button", { name: "Open a tab" })).toBeNull();
+    await user.click(toggle("Close Rules"));
+    expect(names()).toHaveLength(4);
+    expect(tab(/^Threads/).getAttribute("aria-selected")).toBe("true");
+  });
+
   test("Decisions opens with the button after the tabs, closes while it is empty, and comes by itself", async () => {
     const source = twoProjects((mission) => (mission.decisions = []));
     const { user } = await open({ source });
@@ -469,14 +492,12 @@ describe("the tabs", () => {
         .getAllByRole("tab")
         .map((one) => one.getAttribute("aria-label"));
     await screen.findByText("14 of 19 done");
-    expect(names()).toEqual(["Threads, 2 for you", "Rules", "Scheduled"]);
-    await user.click(toggle("Open a tab"));
-    await user.click(await screen.findByRole("menuitem", { name: "Decisions" }));
+    expect(names()).toEqual(["Threads, 2 for you", "Context", "Scheduled"]);
+    await openTab(user, "Decisions");
     expect(tab("Decisions").getAttribute("aria-selected")).toBe("true");
     await vi.waitFor(() => expect(focused()).toBe(tab("Decisions")));
-    expect(screen.queryByRole("button", { name: "Open a tab" })).toBeNull();
     await user.click(toggle("Close Decisions"));
-    expect(names()).toEqual(["Threads, 2 for you", "Rules", "Scheduled"]);
+    expect(names()).toEqual(["Threads, 2 for you", "Context", "Scheduled"]);
     await vi.waitFor(() => expect(focused()).toBe(tab("Threads, 2 for you")));
   });
 
@@ -496,7 +517,6 @@ describe("the tabs", () => {
       await source.missions!.call("missions.update", { id: missionId, title });
     });
     expect(await inPane().findByRole("tab", { name: "Decisions, 1 new" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Open a tab" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Close Decisions" })).toBeNull();
   });
 });
@@ -509,7 +529,7 @@ describe("the goal", () => {
     expect(await inPane().findByText(goal)).toBeTruthy();
     expect(inPane().getByText("14 of 19 done")).toBeTruthy();
     expect(inPane().queryByRole("button", { name: "Show all" })).toBeNull();
-    await user.click(tab("Rules"));
+    await openTab(user, "Rules");
     expect(inPane().queryByText(goal)).toBeNull();
   });
 
@@ -529,7 +549,7 @@ describe("the goal", () => {
     });
     await inPane().findByRole("searchbox", { name: "Search threads" });
     expect(inPane().queryByText(goal)).toBeNull();
-    await user.click(tab("Rules"));
+    await openTab(user, "Rules");
     expect(inPane().getByText(goal)).toBeTruthy();
   });
 
@@ -575,7 +595,7 @@ describe("an archived project", () => {
     expect(within(bar()!).getByText("This project is archived.")).toBeTruthy();
     expect(inPane().queryByText("This project is archived.")).toBeNull();
     expect(screen.getByText(/^Joining works now/)).toBeTruthy();
-    expect(toggle("Change the project").hasAttribute("disabled")).toBe(true);
+    expect(toggle("Project settings").hasAttribute("disabled")).toBe(false);
     await user.click(toggle("Bring back"));
     await waitFor(() => expect(message()).toHaveProperty("value", "Not sent yet"));
     expect(bar()).toBeNull();
@@ -598,7 +618,7 @@ describe("an archived project", () => {
         tooOld: false,
       }),
     );
-    expect(toggle("Bring back").hasAttribute("disabled")).toBe(true);
+    expect(toggle("Bring back").getAttribute("aria-disabled")).toBe("true");
   });
 
   test("whose coordinator never started has the bar and the menu", async () => {
@@ -749,10 +769,9 @@ test("a new line of a thread does not draw the chat again", async () => {
 
 test("the button beside the menu opens the dialog of the project", async () => {
   const { user } = await open();
-  await waitFor(() => expect(toggle("Change the project").hasAttribute("disabled")).toBe(false));
-  await user.click(toggle("Change the project"));
-  expect(await screen.findByRole("dialog", { name: "Change the project" })).toBeTruthy();
-  expect(screen.getByRole("textbox", { name: "Title" })).toHaveProperty("value", title);
+  await user.click(toggle("Project settings"));
+  expect(await screen.findByRole("dialog", { name: "Project settings" })).toBeTruthy();
+  expect(screen.getByRole("textbox", { name: "Name" })).toHaveProperty("value", title);
 });
 
 describe("the place in the chat", () => {

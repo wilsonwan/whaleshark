@@ -17,7 +17,7 @@ import { renderApp } from "../test/app";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
 import { connectedState, fakeServer, onLocal, result } from "../test/server";
 import { asksFirst } from "./confirmations";
-import { findSettings, settingsItems } from "./search";
+import { findSettings, findShortcuts, settingsItems } from "./search";
 import { restoreRealTimers } from "../test/timers";
 
 const root = document.documentElement;
@@ -445,6 +445,26 @@ describe("Keyboard shortcuts page", () => {
     await user.keyboard("{Enter}");
     await waitFor(() => expect(found(page, "Settings")).toBe(true));
   });
+});
+
+test("the search of Settings leaves out commands without a key, and a row it opens is shown although the page is searched", async () => {
+  expect(findShortcuts("worktree")).toEqual([]);
+  expect(findShortcuts("about")).toEqual([]);
+  expect(findShortcuts("side").map(({ name }) => name)).toEqual([
+    "Side chat",
+    "Sidebar",
+    "Side panel",
+  ]);
+  const { user } = renderApp();
+  act(() => openSettings("shortcuts"));
+  const page = await screen.findByRole("group", { name: "Keyboard shortcuts" });
+  const own = within(page).getByRole<HTMLInputElement>("searchbox", { name: "Search shortcuts" });
+  await user.type(own, "terminal");
+  expect(page.querySelector('[data-setting-name="Side chat"]')).toBeNull();
+  await user.type(within(page).getByRole("searchbox", { name: "Search settings" }), "side chat");
+  await user.click(within(page).getByRole("button", { name: "Side chat" }));
+  await waitFor(() => expect(found(page, "Side chat")).toBe(true));
+  expect(own.value).toBe("");
 });
 
 describe("About page", () => {

@@ -20,6 +20,8 @@ export function timelineItem(item: ServerItem): TimelineItem {
         text: item.text,
         ...(item.from && { from: item.from }),
         ...(item.forwarded && { forwarded: item.forwarded }),
+        ...(item.names && { names: item.names }),
+        ...(item.suggestion && { suggestion: item.suggestion }),
         ...(item.automaticId && { automaticId: item.automaticId }),
         ...(item.automatic && { automatic: item.automatic }),
         ...(item.news && { news: item.news }),
@@ -57,7 +59,9 @@ export function timelineItem(item: ServerItem): TimelineItem {
             ...(item.untrusted && { untrusted: item.untrusted }),
             ...(item.why && { why: item.why }),
           }
-        : { ...fields, kind: "turn-end", outcome: item.outcome };
+        : item.outcome === "stopped" && item.stoppedBy === "pause"
+          ? { ...fields, kind: "turn-end", outcome: "stopped", stoppedBy: "pause" }
+          : { ...fields, kind: "turn-end", outcome: item.outcome };
     case "request": {
       const details = requestDetails(item.details);
       if (!details) return { ...fields, kind: "unknown" };
@@ -106,6 +110,7 @@ export function timelineItem(item: ServerItem): TimelineItem {
         kind: "notice",
         text: item.text,
         ...(item.startsTurn && { startsTurn: true }),
+        ...(item.rules && { rules: item.rules }),
       };
     case "build":
     case "proof":

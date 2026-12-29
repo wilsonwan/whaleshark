@@ -12,6 +12,7 @@ import { proofItemSchema } from "./proofs.ts";
 import { maxMachineNameLength, serverIdSchema } from "./server-id.ts";
 import { boundedText, safeCount } from "./messages.ts";
 import { entityIdSchema, linkWordSchema, missionIdSchema } from "./names.ts";
+import { maxNamedThreads, maxThreadNameLength } from "./thread-names.ts";
 import { maxPathLength } from "./paths.ts";
 
 /** Field names and string values are binding, because the Kotlin parser reads the same bytes. */
@@ -540,6 +541,8 @@ const switchAgent = z.object({ id: agentIdSchema, name: agentText });
 export const maxThreadMentions = 20;
 /** The longest title of a thread in an item. */
 export const maxThreadTitleLength = 200;
+/** The longest line about a suggestion in an item. */
+export const maxSuggestionLineLength = 200;
 
 /** A thread as it was called when the item was written. */
 export const threadMentionSchema = z.object({
@@ -548,6 +551,10 @@ export const threadMentionSchema = z.object({
   /** The session that worked on it then. Null when it had none. */
   session: entityIdSchema.nullable(),
   title: boundedText(maxThreadTitleLength),
+  /** One line about it. Only in an item with the act `suggested`. */
+  about: boundedText(maxSuggestionLineLength)
+    .refine((text) => !/\p{Cc}/u.test(text))
+    .optional(),
 });
 export type ThreadMention = z.output<typeof threadMentionSchema>;
 const threadMentionsSchema = z.array(threadMentionSchema).min(1).max(maxThreadMentions);
@@ -571,12 +578,42 @@ export const quoteLinksSchema = z
   .max(maxQuoteLinks);
 export type QuoteLink = z.output<typeof quoteLinksSchema>[number];
 
+/** The most characters that a line about changed rules shows of what came in, and of what went out. */
+export const maxRulesShownLength = 4000;
+export const missionRulesChangeSchema = z.object({
+  /** For `missions.undoRules`. */
+  change: missionIdSchema,
+  /** The whole lines that came in and that went out. Empty for nothing, and cut with `…`. */
+  added: z.union([z.literal(""), boundedText(maxRulesShownLength)]),
+  removed: z.union([z.literal(""), boundedText(maxRulesShownLength)]),
+  undone: z.boolean(),
+});
+export type MissionRulesChange = z.output<typeof missionRulesChangeSchema>;
+
 export const maxForwardedNoteLength = 20_000;
 export const forwardedSchema = z.object({
   /** What the coordinator added. */
   note: z.string().min(1).max(maxForwardedNoteLength).optional(),
 });
 export type Forwarded = z.output<typeof forwardedSchema>;
+
+export const namedThreadsSchema = z
+  .array(
+    z.object({
+      id: missionIdSchema,
+      /** As it stands in the text, without the "@". */
+      name: boundedText(maxThreadNameLength),
+    }),
+  )
+  .min(1)
+  .max(maxNamedThreads);
+export type NamedThreads = z.output<typeof namedThreadsSchema>;
+
+export const startedSuggestionSchema = z.object({
+  /** The person changed the task before it started. */
+  changed: z.literal(true).optional(),
+});
+export type StartedSuggestion = z.output<typeof startedSuggestionSchema>;
 
 export const itemContentSchema = z.discriminatedUnion("kind", [
   z
@@ -594,6 +631,10 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
       news: missionNewsSchema.optional(),
       /** On a message that the coordinator passed on: `text` holds the person's words, to the letter. */
       forwarded: forwardedSchema.optional(),
+      /** The threads of the project that the person's words name with "@", in the order they first come. */
+      names: namedThreadsSchema.optional(),
+      /** On the first message of a thread that began as a suggestion. */
+      suggestion: startedSuggestionSchema.optional(),
       text: z.string(),
       /** Present only when the message has at least one. */
       attachments: messageAttachmentsSchema.optional(),
@@ -621,13 +662,18 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
     text: boundedText(maxNoticeLength),
     /** Present when a turn that the agent began by itself starts here, as at a user message. */
     startsTurn: z.literal(true).optional(),
+    /** Present on the line about a change that the coordinator made to the rules of its mission. */
+    rules: missionRulesChangeSchema.optional(),
   }),
   pageItemSchema,
   buildItemSchema,
   proofItemSchema,
   z.object({
     kind: z.literal("threads"),
-    /** What happened: `started` or `sent`. An open word. For one you do not know, show only the titles. */
+    /**
+     * What happened: `started`, `sent` or `suggested`. An open word. For one you do not know, show
+     * only the titles.
+     */
     act: linkWordSchema,
     threads: threadMentionsSchema,
   }),
@@ -671,7 +717,13 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
       untrusted: z.literal(true).optional(),
       /** Why the turn failed, in one plain sentence. Absent when the server cannot tell from `error`. */
       why: z.string().optional(),
+      /**
+       * What stopped the turn: `pause` when its mission was paused. Absent when the person stopped
+       * it. Read a word you do not know as absent.
+       */
+      stoppedBy: linkWordSchema.optional(),
     })
+    .refine((end) => end.stoppedBy === undefined || end.outcome === "stopped")
     .refine((end) => end.limit === undefined || end.outcome === "failed")
     .refine((end) => end.signedOut === undefined || end.outcome === "failed")
     .refine((end) => end.untrusted === undefined || end.outcome === "failed")

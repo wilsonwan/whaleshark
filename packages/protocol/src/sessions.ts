@@ -8,6 +8,7 @@ import {
   maxSessionQueue,
   modelIdSchema,
   thinkingLevelIdSchema,
+  worktreeBranchSchema,
 } from "./directory.ts";
 import {
   maxQuestions,
@@ -32,7 +33,9 @@ import {
   refPartSchema,
   listedPathsSchema,
   copyResultSchema,
+  maxUnpushedCounted,
   sessionWorktreeStartSchema,
+  worktreeFingerprintSchema,
 } from "./worktrees.ts";
 
 /** The longest message a user sends a session, in characters. */
@@ -559,15 +562,52 @@ export const sessionsMarkReadParamsSchema = z.object({
 export const sessionsMarkReadResultSchema = z.object({});
 
 export const privateFilesFeature = "delete-session-files";
+export const deleteSessionWorktreeFeature = "delete-session-worktree";
+
+const keptReasonSchema = boundedText(200);
+
+/** What becomes of a session's worktree when the session is deleted. */
+export const deletedSessionWorktreeSchema = z.object({
+  /** The worktree's top folder. */
+  folder: realPathSchema,
+  branch: worktreeBranchSchema,
+  /**
+   * An open set: `removable`, `changes`, `shared`, `missing` or `kept` in this version. A client
+   * treats one that it does not know as `kept` without a message.
+   */
+  state: boundedText(64),
+  /** With `changes`: the changed, new and changed ignored files together. */
+  files: safeCount().optional(),
+  /** With `changes` and `removable`: the commits found nowhere else. 1,000 also stands for more. */
+  commits: z.int().min(0).max(maxUnpushedCounted).optional(),
+  /** With `kept`: the reason in one sentence. */
+  message: keptReasonSchema.optional(),
+  /** With `removable`: what `sessions.delete` takes as `removeWorktree`. */
+  fingerprint: worktreeFingerprintSchema.optional(),
+});
+
 export const privateFilesResultSchema = z.object({
   folder: z
     .object({ path: realPathSchema, bytes: safeCount().optional(), shared: z.boolean() })
     .optional(),
+  /** Only for a client that announced `delete-session-worktree`. */
+  worktree: deletedSessionWorktreeSchema.optional(),
 });
 export const sessionsDeleteParamsSchema = oneSessionSchema.extend({
   deleteFiles: z.literal(true).optional(),
+  /**
+   * The `fingerprint` that `sessions.privateFiles` gave for the same session within the last 10
+   * minutes. Not together with `deleteFiles`.
+   */
+  removeWorktree: worktreeFingerprintSchema.optional(),
 });
-export const sessionsDeleteResultSchema = z.object({ keptPath: realPathSchema.optional() });
+export const sessionsDeleteResultSchema = z.object({
+  keptPath: realPathSchema.optional(),
+  /** After `removeWorktree`, when something is still at the worktree's path. */
+  keptWorktree: z
+    .object({ folder: realPathSchema, message: keptReasonSchema.optional() })
+    .optional(),
+});
 
 export const sessionsMarkUnreadParamsSchema = z.object({
   session: entityIdSchema,

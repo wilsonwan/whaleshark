@@ -10,6 +10,8 @@ import io.github.wilsonwan.whaleshark.protocol.PartState
 import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 
+internal const val STOPPED_BY_PAUSE = "Stopped by the pause"
+
 /** The groups in the order of the page. What the person folds is stored by the [key]. */
 internal enum class ThreadGroup(
     val key: String,
@@ -82,6 +84,8 @@ internal class MissionThread(
     val asks: List<MissionAsk>,
     /** Null for a thread at rest that the server does not list any more. */
     listed: EntityData.MissionThread?,
+    /** Whether a pause cut off its own session, which did nothing since. */
+    private val isCutOff: Boolean = false,
 ) {
     val id
         get() = part.id
@@ -144,6 +148,7 @@ internal class MissionThread(
             when {
                 asks != null -> Status(asks.saying().orEmpty(), statusApprBadgeFg)
                 failed -> Status("Stopped with an error", statusError)
+                isCutOff -> Status(STOPPED_BY_PAUSE, textMuted)
                 stopsAtLimit -> Status("Waits for the usage limit", textMuted)
                 session?.state == SessionState.STOPPED -> Status("Stopped", textMuted)
                 else -> words?.let { Status(it, textMuted) }
@@ -190,6 +195,12 @@ internal fun List<ThreadSession>.works(): Boolean {
         ThreadState.WORKING
 }
 
+/** The id of the thread that each ask is about, by the id of the ask. */
+internal fun MissionDetail.partsAsked(directory: DirectorySnapshot): Map<String, String> {
+    val threads = missionThreads(this, directory).threads
+    return buildMap { for (thread in threads) for (ask in thread.asks) put(ask.id, thread.id) }
+}
+
 /** The threads of a project, with one pass over the sessions of the [directory]. */
 internal fun missionThreads(detail: MissionDetail, directory: DirectorySnapshot): MissionThreads {
     val mission = detail.mission.id
@@ -201,6 +212,7 @@ internal fun missionThreads(detail: MissionDetail, directory: DirectorySnapshot)
     }
     val parts = detail.parts.mapTo(HashSet()) { it.id }
     val partOf = HashMap<String, String>()
+    val cutOff = directory.mission(mission)?.cutOff.orEmpty()
     for (part in detail.parts) {
         part.session?.let { partOf[it] = part.id }
         for (one in byPart[part.id].orEmpty()) partOf[one.id] = part.id
@@ -213,7 +225,15 @@ internal fun missionThreads(detail: MissionDetail, directory: DirectorySnapshot)
             val listed = directory.threadOf(mission, part.id)
             val own = if (listed != null) listed.session else part.session ?: sessions.own()?.id
             val session = own?.let(directory::session)?.data as? EntityData.Session
-            MissionThread(part, own, session, sessions, asks[part.id].orEmpty(), listed)
+            MissionThread(
+                part,
+                own,
+                session,
+                sessions,
+                asks[part.id].orEmpty(),
+                listed,
+                own in cutOff,
+            )
         }
     val others =
         byPart

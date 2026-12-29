@@ -28,6 +28,7 @@ import io.github.wilsonwan.whaleshark.protocol.Computers
 import io.github.wilsonwan.whaleshark.protocol.ConnectionEnd
 import io.github.wilsonwan.whaleshark.protocol.ConnectionState
 import io.github.wilsonwan.whaleshark.protocol.DELETE_SESSION
+import io.github.wilsonwan.whaleshark.protocol.DELETE_SESSION_WORKTREE
 import io.github.wilsonwan.whaleshark.protocol.DESKTOP_CONTROL
 import io.github.wilsonwan.whaleshark.protocol.DESKTOP_PASTE
 import io.github.wilsonwan.whaleshark.protocol.DESKTOP_VIDEO
@@ -83,6 +84,9 @@ import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.MISSIONS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_EDITS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_NOTICES
+import io.github.wilsonwan.whaleshark.protocol.MISSION_PAUSE
+import io.github.wilsonwan.whaleshark.protocol.MISSION_RULE_CHANGES
+import io.github.wilsonwan.whaleshark.protocol.MISSION_SUGGESTIONS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_THREADS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_EDITS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_ITEMS
@@ -119,6 +123,7 @@ import io.github.wilsonwan.whaleshark.protocol.RESET_ID
 import io.github.wilsonwan.whaleshark.protocol.RESTORE_PIN
 import io.github.wilsonwan.whaleshark.protocol.SAY_INSTEAD
 import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
+import io.github.wilsonwan.whaleshark.protocol.SCHEDULE_DELIVERY
 import io.github.wilsonwan.whaleshark.protocol.SESSIONS_GO_ON
 import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_MOVE
@@ -229,8 +234,11 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         MISSION_THREADS,
         MISSION_USAGE,
         MISSION_THREAD_EDITS,
+        MISSION_RULE_CHANGES,
         MISSION_THREAD_ITEMS,
         MISSION_NOTICES,
+        MISSION_PAUSE,
+        MISSION_SUGGESTIONS,
         MCP_EDITS,
         START_ANEW,
         COMPUTER_USE,
@@ -276,10 +284,12 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         SESSION_MOVE_HISTORY,
         SESSION_MOVE_SETTINGS,
         PRIVATE_FILES,
+        DELETE_SESSION_WORKTREE,
         AGENT_FIELDS,
         CHANGED_SETTINGS,
         CHANGED_QUICK_REPLIES,
         USAGE_CHOICE,
+        SCHEDULE_DELIVERY,
         GITHUB_SIGN_IN,
         GITHUB_TOOL,
         "forge-confirmation",

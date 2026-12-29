@@ -290,6 +290,7 @@ export const attributes = {
     "mission_library",
     "mission_news",
     "mission_parts",
+    "mission_rule_changes",
     "mission_sessions",
     "mission_threads",
     "missions",

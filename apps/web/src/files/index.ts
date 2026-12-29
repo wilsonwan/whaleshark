@@ -1,4 +1,6 @@
-export { fileSize } from "./document";
+export { fileSize, OpenFile } from "./document";
+export { Lines } from "./Viewer";
+export { Shown, useFileView } from "./Shown";
 export { FilesView } from "./FilesView";
 export {
   FilesProvider,

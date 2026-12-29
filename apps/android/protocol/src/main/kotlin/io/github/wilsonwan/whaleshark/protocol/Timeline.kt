@@ -22,7 +22,16 @@ data class QuoteLink(val item: String, val seq: Long, val start: Int, val end: I
 /** What the coordinator added in [note] to words of the person that it passed on. */
 data class Forwarded(val note: String?)
 
+/** The person started the thread from a suggestion, maybe after they [changed] its task. */
+data class StartedSuggestion(val changed: Boolean)
+
 private const val MAX_FORWARDED_NOTE = 20_000
+
+/** A thread that the words of the person name with "@". The [name] is as it stands in the text. */
+data class NamedThread(val id: String, val name: String)
+
+private const val MAX_NAMED_THREADS = 20
+private const val MAX_THREAD_NAME = 210
 
 sealed interface ItemContent {
     data object Unknown : ItemContent
@@ -41,12 +50,18 @@ sealed interface ItemContent {
         val forwarded: Forwarded? = null,
         /** Whether a turn starts here. Without it the message went into a running turn. */
         val startsTurn: Boolean = false,
+        /** The threads of the project that the words name, in the order they first come. */
+        val names: List<NamedThread> = emptyList(),
+        /** Set in the first message of a thread that began as a suggestion. */
+        val suggestion: StartedSuggestion? = null,
     ) : ItemContent
 
     data class Notice(
         val text: String,
         /** Whether a turn that the agent began by itself starts here. */
         val startsTurn: Boolean = false,
+        /** What the coordinator changed in the rules of its mission, which the text only names. */
+        val rules: RulesChange? = null,
     ) : ItemContent
 
     data class Page(
@@ -84,7 +99,7 @@ sealed interface ItemContent {
 
     /**
      * What the coordinator of a mission did with [threads]. [act] is an open word, such as
-     * `started` or `sent`.
+     * `started`, `sent` or `suggested`.
      */
     data class Threads(val act: String, val threads: List<ThreadMention>) : ItemContent
 
@@ -157,6 +172,8 @@ sealed interface ItemContent {
         val limit: UsageLimit? = null,
         /** Why it failed, in one plain sentence. */
         val why: String? = null,
+        /** Whether it was stopped because its project was paused, and not by the person. */
+        val byPause: Boolean = false,
     ) : ItemContent
 
     /** A usage limit that stopped a turn. [resetsAt] is null while the agent did not say it. */
@@ -495,11 +512,26 @@ private fun readContent(kind: String, f: Fields): ItemContent =
                     )
                 },
                 "turn" in f.json,
+                f.optional("names") { _, _ ->
+                        f.list("names", min = 1, max = MAX_NAMED_THREADS) {
+                            NamedThread(
+                                readMissionId(it.required("id"), it.at("id")),
+                                it.text("name", MAX_THREAD_NAME),
+                            )
+                        }
+                    }
+                    .orEmpty(),
+                f.optional("suggestion") { _, _ ->
+                    StartedSuggestion(
+                        f.fields("suggestion").optional("changed", ::readBoolean) ?: false
+                    )
+                },
             )
         "notice" ->
             ItemContent.Notice(
                 f.text("text", ProtocolLimits.MAX_NOTICE_LENGTH),
                 f.optional("startsTurn") { _, _ -> f.boolean("startsTurn") } ?: false,
+                f.optional("rules") { _, _ -> readRulesChange(f.fields("rules")) },
             )
         "page" -> readPageItem(f, "page")
         "build" -> readBuildItem(f)
@@ -569,6 +601,10 @@ private fun readContent(kind: String, f: Fields): ItemContent =
                     if (outcome != TurnOutcome.FAILED) invalid(path, "expected a failed turn end")
                     readString(value, path)
                 },
+                f.optional("stoppedBy") { value, path ->
+                    if (outcome != TurnOutcome.STOPPED) invalid(path, "expected a stopped turn end")
+                    readString(value, path) == "pause"
+                } ?: false,
             )
         }
         "request" -> readRequestItem(f)

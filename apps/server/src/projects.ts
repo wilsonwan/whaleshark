@@ -133,6 +133,14 @@ export class Projects {
     }
   }
 
+  /** A project that was removed, of which the database keeps the name and the last place. */
+  removed(id: string): Pick<StoredProject, "id" | "name" | "path"> | undefined {
+    const row = this.#options.db
+      .prepare("SELECT id, name, path FROM projects WHERE id = ? AND removed_at IS NOT NULL")
+      .get(id);
+    return row && { id, name: String(row.name), path: String(row.path) };
+  }
+
   list(): StoredProject[] {
     return [...this.#byId.values()].sort((a, b) =>
       a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),

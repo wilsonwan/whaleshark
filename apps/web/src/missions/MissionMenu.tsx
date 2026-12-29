@@ -4,13 +4,15 @@ import { commandById, runCommand } from "../commands";
 import { currentView, useHistory } from "../history";
 import { panesInMenu, projectOverlay, useLayout } from "../layout";
 import { IconButton } from "../ui/IconButton";
+import { Marked } from "../ui/Mark";
 import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
-import { archive, chooseNotices, markUnread, pin, type Project } from "./acts";
+import { archive, chooseNotices, markUnread, pause, pin, type Project } from "./acts";
 import { doInHeader } from "./in-header";
 import { ProjectItems } from "./ProjectItems";
 import { ProjectLayer, type LayerKind } from "./ProjectLayer";
 import { Failure } from "./rows";
-import { useProject } from "./use";
+import { openProjectSettings } from "./settings/open";
+import { useMission, useProject } from "./use";
 
 /** What the header of a project offers. `children` are the items of its chat. */
 export function MissionMenu({ children }: { children?: ReactNode }) {
@@ -36,6 +38,7 @@ function Items({ project, children }: { project: Project; children: ReactNode })
   const [failure, setFailure] = useState("");
   const isElsewhere = useRef(false);
   const { key } = project;
+  const hasGone = !!useMission(project.id)?.detail?.mission.goneFolders?.length;
   const run = (work: Promise<string>, onFailure?: () => void) => {
     setFailure("");
     void work.then((text) => {
@@ -54,11 +57,15 @@ function Items({ project, children }: { project: Project; children: ReactNode })
       {!projectOverlay(window) && (
         <IconButton
           ref={gear}
-          label="Change the project"
-          icon={<Settings />}
+          label={hasGone ? "Project settings, a folder is gone" : "Project settings"}
+          tooltip="Project settings"
+          icon={
+            <Marked tone={hasGone ? "asks" : undefined}>
+              <Settings />
+            </Marked>
+          }
           className="order-2"
-          disabled={project.isAway || project.isBusy || project.data.archivedAt !== null}
-          onClick={() => setLayer({ kind: "change", from: gear })}
+          onClick={() => openProjectSettings(project, {}, () => gear.current)}
         />
       )}
       <Menu
@@ -92,7 +99,8 @@ function Items({ project, children }: { project: Project; children: ReactNode })
             rename: () => leaveTo(() => doInHeader({ doing: "rename", key })),
             look: () => leaveTo(() => doInHeader({ doing: "look", key })),
             notices: (level) => run(chooseNotices(project, level), () => setOpen(false)),
-            change: () => leaveTo(() => setLayer({ kind: "change", from: opener })),
+            settings: () => leaveTo(() => openProjectSettings(project, {}, () => opener.current)),
+            pause: (isPaused) => run(pause(project, isPaused)),
             archive: () => leaveTo(() => setLayer({ kind: "archive", from: opener })),
             bringBack: () => run(archive(project, false)),
           }}

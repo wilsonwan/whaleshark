@@ -19,6 +19,7 @@ internal enum class RowPart {
     NEWS,
     THREADS,
     EARLIER,
+    CARD,
 }
 
 /**
@@ -44,10 +45,12 @@ internal data class ConversationRow(
     val above: List<ThreadLine> = emptyList(),
     /** Whether the person opened what stands behind the row. */
     val opened: Boolean = false,
-    /** Whether the row touches the sentence that it is about. */
+    /** Whether the row touches the sentence, or for a card the thread, that it is about. */
     val leads: Boolean = false,
     /** When the person wrote last, on the first row with a thread that was started since. */
     val startedAfter: Long? = null,
+    /** What waits for the person at this place, or waited. */
+    val card: CardPlace? = null,
 )
 
 internal val ConversationRow.isAnswer
@@ -63,7 +66,8 @@ internal fun List<ConversationRow>.indexOf(id: String, seq: Long): Int {
     val written = indexOfFirst { row ->
         row.part in writtenParts && row.holds(id) || row.lines.any { it.item == id }
     }
-    return if (written >= 0) written else indexOfLast { it.item.seq <= seq }
+    return if (written >= 0) written
+    else indexOfLast { it.part != RowPart.CARD && it.item.seq <= seq }
 }
 
 internal val writtenParts = setOf(RowPart.ITEM, RowPart.STEPS, RowPart.TOGETHER)
@@ -166,9 +170,11 @@ internal fun conversationRows(
             else -> {
                 index++
                 val markdown =
-                    (body as? ItemContent.Notice)?.let {
-                        MarkdownSource(item.id, listOf(item.id to item.rev), it.text, false)
-                    }
+                    (body as? ItemContent.Notice)
+                        ?.takeIf { it.rules == null }
+                        ?.let {
+                            MarkdownSource(item.id, listOf(item.id to item.rev), it.text, false)
+                        }
                 add(ConversationRow(item, markdown))
             }
         }

@@ -37,6 +37,8 @@ export {
   type ProjectChoices,
   type QueueEntry,
   type SessionSource,
+  type MediaPart,
+  type MediaSource,
   type MessagePicture,
   type SettingsChange,
   type SetupEvent,
@@ -68,6 +70,13 @@ export {
   placesOf,
   type SearchedMission,
 } from "./conversation-search";
+export {
+  isLibraryMethod,
+  type MockFile,
+  MockLibrary,
+  mockLibraryLimits,
+  sampleLibrary,
+} from "./mock-library";
 export { mockNetwork } from "./mock-network";
 export { putBack, type Removed, removedFrom } from "./queue-order";
 export { arrivedAt, showAnswer, openSessionAt, useShownPlace } from "./shown-place";
@@ -97,7 +106,16 @@ export {
   type SessionState,
 } from "./model";
 export { showDetails, useAskedDetails } from "./details";
-export { Dot, hidesRequest, sentenceOf, states, stateText, TitleText, wordsOf } from "./look";
+export {
+  Dot,
+  hidesRequest,
+  rowSentence,
+  sentenceOf,
+  states,
+  stateText,
+  TitleText,
+  wordsOf,
+} from "./look";
 export { useMinuteClock } from "./minute-clock";
 export {
   watchVisible,
@@ -160,11 +178,21 @@ export {
   runningBelow,
   sessionTitle,
 } from "./subagents";
-export { aheadText, agoText, dateTimeText, dayText, sinceText, untilText } from "./time";
+export {
+  aheadText,
+  agoText,
+  dateTimeText,
+  dayText,
+  momentText,
+  sinceText,
+  untilText,
+} from "./time";
 export { displayTitle, newSessionTitle } from "./title";
 export { WatchActions } from "./watch-actions";
 export { missingMachine, splitId, translated } from "./whole-id";
 export {
+  createMissions,
+  type LibraryState,
   type MissionDetail,
   MissionError,
   type MissionMethod,

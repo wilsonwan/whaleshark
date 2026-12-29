@@ -10,9 +10,12 @@ interface Followed {
   seen: ReadonlySet<string>;
   /** Clones a person asked for here, whose project becomes the chosen one. */
   started: ReadonlySet<string>;
+  /** Clones a form asked for, whose project joins that form and is never the chosen one. */
+  forForm: ReadonlySet<string>;
 }
 
-let followed: Followed = { seen: new Set(), started: new Set() };
+const nothing = (): Followed => ({ seen: new Set(), started: new Set(), forForm: new Set() });
+let followed = nothing();
 let watched: { id: string; arrive: (project: string) => void } | null = null;
 const listeners = new Set<() => void>();
 
@@ -50,14 +53,32 @@ export function watchClone(id: string, arrive: (project: string) => void) {
 export async function beginClone(
   source: SessionSource,
   input: CloneInput,
+  isForForm = false,
 ): Promise<Outcome<string>> {
   const begun = await source.startClone(input);
-  if (begun.ok)
+  if (begun.ok) {
+    const asked = isForForm ? "forForm" : "started";
     publish({
+      ...followed,
       seen: new Set(followed.seen).add(begun.value),
-      started: new Set(followed.started).add(begun.value),
+      [asked]: new Set(followed[asked]).add(begun.value),
     });
+  }
   return begun;
+}
+
+/** Whether a form asked for the clone. */
+export const isForForm = (id: string) => followed.forForm.has(id);
+
+/** Clones a repository to where clones go on the source's computer. */
+export async function cloneRepository(
+  source: SessionSource,
+  { url, name }: { url: string; name: string },
+  { serverChooses, isForForm }: { serverChooses: boolean; isForForm?: boolean },
+): Promise<Outcome<string>> {
+  if (serverChooses) return beginClone(source, { url }, isForForm);
+  const home = await source.listFolder({ hidden: false });
+  return home.ok ? beginClone(source, { url, name, parent: home.value.home }, isForForm) : home;
 }
 
 /** The same clone again. A folder name the server chose is chosen anew where it can do that. */
@@ -96,5 +117,5 @@ export function finishClone(id: string, project: string, source: SessionSource) 
 
 export function resetFollowedClones() {
   watched = null;
-  publish({ seen: new Set(), started: new Set() });
+  publish(nothing());
 }

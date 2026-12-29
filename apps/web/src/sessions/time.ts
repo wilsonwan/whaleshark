@@ -86,6 +86,13 @@ export function untilText(time: number, now: number): string {
     : `until ${weekdays[date.getDay()]} ${clock}`;
 }
 
+/** "14:20" today, otherwise "12 Mar 14:20". */
+export function momentText(time: number, now: number): string {
+  const date = new Date(time);
+  const clock = clockText(date);
+  return sameDay(date, new Date(now)) ? clock : `${dateText(date, now)} ${clock}`;
+}
+
 /** 09:00 on the next calendar day. */
 export function tomorrowAtNine(now: number): number {
   const date = new Date(now);

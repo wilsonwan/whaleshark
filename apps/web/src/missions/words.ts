@@ -21,8 +21,18 @@ export function progressWords({ done, total }: Progress): string {
   return total ? `${done} of ${total} done` : "No threads yet";
 }
 
-export const stateOf = ({ data }: Pick<MissionRow, "data">) =>
-  data.archivedAt !== null ? "Archived" : data.state === "reached" ? "Goal reached" : undefined;
+/** Whether a project is paused. One that is archived too counts only as archived. */
+export const isPaused = ({ archivedAt, pausedAt }: MissionRow["data"]) =>
+  archivedAt === null && !!pausedAt;
+
+const stateOf = ({ data }: Pick<MissionRow, "data">) =>
+  data.archivedAt !== null
+    ? "Archived"
+    : isPaused(data)
+      ? "Paused"
+      : data.state === "reached"
+        ? "Goal reached"
+        : undefined;
 
 export interface CardWord {
   text: string;
@@ -37,9 +47,10 @@ export function cardWords(
 ): CardWord[] {
   const { needsYou, working, isCoordinating, active, data } = project;
   const state = stateOf(project);
+  const work = working ? `${working} working` : isCoordinating ? "working" : undefined;
   return [
     ...(needsYou ? [{ text: `${needsYou} for you`, isCall: true }] : []),
-    ...(working ? [{ text: `${working} working` }] : isCoordinating ? [{ text: "working" }] : []),
+    ...(work && !isPaused(data) ? [{ text: work }] : []),
     ...(state ? [{ text: state }] : []),
     { text: agoText(sort === "created" ? data.createdAt : active, now) },
     ...(computer ? [{ text: computer }] : []),

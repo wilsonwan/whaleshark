@@ -19,6 +19,7 @@ import {
   sessionSearchFeature,
   missionNamesFeature,
   privateFilesFeature,
+  deleteSessionWorktreeFeature,
   maxTimelineSubscriptions,
   newProjectsFolder,
   noFolderFeature,
@@ -142,6 +143,7 @@ import { SessionStore } from "./session-store.ts";
 import { SessionWorktrees } from "./session-worktrees.ts";
 import { MergeArchive } from "./merge-archive.ts";
 import { WorktreeCleanup } from "./worktree-cleanup.ts";
+import { WorktreeDeletion } from "./worktree-deletion.ts";
 import { CleanupChecks } from "./cleanup-check.ts";
 import { scheduled } from "./schedules/delivery.ts";
 import { WebhookWay } from "./webhooks/way/index.ts";
@@ -772,12 +774,16 @@ function serverHandlers(
       run: (params) => sessionWorktrees.move(params, "after-turn"),
     },
     limits,
-    limitSettings: () => settings.values,
+    limitSettings: (session) => missions.limitSettings(session, settings.values),
     computerName: () => parts.machine.shown.name,
     linkedName: (id) => linkedWork.computers.nameOf?.(id),
     titleWriter: () => settings.values.titleWriter,
     titleApi,
     writerChecks: checks,
+    agentReady: async (adapter) => {
+      refuseTurnedOff(adapter.id);
+      return checks.get(adapter);
+    },
     answerScope: () => settings.values.agentAnswerScope,
     subagentSettings: () => settings.values,
     promptSuggestions: () => settings.values.promptSuggestions ?? true,
@@ -833,12 +839,18 @@ function serverHandlers(
     beforePullChange: (id) => missions.beforePullChange(id),
     brief: (id, isNew) => missions.brief(id, isNew),
     forgetBrief: (id) => missions.forgetBrief(id),
+    names: (id, text) => missions.names(id, text),
+    aside: (id, message) => missions.aside(id, message),
     cancelReopening: (id) => missions.cancelReopening(id),
     finishNews: (id, done) => missions.finishNews(id, done),
     toldTurn: (id) => missions.toldTurn(id),
     leaving: (id, from, returns) => missions.leaving(id, from, returns),
     asked: (id, by) => missions.asked(id, by),
     named: (id, title) => missions.named(id, title),
+    pause: {
+      of: (id) => missions.pauseHook.of(id),
+      refuse: (id) => missions.pauseHook.refuse(id),
+    },
     archived: (id) => {
       browser.withdraw(id);
       forwards.cancel(id);
@@ -846,6 +858,7 @@ function serverHandlers(
     },
     agentChanged: (id) => browser.withdraw(id),
     modeChanged: (id) => browser.withdrawControl(id),
+    modelLine: (...change) => missions.modelLine(...change),
     jobSecretGiven: (id) => jobs.secretGiven(id),
     archiveJobs: (id) => jobs.archive(id),
     quickReplies: () => sideChats?.quick,
@@ -1191,6 +1204,22 @@ function serverHandlers(
   });
   sessions.onMerged = () => mergeArchive.changed();
   parts.onStop(async () => mergeArchive.close());
+  const cleanupChecks = new CleanupChecks({
+    clock: sessionClock,
+    runGit,
+    targets: gitTargets,
+    sessions,
+  });
+  const worktreeDeletion = new WorktreeDeletion({
+    clock: sessionClock,
+    sessions,
+    store: new SessionStore(parts.db),
+    sessionWorktrees,
+    worktrees,
+    checks: cleanupChecks,
+    log: parts.log,
+  });
+  parts.onStop(() => worktreeDeletion.close());
   const cleanup = new WorktreeCleanup({
     cleanPrivateFolders: () =>
       cleanPrivateFolders(
@@ -1205,7 +1234,7 @@ function serverHandlers(
     terminals,
     sessionWorktrees,
     worktrees,
-    checks: new CleanupChecks({ clock: sessionClock, runGit, targets: gitTargets, sessions }),
+    checks: cleanupChecks,
     pullRequests,
     settings: () => settings.values,
     log: parts.log,
@@ -1296,6 +1325,7 @@ function serverHandlers(
     log: parts.log,
     fail: parts.fail,
     project: (id) => projects.get(id),
+    goneProject: (id) => projects.removed(id),
     check: checkStart,
     start,
     send,
@@ -1304,7 +1334,28 @@ function serverHandlers(
     answered: (session, request) => notifications.answered(session, request),
     quieted: (mission) => notifications.quiet(mission),
     library: { dataDir: parts.dataDir, uid: parts.uid, attachments, ...options.library },
+    projects,
+    undoStart: async (session) => {
+      if (sessions.conversation().session(session).data.worktree) await undoWorktree(session);
+      await sessions.archive({ session, archived: true });
+      const { project: _, ...deleted } = sessions.deleteArchived(session);
+      search.refresh();
+      removals.removeFiles(deleted);
+    },
   });
+  async function undoWorktree(session: string) {
+    try {
+      const { project, worktree } = sessions.worktreeOf(session, "refused");
+      const { fingerprint } = await worktrees.check(project, worktree);
+      await sessionWorktrees.removeChecked(session, worktree.id, {
+        fingerprint,
+        deleteUnpushed: true,
+      });
+    } catch (error) {
+      if (!(error instanceof MethodError)) throw error;
+      parts.log(`Could not remove the worktree of the session ${session}: ${error.code}`);
+    }
+  }
   sessions.onStandingChanged = (id) => missions.standingChanged(id);
   const screenshots = new Screenshots({
     dataDir: parts.dataDir,
@@ -1314,7 +1365,10 @@ function serverHandlers(
     fail: parts.fail,
   });
   const removals = new ProjectRemovals({
-    removed: (project) => webhooks.removed(project),
+    removed: (project) => {
+      webhooks.removed(project);
+      missions.folderChanged(project);
+    },
     db: parts.db,
     projects,
     sessions,
@@ -1352,6 +1406,8 @@ function serverHandlers(
     shell,
     environment: () => environments.get(),
     folder: (target) => gitTargets.workingFolder(target),
+    refusePaused: (session) => missions.pauseHook.refuse(session),
+    threads: missions.scheduled,
     scope: () => {
       const systemdRun = unitStarter({
         serviceManager: options.serviceManager ?? false,
@@ -1362,6 +1418,7 @@ function serverHandlers(
     start,
     send,
   });
+  missions.onRoom = () => schedules.roomChanged();
   settings.load();
   record.describe({ "whaleshark.server.id": readServerId(parts.db) });
   const receiver = new RecordReceiver({ record, dataDir: parts.dataDir, log: parts.log });
@@ -1951,11 +2008,20 @@ function serverHandlers(
     "sessions.keep": (params) => sessions.keep(params),
     "sessions.snooze": (params) => sessions.snooze(params),
     "sessions.goOn": (params) => sessions.goOn(params),
-    "sessions.privateFiles": ({ session }) => {
+    "sessions.privateFiles": async ({ session }, call) => {
       const id = sessions.archivedProject(session);
-      return privateFiles(parts.db, privateProject(parts.dataDir, projects.get(id)));
+      const files = await privateFiles(parts.db, privateProject(parts.dataDir, projects.get(id)));
+      if (!call.features?.includes(deleteSessionWorktreeFeature)) return files;
+      return { ...files, worktree: await worktreeDeletion.offer(session) };
     },
-    "sessions.delete": async ({ session, deleteFiles }, call) => {
+    "sessions.delete": async ({ session, deleteFiles, removeWorktree }, call) => {
+      if (removeWorktree !== undefined && deleteFiles)
+        throw new MethodError(
+          errorCode.invalidParams,
+          "A session with a worktree has no private files to delete.",
+        );
+      const clearWorktree =
+        removeWorktree === undefined ? undefined : worktreeDeletion.accept(session, removeWorktree);
       await terminals.settled();
       await folderFiles?.settled(session);
       if (terminals.opening(session) || terminals.list({ session }).length)
@@ -1973,7 +2039,9 @@ function serverHandlers(
       search.refresh();
       removals.removeFiles(deleted);
       await release?.();
+      const keptWorktree = await clearWorktree?.();
       const place = privateProject(parts.dataDir, projects.get(project));
+      let keptPath: string | undefined;
       if (place) {
         if (
           await sessions.whileClearingFolder(project, () =>
@@ -1981,9 +2049,9 @@ function serverHandlers(
           )
         )
           await removals.remove(project, 0);
-        else if (call.features?.includes(privateFilesFeature)) return { keptPath: place.path };
+        else if (call.features?.includes(privateFilesFeature)) keptPath = place.path;
       }
-      return {};
+      return { ...(keptPath && { keptPath }), ...(keptWorktree && { keptWorktree }) };
     },
     "sessions.archive": async (params) => {
       missions.checkArchive(params);
@@ -2279,9 +2347,15 @@ function serverHandlers(
     "missions.threads": (params) => missions.threads(params),
     "missions.usage": (params) => missions.usage(params, settings.values.priceOverrides),
     "missions.changeThread": (params) => missions.changeThread(params),
+    "missions.startThreads": (params) => missions.startThreads(params),
+    "missions.changeTask": (params) => missions.changeTask(params),
+    "missions.undoRules": (params) => missions.undoRules(params),
     "missions.archive": (params) => missions.archive(params),
     "missions.answer": (params) => missions.answer(params),
     "missions.keepDecision": (params) => missions.keepDecision(params),
+    "missions.pause": (params) => missions.pause(params),
+    "missions.goOn": (params) => missions.goOn(params),
+    "missions.tellNews": (params) => missions.tellNews(params),
     "missions.seen": (params) => missions.seen(params),
     "missions.readFile": (params) => missions.readFile(params),
     "missions.writeFile": (params) => missions.changeFile(params),

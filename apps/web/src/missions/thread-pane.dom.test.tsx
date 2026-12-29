@@ -171,7 +171,7 @@ describe("the tabs", () => {
     await user.click(row("laptop"));
     const box = await reply();
     await user.type(box, "Wait");
-    await user.click(tab(/^Rules/));
+    await user.click(tab(/^Context/));
     expect(screen.queryByRole("textbox", { name: "Reply in the thread" })).toBeNull();
     expect(view()).toEqual(threadPlace("laptop"));
     await user.click(tab(/^Threads/));
@@ -185,8 +185,8 @@ describe("the tabs", () => {
   test("a second press on another tab leaves the thread open behind it", async () => {
     const { user } = await open();
     await user.click(row("laptop"));
-    await user.dblClick(tab(/^Rules/));
-    expect(tab(/^Rules/).getAttribute("aria-selected")).toBe("true");
+    await user.dblClick(tab(/^Context/));
+    expect(tab(/^Context/).getAttribute("aria-selected")).toBe("true");
     expect(view()).toEqual(threadPlace("laptop"));
     await user.click(tab(/^Threads/));
     expect(await reply()).toBeTruthy();
@@ -195,7 +195,7 @@ describe("the tabs", () => {
   test("the thread that is opened again shows from behind another tab and a closed pane", async () => {
     const { user, source } = await open();
     await user.click(row("laptop"));
-    await user.click(tab(/^Rules/));
+    await user.click(tab(/^Context/));
     act(() => showSession(source, "laptop"));
     expect(await reply()).toBeTruthy();
     await user.click(button(/^Project pane/));
@@ -302,7 +302,7 @@ describe("the thread is visible", () => {
   test.each<[string, (user: Awaited<ReturnType<typeof open>>["user"]) => unknown, () => unknown]>([
     [
       "behind another tab",
-      (user) => user.click(tab(/^Rules/)),
+      (user) => user.click(tab(/^Context/)),
       () => fireEvent.click(tab(/^Threads/)),
     ],
     [
@@ -472,8 +472,8 @@ describe("the command between the chat and the thread", () => {
     await waitFor(() => expect(focused()).toBe(chatBox()));
     await user.keyboard(switchKeys);
     await waitFor(() => expect(focused()).toBe(box));
-    act(() => tab(/^Rules/).focus());
-    await user.click(tab(/^Rules/));
+    act(() => tab(/^Context/).focus());
+    await user.click(tab(/^Context/));
     await user.keyboard(switchKeys);
     await waitFor(() => expect(focused()).toBe(screen.getByLabelText("Reply in the thread")));
   });

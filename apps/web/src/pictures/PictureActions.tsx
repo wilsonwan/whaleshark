@@ -3,7 +3,8 @@ import { CopyButton } from "../ui/CopyButton";
 import { IconButton } from "../ui/IconButton";
 import { pictureBlob, savePicture } from "./save";
 
-async function png(url: string) {
+/** The picture of a `data:` URL as a PNG file. */
+export async function png(url: string) {
   if (url.startsWith("data:image/png;")) return pictureBlob(url);
   const image = new Image();
   image.src = url;

@@ -82,7 +82,7 @@ test("a server without looks gets only an icon", async () => {
   await user.click(popover().getByRole("button", { name: "Reset" }));
   expect(call).toHaveBeenCalledWith("missions.update", { id: missionId, icon: "" });
   await waitFor(async () => expect((await read()).icon).toBe(""));
-  const field = popover().getByRole("textbox", { name: "Icon" });
-  await user.type(field, "🚀");
-  expect((await read()).icon).toBe("🚀");
+  await user.type(popover().getByRole("textbox", { name: "Search icons" }), "🚀");
+  await user.click(popover().getByRole("button", { name: "🚀, your own emoji" }));
+  await waitFor(async () => expect((await read()).icon).toBe("🚀"));
 });

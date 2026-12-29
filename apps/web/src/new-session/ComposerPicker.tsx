@@ -137,6 +137,10 @@ interface Props {
   arrow?: boolean;
   /** Looks like the other controls of a settings row. */
   filled?: boolean;
+  /** Offers the models of its agent alone, without a session behind it. */
+  keepsAgent?: boolean;
+  /** Called when one of its lists opens or closes. */
+  onOpenChange?: (open: boolean) => void;
   fast?: boolean;
   ultracode?: boolean;
   toggleUltracode?: () => void;
@@ -203,6 +207,8 @@ export function ComposerPicker({
   label,
   arrow = false,
   filled = false,
+  keepsAgent = false,
+  onOpenChange,
   fast: selectedFast,
   ultracode = false,
   toggleUltracode,
@@ -223,6 +229,16 @@ export function ComposerPicker({
   } = useModelFavorites(source);
   const [active, setActive] = useState<PickerChoice | null>(null);
   const opened = active === "model";
+  const isAnyOpen = active !== null;
+  const tell = useRef(onOpenChange);
+  useLayoutEffect(() => {
+    tell.current = onOpenChange;
+  });
+  useEffect(() => {
+    if (!isAnyOpen) return;
+    tell.current?.(true);
+    return () => tell.current?.(false);
+  }, [isAnyOpen]);
   const [wasOpen, setWasOpen] = useState(false);
   /** Undefined until it is known whether a favorite can be chosen. It then holds until closing. */
   const [view, setView] = useState<"favorites" | "agent">();
@@ -261,7 +277,9 @@ export function ComposerPicker({
   const displayTitle = writerName ? `${writerName} · ${title}` : title;
   const providers = modelProviders(models);
   const provider = current && providers.get(current.id);
-  const listedFavorites = favorites.filter((item) => !controls || item.agent === agent?.id);
+  const listedFavorites = favorites.filter(
+    (item) => (!controls && !keepsAgent) || item.agent === agent?.id,
+  );
   /** Undefined while the models of the agent in use, which decide it, are being read. */
   function canChoose(item: ModelRow): boolean | undefined {
     const owner = agents.find((candidate) => candidate.id === item.agent);
@@ -322,15 +340,16 @@ export function ComposerPicker({
   const searching = query.trim() !== "";
   const found = searchModels(items, query);
   const beyond = opened && stars && searching && !found.length;
-  const others = controls
-    ? []
-    : agents.filter(
-        (item) =>
-          item !== agent &&
-          item.capabilities.models &&
-          canRun(item) &&
-          !isOff(choices?.agentPreferences, item.id),
-      );
+  const others =
+    controls || keepsAgent
+      ? []
+      : agents.filter(
+          (item) =>
+            item !== agent &&
+            item.capabilities.models &&
+            canRun(item) &&
+            !isOff(choices?.agentPreferences, item.id),
+        );
   useRefreshModelLists(
     source,
     others.map((item) => item.id),
@@ -619,7 +638,7 @@ export function ComposerPicker({
                     Model by API key
                   </button>
                 )}
-                {agents.map((item) => (
+                {(keepsAgent ? agents.filter((item) => item === agent) : agents).map((item) => (
                   <button
                     key={item.id}
                     className={writer ? cx(rowButton, "flex-none!") : cx(iconButton, inUseMark)}

@@ -1,10 +1,12 @@
 import { useMemo, type CSSProperties, type ReactNode } from "react";
 import { composerColumn } from "../composer";
 import type { View } from "../history";
-import { useSessionReference, type Session } from "../sessions";
+import { useSessionReference, useSource, type Session } from "../sessions";
 import { PageHeader } from "../shell";
 import { ArchivedBar } from "./ArchivedBar";
 import { tintOf } from "./looks";
+import { PausedBar } from "./PausedBar";
+import { PauseLock } from "./PauseLock";
 import { useMission, useSessionsOf } from "./use";
 
 /** The chat with the coordinator of a project. */
@@ -17,6 +19,7 @@ export function MissionView({
   chat: (coordinator: Session, inPlaceOfComposer: ReactNode) => ReactNode;
 }) {
   const shown = useMission(view.id);
+  const isComing = useSource().missions?.isComing(view.id);
   const sessions = useSessionsOf(view.machine);
   const session = shown?.row.data.session ?? null;
   useSessionReference(session === null ? null : sessions.whole(session));
@@ -26,6 +29,7 @@ export function MissionView({
     () => (isArchived ? <ArchivedBar machine={machine} id={id} /> : undefined),
     [isArchived, machine, id],
   );
+  if (!shown && isComing) return null;
   if (!shown)
     return <p className="p-5 text-muted">This project is not here. Its computer may be away.</p>;
   const coordinator = sessions.get(session);
@@ -45,7 +49,13 @@ export function MissionView({
           <p className="min-h-0 flex-1 p-5 text-muted">
             {session === null ? "The coordinator has not started yet." : "Loading the chat…"}
           </p>
-          {archived && <div className={`${composerColumn} pb-2`}>{archived}</div>}
+          <div className={`${composerColumn} pb-2 empty:hidden`}>
+            {archived ?? (
+              <PauseLock machine={machine} mission={id}>
+                <PausedBar />
+              </PauseLock>
+            )}
+          </div>
         </>
       )}
     </section>

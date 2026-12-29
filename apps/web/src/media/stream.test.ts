@@ -1,5 +1,6 @@
 import { mediaPageBytes } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
+import { startupDesktop } from "../desktop";
 import { stream } from "./stream";
 
 test("saving an unsupported video streams the original bytes to the browser download", async () => {
@@ -54,6 +55,34 @@ test("saving an unsupported video streams the original bytes to the browser down
     expect(folder.removeEntry).toHaveBeenCalledOnce();
   } finally {
     vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("the desktop app saves a file that it does not play from its bytes", async () => {
+  const { media } = startupDesktop;
+  const desktop = vi.fn();
+  Object.assign(startupDesktop, { media: desktop });
+  const link = { download: "", href: "", click: vi.fn() };
+  vi.stubGlobal("document", { createElement: () => link });
+  vi.stubGlobal("location", new URL("file:///app/index.html"));
+  try {
+    const original = Uint8Array.from({ length: mediaPageBytes + 3 }, (_, i) => i % 251);
+    const info = { name: "menu.pdf", size: original.length, source: { attachment: "a" } };
+    const saved = await stream({ ...info, version: "v" }, "remote", 1, async (offset, length) =>
+      original.slice(offset, offset + length),
+    );
+    expect(await saved.save()).toBe(true);
+    expect(link.download).toBe("menu.pdf");
+    expect(await (await fetch(link.href)).bytes()).toEqual(original);
+    const lost = await stream({ ...info, version: "v" }, "remote", 1, async () => {
+      throw new Error("The connection was lost.");
+    });
+    expect(await lost.save()).toBe(false);
+    expect(link.click).toHaveBeenCalledOnce();
+    expect(desktop).not.toHaveBeenCalled();
+  } finally {
+    Object.assign(startupDesktop, { media });
     vi.unstubAllGlobals();
   }
 });

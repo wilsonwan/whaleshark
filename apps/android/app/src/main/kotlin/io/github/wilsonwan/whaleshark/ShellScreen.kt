@@ -259,9 +259,11 @@ internal fun ShellScreen(shell: Shell) {
         else if (uncovered && currentMachine != null)
             session?.let { NoticeDestination(currentMachine.entry.id, it) }
         else null
-    DisposableEffect(watch, screen) {
-        watch?.screen(screen)
-        onDispose { watch?.screen(null) }
+    val chat = source?.cards?.chat?.takeIf { uncovered && it.chat == session }
+    val screens = setOfNotNull(screen) + chat?.requestsOnScreen().orEmpty()
+    DisposableEffect(watch, screens, chat) {
+        watch?.screen(*screens.toTypedArray()) { chat?.brings(it) == true }
+        onDispose { watch?.screen() }
     }
     fun leaveLinks() = machines?.forEach { it.sessions?.links?.close() }
     fun openLink(machine: Machine, link: LinkVisit) {
@@ -990,14 +992,21 @@ internal fun ShellScreen(shell: Shell) {
                     var creating by remember { mutableStateOf<AutomationStart?>(null) }
                     val home: @Composable (Frame) -> Unit = { homeFrame ->
                         val showing = archived
+                        val closingLine = @Composable { ClosingLine { show(WHY_CLOSED) } }
                         if (gettingStarted)
-                            GettingStarted(all, activity?.let { startNotices(it) }, !wide) {
-                                page,
-                                connection ->
-                                show(page, connection = connection)
+                            Column {
+                                ListNotices(closingLine)
+                                GettingStarted(all, activity?.let { startNotices(it) }, !wide) {
+                                    page,
+                                    connection ->
+                                    show(page, connection = connection)
+                                }
                             }
                         else if (all.isEmpty())
-                            TabPage(homeFrame) { StartScreen({ show("add") }, { show("scan") }) }
+                            TabPage(homeFrame) {
+                                ListNotices(closingLine)
+                                StartScreen({ show("add") }, { show("scan") })
+                            }
                         else if (showing?.sessions != null)
                             key(showing.sessions) {
                                 ArchivePane(
@@ -1070,6 +1079,7 @@ internal fun ShellScreen(shell: Shell) {
                                 ),
                                 opening = pending != null,
                                 notice = {
+                                    closingLine()
                                     MeetingNotices(all)
                                     for (added in all) key(added.entry.id) {
                                         added.sessions?.let {
@@ -1563,7 +1573,9 @@ internal fun ShellScreen(shell: Shell) {
                                         back.takeIf { !wide || !inSettings || pages.size > 2 },
                                         ::compose,
                                         ::openSession,
-                                    )
+                                    ) {
+                                        pages = pages + WHY_CLOSED
+                                    }
                                 },
                                 { id ->
                                     all.find { it.entry.id == id }
@@ -2272,6 +2284,7 @@ private fun SettingsPage(
         "about" -> AboutPage(machines, back, open)
         NOTES -> WhatsNewPage(leave)
         REPORT -> ReportPage(machines, leave)
+        WHY_CLOSED -> ClosingPage(leave, open)
         LICENCES -> LicencesPage(leave, open)
         "lock" -> AppLockScreen(back)
         "storage" -> StoragePage(shell, machines, back)

@@ -41,8 +41,16 @@ const time = z.discriminatedUnion("kind", [
 ]);
 
 const trigger = z.discriminatedUnion("kind", [z.object({ kind: z.literal("time"), time })]);
+/** How a message reaches a session that has one already. Absent is the same as `queue`. */
+export const scheduleDeliverySchema = z.enum(["queue", "steer", "fresh"]);
+export type ScheduleDelivery = z.output<typeof scheduleDeliverySchema>;
+export const scheduleDeliveryFeature = "schedule-delivery";
 const target = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("self"), session: entityIdSchema }),
+  z.object({
+    kind: z.literal("self"),
+    session: entityIdSchema,
+    delivery: scheduleDeliverySchema.optional(),
+  }),
   sessionsStartParamsSchema
     .extend({
       kind: z.literal("new"),

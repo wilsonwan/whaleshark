@@ -1,4 +1,5 @@
 import {
+  scheduleDeliveryFeature,
   scheduleIdSchema,
   type Entity,
   type Params,
@@ -43,6 +44,7 @@ export function createSchedules(request: Request, sample = false) {
   let rows = new Map<string, Row>();
   let connection: number | undefined;
   let old = false;
+  let deliveries = false;
   let generation = 0;
   const listeners = new Set<() => void>();
   const pending = new Set<string>();
@@ -56,6 +58,8 @@ export function createSchedules(request: Request, sample = false) {
     rows,
     connection,
     old,
+    /** Whether a message can join the running turn or go to a fresh agent, as last heard. */
+    deliveries,
     generation,
     notice,
     pending: new Set(pending),
@@ -110,6 +114,9 @@ export function createSchedules(request: Request, sample = false) {
       status.source === "server" &&
       status.state.state === "connected" &&
       !status.state.features.includes("schedule-checks");
+    if (status.source === "sample") deliveries = true;
+    else if (status.state.state === "connected")
+      deliveries = status.state.features.includes(scheduleDeliveryFeature);
     publish();
   }
   function apply(entities: readonly Entity[], reset = false) {

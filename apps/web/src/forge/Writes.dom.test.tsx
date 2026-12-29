@@ -3,6 +3,7 @@ import { act, fireEvent, screen, waitFor, within, render } from "@testing-librar
 import { beforeEach, expect, test, vi, describe } from "vite-plus/test";
 import { commandById, runCommand } from "../commands/registry";
 import { currentView, getHistory, goBack, goForward, showView } from "../history/history";
+import { writeSavedSetting } from "../saved-settings";
 import { createMockSource } from "../sessions/mock";
 import { failed, ok, type Outcome } from "../sessions";
 import { closePalette, openPalette } from "../shell/overlays";
@@ -131,6 +132,23 @@ describe("issue and run writes", () => {
     await press("New issue");
     expect(field("Title").value).toBe("");
     expect(send).toHaveBeenCalledTimes(1);
+  });
+  test("the key of the Forge opens it from anywhere, and that of New issue works only there and ends in the first field", async () => {
+    writeSavedSetting("keyboard.shortcuts", { "forge.issues": "Alt+J", "forge.newIssue": "Alt+K" });
+    setup();
+    const keyDown = async (key: string) => {
+      await act(async () => {
+        fireEvent.keyDown(document.activeElement!, { key, altKey: true });
+      });
+    };
+    await keyDown("j");
+    await waitFor(() => expect(region().contains(document.activeElement)).toBe(true));
+    act(() => screen.getByRole("button", { name: "Bots" }).focus());
+    await keyDown("k");
+    expect(within(region()).queryByLabelText("Title")).toBeNull();
+    act(() => row(2).focus());
+    await keyDown("k");
+    await waitFor(() => expect(document.activeElement).toBe(field("Title")));
   });
   test("a cut issue allows a title-only edit, a conflict requires explicit comparison", async () => {
     const forge = await open(1);

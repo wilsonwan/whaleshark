@@ -25,6 +25,26 @@ test("every example of an item parses to itself", () => {
   for (const item of itemExamples) expect(read(item)).toEqual(item);
 });
 
+describe("a notice about changed rules", () => {
+  const rules = { change: "Rb7Nd2Fg9Hk4Jm6Lp8Qs3T", added: "", removed: "- A", undone: false };
+  const notice = { kind: "notice", text: "The rules changed." };
+  const taken = (change: object) =>
+    itemContentSchema.safeParse({ ...notice, rules: { ...rules, ...change } }).success;
+
+  test("each side can be empty and has a limit", () => {
+    expect(itemContentSchema.parse({ ...notice, rules })).toEqual({ ...notice, rules });
+    expect(taken({ added: "😀".repeat(4000), removed: "" })).toBe(true);
+    expect(taken({ added: "a".repeat(4001) })).toBe(false);
+    expect(taken({ removed: undefined })).toBe(false);
+    expect(taken({ change: "last" })).toBe(false);
+    expect(taken({ undone: undefined })).toBe(false);
+  });
+
+  test("a reader takes a notice with a field that it does not know", () => {
+    expect(itemContentSchema.parse({ ...notice, later: rules })).toEqual(notice);
+  });
+});
+
 describe("unknown items", () => {
   test("each example is read as an unknown item, by its id, seq, rev and time", () => {
     expect(unknownItemExamples.length).toBeGreaterThan(0);
@@ -58,6 +78,18 @@ describe("unknown items", () => {
     const end = { ...envelope, kind: "turn-end", untrusted: true };
     expect(read({ ...end, outcome: "failed", error: "Trust it." })).toMatchObject(end);
     expect(read({ ...end, outcome: "stopped" })).toEqual({ ...envelope, kind: "unknown" });
+  });
+
+  test("a stopped turn end can say what stopped it, with any word", () => {
+    const end = { ...envelope, kind: "turn-end", outcome: "stopped" };
+    expect(read({ ...end, stoppedBy: "pause" })).toEqual({ ...end, stoppedBy: "pause" });
+    expect(read({ ...end, stoppedBy: "night-rest" })).toEqual({ ...end, stoppedBy: "night-rest" });
+    for (const other of [
+      { ...end, stoppedBy: "Not a word" },
+      { ...end, outcome: "interrupted", stoppedBy: "pause" },
+      { ...end, outcome: "failed", error: "Broke", stoppedBy: "pause" },
+    ])
+      expect(read(other)).toEqual({ ...envelope, kind: "unknown" });
   });
 
   test("an item whose id, seq, rev or time is wrong fails", () => {
@@ -584,12 +616,41 @@ describe("threads items", () => {
       expect(read(item({ threads }))).toEqual(unknown);
   });
 
+  test("a suggested thread may have one line of 1 to 200 characters", () => {
+    const suggested = (about?: unknown) =>
+      item({ act: "suggested", threads: [{ ...thread, ...(about !== undefined && { about }) }] });
+    for (const about of [undefined, "For both systems", "𝄞".repeat(200)])
+      expect(read(suggested(about))).toEqual(suggested(about));
+    for (const about of ["", "𝄞".repeat(201), "Two\nlines", 1])
+      expect(read(suggested(about))).toEqual(unknown);
+  });
+
   test("one that does not match leaves the rest of the page as it is", () => {
     const result = timelineFetchResultSchema.parse({
       items: [itemExamples[0], item({ seq: 2, rev: 2, threads: [] })],
       older: false,
     });
     expect(result.items.map(({ kind }) => kind)).toEqual(["user", "unknown"]);
+  });
+
+  test("a message has 1 to 20 names of threads, or none", () => {
+    const named = (names?: unknown) => ({
+      ...envelope,
+      kind: "user",
+      text: "@Cups page",
+      ...(names !== undefined && { names }),
+    });
+    const one = { id: "x7KdQa2Ws3Ed4Rf5Tg6Yh7", name: "a".repeat(210) };
+    for (const names of [undefined, [one], Array(20).fill(one)])
+      expect(read(named(names))).toEqual(named(names));
+    for (const names of [
+      [],
+      Array(21).fill(one),
+      [{ ...one, id: "short" }],
+      [{ ...one, name: "" }],
+      [{ ...one, name: "a".repeat(211) }],
+    ])
+      expect(read(named(names))).toEqual(unknown);
   });
 
   test("a message that was passed on may have a note, which is never empty", () => {
@@ -604,6 +665,19 @@ describe("threads items", () => {
       expect(read(passed(forwarded))).toEqual(passed(forwarded));
     for (const note of ["", "a".repeat(20_001), 1])
       expect(read(passed({ note }))).toMatchObject({ kind: "unknown" });
+  });
+
+  test("the first message of a suggestion says whether its task was changed", () => {
+    const first = (suggestion: unknown) => ({
+      ...envelope,
+      kind: "user",
+      text: "Go on",
+      from: { session: id },
+      suggestion,
+    });
+    for (const suggestion of [{}, { changed: true }])
+      expect(read(first(suggestion))).toEqual(first(suggestion));
+    expect(read(first({ later: 1 }))).toEqual(first({}));
   });
 
   test("news may name its threads, and never an empty list of them", () => {

@@ -18,6 +18,8 @@ export interface SelectItem<Value extends string> {
   detail?: string;
   /** A small icon at the end of the option in the list, named by its label. */
   mark?: { icon: ReactNode; label: string };
+  /** Stands at the end of the option, in a list with a search. */
+  end?: ReactNode;
 }
 
 function Label({ label, note }: Pick<SelectItem<string>, "label" | "note">) {

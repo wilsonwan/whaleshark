@@ -7,11 +7,13 @@ import {
   type MissionAsk,
   type MissionDecision,
   type MissionPart,
+  type MissionRulesChange,
   type MissionThread,
   type Params,
   type Result,
 } from "@whaleshark/protocol";
 import type { RequestOutcome } from "../desktop";
+import { isLibraryMethod, mockLibraries, type MockFile, type Refusal } from "./mock-library";
 import { createMissions, type MissionDetail, type MissionMethod } from "./mission-store";
 
 export interface MockMission {
@@ -25,19 +27,72 @@ export interface MockMission {
   turnedDown?: Readonly<Record<string, number>>;
   /** The parts that the person resolved, and not the coordinator. */
   resolvedByPerson?: readonly string[];
+  /** What the project keeps for its threads. */
+  library?: readonly MockFile[];
+  /** The threads that the person started and that have no session yet, in their order. */
+  queued?: readonly string[];
   /** Names the threads as a server does that knows them, each with what differs from its part. */
   named?: Readonly<Record<string, Partial<MissionThread>>>;
+  cutOff?: string[];
+  newsWaiting?: number;
+  /** The rules before and after each change that the coordinator made to them. */
+  ruleChanges?: Readonly<Record<string, { before: string; after: string }>>;
+}
+
+/** Reads the line about a change of the rules in the chat with a coordinator, and writes it anew. */
+export interface RuleLines {
+  find: (session: string | null, change: string) => MissionRulesChange | undefined;
+  markUndone: (session: string | null, change: string) => void;
 }
 
 const plannedParts = ({ parts = [], turnedDown = {} }: MockMission) =>
   parts.filter(({ id }) => turnedDown[id] === undefined);
+
+function startThreads(
+  { parts = [], queued = [], turnedDown = {} }: MockMission,
+  { threads }: Params<"missions.startThreads">,
+): "not_found" | Partial<MockMission> {
+  const named = threads.map((id) => parts.find((part) => part.id === id));
+  if (named.some((part) => !part)) return "not_found";
+  const fresh = named.flatMap((part) =>
+    part!.session === null && part!.state !== "done" ? [part!.id] : [],
+  );
+  return {
+    queued: [...new Set([...queued, ...fresh])],
+    turnedDown: Object.fromEntries(
+      Object.entries(turnedDown).filter(([id]) => !threads.includes(id)),
+    ),
+  };
+}
+
+function changeTask(
+  { parts = [], queued = [], turnedDown = {} }: MockMission,
+  { thread, task, ifUnchanged }: Params<"missions.changeTask">,
+  now: number,
+): "not_found" | "not_allowed" | "conflict" | Partial<MockMission> {
+  const part = parts.find(({ id }) => id === thread);
+  if (!part) return "not_found";
+  const isSuggested =
+    part.session === null &&
+    part.state !== "done" &&
+    !queued.includes(thread) &&
+    turnedDown[thread] === undefined;
+  if (!isSuggested) return "not_allowed";
+  if (part.detail === task) return {};
+  if (ifUnchanged !== undefined && ifUnchanged !== part.detail) return "conflict";
+  return {
+    parts: parts.map((other) =>
+      other === part ? { ...part, detail: task, updatedAt: now } : other,
+    ),
+  };
+}
 
 function changeThread(
   one: MockMission,
   { thread, resolved, dismissed }: Params<"missions.changeThread">,
   now: number,
 ): "not_found" | "not_allowed" | Partial<MockMission> {
-  const { parts = [], turnedDown = {}, resolvedByPerson = [] } = one;
+  const { parts = [], turnedDown = {}, resolvedByPerson = [], queued = [] } = one;
   const part = parts.find(({ id }) => id === thread);
   if (!part) return "not_found";
   const isDone = part.state === "done";
@@ -54,15 +109,19 @@ function changeThread(
   const { [thread]: at, ...others } = turnedDown;
   if (dismissed === (at !== undefined)) return {};
   if (dismissed && (isDone || part.session !== null)) return "not_allowed";
-  return { turnedDown: dismissed ? { ...others, [thread]: now } : others };
+  return {
+    turnedDown: dismissed ? { ...others, [thread]: now } : others,
+    queued: queued.filter((id) => id !== thread),
+  };
 }
 
 function threadOf(
-  { mission, turnedDown = {}, resolvedByPerson = [] }: MockMission,
+  { mission, turnedDown = {}, resolvedByPerson = [], queued = [] }: MockMission,
   part: MissionPart,
 ): MissionThread {
   const isDone = part.state === "done";
   const turnedDownAt = turnedDown[part.id];
+  const isQueued = queued.includes(part.id);
   return {
     mission: mission.id,
     title: part.title,
@@ -70,13 +129,16 @@ function threadOf(
       ? "resolved"
       : turnedDownAt !== undefined
         ? "archived"
-        : part.session === null
-          ? "suggested"
-          : "idle",
+        : part.session !== null
+          ? "idle"
+          : isQueued
+            ? "queued"
+            : "suggested",
     since: turnedDownAt ?? part.updatedAt,
     session: part.session,
     about: part.session === null ? part.detail.slice(0, maxThreadAboutLength) : "",
     origin: "coordinator",
+    ...(isQueued && { suggestion: { card: null } }),
     resolvedAt: isDone ? part.updatedAt : null,
     resolvedBy: isDone ? (resolvedByPerson.includes(part.id) ? "person" : "coordinator") : null,
     createdAt: part.updatedAt,
@@ -154,9 +216,33 @@ function withStandIns(
   };
 }
 
+/** The rules without what a change did to them, or undefined when that cannot be told apart. */
+function rulesWithout(
+  rules: string,
+  { before, after }: { before: string; after: string },
+  { added, removed }: MissionRulesChange,
+): string | undefined {
+  if (rules === after) return before;
+  const lines = rules.split("\n");
+  const own = added.split("\n");
+  const starts = lines.flatMap((_, at) =>
+    own.every((line, i) => lines[at + i] === line) ? at : [],
+  );
+  if (!added || starts.length !== 1) return undefined;
+  lines.splice(starts[0]!, own.length, ...(removed ? removed.split("\n") : []));
+  return lines.join("\n");
+}
+
 /** Missions that are kept in the page, for the app without a server. */
-export function mockMissions(given: readonly MockMission[] = []) {
+export function mockMissions(
+  given: readonly MockMission[] = [],
+  /** Makes the session of a coordinator, and gives its id and the folder it works in. */
+  startCoordinator?: (mission: Mission) => { session: string; folder: string },
+  libraries = mockLibraries(),
+  ruleLines?: RuleLines,
+) {
   const held = new Map(given.map((one) => [one.mission.id, { ...one }]));
+  for (const { mission, library } of given) libraries.add(mission.id, library);
   const versions = new Map<string, number>();
   const version = (mission: Mission, name: string) =>
     versions.get(mission.id + "/" + name) ?? mission.createdAt;
@@ -179,6 +265,13 @@ export function mockMissions(given: readonly MockMission[] = []) {
         if (isStale)
           return { outcome: "error", code: "conflict", message: "The project changed elsewhere." };
       }
+      if (method === "missions.writeFile") {
+        const { id, name, ifUpdatedAt } = params as Params<"missions.writeFile">;
+        const one = held.get(id);
+        const there = one?.files?.[name] === undefined ? null : version(one.mission, name);
+        if (ifUpdatedAt !== undefined && ifUpdatedAt !== there)
+          return { outcome: "error", code: "conflict", message: "The file changed elsewhere." };
+      }
       if (method === "missions.changeThread") {
         const edit = params as Params<"missions.changeThread">;
         const one = held.get(edit.id);
@@ -190,6 +283,49 @@ export function mockMissions(given: readonly MockMission[] = []) {
           change(one, isOpening ? { state: "working", reached: null } : {}, more);
         return { outcome: "result", connection: 0, result: {} as Result<M> };
       }
+      if (isLibraryMethod(method)) {
+        const reply = answerLibrary(method, params as Params<typeof method>);
+        return "code" in reply
+          ? { outcome: "error", ...reply }
+          : { outcome: "result", connection: 0, result: reply as Result<M> };
+      }
+      const isRefused = method === "missions.goOn" || method === "missions.tellNews";
+      if (isRefused && held.get((params as { id: string }).id)?.mission.pausedAt)
+        return {
+          outcome: "error",
+          code: "project_paused",
+          message: "This project is paused. Resume it to go on.",
+        };
+      if (method === "missions.startThreads" || method === "missions.changeTask") {
+        const one = held.get((params as { id: string }).id);
+        const more = !one
+          ? "not_found"
+          : method === "missions.startThreads"
+            ? startThreads(one, params as Params<"missions.startThreads">)
+            : changeTask(one, params as Params<"missions.changeTask">, now());
+        if (typeof more === "string")
+          return { outcome: "error", code: more, message: "This thread cannot be changed." };
+        const next = { ...one!, ...more };
+        if (Object.keys(more).length) change(one!, {}, more);
+        const result =
+          method === "missions.changeTask"
+            ? {}
+            : {
+                threads: (params as Params<"missions.startThreads">).threads.map((id) => ({
+                  id,
+                  state: threadOf(
+                    next,
+                    next.parts!.find((part) => part.id === id)!,
+                  ).state,
+                })),
+              };
+        return { outcome: "result", connection: 0, result: result as Result<M> };
+      }
+      if (method === "missions.undoRules") {
+        const { id, change } = params as Params<"missions.undoRules">;
+        const failure = undoRules(id, change);
+        if (failure) return { outcome: "error", ...failure };
+      }
       const value = answer(method, params);
       return value
         ? { outcome: "result", connection: 0, result: value as Result<M> }
@@ -198,6 +334,23 @@ export function mockMissions(given: readonly MockMission[] = []) {
   );
   store.sync({ source: "sample" });
   const now = () => Date.now();
+
+  function answerLibrary(
+    method: Extract<MissionMethod, `missions.library${string}`>,
+    params: Params<typeof method>,
+  ): object | Refusal {
+    const one = held.get(params.id);
+    const library = libraries.of(params.id);
+    if (!one || !library) return { code: "not_found", message: "No such project" };
+    const isReading = method === "missions.library" || method === "missions.libraryRemoved";
+    if (!isReading && one.mission.archivedAt !== null)
+      return { code: "session_archived", message: "The project is archived." };
+    const before = library.changedAt;
+    const reply = library.answer(method, params);
+    if (library.changedAt !== before) publish(one);
+    return reply;
+  }
+  libraries.changed = (id) => publish(held.get(id)!);
 
   function publish(one: MockMission) {
     held.set(one.mission.id, one);
@@ -225,6 +378,10 @@ export function mockMissions(given: readonly MockMission[] = []) {
           createdAt,
           updatedAt,
           archivedAt,
+          library: libraries.of(id)!.state(),
+          pausedAt: one.mission.pausedAt ?? null,
+          cutOff: archivedAt === null ? (one.cutOff ?? []) : [],
+          newsWaiting: archivedAt === null ? (one.newsWaiting ?? 0) : 0,
         },
       },
       ...(one.named ? (one.parts ?? []) : []).map((part) => ({
@@ -246,19 +403,39 @@ export function mockMissions(given: readonly MockMission[] = []) {
     return { mission: next.mission };
   }
 
+  function undoRules(id: string, name: string): { code: string; message: string } | undefined {
+    const one = held.get(id);
+    const line = one && ruleLines?.find(one.mission.session, name);
+    const texts = one?.ruleChanges?.[name];
+    if (!line || !texts) return { code: "not_found", message: "No such change of the rules" };
+    if (one.mission.archivedAt !== null)
+      return { code: "session_archived", message: "The project is archived." };
+    if (line.undone) return undefined;
+    const rules = rulesWithout(one.mission.rules, texts, line);
+    if (rules === undefined)
+      return {
+        code: "conflict",
+        message: "The rules were changed again since. Change them under Rules.",
+      };
+    change(one, { rules });
+    ruleLines!.markUndone(one.mission.session, name);
+    return undefined;
+  }
+
   function answer(method: MissionMethod, params: Params<MissionMethod>): object | undefined {
     if (method === "missions.create") {
       const { mode: _, goal, folders, ...fields } = params as Params<"missions.create">;
       const standIn = [...(goal ? [] : ["goal"]), ...(folders ? [] : ["folder"])];
       const begins = held.size === 0 && standIn.length < 2;
-      const mission: Mission = {
+      const made: Mission = {
         endless: !goal,
         maxSessions: 4,
         rules: "",
         ...fields,
         goal: goal ?? fields.title,
         folders: folders ?? ["without-folder"],
-        ...(standIn.length && { standIn, opening: begins ? "begins" : "waits" }),
+        ...(standIn.length && { standIn }),
+        opening: begins ? "begins" : "waits",
         id: String(++sequence).padStart(22, "0"),
         notify: defaultMissionNotices,
         state: "working",
@@ -269,6 +446,11 @@ export function mockMissions(given: readonly MockMission[] = []) {
         updatedAt: now(),
         archivedAt: null,
       };
+      const started = startCoordinator?.(made);
+      const mission = started
+        ? { ...made, session: started.session, folders: folders ?? [started.folder] }
+        : made;
+      libraries.add(mission.id);
       publish({ mission });
       return { mission };
     }
@@ -289,6 +471,8 @@ export function mockMissions(given: readonly MockMission[] = []) {
           files: names,
         } satisfies MissionDetail;
       }
+      case "missions.undoRules":
+        return { mission: one.mission };
       case "missions.threads":
         return threadsOf(one, params as Params<"missions.threads">);
       case "missions.usage":
@@ -301,6 +485,20 @@ export function mockMissions(given: readonly MockMission[] = []) {
         const { archived } = params as Params<"missions.archive">;
         return change(one, { archivedAt: archived ? now() : null });
       }
+      case "missions.pause": {
+        const { paused } = params as Params<"missions.pause">;
+        if (paused === !!one.mission.pausedAt) return { mission: one.mission };
+        return change(one, { pausedAt: paused ? now() : null });
+      }
+      case "missions.goOn": {
+        const { sessions } = params as Params<"missions.goOn">;
+        const cutOff = one.cutOff?.filter((id) => sessions && !sessions.includes(id));
+        publish({ ...one, cutOff });
+        return {};
+      }
+      case "missions.tellNews":
+        publish({ ...one, newsWaiting: 0 });
+        return {};
       case "missions.answer": {
         const { ask } = params as Params<"missions.answer">;
         const asks = one.asks?.filter(({ id }) => id !== ask);

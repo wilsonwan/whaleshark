@@ -7,7 +7,7 @@ import { BuildCard } from "../devices";
 import { Revealed } from "../ui/Revealed";
 import { VisualItem } from "../pages/VisualItem";
 import { notesIn, ProofCard, SentNotes } from "../proofs";
-import { ReplyText, SentFiles } from "../pictures";
+import { ReplyText, SentFiles, ThreadLinks } from "../pictures";
 import {
   CircleAlert,
   CirclePause,
@@ -25,7 +25,7 @@ import { MessageMenu } from "../going-back";
 import { ReadAloudButton } from "../read-aloud";
 import { cx } from "../ui/classes";
 import {
-  outcomeLabels,
+  outcomeLabel,
   type AgentMessage,
   type PageItem,
   type TimelineItem,
@@ -36,7 +36,7 @@ import {
 import { PassedOn } from "./PassedOn";
 import { FailedEnd, LimitEnd } from "./FailedEnd";
 import { offerPrompt, sourceOf } from "../composer";
-import { FirstThreads, type ThreadNote } from "../missions";
+import { FirstThreads, RulesLine, type ThreadNote } from "../missions";
 import { MoveLine } from "../session-move";
 import { AgentSwitchLine } from "./AgentSwitchLine";
 import { AskContext, QuoteAction } from "./selection";
@@ -46,7 +46,7 @@ import { NewsLine, NewsText } from "./NewsLine";
 import { notesOf } from "./thread-notes";
 import { LineAbove, ThreadLines } from "./ThreadLines";
 import { CompactionLine } from "./CompactionLine";
-import { CoordinatorContext, CoordinatorMessage } from "./CoordinatorMessage";
+import { CoordinatorContext, CoordinatorMessage, suggestionWords } from "./CoordinatorMessage";
 import { FileActivity } from "./EditCards";
 import { fullTime, messageTime } from "./time";
 import { RequestLine } from "./RequestLine";
@@ -65,7 +65,8 @@ function watchLabel(id?: string) {
 
 function SentMessage({ item }: { item: UserMessage }) {
   const action = useContext(QuoteAction);
-  const { text, quotes } = item;
+  const { text, quotes, names } = item;
+  const named = { names, ThreadLink: useContext(ThreadLinks)?.Link };
   const parts: ReactNode[] = [];
   let start = 0;
   for (const link of quotes ?? []) {
@@ -79,7 +80,7 @@ function SentMessage({ item }: { item: UserMessage }) {
     )
       continue;
     const before = text.slice(start, link.start);
-    if (before.trim()) parts.push(<Markdown key={start} text={before} breaks />);
+    if (before.trim()) parts.push(<Markdown key={start} text={before} breaks {...named} />);
     const words = text.slice(link.start, link.end).replace(/^> /gm, "");
     parts.push(
       <button
@@ -94,11 +95,11 @@ function SentMessage({ item }: { item: UserMessage }) {
     );
     start = link.end;
   }
-  if (!start) return <Markdown text={text} breaks />;
+  if (!start) return <Markdown text={text} breaks {...named} />;
   return (
     <div className="flex min-w-0 flex-col gap-2.5 text-prose wrap-anywhere">
       {parts}
-      {start < text.length && <Markdown text={text.slice(start)} breaks />}
+      {start < text.length && <Markdown text={text.slice(start)} breaks {...named} />}
     </div>
   );
 }
@@ -126,7 +127,13 @@ function UserMessageView({ item, now, target }: MessageProps<UserMessage> & { ta
   )
     return (
       <CoordinatorMessage
-        isTask={item.id === coordinator.task}
+        words={
+          item.suggestion
+            ? suggestionWords(item.suggestion)
+            : item.id === coordinator.task
+              ? "Task from the coordinator"
+              : "From the coordinator"
+        }
         target={target}
         onShowChat={coordinator.showChat}
       >
@@ -293,8 +300,8 @@ const outcomeIcons: Record<TurnOutcome, ReactNode> = {
 
 function TurnEndView({ item }: { item: TurnEnd }) {
   return (
-    <article aria-label={outcomeLabels[item.outcome]} className="flex flex-col gap-1">
-      {item.outcome === "failed" ? <FailedView item={item} /> : <EndLabel outcome={item.outcome} />}
+    <article aria-label={outcomeLabel(item)} className="flex flex-col gap-1">
+      {item.outcome === "failed" ? <FailedView item={item} /> : <EndLabel item={item} />}
     </article>
   );
 }
@@ -305,7 +312,7 @@ function FailedView({ item }: { item: Extract<TurnEnd, { outcome: "failed" }> })
   if (!signedOut && !untrusted) return <FailedEnd id={id} error={error} why={why} />;
   return (
     <>
-      <EndLabel outcome="failed" />
+      <EndLabel item={item} />
       {signedOut ? (
         <SignedOutEnd id={id} error={error} {...signedOut} />
       ) : (
@@ -316,13 +323,13 @@ function FailedView({ item }: { item: Extract<TurnEnd, { outcome: "failed" }> })
   );
 }
 
-function EndLabel({ outcome }: { outcome: TurnOutcome }) {
+function EndLabel({ item }: { item: TurnEnd }) {
   return (
     <p className="flex items-center gap-1.5 text-meta text-muted [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:stroke-[1.75]">
       <span aria-hidden className="inline-flex">
-        {outcomeIcons[outcome]}
+        {outcomeIcons[item.outcome]}
       </span>
-      {outcomeLabels[outcome]}
+      {outcomeLabel(item)}
     </p>
   );
 }
@@ -445,7 +452,9 @@ export const TimelineEntry = memo(function TimelineEntry({
       content = <AgentSwitchLine item={item} />;
       break;
     case "notice":
-      content = (
+      content = item.rules ? (
+        <RulesLine rules={item.rules} />
+      ) : (
         <div
           role="note"
           aria-label="Session notice"

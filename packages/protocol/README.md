@@ -94,6 +94,7 @@ An app that can draw a page of a session out of sight, and whose carrier reports
 | `mode_unavailable`       | The agent does not offer the mode, or its agent refused the switch. For `sessions.start` and `sessions.setMode`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `too_many_sessions`      | The server already holds its most sessions that are not archived, 2,000. For a `sessions.start`, a `sessions.archive` with `archived` `false`, and a `sessions.send` to an archived session.                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `session_archived`       | A `sessions.pin` with `pinned` `true`, a `sessions.snooze` with a time, or a `sessions.compact`, for an archived session.                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `project_paused`         | A message, an answer, a start, `missions.startThreads`, `missions.changeTask`, `missions.goOn` or `missions.tellNews` in a mission that is paused. Its message is written for people and agents: "This project is paused. Resume it to go on." See [Missions](#missions).                                                                                                                                                                                                                                                                                                                           |
 | `too_many_subscriptions` | A `timeline.subscribe` for a new session on a connection that already follows 100 timelines.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `queue_full`             | A `sessions.send` with `delivery` `queue` or `steer` while a turn runs and the session's queue holds 20 entries, or the server's queues hold 1,000.                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `unsupported`            | A `sessions.send` with `delivery` `steer` while a turn runs, for an agent that does not offer steering. An `agents.models`, a `sessions.start` with a `model` or a `sessions.setModel`, for an agent that does not declare `models`. A `sessions.compact` for an agent that does not declare `compact`. A `sessions.send` with an attachment of a kind the agent does not take: it does not declare `images` or `files`.                                                                                                                                                                            |
@@ -226,8 +227,8 @@ The server also treats any message of a known type other than `hello` before the
 | `sessions.keep`           | `session`: a session's id. `kept`: a boolean.                                                     | An empty object. See [Sessions of automations](#sessions-of-automations).                                                         |
 | `sessions.snooze`         | `session`: a session's id. `until`: a time, or `null`.                                            | An empty object. See [Snoozes](#snoozes).                                                                                         |
 | `sessions.goOn`           | `session`: a session's id. `on`: a boolean.                                                       | An empty object. See [Snoozes](#snoozes).                                                                                         |
-| `sessions.privateFiles`   | `session` is an archived session’s id.                                                            | Optional `folder`. See [Archiving](#archiving).                                                                                   |
-| `sessions.delete`         | `session` is an archived session’s id. Optional `deleteFiles`.                                    | Optional `keptPath`. See [Archiving](#archiving).                                                                                 |
+| `sessions.privateFiles`   | `session` is an archived session’s id.                                                            | Optional `folder` and `worktree`. See [Archiving](#archiving).                                                                    |
+| `sessions.delete`         | `session` is an archived session’s id. Optional `deleteFiles` or `removeWorktree`.                | Optional `keptPath` or `keptWorktree`. See [Archiving](#archiving).                                                               |
 | `sessions.archive`        | `session`: a session's id. `archived`: a boolean.                                                 | An empty object. See [Archiving](#archiving).                                                                                     |
 | `sessions.markRead`       | `session`: a session's id. `seq`, optional: an integer from 0 to 2^53 - 1.                        | An empty object. See [Read marks](#read-marks).                                                                                   |
 | `sessions.markUnread`     | `session`: a session's id.                                                                        | An empty object. See [Read marks](#read-marks).                                                                                   |
@@ -755,6 +756,9 @@ A later version adds a state by growth. A client that meets a `state` it does no
 - Three integer settings limit subagents. `subagentDepth` counts all launcher links (1 to 8, default 4), `subagentsRunning` limits running direct children including holds (1 to 16, default 4), and `subagentFailures` stops further starts after consecutive failures (1 to 10, default 3).
 - Each `user` item sent by an agent carries `from: { session: <id> }` with the sending session’s id, including the launcher’s first message. Messages from a person omit `from`.
 - `forwarded` stands on a `user` item with `from` that the coordinator of a [mission](#missions) passed on: `text` holds what the person wrote to the coordinator, to the letter, with only secrets removed, and `attachments` the same files. Its optional `note`, 1 to 20,000 characters, is what the coordinator added. A client shows such a message like one of the person, says that it was passed on, and offers the note. It is still a message of an agent: it never answers a permission.
+- `names` stands on a `user` item that a person wrote in the chat of a [mission](#missions): 1 to 20 threads that `text` names with “@”, each with the `id` of its part and the `name` as it stands in the text, without the “@”, in the order they first come. The server finds them when it writes the item, so a later title changes nothing. It leaves the field out when there are none, and never sends it for a message of an agent, an automation, a slash command or another session. A client shows each of these places as a link to the thread, and the plain text when the mission no longer has it.
+- A thread is named by “@” and its title, to the letter. When several threads of the mission have the title, the name is the title, a space and the first four characters of the id in brackets, such as `@Cups page (x7Kd)`. That form is always understood, the title alone only for exactly one thread; `names` has no entry for an unclear one. Before the “@” stands the beginning of the text, white space, or an opening bracket or quotation mark. After the name comes the end, white space, an apostrophe, or a sign that no letter or digit follows, but never `_`, `/` or `\`. The longest name that fits wins. Code between backticks, fenced blocks and lines that begin with `>` name nothing. `thread-names.ts` has these rules, and `thread-name-examples.ts` a list of cases for other clients.
+- `suggestion` stands on the first message of a thread of a mission that began as a suggestion, on a `user` item with `from`. `text` is its task. `changed`: `true` when the person changed the task before the start.
 - `sessions.start` creates a session as `idle`, with no items. It starts no agent. It takes the optional `model` and `thinkingLevel`, see [Model and thinking level](#model-and-thinking-level). It fails with `not_found` for an unknown project, `unknown_agent` for an agent the server does not offer, `agent_unavailable` for an agent that is not `ready`, and `too_many_sessions` when the server already holds 2,000 sessions that are not archived.
 - `sessions.send` takes `text` of 1 to 100,000 characters, counted as Unicode code points, that is not only white space; other text fails with `invalid_params`. With at least one attachment, `text` may be empty or only white space, and the optional `attachments` holds 0 to 10 attachment ids, see [Attachments](#attachments). With no turn running, it adds a `user` item with the text, sets `lastActivity` to now and the state to `working`, and then starts the turn. A successful send unarchives the session in the same transaction as the message. If this would pass the cap, it fails with `too_many_sessions` and changes nothing. A person’s send also marks the session as read and wakes it. The agent tool `session_send` leaves the read mark and snooze alone. For the optional `delivery` field, see [The follow-up queue](#the-follow-up-queue). While a turn runs, `sessions.send` with `delivery` omitted or set to `start` fails with `session_busy`.
 - `sessions.stop` on a `working` or `needs-you` session asks the agent to end its turn. Stop includes running descendants, deepest first, even through idle sessions. Each turn has five seconds to end before the server closes its agent. The target receives one notice summarising the descendants stopped with it.
@@ -850,6 +854,18 @@ A server that announces `going-back` can change what a session's agent was asked
 `sessions.send` takes `replaces`, the `id` of an earlier `user` item. The message then takes the place of that one: it and all after it leave the conversation, and the files stay as they are. It always starts a turn, whatever its `delivery`. The agent is told, in a line that is not shown as the person's words, that the files may be newer than it remembers.
 
 - **A point.** `edit` says whether `replaces` takes the message. `goBack` is `files` when the files come back with the conversation, `conversation` when only that does, and absent when the session cannot go back there. A client treats another value as `conversation`. `copy` says whether `sessions.copy` takes it. A message that is not listed offers none of this. The list is empty for subagents and for agents that cannot copy a conversation up to a point.
+- **Why the files stay.** With a `goBack` of `conversation`, `filesStay` says why the files cannot go back. When more than one reason is true, the first in this table counts. It is absent when the server cannot find out, for example while the folder is gone or Git fails, and from an older server. It is an open string. A client treats a value it does not know like an absent one.
+
+  | `filesStay`     | When                                                                                                               |
+  | --------------- | ------------------------------------------------------------------------------------------------------------------ |
+  | `no-repository` | The folder in which the session works now is not in a working tree of Git.                                         |
+  | `too-old`       | The turn is older than 30 days, or not among the newest 50.                                                        |
+  | `not-kept`      | There is no copy of the files from before the turn. For example, the agent had already used a tool, or Git failed. |
+  | `other-folder`  | The files were kept in another working tree than the one the session works in now.                                 |
+  | `trust-changed` | It is the same working tree, but whether the project is trusted has changed since.                                 |
+
+  While the files of a turn that just began are being copied, `sessions.points` waits for that, at most 5 seconds. After that it answers without `filesStay` for that message. A client sends `keepFiles` with the first `sessions.goBack` for every message whose `goBack` is not `files`, so that no file changes when it said that the files stay.
+
 - **What runs stops first.** Going back and `replaces` end a running turn, with its subagents and background commands. Queued messages stay, but do not go out by themselves.
 - **Undo.** `wentBack` of a session says that `sessions.undoGoBack` works, and whether the files went back too. It goes away once the agent has a new message. Going back twice is undone as one.
 - **Changes of uncertain origin.** `sessions.goBack` and `sessions.undoGoBack` stop and return `lost` when changes could be lost that the server cannot attribute to the agent. A shell command can change files without naming them, so even files named by an edit tool in the same turn need confirmation. `lost` has at most 100 `paths`, how many `more` there are, and a `token`. A client shows them, and sends the same request with that token as `confirmed`, or with `keepFiles` to leave all files as they are. When the files changed meanwhile, the server gives `lost` again.
@@ -921,7 +937,7 @@ With `held-messages`, a follow-up with `held: true` may already have reached the
 A session holds the id of its chosen `model`, or `null` for the agent's default, and the id of its chosen `thinkingLevel`, or `null` for the model's default. `thinkingLevel` is `null` whenever `model` is `null`. The agent's own list, from `agents.models`, is the truth: a model or level that is not in it is refused, and never mapped to another.
 
 - `sessions.start` takes the optional `model` and `thinkingLevel`. A `thinkingLevel` without a `model` fails with `invalid_params`. A `model` is checked against the agent's list, which the server reads first when it holds none: the model must be in the list and the level, when given, one of that model's levels. Otherwise the start fails with `model_unavailable` and creates no session. A `model` for an agent that does not declare `models` fails with `unsupported`.
-- `sessions.setModel` takes `session`, `model` and `thinkingLevel`, each an id or `null`, switches them together, and replies with an empty object. It works in any state. The same checks apply as at start, and a `thinkingLevel` with a `null` model fails with `invalid_params`.
+- `sessions.setModel` takes `session`, `model` and `thinkingLevel`, each an id or `null`, switches them together, and replies with an empty object. It works in any state. The same checks apply as at start, and a `thinkingLevel` with a `null` model fails with `invalid_params`. A thread or a coordinator of a mission that has a message already then gets a `notice` with the new model and level in its conversation, whoever changed them.
 - When the session's agent is running, the server asks it to switch, and stores both values only when the agent took the switch. An agent that refuses fails the method with `model_unavailable` and the agent's text. When the running process does not know a model that the agent's list has, such as after a sign-in made since it started, the server stores both values, lets a running turn end with the old model, and opens the agent again for the next turn. A switch that could not be made, because the agent ended or the call failed, fails with `agent_unavailable` and its text. A switch the agent did not answer within 10 seconds fails with `timed_out`. A failed switch leaves the stored values as they were.
 - When the agent is not running, the server stores both values at once, and the next start of the agent uses them.
 - A switch during a turn applies from the agent's next request to its model. Requests already open stay open.
@@ -1043,6 +1059,20 @@ Each session has one read mark, on the server, which every client sees: `unread`
 With `delete-session-files`, call `sessions.privateFiles` before deleting an archived session. Only a session without a folder has a `folder` in the reply. It gives the server `path`, whether the folder is `shared` with another session, and the total `bytes` of regular files when known. Links do not contribute to the size.
 
 Files stay by default. Only offer to send `deleteFiles: true` to `sessions.delete` for a private folder with a known size and no other session. An empty private folder goes away with its last session. When files remain, apps announcing `delete-session-files` get `keptPath` in the reply so they can show where to find them.
+
+With `delete-session-worktree`, a session that works in a worktree has a `worktree` in the reply of `sessions.privateFiles`, unless that worktree was removed before. It gives the worktree's top `folder`, its `branch` and a `state`:
+
+| `state`     | When                                                                                                    | With it                                                       |
+| ----------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `removable` | Only this session uses the worktree, no file is changed or new, and nothing else speaks against removal | `commits`, how many are found nowhere else, and `fingerprint` |
+| `changes`   | It has changed files, new files, or changed ignored files that Whaleshark compares                      | `files`, all of them together, and `commits`                  |
+| `shared`    | Another session uses it                                                                                 |                                                               |
+| `missing`   | Its folder is gone, or is no longer the worktree that the server made                                   |                                                               |
+| `kept`      | Anything else, also when the check failed or took more than 15 seconds                                  | `message`, the reason in one sentence                         |
+
+`commits` is at most 1,000, which then stands for 1,000 or more. A client treats a `state` that it does not know as `kept` without a message. A failed check does not fail the call.
+
+The worktree, its branch and its record stay by default, and `worktrees.cleanupPlan` can still propose them. To remove the worktree too, send the `fingerprint` as `removeWorktree` to `sessions.delete`, only when the person asked for it. The call fails with `invalid_params` and deletes nothing when `sessions.privateFiles` did not give that fingerprint for the same session within the last 10 minutes, or when `deleteFiles` is there too. Otherwise the session is deleted first and leaves the directory at once. Then the server checks the worktree again and removes it. It stays when anything changed. The branch goes only when each of its commits is on another branch or a remote. The reply comes after the removal, which can take 5 minutes. A failed removal does not fail the call: when something is still at the worktree's path, the reply has `keptWorktree` with the `folder` and, if known, the reason as `message`.
 
 With `delete-session`, `sessions.delete` removes one archived session. The machine change carries its id in `deletedSession` with the new archive count. Clients drop that session and ignore older replies for it. A cursor from before the deletion gets a reset.
 
@@ -1546,25 +1576,25 @@ A session's timeline is a list of items. Every item has these fields:
 
 An item is never removed, and its `seq` never changes. A newer version of it has a higher `rev`, and the higher `rev` wins.
 
-| `kind`       | Fields                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `user`       | `text`: empty when the message holds only attachments. `attachments`: present only when the message has at least one, as in [Attachments](#attachments), in the order sent.                                                                                                                                                                                                                                                                                                                                     |
-| `agent`      | `author`: the agent's display name. `model`: a model label, or `null`. `text`. `streaming`: a boolean.                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `thinking`   | `text`: the agent's thinking, as it reports it. `streaming`: a boolean.                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `tool`       | `tool`: an object described below. `status`: `running`, `done`, `failed`, `declined` or `cancelled`. `duration`: how long it ran, in milliseconds, without the time it waited for an approval, once it is no longer running, or `null`.                                                                                                                                                                                                                                                                         |
-| `turn-end`   | `outcome`: `stopped`, `interrupted` or `failed`. `error`: a string, present only when `outcome` is `failed`. `signedOut`: present only on a turn that failed because no one is signed in to the agent; `error` then says so, and its `words` is what the agent itself said, or `null`. `untrusted`: `true`, present only on a turn that failed because the agent does not run in a project that is not trusted. `why`: one plain sentence that says why the turn failed, present only when the server can tell. |
-| `subagent`   | `name` (1–100 characters or null), `description` (up to 1,000), `depth` (1–16 or null), `status` (running, done, failed or stopped) and `duration` in milliseconds or null. `progress` is null or has counts `tokens` and `toolUses` and nullable `lastTool` (200) and `summary` (400). `result` is null or a report of up to 16,000 characters. `resultCut` says whether it was shortened. Only a failure has `error` (up to 1,000).                                                                           |
-| `compaction` | `trigger`: `manual`, when the user asked for it, or `auto`, when the agent did it on its own. `status`: `running`, `done`, `failed` or `cancelled`. `tokensBefore` and `tokensAfter`: how many tokens the conversation held before and after, each an integer or `null`. `error`: a text for people of 1 to 4,000 characters, present only when `status` is `failed`.                                                                                                                                           |
-| `page`       | `page` is the page id. The item also holds the page's `title`, `size` and `removed` flag. See [Pages](#pages).                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `build`      | `build`: the id of a build that the agent offers. `name` and `about`: one line each for people. `platform`: `android` or `ios`. `app`: the name of the app in its system. `size` in bytes. `state`: `ready`, `replaced` or `gone`. See [Builds to try](#builds-to-try).                                                                                                                                                                                                                                         |
-| `proof`      | `proof`: the id of finished work that the agent shows. `title`: what it is, 1 to 80 characters. `advice`: what the agent recommends, 1 to 300 characters. Both are one line. `shows`: an object described in [Finished work](#finished-work). `state`: `ready` or `gone`.                                                                                                                                                                                                                                       |
-| `threads`    | `act`: `started` when the coordinator of a mission started a session for them, `sent` when it wrote to one; an open word of 1 to 32 characters. `threads`: 1 to 20 threads, each with its `id`, its `session` or `null`, and its `title` at that moment. See [Missions](#missions).                                                                                                                                                                                                                             |
-| `notice`     | `text`: a message an agent shows the user, Markdown, 1 to 4,000 characters, counted as Unicode code points.                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `request`    | `request`: the request's id. `details`: the request, see [Requests](#requests). `outcome`: `open`, `answered`, `dismissed` or `cancelled`. `choice` and `answers`, below.                                                                                                                                                                                                                                                                                                                                       |
+| `kind`       | Fields                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `user`       | `text`: empty when the message holds only attachments. `attachments`: present only when the message has at least one, as in [Attachments](#attachments), in the order sent.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `agent`      | `author`: the agent's display name. `model`: a model label, or `null`. `text`. `streaming`: a boolean.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `thinking`   | `text`: the agent's thinking, as it reports it. `streaming`: a boolean.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `tool`       | `tool`: an object described below. `status`: `running`, `done`, `failed`, `declined` or `cancelled`. `duration`: how long it ran, in milliseconds, without the time it waited for an approval, once it is no longer running, or `null`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `turn-end`   | `outcome`: `stopped`, `interrupted` or `failed`. `error`: a string, present only when `outcome` is `failed`. `signedOut`: present only on a turn that failed because no one is signed in to the agent; `error` then says so, and its `words` is what the agent itself said, or `null`. `untrusted`: `true`, present only on a turn that failed because the agent does not run in a project that is not trusted. `why`: one plain sentence that says why the turn failed, present only when the server can tell. `stoppedBy`: an open word of 1 to 32 lower-case letters and hyphens, present only when `outcome` is `stopped` and something other than the person stopped the turn. `pause` when its [mission](#missions) was paused. Read a word you do not know as absent. |
+| `subagent`   | `name` (1–100 characters or null), `description` (up to 1,000), `depth` (1–16 or null), `status` (running, done, failed or stopped) and `duration` in milliseconds or null. `progress` is null or has counts `tokens` and `toolUses` and nullable `lastTool` (200) and `summary` (400). `result` is null or a report of up to 16,000 characters. `resultCut` says whether it was shortened. Only a failure has `error` (up to 1,000).                                                                                                                                                                                                                                                                                                                                        |
+| `compaction` | `trigger`: `manual`, when the user asked for it, or `auto`, when the agent did it on its own. `status`: `running`, `done`, `failed` or `cancelled`. `tokensBefore` and `tokensAfter`: how many tokens the conversation held before and after, each an integer or `null`. `error`: a text for people of 1 to 4,000 characters, present only when `status` is `failed`.                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `page`       | `page` is the page id. The item also holds the page's `title`, `size` and `removed` flag. See [Pages](#pages).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `build`      | `build`: the id of a build that the agent offers. `name` and `about`: one line each for people. `platform`: `android` or `ios`. `app`: the name of the app in its system. `size` in bytes. `state`: `ready`, `replaced` or `gone`. See [Builds to try](#builds-to-try).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `proof`      | `proof`: the id of finished work that the agent shows. `title`: what it is, 1 to 80 characters. `advice`: what the agent recommends, 1 to 300 characters. Both are one line. `shows`: an object described in [Finished work](#finished-work). `state`: `ready` or `gone`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `threads`    | `act`: `started` when the coordinator of a mission started a session for them, `sent` when it wrote to one, `suggested` when it suggested them; an open word of 1 to 32 characters. `threads`: 1 to 20 threads, each with its `id`, its `session` or `null`, and its `title` at that moment. One that was suggested can have `about`, one line of 1 to 200 characters. See [Missions](#missions).                                                                                                                                                                                                                                                                                                                                                                            |
+| `notice`     | `text`: a message an agent shows the user, Markdown, 1 to 4,000 characters, counted as Unicode code points. `startsTurn`: `true`, present only when a turn that the agent began by itself starts here. `rules`: present on the line about a change that the coordinator made to the rules of its mission, see [Missions](#missions).                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `request`    | `request`: the request's id. `details`: the request, see [Requests](#requests). `outcome`: `open`, `answered`, `dismissed` or `cancelled`. `choice` and `answers`, below.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
 A turn that ends normally has no `turn-end` item.
 
-A `notice` is added once and never changed. It belongs to no tool line. The server adds one when an agent calls the tool that shows a message, and an adapter may report one through its item events for something about the session the user must see. Its `text` is kept as the agent sent it, as an `agent` message's is. A client that does not know the kind shows it as an unknown item.
+A `notice` is added once and never changed, except that one with `rules` changes when the change it tells of is undone. It belongs to no tool line. The server adds one when an agent calls the tool that shows a message, and an adapter may report one through its item events for something about the session the user must see. Its `text` is kept as the agent sent it, as an `agent` message's is. A client that does not know the kind shows it as an unknown item.
 
 `declined` is a final status, like `done`, `failed` and `cancelled`: the tool did not run, because a person or a rule refused it before it started. A `declined` tool gets its `duration` like the others, and the settling of a turn does not change it.
 
@@ -3286,7 +3316,9 @@ default to false. The first snoozes until the reset. The second starts a
 turn one minute later with a notice and a `user` item marked
 `automatic: "limit-reset"`. Any accepted non-reset send or disabling
 continuation cancels the wait. Three consecutive reset turns exhaust
-the allowance until another message is accepted.
+the allowance until another message is accepted. With `mission-limits`, the
+sessions of a mission follow its own `continueAfterLimit` instead, see
+[Missions](#missions).
 
 ### Missions
 
@@ -3299,7 +3331,8 @@ An older server answers `unknown_method`, and an older client drops the entity.
 A mission has a `title`, an `icon` (an emoji or empty), a `goal`, `folders` (ids
 of projects; the coordinator works in the first), an agent and model for the
 `coordinator` and for the sessions of the parts (`worker`), `maxSessions`,
-`rules` that only a person changes, and `endless` for one without an end.
+`rules` that change only when a person changes them or asks the coordinator to,
+and `endless` for one without an end.
 
 - `missions.create` makes the mission and its coordinator, which begins at
   once, except as [below](#missions-with-only-a-name). `maxSessions` is 4 and `rules` are `defaultMissionRules` when they are
@@ -3315,6 +3348,9 @@ of projects; the coordinator works in the first), an agent and model for the
   that the person turned down.
 - `missions.threads` returns every thread of the mission, see below.
 - `missions.changeThread` changes one thread, see below.
+- `missions.startThreads` and `missions.changeTask` are for threads that have not
+  started, see [Suggestions](#suggestions).
+- `missions.undoRules` takes back a change of the rules, see below.
 - `missions.usage` returns what each thread used, see below.
 - `missions.archive` stops its sessions and archives them with it, or brings
   them back. Nothing is deleted.
@@ -3325,7 +3361,16 @@ of projects; the coordinator works in the first), an agent and model for the
   moves `seenAt`.
 - `missions.readFile` and `missions.writeFile` read and change a file of the
   memory. With an `ifUpdatedAt` that is not the current one, a write gives
-  `conflict`. `index.md` goes to every session at its start.
+  `conflict`. `index.md` goes to every session at its start. A server that
+  announces `mission-kept-files` keeps the last text of a file that is removed;
+  an older one deletes it for good. No method reads what is kept.
+
+The results of `create`, `get`, `update` and `archive` can have `goneFolders`:
+`id`, `name` and `path` of the folders of the mission that were removed from the
+server, at most 20. `folders` leaves them out, and nothing starts in them. An
+update of `folders` stores the list it is given, so they leave the mission with
+it. Absent when there are none, and from an older server. They are not in the
+entity `mission`.
 
 A server that announces `mission-looks` also keeps a `color`: a word of
 lower-case letters and hyphens, at most 32, or empty for none. The apps know
@@ -3366,16 +3411,75 @@ they are not in the entity `mission`.
 | `begins`  | The first mission of this computer, with a goal or a folder: one turn by itself. |
 
 A client that announces `mission-names` says that it shows something useful in a
-mission whose coordinator is silent. A mission has `opening` when such a client
-made it, or when it was made without a goal or folders. The turn of `begins`
-comes five seconds after the mission was made, unless the person writes first.
-Until the person has written, or a thread has a session, the coordinator of a
-mission with `opening` cannot start sessions.
+mission whose coordinator is silent. The web app and the desktop app do, with a
+greeting above the chat. The phone app does not yet. A mission has `opening`
+when such a client made it, or when it was made without a goal or folders. The
+turn of `begins` comes five seconds after the mission was made, unless the
+person writes first. Until the person has written, or a thread has a session,
+the coordinator of a mission with `opening` cannot start sessions.
 
 The entity `mission` says in short how it stands. `total` counts the `parts` of
 `missions.get`, so not what was turned down, and `done` those of them that are
 done. `needsYou` counts the open asks and the open requests of all its sessions.
 A new `updatedAt` says that `missions.get` returns something else.
+
+A server that announces `mission-pause` can **pause** a mission: all its work
+ends at once and nothing starts until it is resumed. Only a person does this;
+agents have no tool for it. `pausedAt`, in the results and in the entity, says
+since when, and is `null` otherwise. An older server sends none of the fields
+of this part.
+
+- `missions.pause` takes `paused`. With `true` it stops the turns of the
+  coordinator and of every session of a thread, with their subagents and what
+  they run in the background, side by side, and answers when all of it is
+  settled. The end of each such turn has `stoppedBy: "pause"`. A turn that waits
+  for the person goes on waiting, and its request stays open. When one session
+  cannot be stopped, the others still are, the mission stays paused, and the
+  call fails with the first error; call it again to stop the rest. With `false`
+  it answers at once. What is so already succeeds and changes nothing else.
+- `cutOff`, in the entity, names the sessions whose work the pause ended and
+  that did nothing since, the coordinator first. They do not go on by
+  themselves, also after a restart. `missions.goOn` lets them go on: all of
+  them, or those in `sessions` that are still in `cutOff`. Each gets "Continue
+  where you stopped." as a message of the person, or sends the queued message
+  that was about to go out. If one is refused, the others still go on, and the
+  call fails with the first error. After resuming, the next turn of the
+  coordinator is told which threads were cut off.
+- `newsWaiting`, in the entity, counts the sessions with news that the
+  coordinator is not told by itself, with news about no session as one more:
+  while the mission is paused, and after the person stopped the coordinator.
+  It is 0 in every other case. `missions.tellNews` tells it now. Without news,
+  or while the coordinator works, that does nothing.
+
+A new `cutOff` or `newsWaiting` leaves `updatedAt` as it is.
+
+While a mission is paused, `project_paused` refuses messages to its sessions,
+answers to their requests and asks, `sessions.compact`, `sessions.sendQueued`,
+and `sessions.goOn` with `on`, whoever sends them, and nothing is queued. The
+report of a subagent, and the end of a command that a session started, wait in
+the queue of their session. A timed run of a schedule that belongs to the
+mission is `skipped`, and `schedules.runNow` is refused. Stopping, renaming,
+settings, editing the queue, resolving a thread, undoing a change of the rules
+and archiving work as always.
+`missions.startThreads` and `missions.changeTask` are refused too. Threads that
+wait in line stay there, and go on once the mission is resumed.
+A thread whose turn waits for the person hears of a changed goal or rules once
+the mission is resumed.
+Two things a pause does not reach:
+
+- An older server does not know the pause. When it opens the same data, it goes
+  on with the mission at the next news and runs its schedules. Back on this
+  version, the mission is paused as before.
+- Work that a session started on another computer runs on there. Its report
+  waits in the queue.
+
+All three methods give `not_found` without such a mission, `session_archived`
+for an archived one and `storage_full` on a full disk.
+
+A server that announces `mission-limits` also keeps `continueAfterLimit` of a
+mission, which `missions.update` changes. It is on until someone turns it off,
+and decides for the coordinator and the threads in place of the setting of the
+computer. Turning it off takes back their waits.
 
 A server that announces `mission-threads` also says where each **thread** of a
 mission stands. A thread is a part of the plan together with the session that
@@ -3388,8 +3492,10 @@ The entity `mission-thread` has:
 - `session`: the session that works on it or did last, or `null` before it has
   started. The entity of that session has the rest, such as its line and its
   request. A client joins the two.
-- `about`: before it has started, why it could not start, or else the start of
-  what the part says, at most 500 characters. Empty with a session.
+- `about`: before it has started, why it could not start, or else its line as a
+  suggestion, or else the start of what the part says, at most 500 characters.
+  Empty with a session.
+- `suggestion`, only before it has started: see [Suggestions](#suggestions).
 - `origin`: who made it, `coordinator`, `person`, `moved` or `schedule`.
 - `resolvedAt` and `resolvedBy` (`person`, `coordinator`, `thread` or `quiet`,
   an open word) while the part is done, whatever the state is. Both are `null`
@@ -3470,6 +3576,32 @@ coordinator is neither told nor woken. An earlier session of the part, a
 subagent and the session of the coordinator change no part, and neither does an
 agent that renames a session.
 
+When the last message of the person asks for it, the coordinator can change the
+`rules`. Its chat then gets a `notice` with `rules`, which has:
+
+- `change`: an id for `missions.undoRules`.
+- `added` and `removed`: the whole lines that came in and that went out, each up
+  to 4,000 characters, cut with `…`, and empty for nothing.
+- `undone`: whether the change was taken back.
+
+The `text` of the notice says the same for an app that does not know the field.
+
+With `mission-rule-changes`, `missions.undoRules` takes `id` and the `change`,
+and returns the `mission`. When the rules were not changed since, they become
+what they were before, to the letter. Otherwise only this change is taken out:
+the lines that it added have to stand in the rules exactly once, together and
+whole, and those that it took out come in their place. The notice then gets
+`undone: true` and another `text`. The threads and the coordinator hear of it as
+of any change by a person. A change that is undone already succeeds, and nothing
+is written or sent.
+
+| Refused                                                                    | Code               |
+| -------------------------------------------------------------------------- | ------------------ |
+| There is no such mission, or no such change of its rules                   | `not_found`        |
+| The mission is archived, or is being archived                              | `session_archived` |
+| The rules were changed again so that this change cannot be taken out alone | `conflict`         |
+| The disk is full                                                           | `storage_full`     |
+
 A server that announces `mission-usage` also answers `missions.usage`. It takes
 `id`, and optionally `since`, `until` and `thread`. It counts turns that ended
 at or after `since` and before `until`, and everything that the server keeps
@@ -3526,10 +3658,10 @@ each is the one of its latest news.
 
 That a session of a part ended its turn is told when no part works any more. A
 part works while a session of it has a turn that waits for nobody, a subagent
-that runs, or a queued message that goes out by itself. An end is told without
+that runs, or a queued message that goes out by itself, and while it is `queued`. An end is told without
 waiting for the others when the person asked the coordinator for each one, when
 the coordinator said that it goes on after this part, when the plan has a part
-that can begin, and when a start or a message of the coordinator was refused for
+that can begin and is neither a suggestion nor `queued`, and when a start or a message of the coordinator was refused for
 lack of room since its last news. A question, a failure, a word to the
 coordinator and news of a pull request never wait for that. The coordinator is
 woken two seconds after the latest news that can be told, ten seconds after the
@@ -3538,8 +3670,8 @@ first at most, and never during its turn.
 With `resolvedBy` `thread`, the session of the part said that nothing is left to
 do, and its turn ended well.
 
-When the coordinator starts a session for a thread, or writes to one, its
-timeline gets an item of the kind `threads`. Like the ones in `news`, its threads
+When a session is started for a thread, or when the coordinator writes to one or
+suggests some, the timeline of the coordinator gets an item of the kind `threads`. Like the ones in `news`, its threads
 are called what they were called at that moment, and the item never changes. It
 starts no turn and wakes nobody. A client that does not announce
 `mission-thread-items` gets a `notice` in its place, with the same words as the
@@ -3551,6 +3683,54 @@ no more than `maxSessions` of them work on what agents give them, and the
 session of the coordinator is archived only with its mission. When the context
 of the coordinator is full, its next turn begins a fresh conversation of the
 agent in the same session, and the timeline goes on.
+
+#### Suggestions
+
+With `mission-suggestions`, the coordinator can suggest threads and a person
+starts them. Its timeline then gets an item `threads` with the act `suggested`,
+the **card**, with one row for each. Nothing starts by that. The entity
+`mission-thread` has `suggestion` while the thread has no session and was
+suggested, is `queued`, or could not start, unless it was turned down:
+
+- `card`: the id of the newest card in the timeline that names the thread, or
+  `null` when there is none, as after the person went back to before it.
+- `starting`: `true` while its session is being made. It is still `queued`.
+- `failed`: `true` when its last start failed. It is `suggested` again, and
+  `about` says why.
+
+A card never changes. How its rows stand comes from the entities:
+
+- A row can be started when its thread has no session, is `suggested`, and has
+  this item as its `card`.
+- A row is the record of a start when its thread has a session.
+- When `card` is another item, a newer card took the row over. A card on which no
+  row can be started any more, and of which at least one row was taken over, was
+  replaced.
+
+`missions.startThreads` takes `id` and `threads`, 1 to 20 ids, each once. It puts
+them into a line and answers before any session is made, with the `state` of each
+in the order asked. As many as there is room for start at once, and the others
+when a thread ends its turn or `maxSessions` rises. The one that waits longest
+comes first, and all of them come before what the coordinator starts. The line is
+kept over a restart. It costs the coordinator no turn. A thread that started or
+waits already is returned as it stands, so the call can be repeated. It also
+starts a part that the coordinator only planned, and one that was turned down.
+
+`missions.changeThread` with `dismissed` takes a thread out of the line, and
+archiving the mission takes all of them out.
+
+`missions.changeTask` takes `id`, `thread`, the new `task` of 1 to 4,000
+characters, and optionally `ifUnchanged`, the task that the change was made from.
+The task is the `detail` of the part.
+
+| Refused                                                                                                       | Code               |
+| ------------------------------------------------------------------------------------------------------------- | ------------------ |
+| There is no such mission or thread. Then none is started                                                      | `not_found`        |
+| The mission is archived, or is being archived                                                                 | `session_archived` |
+| The mission is paused                                                                                         | `project_paused`   |
+| Change the task of a thread that has a session, is `queued`, is being started, is resolved or was turned down | `not_allowed`      |
+| The task is not `ifUnchanged` any more                                                                        | `conflict`         |
+| The disk is full                                                                                              | `storage_full`     |
 
 #### Notifications of a mission
 
@@ -3578,6 +3758,8 @@ server is older and the level cannot be chosen.
 - A subagent counts as the session it belongs to. Its end makes no notification.
 - A question or failure is left to the person when a turn of the coordinator
   that was told of it ended well, or at once while no coordinator can act.
+- While a mission is paused, no question or failure of a thread is left to the
+  person anew. What still is after the pause makes its notification then.
 - The `request` of a notification about an ask has the id of the ask. A message
   and a reached goal have the cause `finished`, about the session of the
   coordinator. A failed thread has `failed`, about its own session.
@@ -3732,9 +3914,36 @@ that a worktree cannot set a fixed branch and its hint defaults to the
 schedule name. The new session retains its `schedule` id after deletion.
 An agent creator also appears as `startedBy` and limits the new session
 to the lower of its saved and current permission modes. A target with
-`kind: "self"` takes a top-level `session`. A running turn gets a queued
-follow-up. Archived sessions are skipped. A missing session disables the
-schedule.
+`kind: "self"` takes a top-level `session`. Archived sessions are skipped.
+A missing session disables the schedule.
+
+Where the feature `schedule-delivery` is in use, a `self` target takes an
+optional `delivery`:
+
+- `queue`: a running turn gets a queued follow-up, and the agent goes on
+  with what it knows. This is what happens without the field.
+- `steer`: the message joins the running turn. With no turn it starts one.
+  It waits as with `queue` when the turn is being stopped or only compacts,
+  when the agent has no `steer`, and while a question or a permission is
+  open. A message that waited for this reason goes out after the turn, not
+  after the answer.
+- `fresh`: the message waits until nothing works in the session. While it
+  waits for something other than a turn, such as a background command, the
+  messages behind it in the queue go out first. Then the server starts the
+  agent anew without a summary, as `sessions.switchAgent` with `giveSummary:
+  false` does, and gives it the message. It leaves the new start out when
+  the agent has had no message since the last one. A person who edits the
+  waiting message or sends it at once makes it their own, for the agent that
+  is there. When a new agent cannot be started, for example because its
+  program is gone or it is turned off, the message is `held` in the queue
+  and a notice says why.
+
+The server never stores or returns `queue`: the field is then absent. An
+update with a `self` target of the same session and without `delivery` keeps
+the stored value, since an older client can send the target without knowing
+the field. Send `queue` to go back to waiting. With another session, a
+missing field means `queue`. Each run uses the value that the schedule had
+when the run was claimed.
 
 Archiving an agent creator disables those of its schedules that are
 enabled and have a `nextDueAt`, with a `disabledReason` that says they
@@ -3748,6 +3957,8 @@ worked out, stays disabled with a reason that says so.
 An agent switch fails with `session_busy` while a scheduled delivery to
 that session waits for a slot or starts. If delivery reaches the session
 during a switch, the run records `failed` with reason `session_busy`.
+While the server itself starts the agent anew for a `fresh` run, a message
+to the session waits for that instead of failing.
 The first message after a switch carries the pending handover even when
 a schedule sends it.
 

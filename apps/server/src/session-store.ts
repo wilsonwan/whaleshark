@@ -172,6 +172,8 @@ export interface QueuedEntry {
   forwarded?: Forwarded;
   /** It is only for the turn that runs, and goes when that turn ends without it. */
   passing?: true;
+  /** It is for an agent that knows nothing of the messages before it. */
+  fresh?: true;
 }
 
 /** A stored item: its JSON, with what the server reads without parsing it. */
@@ -445,6 +447,7 @@ function queuedEntry(row: Record<string, unknown>): QueuedEntry {
   const forwarded = readForwarded(row.forwarded);
   if (forwarded) entry.forwarded = forwarded;
   if (row.passing !== null) entry.passing = true;
+  if (row.fresh !== null) entry.fresh = true;
   return entry;
 }
 
@@ -588,7 +591,8 @@ export class SessionStore {
     const queueRows = `at, coalesce(sender, sender_away) AS sender, ceiling, hops, schedule_id, job_id, watch_number,
       (SELECT value FROM settings WHERE name = 'queue-revision:' || json_array(session_id,id)) AS revision,
       (SELECT value FROM settings WHERE name = 'queue-forwarded:' || json_array(session_id,id)) AS forwarded,
-      (SELECT value FROM settings WHERE name = 'queue-passing:' || json_array(session_id,id)) AS passing
+      (SELECT value FROM settings WHERE name = 'queue-passing:' || json_array(session_id,id)) AS passing,
+      (SELECT value FROM settings WHERE name = 'queue-fresh:' || json_array(session_id,id)) AS fresh
       FROM queue_entries WHERE session_id = ? ORDER BY position`;
     this.#queue = db.prepare(`SELECT id, kind, ${queueRows}`);
     this.#queueTexts = db.prepare(`SELECT id, kind, text, ${queueRows}`);
@@ -889,6 +893,16 @@ export class SessionStore {
     return !!this.db.prepare("SELECT 1 FROM delayed_queues WHERE session_id=?").get(id);
   }
 
+  /** The sessions that wait for a usage limit to go on by themselves. */
+  continuing(): Set<string> {
+    return new Set(
+      this.db
+        .prepare("SELECT id FROM sessions WHERE continue_at IS NOT NULL")
+        .all()
+        .map((row) => String(row.id)),
+    );
+  }
+
   delayedQueues() {
     return this.db
       .prepare("SELECT session_id FROM delayed_queues")
@@ -1072,6 +1086,7 @@ export class SessionStore {
     if (entry.forwarded)
       this.#mark(queueForwardedKey(sessionId, entry.id), JSON.stringify(entry.forwarded));
     if (entry.passing) this.#mark(queuePassingKey(sessionId, entry.id), "true");
+    if (entry.fresh) this.#mark(queueFreshKey(sessionId, entry.id), "true");
   }
 
   #mark(name: string, value: string) {
@@ -1134,6 +1149,7 @@ export class SessionStore {
     quotes?: QuoteLink[],
   ): void {
     this.#saveRevision(sessionId, id, revision);
+    this.#unmark(queueFreshKey(sessionId, id));
     const links = this.#takeQueueLinks(sessionId, id);
     const kept = links ? editedQuotes(this.entryText(sessionId, id), links, text, quotes) : quotes;
     if (kept?.length) this.saveQueueLinks(sessionId, id, kept);
@@ -1162,9 +1178,20 @@ export class SessionStore {
 
   /** Makes a waiting entry a steer of the person, and grows its queue version. */
   steerEntry(sessionId: string, id: string): void {
+    this.#unmark(queueFreshKey(sessionId, id));
     this.db
       .prepare(
         "UPDATE queue_entries SET kind = 'steer', sender = CASE WHEN schedule_id IS NOT NULL THEN sender END, sender_away = NULL, ceiling = NULL, hops = NULL WHERE session_id = ? AND id = ?",
+      )
+      .run(sessionId, id);
+    this.#bumpQueue.run(sessionId);
+  }
+
+  /** Lets a steer that no agent has yet wait for the end of the turn, and grows the queue version. */
+  steerWaits(sessionId: string, id: string): void {
+    this.db
+      .prepare(
+        "UPDATE queue_entries SET kind = 'follow-up' WHERE session_id = ? AND id = ? AND kind = 'steer'",
       )
       .run(sessionId, id);
     this.#bumpQueue.run(sessionId);
@@ -1185,6 +1212,7 @@ export class SessionStore {
     this.#unmark(queueRevisionKey(sessionId, id));
     this.#unmark(queueForwardedKey(sessionId, id));
     this.#unmark(queuePassingKey(sessionId, id));
+    this.#unmark(queueFreshKey(sessionId, id));
     this.#bumpQueue.run(sessionId);
     return this.#takeQueueLinks(sessionId, id);
   }
@@ -1385,12 +1413,19 @@ export class SessionStore {
   }
 
   awaitingFirstMessage(session: string) {
-    const last = this.db
+    return this.#lastBeginning(session) === "agent-switch";
+  }
+
+  hasMessages(session: string) {
+    return this.#lastBeginning(session) !== undefined;
+  }
+
+  #lastBeginning(session: string) {
+    return this.db
       .prepare(`SELECT json_extract(body, '$.kind') AS kind FROM timeline_items
         WHERE session_id = ? AND json_extract(body, '$.kind') IN ('user', 'agent-switch')
         ORDER BY seq DESC LIMIT 1`)
-      .get(session);
-    return last?.kind === "agent-switch";
+      .get(session)?.kind;
   }
 
   handover(session: string, seq: number, agent: string) {
@@ -1502,6 +1537,10 @@ function queueForwardedKey(session: string, id: string) {
 
 function queuePassingKey(session: string, id: string) {
   return "queue-passing:" + JSON.stringify([session, id]);
+}
+
+function queueFreshKey(session: string, id: string) {
+  return "queue-fresh:" + JSON.stringify([session, id]);
 }
 
 function queueLinksKey(session: string, id: string) {

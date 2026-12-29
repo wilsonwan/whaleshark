@@ -1,7 +1,9 @@
+import { giveFile } from "../ui/give-file";
 import { newKey } from "./message-key";
 import { mockMoves } from "./mock-moves";
 import { mockNetwork, type MockComputer } from "./mock-network";
 import { createMockForgeSource } from "../forge/mock-source";
+import { mockLibraries, type MockFile } from "./mock-library";
 import { mockMissions, type MockMission } from "./mock-missions";
 import { mockWebhooks } from "../webhooks";
 import { mockSchedules } from "../schedules/mock";
@@ -43,6 +45,7 @@ import {
   type AgentVariable,
   type Attachment,
   type KeptWorktrees,
+  type Mission,
   type ProjectRemoval,
   type Result,
   type SessionLinks,
@@ -216,6 +219,8 @@ export interface MockSource extends SessionSource {
     it.
   */
   play(script: Script): () => void;
+  /** Adds a file to a mission as an agent does, in the place of one with its path. */
+  putFile(mission: string, file: MockFile): void;
 }
 
 export interface MockOptions {
@@ -516,13 +521,20 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       hidden.size + shownAtFirst.filter((session) => session.archivedAt !== null).length,
     archived: noArchived,
   };
-  const missions = mockMissions(options.missions);
   const listeners = new Set<(change: SourceChange) => void>();
   const timelines = new Map<string, StoredTimeline>();
   const players = new Map<string, Player>();
   const holdTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const queues = new Map<string, readonly QueueEntry[]>(Object.entries(sample.queues ?? {}));
   const uploads = mockUploads(maxSessions * maxMessageAttachments);
+  const libraries = mockLibraries(uploads.bytesOf);
+  const missions = mockMissions(options.missions, startCoordinator, libraries, {
+    find: (session, change) => ruleLine(session, change)?.rules,
+    markUndone(session, change) {
+      const line = ruleLine(session, change);
+      if (line?.rules) write(session!, { ...line, rules: { ...line.rules, undone: true } });
+    },
+  });
   for (const queue of queues.values()) {
     for (const entry of queue) uploads.mark(entry.attachments ?? [], "queued");
   }
@@ -747,6 +759,13 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     for (const listener of stored.listeners) listener.item(item);
     return item;
   }
+
+  const ruleLine = (session: string | null, change: string) =>
+    timelines
+      .get(session ?? "")
+      ?.items.find((item) => item.kind === "notice" && item.rules?.change === change) as
+      | Extract<TimelineItem, { kind: "notice" }>
+      | undefined;
 
   const back = mockGoingBack({
     find: findAny,
@@ -1575,6 +1594,62 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     return done;
   }
 
+  function makePrivateFolder(session: string) {
+    const id = "private-" + session;
+    publish({
+      projects: [
+        {
+          machine: "local",
+          id,
+          name: "Without a folder",
+          path: "/data/without-folder/" + id,
+          trust: "ask",
+          withoutFolder: true,
+        },
+      ],
+    });
+    return id;
+  }
+
+  function startCoordinator({ id, title, folders, standIn, coordinator, createdAt }: Mission) {
+    const session = `coordinator-${id}`;
+    const folder = standIn?.includes("folder") ? makePrivateFolder(session) : folders[0]!;
+    const chosen = agents.find((agent) => agent.id === coordinator.agent);
+    const mode = startingMode(
+      chosen?.modes?.map((entry) => entry.mode) ?? [],
+      state.settings?.defaultPermissionMode ?? null,
+    );
+    publish({
+      sessions: [
+        {
+          machine: "local",
+          id: session,
+          project: folder,
+          agent: coordinator.agent,
+          agentName: chosen?.name ?? coordinator.agent,
+          mode,
+          title,
+          state: "idle",
+          unread: false,
+          pinnedAt: null,
+          snoozedUntil: null,
+          archivedAt: null,
+          created: createdAt,
+          lastActivity: createdAt,
+          queue: { count: 0, version: 0 },
+          model: coordinator.model,
+          thinkingLevel: coordinator.thinkingLevel,
+          context: null,
+          hold: null,
+          worktree: null,
+          pullRequest: null,
+          mission: { id },
+        },
+      ],
+    });
+    return { session, folder };
+  }
+
   function startSession({
     project,
     agent: agentId,
@@ -1616,21 +1691,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     let id: string;
     do id = `started-${++started}`;
     while (find(id));
-    if (project === "no-folder") {
-      project = "private-" + id;
-      publish({
-        projects: [
-          {
-            machine: "local",
-            id: project,
-            name: "Without a folder",
-            path: "/data/without-folder/" + project,
-            trust: "ask",
-            withoutFolder: true,
-          },
-        ],
-      });
-    }
+    if (project === "no-folder") project = makePrivateFolder(id);
     const created = worktree ? trees.create(id, project, worktree, text) : null;
     if (created && !created.ok)
       return Promise.resolve({ outcome: "not-started", failure: created.failure });
@@ -2020,6 +2081,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     ),
     schedules: mockSchedules(shownAtFirst.find((s) => !s.parent && s.archivedAt === null)),
     missions,
+    putFile: (mission, file) => libraries.put(mission, file),
     canSignInMcp: true,
     ...mockDiscovery(
       () => state.mcp!,
@@ -2074,7 +2136,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     wake: (id, expected) => snooze(id, null, expected),
     goOn,
     archive: (id) => archive(id, true),
-    privateFiles: () => Promise.resolve(ok({})),
+    privateFiles: async (id) => ok({ worktree: trees.deletion(id) }),
     deleteSession: async (id) => {
       const result = await gated("delete", id, (entry) => {
         if (entry.archivedAt === null)
@@ -2104,7 +2166,17 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     upload: uploads.upload,
     uploadRecording: uploads.uploadRecording,
     readRecording: uploads.readRecording,
-    openMedia: async () => failed("This file is not available."),
+    readMedia: async (source, part) => libraries.read(source, part),
+    openMedia: async (source, name, version) => {
+      const part = { offset: 0, length: 0, ...(version !== undefined && { version }) };
+      const found = libraries.read(source, part);
+      if (!found.ok) return found;
+      const save = async () => {
+        giveFile(name, new Blob([found.value.file.bytes]));
+        return true;
+      };
+      return ok({ url: "", close: () => {}, save });
+    },
     readPicture: uploads.readPicture,
     readVideo: uploads.readVideo,
     send,

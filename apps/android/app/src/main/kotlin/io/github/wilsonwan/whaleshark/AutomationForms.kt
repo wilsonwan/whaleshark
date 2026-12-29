@@ -55,7 +55,15 @@ internal class AutomationForms(private val files: AutomationFormFile? = null) {
         val target = draft.target
         this[AutomationKey(machine, null)] =
             draft.copy(
-                target = target?.let { TargetDraft(it.continues, worktree = it.worktree) },
+                target =
+                    target?.let {
+                        TargetDraft(
+                            it.continues,
+                            worktree = it.worktree,
+                            fresh = it.fresh,
+                            joins = it.joins,
+                        )
+                    },
                 typed = true,
             )
     }
@@ -171,6 +179,8 @@ internal class AutomationFormFile(folder: () -> File) {
                 put("worktree", target.worktree)
                 target.base?.let { put("base", encode(it)) }
                 typed("hint", target.hint)
+                put("fresh", target.fresh)
+                put("joins", target.joins)
             }
         }
         draft.target?.let { writeTarget("target", it) }
@@ -195,6 +205,9 @@ internal class AutomationFormFile(folder: () -> File) {
     private fun JsonObject.needed(name: String) = requireNotNull(text(name))
 
     private fun JsonObject.flag(name: String) = text(name)?.toBooleanStrict()
+
+    /** False in a form that an older version kept, which does not say it. */
+    private fun JsonObject.chosen(name: String) = name in this && flag(name) == true
 
     private fun JsonObject.words(name: String) =
         getValue(name).jsonArray.map { it.jsonPrimitive.content }
@@ -244,6 +257,8 @@ internal class AutomationFormFile(folder: () -> File) {
                     it.flag("worktree"),
                     it["base"]?.jsonObject?.let(::decodeBase),
                     it.needed("hint"),
+                    it.chosen("fresh"),
+                    it.chosen("joins"),
                 )
             }
         return AutomationKey(row.needed("machine"), row.text("id")) to

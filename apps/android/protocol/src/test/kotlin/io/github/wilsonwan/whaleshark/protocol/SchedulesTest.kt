@@ -58,6 +58,50 @@ class SchedulesTest {
         assertEquals(ScheduleTarget.Same("s"), read(plain.with("target", own)).target)
     }
 
+    private fun into(delivery: String?) = buildJsonObject {
+        put("kind", "self")
+        put("session", "s")
+        if (delivery != null) put("delivery", delivery)
+    }
+
+    @Test
+    fun theWayIntoOneSessionComesBackAsItWasAndWaitingIsTheSameSaidOrNot() {
+        for ((wire, delivery) in
+            listOf(
+                null to null,
+                "queue" to null,
+                "steer" to ScheduleDelivery.STEER,
+                "fresh" to ScheduleDelivery.FRESH,
+            )) {
+            val schedule = read(plain.with("target", into(wire)))
+            assertTrue(schedule.known)
+            assertEquals(ScheduleTarget.Same("s", delivery), schedule.target)
+            assertEquals(
+                into(wire.takeUnless { it == "queue" }),
+                schedule.plan.json()["target"],
+            )
+        }
+        val later = read(plain.with("target", into("later")))
+        assertFalse(later.known)
+        assertEquals(ScheduleTarget.Unknown, later.target)
+    }
+
+    @Test
+    fun goingBackToWaitingIsSentAndWaitingAsBeforeIsNot() {
+        val waits = ScheduleTarget.Same("s", ScheduleDelivery.QUEUE)
+        fun change(from: String?, to: ScheduleTarget) =
+            read(plain.with("target", into(from))).let {
+                changeSchedule(it, it.plan.copy(target = to))
+            }
+        assertNull(change(null, waits))
+        assertNull(change("steer", ScheduleTarget.Same("s", ScheduleDelivery.STEER)))
+        for (from in listOf("steer", "fresh")) assertEquals(
+            into("queue"),
+            change(from, waits)?.params?.get("target"),
+        )
+        assertNotNull(change(null, ScheduleTarget.Same("other", ScheduleDelivery.QUEUE)))
+    }
+
     @Test
     fun whatThisVersionDoesNotKnowIsReadAsUnknown() {
         assertEquals(ScheduleTime.Unknown, read(trigger("""{"kind":"moon"}""")).time)

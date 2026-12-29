@@ -64,6 +64,26 @@ class SessionExamplesTest {
     }
 
     @Test
+    fun aSuggestedThreadMayHaveOneLineOfUpTo200Characters() {
+        val line = itemExamples.first { it["act"] == JsonPrimitive("suggested") }
+        val thread = line.objects("threads").first()
+        fun read(about: String) =
+            line.with("threads", JsonArray(listOf(thread.with("about", about)))).item().content
+        val long = "🐋".repeat(200)
+        assertEquals(long, (read(long) as ItemContent.Threads).threads.single().about)
+        for (bad in listOf("", "$long.", "Two\nlines")) assertEquals(ItemContent.Unknown, read(bad))
+    }
+
+    @Test
+    fun theFirstMessageOfASuggestionSaysWhetherItsTaskWasChanged() {
+        val marked = itemExamples.filter { "suggestion" in it }
+        fun read(item: JsonObject) = (item.item().content as ItemContent.User).suggestion
+        assertEquals(listOf(false, true), marked.map { read(it)?.changed })
+        val later = buildJsonObject { put("later", 1) }
+        assertEquals(StartedSuggestion(false), read(marked.first().with("suggestion", later)))
+    }
+
+    @Test
     fun aLineAboutThreadsHoldsOneToTwentyOfThem() {
         val line = itemExamples.first { it.str("kind") == "threads" }
         val thread = line.objects("threads").first()
@@ -95,7 +115,21 @@ class SessionExamplesTest {
             is ItemContent.Proof -> compareFields(raw, c)
             is ItemContent.Threads -> compareFields(raw, c)
             is ItemContent.Notice ->
-                assertEquals(ItemContent.Notice(raw.str("text"), "startsTurn" in raw), c)
+                assertEquals(
+                    ItemContent.Notice(
+                        raw.str("text"),
+                        "startsTurn" in raw,
+                        raw["rules"]?.jsonObject?.let {
+                            RulesChange(
+                                it.str("change"),
+                                it.str("added"),
+                                it.str("removed"),
+                                it.getValue("undone").jsonPrimitive.boolean,
+                            )
+                        },
+                    ),
+                    c,
+                )
             is ItemContent.User -> {
                 assertEquals("user", kind)
                 compareFields(raw["automatic"], c.automatic)
@@ -125,6 +159,7 @@ class SessionExamplesTest {
                 assertEquals("untrusted" in raw, c.untrusted)
                 compareFields(raw["limit"], c.limit)
                 assertEquals(raw["why"]?.jsonPrimitive?.content, c.why)
+                assertEquals("stoppedBy" in raw, c.byPause)
             }
             is ItemContent.ToolRun -> {
                 assertEquals(raw.str("status"), c.status.name.lowercase())
@@ -308,6 +343,8 @@ class SessionExamplesTest {
                                     fields[it.name] ?: JsonPrimitive(false)
                                 value is PullViewer && it.name == "canRequestReviews" ->
                                     fields[it.name] ?: JsonPrimitive(false)
+                                value is StartedSuggestion && it.name == "changed" ->
+                                    fields["changed"] ?: JsonPrimitive(false)
                                 value is MissionNews && it.name == "threads" ->
                                     fields[it.name] ?: JsonArray(emptyList())
                                 value is QuestionAnswer && it.name == "attachments" ->
@@ -901,7 +938,11 @@ class SessionExamplesTest {
             "sessions.pin" -> pinSession(session(), p.flag("pinned"))
             "sessions.privateFiles" -> privateFiles(session())
             "sessions.delete" ->
-                deleteSession(session(), "deleteFiles" in p && p.flag("deleteFiles"))
+                deleteSession(
+                    session(),
+                    "deleteFiles" in p && p.flag("deleteFiles"),
+                    p["removeWorktree"]?.jsonPrimitive?.content,
+                )
             "sessions.archive" -> archiveSession(session(), p.flag("archived"))
             "sessions.archived" ->
                 archivedSessions(
@@ -1416,9 +1457,8 @@ class SessionExamplesTest {
                 when (val result = method.result(raw.with("later", "field"))) {
                     is AcpResult -> compareFields(raw, result)
                     is CliListing -> compareFields(raw, result)
-                    is PrivateFiles -> compareFields(raw["folder"], result)
-                    is DeleteResult ->
-                        assertEquals(raw["keptPath"]?.jsonPrimitive?.content, result.keptPath)
+                    is DeletionCheck -> compareFields(raw, result)
+                    is DeleteResult -> compareFields(raw, result)
                     is DeviceList -> compareDevices(raw, result)
                     is RepositoryPage ->
                         assertEquals(

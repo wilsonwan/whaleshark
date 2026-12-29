@@ -150,7 +150,13 @@ private fun OtherWays(machine: MachineSessions, changes: SessionChanges) {
         }
         RoundMenu(open, { open = false }) {
             for (entry in entries) key(entry.tag) {
-                MenuItem(entry.label, entry.icon, entry.tag, entry.detail, entry.enabled) {
+                MenuItem(
+                    entry.label,
+                    entry.icon,
+                    entry.tag,
+                    entry.detail,
+                    enabled = entry.enabled,
+                ) {
                     open = false
                     entry.act()
                 }

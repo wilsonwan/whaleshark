@@ -34,6 +34,8 @@ import io.github.wilsonwan.whaleshark.theme.LineIcons
 private const val COMPUTER = "computer"
 private const val WHERE = "where"
 private const val PERMISSIONS = "permissions"
+private const val EACH_RUN = "each-run"
+private const val WHILE_WORKING = "while-working"
 private const val DEFAULT_MODE = "Default"
 
 private val side = Modifier.padding(horizontal = 20.dp)
@@ -61,17 +63,18 @@ internal fun AutomationPlace(
         }
     val session = target.session
     val project = target.project
-    if (draft.continues)
+    if (draft.continues) {
         NavRow(
             session?.words() ?: "Choose a session",
             "automation-where",
             LineIcons.messagesSquare,
-            "Continues each time",
+            "The same session each time",
             enabled,
         ) {
             open = WHERE
         }
-    else {
+        if (target.delivers) DeliveryRows(target, enabled) { open = it }
+    } else {
         NavRow(
             project?.name?.oneLine() ?: "Choose a folder",
             "automation-where",
@@ -149,8 +152,87 @@ internal fun AutomationPlace(
                     }
                 }
             }
+        EACH_RUN ->
+            Choices("Each run", close) {
+                Option(
+                    "Goes on",
+                    "automation-goes-on",
+                    selected = !draft.fresh,
+                    detail = "The agent remembers the runs before.",
+                ) {
+                    close()
+                    change(draft.copy(fresh = false))
+                }
+                Option(
+                    "Starts fresh",
+                    "automation-starts-fresh",
+                    selected = draft.fresh,
+                    detail =
+                        "A new agent without the earlier conversation, which you can still read.",
+                ) {
+                    close()
+                    change(draft.copy(fresh = true))
+                }
+            }
+        WHILE_WORKING ->
+            Choices("While the agent works", close) {
+                Option(
+                    "Waits",
+                    "automation-waits",
+                    selected = !draft.joins,
+                    detail = "Sent when the agent has finished.",
+                ) {
+                    close()
+                    change(draft.copy(joins = false))
+                }
+                Option(
+                    "Joins in",
+                    "automation-joins",
+                    selected = draft.joins,
+                    detail = target.deaf?.let(::deafNote) ?: JOINS,
+                ) {
+                    close()
+                    change(draft.copy(joins = true))
+                }
+            }
         else -> Unit
     }
+}
+
+private const val JOINS =
+    "Given to the agent in the middle of its work, except while it waits for your answer."
+
+private fun deafNote(agent: String) =
+    "$agent takes no messages while it works, so this one waits until it has finished."
+
+/** How each run reaches the one session. A row opens its sheet with [open]. */
+@Composable
+private fun DeliveryRows(target: AutomationTarget, enabled: Boolean, open: (String) -> Unit) {
+    val draft = target.draft
+    NavRow(
+        "Each run",
+        "automation-each-run",
+        LineIcons.refreshCw,
+        if (draft.fresh) "Starts fresh" else "Goes on",
+        enabled,
+    ) {
+        open(EACH_RUN)
+    }
+    if (draft.fresh) return
+    NavRow(
+        "While the agent works",
+        "automation-while-working",
+        LineIcons.clock,
+        if (draft.joins) "Joins in" else "Waits",
+        enabled,
+    ) {
+        open(WHILE_WORKING)
+    }
+    target.deaf
+        ?.takeIf { draft.joins }
+        ?.let {
+            Caption(deafNote(it), side.padding(bottom = 4.dp).testTag("automation-deaf"))
+        }
 }
 
 private fun SessionRow.words() =
@@ -201,7 +283,7 @@ private fun WhereSheet(
             Segments(
                 listOf(
                     Segment("New session", "automation-new-session"),
-                    Segment("Continue a session", "automation-continue"),
+                    Segment("One session", "automation-continue"),
                 ),
                 if (draft.continues) 1 else 0,
                 Modifier.padding(horizontal = 20.dp, vertical = 4.dp),

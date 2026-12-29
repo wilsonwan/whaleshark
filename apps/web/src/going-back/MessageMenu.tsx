@@ -1,8 +1,30 @@
+import type { SessionPoint } from "@whaleshark/protocol";
 import { Copy, Ellipsis, GitBranch, Pencil, Undo2 } from "lucide-react";
 import { useContext, useRef } from "react";
 import { Menu, MenuItem } from "../ui/Menu";
 import { MessageActionsContext } from "./actions";
 import type { Message } from "./store";
+
+const filesStay = "The files stay as they are";
+
+/** Keyed by the `filesStay` of a point. */
+const reasons = new Map([
+  ["no-repository", "this folder is not in a Git repository"],
+  ["too-old", "copies are kept for the last 30 days and 50 turns"],
+  ["not-kept", "there is no copy of them from before this message"],
+  ["other-folder", "the session worked in another folder then"],
+  ["trust-changed", "the trust in this folder has changed since"],
+]);
+
+function filesLine({ goBack, filesStay: why = "" }: SessionPoint) {
+  if (goBack === "files") return "Also undoes the changes to files";
+  const reason = reasons.get(why);
+  return reason ? (
+    <span className="block w-0 min-w-full">{`${filesStay}: ${reason}`}</span>
+  ) : (
+    filesStay
+  );
+}
 
 /** The menu of a message that the person sent. Nothing when nothing can be done from it. */
 export function MessageMenu({ message, onCopy }: { message: Message; onCopy: () => void }) {
@@ -46,9 +68,7 @@ export function MessageMenu({ message, onCopy }: { message: Message; onCopy: () 
       {goBack && (
         <MenuItem
           icon={<Undo2 />}
-          detail={
-            goBack === "files" ? "Also undoes the changes to files" : "The files stay as they are"
-          }
+          detail={filesLine(point)}
           onClick={leave(() => actions.goBack(message))}
         >
           Go back to here

@@ -155,6 +155,7 @@ internal class ComposerState(
             { !reserved && !dictating && !savingDraft },
             { session()?.agent },
             { place?.project },
+            mission = { session()?.takeIf { it.ofProject && it.coordinates }?.mission?.id },
         ) { connection ->
             epoch?.let { epoch ->
                 live(connection)?.let {
@@ -231,11 +232,28 @@ internal class ComposerState(
                 ?.takeIf { it.archivedAt == null }
                 ?.let { DictationPlace(it.project, it.agent) }
 
-    /** Whether the overview of its project shows its request, while another session is open. */
-    var onOverview = false
+    /** How many places show its request beside its own page. */
+    private var places = 0
+
+    /** Whether its request can be answered somewhere while another session is open. */
+    val besides
+        get() = places > 0
+
+    /** Lets its request be answered at one more place until the returned function is called. */
+    fun showBeside(): () -> Unit {
+        places++
+        var left = false
+        return {
+            if (!left) {
+                left = true
+                places--
+                if (!besides && machine.composer !== this) request?.leave()
+            }
+        }
+    }
 
     fun live(connection: Connected): EntityData.Session? =
-        if ((shown || onOverview) && machine.connection === connection) session() else null
+        if ((shown || besides) && machine.connection === connection) session() else null
 
     /** The session's suggested next prompt, while the box is empty and the session waits. */
     fun prediction(session: EntityData.Session): String? {

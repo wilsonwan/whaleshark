@@ -19,6 +19,8 @@ const automationKey = "schedule:";
 const guestKey = "guest:";
 const changeKey = "change:";
 export const maxReadMs = 2000;
+/** How long the card of a request in the chat of its project may take to be on the screen. */
+const cardDrawnMs = 100;
 
 interface Failed {
   machine: string;
@@ -41,7 +43,8 @@ export function watchNotifications(
   machines:
     | (Pick<MachinesStore, "get" | "subscribe"> & Partial<Pick<MachinesStore, "desktop">>)
     | null,
-  isVisible: (key: string) => boolean,
+  /** Whether a session, or a request of it, is on the screen. */
+  isVisible: (key: string, request?: string) => boolean,
   missing: () => void,
   /** Shows the guests that a notice about one or about all of them is of. */
   openGuests: (guest: string) => void = () => {},
@@ -171,7 +174,7 @@ export function watchNotifications(
 
   function closeOld() {
     for (const [key, { request }] of shown) {
-      if ((focused && isVisible(key)) || !stillOpen(resolve(key).session, request)) {
+      if ((focused && isVisible(key, request)) || !stillOpen(resolve(key).session, request)) {
         forgetShown(key);
         desktop.close(key);
       }
@@ -286,11 +289,12 @@ export function watchNotifications(
     if (item.guest !== undefined) return receiveGuest(machine, item, first);
     if (item.schedule !== undefined) return receiveAutomation(machine, item.schedule, item, first);
     const key = machine + "/" + item.session;
-    const choose = () => display(item, !!focused, isVisible(key), first, notificationChoices());
+    const request = item.cause === "needs-you" ? item.request?.id : undefined;
+    const choose = () =>
+      display(item, !!focused, isVisible(key, request), first, notificationChoices());
     const choice = choose();
     if (!choice) return;
     const { source, session } = resolve(key);
-    const request = item.cause === "needs-you" ? item.request?.id : undefined;
     if (!source || !stillOpen(session, request)) return;
     forgetShown(key);
     if (shown.size >= 24) {
@@ -340,8 +344,12 @@ export function watchNotifications(
         })
         .then(forget, forget);
     }
-    if (!readSavedSetting("notify.asked")) show();
-    else if (request === undefined || request !== session.request?.id)
+    if (!readSavedSetting("notify.asked")) {
+      const chat = projectOf(session)?.data.session;
+      const mayHaveCard = request !== undefined && !!chat && isVisible(`${machine}/${chat}`);
+      if (focused && mayHaveCard) setTimeout(show, cardDrawnMs);
+      else show();
+    } else if (request === undefined || request !== session.request?.id)
       show(endedWith(session, isMessage(session) ? undefined : choice.words));
     else {
       const current = () =>

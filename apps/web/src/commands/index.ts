@@ -6,9 +6,26 @@ export function useCommandShortcut(id: string) {
   return commandById(id).shortcut;
 }
 export { acceptsNative, browserKeys, recordedKeys, refusal, overlap } from "./choices";
-export { shortcutGroups } from "./groups";
+export { shortcutGroups, type Shortcut } from "./groups";
+export {
+  freePlace,
+  isKept,
+  type KeyChoices,
+  keysInPlace,
+  sameKeys,
+  withKeys,
+  withoutKeys,
+  withUsualKeys,
+} from "./chosen-keys";
 export { registerSendNext } from "./send-next";
 export { giveThreadActs } from "./thread-acts";
-export { commandById, commands, openAfterSend, runCommand } from "./registry";
+export {
+  type AppCommand,
+  commandById,
+  commands,
+  commandsWith,
+  openAfterSend,
+  runCommand,
+} from "./registry";
 export { eventKey, matchesShortcut } from "./shortcuts";
 export { handleShortcut } from "./keyboard";

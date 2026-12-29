@@ -41,7 +41,9 @@ import { activeRecording, hearsMicrophone, micBusy } from "./dictate";
 import { archivedText, type Chip, type Draft } from "./drafts";
 import { ExcerptChips } from "./ExcerptChips";
 import { LiveWords, useLiveWords } from "./LiveWords";
+import { NamedWords } from "./NamedWords";
 import { useSuggestions } from "./Suggestions";
+import type { ThreadsToName } from "./thread-offers";
 import { registerComposer } from "./focus";
 import { KeptMessages } from "./KeptMessages";
 import { SavedPrompts } from "./SavedPrompts";
@@ -74,6 +76,7 @@ export function MessageField({
   readOnly,
   offline,
   fieldRef,
+  threads,
 }: {
   agent?: string;
   focusKey: string;
@@ -96,6 +99,8 @@ export function MessageField({
   /** Why nothing can go to the server now. Text can still be written. */
   offline?: string;
   fieldRef?: RefObject<HTMLTextAreaElement | null>;
+  /** The threads that the message can name, in the chat of a project. */
+  threads?: ThreadsToName | undefined;
 }) {
   const own = useRef<HTMLTextAreaElement | null>(null);
   const field = fieldRef ?? own;
@@ -131,6 +136,7 @@ export function MessageField({
     agent,
     capabilities.commands,
     skilled,
+    threads,
   );
   const predicted = prediction && value === "" && !readOnly ? prediction : undefined;
   const canAttach = capabilities.images || capabilities.files;
@@ -338,6 +344,14 @@ export function MessageField({
           }}
         />
         <div className="relative flex min-h-9 min-w-0 flex-col px-2 pt-1">
+          {suggestions.threads.length > 0 && (
+            <NamedWords
+              field={field}
+              text={words.value}
+              threads={suggestions.threads}
+              className={`mx-2 mt-1 ${typeLook}`}
+            />
+          )}
           <textarea
             ref={ref}
             aria-label={name}
@@ -374,7 +388,7 @@ export function MessageField({
             onKeyDownCapture={paste.keyDown}
             onKeyUp={paste.keyUp}
             onKeyDown={onKeyDown}
-            className={`max-h-[calc(12*var(--text-prose)*var(--text-prose--line-height)+var(--spacing)*2)] min-h-0 min-w-0 flex-auto resize-none overflow-y-auto bg-transparent outline-none placeholder:text-subtle ${typeLook} ${words.live ? "text-transparent" : "text-primary"}`}
+            className={`relative max-h-[calc(12*var(--text-prose)*var(--text-prose--line-height)+var(--spacing)*2)] min-h-0 min-w-0 flex-auto resize-none overflow-y-auto bg-transparent outline-none placeholder:text-subtle ${typeLook} ${words.live ? "text-transparent" : "text-primary"}`}
           />
           {words.live && (
             <LiveWords
@@ -443,7 +457,7 @@ export function MessageField({
             )}
             {target && (
               <MenuItem icon={<AtSign />} disabled={!!offline} onClick={() => write("@")}>
-                A file from the folder
+                {threads ? "A thread or a file" : "A file from the folder"}
               </MenuItem>
             )}
             {target && skilled && (
