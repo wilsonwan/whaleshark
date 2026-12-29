@@ -37,8 +37,8 @@ export interface Loaded {
   hasOlder: boolean;
   /** Whether there are messages after the rows. */
   hasNewer: boolean;
-  /** Whether the coordinator works or waits. */
-  isActive: boolean;
+  /** The `seq` up to which the turns have ended, also while the coordinator works again. */
+  rested: number;
 }
 
 interface Stand extends Pick<CardRow, "told" | "isAtAnswer"> {
@@ -205,9 +205,7 @@ export function placeCards(
   held: ReadonlyMap<string, CardRow> = new Map(),
 ): readonly PlacedRow[] {
   const placed = new Map<number, { card: CardPlace; stand: Stand }[]>();
-  const answers = cards.some(isOfThread)
-    ? answersIn(rows, !loaded.hasNewer && !loaded.isActive)
-    : [];
+  const answers = cards.some(isOfThread) ? answersIn(rows, loaded.rested) : [];
   for (const card of cards) {
     const before = held.get(card.key);
     const same = before && sameStand(rows, loaded, before);

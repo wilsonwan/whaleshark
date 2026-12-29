@@ -5,8 +5,9 @@ import { agentItem, toolItem, turnEndItem, userItem } from "../test/timeline";
 import { placeCards, type PlacedRow } from "./card-places";
 import { conversationRows } from "./conversation-rows";
 import { createRowKeeper } from "./keep-rows";
-import { createMadeReader, madeFiles } from "./made-files";
+import { madeFiles } from "./made-files";
 import type { ThreadsItem, TimelineItem } from "./model";
+import { createRestReader } from "./rest";
 import { createRowGrouper } from "./row-groups";
 
 const modes = ["Minimal", "Balanced", "Full"] as const;
@@ -183,7 +184,7 @@ const cases: Case[] = [
 ];
 
 const madeOf = ({ isRunning, hasNewer }: Partial<Case>, items: readonly TimelineItem[]) =>
-  createMadeReader()(items, { isActive: !!isRunning, hasNewer: !!hasNewer });
+  madeFiles(items, createRestReader()(items, { isActive: !!isRunning, hasNewer: !!hasNewer }));
 
 describe.each(modes)("in %s", (mode) => {
   test.each(cases)("$name", ({ items: makes, rows, minimal, ...where }) => {
@@ -197,10 +198,10 @@ describe.each(modes)("in %s", (mode) => {
 });
 
 test("files that are shown stay while the next turn begins", () => {
-  const read = createMadeReader();
+  const restOf = createRestReader();
   const items = itemsOf([news(["A/a"]), says("Done.")]);
   const at = (isActive: boolean, given: readonly TimelineItem[] = items) => [
-    ...read(given, { isActive, hasNewer: false }).keys(),
+    ...madeFiles(given, restOf(given, { isActive, hasNewer: false })).keys(),
   ];
   expect(at(true)).toEqual([]);
   expect(at(false)).toEqual(["i2"]);
@@ -214,7 +215,7 @@ test("a question card stands after the files", () => {
   const rows = placeCards(
     conversationRows({ items, mode: "Balanced", active: false, made: madeOf({}, items) }),
     [card],
-    { hasOlder: false, hasNewer: false },
+    { hasOlder: false, hasNewer: false, rested: Infinity },
   );
   expect(rows.map(words).filter((word) => word !== null)).toEqual([
     "Done.",
@@ -233,7 +234,7 @@ test("the files stay the same row, in the group of their message", () => {
         items,
         mode: "Balanced",
         active: false,
-        made: madeFiles(items, () => true),
+        made: madeFiles(items, Infinity),
       }),
     );
   const first = rows();

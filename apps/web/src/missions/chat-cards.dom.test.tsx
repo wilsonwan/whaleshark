@@ -1092,5 +1092,33 @@ describe("an answer that names the thread of a card", () => {
       expect(top(row)).toBe(before);
       expect(top(chatCard(colours))).toBeGreaterThan(viewHeight);
     });
+
+    describe.each(["Balanced", "Minimal"] as const)(
+      "stays when the coordinator works again before its next item is here, in %s,",
+      (mode) => {
+        test.each([
+          ["at the end", 0],
+          ["further up, with the card on the screen", 60],
+        ])("%s", async (_, distance) => {
+          act(() => writeSavedSetting("reader.mode", mode));
+          const source = await openLongChat(200);
+          await askHowItStands(source, 1);
+          if (distance) scrollBy(-distance);
+          const expectSamePlace = () => {
+            expect(isBelow(list(1))).toBe(true);
+            expect(top(list(1))).toBe(viewHeight - 300 + distance);
+            expect(top(chatCard(colours))).toBe(viewHeight - 200 + distance);
+          };
+          expectSamePlace();
+          works(source, "working");
+          expectSamePlace();
+          say(source, "checks", { kind: "user", text: "Checks", turn, automatic: "watch" });
+          await screen.findByText("Checks");
+          expect(isBelow(list(1))).toBe(true);
+          const added = distance ? 0 : 100;
+          expect(top(list(1))).toBe(viewHeight - 300 + distance - added);
+        });
+      },
+    );
   });
 });

@@ -21,14 +21,8 @@ export type MadePlaces = ReadonlyMap<string, MadeFilesRow>;
 const none: MadePlaces = new Map();
 const keyOf = ({ session, path }: NewsFile) => JSON.stringify([session, path]);
 
-/**
- * Where the files stand that threads made. `isEnded` says whether a turn has ended whose end is not
- * in the items, from the last message in it: a turn that ended well has no item for that.
- */
-export function madeFiles(
-  items: readonly TimelineItem[],
-  isEnded: (message: TimelineItem) => boolean,
-): MadePlaces {
+/** Where the files stand that threads made. Up to `rested`, the turns have ended. */
+export function madeFiles(items: readonly TimelineItem[], rested: number): MadePlaces {
   if (!items.some((item) => isNewsItem(item) && item.news.files)) return none;
   const made = new Map<string, MadeFilesRow>();
   let waiting = new Map<string, MadeFile>();
@@ -63,21 +57,8 @@ export function madeFiles(
       }
     } else if (isSentence(item)) message = item;
   }
-  if (message && isEnded(message)) end(true);
+  if (message && message.seq <= rested) end(true);
   return made;
-}
-
-/** Reads where the files stand each time the conversation changes. */
-export function createMadeReader() {
-  let rested = -1;
-  return (
-    items: readonly TimelineItem[],
-    { isActive, hasNewer }: { isActive: boolean; hasNewer: boolean },
-  ): MadePlaces => {
-    if (!isActive && !hasNewer) rested = items.at(-1)?.seq ?? -1;
-    // A turn that begins is known before its first item is here.
-    return madeFiles(items, ({ seq }) => !hasNewer && seq <= rested);
-  };
 }
 
 /** Puts the files below their messages. */

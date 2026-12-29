@@ -5,6 +5,7 @@ import { type Loaded, placeCards, type PlacedRow } from "./card-places";
 import { conversationRows } from "./conversation-rows";
 import { rowKey } from "./keep-rows";
 import type { ThreadsItem, TimelineItem } from "./model";
+import { createRestReader } from "./rest";
 import type { TimelineRow } from "./work";
 
 const modes = ["Minimal", "Balanced", "Full"] as const;
@@ -77,7 +78,8 @@ function build(entries: readonly (Make | Moment)[]) {
   return { items, cards };
 }
 
-const whole: Loaded = { hasOlder: false, hasNewer: false, isActive: false };
+const whole: Loaded = { hasOlder: false, hasNewer: false, rested: Infinity };
+const atRest = { hasOlder: false, hasNewer: false, isActive: false };
 
 function words(row: PlacedRow): string | null {
   if (row.kind === "card") return `(${row.card.key}${row.isNamed ? ", named" : ""})`;
@@ -94,10 +96,12 @@ function words(row: PlacedRow): string | null {
 function show(
   { items, cards }: ReturnType<typeof build>,
   mode: (typeof modes)[number],
-  loaded = whole,
+  loaded = atRest,
+  restOf = createRestReader(),
 ) {
-  const conversation = conversationRows({ items, mode, active: loaded.isActive });
-  const rows = placeCards(conversation, cards, loaded);
+  const rested = restOf(items, loaded);
+  const conversation = conversationRows({ items, mode, active: loaded.isActive, rested });
+  const rows = placeCards(conversation, cards, { ...loaded, rested });
   return rows
     .map(words)
     .filter((word) => word !== null)
@@ -110,7 +114,7 @@ interface Case {
   rows: string[];
   /** Where only the last sentence of a turn is shown. */
   minimal?: string[];
-  loaded?: Partial<Loaded>;
+  loaded?: Partial<typeof atRest>;
 }
 
 const cases: Case[] = [
@@ -392,9 +396,22 @@ const cases: Case[] = [
 
 describe.each(modes)("in the mode %s", (mode) => {
   test.each(cases)("$name", ({ items, rows, minimal, loaded }) => {
-    expect(show(build(items), mode, { ...whole, ...loaded })).toEqual(
+    expect(show(build(items), mode, { ...atRest, ...loaded })).toEqual(
       mode === "Minimal" ? (minimal ?? rows) : rows,
     );
+  });
+
+  test("an answer keeps the card once it was at rest, also while the coordinator works again", () => {
+    const { items, cards } = build([asks, says("One."), card, asks, lists("A"), works, writes]);
+    const restOf = createRestReader();
+    const shown = (count: number, isActive: boolean) =>
+      show({ items: items.slice(0, count), cards }, mode, { ...atRest, isActive }, restOf);
+    const before = ["Ask", "One.", "(A)", "Ask"];
+    const after = ["Ask", "One.", "Ask", "Open: A", "(A)"];
+    expect(shown(4, true)).toEqual(mode === "Minimal" ? before : [...before, "Open: A"]);
+    expect(shown(4, false)).toEqual(after);
+    expect(shown(4, true)).toEqual(after);
+    if (mode !== "Minimal") expect(shown(6, true)).toEqual([...after, "Open: A"]);
   });
 });
 

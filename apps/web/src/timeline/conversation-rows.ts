@@ -13,6 +13,8 @@ export interface ConversationParts {
   mode: Mode;
   /** Whether the agent works or waits. */
   active: boolean;
+  /** The `seq` up to which the turns have ended, also while the agent works again. */
+  rested?: number;
   names?: TurnNames | undefined;
   /** The place of the open request. */
   requestSeq?: number | undefined;
@@ -39,6 +41,7 @@ export function conversationRows({
   items,
   mode,
   active,
+  rested = -1,
   names,
   requestSeq,
   revealed,
@@ -48,7 +51,7 @@ export function conversationRows({
 }: ConversationParts): readonly TimelineRow[] {
   const isJoined = mode === "Balanced";
   const read = (given: readonly TimelineItem[]) =>
-    withRequest(readerRows(joinRequests(given), mode, active, names, revealed), requestSeq);
+    withRequest(readerRows(joinRequests(given), mode, active, names, revealed, rested), requestSeq);
   const first = read(items);
   const places = placeNotes(first, isJoined);
   const rows = places.size ? read(items.filter(({ id }) => !places.has(id))) : first;

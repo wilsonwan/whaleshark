@@ -63,7 +63,7 @@ import { SubagentStopContext } from "./SubagentLine";
 import { watchScrollIntent, distanceFromEnd, nextFollowing, type FollowInput } from "./follow";
 import { KeepInPlaceContext, ScrollRootContext } from "../ui/keep-in-place";
 import { createRowKeeper } from "./keep-rows";
-import { createMadeReader } from "./made-files";
+import { madeFiles } from "./made-files";
 import { PageError, MessageList, MessageListItem, ownMessages } from "./MessageList";
 import { WayButtons } from "./WayButtons";
 import { ShowRequest } from "./RequestButton";
@@ -71,6 +71,7 @@ import { RequestDock } from "./RequestDock";
 import { SendingMessages, useSendingMessages } from "./SendingMessages";
 import { openedPulls } from "./opened-pulls";
 import { PullsReader } from "./OpenedPulls";
+import { createRestReader } from "./rest";
 import { createRowGrouper, type RowGroup } from "./row-groups";
 import { hasCard, RowGroupView } from "./RowGroupView";
 import { AskContext, QuoteAction } from "./selection";
@@ -335,11 +336,12 @@ export function Timeline({
   );
   const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [keepRows] = useState(createRowKeeper);
-  const [readMade] = useState(createMadeReader);
-  const made = useMemo(
-    () => readMade(all, { isActive: active, hasNewer: !!gap }),
-    [readMade, all, active, gap],
+  const [restOf] = useState(createRestReader);
+  const rested = useMemo(
+    () => restOf(all, { isActive: active, hasNewer: !!gap }),
+    [restOf, all, active, gap],
   );
+  const made = useMemo(() => madeFiles(all, rested), [all, rested]);
   const pulls = useMemo(() => (session.links ? openedPulls(items) : []), [session.links, items]);
   const [links, setLinks] = useState<SessionLinks | null>(null);
   const [groupRows] = useState(createRowGrouper);
@@ -385,6 +387,7 @@ export function Timeline({
           items: running.size ? items.filter((item) => !running.has(item)) : items,
           mode,
           active,
+          rested,
           names,
           requestSeq,
           revealed,
@@ -393,7 +396,20 @@ export function Timeline({
           moments,
         }),
       ),
-    [keepRows, items, running, mode, active, names, requestSeq, revealed, pulls, made, moments],
+    [
+      keepRows,
+      items,
+      running,
+      mode,
+      active,
+      rested,
+      names,
+      requestSeq,
+      revealed,
+      pulls,
+      made,
+      moments,
+    ],
   );
   const chatThreads = useChatThreads(session);
   const {
@@ -405,7 +421,7 @@ export function Timeline({
     isLoaded: loaded,
     hasOlder: hasOlder || !!fold,
     hasNewer: !!gap,
-    isActive: active,
+    rested,
   });
   const groups = useMemo(() => groupRows(rows), [groupRows, rows]);
   const greeting = useGreeting(chatThreads);

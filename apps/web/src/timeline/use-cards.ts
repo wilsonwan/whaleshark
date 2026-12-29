@@ -147,7 +147,7 @@ interface Loaded {
   isLoaded: boolean;
   hasOlder: boolean;
   hasNewer: boolean;
-  isActive: boolean;
+  rested: number;
 }
 
 /** Puts what waits for the person among the rows, when they are those of the chat of a project. */
@@ -155,7 +155,7 @@ export function useCards(
   threads: ChatThreads | null,
   session: string,
   rows: readonly TimelineRow[],
-  { isLoaded, hasOlder, hasNewer, isActive }: Loaded,
+  { isLoaded, hasOlder, hasNewer, rested }: Loaded,
 ) {
   const store = useMemo(() => threads && chatCards(threads, session), [threads, session]);
   const read = store?.places ?? noPlaces;
@@ -166,11 +166,11 @@ export function useCards(
     if (!isLoaded || !places.length) return rows;
     const before = new Map(held.current.map((row) => [row.card.key, row]));
     const writtenIn = new Map([...before].filter(([key]) => cards.hasFocus(key)));
-    return placeCards(rows, places, { hasOlder, hasNewer, isActive }, writtenIn).map((row) => {
+    return placeCards(rows, places, { hasOlder, hasNewer, rested }, writtenIn).map((row) => {
       const was = isCard(row) && before.get(row.card.key);
       return was && isSame(was, row) ? was : row;
     });
-  }, [rows, places, isLoaded, hasOlder, hasNewer, isActive, cards]);
+  }, [rows, places, isLoaded, hasOlder, hasNewer, rested, cards]);
   const placed = useMemo(() => all.filter(isCard), [all]);
   useLayoutEffect(() => {
     held.current = placed;
