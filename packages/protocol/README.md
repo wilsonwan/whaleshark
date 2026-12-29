@@ -3523,7 +3523,6 @@ reply comes after that. The coordinator is not woken for this stop.
 | ---------------------------------------------------------------------------------------------------------------------- | ------------------ |
 | There is no such mission, or no such thread in it                                                                      | `not_found`        |
 | The mission is archived, or is being archived                                                                          | `session_archived` |
-| The mission is paused                                                                                                  | `project_paused`   |
 | Resolve a thread while one of its sessions works or waits for a permission, trust or a secret, or while one is started | `session_busy`     |
 | Resolve a thread without a session                                                                                     | `not_allowed`      |
 | Turn down a thread that has a session or is resolved                                                                   | `not_allowed`      |
@@ -3664,6 +3663,7 @@ The task is the `detail` of the part.
 | ------------------------------------------------------------------------------------------------------------- | ------------------ |
 | There is no such mission or thread. Then none is started                                                      | `not_found`        |
 | The mission is archived, or is being archived                                                                 | `session_archived` |
+| The mission is paused                                                                                         | `project_paused`   |
 | Change the task of a thread that has a session, is `queued`, is being started, is resolved or was turned down | `not_allowed`      |
 | The task is not `ifUnchanged` any more                                                                        | `conflict`         |
 | The disk is full                                                                                              | `storage_full`     |
