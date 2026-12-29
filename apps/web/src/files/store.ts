@@ -240,13 +240,14 @@ export class FilesStore {
   }
   reload() {
     if (!this.file) return;
-    const raw = this.file.raw;
+    const { raw, size } = this.file;
     this.file = new OpenFile(
       this.file.path,
       undefined,
       Math.floor(this.file.scroll / lineHeight) + 1,
     );
     this.file.raw = raw;
+    this.file.size = size;
     this.#publish();
     this.more();
   }
@@ -262,6 +263,23 @@ export class FilesStore {
     )
       return;
     void this.#read(file, false);
+  }
+  /** The whole text of the open file. Rejects when a part of it cannot be read any more. */
+  async contents(): Promise<string> {
+    const file = this.file;
+    const epoch = this.#epoch;
+    while (
+      file &&
+      file === this.file &&
+      epoch === this.#epoch &&
+      file.next !== null &&
+      !file.failure &&
+      !file.changed
+    )
+      await this.#read(file, false);
+    if (!file || file !== this.file || file.next !== null || file.kind !== "text")
+      throw new Error("The file is not here as a whole");
+    return file.text.replace(/^\uFEFF/, "");
   }
   retry() {
     const file = this.file;

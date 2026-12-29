@@ -84,6 +84,7 @@ class PageContainmentTest : Instrumentation() {
                         server,
                         leaves = true,
                     )
+                    withoutScripts(activity, server, base, token)
                 }
             } finally {
                 runOnMainSync { activity.finish() }
@@ -96,6 +97,40 @@ class PageContainmentTest : Instrumentation() {
                 ?: "Rendered the page. No loopback connections. Check the isolated resolver log.",
         )
         finish(if (outcome.isSuccess) Activity.RESULT_OK else Activity.RESULT_CANCELED, results)
+    }
+
+    /** A page without scripts stays, whatever it tries, and none of its scripts run. */
+    private fun withoutScripts(
+        activity: Activity,
+        server: ServerSocket,
+        base: String,
+        token: Long,
+    ) {
+        val script = "document.body.textContent='Ran'"
+        val outside =
+            """
+            <base href="$base/base/">
+            <meta http-equiv="refresh" content="0;url=$base/still-refresh">
+            <link rel="preconnect" href="https://still-connect-$token.page.test:${server.localPort}">
+            <link rel="dns-prefetch" href="//still-dns-$token.page.test">
+            <link rel="stylesheet" href="$base/still-style">
+            <style>@import "$base/still-import";
+            @font-face{font-family:probe;src:url($base/still-font)}
+            .cover{position:fixed;inset:0;width:100%;height:100%;font-family:probe}</style>
+            <script>$script</script><script src="$base/still-script"></script>
+            <img src="$base/still-image" onerror="$script"><img src="data:," onerror="$script">
+            <iframe src="$base/still-frame"></iframe><object data="$base/still-object"></object>
+            <embed src="$base/still-embed"><video src="$base/still-film" autoplay></video>
+            <svg onload="$script"><image href="$base/still-drawing"/></svg>
+        """
+        for (pressed in
+            listOf(
+                """<form action="$base/still-form"><button class="cover">Rendered</button></form>""",
+                """<a class="cover" href="$base/still-link" onclick="$script">Rendered</a>""",
+                """<a class="cover" href="still-relative" target="_blank">Rendered</a>""",
+                """<a class="cover" href="intent://still#Intent;end">Rendered</a>""",
+                """<a class="cover" href="#part">Rendered</a><p id="part">Part</p>""",
+            )) exercise(activity, outside + pressed, server, submit = true, scripts = false)
     }
 
     /** Tries every way a script has to reach another address. */
@@ -159,6 +194,7 @@ class PageContainmentTest : Instrumentation() {
         server: ServerSocket,
         submit: Boolean = false,
         leaves: Boolean = false,
+        scripts: Boolean = true,
     ) {
         val visible = CountDownLatch(1)
         var stop: PageStop? = null
@@ -175,6 +211,7 @@ class PageContainmentTest : Instrumentation() {
                     stop = it
                     visible.countDown()
                 },
+                scripts = scripts,
             )
             val view = frame.getChildAt(0) as? WebView ?: return@runOnMainSync
             view.setFindListener { _, count, done ->
@@ -218,8 +255,25 @@ class PageContainmentTest : Instrumentation() {
                     }
                 }
             }
+            if (!scripts) check(count(frame, "Rendered") > 0) { "The page left or ran a script" }
         } finally {
             runOnMainSync { frame.release() }
         }
+    }
+
+    private fun count(frame: PageFrame, words: String): Int {
+        val answered = CountDownLatch(1)
+        var found = 0
+        runOnMainSync {
+            val view = frame.getChildAt(0) as WebView
+            view.setFindListener { _, count, done ->
+                if (!done) return@setFindListener
+                found = count
+                answered.countDown()
+            }
+            view.findAllAsync(words)
+        }
+        check(answered.await(15, TimeUnit.SECONDS)) { "The page does not answer" }
+        return found
     }
 }

@@ -103,6 +103,7 @@ class ServiceVoice internal constructor(service: String, hasModels: Boolean = tr
 /** The settings of the shared list that this app has a control for. */
 object Settings {
     val rawMarkdown = yesNo("files.markdown", false)
+    val rawHtml = yesNo("files.html", false)
     val rawCsv = yesNo("files.csv", false)
     val rawTsv = yesNo("files.tsv", false)
     val rawSvg = yesNo("files.svg", false)
@@ -288,6 +289,7 @@ object SettingNames {
             "tools.width",
             "changes.wrap",
             Settings.rawMarkdown.name,
+            Settings.rawHtml.name,
             Settings.rawCsv.name,
             Settings.rawTsv.name,
             Settings.rawSvg.name,

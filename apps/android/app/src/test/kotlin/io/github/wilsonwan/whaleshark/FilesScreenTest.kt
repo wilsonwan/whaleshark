@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.FILE_VIEWS
@@ -442,6 +443,61 @@ class FilesScreenTest : ShellFixture() {
             ),
             fake.params("files.read").map { it["offset"] },
         )
+    }
+
+    private fun colours(line: Int) =
+        tag("line-$line")
+            .fetchSemanticsNode()
+            .let { row -> row.children.map { it.config[SemanticsProperties.Text].single() } }
+            .last()
+            .let { text -> text.spanStyles.map { text.text.substring(it.start, it.end) } }
+
+    @Test
+    fun codeHasColoursAlsoWhereAMarkedLineIsInsideAComment() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        val first = "/* one\n" + "words\n".repeat(80)
+        fake.files.search = { fake.files.matches("a.kt", line = 75) }
+        fake.files.read = { params ->
+            if ("offset" !in params)
+                fake.files.page(first, next = first.length.toLong(), size = first.length + 60L)
+            else
+                fake.files.page(
+                    "end */ val b\u202e = 1\n" + "x".repeat(5001),
+                    first.length.toLong(),
+                    size = first.length + 60L,
+                )
+        }
+        openList(fake)
+        enter()
+        tag("file-query").performTextInput("words")
+        tag("file-query").performImeAction()
+        settle()
+        tap("match-0-0")
+        repeat(3) { settle() }
+        assertEquals(listOf("words"), colours(75))
+        tag("file-lines").performScrollToIndex(82)
+        repeat(3) { settle() }
+        assertEquals(listOf("end */", "val", "1"), colours(82))
+        tag("line-82").assert(hasAnyDescendant(hasText("U+202E", substring = true)))
+        assertEquals(emptyList<String>(), colours(83))
+        tag("line-83").assert(hasAnyDescendant(hasText("… 1 more characters", substring = true)))
+        compose.onNodeWithText("This file is too large for colours.").assertDoesNotExist()
+    }
+
+    @Test
+    fun aFileThatIsTooLargeForColoursSaysSo() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.files.list = { fake.files.listing("", listOf("a.kt")) }
+        fake.files.read = { fake.files.page("val a", size = 1024 * 1024 + 1) }
+        openList(fake)
+        enter()
+        tap("entry-0")
+        settle()
+        settle()
+        compose.onNodeWithText("This file is too large for colours.").assertExists()
+        assertEquals(emptyList<String>(), colours(1))
     }
 
     @Test
