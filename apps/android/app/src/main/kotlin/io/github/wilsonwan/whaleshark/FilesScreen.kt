@@ -282,6 +282,12 @@ private fun FileLines(files: SessionFiles, book: FileBook) {
         }
         return
     }
+    FileText(files, book, state)
+}
+
+/** The lines of a text file, with more of them while the person scrolls. */
+@Composable
+internal fun FileText(files: FileReading, book: FileBook, state: LazyListState) {
     LaunchedEffect(book) { book.colours.follow(files.machine.worker) }
     if (book.colours.tooLarge) Caption("This file is too large for colours.")
     if (book.beyond) Text("This line is beyond what can be shown on the phone.")

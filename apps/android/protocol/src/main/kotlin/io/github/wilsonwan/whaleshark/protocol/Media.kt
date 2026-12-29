@@ -12,6 +12,9 @@ sealed interface MediaSource {
     data class File(val session: String, val path: String) : MediaSource
 
     data class Upload(val attachment: String) : MediaSource
+
+    /** A file of [MissionLibrary], also one that is removed. */
+    data class Kept(val mission: String, val file: String) : MediaSource
 }
 
 class MediaPage(val version: String, val size: Long, val data: ByteArray)
@@ -34,6 +37,11 @@ fun readMedia(
                         put("path", source.path)
                     }
                     is MediaSource.Upload -> put("attachment", source.attachment)
+                    is MediaSource.Kept -> {
+                        require(isMissionId(source.mission) && isMissionId(source.file))
+                        put("mission", source.mission)
+                        put("file", source.file)
+                    }
                 }
             }
             put("offset", offset)

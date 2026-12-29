@@ -240,7 +240,16 @@ internal fun MissionsScreen(
         }
         ListWithAction(
             if (view.search != null || selecting) null
-            else ({ FloatingAction("New project", "project-new", LineIcons.plus, able, create) })
+            else
+                ({
+                    FloatingAction(
+                        "New project",
+                        "project-new",
+                        LineIcons.plus,
+                        able,
+                        onClick = create,
+                    )
+                })
         ) { below ->
             LazyColumn(
                 Modifier.fillMaxSize().testTag("projects").refreshes(refresh).follows(rest),

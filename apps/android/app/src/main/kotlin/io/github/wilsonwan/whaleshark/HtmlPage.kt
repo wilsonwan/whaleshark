@@ -20,12 +20,19 @@ import kotlinx.coroutines.withContext
 private class HtmlText(val bytes: ByteArray, val leftOut: Boolean)
 
 /**
- * An HTML file as a page that runs no script and reaches nothing. It is [side] wider than its place
- * on both sides. When the file changes, the page is drawn again from its top.
+ * An HTML file as a page that reaches nothing, and runs its own [scripts] only when it may. A
+ * [note] stands above it in place of the words for what is left out. It is [side] wider than its
+ * place on both sides. When the file changes, the page is drawn again from its top.
  */
 @Composable
-internal fun HtmlPage(files: SessionFiles, book: FileBook, side: Dp) {
-    val connection = files.pictures.connection
+internal fun HtmlPage(
+    files: FileReading,
+    book: FileBook,
+    side: Dp,
+    scripts: Boolean = false,
+    note: String? = null,
+) {
+    val connection = files.machine.pictures.connection
     LaunchedEffect(book.changed, files.visible, connection) { if (book.changed) files.reload() }
     LaunchedEffect(book.revision, files.loading) { files.nextPage() }
     if (!book.whole || book.changed) return
@@ -49,9 +56,9 @@ internal fun HtmlPage(files: SessionFiles, book: FileBook, side: Dp) {
         }
     }
     Column(Modifier.fillMaxSize()) {
-        if (text?.leftOut == true)
+        if (note != null || text?.leftOut == true && !scripts)
             Caption(
-                "Scripts and linked files are left out.",
+                note ?: "Scripts and linked files are left out.",
                 Modifier.padding(bottom = 8.dp).testTag("page-left-out"),
             )
         when {
@@ -66,9 +73,10 @@ internal fun HtmlPage(files: SessionFiles, book: FileBook, side: Dp) {
             text == null || lost -> Loading()
             else ->
                 key(attempt) {
-                    StillPage(
+                    DrawnPage(
                         text.bytes,
                         "Page ${fileLabel(book.path).text}",
+                        scripts,
                         Modifier.weight(1f).bleed(side),
                     ) {
                         if (it == PageStop.GONE && !files.visible) lost = true else stop = it
@@ -84,9 +92,10 @@ private fun Loading(modifier: Modifier = Modifier) =
 
 /** A page is made for white paper, so it is told that the scheme is light. */
 @Composable
-private fun StillPage(
+private fun DrawnPage(
     bytes: ByteArray,
     name: String,
+    scripts: Boolean,
     modifier: Modifier,
     stopped: (PageStop) -> Unit,
 ) {
@@ -101,7 +110,7 @@ private fun StillPage(
     var ready by remember { mutableStateOf(false) }
     DisposableEffect(frame) {
         frame.finished = { ready = true }
-        frame.load(bytes, { true }, stopped, scripts = false)
+        frame.load(bytes, { true }, stopped, scripts)
         onDispose { frame.release() }
     }
     Box(modifier) {

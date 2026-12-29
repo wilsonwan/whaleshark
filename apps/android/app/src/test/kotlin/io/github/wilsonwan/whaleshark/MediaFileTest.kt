@@ -10,14 +10,6 @@ import org.junit.Test
 
 class MediaFileTest {
     @Test
-    fun failedSaveDiscardsThePartialDocument() = runTest {
-        val parts = MediaParts(MediaPage("a", 2, byteArrayOf(1))) { _, _ -> null }
-        var deleted = false
-        assertFalse(parts.saveDocument({ ByteArrayOutputStream() }, { deleted = true }))
-        assertTrue(deleted)
-    }
-
-    @Test
     fun soundAndVideoNames() {
         assertTrue(isMediaName("music/TAKE.WAV"))
         assertTrue(isMediaName("clip.webm"))

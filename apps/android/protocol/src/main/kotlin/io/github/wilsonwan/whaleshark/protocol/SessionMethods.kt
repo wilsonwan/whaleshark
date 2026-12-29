@@ -588,6 +588,7 @@ object SessionMethods {
             .plus(GoingBack.methods)
             .plus(SessionMoves.methods)
             .plus(Missions.methods)
+            .plus(MissionLibrary.methods)
             .associateBy { it.name }
 }
 
@@ -603,11 +604,21 @@ internal fun itemId(id: String): String {
     return id
 }
 
-/** With [audio] the bytes are a WAV recording of at most 5 MiB, sent as it is. */
-fun uploadAttachment(name: String, size: Long, transfer: Int, audio: Boolean = false) =
+/**
+ * With [audio] the bytes are a WAV recording of at most 5 MiB, sent as it is. With [asFile] the
+ * bytes stay a file whatever they are, for [MissionLibrary.add].
+ */
+fun uploadAttachment(
+    name: String,
+    size: Long,
+    transfer: Int,
+    audio: Boolean = false,
+    asFile: Boolean = false,
+) =
     SessionCall(
         SessionMethods.upload,
         buildJsonObject {
+            require(!(audio && asFile))
             require(name.codePointCount(0, name.length) in 1..Limits.MAX_ATTACHMENT_NAME_LENGTH)
             require(
                 size in 0L..(if (audio) MAX_RECORDING_BYTES else Limits.MAX_FILE_BYTES.toLong())
@@ -617,6 +628,7 @@ fun uploadAttachment(name: String, size: Long, transfer: Int, audio: Boolean = f
             put("size", size)
             put("transfer", transfer)
             if (audio) put("audio", true)
+            if (asFile) put("asFile", true)
         },
     )
 

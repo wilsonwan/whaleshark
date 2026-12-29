@@ -107,31 +107,46 @@ internal fun Action(
         )
 }
 
-/** The main action of a list, which floats over its rows. */
+/**
+ * The main action of a list, which floats over its rows. A [round] one shows only its [icon]. With
+ * [refused], it can be pressed while it is not [enabled], and that answers instead of [onClick].
+ */
 @Composable
 internal fun FloatingAction(
     text: String,
     tag: String,
     icon: ImageVector,
     enabled: Boolean = true,
+    round: Boolean = false,
+    refused: (() -> Unit)? = null,
     onClick: () -> Unit,
-) =
+) {
+    val colors = MaterialTheme.colorScheme
+    val gray = colors.surfaceContainerHighest
+    val quiet = colors.onSurfaceVariant
     Button(
-        onClick,
-        Modifier.heightIn(min = 56.dp).testTag(tag),
-        enabled,
+        { if (enabled) onClick() else refused?.invoke() },
+        if (round) Modifier.size(56.dp).testTag(tag).semantics { contentDescription = text }
+        else Modifier.heightIn(min = 56.dp).testTag(tag),
+        enabled || refused != null,
         colors =
             ButtonDefaults.buttonColors(
-                disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                containerColor = if (enabled) colors.primary else gray,
+                contentColor = if (enabled) colors.onPrimary else quiet,
+                disabledContainerColor = gray,
+                disabledContentColor = quiet,
             ),
         elevation = ButtonDefaults.buttonElevation(4.dp, 4.dp, disabledElevation = 2.dp),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+        contentPadding =
+            if (round) PaddingValues() else PaddingValues(horizontal = 20.dp, vertical = 12.dp),
     ) {
         Icon(icon, contentDescription = null, Modifier.size(iconSize))
-        Spacer(Modifier.width(10.dp))
-        Text(text)
+        if (!round) {
+            Spacer(Modifier.width(10.dp))
+            Text(text)
+        }
     }
+}
 
 @Composable
 internal fun IconAction(

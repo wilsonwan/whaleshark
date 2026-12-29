@@ -122,7 +122,10 @@ internal fun LazyListScope.threads(view: MissionView, shown: List<ShownThread>) 
     items(shown, { it.item.key }, { it.item::class }) { shown ->
         when (val item = shown.item) {
             is ThreadItem.Heading -> ThreadHeading(item) { view.threads.toggle(item) }
-            is ThreadItem.Thread -> ThreadLine(view, item.thread)
+            is ThreadItem.Thread -> {
+                ThreadLine(view, item.thread)
+                ThreadFiles(view.files, item.thread, signSize + signGap)
+            }
             is ThreadItem.Request -> SessionAsks(view, item)
             is ThreadItem.Asked -> AskRow(view, item)
             is ThreadItem.Coordinator ->

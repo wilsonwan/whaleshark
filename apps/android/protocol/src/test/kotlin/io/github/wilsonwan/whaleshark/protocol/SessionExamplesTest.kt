@@ -627,7 +627,34 @@ class SessionExamplesTest {
                     p.num("size"),
                     p.num("transfer").toInt(),
                     p["audio"]?.jsonPrimitive?.boolean == true,
+                    p["asFile"]?.jsonPrimitive?.boolean == true,
                 )
+            "missions.library" -> MissionLibrary.list(p.str("id"))
+            "missions.libraryRemoved" ->
+                MissionLibrary.removed(
+                    p.str("id"),
+                    p["before"]?.jsonPrimitive?.long,
+                    p["limit"]?.jsonPrimitive?.int,
+                )
+            "missions.libraryAdd" ->
+                MissionLibrary.add(
+                    p.str("id"),
+                    p.str("attachment"),
+                    p.str("path"),
+                    p["replace"]?.jsonPrimitive?.boolean == true,
+                    p["fromFolder"]?.jsonPrimitive?.boolean == true,
+                )
+            "missions.libraryFolder" -> MissionLibrary.makeFolder(p.str("id"), p.str("path"))
+            "missions.libraryPin" ->
+                MissionLibrary.pin(p.str("id"), p.str("entry"), p.flag("pinned"))
+            "missions.libraryRemove" ->
+                if (p.flag("removed")) MissionLibrary.remove(p.str("id"), p.str("entry"))
+                else
+                    MissionLibrary.bringBack(
+                        p.str("id"),
+                        p.str("entry"),
+                        p["replace"]?.jsonPrimitive?.boolean == true,
+                    )
             "folders.list" ->
                 listFolders(p["path"]?.jsonPrimitive?.content, p["hidden"]?.jsonPrimitive?.boolean)
             "projects.add" -> addProject(p.str("path"))
@@ -860,8 +887,12 @@ class SessionExamplesTest {
             "media.read" -> {
                 val source = p.obj("source")
                 readMedia(
-                    if ("attachment" in source) MediaSource.Upload(source.str("attachment"))
-                    else MediaSource.File(source.str("session"), source.str("path")),
+                    when {
+                        "attachment" in source -> MediaSource.Upload(source.str("attachment"))
+                        "mission" in source ->
+                            MediaSource.Kept(source.str("mission"), source.str("file"))
+                        else -> MediaSource.File(source.str("session"), source.str("path"))
+                    },
                     p.getValue("offset").jsonPrimitive.long,
                     p.getValue("length").jsonPrimitive.long.toInt(),
                     p["version"]?.jsonPrimitive?.content,
@@ -1181,13 +1212,6 @@ class SessionExamplesTest {
         assertThrows(IllegalArgumentException::class.java) { uploadAttachment(name, 0, 0) }
     }
 
-    private fun isOfAProjectsFiles(method: String, params: JsonObject) =
-        when (method) {
-            "attachments.upload" -> "asFile" in params
-            "media.read" -> "mission" in params.obj("source")
-            else -> false
-        }
-
     @Test
     fun allMethodExamples() {
         val expected =
@@ -1441,7 +1465,7 @@ class SessionExamplesTest {
                 "devices.toolsOffer",
                 "devices.installTools",
                 "devices.cancelTools",
-            ) + (McpMethods.all + Missions.methods).map { it.name }
+            ) + (McpMethods.all + Missions.methods + MissionLibrary.methods).map { it.name }
         assertEquals(expected, SessionMethods.readers.keys)
         val plansOfSchedules = setOf(SessionMethods.createSchedule, SessionMethods.updateSchedule)
         for ((name, method) in SessionMethods.readers) {
@@ -1449,7 +1473,6 @@ class SessionExamplesTest {
             val table = ExportedExamples.table("methods").obj(name)
             val calls =
                 table.objects("params").mapNotNull { raw ->
-                    if (isOfAProjectsFiles(name, raw)) return@mapNotNull null
                     params(name, raw)?.also {
                         assertEquals(method, it.method)
                         assertEquals(raw, it.params)
@@ -1675,7 +1698,22 @@ class SessionExamplesTest {
                     }
                     is Brought.There -> assertEquals(raw.str("project"), result.project)
                     is Brought.Cloning -> assertEquals(raw.str("clone"), result.clone)
-                    null -> assertEquals(JsonNull, raw["icon"])
+                    null ->
+                        assertEquals(
+                            JsonNull,
+                            raw[if (name == "missions.libraryAdd") "entry" else "icon"],
+                        )
+                    is LibraryListing -> compareFields(raw, result)
+                    is LibraryEntry -> compareFields(raw["entry"], result)
+                    is RemovedPage -> {
+                        val entries = raw.getValue("entries").jsonArray.map { it.jsonObject }
+                        compareFields(JsonArray(entries), result.entries.map { it.entry })
+                        assertEquals(
+                            entries.map { it.num("files") },
+                            result.entries.map { it.files },
+                        )
+                        compareFields(raw["next"], result.next)
+                    }
                     is SetupRun -> compareFields(withWaiting(raw.obj("run")), result)
                     is PhonePairing ->
                         assertEquals(

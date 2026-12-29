@@ -284,8 +284,8 @@ your phone, press **Overview** above the chat. That button also shows how many t
   [threads by their state](#threads). A question about no thread has a line between them, which leads
   to its card in the chat. While there is no chat yet, everything can be answered there.
 - **Context**: what every thread can use: the beginning of your rules, and below it the
-  [files of the project](#give-a-project-files). It is on a computer only, and not there while the
-  server of the project is too old for it.
+  [files of the project](#give-a-project-files). It is on a computer only. On your phone, the tab
+  **Files** holds the files. Neither is there while the server of the project is too old for it.
 - **Rules**: your rules, and what the coordinator remembers. You can change both, and you can also
   [ask for a changed rule in the chat](#what-you-write-in-the-chat). Threads that work hear of changed
   rules or a changed goal at once if their agent takes messages during a turn, and with their next turn
@@ -365,43 +365,51 @@ was closed when the app ended opens with its list of threads.
 
 ### Give a project files
 
-The tab **Context** holds files that every thread of the project can read, such as a brief, a logo or
-a table. Threads and the coordinator also put files there that others should have. The name of the
-thread then stands at the file.
+The files of a project are for every thread in it, such as a brief, a logo or a table. Threads and the
+coordinator also put files there that others should have. The name of the thread then stands at the
+file. On a computer, the files are in the tab **Context** of the project pane. On your phone, they are
+in the tab **Files** of the **Overview**.
 
-To add some, press **+** in the tab and choose **Files…** or **A folder…**, or drop them on the tab.
-They go into the folder that is open there. **New folder** makes an empty one.
+To add some, press **+** in the tab. They go into the folder that is open there, and **New folder**
+makes an empty one.
 
+- On a computer, choose **Files…** or **A folder…**, or drop them on the tab. On your phone, choose
+  **Photos**, **Files** or **Whole folder**.
 - A folder keeps its shape. Hidden files, `node_modules` and other folders of packages in it are left
   out, and the app says how many.
-- The project keeps a copy of its own. When you change the file on your computer afterwards, the
-  project has the old one until you add it again.
+- The project keeps a copy of its own. When you change the file on your computer or phone afterwards,
+  the project has the old one until you add it again.
 - If a file of that name is there already, the app asks whether the new one replaces it. A pin stays.
-- When the connection is lost, press **Go on** once it is back. Closing the app ends the adding, and
-  what was added stays.
+- On a computer, press **Go on** once a lost connection is back. On your phone, press **Try again**
+  beside a file that did not arrive. Closing the app ends the adding, and what was added stays.
 
-A project holds up to 500 files in 200 folders, 1 GiB together. One file can have up to 20 MiB. The
-line at the bottom of the tab says how much of it is used. Removed files do not count.
+A project holds up to 500 files in 200 folders, 1 GiB together. One file can have up to 20 MiB. On a
+computer, the line at the bottom of the tab says how much of it is used. Removed files do not count.
 
 **Folders of the project…** in the same menu is something else: it chooses folders on the computer in
-which the threads work directly, such as your code. Nothing is copied from them.
+which the threads work directly, such as your code. Nothing is copied from them. On your phone it is
+called **Folders on the computer**.
 
-Press a file to look at it. A picture, text, a table, a web page, sound and film show in the app, and
-everything else can be downloaded. The three dots on a row, or a right click, hold the rest:
+Press a file to look at it. A picture, text, a table, a web page, sound and film show in the app.
+Everything else can be downloaded, or opened in another app on your phone. The three dots on a row, or
+a right click, hold the rest. On your phone, hold the row:
 
-- **Copy the path** gives the path by which an agent knows the file, such as `Drinks/menu.pdf`.
-- **Pin** keeps a file or a folder on top as well. You can also drag a row there.
+- **Copy the path** gives the path by which an agent knows the file, such as `Drinks/menu.pdf`. It is
+  on a computer only. On your phone, **Copy** takes the picture or the text itself.
+- **Share** and **Open in another app** give the file to another app on your phone.
+- **Pin** keeps a file or a folder on top as well. On a computer you can also drag a row there.
 - **Details** says when it was added and by which thread.
 - **Remove** takes it away for all threads, with its files if it is a folder. **Undo** brings it back.
 
-Search with the magnifier looks at names and folders, in the open folder and all folders in it. With
-the button beside it you choose one kind of file and the order.
+Search with the magnifier looks at names and folders, in the open folder and all folders in it. On a
+computer, the button beside it chooses one kind of file and the order.
 
-Nothing is deleted for good. **Removed files** in the menu of that button lists what was removed or
-replaced, and **Bring back** puts it where it was. A removed file still stands on the computer of the
-project.
+Nothing is deleted for good. **Removed files** lists what was removed or replaced, and **Bring back**
+puts it where it was. It is in the menu of that button on a computer, and at the end of the list on
+your phone. A removed file still stands on the computer of the project.
 
-Your phone does not show the files of a project yet.
+On your phone, a thread that added files has a small sign with their number, such as "3 files", below
+its row under **Threads** and above its message box. Press it to open them.
 
 ### Threads
 
