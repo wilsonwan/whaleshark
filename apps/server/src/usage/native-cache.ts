@@ -6,6 +6,7 @@ import { crc32 } from "node:zlib";
 import { bestEffort } from "../best-effort.ts";
 import { checkDatabaseFiles, createDatabaseFile, databaseFiles } from "../database.ts";
 import { inTransaction } from "../session-store.ts";
+import { ExpiredRequests, type ExpiryPages } from "./native-expired.ts";
 import type { NativeUsage } from "./native-log.ts";
 import type { FilePosition } from "./native-reader.ts";
 import { AgentRows, RowBlock, type CacheChange, type SavedFile } from "./native-rows.ts";
@@ -16,9 +17,12 @@ export interface CacheLocation {
 }
 
 export const usageCacheName = "usage-cache.db";
-const layout = 2;
+const layout = 3;
 
-type Header = Pick<FilePosition, "stamp" | "cursor"> & {
+type Header = Pick<FilePosition, "stamp"> & {
+  cursor?: Omit<NonNullable<FilePosition["cursor"]>, "expired"> & {
+    expired?: ReturnType<ExpiredRequests["save"]>;
+  };
   since: number;
   oldest: number | null;
   tail?: [string, NativeUsage | null][];
@@ -118,6 +122,11 @@ function connect(path: string) {
           part INTEGER NOT NULL, data TEXT NOT NULL, checksum INTEGER NOT NULL,
           PRIMARY KEY (file, part)
         ) STRICT, WITHOUT ROWID;
+        CREATE TABLE filters (
+          file INTEGER NOT NULL REFERENCES files (id) ON DELETE CASCADE,
+          part INTEGER NOT NULL, bits BLOB NOT NULL, checksum INTEGER NOT NULL,
+          PRIMARY KEY (file, part)
+        ) STRICT, WITHOUT ROWID;
         PRAGMA user_version = ${layout};
         COMMIT`);
     } else if (version !== layout) throw new Error("Unknown usage cache format");
@@ -199,10 +208,54 @@ export class NativeCache {
     }
   }
 
+  expiryPages(agent: string, path: string, writable: () => boolean): ExpiryPages {
+    return {
+      append: (part, bits) => {
+        if (!writable() || !this.#allowed(agent)) return false;
+        const db = this.#open(true);
+        if (!db) return false;
+        try {
+          return inTransaction(db, () => {
+            if (!part)
+              db.prepare(`INSERT INTO files (agent, path) VALUES (?, ?)
+                ON CONFLICT (agent, path) DO UPDATE SET data = NULL`).run(agent, path);
+            return !!db
+              .prepare(`INSERT OR REPLACE INTO filters
+              SELECT id, ?, ?, ? FROM files WHERE agent = ? AND path = ?`)
+              .run(part, bits, crc32(bits), agent, path).changes;
+          });
+        } catch {
+          this.#discard();
+          return false;
+        }
+      },
+      some: (count, test) => {
+        const db = this.#db;
+        if (!db) return true;
+        try {
+          const parts =
+            db.prepare(`SELECT bits, filters.checksum FROM filters JOIN files ON file = files.id
+            WHERE agent = ? AND path = ? AND part < ?`);
+          let found = 0;
+          for (const { bits, checksum } of parts.iterate(agent, path, count)) {
+            if (!(bits instanceof Uint8Array) || crc32(bits) !== checksum || test(bits))
+              return true;
+            found++;
+          }
+          return found !== count;
+        } catch {
+          this.#discard();
+          return true;
+        }
+      },
+    };
+  }
+
   async load(
     agent: string,
     signal: AbortSignal,
     include?: (path: string, oldest: number) => boolean,
+    writable = () => !signal.aborted,
   ) {
     const files = new Map<string, SavedFile>();
     const db = this.#db;
@@ -243,7 +296,19 @@ export class NativeCache {
           }
         }
         if (count !== total) throw new Error("Missing usage rows");
-        files.set(String(item.path), { stamp, cursor, blocks, since, tail: tail && new Map(tail) });
+        files.set(String(item.path), {
+          stamp,
+          cursor: cursor && {
+            ...cursor,
+            expired: new ExpiredRequests(
+              this.expiryPages(agent, String(item.path), writable),
+              cursor.expired,
+            ),
+          },
+          blocks,
+          since,
+          tail: tail && new Map(tail),
+        });
       }
     } catch {
       files.clear();
@@ -276,12 +341,14 @@ export class NativeCache {
 
   *#write(db: DatabaseSync, agent: string, changes: Map<string, CacheChange | undefined>) {
     const remove = db.prepare("DELETE FROM files WHERE id = ?");
+    const removeFilters = db.prepare("DELETE FROM filters WHERE file = ? AND part >= ?");
     const trim = db.prepare(`DELETE FROM blocks WHERE file = ? AND part IN (
       SELECT part FROM blocks WHERE file = ? LIMIT 8
     )`);
     const find = db.prepare("SELECT id FROM files WHERE agent = ? AND path = ?");
     const create = db.prepare("INSERT INTO files (agent, path) VALUES (?, ?)");
     const put = db.prepare("INSERT OR REPLACE INTO blocks VALUES (?, ?, ?, ?)");
+    const filter = db.prepare("INSERT OR REPLACE INTO filters VALUES (?, ?, ?, ?)");
     const update = db.prepare("UPDATE files SET data = ?, checksum = ? WHERE id = ?");
     for (const [path, change] of changes) {
       const old = find.get(agent, path);
@@ -289,12 +356,17 @@ export class NativeCache {
         update.run(null, null, old.id!);
         if (!change?.parts) {
           while (trim.run(old.id!, old.id!).changes === 8) yield;
-          remove.run(old.id!);
+          if (!change) remove.run(old.id!);
+          else removeFilters.run(old.id!, change.file.cursor?.expired.pages ?? 0);
         }
       }
       if (change) {
         const { file, parts } = change;
-        const id = old && parts ? old.id! : create.run(agent, path).lastInsertRowid;
+        const id = old ? old.id! : create.run(agent, path).lastInsertRowid;
+        for (const { part, bits } of file.cursor?.expired.pending() ?? []) {
+          filter.run(id, part, bits, crc32(bits));
+          yield;
+        }
         for (const part of old && parts ? parts : file.blocks.keys()) {
           const data = pack(file.blocks[part]!);
           put.run(id, part, data, crc32(data));
@@ -309,7 +381,7 @@ export class NativeCache {
         for (const row of file.tail?.values() ?? []) if (row) oldest = Math.min(oldest, row.at);
         const header: Header = {
           stamp: file.stamp,
-          cursor: file.cursor,
+          cursor: file.cursor && { ...file.cursor, expired: file.cursor.expired.save() },
           since: file.since,
           oldest: oldest === Infinity ? null : oldest,
           tail: file.tail && [...file.tail],

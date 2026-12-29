@@ -1,13 +1,8 @@
 import { setImmediate } from "node:timers/promises";
-import { crc32 } from "node:zlib";
 import type { NativeUsage, UsageRows } from "./native-log.ts";
 import type { FilePosition, FileUsage, Stamp } from "./native-reader.ts";
 
 const oldestFirst = (a: NativeUsage, b: NativeUsage) => a.at - b.at;
-
-function requestBit(key: string) {
-  return 1 << (crc32(key) & 31);
-}
 
 function currentRow(file: FilePosition, key: string, row: NativeUsage | null, since: number) {
   if (row && row.at >= since) return row;
@@ -16,7 +11,7 @@ function currentRow(file: FilePosition, key: string, row: NativeUsage | null, si
     file.cursor = undefined;
     return last;
   }
-  if (file.cursor) file.cursor.expiredMask |= requestBit(key);
+  if (row?.agent !== "copilot") file.cursor?.expired.add(key);
 }
 
 export class RowBlock {
@@ -56,30 +51,6 @@ export class RowBlock {
 export interface SavedFile extends FilePosition {
   since: number;
   blocks: RowBlock[];
-}
-
-/** True if an ID in a timestamp tie may have lost its original position to expiry. */
-export function needsOriginalOrder(saved: SavedFile, update: FileUsage) {
-  const expired = saved.cursor?.expiredMask;
-  if (!expired) return false;
-  const mayHaveExpired = (key: string) => (expired & requestBit(key)) !== 0;
-  const dates = new Map<number, boolean>();
-  for (const rows of [update.rows, update.tail]) {
-    if (!rows) continue;
-    for (const [key, row] of rows) {
-      if (!row) continue;
-      const match = mayHaveExpired(key);
-      const other = dates.get(row.at);
-      if (other !== undefined && (other || match)) return true;
-      dates.set(row.at, match);
-    }
-  }
-  return saved.blocks.some(({ keys, rows }) =>
-    rows.some((row, i) => {
-      const match = dates.get(row.at);
-      return match !== undefined && (match || mayHaveExpired(keys[i]!));
-    }),
-  );
 }
 
 export interface CacheChange {
@@ -250,7 +221,7 @@ export class AgentRows {
     if (previous || tail) this.trim(path, file, since);
   }
 
-  #has(key: string) {
+  has = (key: string) => {
     if (this.#records.has(key)) return true;
     let low = 0,
       high = this.#ranges.length;
@@ -262,10 +233,10 @@ export class AgentRows {
       else return range.keys.includes(key);
     }
     return false;
-  }
+  };
 
   #overlaps(rows: UsageRows) {
-    for (const key of rows.keys()) if (this.#has(key)) return true;
+    for (const key of rows.keys()) if (this.has(key)) return true;
     return false;
   }
 

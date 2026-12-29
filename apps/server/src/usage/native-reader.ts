@@ -5,7 +5,7 @@ import { StringDecoder } from "node:string_decoder";
 import { createZstdDecompress } from "node:zlib";
 import { readDatabase } from "./native-db.ts";
 import { UsageLog, type LogState, type UsageRows } from "./native-log.ts";
-import { needsOriginalOrder, type SavedFile } from "./native-rows.ts";
+import { ExpiredRequests, type ExpiryPages } from "./native-expired.ts";
 
 export const markers: Record<string, RegExp> = {
   codex: /"(?:session_meta|turn_context|token_count)"/,
@@ -25,7 +25,7 @@ interface Cursor {
   offset: number;
   fingerprint: string;
   skipping: boolean;
-  expiredMask: number;
+  expired: ExpiredRequests;
   state: LogState;
 }
 
@@ -117,7 +117,7 @@ async function readLog(
         fingerprint: hash("sha256", endBytes),
         skipping,
         state: log.state,
-        expiredMask: cursor?.expiredMask ?? 0,
+        expired: log.expired,
       };
     }
     if (!skipping && pending.length <= maxLine && marker.test(pending)) {
@@ -140,24 +140,51 @@ export async function readFileUsage(
   stamp: Stamp,
   since: number,
   signal: AbortSignal,
-  saved: SavedFile | undefined,
+  saved: FilePosition | undefined,
+  known: (key: string) => boolean,
+  store?: ExpiryPages,
 ): Promise<{ file: FileUsage; continued: boolean }> {
   const session =
     agent === "copilot"
       ? basename(dirname(path))
       : basename(path).replace(/\.(?:db|jsonl(?:\.zst)?)$/, "");
-  if (saved?.cursor && stamp.identity === saved.stamp.identity && stamp.size > saved.stamp.size) {
-    const next = new UsageLog(agent, session, since, saved.cursor.state);
-    const file = await readLog(path, stamp, next, signal, saved.cursor);
-    if (file && !needsOriginalOrder(saved, file)) return { file, continued: true };
+  const database = agent === "antigravity" || agent === "opencode";
+  const pages = database || path.endsWith(".zst") ? undefined : store;
+  const read = async (log: UsageLog, cursor?: Cursor): Promise<FileUsage | undefined> => {
+    if (database) {
+      readDatabase(path, log, since);
+      return { stamp, rows: log.rows };
+    }
+    return readLog(path, stamp, log, signal, cursor);
+  };
+  let cursor =
+    saved && stamp.identity === saved.stamp.identity && stamp.size > saved.stamp.size
+      ? saved.cursor
+      : undefined;
+  const retained = (key: string) => known(key) || !!saved?.tail?.has(key);
+  const fresh = (keep?: (key: string) => boolean) =>
+    new UsageLog(agent, session, since, undefined, keep, new ExpiredRequests(pages));
+  let log = cursor
+    ? new UsageLog(agent, session, since, cursor.state, retained, cursor.expired)
+    : fresh();
+  let file = await read(log, cursor);
+  if (cursor && !file) {
     signal.throwIfAborted();
+    cursor = undefined;
+    log = fresh();
+    file = await read(log);
   }
-  const log = new UsageLog(agent, session, since);
-  if (agent === "antigravity" || agent === "opencode") {
-    readDatabase(path, log, since);
-    return { file: { stamp, rows: log.rows }, continued: false };
-  }
-  const file = await readLog(path, stamp, log, signal);
   if (!file) throw new Error("Cannot read usage log");
-  return { file, continued: false };
+  const { rows, tail } = file;
+  if (
+    (await log.expired.overlaps(rows, signal)) ||
+    (tail && (await log.expired.overlaps(tail, signal)))
+  ) {
+    const keep = (key: string) =>
+      !!rows.get(key) || !!tail?.get(key) || (!!cursor && retained(key));
+    const ordered = await read(fresh(keep));
+    if (!ordered) throw new Error("Cannot read usage log");
+    return { file: ordered, continued: false };
+  }
+  return { file, continued: !!cursor };
 }

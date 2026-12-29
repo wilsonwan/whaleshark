@@ -1,4 +1,5 @@
 import { modelIdSchema } from "@whaleshark/protocol";
+import { ExpiredRequests } from "./native-expired.ts";
 
 export interface NativeUsage {
   agent: string;
@@ -43,14 +44,25 @@ export class UsageLog {
   model: string;
   total: number;
   rows: UsageRows = new Map();
+  expired: ExpiredRequests;
   #since: number;
-  constructor(agent: string, session: string, since: number, state?: LogState) {
+  #known?: (key: string) => boolean;
+  constructor(
+    agent: string,
+    session: string,
+    since: number,
+    state?: LogState,
+    known?: (key: string) => boolean,
+    expired = new ExpiredRequests(),
+  ) {
     this.agent = agent;
     this.session = state?.session ?? session;
     this.cwd = state?.cwd ?? "";
     this.model = state?.model ?? "";
     this.total = state?.total ?? 0;
     this.#since = since;
+    this.#known = known;
+    this.expired = expired;
   }
   get state(): LogState {
     const { session, cwd, model, total } = this;
@@ -76,7 +88,12 @@ export class UsageLog {
     )
       return;
     if (at < this.#since) {
-      this.rows.set(key, null);
+      if (this.agent === "copilot") return;
+      if (this.#known?.(key)) this.rows.set(key, null);
+      else {
+        this.expired.add(key);
+        this.rows.delete(key);
+      }
       return;
     }
     this.rows.set(key, {

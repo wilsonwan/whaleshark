@@ -215,11 +215,12 @@ export class NativeHistory {
   async #scan(reading: Reading, checked: () => void) {
     const { agent, data } = reading;
     const { signal } = reading.refused;
+    const writable = () => reading.persist && !signal.aborted;
     const since = Date.now() - 91 * 86400000;
     const [files, restored] = await Promise.all([
       this.#roots(reading).then((roots) => this.#files.list(agent, roots, since, signal)),
       !reading.loaded && this.#answer(agent) === true
-        ? this.#cache?.load(agent, signal)
+        ? this.#cache?.load(agent, signal, undefined, writable)
         : undefined,
     ]);
     if (signal.aborted) return;
@@ -240,6 +241,8 @@ export class NativeHistory {
             since,
             signal,
             data.files.get(path),
+            data.has,
+            this.#cache?.expiryPages(agent, path, writable),
           );
           if (signal.aborted) return;
           data.put(path, file, continued, since);

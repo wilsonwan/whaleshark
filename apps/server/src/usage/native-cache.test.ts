@@ -20,6 +20,7 @@ import { zstdCompressSync } from "node:zlib";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { NativeHistory } from "./native.ts";
 import { NativeCache, usageCacheName } from "./native-cache.ts";
+import { UsageLog } from "./native-log.ts";
 import { saveWork, savedPlaces } from "./test-saved-work.ts";
 
 const access = vi.hoisted(() => ({
@@ -307,6 +308,10 @@ test("a last line can replace a request provisionally and become invalid before 
 
 test("an unanswered agent and a folder search alone never reach disk", async () => {
   saveWork(home, now, ["pi", "grok", "codex"]);
+  appendFileSync(
+    path,
+    Array.from({ length: 100 }, (_, n) => pi("old-" + n, now - 92 * day)).join(""),
+  );
   answers.codex = false;
   expect((await reader.snapshot("folders")).rows.map((row) => row.agent).sort()).toEqual([
     "grok",
@@ -660,6 +665,127 @@ test("a corrected answer keeps its original position when its timestamp ties on 
   expect(reader.rows.map(({ input }) => input)).toEqual([3, 2]);
 });
 
+test("a later file can supply the tied timestamp for a corrected request in the first file", async () => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  write(pi("a", now - 90 * day, 1, "shared") + pi("b", now, 2));
+  writeFileSync(join(dirname(path), "z.jsonl"), pi("a", now, 3, "shared"));
+  await reader.refresh();
+  clock.mockReturnValue(now + 2 * day);
+  await reader.refresh();
+  expect(reader.rows.map(({ input }) => input)).toEqual([2, 3]);
+  restart();
+  appendFileSync(path, pi("a", now + 1000, 4, "shared"));
+  await reader.refresh();
+  expect(reader.rows.map(({ input }) => input)).toEqual([3, 2]);
+  restart();
+  await reader.refresh();
+  expect(reader.rows.map(({ input }) => input)).toEqual([3, 2]);
+});
+
+test("reading old history does not accumulate expired request IDs in the parser", async () => {
+  const log = new UsageLog("pi", "session", now - 91 * day);
+  log.add("kept", now, "wave", 1, 0);
+  for (let i = 0; i < 250_000; i++) log.add("p:entry-" + i, now - 92 * day, "wave", 2, 0);
+  expect(log.rows.size).toBe(1);
+  expect(log.rows.get("kept")?.input).toBe(1);
+  const next = new UsageLog("pi", "session", now - 91 * day);
+  for (let i = 0; i < 8; i++) next.add("p:entry-fresh-a-" + i, now, "wave", 1, 0);
+  expect(await log.expired.overlaps(next.rows, new AbortController().signal)).toBe(false);
+});
+
+test.each(["usage", "folders"] as const)(
+  "a long expired prefix first read by %s stays out of the saved position and still orders corrections",
+  async (first) => {
+    write(
+      pi("old-first", now - 92 * day, 1) +
+        Array.from({ length: 10_000 }, (_, i) => pi("retired-" + i, now - 92 * day)).join("") +
+        pi("current", now, 2),
+    );
+    if (first === "folders") {
+      await vi.waitFor(async () => expect((await reader.snapshot("folders")).scanning).toBe(false));
+      expect(existsSync(cache)).toBe(false);
+    }
+    await reader.refresh();
+    expect(
+      openCache((db) => db.prepare("SELECT length(data) AS bytes FROM files").get()?.bytes),
+    ).toBeLessThan(100_000);
+    expect(cacheContains("retired-")).toBe(false);
+    restart();
+    clearAccess();
+    appendFileSync(path, pi("next", now, 3));
+    await reader.refresh();
+    expect(access.reads).toHaveLength(1);
+    expect(access.reads[0]!.start).toBeGreaterThan(0);
+    appendFileSync(path, pi("old-first", now, 4));
+    await reader.refresh();
+    expect(reader.rows.map(({ input }) => input)).toEqual([4, 2, 3]);
+    restart();
+    clearAccess();
+    appendFileSync(path, pi("old-first", now, 5));
+    await reader.refresh();
+    expect(reader.rows.map(({ input }) => input)).toEqual([5, 2, 3]);
+    expect(access.reads).toHaveLength(1);
+    expect(access.reads[0]!.start).toBeGreaterThan(0);
+  },
+);
+
+test("damaged expiry data triggers a fresh read and refusal clears its replacement", async () => {
+  write(
+    Array.from({ length: 100 }, (_, i) => pi("retired-" + i, now - 92 * day)).join("") +
+      pi("current", now, 2),
+  );
+  await reader.refresh();
+  const db = new DatabaseSync(cache);
+  try {
+    expect(
+      db.prepare("UPDATE filters SET bits = zeroblob(length(bits))").run().changes,
+    ).toBeGreaterThan(0);
+    restart();
+    appendFileSync(path, pi("retired-0", now, 3));
+    await reader.refresh();
+    expect(reader.rows.map(({ input }) => input)).toEqual([3, 2]);
+    expect(db.prepare("SELECT count(*) AS n FROM filters").get()?.n).toBeGreaterThan(0);
+    answers.pi = false;
+    reader.forget("pi");
+    expect(db.prepare("SELECT count(*) AS n FROM filters").get()?.n).toBe(0);
+  } finally {
+    db.close();
+  }
+});
+
+test("an expired first appearance still orders a current correction on a cold read", async () => {
+  write(pi("a", now - 92 * day, 1) + pi("b", now, 2) + pi("a", now, 3));
+  await reader.refresh();
+  expect(reader.rows.map(({ input }) => input)).toEqual([3, 2]);
+  appendFileSync(path, pi("a", now - 92 * day, 4));
+  await reader.refresh();
+  expect(reader.rows.map(({ input }) => input)).toEqual([2]);
+});
+
+test("a multi-model shutdown resumes after many earlier shutdowns have expired", async () => {
+  answers = { copilot: true };
+  path = join(home, savedPlaces.copilot);
+  const shutdown = (at: number) =>
+    JSON.stringify({
+      timestamp: new Date(at).toISOString(),
+      type: "session.shutdown",
+      data: {
+        modelMetrics: { wave: { usage: { inputTokens: 1 } }, foam: { usage: { inputTokens: 2 } } },
+      },
+    }) + "\n";
+  write(Array.from({ length: 512 }, (_, i) => shutdown(now - 92 * day + i)).join(""));
+  await reader.refresh();
+  for (let i = 0; i < 3; i++) {
+    restart();
+    clearAccess();
+    const before = statSync(path).size;
+    appendFileSync(path, shutdown(now + i));
+    await reader.refresh();
+    expect(reader.rows).toHaveLength(2 * (i + 1));
+    expect(access.reads).toEqual([{ path, start: before - 256 }]);
+  }
+});
+
 test("a correction keeps its position when the earlier copy crosses the cutoff during the append", async () => {
   const clock = vi.spyOn(Date, "now").mockReturnValue(now);
   write(pi("a", now - 90 * day, 1) + pi("b", now, 2));
@@ -689,7 +815,8 @@ test("a late correction to an expired ID ties in its original position, even bef
 
 test("new answers with tied timestamps still resume after another answer expires", async () => {
   const clock = vi.spyOn(Date, "now").mockReturnValue(now);
-  write(" ".repeat(1024) + pi("a", now - 90 * day, 1) + pi("b", now, 2));
+  const old = Array.from({ length: 1024 }, (_, i) => pi("old-" + i, now - 90 * day, 1));
+  write(old.join("") + pi("b", now, 2));
   await reader.refresh();
   clock.mockReturnValue(now + 2 * day);
   await reader.refresh();
