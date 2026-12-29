@@ -4,6 +4,7 @@ import { Clock } from "lucide-react";
 import { Copy } from "lucide-react";
 import {
   type ComponentType,
+  type KeyboardEvent,
   type ReactNode,
   useEffect,
   useLayoutEffect,
@@ -18,10 +19,13 @@ import { highlight, highlightedNow } from "../markdown";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { fileSize, lineHeight, type OpenFile } from "./document";
+import { failureText } from "./failure";
 import { useCopyContents } from "./copy-contents";
 import { Shown, useFileView } from "./Shown";
 import { FileText } from "./FileText";
 import type { FilesStore } from "./store";
+import { LoadBar } from "./LoadBar";
+import { boxHeight, endsEarly, placeAfter, placeOf } from "./scrolling";
 import { UpdateAfter } from "../connection";
 
 /** Whether words of the file can go into a message: a Markdown file that is here in full. */
@@ -33,21 +37,32 @@ const isQuotable = (file: OpenFile) =>
   !file.changed &&
   !file.truncated;
 
+/** How long the box rests before it is moved to where the file is. */
+const restAfter = 150;
+
 /** The text of a file with its line numbers and colours. */
 export function Lines({
   file,
   store,
   quotable,
+  onEnd,
 }: {
   file: OpenFile;
   store: Pick<FilesStore, "more">;
   quotable: boolean;
+  /** Says whether the last line is in sight. */
+  onEnd?: (isInSight: boolean) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(400);
   const [, redraw] = useState(0);
-  const first = Math.max(0, Math.floor(file.scroll / lineHeight) - 10);
-  const end = Math.min(file.lines, Math.ceil((file.scroll + height) / lineHeight) + 10);
+  const settling = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const extent = { full: file.lines * lineHeight, view: height };
+  const { scroll, top } =
+    file.placed?.scroll === file.scroll ? file.placed : placeOf(file.scroll, extent);
+  const first = Math.max(0, Math.floor(scroll / lineHeight) - 10);
+  const end = Math.min(file.lines, Math.ceil((scroll + height) / lineHeight) + 10);
+  const isEndInSight = scroll + height > (file.lines - 0.5) * lineHeight;
   const lines = Array.from({ length: end - first }, (_, i) => file.visibleLine(first + i + 1));
   const lang = file.large ? null : languageForPath(file.path);
   const text = lang ? lines.join("\n") : "";
@@ -73,18 +88,34 @@ export function Lines({
   }, []);
   useLayoutEffect(() => {
     const box = ref.current!;
-    box.scrollTop = file.scroll;
+    if (box.scrollTop !== top) box.scrollTop = top;
     box.scrollLeft = file.left;
+    const moved = box.clientHeight ? box.scrollTop - top : 0;
+    file.scroll = scroll + moved;
+    file.placed = { scroll: file.scroll, top: top + moved };
     if (end >= file.lines) store.more();
-  }, [file, file.scroll, file.left, file.lines, end, store, file.loading]);
+  }, [file, scroll, top, file.left, file.lines, end, store, file.loading]);
+  useLayoutEffect(() => onEnd?.(isEndInSight), [onEnd, isEndInSight]);
+  useEffect(() => () => clearTimeout(settling.current), []);
+  const settle = () => {
+    file.placed = undefined;
+    redraw((n) => n + 1);
+  };
   return (
     <div
       ref={ref}
+      data-file-lines=""
       className="min-h-0 flex-1 overflow-auto overscroll-contain"
       onScroll={(event) => {
         const box = event.currentTarget;
-        file.scroll = box.scrollTop;
+        const before = file.placed ?? { scroll, top };
+        if (Math.abs(box.scrollTop - before.top) >= 1) file.follows = false;
+        file.placed = placeAfter(before, box.scrollTop, extent, window.devicePixelRatio);
+        file.scroll = file.placed.scroll;
         file.left = box.scrollLeft;
+        clearTimeout(settling.current);
+        if (endsEarly(file.placed, extent)) return settle();
+        if (boxHeight(extent) < extent.full) settling.current = setTimeout(settle, restAfter);
         redraw((n) => n + 1);
       }}
     >
@@ -93,8 +124,8 @@ export function Lines({
         data-quote-file={quotable ? file.path : undefined}
         className="block w-max min-w-full font-code text-code whitespace-pre select-text"
         style={{
-          height: file.lines * lineHeight,
-          paddingTop: first * lineHeight,
+          height: boxHeight(extent),
+          paddingTop: first * lineHeight + top - scroll,
           lineHeight: lineHeight + "px",
         }}
         data-highlighted={tokens ? "" : undefined}
@@ -146,6 +177,20 @@ export interface FilePictureProps {
   otherwise: ReactNode;
 }
 
+const typing = "input, textarea, select, [contenteditable]";
+
+function endKey({
+  key,
+  target,
+  ...held
+}: KeyboardEvent<HTMLElement>): "first" | "last" | undefined {
+  if (held.altKey || held.shiftKey || (target as Element).closest(typing)) return;
+  if (held.ctrlKey && !held.metaKey)
+    return key === "End" ? "last" : key === "Home" ? "first" : undefined;
+  if (held.metaKey && !held.ctrlKey)
+    return key === "ArrowDown" ? "last" : key === "ArrowUp" ? "first" : undefined;
+}
+
 const isPictureName = (path: string) => /\.(png|jpe?g|gif|webp)$/i.test(path);
 
 export function Viewer({
@@ -160,8 +205,11 @@ export function Viewer({
   Picture: ComponentType<FilePictureProps>;
 }) {
   const [copyFailed, setCopyFailed] = useState(false);
+  const [isEndInSight, setEndInSight] = useState(false);
   const { control, shown } = useFileView(file, store);
   const contents = useCopyContents(file, store);
+  const isLines = file.kind === "text" && file.version !== undefined && !shown;
+  const hasBar = isLines && !file.fitsInMemory;
   const isOldPage = shown === "html" && file.changed;
   useLayoutEffect(() => {
     if (isOldPage) store.reload();
@@ -201,10 +249,8 @@ export function Viewer({
     ) : (
       <>
         {file.large ? <p className="px-2 text-muted">Too large to highlight</p> : null}
-        <Lines file={file} store={store} quotable={isQuotable(file)} />
-        {file.truncated ? (
-          <p className="p-2">The rest of this file is not shown ({fileSize(file.size)})</p>
-        ) : null}
+        {hasBar ? <LoadBar file={file} store={store} isEndInSight={isEndInSight} /> : null}
+        <Lines file={file} store={store} quotable={isQuotable(file)} onEnd={setEndInSight} />
       </>
     );
   return (
@@ -212,6 +258,13 @@ export function Viewer({
       aria-label={plainText(file.path)}
       data-file-viewer=""
       tabIndex={0}
+      onKeyDown={(event) => {
+        const to = isLines && !event.defaultPrevented && endKey(event);
+        if (!to) return;
+        event.preventDefault();
+        if (to === "last") store.toEnd();
+        else store.toStart();
+      }}
       className="@container flex min-h-0 flex-[2] flex-col text-small"
     >
       <div className="action-row flex items-center gap-2 rounded-card bg-fill px-2 py-1">
@@ -235,13 +288,12 @@ export function Viewer({
         {contents.button}
       </div>
       <div role="status" className="px-2">
-        {file.loading ? <Clock aria-label="Loading" className="size-3.5 text-muted" /> : null}
-        {file.failure ? (
+        {file.loading && file.rest !== "loading" ? (
+          <Clock aria-label="Loading" className="size-3.5 text-muted" />
+        ) : null}
+        {file.failure && !hasBar ? (
           <div>
-            {file.failure.code === "not_found"
-              ? "This file no longer exists."
-              : plainText(file.failure.message)}{" "}
-            <Button onClick={() => store.retry()}>Try again</Button>
+            {failureText(file.failure)} <Button onClick={() => store.retry()}>Try again</Button>
             <UpdateAfter failure={file.failure} updated={() => store.retry()} />
           </div>
         ) : file.changed && !isOldPage ? (
@@ -251,6 +303,9 @@ export function Viewer({
         ) : null}
         {contents.words}
         {file.beyond ? <p>This line is beyond what can be shown here.</p> : null}
+        {file.awaited !== undefined ? (
+          <p>Line {file.awaited.toLocaleString("en-GB")} is not loaded yet.</p>
+        ) : null}
       </div>
       {file.version !== undefined && mediaTypeFor(file.path) ? (
         <div className="min-h-0 overflow-auto p-2">

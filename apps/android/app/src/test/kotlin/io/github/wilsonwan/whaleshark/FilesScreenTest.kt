@@ -19,6 +19,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 
 class FilesScreenTest : ShellFixture() {
     private fun TestScope.settle() {
@@ -28,10 +29,10 @@ class FilesScreenTest : ShellFixture() {
     }
 
     /** Markdown is read on another thread, which takes real time. */
-    private fun TestScope.waitForText(text: String) =
+    private fun TestScope.waitForText(text: String, substring: Boolean = false) =
         compose.waitUntil(10_000) {
             testScheduler.runCurrent()
-            compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithText(text, substring).fetchSemanticsNodes().isNotEmpty()
         }
 
     private fun TestScope.enter() {
@@ -169,9 +170,7 @@ class FilesScreenTest : ShellFixture() {
     @Test
     fun clippedMarkdownOffersNeitherAction() = runTest {
         markMarkdown("River path\nRiver path\n".padEnd(4 * 1024 * 1024 + 1, 'x'))
-        compose
-            .onNodeWithText("The rest of this file (4 MB) is not shown on the phone.")
-            .assertExists()
+        compose.onNodeWithText("Large file: 4 MB. Only the first 4 MB are shown.").assertExists()
         tag("ask-selection").assertDoesNotExist()
         tag("ask-aside").assertDoesNotExist()
     }
@@ -395,6 +394,128 @@ class FilesScreenTest : ShellFixture() {
         compose
             .onNodeWithText("Images are not shown in this version.", substring = true)
             .assertExists()
+    }
+
+    private val part = 1048576
+
+    /** Opens a log of 6 MB. The first 4 MB are short lines. */
+    private suspend fun TestScope.openLog(line: Long? = null): FakeMachine {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.files.list = { fake.files.listing("", listOf("build.log")) }
+        fake.files.read = { params ->
+            val start = params["offset"]?.jsonPrimitive?.long ?: 0L
+            val size = 6L * part
+            if ("known" in params) fake.files.page(null, kind = "unchanged", size = size)
+            else if (start < 4 * part)
+                fake.files.page("row\n".repeat(part / 4), start, start + part, size = size)
+            else if (start < 5 * part)
+                fake.files.page(
+                    "more\n".repeat(100).padEnd(part - 1, 'x') + "\n",
+                    start,
+                    start + part,
+                    size = size,
+                )
+            else fake.files.page("\nend".padStart(part, 'x'), start, size = size)
+        }
+        openList(fake)
+        enter()
+        if (line == null) tap("entry-0")
+        else {
+            fake.files.search = { fake.files.matches("build.log", line) }
+            tag("file-query").performTextInput("more")
+            tag("file-query").performImeAction()
+            settle()
+            tap("match-0-0")
+        }
+        settle()
+        compose.awaitNodes(hasTestTag("file-load"))
+        return fake
+    }
+
+    private fun words(text: String) = compose.onNodeWithText(text, substring = true)
+
+    @Test
+    fun aLargeFileSaysItsSizeAndLoadsOnlyWhenAsked() = runTest {
+        val fake = openLog()
+        words("Large file: 6 MB. Only the first 4 MB are shown.").assertIsDisplayed()
+        words("metered network").assertDoesNotExist()
+        for (pages in 1..4) {
+            tag("file-lines").performScrollToIndex(pages * part / 4 - 1)
+            repeat(2) { settle() }
+        }
+        assertEquals(4, fake.params("files.read").size)
+        tag("line-$part").assertIsDisplayed()
+        val gate = fake.hold("files.read")
+        tag("file-load-start").assertTextEquals("Load all").assertHeightIsAtLeast(48.dp)
+        tap("file-load-start")
+        settle()
+        words("Loading: 4 MB of 6 MB").assertIsDisplayed()
+        tag("files-loading").assertDoesNotExist()
+        compose
+            .onNodeWithContentDescription("Loading the file")
+            .assert(
+                SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "4 MB of 6 MB")
+            )
+        tap("file-load-stop")
+        settle()
+        words("Stopped at 4 MB of 6 MB.").assertIsDisplayed()
+        gate.complete(Unit)
+        settle()
+        fake.failNext("files.read", "files_busy", "Busy")
+        tag("file-load-start").assertTextEquals("Load the rest").performClick()
+        settle()
+        words("Busy. 4 MB of 6 MB are loaded.").assertIsDisplayed()
+        compose.onAllNodesWithText("Try again").assertCountEquals(1)
+        tap("files-retry")
+        waitForText("6 MB, 1,048,679 lines", substring = true)
+        words("6 MB, 1,048,679 lines").assertIsDisplayed()
+        tag("file-last-line").assertTextEquals("Last line").performClick()
+        settle()
+        tag("line-1048679").assertIsDisplayed()
+        tag("file-last-line").assertTextEquals("First line").performClick()
+        settle()
+        tag("line-1").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-mdpi", fontScale = 2f)
+    fun mobileDataIsNamedWithTheAmountAndTheButtonGoesBelowTheWords() = runTest {
+        costly.value = true
+        openLog()
+        val sentence = words("This uses about")
+        sentence.assertIsDisplayed()
+        val button = tag("file-load-start").performScrollTo().assertIsDisplayed()
+        button.assertIsEnabled().assertHeightIsAtLeast(48.dp)
+        assertTrue(
+            button.fetchSemanticsNode().boundsInRoot.top >=
+                sentence.fetchSemanticsNode().boundsInRoot.bottom
+        )
+        costly.value = false
+        settle()
+        sentence.assertDoesNotExist()
+    }
+
+    @Test
+    fun theButtonIsOffWithoutAConnection() = runTest {
+        val fake = openLog()
+        fake.drop()
+        settle()
+        tag("file-load-start").assertIsNotEnabled()
+        words("Not connected").assertIsDisplayed()
+        tag("files-retry").assertDoesNotExist()
+    }
+
+    @Test
+    fun aMatchThatIsNotLoadedIsShownWhenTheLoadingReachesIt() = runTest {
+        openLog(1_048_600)
+        repeat(8) { settle() }
+        words("Line 1,048,600 is not loaded yet.").assertIsDisplayed()
+        tap("file-load-start")
+        waitForText("1,048,679 lines", substring = true)
+        settle()
+        words("not loaded yet").assertDoesNotExist()
+        tag("line-1048600").assertIsDisplayed()
     }
 
     @Test

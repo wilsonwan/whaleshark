@@ -37,9 +37,12 @@ internal fun FileBook.view(): FileView? {
 }
 
 @Composable
+internal fun FileBook.isRaw(view: FileView) = raw ?: LocalSharers.current.settings[view.raw]
+
+@Composable
 internal fun fileViewChoice(book: FileBook, view: FileView): Boolean {
     val settings = LocalSharers.current.settings
-    val raw = book.raw ?: settings[view.raw]
+    val raw = book.isRaw(view)
     Segments(
         listOf(Segment("Shown", "file-shown"), Segment("Raw", "file-raw")),
         if (raw) 1 else 0,

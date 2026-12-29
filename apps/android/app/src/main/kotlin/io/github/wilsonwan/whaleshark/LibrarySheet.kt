@@ -378,7 +378,11 @@ private fun ColumnScope.TextFile(
             HtmlPage(reading, book, sheetSide, scripts, note)
         }
         FileView.Svg -> Box(Modifier.weight(1f)) { picture?.let { Drawn(it, nameOf(entry.path)) } }
-        null -> FileText(reading, book, rememberLazyListState())
+        null ->
+            FileText(reading, book, rememberLazyListState()) {
+                if (book.clipped)
+                    Text("The rest of this file (${fileSize(book.size)}) is not shown on the phone.")
+            }
         else -> {
             if (book.clipped && shown == FileView.Markdown)
                 Caption("The rest of this file is not shown on the phone.")

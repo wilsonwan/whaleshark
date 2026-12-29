@@ -11,7 +11,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { useId, useState } from "react";
-import { commands } from "../commands/registry";
+import { commands, holdsWords } from "../commands/registry";
 import { shortcutGroups } from "../commands/groups";
 import { useDesktop } from "../connection";
 import { openSettings, useOverlays } from "../shell/overlays";
@@ -132,10 +132,26 @@ export function HelpMenu() {
   );
 }
 
+/** Keys that always do the same in one place, so they are not among the shortcuts in Settings. */
+const fixedKeys = {
+  name: "In an open file",
+  shortcuts: [
+    { name: "Last line", command: { id: "file.last-line", shortcuts: ["Ctrl+End"] } },
+    { name: "First line", command: { id: "file.first-line", shortcuts: ["Ctrl+Home"] } },
+  ],
+};
+
+function fixedKeysFor(query: string) {
+  const shortcuts = fixedKeys.shortcuts.filter(({ name, command }) =>
+    holdsWords([name, ...command.shortcuts, fixedKeys.name].join(" "), query),
+  );
+  return shortcuts.length ? [{ name: fixedKeys.name, shortcuts }] : [];
+}
+
 function ShortcutsSheet() {
   useSavedSetting("keyboard.shortcuts");
   const [query, setQuery] = useState("");
-  const groups = shortcutGroups(commands, query);
+  const groups = [...shortcutGroups(commands, query), ...fixedKeysFor(query)];
   return (
     <Dialog
       open

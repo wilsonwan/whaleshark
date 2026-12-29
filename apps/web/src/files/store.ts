@@ -47,6 +47,16 @@ class Transfer {
 export class Transfers {
   readonly listings = new Transfer();
   readonly reads = new Transfer();
+  #large?: OpenFile;
+
+  /** Makes this the only file that is held beyond its beginning. */
+  hold(file: OpenFile) {
+    if (this.#large !== file) this.#large?.release();
+    this.#large = file;
+  }
+  drop(file: OpenFile | undefined) {
+    if (this.#large === file) this.#large = undefined;
+  }
 }
 
 export class FilesStore {
@@ -73,9 +83,12 @@ export class FilesStore {
   #attached = false;
   #epoch = 0;
   #refreshing = false;
+  #check?: Promise<void>;
   #foldersToList = new Set<string>();
   #listing?: Promise<void>;
   #again = false;
+  /** Tells one loading of the rest of a file from the next. */
+  #loading?: object;
   #revision = 0;
   #listeners = new Set<() => void>();
 
@@ -118,7 +131,11 @@ export class FilesStore {
       this.#again = this.#refreshing = false;
       this.#searchId++;
       clearTimeout(this.#delay);
-      if (this.file) this.file.pending = 0;
+      this.#loading = undefined;
+      if (this.file) {
+        this.file.pending = 0;
+        this.file.stop();
+      }
       for (const folder of this.folders.values()) folder.loading = false;
     };
   }
@@ -144,8 +161,8 @@ export class FilesStore {
       if (path && !this.expanded.has(path)) this.folders.delete(path);
     this.#foldersToList.clear();
     const listings = this.#queueListings(["", ...this.expanded]);
-    const check = this.file ? this.#read(this.file, true) : undefined;
-    void Promise.all([listings, check]).then(() => {
+    this.#check = this.file && this.#read(this.file, true);
+    void Promise.all([listings, this.#check]).then(() => {
       if (epoch !== this.#epoch) return;
       this.#refreshing = false;
       if (this.#again) {
@@ -227,27 +244,36 @@ export class FilesStore {
     this.#publish();
   }
   open(path: string, to?: SearchLine | number) {
-    if (this.file?.path !== path) this.file = new OpenFile(path);
+    if (this.file?.path !== path) this.#replace(new OpenFile(path));
     else if (to === undefined) return;
-    if (to !== undefined) this.file.navigate(to);
+    if (to !== undefined) this.file!.navigate(to);
     this.#publish();
     this.more();
   }
+  #replace(file: OpenFile) {
+    this.#transfers.drop(this.file);
+    this.#loading = undefined;
+    this.file = file;
+  }
   showRaw(raw: boolean) {
     if (!this.file) return;
+    if (!raw) this.file.stop();
     this.file.raw = raw;
     this.#publish();
   }
   reload() {
     if (!this.file) return;
-    const { raw, size } = this.file;
-    this.file = new OpenFile(
-      this.file.path,
-      undefined,
-      Math.floor(this.file.scroll / lineHeight) + 1,
+    const { path, raw, size, scroll } = this.file;
+    this.file.release();
+    const isInBeginning = scroll < this.file.lines * lineHeight;
+    this.#replace(
+      new OpenFile(
+        path,
+        undefined,
+        isInBeginning ? Math.floor(scroll / lineHeight) + 1 : undefined,
+      ),
     );
-    this.file.raw = raw;
-    this.file.size = size;
+    Object.assign(this.file, { raw, size });
     this.#publish();
     this.more();
   }
@@ -257,12 +283,67 @@ export class FilesStore {
       !this.#attached ||
       !file ||
       file.loading ||
+      file.rest === "loading" ||
       file.changed ||
       file.failure ||
       file.next === null
     )
       return;
     void this.#read(file, false);
+  }
+  /** Reads a large file from where its text ends to its end, or to what the app can hold. */
+  load() {
+    const file = this.file;
+    if (!this.#attached || !file?.canLoad) return;
+    this.#transfers.hold(file);
+    file.failure = undefined;
+    file.rest = "loading";
+    file.follows = true;
+    const loading = {};
+    this.#loading = loading;
+    this.#publish();
+    void this.#load(file, () => this.#loading === loading && file.rest === "loading");
+  }
+  /** Ends the loading of a large file. What is here stays. */
+  stop() {
+    this.#loading = undefined;
+    this.file?.stop();
+    this.#publish();
+  }
+  async #load(file: OpenFile, isLoading: () => boolean) {
+    for (;;) {
+      await this.#check;
+      if (!isLoading()) break;
+      if (file.next !== null) await this.#read(file, false);
+      else
+        await this.#transfers.reads.run(async () => {
+          if (!isLoading()) return;
+          const outcome = await this.source.read(this.session, file.path, file.held);
+          if (!isLoading()) return;
+          if (outcome.ok) file.extend(outcome.value);
+          else file.failure = outcome.failure;
+        });
+      if (!isLoading()) break;
+      if (file.failure) file.rest = "failed";
+      this.#publish();
+    }
+    this.#publish();
+  }
+  /** Shows the first line. */
+  toStart() {
+    this.file?.goTo(1);
+    this.#publish();
+  }
+  /** Shows the last line, after reading what is missing of the beginning. Loads no rest. */
+  toEnd() {
+    const file = this.file;
+    if (!file) return;
+    const canRead = this.#attached && !file.failure && !file.changed && file.next !== null;
+    if (canRead && file.rest === "untouched") {
+      file.destination = Infinity;
+      this.more();
+    } else file.goTo(Infinity);
+    this.#publish();
   }
   /** The whole text of the open file. Rejects when a part of it cannot be read any more. */
   async contents(): Promise<string> {
@@ -284,6 +365,7 @@ export class FilesStore {
   retry() {
     const file = this.file;
     if (!file || !this.#attached) return;
+    if (file.rest === "failed") return this.load();
     file.failure = undefined;
     void this.#read(file, file.next === null || file.changed);
   }
@@ -300,7 +382,7 @@ export class FilesStore {
         const outcome = await this.source.read(this.session, file.path, offset, known);
         if (!current()) return;
         if (outcome.ok) file.append(outcome.value);
-        else file.failure = outcome.failure;
+        else if (!check || file.rest !== "loading") file.failure = outcome.failure;
       }
     });
     if (!current()) return;
