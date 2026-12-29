@@ -30,6 +30,7 @@ import io.github.wilsonwan.whaleshark.protocol.QUOTE_PLACES
 import io.github.wilsonwan.whaleshark.protocol.QuoteLink
 import io.github.wilsonwan.whaleshark.protocol.ReportRange
 import io.github.wilsonwan.whaleshark.protocol.RequestDetails
+import io.github.wilsonwan.whaleshark.protocol.SKILL_TEXT
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.protocol.SessionRequest
 import io.github.wilsonwan.whaleshark.protocol.SettingsChange
@@ -83,6 +84,7 @@ import io.github.wilsonwan.whaleshark.protocol.readImage
 import io.github.wilsonwan.whaleshark.protocol.readMedia
 import io.github.wilsonwan.whaleshark.protocol.readPage
 import io.github.wilsonwan.whaleshark.protocol.readQueue
+import io.github.wilsonwan.whaleshark.protocol.readSkill
 import io.github.wilsonwan.whaleshark.protocol.removeFavorite as favoriteRemove
 import io.github.wilsonwan.whaleshark.protocol.removeProject as projectRemove
 import io.github.wilsonwan.whaleshark.protocol.removeTitleKey
@@ -347,6 +349,18 @@ class SessionActions(
 
     suspend fun skills(connection: Connected, agent: String, target: FileTarget) =
         withContext(dispatcher) { client.call(listSkills(agent, target), writeOn = connection) }
+
+    suspend fun skillText(
+        connection: Connected,
+        agent: String,
+        target: FileTarget,
+        name: String,
+    ): SessionResult<String> =
+        withContext(dispatcher) {
+            if (SKILL_TEXT !in connection.features)
+                return@withContext Failure("This server cannot insert skill text.", "unsupported")
+            client.call(readSkill(agent, target, name), writeOn = connection)
+        }
 
     suspend fun listing(
         connection: Connected,

@@ -131,7 +131,7 @@ internal val settingsEntries =
             "Sessions",
             "Agents",
             LineIcons.squarePen,
-            "new sessions agent model thinking level title writer written by titles model api key default permission mode permissions trust folder limit resets continue snooze until composer suggest next message prompt prediction power keep awake",
+            "new sessions agent model thinking level title writer written by titles model api key default permission mode permissions trust folder limit resets continue snooze until composer suggest next messages prompt prediction show skills in slash suggestions power keep awake",
         ),
         SettingsEntry(
             "worktrees",

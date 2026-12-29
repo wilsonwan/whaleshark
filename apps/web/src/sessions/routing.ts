@@ -147,6 +147,13 @@ export function routed(
         ? entity(target.session, (s, session) => s.listSkills(agent, { session }))
         : entity(target.project!, (s, project) => s.listSkills(agent, { project }));
     },
+    readSkill: (agent, target, name) => {
+      if ((target.session !== undefined) === (target.project !== undefined))
+        return Promise.resolve(failed(missingMachine));
+      return target.session !== undefined
+        ? entity(target.session, (s, session) => s.readSkill(agent, { session }, name))
+        : entity(target.project!, (s, project) => s.readSkill(agent, { project }, name));
+    },
     findFiles: (target, query) => {
       if ((target.session !== undefined) === (target.project !== undefined))
         return Promise.resolve(failed(missingMachine));

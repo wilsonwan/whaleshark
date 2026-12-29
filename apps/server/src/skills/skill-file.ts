@@ -5,11 +5,28 @@ export interface SkillFile {
   forPeople: boolean;
 }
 
-const fence = /^---[ \t]*$/;
+const fence = /^---[ \t]*(?:\r?\n|$)/mu;
 const field = /^([\w-]+):(?:[ \t]+(.*))?$/;
 const block = /^[|>][-+\d]*(?:[ \t]+#.*)?$/;
 
 const quotedWithComment = /^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*')[ \t]+#/;
+
+function parts(source: string) {
+  const text = source.replace(/^\uFEFF/, "");
+  const opening = fence.exec(text);
+  if (opening?.index !== 0) return { header: "", body: text };
+  const rest = text.slice(opening[0].length);
+  const closing = fence.exec(rest);
+  if (!closing) return { header: rest, body: "" };
+  return {
+    header: rest.slice(0, closing.index),
+    body: rest.slice(closing.index + closing[0].length),
+  };
+}
+
+export function skillBody(text: string): string {
+  return parts(text).body;
+}
 
 function unquoted(value: string): string {
   const text = quotedWithComment.exec(value)?.[1] ?? value;
@@ -26,9 +43,9 @@ function unquoted(value: string): string {
 
 /** Reads the fields that name a skill, from the part of the YAML that skills use for them. */
 export function readSkillFile(text: string): SkillFile {
-  const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
+  const { header } = parts(text);
   const fields = new Map<string, string>();
-  if (fence.test(lines[0]!)) {
+  if (header) {
     let name: string | undefined;
     let value: string[] = [];
     const keep = () => {
@@ -40,8 +57,7 @@ export function readSkillFile(text: string): SkillFile {
         block.test(first) ? more.join(" ") : unquoted([first, ...more].join(" ").trim()),
       );
     };
-    for (const line of lines.slice(1)) {
-      if (fence.test(line)) break;
+    for (const line of header.split(/\r?\n/)) {
       const found = field.exec(line);
       if (!found) {
         value.push(line);

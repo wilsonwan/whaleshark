@@ -27,7 +27,10 @@ class QueueControlsTest : ConversationFixture() {
     private val polite =
         SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
 
-    private suspend fun TestScope.workingSession(phone: PhoneSettings): FakeMachine {
+    private suspend fun TestScope.workingSession(
+        phone: PhoneSettings,
+        vararg extraCapabilities: String,
+    ): FakeMachine {
         around = { content ->
             CompositionLocalProvider(LocalPhoneSettings provides phone) { content() }
         }
@@ -36,7 +39,7 @@ class QueueControlsTest : ConversationFixture() {
                 drop()
                 keepsSettings()
                 connect()
-                capabilities("steer")
+                capabilities("steer", *extraCapabilities)
                 setQueue("s", emptyList())
                 play("s", Turn.APPROVAL)
             }
@@ -126,6 +129,24 @@ class QueueControlsTest : ConversationFixture() {
         message.performTextReplacement("")
         send.assertDoesNotExist()
         tag("stop").assertIsEnabled()
+    }
+
+    @Test
+    fun returnWaitsForCommandsEvenWhenTheServerCannotListSkills() = runTest {
+        val fake = workingSession(PhoneSettings(), "commands")
+        fake.commands = commandReply("review")
+        val gate = fake.hold("sessions.commands")
+        message.performClick().performTextInput("/re")
+        settle()
+        send.assertIsEnabled()
+        message.performKeyInput { pressKey(Key.Enter) }
+        settle()
+        message.assertIsFocused().assertTextContains("/re")
+        assertTrue(fake.params("sessions.send").isEmpty())
+        tag("suggestions-loading").assertExists()
+        gate.complete(Unit)
+        settle()
+        tag("suggestion-0").assertTextContains("/review")
     }
 
     @Test

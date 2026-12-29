@@ -62,6 +62,8 @@ import {
   sessionsCommandsResultSchema,
   skillsListParamsSchema,
   skillsListResultSchema,
+  skillsReadParamsSchema,
+  skillsReadResultSchema,
 } from "./commands.ts";
 import {
   cloudKeySchema,
@@ -418,6 +420,8 @@ export const methods = {
    * not have started. For servers with `skills`.
    */
   "skills.list": { params: skillsListParamsSchema, result: skillsListResultSchema },
+  /** Reads the instructions of a listed local skill without its front matter. For `skill-text`. */
+  "skills.read": { params: skillsReadParamsSchema, result: skillsReadResultSchema },
   /** Gives the slash commands a session's agent reported last. */
   "sessions.commands": {
     params: sessionsCommandsParamsSchema,

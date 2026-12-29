@@ -3,6 +3,7 @@ import { agentIdSchema } from "./agent-identity.ts";
 import { entityIdSchema } from "./directory.ts";
 import { gitTargetSchema } from "./git.ts";
 import { boundedText } from "./messages.ts";
+import { messageTextSchema } from "./sessions.ts";
 
 export const maxCommands = 500;
 /** In characters, counted as code points. */
@@ -25,6 +26,8 @@ export const agentCommandSchema = z.object({
   hint: boundedText(maxCommandHintLength).nullable(),
   /** Whether it is a skill, as far as the server knows. */
   skill: z.literal(true).optional().catch(undefined),
+  /** The server found a local file for this skill in the requested target. */
+  canInsertText: z.literal(true).optional().catch(undefined),
 });
 
 export type AgentCommand = z.output<typeof agentCommandSchema>;
@@ -43,6 +46,7 @@ export const sessionsCommandsResultSchema = z.object({
 export type SessionsCommandsResult = z.output<typeof sessionsCommandsResultSchema>;
 
 export const skillsFeature = "skills";
+export const skillTextFeature = "skill-text";
 
 export const skillsListParamsSchema = z.object({
   agent: agentIdSchema,
@@ -52,9 +56,19 @@ export const skillsListParamsSchema = z.object({
 export const skillsListResultSchema = z.object({
   /** By name. Each has `skill`. */
   skills: z.array(agentCommandSchema).max(maxCommands),
+  /** Skills remain available by name when the local lookup could not finish. */
+  localFailure: boundedText(maxCommandDescriptionLength).optional(),
 });
 
 export type SkillsListResult = z.output<typeof skillsListResultSchema>;
+
+export const skillsReadParamsSchema = skillsListParamsSchema
+  .extend({ name: commandNameSchema })
+  .strict();
+
+export const skillsReadResultSchema = z.object({ text: messageTextSchema });
+
+export type SkillsReadResult = z.output<typeof skillsReadResultSchema>;
 
 export function startsWithCommand(text: string) {
   return /^\s*\/[^\s/]+(?:\s|$)/u.test(text);

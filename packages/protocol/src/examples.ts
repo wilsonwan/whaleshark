@@ -3731,12 +3731,26 @@ const skillsList = {
   result: [
     {
       skills: [
-        { name: "release-notes", description: "Write the notes", hint: null, skill: true as const },
+        {
+          name: "release-notes",
+          description: "Write the notes",
+          hint: null,
+          skill: true as const,
+          canInsertText: true as const,
+        },
         { name: "tidy", description: null, hint: null, skill: true as const },
       ],
     },
     { skills: [] },
   ],
+};
+
+const skillsRead = {
+  params: [
+    { agent: "codex", target: { project: "shop" }, name: "release-notes" },
+    { agent: "pi", target: { session: sessionId }, name: "skill:tidy" },
+  ],
+  result: [{ text: "List the changes.\nGroup related fixes.\nKeep the summary short.\n" }],
 };
 
 const projectsSetTrust = {
@@ -9466,6 +9480,7 @@ export const methodExamples: Record<
   "sessions.setModel": sessionsSetModel,
   "sessions.compact": sessionsCompact,
   "skills.list": skillsList,
+  "skills.read": skillsRead,
   "sessions.commands": sessionsCommands,
   "projects.setTrust": projectsSetTrust,
   "settings.update": {

@@ -143,6 +143,8 @@ class OrderedPreferencesTest {
         phone.fullScreenSessions(true)
         phone.projectSteps(false)
         phone.projectSteps(true)
+        assertTrue(phone.showSkillsInSlash)
+        phone.showSkillsInSlash(false)
         storage.runAll()
         val again = PhoneSettings(null, app)
         runBlocking { again.load() }
@@ -150,6 +152,7 @@ class OrderedPreferencesTest {
         assertFalse(again.fetchBeforeWorktree)
         assertTrue(again.fullScreenSessions)
         assertTrue(again.projectSteps)
+        assertFalse(again.showSkillsInSlash)
     }
 
     @Test

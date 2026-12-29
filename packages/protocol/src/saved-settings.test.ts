@@ -13,6 +13,7 @@ test("every setting allows its own default", () => {
 describe("a value that is not allowed", () => {
   test.each<[SavedSettingName, unknown[]]>([
     ["composer.returnKey", ["unknown", null, true]],
+    ["composer.showSkillsInSlash", ["true", 0, null]],
     ["reader.mode", ["Compact", null, 1]],
     ["reader.expandReasoning", ["true", 1]],
     ["theme", ["sepia", null, 1]],
@@ -43,6 +44,11 @@ test("the colours of changes and how files start are the same everywhere, and Ig
     expect(savedSettings["changes.colours"].read(value)).toBe(value);
   for (const value of ["auto", "open", "folded"])
     expect(savedSettings["changes.start"].read(value)).toBe(value);
+});
+
+test("skills in slash suggestions start on and stay on this device", () => {
+  const { belongs, initial, read } = savedSettings["composer.showSkillsInSlash"];
+  expect([belongs, initial, read(false)]).toEqual(["device", true, false]);
 });
 
 test("how Ctrl+Q quits belongs to the device, and is to hold it at first", () => {

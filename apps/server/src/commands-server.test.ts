@@ -1,6 +1,6 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { errorCode } from "@whaleshark/protocol";
+import { errorCode, skillTextFeature } from "@whaleshark/protocol";
 import { beforeAll, describe, expect, test, vi } from "vite-plus/test";
 import { addedCommand, fakeCommands } from "./fake-scripts.ts";
 import {
@@ -93,28 +93,62 @@ describe("sessions.commands on the fake agent", () => {
     });
   });
 
-  test("skills are listed before the agent has started, those of the project only while it is trusted", async () => {
+  test("listing and reading agree on trust and the first local file, including before a session starts", async () => {
     const client = await connect();
-    const add = (base: string, name: string) => {
+    const add = (base: string, name: string, instructions: string) => {
       const at = join(base, ".fake/skills", name);
       mkdirSync(at, { recursive: true });
-      writeFileSync(join(at, "SKILL.md"), `---\ndescription: The ${name} one\n---\n`);
+      const file = join(at, "SKILL.md");
+      writeFileSync(file, `\uFEFF---\ndescription: The ${name} one\n---\n${instructions}`);
+      return file;
     };
-    add(home, "mine");
-    add(folder, "ours");
+    const original = "Check the names.\nRead the summary.\nList the changes.";
+    const file = add(home, "mine", original);
+    add(folder, "mine", "The second copy");
+    add(folder, "ours", "For the team");
     const skill = (name: string) => ({
       name,
       description: `The ${name} one`,
       hint: null,
       skill: true,
+      canInsertText: true,
     });
     const list = async (agent: string, target: { project: string } | { session: string }) =>
       (await client.client.call("skills.list", { agent, target })).skills;
     const session = await startSession(client, "fake", project);
+    const read = (name: string) =>
+      client.client.call("skills.read", { agent: "fake", target: { session }, name });
     expect(await list("fake", { session })).toEqual([skill("mine"), skill("ours")]);
     expect(await list("nobody", { project })).toEqual([]);
+    const older = await connect(undefined, skillTextFeature);
+    const params = { agent: "fake", target: { project } };
+    const oldList = await older.client.call("skills.list", params);
+    expect(oldList.skills.map((row) => row.name)).toEqual(["mine", "ours"]);
+    expect(oldList.skills[0]).not.toHaveProperty("canInsertText");
+    expect(await refusal(older.client.call("skills.read", { ...params, name: "mine" }))).toEqual(
+      expect.objectContaining({ code: errorCode.unsupported }),
+    );
+    expect(await client.client.call("skills.read", { ...params, name: "ours" })).toEqual({
+      text: "For the team",
+    });
     await client.client.call("projects.setTrust", { project, trust: "untrusted" });
     expect(await list("fake", { project })).toEqual([skill("mine")]);
+    expect(await refusal(read("ours"))).toMatchObject({ code: errorCode.notFound });
+    expect(await read("mine")).toEqual({ text: original });
     await client.client.call("projects.setTrust", { project, trust: "trusted" });
+    const { text } = await read("mine");
+    const message =
+      "Please " + text.replace("Read the summary.", "Read the whole report.") + " now";
+    expect(await turn(client, session, message)).toBe("done");
+    expect(
+      known(await timeline(client, session)).find((item) => item.kind === "user"),
+    ).toMatchObject({
+      text: "Please Check the names.\nRead the whole report.\nList the changes. now",
+    });
+    expect(await read("mine")).toEqual({ text: original });
+    renameSync(file, file + ".aside");
+    expect(await read("mine")).toEqual({ text: "The second copy" });
+    renameSync(join(folder, ".fake/skills/mine"), join(folder, "aside"));
+    expect(await refusal(read("mine"))).toMatchObject({ code: errorCode.notFound });
   });
 });

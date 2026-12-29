@@ -117,6 +117,7 @@ private val stateNames =
                 "changesStart" to setOf("changes.start"),
                 "askArchive" to setOf("ask.archive"),
                 "waitForEnd" to setOf("sessions.waitForEnd"),
+                "showSkillsInSlash" to setOf("composer.showSkillsInSlash"),
                 "snoozeTimes" to setOf("sessions.snoozeTimes"),
                 "fetchBeforeWorktree" to setOf("newSession.fetchFirst"),
                 "fullScreenSessions" to emptySet(),
@@ -192,6 +193,7 @@ class SavedSettingsTest {
                     ),
                 "ask.archive" to compared(phone.askArchive),
                 "sessions.waitForEnd" to compared(phone.waitForEnd),
+                "composer.showSkillsInSlash" to compared(phone.showSkillsInSlash),
                 "newSession.fetchFirst" to compared(phone.fetchBeforeWorktree),
                 "conversation.pause" to
                     Compared(

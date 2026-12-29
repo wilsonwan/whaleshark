@@ -1,5 +1,6 @@
 import { useSavedSetting } from "../saved-settings";
 import { Select } from "../ui/Select";
+import { Switch } from "../ui/Switch";
 import { useDeliveryChoice, useScope } from "./scope";
 import { useModifiedReturn } from "../composer";
 import {
@@ -32,6 +33,7 @@ export function SessionsPage() {
   const supported = useDeliveryChoice();
   const { chosen } = useScope();
   const [returnKey, setReturnKey] = useSavedSetting("composer.returnKey");
+  const [showSkills, setShowSkills] = useSavedSetting("composer.showSkillsInSlash");
   const sendKey = useModifiedReturn();
   return (
     <SettingsPageBody>
@@ -63,6 +65,13 @@ export function SessionsPage() {
       )}
 
       <SettingsGroup title="Messages">
+        <SettingsRow
+          name="Show skills in slash suggestions"
+          description="On this device only. When off, use + → Skills to invoke a skill or type : to insert its text."
+          control={(id) => (
+            <Switch aria-labelledby={id} checked={showSkills} onCheckedChange={setShowSkills} />
+          )}
+        />
         <SettingsRow
           name="Return key"
           description={
