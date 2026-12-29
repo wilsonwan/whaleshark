@@ -111,7 +111,7 @@ export function DictatedField({
       onDragLeave={() => setDragging(false)}
       onDrop={(event) => {
         setDragging(false);
-        if (!canAttach || !event.dataTransfer.files.length) return;
+        if (event.defaultPrevented || !canAttach || !event.dataTransfer.files.length) return;
         event.preventDefault();
         add(event.dataTransfer.files);
       }}

@@ -3,7 +3,7 @@ packages:
   - packages/*
 minimumReleaseAge: 4320
 overrides:
-  vite: npm:@voidzero-dev/vite-plus-core@8.4.4001
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.5000
   "@electron/asar@3.4.1": "4.3.4"
   "@electron/rebuild>node-gyp": "13.2.0"
   "app-builder-lib>minimatch": "11.0.10"

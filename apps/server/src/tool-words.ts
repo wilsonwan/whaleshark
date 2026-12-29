@@ -31,6 +31,7 @@ const wordsOfTools = new Map([
   ["mission_reports", "Choosing when to hear from threads"],
   ["mission_rules", "Changing the project’s rules"],
   ["mission_ask", "Asking you something"],
+  ["mission_folder", "Asking to use a folder for one thread"],
   ["mission_reached", "Checking the goal"],
 
   ["agent_list", "Looking at the agents"],

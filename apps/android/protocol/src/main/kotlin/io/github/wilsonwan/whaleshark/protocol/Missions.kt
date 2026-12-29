@@ -32,6 +32,7 @@ const val MISSION_PAUSE = "mission-pause"
 const val MISSION_LIMITS = "mission-limits"
 const val MISSION_MESSAGES = "mission-messages"
 const val MISSION_SUGGESTIONS = "mission-suggestions"
+const val MISSION_FOLDER_ASKS = "mission-folder-asks"
 
 /** How much a mission notifies. */
 enum class MissionNotices(val wire: String) {
@@ -66,6 +67,7 @@ object MissionLimits {
     const val DECISIONS = 500
     const val ASK = 500
     const val ASKS = 50
+    const val ASK_FOLDERS = 5
     const val CHOICES = 3
     const val CHOICE = 60
     const val ANSWER = 4_000
@@ -270,7 +272,22 @@ data class MissionAsk(
     val session: String?,
     val item: String?,
     val at: Long,
+    val folder: FolderAsk? = null,
 )
+
+/**
+ * What an ask for a folder is about. The person allows one of the [places] for the thread called
+ * [title], which either [starts] then or gets one more folder. A new thread is to have a [worktree]
+ * of its own where the folder has Git.
+ */
+data class FolderAsk(
+    val title: String,
+    val starts: Boolean,
+    val places: List<AskedFolder>,
+    val worktree: Boolean,
+)
+
+data class AskedFolder(val path: String, val git: Boolean)
 
 data class MissionFile(val name: String, val updatedAt: Long)
 
@@ -564,7 +581,24 @@ private fun readAsk(f: Fields) =
         f.nullable("session", ::entity),
         f.nullable("item") { value, path -> readText(value, path, Limits.MAX_ITEM_ID_LENGTH) },
         f.count("at"),
+        f.optional("folder", ::readFolderAsk),
     )
+
+/** Null for one that cannot be read, so that the ask is a question like any other. */
+private fun readFolderAsk(value: JsonElement, path: String): FolderAsk? =
+    try {
+        val f = Fields(readObject(value, path), path)
+        FolderAsk(
+            f.text("title", MissionLimits.PART_TITLE),
+            f.boolean("starts"),
+            f.list("places", min = 1, max = MissionLimits.ASK_FOLDERS) {
+                AskedFolder(it.realPath("path"), it.boolean("git"))
+            },
+            f.boolean("worktree"),
+        )
+    } catch (_: JsonReadException) {
+        null
+    }
 
 private fun readShare(f: Fields) =
     MissionShare(
@@ -916,6 +950,35 @@ object Missions {
             call(id) {
                 put("ask", ask)
                 if (text != null) put("text", text)
+            },
+        )
+
+    /**
+     * Allows the folder at [path] for the thread that an [ask] with a [FolderAsk] names, or says no
+     * with null. A [worktree] of null is as proposed.
+     */
+    fun answerFolder(id: String, ask: String, path: String?, worktree: Boolean? = null) =
+        SessionCall(
+            answering,
+            call(id) {
+                put("ask", ask)
+                putJsonObject("folder") {
+                    put("path", path)
+                    if (worktree != null) put("worktree", worktree)
+                }
+            },
+        )
+
+    /**
+     * Gives the project the [folders]. With [before] it fails with `conflict` when they are no
+     * longer those, which only a server with [MISSION_EDITS] takes.
+     */
+    fun giveFolders(id: String, folders: List<String>, before: List<String>? = null) =
+        SessionCall(
+            updating,
+            call(id) {
+                putFolders(folders)
+                if (before != null) putJsonObject("ifUnchanged") { putFolders(before) }
             },
         )
 

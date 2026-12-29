@@ -25,7 +25,7 @@ export {
   useStartsWithNewFolder,
 } from "./new-folder";
 export { RelocateFolder } from "./RelocateFolder";
-export { takesFolders, useFolderDrop } from "./folder-drop";
+export { dropOwner, includesFolder, takesFolders, useFolderDrop } from "./folder-drop";
 export { AddFolderDialog } from "./AddProjectDialog";
 export { TrustStep } from "./TrustStep";
 export { matchingByName } from "./project-places";

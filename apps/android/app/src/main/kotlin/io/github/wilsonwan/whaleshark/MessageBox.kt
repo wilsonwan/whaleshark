@@ -104,7 +104,8 @@ internal fun Notices(room: Dp, content: @Composable ColumnScope.() -> Unit) {
  * [placeholder], and [shortPlaceholder] is what is seen of that until the box has its full width.
  * The line of a [waiting] request stands above the text, with what else goes [above] it under that
  * line. A [textOnly] box offers no attachments. The sheet that names a folder on the computer
- * begins in [folder], or in the home folder.
+ * begins in [folder], or in the home folder. With a [projectFolder] the plus menu can give the
+ * project another one.
  */
 @Composable
 internal fun MessageBox(
@@ -128,6 +129,7 @@ internal fun MessageBox(
     textOnly: Boolean = false,
     unattachable: String? = null,
     folder: String? = null,
+    projectFolder: ProjectFolder? = null,
     onReturn: (() -> Unit)? = null,
     expand: () -> Unit = {},
     share: Float = messageMotion(open || owner.dictating, open && owner.input.focused).value,
@@ -195,6 +197,7 @@ internal fun MessageBox(
                                 expand,
                                 unattachable,
                                 folder,
+                                projectFolder,
                                 focus,
                             )
                     }
@@ -254,6 +257,7 @@ private fun Plus(
     expand: () -> Unit,
     unattachable: String?,
     folder: String?,
+    projectFolder: ProjectFolder?,
     focus: FocusRequester,
 ) {
     var open by input::showAdd
@@ -283,6 +287,7 @@ private fun Plus(
                 open = false
                 folders = true
             }
+        if (projectFolder != null) ProjectFolderRow(projectFolder) { open = false }
         if (input.listsSkills)
             PlusRow("Skills", "add-skill", LineIcons.wandSparkles) {
                 open = false

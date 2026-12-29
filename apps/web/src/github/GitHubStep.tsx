@@ -13,11 +13,13 @@ export function GitHubStep({
   reading,
   place,
   check,
+  signedOutMessage = "Not signed in.",
 }: {
   reading: GitHubReading;
   /** Where the command has to run, as it reads inside a sentence. */
   place: string;
   check: () => void;
+  signedOutMessage?: string;
 }) {
   const signIn = useGitHubSignIn();
   if (reading.state === "checking")
@@ -38,7 +40,7 @@ export function GitHubStep({
   if (reading.state === "signed-out" && signIn)
     return (
       <div className="flex flex-col gap-3">
-        <p role="status">Not signed in.</p>
+        <p role="status">{signedOutMessage}</p>
         <div className="flex flex-wrap gap-2">
           <GitHubSignInButton signIn={signIn} onSignedIn={check} />
           <Button onClick={check}>Check again</Button>
@@ -48,7 +50,7 @@ export function GitHubStep({
   return (
     <div className="flex flex-col gap-3">
       <p role="status" className="wrap-anywhere">
-        {reading.state === "signed-out" ? "Not signed in." : reading.message}
+        {reading.state === "signed-out" ? signedOutMessage : reading.message}
       </p>
       {reading.state !== "failed" && (
         <>

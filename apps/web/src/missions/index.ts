@@ -33,6 +33,8 @@ export { ChatCardsView, NewCards } from "./ChatCard";
 export { type CardPlace, chatCards } from "./chat-cards";
 export { type ChatThreads, ChatThreadsContext, useChatThreads } from "./chat-threads";
 export { FirstThreads } from "./FirstThreads";
+export { FolderAsks } from "./FolderCard";
+export { useProjectFolder } from "./ProjectFolder";
 export { ProjectGreeting, useGreeting } from "./ProjectGreeting";
 export { ThreadBar } from "./ThreadBar";
 export { RulesLine } from "./RulesLine";

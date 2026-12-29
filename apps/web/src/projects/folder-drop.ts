@@ -7,6 +7,17 @@ import { openAddProject } from "../shell";
 /** On an element that does something itself with the folders that are dropped on it. */
 export const takesFolders = "data-takes-folders";
 
+/** The element that takes a drop itself, or null for the window to handle it. */
+export function dropOwner(target: EventTarget | null) {
+  if (!(target instanceof Node)) return null;
+  const at = target instanceof Element ? target : target.parentElement;
+  return at?.closest(`[${takesFolders}]`) ?? at?.closest("[data-conversation]") ?? null;
+}
+
+export function includesFolder({ items }: DataTransfer) {
+  return !!items && Array.from(items).some((item) => item.webkitGetAsEntry?.()?.isDirectory);
+}
+
 export function useFolderDrop(
   desktop: Desktop,
   source: SessionSource,
@@ -18,13 +29,8 @@ export function useFolderDrop(
       if (event.dataTransfer?.types?.includes("Files")) event.preventDefault();
     }
     function drop(event: DragEvent) {
-      if (event.target instanceof Element && event.target.closest(`[${takesFolders}]`)) return;
       const transfer = event.dataTransfer;
-      if (
-        !transfer?.items ||
-        !Array.from(transfer.items).some((item) => item.webkitGetAsEntry?.()?.isDirectory)
-      )
-        return;
+      if (!transfer || dropOwner(event.target) || !includesFolder(transfer)) return;
       event.preventDefault();
       const box = folderBoxAt(event.target);
       if (box) return box.drop(transfer.files, desktop);

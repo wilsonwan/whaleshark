@@ -501,6 +501,7 @@ internal fun ShellScreen(shell: Shell) {
             selected = machine?.entry?.id
             session = null
             pending = target?.takeIf { machine != null && !it.subject.spoken }?.id
+            machine?.sessions?.cards?.unfolds = pending
             over = null
             composing = false
             pages = emptyList()

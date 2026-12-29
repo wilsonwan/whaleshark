@@ -5,7 +5,7 @@ import { onSessionVisible } from "./visible";
 import type { MachinesStore } from "../machines/store";
 import { projectName, type SessionSource, type Session, openSession } from "../sessions";
 import { type Asked, askedBy, endedWith, filesAsked, readRequest } from "./asked";
-import type { Request } from "../requests";
+import { cardOfAsk, type Request, showCard } from "../requests";
 import type { DesktopNotifications, Given } from "../desktop";
 import { automationLines, changeLines, display, guestLines, lines, type Named } from "./display";
 import { answerGiven, type Offer, offerOf } from "./offer";
@@ -197,6 +197,13 @@ export function watchNotifications(
     const token = String(++offered);
     offers.set(token, { key, request, offer });
     return { token, offer };
+  }
+
+  /** Where the ask for a folder stands that a notice told of. */
+  function folderAsk({ machine, mission }: Session, request: string) {
+    const detail = mission && missions(machine)?.known(mission.id);
+    const isFolder = detail?.asks.some((ask) => ask.id === request && ask.folder !== undefined);
+    return isFolder ? { machine, id: mission!.id, card: cardOfAsk(request) } : undefined;
   }
 
   /** Tells in the place of the request why the answer given there did not reach the agent. */
@@ -463,9 +470,11 @@ export function watchNotifications(
       if (key.startsWith(changeKey, slash + 1)) return;
       const { source, session } = resolve(key);
       if (!source) return;
+      const request = shown.get(key)?.request;
       forgetShown(key);
-      if (session) openSession(source, session);
-      else missing();
+      if (!session) return missing();
+      const folder = request === undefined ? undefined : folderAsk(session, request);
+      openSession(source, session, folder && (() => showCard(folder)));
     }),
     ...(desktop.onAnswer ? [desktop.onAnswer((given) => void answer(given))] : []),
     watchSavedSettings(["notify.badge"], () => {

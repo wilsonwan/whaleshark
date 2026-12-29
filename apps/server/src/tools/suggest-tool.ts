@@ -50,7 +50,9 @@ export const suggestTool = tool({
   input: z.strictObject({ threads: z.array(suggestedThread).min(1).max(maxSuggested) }),
   async run(server, caller, { threads }) {
     const { id } = server.missions.coordinated(caller);
-    const folders = threads.map(({ folder }) => server.missions.folderNamed(id, folder));
+    const folders = threads.map(({ folder, thread }) =>
+      server.missions.folderNamed(id, folder, thread),
+    );
     const plain = (text: string, max: number) =>
       cutString(server.scrub(caller, withThreadTitles(text)), max);
     const rows = await server.missions.suggestions.suggest(

@@ -3,6 +3,7 @@ import { entityKinds, type MissionThread } from "./directory.ts";
 import { missionExamples } from "./examples.ts";
 import {
   defaultMissionNotices,
+  missionAskSchema,
   missionLimits,
   missionMethods,
   missionNoticeLevels,
@@ -39,6 +40,55 @@ test("a start names 1 to 20 threads, each once", () => {
   expect(accepts(named(missionLimits.starts + 1))).toBe(false);
   expect(accepts([])).toBe(false);
   expect(accepts([...named(1), ...named(1)])).toBe(false);
+});
+
+const folderAsk = {
+  id: "a".repeat(22),
+  kind: "folder",
+  text: "May the thread “Tea” work in this folder? /srv/tea",
+  choices: ["Allow once", "No"],
+  blocks: true,
+  part: null,
+  session: null,
+  item: null,
+  at: 1,
+};
+const place = { path: "/srv/tea", git: true };
+const folder = { title: "Tea", starts: true, places: [place], worktree: true };
+
+test("an ask for a folder names one to five of them", () => {
+  const read = (folder: unknown) => missionAskSchema.parse({ ...folderAsk, folder }).folder;
+  expect(read(folder)).toEqual(folder);
+  expect(read({ ...folder, places: Array(5).fill(place) })?.places).toHaveLength(5);
+  expect(missionAskSchema.parse(folderAsk)).not.toHaveProperty("folder");
+});
+
+test("an ask for a folder that cannot be read is a plain question", () => {
+  for (const broken of [
+    null,
+    { ...folder, places: [] },
+    { ...folder, places: Array(6).fill(place) },
+    { ...folder, places: [{ path: "/srv/tea" }] },
+    { ...folder, title: "Tea\n" },
+    { ...folder, starts: "yes" },
+  ])
+    expect(missionAskSchema.parse({ ...folderAsk, folder: broken })).toMatchObject({
+      text: folderAsk.text,
+      choices: ["Allow once", "No"],
+      folder: undefined,
+    });
+});
+
+test("an answer has a text or a folder, never both", () => {
+  const { params } = missionMethods["missions.answer"];
+  const accepts = (answer: object) =>
+    params.safeParse({ id, ask: folderAsk.id, ...answer }).success;
+  expect(accepts({})).toBe(true);
+  expect(accepts({ text: "No" })).toBe(true);
+  expect(accepts({ folder: { path: null } })).toBe(true);
+  expect(accepts({ folder: { path: "/srv/tea", worktree: false } })).toBe(true);
+  expect(accepts({ folder: {} })).toBe(false);
+  expect(accepts({ text: "Allow once", folder: { path: "/srv/tea" } })).toBe(false);
 });
 
 test("a changed task has 1 to 4,000 characters and is not blank", () => {

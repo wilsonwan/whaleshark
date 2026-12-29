@@ -46,6 +46,7 @@ import {
   type Attachment,
   type KeptWorktrees,
   type Mission,
+  type MissionAsk,
   type ProjectRemoval,
   type Result,
   type SessionLinks,
@@ -221,6 +222,8 @@ export interface MockSource extends SessionSource {
   play(script: Script): () => void;
   /** Adds a file to a mission as an agent does, in the place of one with its path. */
   putFile(mission: string, file: MockFile): void;
+  /** Lets the coordinator of a mission ask the person for something. */
+  askFor(mission: string, ask: MissionAsk): void;
 }
 
 export interface MockOptions {
@@ -2098,6 +2101,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     schedules: mockSchedules(shownAtFirst.find((s) => !s.parent && s.archivedAt === null)),
     missions,
     putFile: (mission, file) => libraries.put(mission, file),
+    askFor: (mission, ask) => missions.wants(mission, ask),
     canSignInMcp: true,
     ...mockDiscovery(
       () => state.mcp!,

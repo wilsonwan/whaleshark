@@ -1,7 +1,6 @@
 import { useSavedSetting } from "../saved-settings";
 import { Select } from "../ui/Select";
 import { useDeliveryChoice, useScope } from "./scope";
-import { appScope } from "./MachineCaption";
 import { useModifiedReturn } from "../composer";
 import {
   archiveAfterMerge,
@@ -63,7 +62,7 @@ export function SessionsPage() {
         </SettingsGroup>
       )}
 
-      <SettingsGroup title="Messages" caption={appScope}>
+      <SettingsGroup title="Messages">
         <SettingsRow
           name="Return key"
           description={
@@ -85,7 +84,7 @@ export function SessionsPage() {
           )}
         />
       </SettingsGroup>
-      <SettingsGroup title="Snooze" caption={appScope}>
+      <SettingsGroup title="Snooze">
         <SnoozeChoicesSetting />
       </SettingsGroup>
       {archive.known && (

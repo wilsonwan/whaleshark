@@ -148,7 +148,7 @@ async function start(
     return waiting(given.part);
   const { part, title, text, personsWords, begins, wakeMe, ...chosen } = given;
   const project = server.missions.coordinated(caller).id;
-  const choices = { ...chosen, folder: server.missions.folderNamed(project, chosen.folder) };
+  const choices = { ...chosen, folder: server.missions.folderNamed(project, chosen.folder, part) };
   const kept = part === undefined ? undefined : server.missions.keptSuggestion(caller, part);
   const { agent, model, thinkingLevel, folder, worktree, baseBranch, branch } = kept
     ? chooseAnew(kept.start, choices)

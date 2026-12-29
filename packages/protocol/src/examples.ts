@@ -2074,6 +2074,19 @@ const missionAsk = {
   item: null,
   at: 1766048440000,
 };
+const missionFolderAsk = {
+  ...missionAsk,
+  id: "Fo2Ld3Er4As5Kf6Or7Th8R",
+  kind: "folder",
+  text: "May the thread “List the tea notes” work in this folder? /home/sam/work/tea-notes",
+  choices: ["Allow once", "No"],
+  folder: {
+    title: "List the tea notes",
+    starts: true,
+    places: [{ path: "/home/sam/work/tea-notes", git: true }],
+    worktree: true,
+  },
+};
 const missionLook = {
   ...missionAsk,
   id: "Wa1Sx2Dc3Fv4Gb5Hn6Jm7K",
@@ -2361,7 +2374,7 @@ export const missionExamples = {
           },
         ],
         decisions: [missionDecision],
-        asks: [missionAsk, missionLook],
+        asks: [missionAsk, missionLook, missionFolderAsk],
         files: [{ name: "index.md", updatedAt: 1766048450000 }],
       },
       {
@@ -2524,6 +2537,12 @@ export const missionExamples = {
     params: [
       { ...missionKey, ask: missionAsk.id, text: "Yes" },
       { ...missionKey, ask: missionLook.id },
+      {
+        ...missionKey,
+        ask: missionFolderAsk.id,
+        folder: { path: "/home/sam/work/tea-notes", worktree: false },
+      },
+      { ...missionKey, ask: missionFolderAsk.id, folder: { path: null } },
     ],
     result: [{}],
   },

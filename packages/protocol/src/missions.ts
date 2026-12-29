@@ -40,6 +40,9 @@ export const missionSuggestionsFeature = "mission-suggestions";
 /** A server that announces it takes, sends and applies `notify`. An app shows and changes it. */
 export const missionNoticesFeature = "mission-notices";
 
+/** A server that announces it lets the coordinator ask for a folder for one thread. */
+export const missionFolderAsksFeature = "mission-folder-asks";
+
 /** How much a mission notifies, from the most to the least. */
 export const missionNoticeLevels = [
   "all",
@@ -89,6 +92,9 @@ export const missionLimits = {
   asks: 50,
   choices: 3,
   choice: 60,
+  /** The most folders of one ask, and the longest path of one in characters. */
+  askFolders: 5,
+  askFolder: 300,
   answer: 4000,
   report: 4000,
   reached: 4000,
@@ -294,10 +300,29 @@ export const missionDecisionSchema = z.object({
 });
 export type MissionDecision = z.output<typeof missionDecisionSchema>;
 
+/** What the person allows with a yes to an ask of the kind `folder`. */
+export const missionFolderAskSchema = z.object({
+  /** The title of the thread that is to work there. */
+  title: oneLine(missionLimits.partTitle),
+  /** Whether a yes starts a new thread. Else `part` is the thread, and it gets one more folder. */
+  starts: z.boolean(),
+  /** The folders that fit, the best first. The person allows one of them. */
+  places: z
+    .array(z.object({ path: realPathSchema, git: z.boolean() }))
+    .min(1)
+    .max(missionLimits.askFolders),
+  /** Whether the thread is to get a worktree of its own, where the folder has Git. */
+  worktree: z.boolean(),
+});
+export type MissionFolderAsk = z.output<typeof missionFolderAskSchema>;
+
 /** Something that the coordinator wants from the person, for as long as it is open. */
 export const missionAskSchema = z.object({
   id: missionIdSchema,
-  /** `question`, or `look` for a result to look at. Read another as `question`. */
+  /**
+   * `question`, `look` for a result to look at, or `folder` for a folder that one thread is to work
+   * in. Read another as `question`, and so `folder` without the field of that name.
+   */
   kind: z.string().regex(/^[a-z-]{1,32}$/),
   text: boundedText(missionLimits.ask),
   choices: z.array(oneLine(missionLimits.choice)).max(missionLimits.choices),
@@ -308,6 +333,8 @@ export const missionAskSchema = z.object({
   session: entityIdSchema.nullable(),
   item: itemIdSchema.nullable(),
   at: safeCount(),
+  /** Present for an ask of the kind `folder` that this version can read. */
+  folder: missionFolderAskSchema.optional().catch(undefined),
 });
 export type MissionAsk = z.output<typeof missionAskSchema>;
 
@@ -583,10 +610,20 @@ export const missionMethods = {
   "missions.tellNews": { params: one, result: z.object({}) },
   /** Closes something the coordinator asked, and tells it the answer. Without a text it only closes. */
   "missions.answer": {
-    params: one.extend({
-      ask: missionIdSchema,
-      text: boundedText(missionLimits.answer).optional(),
-    }),
+    params: one
+      .extend({
+        ask: missionIdSchema,
+        text: boundedText(missionLimits.answer).optional(),
+        /** The answer to an ask with `folder`. A null path is a no. */
+        folder: z
+          .object({
+            path: realPathSchema.nullable(),
+            /** As proposed when left out. Ignored without Git and for a thread that exists. */
+            worktree: z.boolean().optional(),
+          })
+          .optional(),
+      })
+      .refine(({ text, folder }) => text === undefined || folder === undefined),
     result: z.object({}),
   },
   /** Says that a decision can stay as it is. */

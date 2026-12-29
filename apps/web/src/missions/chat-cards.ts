@@ -74,11 +74,18 @@ export interface AskCardFacts extends CardFields {
 }
 export type ChatCard = RequestCardFacts | AskCardFacts;
 
+/** What asks for a folder. It stands above the message box and not among the messages. */
+export type FolderCardFacts = AskCardFacts & {
+  ask: { folder: NonNullable<MissionAsk["folder"]> };
+};
+export const isFolderCard = (card: ChatCard): card is FolderCardFacts =>
+  card.about === "ask" && card.ask.folder !== undefined;
+
 /** What waits in the chat of one project, and the answers to what waited there. */
 export interface ChatCards {
   /** The same list, and the same card in it, for as long as nothing in it changed. */
   cards: () => readonly ChatCard[];
-  /** The places of the cards, which change less often. */
+  /** The places of the cards among the messages, which change less often. */
   places: () => readonly CardPlace[];
   subscribe: (listener: () => void) => () => void;
   /** Puts a card away here, or brings it back. The one who asked hears nothing of it. */
@@ -254,7 +261,7 @@ function createCards({ source, machine, mission }: ChatThreads, chat: string): C
       return sameFields(old, same) ? old : same;
     });
     cards = sameList(cards, next) ? cards : next;
-    const nextPlaces = cards.map(({ place }) => place);
+    const nextPlaces = cards.flatMap((card) => (isFolderCard(card) ? [] : [card.place]));
     places = sameList(places, nextPlaces) ? places : nextPlaces;
     return cards;
   }
