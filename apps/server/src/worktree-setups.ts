@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   errorCode,
   worktreeSetupSchema,
+  worktreeSetupStopped,
   type EventData,
   type FolderCommand,
   type ParsedParams,
@@ -247,7 +248,7 @@ export class WorktreeSetups {
         this.#reconcile(current);
         throw stale();
       }
-      this.#finish(this.#require(action), "cancelled", "Setup was cancelled.");
+      this.#finish(this.#require(action), "cancelled", worktreeSetupStopped);
       return this.read({ session });
     } finally {
       this.#cancelling.delete(attempt);

@@ -163,16 +163,27 @@ test("failure stays compact, reveals its output, and lets the person correct set
   expect(await within(card()!).findByText("corrected")).toBe(screen.getByLabelText("Setup output"));
 });
 
-test("cancel names this attempt, leaves the conversation and offers retry", async () => {
-  const { user, cancel, retry } = await show(attempt());
+test("cancel warns about background services before retry, including after reconnect", async () => {
+  const { user, state, cancel, retry, reconnect } = await show(attempt());
   await user.click(button("Cancel"));
   expect(cancel).toHaveBeenCalledWith("a", "one");
-  expect(card()?.textContent).toContain("Setup was cancelled.");
+  const warning =
+    "Setup was stopped. A service the command deliberately moved to the background may still be running.";
+  const summary = "The worktree is available. " + warning;
+  const status = () => within(card()!).getByRole("status").textContent;
+  expect(status()).toBe(summary);
   expect(screen.queryByRole("button", { name: "Open terminal" })).toBeNull();
   expect(screen.getByText("Next task")).toBeTruthy();
+  state.setup = attempt("cancelled");
+  await reconnect();
+  expect(status()).toBe(summary);
+  state.setup = { ...state.setup, reason: warning };
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+  expect(status()).toBe(summary);
   await user.click(button("Retry"));
   expect(retry).toHaveBeenCalledWith("a", "one");
   expect(button("Cancel")).toBeTruthy();
+  expect(card()?.textContent).not.toContain(warning);
 });
 
 test.each(["failed", "cancelled"] as const)(

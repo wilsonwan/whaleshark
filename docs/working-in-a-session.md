@@ -1094,8 +1094,11 @@ If setup fails, the worktree and your first message stay in place. Open **Detail
 happened. On the desktop, choose **Edit commands** to correct the line. Changing the line
 turns the switch off, so read it and turn the switch back on before saving. **Retry** runs the
 currently approved command in the same worktree. If the terminal was lost, check what finished
-before retrying. **Cancel** stops setup and the processes it started. You can retry after a
-cancellation too. Neither action restarts the agent.
+before retrying.
+
+On the desktop, **Cancel** stops setup. A service the command deliberately moved to the
+background may still be running. Check for it before choosing **Retry** so you don’t start a
+second copy. Neither action restarts the agent.
 
 To stop automatic setup for future worktrees, edit the marked command, turn the switch off
 and save. You can still run the command yourself from the terminal menu.

@@ -186,6 +186,11 @@ class WorktreeSetupCardTest : ShellFixture() {
         state = "cancelled"
         repeat(3) { refresh() }
         compose.onNodeWithText("Worktree setup cancelled").assertExists()
+        val warning =
+            "Setup was stopped. A service the command deliberately moved to the background may still be running."
+        compose.onNodeWithText(warning, substring = true).assertExists()
+        compose.onNodeWithText("Retry").assertDoesNotExist()
+        compose.onNodeWithText("Cancel").assertDoesNotExist()
         attempt = 3
         terminals.add("setup-3", "Prepare")
         lines.clear()
@@ -193,6 +198,7 @@ class WorktreeSetupCardTest : ShellFixture() {
         state = "running"
         repeat(3) { refresh() }
         compose.onNodeWithText("Preparing worktree").assertExists()
+        compose.onNodeWithText(warning, substring = true).assertDoesNotExist()
         tag("setup-output").assertTextEquals("fresh output")
         assertEquals(JsonPrimitive("setup-3"), fake.params("terminals.read").last()["terminal"])
         state = "succeeded"

@@ -310,6 +310,9 @@ export const sessionsWorktreeResultSchema = z.object({
 
 const setupState = z.enum(["running", "succeeded", "failed", "cancelled", "skipped"]);
 
+export const worktreeSetupStopped =
+  "Setup was stopped. A service the command deliberately moved to the background may still be running.";
+
 export const worktreeSetupSchema = z.object({
   attempt: entityIdSchema,
   command: folderCommandSchema,

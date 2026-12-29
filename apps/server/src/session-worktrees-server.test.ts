@@ -322,7 +322,10 @@ describe("automatic setup in a new worktree", () => {
     const running = await setup(client, id);
     const action = { ...target, attempt: running.attempt };
     expect(await client.client.call("sessions.cancelWorktreeSetup", action)).toMatchObject({
-      setup: { state: "cancelled", reason: expect.stringMatching(/cancelled/) },
+      setup: {
+        state: "cancelled",
+        reason: expect.stringMatching(/background may still be running/),
+      },
     });
     expect(pids.some(isAlive)).toBe(false);
     expect(await client.client.call("sessions.worktree", target)).toEqual(before);

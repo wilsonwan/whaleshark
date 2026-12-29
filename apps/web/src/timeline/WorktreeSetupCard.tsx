@@ -1,5 +1,6 @@
 import {
   worktreeSetupFeature,
+  worktreeSetupStopped,
   type WorktreeSetup,
   type WorktreeSetupStep,
 } from "@whaleshark/protocol";
@@ -298,7 +299,7 @@ function LiveSetup({ session, ahead }: { session: string; ahead: number }) {
       {!preparing && (
         <p role={state === "failed" ? "alert" : "status"} className="wrap-anywhere">
           {tree === "ready" && "The worktree is available. "}
-          <Revealed text={problem} />
+          <Revealed text={state === "cancelled" ? worktreeSetupStopped : problem} />
         </p>
       )}
       {((preparing && !complete) || details) && (

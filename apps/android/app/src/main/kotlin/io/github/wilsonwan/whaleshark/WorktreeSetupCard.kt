@@ -126,7 +126,9 @@ internal fun WorktreeSetupCard(worktree: WorktreeState, workingSince: Long?) {
                 val available =
                     if (worktree == WorktreeState.READY) "The worktree is available. " else ""
                 val problem =
-                    setup.reason ?: setup.exitCode?.let { "The command exited with code $it." }
+                    if (setup.state == WorktreeSetupState.CANCELLED)
+                        "Setup was stopped. A service the command deliberately moved to the background may still be running."
+                    else setup.reason ?: setup.exitCode?.let { "The command exited with code $it." }
                 Text(
                     available + problem.orEmpty().marked(),
                     style = MaterialTheme.typography.bodySmall,

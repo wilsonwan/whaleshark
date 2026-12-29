@@ -5,6 +5,7 @@ import type { MessageType } from "./messages.ts";
 import type { CallName, EventName, MethodName } from "./methods.ts";
 import { nextTimes } from "./schedule-time.ts";
 import type { Schedule } from "./schedules.ts";
+import { worktreeSetupStopped } from "./worktrees.ts";
 
 const share = { session: "s1", generation: "0123456789abcdef0123456789abcdef" };
 const announce = {
@@ -6412,7 +6413,7 @@ const sessionsCancelWorktreeSetup = {
         ...runningSetup,
         state: "cancelled",
         ended: 1765450801000,
-        reason: "Setup was cancelled.",
+        reason: worktreeSetupStopped,
         steps: runningSetup.steps.map((step) =>
           step.kind === "setup" ? { ...step, state: "cancelled", elapsedMs: 876 } : step,
         ),

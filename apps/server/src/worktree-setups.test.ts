@@ -219,6 +219,23 @@ test("interrupted setup never reruns on its own, cannot retry on a missing tree 
   expect(String(s.history()[1]!.snapshot)).toContain('"exitCode":3');
 });
 
+test("cancellation warns about background services even after reconnecting", async () => {
+  const s = scene();
+  s.start();
+  s.agent("succeeded");
+  const { attempt } = await s.read();
+  const { setup } = await s.cancel(attempt);
+  expect(setup).toMatchObject({
+    attempt,
+    state: "cancelled",
+    reason:
+      "Setup was stopped. A service the command deliberately moved to the background may still be running.",
+  });
+  s.restart();
+  expect(await s.read()).toEqual(setup);
+  expect(s.create).toHaveBeenCalledOnce();
+});
+
 test("cancel stops a detached setup child before retry and leaves other terminals alone", async () => {
   const s = scene(randomUUID());
   s.start();
