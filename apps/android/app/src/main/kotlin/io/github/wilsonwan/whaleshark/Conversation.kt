@@ -313,7 +313,7 @@ internal fun Conversation(
             .first { it }
         opening = false
     }
-    LaunchedEffect(store, list, chat, mode) {
+    LaunchedEffect(store, list, chat, mode, session.created) {
         store.snapshot
             .runningFold(page) { previous, snapshot ->
                 ConversationPage(
@@ -321,6 +321,7 @@ internal fun Conversation(
                     previous.keys,
                     mode,
                     coordinator = chat == ChatKind.COORDINATOR,
+                    created = session.created,
                 )
             }
             .drop(1)

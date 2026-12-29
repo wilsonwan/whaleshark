@@ -3033,6 +3033,11 @@ describe("the timeline in the app", () => {
   });
 
   describe("tool calls in the timeline", () => {
+    const firstQuestion = (text: string) => ({
+      ...userDraft("u1", text),
+      turn: { model: null, effort: null },
+    });
+
     function toolDraft(
       id: string,
       tool: Tool,
@@ -3072,10 +3077,34 @@ describe("the timeline in the app", () => {
     const toolLine = (region: HTMLElement, name: string) =>
       articles(region).find((item) => itemName(item) === name)!;
 
+    test("Minimal opens only the chosen answer's commands in imported history", async () => {
+      setUp({
+        sessions: [session("a", { created: T0 })],
+        items: [
+          userDraft("u1", "Count rows", 0),
+          toolDraft("c1", command("count rows")),
+          agentDraft("a1", "Twelve rows"),
+          userDraft("u2", "Count columns"),
+          toolDraft("c2", command("count columns")),
+          agentDraft("a2", "Three columns"),
+        ],
+      });
+      act(() => writeSavedSetting("reader.mode", "Minimal"));
+      const chat = within(await open());
+      expect(chat.getByText("Twelve rows")).toBeTruthy();
+      expect(chat.getByText("Three columns")).toBeTruthy();
+      const controls = chat.getAllByRole("button", { name: "Show steps" });
+      expect(controls).toHaveLength(2);
+      fireEvent.click(controls[1]!);
+      expect(chat.getByRole("button", { name: "Ran count columns, done" })).toBeTruthy();
+      expect(chat.queryByRole("button", { name: "Ran count rows, done" })).toBeNull();
+      expect(controls[0]!.getAttribute("aria-expanded")).toBe("false");
+    });
+
     test("Minimal keeps a failed command and opens the finished turn across updates in one click", async () => {
       setUp({
         items: [
-          userDraft("u1", "Check the totals"),
+          firstQuestion("Check the totals"),
           toolDraft("c1", command("count rows", "12")),
           agentDraft("a1", "Checking the columns"),
           { id: "th", kind: "thinking", text: "Compare both totals", streaming: false, time: T0 },
@@ -3204,7 +3233,10 @@ describe("the timeline in the app", () => {
     test("Minimal updates an inspected turn as steps finish and new work arrives", async () => {
       const { source } = setUp({
         sessions: [session("a", { state: "working" })],
-        items: [userDraft("u1"), toolDraft("c1", command("collect", "", null), "running")],
+        items: [
+          firstQuestion("Collect rows"),
+          toolDraft("c1", command("collect", "", null), "running"),
+        ],
       });
       act(() => writeSavedSetting("reader.mode", "Minimal"));
       const chat = within(await open());
@@ -3237,9 +3269,10 @@ describe("the timeline in the app", () => {
       const read: Tool = { kind: "read", path, lines: null };
       setUp({
         items: [
-          userDraft("u1"),
+          firstQuestion("Read the report"),
           ...Array.from({ length: 55 }, (_, i) => toolDraft(`c${i}`, command(`count ${i}`))),
           agentDraft("progress", "Reading the report"),
+          userDraft("steer", "Include the summary"),
           toolDraft("missing", read, "failed"),
           toolDraft("found", read),
           agentDraft("a1", "Report ready"),
@@ -3258,6 +3291,8 @@ describe("the timeline in the app", () => {
       const region = await open();
       const chat = within(region);
       fakeScroll(region, { scrollHeight: 5000, clientHeight: 500 });
+      expect(chat.getByText("Include the summary")).toBeTruthy();
+      expect(chat.queryByText("Reading the report")).toBeNull();
       expect(chat.getByText("1 step failed")).toBeTruthy();
       expect(chat.getByRole("button", { name: /Read report\.txt failed/ })).toBeTruthy();
       fireEvent.click(chat.getByRole("button", { name: "Show steps" }));

@@ -257,6 +257,38 @@ test("runs of news are one row only where the reader joins them", () => {
   ]);
 });
 
+test("Minimal keeps imported questions separate before a marked turn with a follow-up", () => {
+  const imported: Make = (seq) => userItem(seq, "Imported", { time: 0 });
+  const items = itemsOf([
+    imported,
+    works,
+    says("First."),
+    imported,
+    works,
+    says("Second."),
+    asks,
+    works,
+    says("Checking."),
+    steers,
+    works,
+    says("Done."),
+  ]);
+  const read = (active: boolean) =>
+    withTurnWork(conversationRows({ items, mode: "Minimal", active }), items);
+  const history = ["Imported", "work", "First.", "Imported", "work", "Second."];
+  expect(read(true).map(words)).toEqual([...history, "Ask", "Also", "work"]);
+  const rows = read(false);
+  expect(rows.map(words)).toEqual([...history, "Ask", "Also", "work", "Done."]);
+  expect(rows.filter((row) => row.kind === "work").map((row) => row.steps)).toMatchObject([
+    [{ item: items[1] }],
+    [{ item: items[4] }],
+    [{ item: items[7] }, { item: items[10] }],
+  ]);
+  const from = 5;
+  const folded = conversationRows({ items: items.slice(from), mode: "Minimal", active: false });
+  expect(withTurnWork(folded, items, from)[0]).toMatchObject({ steps: [{ item: items[4] }] });
+});
+
 test("Minimal keeps a message sent during work in the turn it steers", () => {
   const items = itemsOf([asks, works, says("Checking."), steers, works, says("Done.")]);
   const read = (active: boolean) =>

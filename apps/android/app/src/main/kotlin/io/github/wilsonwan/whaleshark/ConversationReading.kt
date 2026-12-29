@@ -67,9 +67,22 @@ private class MinimalTurn(private val rows: List<ConversationRow>, previousKeys:
     }
 }
 
+private fun TimelineSnapshot.markedTurnsFrom(created: Long): Long {
+    fun marked(item: TimelineItem) =
+        item.content.opensTurn ||
+            (older || detached) && item.content is ItemContent.User && item.time >= created
+    return items.firstOrNull(::marked)?.seq
+        ?: liveTurn?.firstOrNull(::marked)?.seq
+        ?: Long.MAX_VALUE
+}
+
+internal fun TimelineItem.splitsMinimalTurn(markedFrom: Long) =
+    content.opensTurn || content.endsTurn || content is ItemContent.User && seq < markedFrom
+
 private fun List<ConversationRow>.minimalTurns(
     previousKeys: Set<String>,
     boundary: Long?,
+    markedFrom: Long,
 ): List<MinimalTurn> = buildList {
     val rows = this@minimalTurns
     var start = 0
@@ -77,7 +90,7 @@ private fun List<ConversationRow>.minimalTurns(
         val row = rows[index]
         val gap =
             boundary != null && rows[index - 1].item.seq < boundary && row.item.seq >= boundary
-        if (gap || row.item.content.opensTurn || row.endsTurn) {
+        if (gap || row.item.splitsMinimalTurn(markedFrom)) {
             add(MinimalTurn(rows.subList(start, index), previousKeys))
             start = index
         }
@@ -87,11 +100,11 @@ private fun List<ConversationRow>.minimalTurns(
 
 private const val UPDATE_LENGTH = 200
 
-private fun List<TimelineItem>.latestUpdate(boundary: Long?): String? {
+private fun List<TimelineItem>.latestUpdate(boundary: Long?, markedFrom: Long): String? {
     for (item in asReversed()) {
         if (boundary != null && item.seq < boundary) break
         val content = item.content
-        if (content.opensTurn || content.endsTurn) break
+        if (item.splitsMinimalTurn(markedFrom)) break
         if (content !is ItemContent.Agent || content.text.isBlank()) continue
         val text = content.text.trimStart()
         val preview =
@@ -112,11 +125,16 @@ internal class ConversationPage(
     val mode: ReaderMode = ReaderMode.BALANCED,
     coordinator: Boolean = false,
     side: Boolean = false,
+    created: Long = Long.MAX_VALUE,
 ) {
     private val boundary = snapshot.pageBoundary.takeIf { mode == ReaderMode.MINIMAL }
+    private val markedFrom =
+        if (mode == ReaderMode.MINIMAL && !side) snapshot.markedTurnsFrom(created)
+        else Long.MAX_VALUE
     private val base = conversationRows(snapshot.items, previousKeys, mode, boundary)
     private val turns =
-        if (mode == ReaderMode.MINIMAL) base.minimalTurns(previousKeys, boundary) else null
+        if (mode == ReaderMode.MINIMAL) base.minimalTurns(previousKeys, boundary, markedFrom)
+        else null
     private val rows = if (turns != null || side) base else base.withChanges()
     val keys =
         buildSet<String> {
@@ -127,14 +145,15 @@ internal class ConversationPage(
         }
 
     private val recent = snapshot.liveTurn ?: snapshot.items
-    val working = working(recent, mode = mode)
-    val update = if (turns != null) recent.latestUpdate(boundary) else null
+    val working = working(recent, mode = mode, markedFrom = markedFrom)
+    val update = if (turns != null) recent.latestUpdate(boundary, markedFrom) else null
     val steps =
         when {
             turns != null -> {
                 val current =
                     snapshot.liveTurn?.let {
-                        conversationRows(it, mode = mode).minimalTurns(previousKeys, null)
+                        conversationRows(it, mode = mode)
+                            .minimalTurns(previousKeys, null, markedFrom)
                     } ?: turns
                 current.lastOrNull()?.work
             }

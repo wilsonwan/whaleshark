@@ -8,14 +8,16 @@ import { type OpenedPullsRow, withPulls } from "./opened-pulls";
 import { withoutSteps } from "./project-steps";
 import {
   type FileCall,
+  markedTurnsFrom,
   type Mode,
+  opensMinimalTurn,
   type ReaderRow,
   readerRows,
   type TurnNames,
   withRequest,
 } from "./reader";
 import { placeOf } from "./row-groups";
-import { beginsTurn, endsTurn, hangNotes, leadNews, placeNotes } from "./thread-notes";
+import { endsTurn, hangNotes, leadNews, placeNotes } from "./thread-notes";
 import { groupWork, hasMore, type StepRow, type TimelineRow } from "./work";
 
 export interface ConversationParts {
@@ -25,6 +27,8 @@ export interface ConversationParts {
   active: boolean;
   /** The `seq` up to which the turns have ended, also while the agent works again. */
   rested?: number;
+  /** First sequence with turn markers, including the folded part of history. */
+  markedFrom?: number | undefined;
   /** Whether the steps of the agent are among the rows, which they are unless it says no. */
   steps?: boolean;
   names?: TurnNames | undefined;
@@ -62,6 +66,7 @@ export function conversationRows({
   mode,
   active,
   rested = -1,
+  markedFrom,
   steps = true,
   names,
   requestSeq,
@@ -72,7 +77,7 @@ export function conversationRows({
 }: ConversationParts): readonly TimelineRow[] {
   const isJoined = mode === "Balanced";
   const read = (given: readonly TimelineItem[]) => {
-    const rows = readerRows(joinRequests(given), mode, active, names, revealed, rested);
+    const rows = readerRows(joinRequests(given), mode, active, names, revealed, rested, markedFrom);
     return withRequest(mode === "Minimal" ? rows.filter(hasMinimalContent) : rows, requestSeq);
   };
   const first = read(items);
@@ -95,6 +100,7 @@ export function withTurnWork(
   rows: readonly TimelineRow[],
   items: readonly TimelineItem[],
   from = 0,
+  markedFrom = markedTurnsFrom(items),
 ) {
   const result: TimelineRow[] = [];
   let next = 0;
@@ -110,10 +116,11 @@ export function withTurnWork(
     answer = undefined;
   }
   let start = from;
-  while (start > 0 && !beginsTurn(items[start]) && !endsTurn(items[start - 1])) start--;
+  while (start > 0 && !opensMinimalTurn(items[start], markedFrom) && !endsTurn(items[start - 1]))
+    start--;
   for (let index = start; index < items.length; index++) {
     const item = items[index]!;
-    if (beginsTurn(item) || endsTurn(item)) finish(item.seq);
+    if (opensMinimalTurn(item, markedFrom) || endsTurn(item)) finish(item.seq);
     if (item.kind === "agent") answer = item.seq;
     if (item.kind === "user") answer = undefined;
     if (item.kind !== "thinking" && item.kind !== "tool") continue;

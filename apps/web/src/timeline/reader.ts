@@ -67,17 +67,33 @@ function divider(before: UserMessage["turn"], after: UserMessage["turn"], names:
   ].join(" · ");
 }
 
+/**
+ * The first sequence that uses turn markers, or Infinity for imported history alone. Pass the
+ * session's creation time when the opening page is missing and a turn may already be in progress.
+ */
+export function markedTurnsFrom(items: readonly TimelineItem[], created = Infinity) {
+  return (
+    items.find((item) => beginsTurn(item) || (item.kind === "user" && item.time >= created))?.seq ??
+    Infinity
+  );
+}
+
+export function opensMinimalTurn(item: TimelineItem | undefined, markedFrom: number) {
+  return beginsTurn(item) || (item?.kind === "user" && item.seq < markedFrom);
+}
+
 function closingAnswers(
   items: readonly TimelineItem[],
   mode: Mode,
   active: boolean,
   rested: number,
+  markedFrom: number,
 ) {
   const minimal = mode === "Minimal";
   const closing = new Set<TimelineItem>();
   let answer: TimelineItem | undefined;
   for (const item of items) {
-    if (minimal ? beginsTurn(item) || endsTurn(item) : item.kind === "user") {
+    if (minimal ? opensMinimalTurn(item, markedFrom) || endsTurn(item) : item.kind === "user") {
       if (answer) closing.add(answer);
       answer = undefined;
     }
@@ -96,9 +112,10 @@ export function readerRows(
   names: TurnNames = noNames,
   revealed?: string,
   rested = -1,
+  markedFrom = mode === "Minimal" ? markedTurnsFrom(items) : 0,
 ) {
   const rows: ReaderRow[] = [];
-  const closing = closingAnswers(items, mode, active, rested);
+  const closing = closingAnswers(items, mode, active, rested, markedFrom);
   let previous: UserMessage["turn"];
   let lastModel: string | null = null;
   let tight = false;

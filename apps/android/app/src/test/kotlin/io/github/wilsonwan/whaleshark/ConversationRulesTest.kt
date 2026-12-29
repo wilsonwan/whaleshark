@@ -507,6 +507,69 @@ class ConversationRulesTest {
     }
 
     @Test
+    fun eachSideChatQuestionStartsItsOwnWorkAndClearsThePreviousUpdate() {
+        val first = ItemContent.User("How many rows?")
+        val second = ItemContent.User("How many columns?")
+        val source = snapshot(first, command, reply, second)
+        val active = ConversationPage(source, mode = ReaderMode.MINIMAL, side = true)
+        assertNull(active.update)
+        assertNull(active.steps)
+        assertEquals(source.items.last().time, active.working?.since)
+        assertEquals(listOf("i0", "i1", "i2", "i3"), active.shown(true, true).map { it.item.id })
+
+        val done =
+            ConversationPage(
+                snapshot(first, command, reply, second, read, reply.copy(text = "Three")),
+                active.keys,
+                ReaderMode.MINIMAL,
+                side = true,
+            )
+        val rows = done.shown(true, false)
+        assertEquals(listOf("i2", "i5"), rows.filter { it.isAnswer }.map { it.key })
+        assertEquals(listOf("i1"), done.opened(rows[1].key, rows)?.steps?.map { it.id })
+        assertEquals(listOf("i4"), done.opened(rows[4].key, rows)?.steps?.map { it.id })
+    }
+
+    @Test
+    fun importedAnswersKeepTheirOwnStepsWhenTheNextTurnIsSteered() {
+        val imported = ItemContent.User("Earlier question")
+        val steer = ItemContent.User("Include totals")
+        val history =
+            snapshot(
+                imported,
+                command,
+                reply,
+                imported,
+                read,
+                reply,
+                user,
+                command,
+                reply,
+                steer,
+                read,
+            )
+        val page = ConversationPage(history, mode = ReaderMode.MINIMAL)
+        val rows = page.shown(true, true)
+        assertEquals(listOf("i2", "i5"), rows.filter { it.isAnswer }.map { it.key })
+        assertEquals(
+            listOf("i1", "i4"),
+            rows.filter { it.part == RowPart.STEPS }.map { it.steps.single().id },
+        )
+        assertEquals(listOf("i7", "i10"), page.steps?.steps?.map { it.id })
+        assertEquals(history.items[6].time, page.working?.since)
+        val older = history.copy(items = history.items.take(6), older = true)
+        val importedPage = ConversationPage(older, mode = ReaderMode.MINIMAL, created = 600L)
+        assertEquals(
+            listOf("i2", "i5"),
+            importedPage.shown(true, false).filter { it.isAnswer }.map { it.key },
+        )
+        val tail = history.copy(items = history.items.drop(7), older = true, pageBoundary = 7)
+        val live = ConversationPage(tail, mode = ReaderMode.MINIMAL, created = 600L)
+        assertEquals("text", live.update)
+        assertEquals(listOf("i7", "i10"), live.steps?.steps?.map { it.id })
+    }
+
+    @Test
     fun steeringKeepsTheLatestUpdateAndAllWorkUntilTheTurnEnds() {
         val steer = ItemContent.User("Include the last page")
         val source = snapshot(user, command, reply, steer, read)
