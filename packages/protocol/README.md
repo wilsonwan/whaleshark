@@ -1951,6 +1951,20 @@ Otherwise it uses the worktree's remote or the current branch's fetch remote, tr
 Pass the id as `commit` to `git.baseFiles` for the paths (`base` then names this commit), and with
 `side: "commit"` to `git.diff` or a change in `images.read`. They compare with the first parent.
 
+### `git.whitespaceOnly`
+
+With `git-whitespace-only`, `git.whitespaceOnly` names the files that `git.diff` shows no line of when it
+ignores whitespace. It takes `target`, a `side` as in `git.diff` and, for `side: "commit"` only, the full
+id of the `commit`. It returns:
+
+- `paths`: up to 2,000 paths from the repository's top-level folder, sorted.
+- `more`: `true` when there may be others. A file that is not in the list may then still be one.
+
+Only a changed ordinary text file with the same path and mode before and after is in the list. New,
+untracked, deleted, renamed, copied, binary and conflicted files, links and submodules are never in it, nor
+is a file with an added or removed empty line. The method only reads. Without a commit or a default branch
+to compare with, the list is empty.
+
 ### `git.diff`
 
 | Param     | Meaning                                                                                                                            |

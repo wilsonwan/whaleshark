@@ -7,8 +7,11 @@ import {
   gitPathsParamsSchema,
   gitStatusParamsSchema,
   gitStatusResultSchema,
+  gitWhitespaceOnlyParamsSchema,
   maxGitDiffLines,
+  maxGitWhitespaceOnly,
 } from "./git.ts";
+import { methods } from "./methods.ts";
 
 const project = "3b9e1f4a-62c8-4d0e-a7b5-8c1d2e3f4a5b";
 const session = "8e2d4c6a-1f3b-4a5c-9d7e-0b1c2d3e4f5a";
@@ -90,6 +93,32 @@ describe("paths a client sends", () => {
         side: "staged",
       }).success,
     ).toBe(false);
+  });
+});
+
+describe("git.whitespaceOnly", () => {
+  const read = (params: object) =>
+    gitWhitespaceOnlyParamsSchema.safeParse({ target: { session }, ...params }).success;
+
+  test("takes a full commit id on the commit side, and only there", () => {
+    for (const side of ["staged", "unstaged", "base"]) {
+      expect(read({ side })).toBe(true);
+      expect(read({ side, commit: head })).toBe(false);
+    }
+    expect(read({ side: "commit" })).toBe(false);
+    expect(read({ side: "commit", commit: "HEAD" })).toBe(false);
+    expect(read({ side: "commit", commit: head })).toBe(true);
+    expect(read({ side: "other" })).toBe(false);
+    expect(read({})).toBe(false);
+  });
+
+  test("answers with at most 2,000 paths and whether there may be more", () => {
+    const { result } = methods["git.whitespaceOnly"];
+    const paths = Array.from({ length: maxGitWhitespaceOnly }, (_, at) => `src/${at}.ts`);
+    expect(result.safeParse({ paths, more: true }).success).toBe(true);
+    expect(result.safeParse({ paths: [...paths, "a"], more: true }).success).toBe(false);
+    expect(result.safeParse({ paths: ["/a"], more: false }).success).toBe(false);
+    expect(result.safeParse({ paths: [] }).success).toBe(false);
   });
 });
 
