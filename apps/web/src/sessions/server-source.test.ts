@@ -985,6 +985,36 @@ describe("approvals through the directory", () => {
     expect(listener).toHaveBeenCalledOnce();
   });
 
+  test("sessions take the new name of an agent once the person's names change", async () => {
+    const settings = (seq: number, agentDetails: object) =>
+      ({
+        kind: "settings",
+        id: "machine",
+        seq,
+        data: { defaultPermissionMode: "ask", defaultProjectTrust: "ask", agentDetails },
+      }) as Entity;
+    const { fake, source } = await withEntities(settings(1, {}), sessionEntity("s1", 2));
+    const listings = () => fake.requests.filter(({ method }) => method === "agents.list").length;
+    const before = listings();
+    expect(source.getState()?.sessions[0]?.agentName).toBe("Fake agent");
+    fake.changed(1, "e1", 10, 11, [settings(11, { fake: { name: "Night shift" } })]);
+    expect(source.getState()?.settings?.agentDetails).toEqual({ fake: { name: "Night shift" } });
+    expect(listings()).toBe(before + 1);
+    const listed = source.listAgents();
+    expect(listings()).toBe(before + 1);
+    fake.replyTo(
+      "agents.list",
+      resultOf({ agents: [{ ...fakeAgent, name: "Night shift", usualName: "Fake agent" }] }),
+    );
+    expect(await listed).toMatchObject({
+      value: [{ name: "Night shift", usualName: "Fake agent" }],
+    });
+    expect(source.getState()?.sessions[0]?.agentName).toBe("Night shift");
+    const answered = listings();
+    fake.changed(1, "e1", 11, 12, [settings(12, { fake: { name: "Night shift" } })]);
+    expect(listings()).toBe(answered);
+  });
+
   test("a reset without the settings reports that the source has none", async () => {
     const { fake, source } = await withEntities(settingsEntity(1));
     const listener = vi.fn();

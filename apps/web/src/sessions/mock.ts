@@ -335,6 +335,7 @@ export const sampleSettings: MachineSettings = {
   snoozeUntilLimit: false,
   agentPreferences: {},
   onlyModels: {},
+  agentDetails: {},
   quickReplies: {},
   usageSources: Object.fromEntries(sampleUsageSources.map(({ agent }) => [agent, true])),
   promptSuggestions: true,
@@ -492,7 +493,14 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   const agent = options.agent ?? mockAgent;
   const agents = [...(options.agents ?? sampleAgents)];
   const models = options.models ?? sampleModels;
-  const nameOf = (id: string) => agents.find((candidate) => candidate.id === id)?.name ?? id;
+  let details = (sample.settings === undefined ? sampleSettings : sample.settings)?.agentDetails;
+  const listedAgents = () =>
+    agents.map((usual) => {
+      const own = details?.[usual.id]?.name;
+      return own === undefined ? usual : { ...usual, name: own, usualName: usual.name };
+    });
+  const nameOf = (id: string) =>
+    listedAgents().find((candidate) => candidate.id === id)?.name ?? id;
   const named = (session: Session): Session =>
     session.agentName === nameOf(session.agent)
       ? session
@@ -1962,7 +1970,11 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
           own.push(name);
           Object.assign(sharedSettings, { [name]: state.settings[name] });
         }
-    publish({ settings: { ...state.settings, ...change, ...(own && { onlyHere: own }) } });
+    if ("agentDetails" in change) details = change.agentDetails;
+    publish({
+      settings: { ...state.settings, ...change, ...(own && { onlyHere: own }) },
+      sessions: state.sessions.filter((session) => named(session) !== session),
+    });
     return done;
   }
 
@@ -2484,7 +2496,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     ...mockSetup(agents),
     forgeSignIn: () => options.forgeSignIn ?? null,
     changeAcp: async () => failed("Connect to a computer to add an agent."),
-    listAgents: () => Promise.resolve(ok([...agents])),
+    listAgents: () => Promise.resolve(ok(listedAgents())),
     startSession,
     watch({ session, number, on, repository }) {
       const row = find(session);

@@ -30,6 +30,7 @@ const labels: Record<FollowedSetting, string> = {
   priceOverrides: "prices",
   onlyModels: "models shown",
   agentPreferences: "models shown",
+  agentDetails: "names and colours of agents",
 };
 
 /** Says once that a computer met now had other settings than the person's other computers. */

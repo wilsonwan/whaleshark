@@ -13,6 +13,7 @@ export {
   modes,
   subscribeAppearance,
   useAppearance,
+  useMarkColour,
 } from "./appearance";
 export { chosen, derive, fields, presets } from "./colours";
 export { exportTheme, importTheme } from "./theme-file";

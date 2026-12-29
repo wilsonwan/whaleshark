@@ -14,7 +14,6 @@ import {
   SourceProvider,
   useConnection,
   useSource,
-  useSourceState,
   type Agent,
   type SessionSource,
 } from "../sessions";
@@ -25,7 +24,17 @@ import { ArrowLeft, ChevronRight, Ellipsis } from "lucide-react";
 import { useSetting } from "../settings/setting";
 import { AgentDetail, ShownModels, useProviderCount } from "./AgentDetail";
 import { openAgentSettings, leaveAgent, useAgentsPlace, wayBack } from "./open";
-import { agentPreferences, isOff, withSetup } from "./preferences";
+import { isRemoved, turned } from "./details";
+import { LookRows } from "./LookRows";
+import { agentPreferences, isOff } from "./preferences";
+import {
+  isDefaultOn,
+  RemoveAgent,
+  RemovedAgents,
+  RemovedNotice,
+  startsWithIt,
+  type AgentCopy,
+} from "./Removal";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
@@ -146,6 +155,8 @@ function AgentList({
   const isListKnown = setups.status !== "offline" && list.status === "listed";
   const shown = listed ?? (!isListKnown && lastShown?.id === page ? lastShown : undefined);
   const open = (agent: Agent) => openAgentSettings(agent.id, source.machineId);
+  const here = targets.find((target) => target.source === source);
+  const copyOf = (agent: Agent) => here && { ...here, agent };
   const row = (agent: Agent) => (
     <AgentRow
       key={agent.id}
@@ -180,13 +191,16 @@ function AgentList({
           {setups.status === "offline" ? connectionNotice : failure}
           <AgentHeader
             agent={shown}
+            copy={copyOf(shown)}
             preferences={preferences}
             setups={setups}
             select={select}
             actions={<SetupActions agent={shown} agents={agents} setups={setups} select={select} />}
           />
           <InstallNote agent={shown} setups={setups} />
+          <LookRows key={`look ${shown.id}`} agent={shown} agents={agents} targets={targets} />
           <CustomActions agent={shown} />
+          {here && <RemoveAgent copy={{ ...here, agent: shown }} />}
           <AgentDetail key={shown.id} agent={shown} preferences={preferences} />
         </div>
       );
@@ -201,10 +215,12 @@ function AgentList({
     if (failure) return failure;
     if (page !== null) return <p>{name} does not list this agent.</p>;
     const supported = hasFeature(connection, agentUpdatesFeature);
-    const missing = agents.filter((agent) => agent.state === "missing");
-    const installed = agents.filter((agent) => agent.state !== "missing");
+    const removed = agents.filter((agent) => isRemoved(here?.settings, agent.id));
+    const kept = agents.filter((agent) => !removed.includes(agent));
+    const missing = kept.filter((agent) => agent.state === "missing");
+    const installed = kept.filter((agent) => agent.state !== "missing");
     const cards =
-      installed.length === 0 && missing.length > 0 ? (
+      installed.length === 0 && removed.length === 0 && missing.length > 0 ? (
         <section aria-label="No agents installed yet" className="flex flex-col gap-5 pt-3">
           <div className="text-center">
             <h3 className="text-title">No agents installed yet</h3>
@@ -252,12 +268,19 @@ function AgentList({
         )}
         {cards ?? (
           <>
-            <SettingsGroup label="Installed" actions={updates}>
-              {installed.map(row)}
-            </SettingsGroup>
+            {installed.length > 0 && (
+              <SettingsGroup label="Installed" actions={updates}>
+                {installed.map(row)}
+              </SettingsGroup>
+            )}
             {missing.length > 0 && (
               <SettingsGroup title="Not installed">{missing.map(row)}</SettingsGroup>
             )}
+            <RemovedAgents
+              rows={removed.flatMap((agent) => (here ? [[{ ...here, agent }]] : []))}
+              list={root}
+              machine={source.machineId}
+            />
           </>
         )}
       </SettingsPageBody>
@@ -402,18 +425,21 @@ function AgentCard({
 
 function AgentHeader({
   agent,
+  copy,
   preferences,
   setups,
   select,
   actions,
 }: {
   agent: Agent;
+  copy: AgentCopy | undefined;
   preferences: Parameters<typeof AgentDetail>[0]["preferences"];
   setups: Setups;
   select: (selection: Selection) => void;
   actions: ReactNode;
 }) {
-  const isDefault = useSourceState()?.settings?.newSessionAgent?.agent === agent.id;
+  const isDefault = copy ? isDefaultOn(copy, agent.id) : false;
+  const removed = isRemoved(copy?.settings, agent.id);
   const off = isOff(preferences.value?.agentPreferences, agent.id);
   const locked = preferences.disabled || preferences.value === undefined;
   const providers = useProviderCount(agent);
@@ -424,24 +450,22 @@ function AgentHeader({
     !agent.signInUnknown &&
     offers(agent).signIn &&
     !setups.active().some((item) => item.summary.agent === agent.id);
-  const turn = (on: boolean) =>
-    void preferences.write(
-      withSetup(preferences.value, agent.id, (current) => ({
-        ...current,
-        off: !on || undefined,
-      })),
-    );
+  const turn = (to: "on" | "off") =>
+    void preferences.write(turned(preferences.value, agent.id, to));
   return (
     <header className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-3">
         <AgentMark agent={agent.id} size="size-7" />
         <div className="min-w-0 flex-1 basis-40 wrap-anywhere">
           <h3 className="text-title">{agent.name}</h3>
+          {agent.usualName !== undefined && (
+            <p className="text-small text-muted">{agent.usualName}</p>
+          )}
           <p className="text-small text-muted">
             {[
               agent.version,
               stateWords(agent),
-              off && "Turned off",
+              removed ? "Removed" : off && "Turned off",
               providers > 1 && `${providers} providers`,
             ]
               .filter(Boolean)
@@ -449,8 +473,8 @@ function AgentHeader({
           </p>
         </div>
         {actions}
-        {off && (
-          <Button disabled={locked} onClick={() => turn(true)}>
+        {off && !removed && (
+          <Button disabled={locked} onClick={() => turn("on")}>
             Turn on
           </Button>
         )}
@@ -477,12 +501,8 @@ function AgentHeader({
           {!off && (
             <MenuItem
               disabled={locked || isDefault}
-              detail={
-                isDefault
-                  ? "New sessions start with it. Choose another in Sessions first."
-                  : undefined
-              }
-              onClick={() => turn(false)}
+              detail={isDefault ? startsWithIt : undefined}
+              onClick={() => turn("off")}
             >
               Turn off
             </MenuItem>
@@ -490,7 +510,8 @@ function AgentHeader({
         </Menu>
       </div>
       {said && <p className="text-small text-muted">{said}</p>}
-      {off && (
+      {removed && copy && <RemovedNotice copies={[copy]} />}
+      {off && !removed && (
         <p className="text-small text-muted">
           It is left out of the agent pickers and automations on this connection. Its sessions stay
           readable.

@@ -315,7 +315,10 @@ export function CustomActions({ agent }: { agent: Agent }) {
         action="Remove agent"
         onConfirm={() => void change()}
       >
-        <p>Your conversations will stay.</p>
+        <p>
+          Its command, its variables and your settings for it are removed from this computer. Its
+          program and your conversations stay. You can add it again.
+        </p>
       </ConfirmRemoval>
       {error && <p role="alert">{error}</p>}
     </div>

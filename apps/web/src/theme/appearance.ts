@@ -8,6 +8,7 @@ import {
   applyColours,
   chosen,
   derive,
+  markColour,
   presets,
   terminalColours,
   type ColourTheme,
@@ -123,6 +124,12 @@ function selectedThemes() {
   };
 }
 
+/** `colour` as a mark in it is drawn in the light and in the dark theme now chosen. */
+export function useMarkColour(): (colour: string) => string {
+  useAppearance();
+  return (colour) => markColour(colour, themes);
+}
+
 export function terminalTheme() {
   const scheme = showsDark(current.mode, systemDark()) ? "dark" : "light";
   const theme = chosen(selectedThemes(), scheme);
@@ -131,11 +138,13 @@ export function terminalTheme() {
 }
 
 let current = readAppearance();
+let themes = selectedThemes();
 let stopWatching: (() => void) | undefined;
 const listeners = new Set<() => void>();
 
 function refresh() {
   current = readAppearance();
+  themes = selectedThemes();
   zoomWindow(current.zoom);
   applyAppearance(current);
   for (const listener of listeners) listener();

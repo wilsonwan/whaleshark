@@ -12,6 +12,7 @@ export const providers = new Map(
     pi: "Pi",
   }),
 );
+/** The usual name of an agent. */
 export const agentName = (id: string) => providers.get(id) ?? id;
 export function range(days: number, now = Date.now()) {
   const { since, until } = interval(days, now);
@@ -70,7 +71,7 @@ export function planName(agent: string, plan: string | null) {
   return plan;
 }
 
-export function accounts(readings: Reading[]) {
+export function accounts(readings: Reading[], nameOf: (agent: string) => string = agentName) {
   const plans = new Map<string, Plan>();
   for (const reading of readings) {
     const { machine, name, entry } = reading;
@@ -103,7 +104,7 @@ export function accounts(readings: Reading[]) {
         current,
       });
   }
-  return [...plans.values()].sort((a, b) => agentName(a.agent).localeCompare(agentName(b.agent)));
+  return [...plans.values()].sort((a, b) => nameOf(a.agent).localeCompare(nameOf(b.agent)));
 }
 export function windowName(agent: string, w: LimitWindow) {
   const period = w.lengthMs === 18000000 ? "5h" : w.lengthMs === 604800000 ? "Weekly" : w.label;
@@ -126,6 +127,7 @@ export function trends(reports: Report[], size: number, tokens: boolean) {
   return [...values].sort(([a], [b]) => a.localeCompare(b));
 }
 
+/** The usual colour of an agent. */
 export function agentColor(id: string) {
   return providers.has(id) ? "var(--usage-" + id + ")" : "var(--text-muted)";
 }

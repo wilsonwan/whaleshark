@@ -1,13 +1,18 @@
-import { useMemo } from "react";
+import { useLayoutEffect, useMemo } from "react";
 import { useMachinesStore } from "../machines";
 import { useSourceState } from "../sessions";
-import { chooseShowOnly, resetShowOnly, toggled, useChosen } from "./show-only";
+import { chooseShowOnly, followAgentNames, resetShowOnly, toggled, useChosen } from "./show-only";
 import type { ShowOnly, ShowOnlyKind } from "./show-only";
 
 /** What the list is limited to here, together with the one computer the app is switched to. */
 export function useShowOnly() {
   const chosen = useChosen();
-  const switched = useSourceState()?.filter ?? null;
+  const state = useSourceState();
+  const sessions = state?.sessions;
+  const switched = state?.filter ?? null;
+  useLayoutEffect(() => {
+    if (sessions) followAgentNames(sessions);
+  }, [sessions, chosen.agents]);
   const store = useMachinesStore();
   const only = useMemo<ShowOnly>(
     () => (switched === null ? chosen : { ...chosen, computers: new Set([switched]) }),

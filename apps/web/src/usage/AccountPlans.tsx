@@ -8,7 +8,8 @@ import { cx } from "../ui/classes";
 import { Bar } from "./Bar";
 import { duration, usable } from "./LimitStop";
 import "./workspace.css";
-import { agentName, planName, windowName, type Plan } from "./dashboard";
+import { planName, windowName, type Plan } from "./dashboard";
+import { useAgentNames } from "./looks";
 import { isLow, leftOf } from "./tightest";
 const date = new Intl.DateTimeFormat(undefined, {
   day: "numeric",
@@ -81,6 +82,7 @@ function ResetAction({
   onSpend: (plan: Plan) => Promise<void>;
   blocked?: boolean;
 }) {
+  const nameOf = useAgentNames();
   const [snapshot, show] = useState<Plan["reading"]>();
   const cancel = useRef<HTMLButtonElement>(null);
   const open = !!snapshot && snapshot === plan.reading && !blocked;
@@ -94,7 +96,7 @@ function ResetAction({
       title={title}
       description={
         "Use one " +
-        agentName(plan.agent) +
+        nameOf(plan.agent) +
         " " +
         (kind && kind + " ") +
         "reset on " +
@@ -183,6 +185,7 @@ function AccountLabel({ account }: { account: string }) {
 }
 
 function AccountDetail({ plan, now, onSpend }: { plan: Plan; now: number; onSpend: Spend }) {
+  const nameOf = useAgentNames();
   const locked = useRef(false);
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState<string>();
@@ -215,7 +218,7 @@ function AccountDetail({ plan, now, onSpend }: { plan: Plan; now: number; onSpen
     <article className="border-t border-line pt-6">
       <div className="flex flex-wrap items-center gap-2">
         <AgentMark agent={agent} />
-        <h2 className="text-title">{agentName(agent)}</h2>
+        <h2 className="text-title">{nameOf(agent)}</h2>
         <PlanName plan={plan} />
         <span className="text-small text-muted @xl:ml-auto">{plan.names.join(", ")}</span>
       </div>
@@ -267,7 +270,7 @@ function AccountDetail({ plan, now, onSpend }: { plan: Plan; now: number; onSpen
               <div className="mt-3">
                 <ResetAction
                   plan={plan}
-                  title={"Reset " + agentName(agent) + " limits?"}
+                  title={"Reset " + nameOf(agent) + " limits?"}
                   onSpend={spend}
                   blocked={blocked || !limits.banked}
                 >
@@ -347,6 +350,7 @@ function PlanCard({
   chosen: boolean;
   onChoose: () => void;
 }) {
+  const nameOf = useAgentNames();
   const { agent, limits } = plan;
   const groups = credits(plan, now);
   const balance = groups.reduce((sum, c) => sum + c.count, 0);
@@ -362,7 +366,7 @@ function PlanCard({
     >
       <span className="flex items-center gap-2">
         <AgentMark agent={agent} />
-        <strong className="font-semibold">{agentName(agent)}</strong>
+        <strong className="font-semibold">{nameOf(agent)}</strong>
         <PlanName plan={plan} />
       </span>
       {limits.windows.map((w) => (

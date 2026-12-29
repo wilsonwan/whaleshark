@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vite-plus/test";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings";
 import { renderApp } from "../test/app";
@@ -96,4 +96,30 @@ test("a limit is said above the list and on the button, is not kept, and ends fr
   await waitFor(() => expect(notice()).toBeNull());
   expect(new Set(rows())).toEqual(new Set(every));
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "Search" }));
+});
+
+test("a chosen agent keeps its choice under a new name, and one without sessions can be taken back", async () => {
+  const source = sourceOf(
+    [project("p1", "harbor")],
+    [
+      session("one", { agent: "sample-ready", title: "One" }),
+      session("two", { agent: "sample-careful", title: "Two" }),
+    ],
+  );
+  const { user } = renderApp({ source });
+  await user.click(filter());
+  const agents = within(await screen.findByRole("group", { name: "Agents" }));
+  await user.click(agents.getByRole("button", { name: "Sample agent" }));
+  expect(rows()).toEqual(["one"]);
+  await act(() =>
+    source.updateSettings({ agentDetails: { "sample-ready": { name: "Night shift" } } }),
+  );
+  expect(rows()).toEqual(["one"]);
+  expect(notice()!.textContent).toContain("Only Night shift");
+  const chosen = agents.getByRole("button", { name: "Night shift" });
+  expect(chosen.getAttribute("aria-pressed")).toBe("true");
+  await act(() => source.archive("one"));
+  await waitFor(() => expect(screen.getByText("No session matches.")).toBeTruthy());
+  await user.click(agents.getByRole("button", { name: "Night shift" }));
+  expect(rows()).toEqual(["two"]);
 });

@@ -54,6 +54,7 @@ export {
   useClones,
   useConnection,
   useFromSource,
+  useMaybeFromSource,
   useMachineRows,
   sameEntries,
   useSessionReference,
