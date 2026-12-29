@@ -19,6 +19,7 @@ import type {
   CheckOptions,
   ModeSwitch,
   ModelSwitch,
+  RestartContext,
 } from "./adapter.ts";
 import { noFacts, readId, readInitialize, readSessionId, type AgentFacts } from "./acp-answers.ts";
 import { acpLimits, headlessCommand, quotaStop } from "./acp-limits.ts";
@@ -481,8 +482,13 @@ class AcpSession implements AdapterSession {
     return !!this.#evidence && this.#ended();
   }
 
-  startTurn(text: string, attachments: readonly AdapterAttachment[] = []) {
-    return this.#start(text, attachments, false);
+  startTurn(
+    text: string,
+    attachments: readonly AdapterAttachment[] = [],
+    _messageStart = 0,
+    restartContext?: RestartContext,
+  ) {
+    return this.#start(text, attachments, false, restartContext);
   }
 
   compact() {
@@ -490,7 +496,12 @@ class AcpSession implements AdapterSession {
     if (command) return this.#start("/" + command, [], true);
   }
 
-  async #start(text: string, attachments: readonly AdapterAttachment[], manual: boolean) {
+  async #start(
+    text: string,
+    attachments: readonly AdapterAttachment[],
+    manual: boolean,
+    restartContext?: RestartContext,
+  ) {
     const opening = this.#phase.type === "idle";
     if (opening) {
       this.#mapping.beginTurn(manual);
@@ -520,6 +531,8 @@ class AcpSession implements AdapterSession {
         () => link.nextId,
         text,
         attachments,
+        undefined,
+        restartContext,
       );
       while (this.#switching || this.#restoring || this.#changing)
         await (this.#switching ?? this.#restoring ?? this.#changing);

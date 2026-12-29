@@ -29,14 +29,16 @@ export interface Project {
   pinnedAt: number | null;
   unread: boolean;
   isAway: boolean;
-  /** Whether something that the person asked for still runs. */
+  /** Whether a project action other than a restart still runs. */
   isBusy: boolean;
+  isRestarting: boolean;
 }
 
 /** What shows before the server has said it. */
-type Early = Partial<Pick<Project, "pinnedAt" | "unread">>;
+type Early = Partial<Pick<Project, "pinnedAt" | "unread" | "isRestarting">>;
 
 const running = new WeakMap<Missions, Map<string, Early>>();
+const restarting = new WeakMap<Missions, Map<string, Early>>();
 const listeners = new Set<() => void>();
 let version = 0;
 
@@ -88,6 +90,7 @@ export function projectOf({
     coordinator,
     pinnedAt: live?.pinnedAt ?? null,
     unread: live?.unread ?? false,
+    isRestarting: restarting.get(store)?.has(id) ?? false,
     ...early,
     isAway: store.snapshot().connection === undefined,
     isBusy: early !== undefined,
@@ -127,10 +130,10 @@ export async function copyLink({ id }: Project): Promise<string> {
 const words = (problem: unknown) =>
   problem instanceof Error ? problem.message : "That did not work.";
 
-/** Does one thing at a time with a project. Gives what went wrong, or nothing. */
 async function act({ store, id }: Project, early: Early, work: () => Promise<string | void>) {
-  const own = running.get(store) ?? new Map<string, Early>();
-  running.set(store, own);
+  const actions = early.isRestarting ? restarting : running;
+  const own = actions.get(store) ?? new Map<string, Early>();
+  actions.set(store, own);
   if (own.has(id)) return "";
   own.set(id, early);
   announce();
@@ -208,6 +211,24 @@ export const archive = (project: Project, archived: boolean) =>
 export const pause = (project: Project, paused: boolean) =>
   act(project, {}, async () => {
     await project.store.call("missions.pause", { id: project.id, paused });
+  });
+
+const restarted = new Set<(project: Project) => void>();
+
+export function onRestarted(listener: (project: Project) => void) {
+  restarted.add(listener);
+  return () => {
+    restarted.delete(listener);
+  };
+}
+
+/** Starts the agent of the coordinator again, which goes on with what that cuts off. */
+export const restart = (project: Project) =>
+  act(project, { isRestarting: true }, async () => {
+    const { store, id, source } = project;
+    await store.call("missions.restartCoordinator", { id });
+    await whenListed(source, () => !store.snapshot().rows.get(id)?.data.silentSince, store);
+    for (const listener of restarted) listener(project);
   });
 
 export async function chooseNotices({ store, id }: Project, notify: MissionNoticeLevel) {

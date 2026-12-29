@@ -13,6 +13,7 @@ import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
 import io.github.wilsonwan.whaleshark.protocol.Hello
 import io.github.wilsonwan.whaleshark.protocol.MISSION_LIBRARY
 import io.github.wilsonwan.whaleshark.protocol.MISSION_LOOKS
+import io.github.wilsonwan.whaleshark.protocol.MISSION_RESTART
 import io.github.wilsonwan.whaleshark.protocol.Reply
 import io.github.wilsonwan.whaleshark.protocol.ReplyError
 import kotlin.time.Duration.Companion.days
@@ -126,6 +127,18 @@ class MachineStateTest {
         val state = machine.reaches<MachineState.Connected>()
         assertTrue(state.missionLooks)
         assertTrue(state.missionLibrary)
+        assertEquals(emptyList<String>(), state.features)
+    }
+
+    @Test
+    fun onlyTheServerAnnouncesCoordinatorRestart() = phoneTest { phone ->
+        phone.server.greeting =
+            (phone.server.greeting as Hello).copy(features = listOf(MISSION_RESTART))
+        val machine = phone.machine()
+        machine.start()
+        phone.attach(phone.next())
+        val state = machine.reaches<MachineState.Connected>()
+        assertTrue(state.missionRestart)
         assertEquals(emptyList<String>(), state.features)
     }
 

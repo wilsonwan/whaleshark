@@ -83,7 +83,7 @@ export type TurnEnd = ItemFields & { kind: "turn-end" } & (
         /** Why it failed, in one plain sentence. */
         why?: string;
       }
-    | { outcome: "stopped"; error?: never; stoppedBy?: "pause" }
+    | { outcome: "stopped"; error?: never; stoppedBy?: "pause" | "restart" }
     | { outcome: "interrupted"; error?: never }
   );
 
@@ -241,5 +241,12 @@ const outcomeLabels: Record<TurnOutcome, string> = {
   failed: "Failed",
 };
 
+const stoppedLabels = {
+  pause: "Stopped by the pause",
+  restart: "Cut off by the restart",
+};
+
 export const outcomeLabel = (end: TurnEnd): string =>
-  end.outcome === "stopped" && end.stoppedBy ? "Stopped by the pause" : outcomeLabels[end.outcome];
+  end.outcome === "stopped" && end.stoppedBy
+    ? stoppedLabels[end.stoppedBy]
+    : outcomeLabels[end.outcome];

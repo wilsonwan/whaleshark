@@ -214,7 +214,7 @@ export function launchSession(
     get closing() {
       return closing || (!replacing && current.closing);
     },
-    async startTurn(text, attachments) {
+    async startTurn(text, attachments, messageStart, restartContext) {
       if (switching) {
         const result = await switching;
         if (result.outcome !== "switched") throw new Error(result.text);
@@ -225,7 +225,7 @@ export function launchSession(
         finish = resolve;
       });
       try {
-        await current.startTurn(text, attachments);
+        await current.startTurn(text, attachments, messageStart, restartContext);
       } catch (error) {
         finish?.();
         running = undefined;

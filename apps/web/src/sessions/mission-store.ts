@@ -8,6 +8,7 @@ import {
   missionLooksFeature,
   missionNamesFeature,
   missionPauseFeature,
+  missionRestartFeature,
   missionRuleChangesFeature,
   missionsFeature,
   missionSuggestionsFeature,
@@ -89,6 +90,7 @@ export function createMissions(request: Request) {
   let hasLimits = false;
   let keepsFiles = false;
   let hasMessages = false;
+  let restarts = false;
   let generation = 0;
   const details = new Map<string, MissionDetail>();
   const made = new Map<string, Mission>();
@@ -119,6 +121,8 @@ export function createMissions(request: Request) {
     keepsFiles,
     /** Whether a person can start suggested threads here, kept while the connection is away. */
     startsThreads,
+    /** Whether a coordinator can be restarted here, kept while the connection is away. */
+    restarts,
   });
   let missions = read();
   let snapshot = { ...missions, threads };
@@ -160,6 +164,8 @@ export function createMissions(request: Request) {
     const keeps = hasFeature(status, missionKeptFilesFeature) || (next === undefined && keepsFiles);
     const starts =
       hasFeature(status, missionSuggestionsFeature) || (next === undefined && startsThreads);
+    const canRestart =
+      hasFeature(status, missionRestartFeature) || (next === undefined && restarts);
     const isSame =
       next === connection &&
       has === supported &&
@@ -171,7 +177,8 @@ export function createMissions(request: Request) {
       library === hasLibrary &&
       undoes === undoesRules &&
       keeps === keepsFiles &&
-      starts === startsThreads;
+      starts === startsThreads &&
+      canRestart === restarts;
     if (isSame) return;
     if (next !== connection) generation++;
     connection = next;
@@ -185,6 +192,7 @@ export function createMissions(request: Request) {
     undoesRules = undoes;
     keepsFiles = keeps;
     startsThreads = starts;
+    restarts = canRestart;
     publish();
     if (next !== undefined) for (const id of wanted.keys()) void load(id);
   }
@@ -263,6 +271,7 @@ export function createMissions(request: Request) {
         !takesOnlyNames &&
         isIncomplete(params as Params<"missions.create">)) ||
       (pauseMethods.has(method) && !hasPause) ||
+      (method === "missions.restartCoordinator" && !restarts) ||
       ("continueAfterLimit" in params && !hasLimits) ||
       ("projectMessages" in params && !hasMessages)
     )

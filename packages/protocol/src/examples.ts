@@ -2534,6 +2534,7 @@ export const missionExamples = {
     result: [{}],
   },
   "missions.tellNews": { params: [missionKey], result: [{}] },
+  "missions.restartCoordinator": { params: [missionKey], result: [{}] },
   "missions.answer": {
     params: [
       { ...missionKey, ask: missionAsk.id, text: "Yes" },
@@ -2648,6 +2649,7 @@ const missionDirectory = [
           pausedAt: 1766048470000,
           cutOff: [sessionId, otherSessionId],
           newsWaiting: 3,
+          silentSince: null,
         },
       },
     ],
@@ -5109,6 +5111,7 @@ export const itemExamples: readonly unknown[] = [
   { ...envelope(28), kind: "turn-end", outcome: "stopped" },
   { ...envelope(29), kind: "turn-end", outcome: "interrupted" },
   { ...envelope(377), kind: "turn-end", outcome: "stopped", stoppedBy: "pause" },
+  { ...envelope(378), kind: "turn-end", outcome: "stopped", stoppedBy: "restart" },
   {
     ...envelope(31),
     kind: "turn-end",

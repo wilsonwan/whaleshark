@@ -74,6 +74,7 @@ internal fun MissionChoice.question(rows: List<MissionRow>) =
         MissionChoice.RENAME -> MissionQuestion(this, rows.map { it.key }, rows.single().title)
         MissionChoice.ICON,
         MissionChoice.NOTICES,
+        MissionChoice.RESTART,
         MissionChoice.ARCHIVE -> MissionQuestion(this, rows.map { it.key })
         else -> null
     }
@@ -98,6 +99,11 @@ internal fun AskMissions(
         MissionChoice.NOTICES ->
             NoticesSheet(row.notify, row.reachable, { close(false) }) { notices ->
                 if (notices.wire != row.notify) changes(row)?.setNotices(row, notices)
+                close(true)
+            }
+        MissionChoice.RESTART ->
+            RestartQuestion(row.reachable, { close(false) }) {
+                act(MissionChoice.RESTART, rows)
                 close(true)
             }
         else ->
@@ -243,6 +249,8 @@ private fun LookSheet(
 /** What can be done to one project from its own pages. */
 internal class OwnChoices(
     private val row: MissionRow,
+    /** Null when the server cannot restart a coordinator. */
+    val restart: MenuEntry?,
     private val choose: (MissionChoice) -> Unit,
 ) {
     /**
@@ -294,7 +302,9 @@ internal fun ownChoices(source: HomeSource, id: String, mission: EntityData.Miss
             question = null
         }
     }
-    return OwnChoices(row) { choice ->
+    val restart =
+        restartEntry(source, id, mission) { question = MissionChoice.RESTART.question(listOf(row)) }
+    return OwnChoices(row, restart) { choice ->
         question = choice.question(listOf(row))
         if (question == null) changes?.act(choice, listOf(row))
     }

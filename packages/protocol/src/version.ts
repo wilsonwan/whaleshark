@@ -30,6 +30,7 @@ import {
   missionNamesFeature,
   missionNoticesFeature,
   missionPauseFeature,
+  missionRestartFeature,
   missionRuleChangesFeature,
   missionsFeature,
   missionThreadEditsFeature,
@@ -165,8 +166,8 @@ export const questionFieldStartFeature = "question-field-start";
 export const queueActionsFeature = "queue-actions";
 
 /**
- * The feature flags this version supports and announces in its hello. A feature is used on a
- * connection only when both sides announced it.
+ * The features this client supports. It announces them in its hello except for
+ * `mission-restart`, which only the server announces.
  */
 export const supportedFeatures: readonly string[] = [
   "dictation",
@@ -322,6 +323,7 @@ export const supportedFeatures: readonly string[] = [
   missionLimitsFeature,
   missionKeptFilesFeature,
   missionMessagesFeature,
+  missionRestartFeature,
   missionNamesFeature,
   mcpAppsFeature,
   mcpEditsFeature,
@@ -539,6 +541,9 @@ export const androidAppName = "whaleshark-android";
  * `mission-kept-files`: a memory file that `missions.writeFile` removes is kept in the database.
  * `mission-messages`: missions write to each other after a yes of the person, and each keeps whether
  * it takes part, as `projectMessages`.
+ * `mission-restart`: a person starts the agent of a coordinator again, with
+ * `missions.restartCoordinator`, and the field `silentSince` of the entity `mission` says when a
+ * coordinator that works has given no sign for a while.
  * `usage-choice`: it reads usage outside Whaleshark only of the agents that `usageSources` allows,
  * takes `changed.usageSources`, and lists what can be read with `usage.sources`.
  * `schedule-delivery`: the `self` target of a schedule takes `delivery`, to join the running turn or to
@@ -725,6 +730,7 @@ export const serverFeatures: readonly string[] = [
   missionMovesFeature,
   missionKeptFilesFeature,
   missionMessagesFeature,
+  missionRestartFeature,
   mcpAppsFeature,
   mcpEditsFeature,
   startAnewFeature,

@@ -25,6 +25,7 @@ export function listedProject(
     unread: false,
     isAway: false,
     isBusy: false,
+    isRestarting: false,
     needsYou: 0,
     working: 0,
     isCoordinating: false,

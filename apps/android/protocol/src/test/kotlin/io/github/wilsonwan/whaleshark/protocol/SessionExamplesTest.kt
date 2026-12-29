@@ -214,7 +214,7 @@ class SessionExamplesTest {
                 assertEquals("untrusted" in raw, c.untrusted)
                 compareFields(raw["limit"], c.limit)
                 assertEquals(raw["why"]?.jsonPrimitive?.content, c.why)
-                assertEquals("stoppedBy" in raw, c.byPause)
+                assertEquals(raw["stoppedBy"]?.jsonPrimitive?.content, c.stoppedBy?.wire)
             }
             is ItemContent.ToolRun -> {
                 assertEquals(raw.str("status"), c.status.name.lowercase())

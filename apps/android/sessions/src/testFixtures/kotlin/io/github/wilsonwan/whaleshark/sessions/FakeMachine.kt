@@ -21,6 +21,7 @@ import io.github.wilsonwan.whaleshark.protocol.MISSIONS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_LIBRARY
 import io.github.wilsonwan.whaleshark.protocol.MISSION_LOOKS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_NAMES
+import io.github.wilsonwan.whaleshark.protocol.MISSION_RESTART
 import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_NAMES
 import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.PREAMBLE
@@ -671,6 +672,7 @@ class FakeMachine(
                 throughHub = throughHub,
                 missionLooks = MISSION_LOOKS in features,
                 missionLibrary = MISSION_LIBRARY in features,
+                missionRestart = MISSION_RESTART in features,
             )
     }
 

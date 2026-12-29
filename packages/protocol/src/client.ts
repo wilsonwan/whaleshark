@@ -40,6 +40,7 @@ import {
   type Result,
 } from "./methods.ts";
 import { MessageReader } from "./reader.ts";
+import { missionRestartFeature } from "./missions.ts";
 import { hubReachFeature } from "./hub.ts";
 import { grownItemsFeature } from "./grown-items.ts";
 import {
@@ -192,6 +193,14 @@ interface PendingCall {
   reject(error: CallError): void;
 }
 
+const announcedFeatures = supportedFeatures.filter((name) => name !== missionRestartFeature);
+
+function clientFeatures(client: Hello, server: Hello) {
+  const features = featuresInUse(client, server);
+  if (server.features.includes(missionRestartFeature)) features.push(missionRestartFeature);
+  return features;
+}
+
 /**
  * It holds no socket: a caller that wants a time limit sets one, and closes the connection when
  * it runs out. `open` sends the preamble and the hello at once. `ready` resolves with the
@@ -242,13 +251,13 @@ export class ClientConnection {
       protocol: protocolMajor,
       features: this.#streams
         ? [
-            ...supportedFeatures,
+            ...announcedFeatures,
             "portForwardStreams",
             portForwardFamilyFeature,
             phoneDoorFeature,
             hubReachFeature,
           ]
-        : [...supportedFeatures],
+        : [...announcedFeatures],
       app: { name: options.app.name, version: options.app.version },
     };
     if (options.browserRead && unsentBytes) {
@@ -290,7 +299,7 @@ export class ClientConnection {
     this.#opened = true;
     this.#write(preamble);
     this.#send(this.hello);
-    if (this.#serverHello) this.#features = featuresInUse(this.hello, this.#serverHello);
+    if (this.#serverHello) this.#features = clientFeatures(this.hello, this.#serverHello);
   }
 
   /** Only while `features` holds `phoneDoor`. */
@@ -577,7 +586,7 @@ export class ClientConnection {
         return this.#finish({ kind: "incompatible", serverHello: message });
       }
       this.#reader.helloAccepted();
-      if (this.#opened) this.#features = featuresInUse(this.hello, message);
+      if (this.#opened) this.#features = clientFeatures(this.hello, message);
       this.#resolveReady(message);
       return;
     }

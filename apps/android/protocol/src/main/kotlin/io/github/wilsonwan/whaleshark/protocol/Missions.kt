@@ -31,6 +31,7 @@ const val MISSION_NOTICES = "mission-notices"
 const val MISSION_PAUSE = "mission-pause"
 const val MISSION_LIMITS = "mission-limits"
 const val MISSION_MESSAGES = "mission-messages"
+const val MISSION_RESTART = "mission-restart"
 const val MISSION_SUGGESTIONS = "mission-suggestions"
 const val MISSION_FOLDER_ASKS = "mission-folder-asks"
 
@@ -474,6 +475,7 @@ internal fun readMissionData(f: Fields) =
             .orEmpty(),
         f.optional("newsWaiting", ::readCount) ?: 0,
         f.libraryState(),
+        f.nullable("silentSince", ::readCount),
     )
 
 internal fun readMissionThread(f: Fields) =
@@ -688,6 +690,7 @@ object Missions {
     private val pausing = SessionMethod("missions.pause") { readMission(it.fields("mission")) }
     private val continuing = SessionMethod("missions.goOn") { Unit }
     private val telling = SessionMethod("missions.tellNews") { Unit }
+    private val restarting = SessionMethod("missions.restartCoordinator") { Unit }
     private val answering = SessionMethod("missions.answer") { Unit }
     private val keeping = SessionMethod("missions.keepDecision") { Unit }
     private val seeing = SessionMethod("missions.seen") { Unit }
@@ -716,6 +719,7 @@ object Missions {
             pausing,
             continuing,
             telling,
+            restarting,
             answering,
             keeping,
             seeing,
@@ -945,6 +949,12 @@ object Missions {
 
     /** Tells the coordinator the news that waits now. */
     fun tellNews(id: String) = SessionCall(telling, call(id))
+
+    /**
+     * Ends the agent of the coordinator and lets it go on in the same conversation. Only for a
+     * server with [MISSION_RESTART].
+     */
+    fun restartCoordinator(id: String) = SessionCall(restarting, call(id))
 
     /** Closes the [ask]. The coordinator is told the answer, unless [text] is null. */
     fun answer(id: String, ask: String, text: String?) =

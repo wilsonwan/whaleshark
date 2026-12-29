@@ -496,6 +496,18 @@ export class Timeline {
     return this.runningTool() !== undefined;
   }
 
+  /** Whether a tool, a subagent or a compaction of the agent runs. */
+  hasRunningStep(): boolean {
+    return this.hasRunningTool() || this.hasRunningSubagent() || !!this.runningCompaction();
+  }
+
+  /** What began the compaction that runs. */
+  runningCompaction() {
+    for (const entry of this.#keys.values())
+      if (entry !== finished && entry.content.kind === "compaction" && isOpen(entry.content))
+        return entry.content.trigger;
+  }
+
   runningSubagent(id: string): string | undefined {
     for (const [key, entry] of this.#subagents) {
       if (entry.id === id && entry.open) return key;

@@ -431,6 +431,20 @@ describe("open", () => {
     return { session, events: given.events, logs: given.logs, drops: given.drops, raw: given.raw };
   }
 
+  test("the turn starts only when Codex confirms turn/start", async () => {
+    const h = harness();
+    const release = join(root, "release");
+    const { session, events } = await open(h, { FAKE_TURN_WAIT: release });
+    await session.startTurn("Go on", []);
+    const started = vi.fn();
+    session.whenTurnStarts?.(started);
+    await vi.waitFor(() => expect(h.received().map((m) => m.method)).toContain("turn/start"), wait);
+    expect(started).not.toHaveBeenCalled();
+    writeFileSync(release, "");
+    await vi.waitFor(() => expect(events.at(-1)?.type).toBe("turn-ended"), wait);
+    expect(started).toHaveBeenCalledTimes(1);
+  });
+
   test("a child command between turns protects files until it ends", async () => {
     const release = join(root, "release");
     const { session, events, raw } = await open(harness(), {

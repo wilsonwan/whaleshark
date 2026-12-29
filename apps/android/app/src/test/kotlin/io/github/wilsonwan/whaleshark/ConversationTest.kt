@@ -233,6 +233,7 @@ class ConversationTest : ConversationFixture() {
                 375 to "Edit 2 files?\nWaiting for you",
                 376 to "Install the Android tools on office?\nWaiting for you",
                 377 to "Stopped by the pause",
+                378 to "Cut off by the restart",
                 385 to "Allow messages between this project and “The website”?\nWaiting for you",
                 386 to
                     "Allow messages between this project and “The website”?\n" +

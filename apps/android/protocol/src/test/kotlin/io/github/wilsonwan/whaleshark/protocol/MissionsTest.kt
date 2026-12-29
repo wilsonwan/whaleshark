@@ -256,6 +256,26 @@ class MissionsTest {
     }
 
     @Test
+    fun aCoordinatorIsRestartedByItsProject() {
+        val call = Missions.restartCoordinator(id)
+        assertEquals("missions.restartCoordinator", call.method.name)
+        assertEquals(params("missions.restartCoordinator").single(), call.params)
+        call.method.result(results("missions.restartCoordinator").single())
+    }
+
+    @Test
+    fun aProjectSaysSinceWhenItsCoordinatorIsSilent() {
+        val data = directory.first { it.str("kind") == "mission" }.obj("data")
+        fun since(json: JsonObject) =
+            (entity("mission", json) as EntityData.Mission?)?.run { silentSince }
+        assertEquals(1766044800000, since(data.with("silentSince", JsonPrimitive(1766044800000))))
+        assertNull(since(data.with("silentSince", JsonNull)))
+        assertNotNull(entity("mission", JsonObject(data - "silentSince")))
+        assertNull(since(JsonObject(data - "silentSince")))
+        assertNull(entity("mission", data.with("silentSince", "long")))
+    }
+
+    @Test
     fun aThreadSaysWhereItStands() {
         val sent = directory.filter { it.str("kind") == "mission-thread" }.map { it.obj("data") }
         val threads = sent.map { entity("mission-thread", it) }

@@ -35,6 +35,7 @@ export interface MockMission {
   named?: Readonly<Record<string, Partial<MissionThread>>>;
   cutOff?: string[];
   newsWaiting?: number;
+  silentSince?: number;
   /** The rules before and after each change that the coordinator made to them. */
   ruleChanges?: Readonly<Record<string, { before: string; after: string }>>;
 }
@@ -301,7 +302,10 @@ export function mockMissions(
           ? { outcome: "error", ...reply }
           : { outcome: "result", connection: 0, result: reply as Result<M> };
       }
-      const isRefused = method === "missions.goOn" || method === "missions.tellNews";
+      const isRefused =
+        method === "missions.goOn" ||
+        method === "missions.tellNews" ||
+        method === "missions.restartCoordinator";
       if (isRefused && held.get((params as { id: string }).id)?.mission.pausedAt)
         return {
           outcome: "error",
@@ -394,6 +398,7 @@ export function mockMissions(
           pausedAt: one.mission.pausedAt ?? null,
           cutOff: archivedAt === null ? (one.cutOff ?? []) : [],
           newsWaiting: archivedAt === null ? (one.newsWaiting ?? 0) : 0,
+          silentSince: archivedAt === null ? (one.silentSince ?? null) : null,
         },
       },
       ...(one.named ? (one.parts ?? []) : []).map((part) => ({
@@ -510,6 +515,9 @@ export function mockMissions(
       }
       case "missions.tellNews":
         publish({ ...one, newsWaiting: 0 });
+        return {};
+      case "missions.restartCoordinator":
+        publish({ ...one, silentSince: undefined });
         return {};
       case "missions.answer": {
         const { ask, folder } = params as Params<"missions.answer">;

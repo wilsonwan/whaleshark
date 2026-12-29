@@ -274,6 +274,7 @@ interface Turn {
   steers?: CodexSteers;
   model?: CodexModel;
   starting?: Promise<void>;
+  onStarted?: () => void;
   compact?: { timer?: unknown; candidate?: string };
   id: string | undefined;
   interrupt: "none" | "asked" | "sent";
@@ -500,6 +501,13 @@ class CodexSession implements AdapterSession {
       },
     });
     this.#start(turn, text.slice(messageStart), attachments);
+  }
+
+  whenTurnStarts(started: () => void): void {
+    const turn = this.#turn;
+    if (!turn) return;
+    if (turn.id !== undefined) started();
+    else turn.onStarted = started;
   }
 
   steer(
@@ -832,6 +840,7 @@ class CodexSession implements AdapterSession {
 
   #started(turn: Turn, id: string): void {
     turn.id = structuredClone(id);
+    turn.onStarted?.();
     this.#mapping.turnStarted(turn.id);
     if (this.#turn !== turn) return;
     this.#sendInterrupt(turn);

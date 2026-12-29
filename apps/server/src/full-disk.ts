@@ -194,6 +194,7 @@ const bringing = [
   "missions.takeOut",
   "missions.keepDecision",
   "missions.pause",
+  "missions.restartCoordinator",
   "missions.tellNews",
   "missions.undoRules",
   "missions.writeFile",

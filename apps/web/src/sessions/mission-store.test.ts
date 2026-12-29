@@ -344,6 +344,7 @@ test.each([
   ["missions.pause", { id: missionId, paused: true }, "mission-pause"],
   ["missions.goOn", { id: missionId, sessions: ["s"] }, "mission-pause"],
   ["missions.tellNews", { id: missionId }, "mission-pause"],
+  ["missions.restartCoordinator", { id: missionId }, "mission-restart"],
   ["missions.update", { id: missionId, continueAfterLimit: false }, "mission-limits"],
   ["missions.update", { id: missionId, projectMessages: false }, "mission-messages"],
 ] as const)("%s is only sent to a server that announces it", async (method, params, feature) => {

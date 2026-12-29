@@ -692,6 +692,31 @@ thread from a suggestion, the first line says **Started from a suggestion**, or 
 suggestion that you changed** if you changed its task. Press the line to read the exact words, and
 **Show the chat** in it to go back to the coordinator.
 
+### When the coordinator does not answer
+
+After five minutes of work without a sign, the chat says "No sign of the coordinator since 14:05."
+The line sits above the message box and shows the last time the coordinator reported activity.
+While it runs a command, uses another tool or compacts the conversation, the wait is 30 minutes.
+Time spent waiting for you does not count. The next sign clears the line.
+
+Press **Restart** in that line to start the coordinator again. It is back in a few seconds and still
+knows the whole conversation.
+
+- The chat marks the interrupted turn **Cut off by the restart**. The coordinator's commands and
+  subagents stop. It gets a reminder to check what it has already done before it goes on. You do
+  not have to write your message again. An interrupted compaction stays stopped.
+- If there is no turn to resume, the coordinator takes the next queued message or reads waiting
+  reports from threads. If neither is waiting, it stays at rest.
+- **Threads** keep working. Their questions and the project's requests stay open. A question from
+  the interrupted turn closes, and the coordinator can ask again if it still needs the answer.
+
+If the restart fails, the line says why, and **Try again** stands in it.
+
+Without the line, **Restart the coordinator** stands in the [settings](#the-settings-of-a-project) of
+the project under **Advanced**. On your phone it is in the menu of the **Overview**. The app asks first,
+because the coordinator may be in the middle of something. You cannot restart while the project is
+paused or archived, or before its coordinator has started.
+
 ## When it needs you
 
 A project that needs you has an amber number in the sidebar. The coordinator can keep working on other
@@ -869,7 +894,8 @@ your words stay with the reason, and closing the dialog asks first.
 - **Places to work**: the computer, the folders of the project, and whether each new session in a
   folder gets a copy of its own. That last one belongs to the folder, so it also counts outside the
   project.
-- **Advanced**: **Pause**.
+- **Advanced**: **Pause**, and **Restart the coordinator** for one that no longer answers, see
+  [When the coordinator does not answer](#when-the-coordinator-does-not-answer).
 
 To give the project another folder, choose one that the computer has in Whaleshark, or press **Find,
 make or clone one…**. A repository joins the project when its clone is done. If you close the dialog

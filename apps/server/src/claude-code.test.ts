@@ -5,6 +5,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 import * as sdk from "@anthropic-ai/claude-agent-sdk";
 import { maxSessionQueue, type Answer, type PermissionMode } from "@whaleshark/protocol";
@@ -16,6 +17,7 @@ import type {
   AdapterTools,
   AgentAdapter,
 } from "./adapter.ts";
+import * as versions from "./agent-versions.ts";
 import {
   claudeCodeAdapter,
   installedClaudeCode,
@@ -244,6 +246,53 @@ test("a rejection inside the event interval and an assistant limit error apply o
     outcome: "failed",
     limit: { resetsAt: null },
   });
+});
+
+test.each(["starts", "refuses", "fails"])("startup waits until Claude Code %s", async (how) => {
+  const stream = new PassThrough({ objectMode: true });
+  const version = vi
+    .spyOn(versions, "readProgramVersion")
+    .mockResolvedValue(versions.minimumVersions.claudecode);
+  const query = vi.spyOn(sdk, "query").mockReturnValue({
+    [Symbol.asyncIterator]: () => stream[Symbol.asyncIterator](),
+    supportedCommands: async () => [],
+    getContextUsage: async () => ({ totalTokens: 1, rawMaxTokens: 100 }),
+    interrupt: async () => {},
+    close: () => stream.end(),
+  } as unknown as sdk.Query);
+  try {
+    const run = await openSession("auto");
+    const started = vi.fn();
+    await run.session.startTurn("Count the apples", []);
+    run.session.whenTurnStarts!(started);
+    expect(started).not.toHaveBeenCalled();
+    if (how === "fails") stream.destroy(new Error("Could not initialize"));
+    else
+      stream.write({
+        type: "system",
+        subtype: "init",
+        claude_code_version: standInVersion,
+        permissionMode: how === "starts" ? "auto" : "default",
+      });
+    await setImmediate();
+    if (how === "starts") {
+      expect(started).toHaveBeenCalledOnce();
+      const late = vi.fn();
+      run.session.whenTurnStarts!(late);
+      expect(late).toHaveBeenCalledOnce();
+    } else {
+      expect(ofType(run, "turn-ended")).toMatchObject([
+        {
+          outcome: "failed",
+          error: expect.stringContaining(how === "refuses" ? "mode" : "Could not initialize"),
+        },
+      ]);
+      expect(started).not.toHaveBeenCalled();
+    }
+  } finally {
+    query.mockRestore();
+    version.mockRestore();
+  }
 });
 
 describe("a session in each mode", () => {

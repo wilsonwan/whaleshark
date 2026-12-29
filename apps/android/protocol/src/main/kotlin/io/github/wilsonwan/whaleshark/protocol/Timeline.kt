@@ -175,9 +175,17 @@ sealed interface ItemContent {
         val limit: UsageLimit? = null,
         /** Why it failed, in one plain sentence. */
         val why: String? = null,
-        /** Whether it was stopped because its project was paused, and not by the person. */
-        val byPause: Boolean = false,
+        /** Null when the person stopped it, and for a word of a later server. */
+        val stoppedBy: StoppedBy? = null,
     ) : ItemContent
+
+    /** What stopped a turn when the person did not. */
+    enum class StoppedBy(val wire: String) {
+        /** Its project was paused. */
+        PAUSE("pause"),
+        /** The person restarted the coordinator. */
+        RESTART("restart"),
+    }
 
     /** A usage limit that stopped a turn. [resetsAt] is null while the agent did not say it. */
     data class UsageLimit(val resetsAt: Long?)
@@ -608,8 +616,9 @@ private fun readContent(kind: String, f: Fields): ItemContent =
                 },
                 f.optional("stoppedBy") { value, path ->
                     if (outcome != TurnOutcome.STOPPED) invalid(path, "expected a stopped turn end")
-                    readString(value, path) == "pause"
-                } ?: false,
+                    val word = readString(value, path)
+                    ItemContent.StoppedBy.entries.find { it.wire == word }
+                },
             )
         }
         "request" -> readRequestItem(f)

@@ -6,6 +6,7 @@ import type {
   AdapterOpenOptions,
   ModelSwitch,
   ReportedTurnEnd,
+  RestartContext,
 } from "./adapter.ts";
 import { PiDialogs } from "./pi-dialogs.ts";
 import { thinkingLevelIdSchema, type Answer } from "@whaleshark/protocol";
@@ -40,6 +41,7 @@ interface Active {
   manual: boolean;
   steering: PiSteering;
   prompt?: () => void;
+  onStarted?: () => void;
   stats?: string;
   workModel?: string | null;
   ending?: ReportedTurnEnd;
@@ -158,11 +160,26 @@ export class PiConversation {
     this.#start(undefined, []);
   }
 
-  start(text: string, attachments: readonly AdapterAttachment[] = []) {
-    this.#start(text, attachments);
+  start(
+    text: string,
+    attachments: readonly AdapterAttachment[] = [],
+    restartContext?: RestartContext,
+  ) {
+    this.#start(text, attachments, restartContext);
   }
 
-  #start(text: string | undefined, attachments: readonly AdapterAttachment[]) {
+  whenTurnStarts(started: () => void) {
+    const active = this.#active;
+    if (!active) return;
+    if (active.phase === "running") started();
+    else active.onStarted = started;
+  }
+
+  #start(
+    text: string | undefined,
+    attachments: readonly AdapterAttachment[],
+    restartContext?: RestartContext,
+  ) {
     if (this.#closed) throw new Error(unanswered);
     this.#logLate();
     const active: Active = {
@@ -218,10 +235,11 @@ export class PiConversation {
       }
       active.phase = "prompt";
       try {
+        const images = !!this.#selection.current?.images;
         this.#rpc.send(
           "prompt",
           (record) => this.#prompt(active, record),
-          (id) => piInput(id, "prompt", text, attachments, !!this.#selection.current?.images),
+          (id) => piInput(id, "prompt", text, attachments, images, restartContext),
         );
       } catch (error) {
         this.#end({
@@ -356,6 +374,7 @@ export class PiConversation {
     if (disposition !== "started")
       return this.#end({ outcome: "failed", error: piError(record.error, this.#output.clean) });
     active.phase = "running";
+    active.onStarted?.();
     if (!active.observed) active.workModel = this.#selection.current?.id;
     if (active.early !== undefined) return this.#settle(active, active.early);
     if (active.stopped) this.interrupt();

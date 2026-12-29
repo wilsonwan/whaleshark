@@ -12,7 +12,7 @@ import {
   maxCommandHintLength,
 } from "@whaleshark/protocol";
 import { fitsPrompt } from "./handover.ts";
-import type { AdapterAttachment } from "./adapter.ts";
+import type { AdapterAttachment, RestartContext } from "./adapter.ts";
 import { kindOf } from "./attachments/kinds.ts";
 import { readCommands } from "./agent-commands.ts";
 import type { TextCleaner } from "./clean-text.ts";
@@ -79,10 +79,11 @@ export function openCodeInput(
   attachments: readonly AdapterAttachment[],
   command?: { name: string; text: string },
   steer = false,
+  restartContext?: RestartContext,
 ) {
   if (
     (!text && !attachments.length) ||
-    !fitsPrompt(text, steer) ||
+    !fitsPrompt(text, steer, restartContext) ||
     attachments.length > maxMessageAttachments
   )
     throw new OpenCodeError(unreadable);
