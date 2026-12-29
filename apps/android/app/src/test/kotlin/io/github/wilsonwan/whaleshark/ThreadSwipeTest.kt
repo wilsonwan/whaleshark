@@ -10,6 +10,7 @@ import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_EDITS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_NAMES
+import io.github.wilsonwan.whaleshark.protocol.SUGGEST_NAME
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.part
 import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.thread
@@ -388,6 +389,55 @@ class ThreadSwipeTest : ProjectChatFixture() {
             .performScrollTo()
             .assertIsDisplayed()
         tag("thread-hold").performScrollTo().assertIsDisplayed()
+    }
+
+    /** Presses [entry] in the menu of the thread that the search on the home page found. */
+    private fun TestScope.chooseFound(entry: String) {
+        tag("session-one").performTouchInput { longClick() }
+        settle()
+        tag(entry).performScrollTo().performClick()
+        settle()
+        compose.onAllNodes(openSheet).assertCountEquals(0)
+    }
+
+    @Test
+    fun whatFailsForAFoundThreadIsSaidAtTheSearch() = runTest {
+        val fake =
+            open(threads = listed()) {
+                shop()
+                features += both + SUGGEST_NAME
+                agents = catalogue(capable().changed { put("canWriteTitles", true) })
+                change(FakeMachine.settings("titleWriter" to JsonNull))
+            }
+        fake.change(member("one", "cart"))
+        tap("search")
+        tag("session-search").performTextInput("cart")
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(300)
+        settle()
+        for ((entry, method, words) in
+            listOf(
+                Triple("menu-Suggest a new name", "sessions.suggestName", "suggest a new name for"),
+                Triple("thread-RESOLVE", "missions.changeThread", "resolve"),
+                Triple("thread-PIN", "sessions.pin", "pin"),
+            )) {
+            fake.failNext(method, "storage_full", "The disk is full.")
+            chooseFound(entry)
+            compose
+                .onNodeWithText("Could not $words \u201cThe cart\u201d. The disk is full.")
+                .assertIsDisplayed()
+            tag("dismiss-project-problem").performClick()
+            settle()
+            gone("project-problem")
+        }
+        fake.hold("missions.changeThread")
+        chooseFound("thread-RESOLVE")
+        gone("project-problem")
+        fake.drop()
+        settle()
+        compose
+            .onNodeWithText("Could not resolve \u201cThe cart\u201d. $MISSION_LOST")
+            .assertIsDisplayed()
     }
 
     @Test

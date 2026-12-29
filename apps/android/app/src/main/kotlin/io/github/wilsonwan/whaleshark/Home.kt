@@ -320,6 +320,7 @@ internal fun HomePane(
             Column(if (composing) Modifier.clearAndSetSemantics {} else Modifier) {
                 for (source in sources) key(source.id) {
                     RowFailure(source.sessions?.rowActions)
+                    ThreadFailure(source.sessions?.missions?.threads)
                 }
                 if (search == null) FilterChips(sources, filter, actions.filter)
                 ListNotices(notice)

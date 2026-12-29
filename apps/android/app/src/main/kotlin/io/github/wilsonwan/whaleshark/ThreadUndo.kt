@@ -31,6 +31,12 @@ internal fun UndoLines(machines: List<MachineSessions>) {
     }
 }
 
+/** Says what could not be done to a thread, on every page where that can be tried. */
+@Composable
+internal fun ThreadFailure(acts: ThreadActs?) {
+    acts?.failure?.let { Problem(it, acts::dismissFailure) }
+}
+
 @Composable
 private fun ThreadUndoLine(machine: MachineSessions) {
     val acts = machine.missions.threads

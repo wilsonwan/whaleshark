@@ -207,7 +207,7 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
         if (tab == MissionTab.THREADS) KeepPlace(threads, shown)
         val scheduled = if (tab == MissionTab.SCHEDULED) rememberScheduled(view, list) else null
         val acts = sessions.missions.threads
-        acts.failure?.let { Problem(it, acts::dismissFailure) }
+        ThreadFailure(acts)
         LearnsTitleApi(sessions, source.connected) { acts.apiReady = it }
         ThreadMenu(sessions, id, menu, marksRead = true, doors.session)
         LazyColumn(

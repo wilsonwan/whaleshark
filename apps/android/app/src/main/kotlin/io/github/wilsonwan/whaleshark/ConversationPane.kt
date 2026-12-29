@@ -428,10 +428,7 @@ private fun ConversationBody(
                 stepsOpen = false
             }
         if (sessions != null) RowFailure(sessions.rowActions)
-        if (row?.session?.mission != null)
-            sessions?.missions?.threads?.let { acts ->
-                acts.failure?.let { Problem(it, acts::dismissFailure) }
-            }
+        if (row?.session?.mission != null) ThreadFailure(sessions?.missions?.threads)
         val step = menu
         if (step != null && row != null)
             SessionMenu(
