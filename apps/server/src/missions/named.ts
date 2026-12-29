@@ -6,6 +6,7 @@ import {
   type Forwarded,
   type NamedThreads,
 } from "@whaleshark/protocol";
+import { quietWords } from "./quiet-words.ts";
 import { threadLink } from "./thread-link.ts";
 
 /** A message as it stands in a conversation. */
@@ -47,7 +48,7 @@ const passingOn = [
   "What the person wants from a named thread goes to exactly that thread: use mission_follow_up with personsWords, once for each named one, also for a resolved one, which opens by that.",
   "Send it to no other thread, and to a new one only when the person asks for a new one.",
   "Answer here what is a question about a thread and what you know or can read.",
-  "When you only passed something on, write nothing.",
+  `When you only passed something on, write only ${quietWords}.`,
 ].join(" ");
 const starting =
   "One that is not started yet you start with mission_start_session and its id as part.";

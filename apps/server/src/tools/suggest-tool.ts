@@ -2,8 +2,8 @@ import {
   agentIdSchema,
   maxBaseNameBytes,
   maxBranchNameBytes,
-  maxEntityIdLength,
   maxModelIdLength,
+  maxPathLength,
   maxSuggestionLineLength,
   maxThinkingLevelIdLength,
   missionIdSchema,
@@ -27,7 +27,7 @@ export const startChoices = {
   agent: agentIdSchema.optional(),
   model: modelIdSchema.max(maxModelIdLength).optional(),
   thinkingLevel: thinkingLevelIdSchema.max(maxThinkingLevelIdLength).optional(),
-  folder: textInput(maxEntityIdLength).optional(),
+  folder: textInput(maxPathLength).optional(),
   worktree: z.boolean().optional(),
   baseBranch: branchName(maxBaseNameBytes).optional(),
   branch: branchName(maxBranchNameBytes).optional(),
@@ -46,20 +46,21 @@ export const suggestTool = tool({
   area: "projects",
   title: "Suggest threads",
   description:
-    "For the coordinator of a project: suggest one to four threads for the person to choose from. Nothing starts: they see a card in the chat, and start a thread there or say yes. about is one line for the card, and text the whole task, as for mission_start_session. The card also takes over what you suggested before and what still waits. Give thread, the id of one that has not started, to change it in place of making another; for one that the person turned down only when they ask for it. mission_part with dropped takes a suggestion back.",
+    "For the coordinator of a project: suggest one to four threads for the person to choose from. Nothing starts: they see a card in the chat, and start a thread there or say yes. about is one line for the card, and text the whole task, as for mission_start_session. folder takes the name or the id of a folder of the project. The card also takes over what you suggested before and what still waits. Give thread, the id of one that has not started, to change it in place of making another; for one that the person turned down only when they ask for it. mission_part with dropped takes a suggestion back.",
   input: z.strictObject({ threads: z.array(suggestedThread).min(1).max(maxSuggested) }),
   async run(server, caller, { threads }) {
     const { id } = server.missions.coordinated(caller);
+    const folders = threads.map(({ folder }) => server.missions.folderNamed(id, folder));
     const plain = (text: string, max: number) =>
       cutString(server.scrub(caller, withThreadTitles(text)), max);
     const rows = await server.missions.suggestions.suggest(
       id,
       caller,
-      threads.map(({ thread, title, about, text, ...choices }) => ({
+      threads.map(({ thread, title, about, text, ...choices }, index) => ({
         thread,
         title: plain(title, missionLimits.partTitle),
         task: server.forwarded(caller, withThreadTitles(text), missionLimits.detail),
-        start: { about: plain(about, maxSuggestionLineLength), ...choices },
+        start: { about: plain(about, maxSuggestionLineLength), ...choices, folder: folders[index] },
       })),
     );
     return { threads: rows.map((row) => ({ ...row, title: cutString(row.title, 60) })) };

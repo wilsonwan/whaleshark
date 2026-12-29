@@ -11,7 +11,15 @@ import { migrations } from "../migrations.ts";
 import { newsQuietMs } from "./hold.ts";
 import { newId } from "./store.ts";
 import { problemWords, roomRetryMs } from "./suggestions.ts";
-import { addParts, begin, type Harness, launchPart, settle, setup } from "./test-missions.ts";
+import {
+  addParts,
+  begin,
+  type Harness,
+  launchPart,
+  settle,
+  setup,
+  withFolders,
+} from "./test-missions.ts";
 
 interface Row {
   id: string;
@@ -277,7 +285,7 @@ test("one bad folder, model or branch writes none of them", async () => {
   const h = setup();
   const { id, chief } = await begin(h);
   for (const [bad, reason] of [
-    [{ folder: "elsewhere" }, /no folder with that id/],
+    [{ folder: "elsewhere" }, /no folder with that name, path or id/],
     [{ model: "no-such-model" }, /model/],
     [{ agent: "nobody" }, /agent/],
     [{ agent: "missing" }, /Install it/],
@@ -974,7 +982,7 @@ test("a dropped suggestion is gone, and secrets and links stay out of a card", a
   expect(idsOf(await suggest(h, chief, "Three"))).toEqual([two, expect.any(String)]);
 });
 
-test("a start that fails after its worktree was made takes the worktree away", async () => {
+function gitFolder() {
   const dataDir = mkdtempSync(join(tmpdir(), "ws-suggestions-"));
   onTestFinished(() => rmSync(dataDir, { recursive: true, force: true }));
   const folder = join(dataDir, "shop");
@@ -988,6 +996,11 @@ test("a start that fails after its worktree was made takes the worktree away", a
   writeFileSync(join(folder, "a.txt"), "a");
   git("add", ".");
   git("-c", "commit.gpgsign=false", "commit", "-m", "One");
+  return { dataDir, folder, git };
+}
+
+test("a start that fails after its worktree was made takes the worktree away", async () => {
+  const { dataDir, folder, git } = gitFolder();
   const h = setup({ dataDir, folder });
   const { id, chief } = await begin(h);
   const rows = await suggest(h, chief, work("One", { worktree: true, branch: "shop/one" }));
@@ -1012,4 +1025,30 @@ test("a start that fails after its worktree was made takes the worktree away", a
   expect(git("branch", "--list", "shop/one")).toBe("");
   expect(git("worktree", "list").trim().split("\n")).toHaveLength(1);
   expect(membersOf(h)).toBe(0);
+});
+
+test("a suggestion keeps the id of a folder that is named, and its branch when it starts", async () => {
+  const { dataDir, folder, git } = gitFolder();
+  const h = withFolders({ dataDir }, ["shop", "Shop", folder]);
+  const { chief } = await begin(h, { folders: ["p", "shop"] });
+  const kept = work("Till", { folder: "shop ", branch: "till", worktree: true });
+  const [till] = await suggest(h, chief, kept);
+  const starts = () =>
+    h.db
+      .prepare("SELECT start FROM mission_threads")
+      .all()
+      .map(({ start }) => JSON.parse(String(start)) as object);
+  expect(starts()).toMatchObject([{ folder: "shop", branch: "till", worktree: true }]);
+  expect(await refusedSuggestion(h, chief, work("Bad", { folder: "Another" }))).toMatch(
+    /^not_found: .*“Shop”, .*, id shop/,
+  );
+  await suggest(h, chief, { ...work("Till"), thread: till!.id, folder: "Shop" });
+  expect(starts()).toMatchObject([{ folder: "shop", branch: "till", worktree: true }]);
+  const { session } = await h.result<{ session: { id: string } }>(
+    "mission_start_session",
+    { part: till!.id, folder: "SHOP" },
+    chief,
+  );
+  expect(h.data(session.id)).toMatchObject({ project: "shop", worktree: { branch: "till" } });
+  expect(git("branch", "--list", "till")).toContain("till");
 });

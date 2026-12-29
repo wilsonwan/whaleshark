@@ -84,6 +84,8 @@ export const newsKinds = [
   "checks-failed",
 ] as const;
 export type NewsKind = (typeof newsKinds)[number];
+/** How the news begins that a thread ended its turn with a question in plain words. */
+export const askedInWords = "It ended its turn with a question";
 /** Of these, only the latest about a session is news. */
 const standKinds: readonly NewsKind[] = ["done", "failed", "stopped", "waits"];
 
@@ -702,5 +704,15 @@ export class MissionStore {
         AND id NOT IN (SELECT value FROM json_each(?))`,
       )
       .run(mission, session, JSON.stringify(carried));
+  }
+
+  /** The same for the news that it ended with a question in plain words. */
+  forgetAsked(mission: string, session: string, carried: readonly number[]): void {
+    this.#db
+      .prepare(
+        `DELETE FROM mission_news WHERE mission=? AND session=? AND kind='waits'
+        AND substr(text,1,?)=? AND id NOT IN (SELECT value FROM json_each(?))`,
+      )
+      .run(mission, session, askedInWords.length, askedInWords, JSON.stringify(carried));
   }
 }
