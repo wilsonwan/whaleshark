@@ -81,6 +81,13 @@ stands under the search. Press it to clear it.
 In **Filters**, choose **Keep these filters** and give them a name to use the same search, filters and
 order in any folder. You can keep 20 for issues and 20 for pull requests, and press a name to use it.
 
+To close several pull requests at once, tick them in the list. On the desktop, rest the pointer on a
+row and press the box in place of its icon, or use Ctrl+click for one row and Shift+click for all up
+to there (⌘ and Shift on a Mac). On the phone, hold a row and then press the others. **Close** asks one
+question that names them all, up to 50. They are closed without merging, one after the other, and you
+can leave Forge meanwhile. If one can't be closed, the others still are. The list then says which one
+and why, and **Try again** asks about those that are left.
+
 What you choose opens beside the list, or in its place in a small window. In a large window the first
 one is already there. It counts as read only once you open or use it.
 

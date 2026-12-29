@@ -41,12 +41,18 @@ export interface Found {
   row: Row;
   project: Project;
   repository: string;
+  /** The repository as GitHub names it, once a page of it was read. */
+  address?: Page["repository"];
 }
-const found = (project: Project, page: Page): Found[] =>
+export const found = (
+  project: Project,
+  page: { items: readonly Row[]; repository: Page["repository"] },
+): Found[] =>
   page.items.map((row) => ({
     row,
     project,
     repository: repositoryKey(page.repository),
+    address: page.repository,
   }));
 /** One reading of a list. With `refresh` nothing read before is used again. */
 export interface Round {

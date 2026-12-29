@@ -27,10 +27,13 @@ import {
 } from "./navigation";
 import { ForgeListContext, useForge, useRead } from "./reads";
 import { Empty, ListFrame, readingText } from "./ListParts";
+import { ClosingFoot } from "./ClosingFoot";
 import { MoreEnded, RowList, useListed, type OnListed } from "./ListRow";
+import { usePicks } from "./picks";
 import {
   distinctRows,
   firstRound,
+  found,
   groupRows,
   isAsked,
   narrowed,
@@ -38,7 +41,6 @@ import {
   usePeople,
   withAround,
   withRead,
-  type Found,
 } from "./groups";
 import { useSource } from "../sessions";
 import { defaultFields, showOf } from "./show";
@@ -112,8 +114,7 @@ export function List({
     { wanted: whole && !!project, round },
   );
   const repository = page && repositoryKey(page.repository);
-  const own: Found[] =
-    page && project ? page.items.map((row) => ({ row, project, repository: repository! })) : [];
+  const own = page && project ? found(project, page) : [];
   const rows = whole ? withAround(own, people, around, fields.sort, read) : distinctRows(own);
   const itemView = (row: Row): ForgeView => ({ ...view, item: rowId(row), repository });
   /** With `quiet` the rows stay until as many pages as that are read again. */
@@ -180,9 +181,9 @@ export function List({
     setRound({ refresh: true });
     fetchPage(fields, undefined, { refresh: true });
   }
-  useForgeChanges((changed, repo, origin) => {
+  useForgeChanges(({ projects, repositories, origin }) => {
     if (origin === view) return setRound({ refresh: true });
-    if (!changed.has(view.project) && repo !== repository) return;
+    if (!projects.has(view.project) && !repositories.has(repository ?? "")) return;
     load.cancel();
     refresh();
   });
@@ -233,7 +234,8 @@ export function List({
     </Button>
   );
   const groups = groupRows(
-    rows.map(({ row, project }) => ({
+    rows.map(({ row, project, ...found }) => ({
+      ...found,
       key: rowId(row),
       id: rowId(row),
       row,
@@ -255,6 +257,7 @@ export function List({
     groups,
     settled && (!whole || around.known) && (show !== "everything" || people.known),
   );
+  const picks = usePicks({ groups, scope: fields, settled: true });
   const [create, setCreate] = useState<HTMLElement | null>(null);
   const slots = useMemo(() => ({ primary: null, more: create, claimPrimary: nothing }), [create]);
   return (
@@ -268,6 +271,7 @@ export function List({
       filters={<Filters unreadable={page?.unreadable ?? 0} fields={fields} change={change} />}
       refresh={{ run: refresh, disabled: !valid }}
       create={tab === "issues" && <span ref={setCreate} className="contents" />}
+      foot={tab === "pullRequests" && <ClosingFoot picks={picks} list={list} />}
     >
       {tab === "issues" && page && (
         <ItemSlots.Provider value={slots}>
@@ -300,6 +304,7 @@ export function List({
           count={rows.length}
           chosen={shown.item}
           previewed={preview?.item}
+          picks={tab === "pullRequests" ? picks : undefined}
           groups={groups}
           moreOpen={more}
           moreEnded={

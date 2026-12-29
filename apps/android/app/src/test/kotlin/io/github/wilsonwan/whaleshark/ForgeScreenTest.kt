@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import android.graphics.Bitmap
+import androidx.activity.ComponentDialog
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.geometry.Offset
@@ -8,11 +9,13 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.forge.ForgeOperation
 import io.github.wilsonwan.whaleshark.protocol.ForgeFilter
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_REVERT
+import io.github.wilsonwan.whaleshark.protocol.ReplyError
 import io.github.wilsonwan.whaleshark.saved.KeptFilter
 import io.github.wilsonwan.whaleshark.saved.Settings
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
@@ -24,6 +27,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowNativeHardwareRenderer
 
 class ForgeScreenTest : ComputersFixture() {
@@ -3463,5 +3467,358 @@ class ForgeScreenTest : ComputersFixture() {
         tag(reply).assertDoesNotExist()
         tag(resolve).assertDoesNotExist()
         assertEquals(1, fake.params("forge.reply").size)
+    }
+
+    /** A forge whose pull requests are open until they are closed here, except for [refused]. */
+    private class Pulls(val fake: FakeMachine, val name: String = "weather") {
+        val titles =
+            mapOf(
+                100 to "Move the units to the settings",
+                103 to "Remove the old wind chart",
+                105 to "Warn before a storm",
+                106 to "Sort the towns by name",
+                108 to "Load the radar pictures one by one",
+                109 to "Add a dark map",
+            )
+        val states = titles.mapValues { "open" }.toMutableMap().apply { put(108, "merged") }
+        val refused = mutableSetOf<Int>()
+        val sent
+            get() =
+                fake.params("forge.setPullRequestState").map {
+                    it.getValue("number").jsonPrimitive.int
+                }
+
+        private fun row(number: Int, sample: JsonObject) = sample.changed {
+            put("number", number)
+            put("title", titles.getValue(number))
+            put("state", states.getValue(number))
+            put("updatedAt", System.currentTimeMillis() - number * 60_000L)
+            put("sessions", JsonArray(emptyList()))
+        }
+
+        init {
+            val page = fake.forge.example("pullRequests")
+            val sample = page.getValue("items").jsonArray.first().jsonObject
+            val place = page.getValue("repository").jsonObject.changed { put("name", name) }
+            fake.answers("forge.pullRequests") { params ->
+                val filter = params["filter"]?.jsonObject
+                val asked = filter?.get("review") == JsonPrimitive("requested-from-me")
+                val rows =
+                    states.keys.filter { !asked && states[it] != "closed" }.map { row(it, sample) }
+                page.changed {
+                    put("repository", place)
+                    put("items", JsonArray(rows))
+                    put("total", rows.size)
+                    put("next", JsonNull)
+                }
+            }
+            fake.answers("forge.pullRequest") { params ->
+                val item = fake.forge.example("pullRequest")
+                val pull =
+                    item.getValue("pullRequest").jsonObject.changed {
+                        put("number", params.getValue("number"))
+                        put("state", states.getValue(params.getValue("number").jsonPrimitive.int))
+                    }
+                item.changed {
+                    put("repository", place)
+                    put("pullRequest", pull)
+                }
+            }
+            fake.sends("forge.setPullRequestState") { params ->
+                val number = params.getValue("number").jsonPrimitive.int
+                if (number in refused)
+                    ReplyError(
+                        "forge_no_permission",
+                        "This GitHub sign-in may not close this pull request.",
+                    )
+                else null
+            }
+            fake.answers("forge.setPullRequestState") { params ->
+                val number = params.getValue("number").jsonPrimitive.int
+                states[number] = "closed"
+                buildJsonObject { put("pullRequest", row(number, sample)) }
+            }
+        }
+    }
+
+    private suspend fun TestScope.pulls(
+        vararg off: String = emptyArray(),
+        names: List<String> = listOf("weather"),
+        prepare: Pulls.() -> Unit = {},
+    ): Map<String, Pulls> {
+        val found = mutableMapOf<String, Pulls>()
+        val fakes =
+            computers(*names.map { it to listOf(FakeMachine.project("p-$it", it)) }.toTypedArray())
+        for ((name, fake) in fakes) found[name] = Pulls(fake, name).apply(prepare)
+        openForgeList()
+        flush()
+        for (name in off) fakes.getValue(name).drop()
+        flush()
+        return found
+    }
+
+    private fun TestScope.hold(row: String) {
+        tag("forge-row-$row").performTouchInput { longClick() }
+        flush()
+    }
+
+    private fun TestScope.press(row: Int) {
+        tag("forge-row-$row").performClick()
+        flush()
+    }
+
+    private fun box(number: Int) =
+        compose.onNodeWithTag("forge-box-$number", useUnmergedTree = true)
+
+    private fun TestScope.goBack() {
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        flush()
+    }
+
+    private fun says(text: String) = compose.onNodeWithText(text, substring = true).assertExists()
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp")
+    fun holdingARowTicksItAndPressesTickTheOthers() = runTest {
+        val pulls = pulls().getValue("weather")
+        tag("forge-row-100").assert(hasMoreNamed("Select"))
+        tag("forge-row-108").assert(!hasMoreNamed("Select"))
+        hold("108")
+        tag("forge-select-end").assertDoesNotExist()
+        goBackFromItem()
+        hold("100")
+        says("1 selected")
+        box(100).assertExists()
+        box(103).assertExists()
+        box(108).assertDoesNotExist()
+        tag("forge-row-108").assertIsNotEnabled()
+        for (gone in listOf("forge-search-open", "forge-filters", "forge-ISSUES")) tag(gone)
+            .assertDoesNotExist()
+        press(103)
+        says("2 selected")
+        tag("forge-row-103")
+            .assertIsSelected()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Selected"))
+            .assertHeightIsAtLeast(64.dp)
+        tag("forge-row-105").assertIsNotSelected()
+        press(103)
+        says("1 selected")
+        press(100)
+        tag("forge-select-end").assertDoesNotExist()
+        tag("forge-filters").assertExists()
+
+        val more = tag("forge-row-100").fetchSemanticsNode().config[SemanticsActions.CustomActions]
+        compose.runOnUiThread { more.single { it.label == "Select" }.action() }
+        flush()
+        says("1 selected")
+        press(105)
+        RuntimeEnvironment.setQualifiers("w915dp-h412dp")
+        compose.activityRule.scenario.recreate()
+        awaitTag("forge-select-end")
+        flush()
+        says("2 selected")
+        goBack()
+        tag("forge-select-end").assertDoesNotExist()
+        tag("forge-ISSUES").assertExists()
+        hold("100")
+        tap("forge-select-end")
+        flush()
+        tag("forge-ISSUES").assertExists()
+        assertTrue(pulls.sent.isEmpty())
+    }
+
+    /** A hold on a row that cannot be ticked opens it, as a press does. */
+    private fun TestScope.goBackFromItem() {
+        loaded("forge-title")
+        goBack()
+        tag("forge-rows").assertExists()
+    }
+
+    private fun hasMoreNamed(name: String) =
+        SemanticsMatcher("has the action $name") { node ->
+            node.config.getOrNull(SemanticsActions.CustomActions).orEmpty().any { it.label == name }
+        }
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp")
+    fun theQuestionNamesAllAndCancelSendsNothing() = runTest {
+        val pulls = pulls(names = listOf("weather", "garden")).getValue("weather")
+        val rows = compose.onAllNodesWithTag("forge-row-100")
+        rows.assertCountEquals(2)
+        rows[0].performTouchInput { longClick() }
+        flush()
+        rows[1].performClick()
+        flush()
+        tap("forge-select-close")
+        flush()
+        says("Close 2 PRs?")
+        says("They are closed without merging, as @octocat.")
+        compose.onAllNodesWithText("#100 Move the units to the settings").assertCountEquals(2)
+        says("acme/garden · @octocat")
+        says("acme/weather · @octocat")
+        tap("cancel")
+        flush()
+        says("2 selected")
+        tap("forge-select-close")
+        flush()
+        compose.runOnUiThread {
+            (ShadowDialog.getLatestDialog() as ComponentDialog)
+                .onBackPressedDispatcher
+                .onBackPressed()
+        }
+        flush()
+        tag("confirm").assertDoesNotExist()
+        says("2 selected")
+        tap("forge-select-close")
+        flush()
+        assertTrue(pulls.sent.isEmpty())
+        pulls.fake.drop()
+        flush()
+        says("Close 1 PR?")
+        says("#100 Move the units to the settings")
+        tap("cancel")
+        flush()
+        says("1 selected")
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp")
+    fun oneRefusalLeavesTheOthersClosedAndIsTriedAgainAlone() = runTest {
+        val pulls = pulls { refused += 103 }.getValue("weather")
+        hold("100")
+        press(103)
+        press(105)
+        val held = pulls.fake.hold("forge.setPullRequestState")
+        tap("forge-select-close")
+        flush()
+        tap("confirm")
+        flush()
+        tag("forge-select-end").assertDoesNotExist()
+        says("Closing 1 of 3…")
+        hold("106")
+        tag("forge-select-close")
+            .assertIsNotEnabled()
+            .assert(
+                SemanticsMatcher.expectValue(
+                    SemanticsProperties.StateDescription,
+                    "Wait until the others are closed.",
+                )
+            )
+        goBack()
+        tap("forge-ISSUES")
+        flush()
+        tag("forge-closing").assertDoesNotExist()
+        held.complete(Unit)
+        flush()
+        flush()
+        tap("forge-PULLS")
+        flush()
+        assertEquals(listOf(100, 103, 105), pulls.sent)
+        tag("forge-closed-notice").assertExists()
+        says("2 PRs closed, 1 not closed")
+        says("#103 Remove the old wind chart")
+        says("acme/weather · This GitHub sign-in may not close this PR.")
+        tag("forge-row-100").assertDoesNotExist()
+        tag("forge-row-103").assertExists()
+        compose.mainClock.advanceTimeBy(20_000)
+        flush()
+        pulls.refused.clear()
+        tap("forge-closed-again")
+        flush()
+        says("Close 1 PR?")
+        tap("confirm")
+        flush()
+        flush()
+        assertEquals(listOf(100, 103, 105, 103), pulls.sent)
+        says("1 PR closed")
+        compose.mainClock.advanceTimeBy(15_500)
+        flush()
+        tag("forge-closed-notice").assertDoesNotExist()
+        tag("forge-row-103").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp")
+    fun aRowOfAComputerThatIsNotConnectedCannotBeTicked() = runTest {
+        val all = pulls("garden", names = listOf("garden", "weather"))
+        val rows = compose.onAllNodesWithTag("forge-row-100")
+        rows[0].assertIsNotEnabled()
+        rows[0].performTouchInput { longClick() }
+        flush()
+        tag("forge-select-end").assertDoesNotExist()
+        rows[1].performTouchInput { longClick() }
+        flush()
+        says("1 selected")
+        all.getValue("weather").fake.drop()
+        flush()
+        tag("forge-select-end").assertDoesNotExist()
+        all.getValue("weather").fake.connect()
+        flush()
+        tag("forge-select-end").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(
+        qualifiers = "w412dp-h915dp-notnight-xhdpi",
+        shadows = [ShadowNativeHardwareRenderer::class],
+    )
+    fun closingSeveralLight() = runTest { closingPictures("light") }
+
+    @Test
+    @Config(
+        qualifiers = "w412dp-h915dp-night-xhdpi",
+        shadows = [ShadowNativeHardwareRenderer::class],
+    )
+    fun closingSeveralDark() = runTest { closingPictures("dark") }
+
+    @Test
+    @Config(
+        qualifiers = "w320dp-h640dp-notnight-xhdpi",
+        fontScale = 2f,
+        shadows = [ShadowNativeHardwareRenderer::class],
+    )
+    fun closingSeveralWithTheLargestText() = runTest { closingPictures("large") }
+
+    private suspend fun TestScope.closingPictures(theme: String) {
+        val pulls = pulls { refused += 103 }.getValue("weather")
+        fun picture(name: String, question: Boolean = false) {
+            val file = File("../../../proof/closing-$name-$theme.png")
+            checkNotNull(file.parentFile).mkdirs()
+            val shown = if (question) compose.onNode(isDialog()) else compose.onRoot()
+            file.outputStream().use {
+                assertTrue(
+                    shown
+                        .captureToImage()
+                        .asAndroidBitmap()
+                        .compress(Bitmap.CompressFormat.PNG, 100, it)
+                )
+            }
+        }
+        fun row(number: Int) {
+            tag("forge-rows").performScrollToNode(hasTestTag("forge-row-$number"))
+        }
+        hold("100")
+        for (number in listOf(103, 105)) {
+            row(number)
+            press(number)
+        }
+        row(100)
+        flush()
+        says("3 selected")
+        tag("forge-select-close").assertIsDisplayed()
+        tag("forge-select-end").assertIsDisplayed()
+        picture("selected")
+        tap("forge-select-close")
+        flush()
+        tag("confirm").assertIsDisplayed()
+        tag("cancel").assertIsDisplayed()
+        picture("question", question = true)
+        tap("confirm")
+        flush()
+        flush()
+        assertEquals(listOf(100, 103, 105), pulls.sent)
+        tag("forge-closed-notice").assertExists()
+        tag("forge-row-103").assertIsDisplayed()
+        picture("ended")
     }
 }
