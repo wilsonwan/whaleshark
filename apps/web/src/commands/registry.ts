@@ -82,6 +82,7 @@ import {
   terminalFocus,
 } from "../terminals";
 import { showsDark, systemDark } from "../theme";
+import { projectOnPage, toggleProjectPane } from "../layout";
 import { toggleSidebar, toggleTools } from "../layout/layout";
 import {
   agentRunning,
@@ -355,8 +356,8 @@ const definitions: readonly Command[] = [
     title: "Side panel",
     words: ["toggle", "show", "hide", "tools", "pane", "right"],
     shortcut: "Ctrl+Alt+B",
-    available: () => toolsPaneFits(currentView(getHistory())),
-    run: toggleTools,
+    available: () => projectOnPage() !== null || toolsPaneFits(currentView(getHistory())),
+    run: () => (projectOnPage() === null ? toggleTools() : toggleProjectPane()),
   },
   {
     id: "layout.bottom",

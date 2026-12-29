@@ -8,16 +8,48 @@ const limitsOf = ({ initial, min }: { initial: number; min: number }) => ({
   min,
 });
 export const sidebarWidths = limitsOf(savedSettings["sidebar.width"]);
-export const centreMinWidth = 400;
-/** Below this window width, in pixels, the tools pane lies over the conversation. */
-export const overlayBelowWidth = 1000;
-/** Below this window width, in pixels, the sidebar lies over the conversation while it is open. */
-export const sidebarOverBelowWidth = 560;
+/** The space between two sheets, in pixels. */
+export const sheetGap = 8;
+export const toolsWidths = limitsOf(savedSettings["tools.width"]);
+
+/** What a page and the pane at its side need, in pixels. */
+export interface SideRules {
+  centreMin: number;
+  paneMin: number;
+  /** What the gaps between the sheets take beside both, where they count. */
+  gaps: number;
+  /** Below this window width the sidebar never stands beside both. */
+  sidebarFrom: number;
+  /** Below this window width the sidebar lies over the page while it is open. */
+  sidebarOverBelow: number;
+}
+
+/** The rules of the tools pane. In a window narrower than `sidebarFrom` it lies over the conversation. */
+export const toolsSide: SideRules = {
+  centreMin: 400,
+  paneMin: toolsWidths.min,
+  gaps: 0,
+  sidebarFrom: 1000,
+  sidebarOverBelow: 560,
+};
+
+const chatMin = 320;
+const projectPaneMin = 280;
+const projectGaps = 3 * sheetGap;
+
+/** The rules of the pane of a project. Below `sidebarOverBelow` it takes the place of the chat. */
+export const projectSide: SideRules = {
+  centreMin: chatMin,
+  paneMin: projectPaneMin,
+  gaps: projectGaps,
+  sidebarFrom: sidebarWidths.default + chatMin + projectPaneMin + projectGaps,
+  sidebarOverBelow: 640,
+};
+
 /** Below this window width, in pixels, the menu of a session holds the buttons of the panes. */
 export const panesInMenuBelowWidth = 440;
 /** What the centre area keeps beside the tools pane in a window with no room for the sidebar. */
 const centreAlone = 560;
-export const toolsWidths = limitsOf(savedSettings["tools.width"]);
 export const bottomHeights = limitsOf(savedSettings["bottom.height"]);
 export const aboveBottomMinHeight = 400;
 
@@ -68,22 +100,32 @@ const sizeNames = [
 ] as const satisfies readonly SavedSettingName[];
 type SizeName = (typeof sizeNames)[number];
 
-export const toolsOverlay = (window: WindowSize) => window.width < overlayBelowWidth;
+export const toolsOverlay = (window: WindowSize) => window.width < toolsSide.sidebarFrom;
 
-export const sidebarOverlay = (window: WindowSize) => window.width < sidebarOverBelowWidth;
+/** Whether a project shows its chat or its pane, and not both. */
+export const projectOverlay = (window: WindowSize) => window.width < projectSide.sidebarOverBelow;
+
+export const sidebarOverlay = (window: WindowSize, side = toolsSide) =>
+  window.width < side.sidebarOverBelow;
 
 export const panesInMenu = (window: WindowSize) => window.width < panesInMenuBelowWidth;
 
-/** True when the sidebar, the centre area at its minimum and the tools pane at its minimum fit. */
-function fitsSidebarAndTools(state: LayoutState, window: WindowSize) {
+/** True when the sidebar, the centre area at its minimum and the pane at its minimum fit. */
+function fitsSidebarAndPane(state: LayoutState, window: WindowSize, side: SideRules) {
   const width = Math.min(state.sidebarWidth, sidebarWidths.default);
-  return !toolsOverlay(window) && window.width >= width + centreMinWidth + toolsWidths.min;
+  const needed = width + side.centreMin + side.paneMin + side.gaps;
+  return window.width >= Math.max(side.sidebarFrom, needed);
 }
 
-/** Whether the sidebar is on screen. It gives its place to the tools pane when both do not fit. */
-export function sidebarShown(state: LayoutState, window: WindowSize, tools = state.tools) {
-  if (sidebarOverlay(window)) return state.sidebarOver;
-  return state.sidebar && (!tools || fitsSidebarAndTools(state, window));
+/** Whether the sidebar is on screen. It gives its place to the pane at the side when both do not fit. */
+export function sidebarShown(
+  state: LayoutState,
+  window: WindowSize,
+  pane = state.tools,
+  side = toolsSide,
+) {
+  if (sidebarOverlay(window, side)) return state.sidebarOver;
+  return state.sidebar && (!pane || fitsSidebarAndPane(state, window, side));
 }
 
 export interface Limits {
@@ -91,14 +133,15 @@ export interface Limits {
   max: number;
 }
 
-function sidebarLimits(tools: boolean, window: WindowSize): Limits {
-  const max = window.width - centreMinWidth - (tools ? toolsWidths.min : 0);
+function sidebarLimits(pane: boolean, window: WindowSize, side: SideRules): Limits {
+  const taken = pane ? side.centreMin + side.paneMin + side.gaps : toolsSide.centreMin;
+  const max = window.width - taken;
   return { min: sidebarWidths.min, max: Math.max(sidebarWidths.min, max) };
 }
 
 function toolsLimits(state: LayoutState, left: number, window: WindowSize): Limits {
-  const alone = !toolsOverlay(window) && !fitsSidebarAndTools(state, window);
-  const max = window.width - left - (alone ? centreAlone : centreMinWidth);
+  const alone = !toolsOverlay(window) && !fitsSidebarAndPane(state, window, toolsSide);
+  const max = window.width - left - (alone ? centreAlone : toolsSide.centreMin);
   return { min: toolsWidths.min, max: Math.max(toolsWidths.min, max) };
 }
 
@@ -116,28 +159,47 @@ export interface PaneSizes {
   bottom: Limits;
 }
 
-/** The sizes on screen: the stored sizes clamped to their limits for the window. */
-export function paneSizes(state: LayoutState, window: WindowSize, tools = state.tools): PaneSizes {
-  const sidebar = sidebarLimits(tools, window);
+/** The width of the sidebar on screen, and what it takes from the page. */
+function sidebarSizes(state: LayoutState, window: WindowSize, pane: boolean, side: SideRules) {
+  const sidebar = sidebarLimits(pane, window, side);
   const preferred = columnWidth(state.sidebarWidth, sidebarWidths.default, 420, window.width);
   const sidebarWidth = clamp(preferred, sidebar.min, sidebar.max);
-  const beside = sidebarShown(state, window, tools) && !sidebarOverlay(window);
-  const left = beside ? sidebarWidth : 0;
-  const pane = toolsLimits(state, left, window);
+  const beside = sidebarShown(state, window, pane, side) && !sidebarOverlay(window, side);
+  return { sidebar, sidebarWidth, left: beside ? sidebarWidth : 0 };
+}
+
+/** The sizes on screen: the stored sizes clamped to their limits for the window. */
+export function paneSizes(
+  state: LayoutState,
+  window: WindowSize,
+  pane = state.tools,
+  side = toolsSide,
+): PaneSizes {
+  const { sidebar, sidebarWidth, left } = sidebarSizes(state, window, pane, side);
+  const tools = toolsLimits(state, left, window);
   const bottom = bottomLimits(window);
   return {
     sidebar,
     sidebarWidth,
-    toolsWidth: clamp(state.toolsWidth, pane.min, pane.max),
-    tools: pane,
+    toolsWidth: clamp(state.toolsWidth, tools.min, tools.max),
+    tools,
     bottomHeight: clamp(state.bottomHeight, bottom.min, bottom.max),
     bottom,
   };
 }
 
+/** The width of the pane of a project, whose `share` is of the `room` that it has with the chat. */
+export function projectPaneSize(state: LayoutState, window: WindowSize, share: number) {
+  const { left } = sidebarSizes(state, window, true, projectSide);
+  const room = window.width - left - (left ? 2 : 3) * sheetGap;
+  const min = projectSide.paneMin;
+  const max = Math.max(min, room - projectSide.centreMin);
+  return { room, width: clamp(Math.round(room * share), min, max), min, max };
+}
+
 export function withSidebar(state: LayoutState, shown: boolean, window: WindowSize): LayoutState {
   if (sidebarOverlay(window)) return { ...state, sidebarOver: shown, tools: state.tools && !shown };
-  const hideTools = shown && state.tools && !fitsSidebarAndTools(state, window);
+  const hideTools = shown && state.tools && !fitsSidebarAndPane(state, window, toolsSide);
   return { ...state, sidebar: shown, tools: hideTools ? false : state.tools };
 }
 
@@ -240,7 +302,8 @@ function same(a: LayoutState, b: LayoutState) {
 function onResize() {
   const window = currentWindowSize();
   const { state } = snapshot;
-  const closes = state.sidebarOver && !sidebarOverlay(window);
+  const closes =
+    state.sidebarOver && window.width !== snapshot.window.width && !sidebarOverlay(window);
   publish({ state: closes ? { ...state, sidebarOver: false } : state, window });
 }
 
@@ -292,15 +355,40 @@ export function useLayout(): LayoutSnapshot {
   return useSyncExternalStore(subscribeLayout, getLayout, getLayout);
 }
 
+/** The pane of a project, while it stands at the side of the page in place of the tools pane. */
+export interface ProjectSide {
+  isOpen: () => boolean;
+  close: () => void;
+}
+
+let projectAtSide: ProjectSide | null = null;
+
+export function setProjectAtSide(pane: ProjectSide | null) {
+  projectAtSide = pane;
+}
+
+function putSidebar(shown: boolean) {
+  const pane = projectAtSide;
+  if (!pane) return updateLayout((state, window) => withSidebar(state, shown, window));
+  const window = currentWindowSize();
+  const over = sidebarOverlay(window, projectSide);
+  const fits = !over && fitsSidebarAndPane(snapshot.state, window, projectSide);
+  if (shown && !fits && pane.isOpen()) pane.close();
+  updateLayout((state) => (over ? { ...state, sidebarOver: shown } : { ...state, sidebar: shown }));
+}
+
 /** `tools` is whether the page on screen can show the tools pane. */
 export function toggleSidebar(tools = true) {
-  updateLayout((state, window) =>
-    withSidebar(state, !sidebarShown(state, window, tools && state.tools), window),
-  );
+  const window = currentWindowSize();
+  const { state } = snapshot;
+  const shown = projectAtSide
+    ? sidebarShown(state, window, projectAtSide.isOpen(), projectSide)
+    : sidebarShown(state, window, tools && state.tools);
+  putSidebar(!shown);
 }
 
 export function showSidebar() {
-  updateLayout((state, window) => withSidebar(state, true, window));
+  putSidebar(true);
 }
 
 export function closeSidebarOver() {

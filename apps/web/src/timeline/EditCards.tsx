@@ -3,6 +3,7 @@ import { showInChanges } from "../changes";
 import { plainText } from "../git/paths";
 import { Fragment, memo, useState } from "react";
 import { DiffView, lineCounts, type FileChange } from "../diff";
+import { useToolsPaneBeside } from "../shell";
 import { IconButton } from "../ui/IconButton";
 import { useKeepInPlace } from "../ui/keep-in-place";
 import { Revealed } from "../ui/Revealed";
@@ -224,6 +225,7 @@ export function FileActivity({
 }
 
 function ShowInChanges({ path }: { path: string }) {
+  if (!useToolsPaneBeside()) return null;
   return (
     <IconButton
       label={"Show " + plainText(path) + " in Changes"}

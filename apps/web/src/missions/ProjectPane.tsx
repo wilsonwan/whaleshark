@@ -1,0 +1,331 @@
+import {
+  Maximize2,
+  MessagesSquare,
+  Minimize2,
+  Plus,
+  Scale,
+  ScrollText,
+  type LucideIcon,
+} from "lucide-react";
+import { memo, useCallback, useLayoutEffect, useRef, type ReactNode } from "react";
+import type { View } from "../history";
+import { changeProjectPane, coverChat, uncoverChat, type ProjectPaneChoice } from "../layout";
+import { useSource } from "../sessions";
+import { Button } from "../ui/Button";
+import { IconButton } from "../ui/IconButton";
+import { Mark } from "../ui/Mark";
+import { Menu, MenuItem } from "../ui/Menu";
+import { Tabs, type TabItem } from "../ui/Tabs";
+import { beginMessage, openById } from "./act";
+import { Decisions } from "./Decisions";
+import { Goal, GoalCard } from "./Goal";
+import { NeedsYou } from "./NeedsYou";
+import { Rules } from "./Rules";
+import type { MissionDetail } from "../sessions";
+import { ThreadList } from "./ThreadList";
+import {
+  useMission,
+  useSessionsOf,
+  useThreads,
+  useWaitingAwayOf,
+  type ShownMission,
+  type WaitingSession,
+} from "./use";
+
+type Tab = "threads" | "rules" | "decisions";
+
+interface Read {
+  shown: ShownMission;
+  detail: MissionDetail;
+  sessions: ReturnType<typeof useSessionsOf>;
+  away: readonly WaitingSession[];
+  disabled: boolean;
+  /** Begins a message to the coordinator, while it can get one. */
+  write: ((text: string) => void) | undefined;
+}
+
+interface PaneTab {
+  value: Tab;
+  label: string;
+  Icon: LucideIcon;
+  /** Whether it is there without being opened by hand. */
+  isThere: (shown: ShownMission) => boolean;
+  /** What is counted on it. `name` says the number in words. */
+  count?: (
+    shown: ShownMission,
+    away: number,
+  ) => { count: number; tone: "asks" | "accent"; name: string };
+  Panel: (read: Read) => ReactNode;
+}
+
+const paneTabs: readonly PaneTab[] = [
+  {
+    value: "threads",
+    label: "Threads",
+    Icon: MessagesSquare,
+    isThere: () => true,
+    count: ({ row }, away) => {
+      const count = row.data.needsYou + away;
+      return { count, tone: "asks", name: `Threads, ${count} for you` };
+    },
+    Panel: Threads,
+  },
+  {
+    value: "rules",
+    label: "Rules",
+    Icon: ScrollText,
+    isThere: () => true,
+    Panel: ({ shown: { store, offline }, detail, disabled }) => (
+      <>
+        {!hasCard(detail) && <Goal goal={detail.mission.goal} />}
+        <Rules store={store} detail={detail} offline={offline} disabled={disabled} />
+      </>
+    ),
+  },
+  {
+    value: "decisions",
+    label: "Decisions",
+    Icon: Scale,
+    isThere: ({ row, detail }) => row.data.newDecisions > 0 || !!detail?.decisions.length,
+    count: ({ row }) => {
+      const count = row.data.newDecisions;
+      return { count, tone: "accent", name: `Decisions, ${count} new` };
+    },
+    Panel: ({ shown: { store }, detail, disabled, write }) => (
+      <Decisions
+        store={store}
+        detail={detail}
+        disabled={disabled}
+        onChange={write && (({ what }) => write(`About your decision “${what}”: `))}
+      />
+    ),
+  },
+];
+
+const hasCard = ({ mission }: MissionDetail) => !mission.endless || mission.reached !== null;
+
+const countColors = { asks: "text-highlight-icon", accent: "text-working" };
+
+/** How wide the pane must be for the tabs beside the buttons, and for their icons too. */
+const barLooks = {
+  browser: {
+    bar: "@max-[26rem]:flex-wrap @max-[26rem]:py-2 @max-[26rem]:[&>[data-tab-bar]]:order-last @max-[26rem]:[&>[data-tab-bar]]:basis-full",
+    icon: "@max-[30rem]:hidden",
+  },
+  desktop: {
+    bar: "@max-[32rem]:flex-wrap @max-[32rem]:py-2 @max-[32rem]:[&>[data-tab-bar]]:order-last @max-[32rem]:[&>[data-tab-bar]]:basis-full",
+    icon: "@max-[36rem]:hidden",
+  },
+};
+
+export interface ProjectPaneProps {
+  view: Extract<View, { kind: "mission" }>;
+  /** The key under which the choices for it are kept. */
+  project: string;
+  tab: ProjectPaneChoice["tab"];
+  added: ProjectPaneChoice["added"];
+  /** Whether it stands in the place of the chat. */
+  covers: boolean;
+  /** Whether the window has room for it beside the chat. */
+  hasRoom: boolean;
+  desktop: boolean;
+  /** Shown in front of the tabs. */
+  start: ReactNode;
+  /** The window's own controls, at the end of the bar. */
+  controls: ReactNode;
+}
+
+/** What stands beside the chat of a project: how the work stands, its rules and its decisions. */
+export const ProjectPane = memo(function ProjectPane({
+  view,
+  project,
+  tab,
+  added,
+  covers,
+  hasRoom,
+  desktop,
+  start,
+  controls,
+}: ProjectPaneProps) {
+  const pane = useRef<HTMLDivElement>(null);
+  const shown = useMission(view.id);
+  const sessions = useSessionsOf(view.machine);
+  const away = useWaitingAwayOf(view.machine, view.id);
+  if (!shown) return null;
+  const isThere = (entry: PaneTab) => entry.isThere(shown);
+  const isUnread = (entry: PaneTab) => !shown.detail && entry.value === tab;
+  const open = paneTabs.filter(
+    (entry) => isThere(entry) || isUnread(entry) || added.includes(entry.value),
+  );
+  const closed = paneTabs.filter((entry) => !open.includes(entry));
+  const selected = open.find((entry) => entry.value === tab) ?? open[0]!;
+  const choose = (next: Tab) => changeProjectPane(project, { tab: next });
+  const chooseWithFocus = (change: Partial<ProjectPaneChoice>) => {
+    changeProjectPane(project, change);
+    requestAnimationFrame(() =>
+      pane.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus(),
+    );
+  };
+  const body = (Panel: PaneTab["Panel"]) => {
+    const { detail, store, row, failure, offline } = shown;
+    if (detail) {
+      const { session, archivedAt } = detail.mission;
+      return (
+        <Loaded
+          {...{ shown, detail, sessions, away, Panel }}
+          disabled={offline || archivedAt !== null}
+          session={session}
+        />
+      );
+    }
+    return failure ? (
+      <div role="alert" className="flex flex-col items-start gap-2 text-small">
+        {failure}
+        <Button size="small" onClick={() => store.retry(row.id)}>
+          Try again
+        </Button>
+      </div>
+    ) : (
+      <p className="text-small text-muted">{offline ? "Disconnected." : "Loading…"}</p>
+    );
+  };
+  const look = barLooks[desktop ? "desktop" : "browser"];
+  const items = open.map((entry): TabItem<Tab> => {
+    const { value, label, Icon, Panel } = entry;
+    const counted = entry.count?.(shown, away.length);
+    const isEmpty = !isThere(entry) && added.includes(value);
+    return {
+      value,
+      icon: <Icon aria-hidden className={look.icon} />,
+      label: (
+        <>
+          {label}
+          {!!counted?.count && (
+            <>
+              <span className={`${countColors[counted.tone]} @max-[20rem]:hidden`}>
+                {" "}
+                {counted.count}
+              </span>
+              <Mark tone={counted.tone} className="ml-1.5 hidden @max-[20rem]:inline-block" />
+            </>
+          )}
+        </>
+      ),
+      name: counted?.count ? counted.name : label,
+      ...(isEmpty && {
+        close: {
+          label: `Close ${label}`,
+          onClose: () =>
+            chooseWithFocus({
+              added: added.filter((name) => name !== value),
+              ...(value === selected.value && { tab: "threads" }),
+            }),
+        },
+      }),
+      panel: <Page key={value}>{body(Panel)}</Page>,
+    };
+  });
+  return (
+    <div ref={pane} className="@container flex min-h-0 flex-1 flex-col">
+      <Tabs
+        aria-label="Project"
+        tabs={items}
+        value={selected.value}
+        onValueChange={choose}
+        className="min-h-0 flex-1 gap-0! [&>[role=tabpanel]]:flex [&>[role=tabpanel]]:min-h-0 [&>[role=tabpanel]]:flex-1 [&>[role=tabpanel]]:flex-col"
+        bar={{
+          drags: desktop,
+          className: `min-h-(--bar-height) gap-y-0 px-(--bar-inset) ${look.bar}`,
+          start,
+          beside: closed.length > 0 && (
+            <Menu
+              finalFocus={() => false}
+              trigger={<IconButton label="Open a tab" icon={<Plus />} className="shrink-0" />}
+            >
+              {closed.map(({ value, label, Icon }) => (
+                <MenuItem
+                  key={value}
+                  icon={<Icon aria-hidden />}
+                  onClick={() => chooseWithFocus({ tab: value, added: [...added, value] })}
+                >
+                  {label}
+                </MenuItem>
+              ))}
+            </Menu>
+          ),
+          end: (
+            <div className="ml-auto flex shrink-0 items-center gap-1">
+              {hasRoom && (
+                <IconButton
+                  label={covers ? "Show the chat" : "Make wide"}
+                  icon={covers ? <Minimize2 /> : <Maximize2 />}
+                  shortcut={covers ? "Esc" : undefined}
+                  onClick={() => (covers ? uncoverChat() : coverChat(project))}
+                />
+              )}
+              {controls}
+            </div>
+          ),
+        }}
+      />
+    </div>
+  );
+});
+
+function Loaded({
+  Panel,
+  session,
+  ...read
+}: Omit<Read, "write"> & { Panel: PaneTab["Panel"]; session: string | null }) {
+  const source = useSource();
+  const write =
+    session === null || read.disabled
+      ? undefined
+      : (text: string) => {
+          uncoverChat();
+          beginMessage(source, read.sessions.whole(session), text);
+        };
+  return <Panel {...read} write={write} />;
+}
+
+function Threads({ shown: { store, row }, detail, sessions, away, disabled, write }: Read) {
+  const source = useSource();
+  const { machine, whole } = sessions;
+  const open = useCallback((session: string) => openById(source, whole(session)), [source, whole]);
+  return (
+    <>
+      {hasCard(detail) && <GoalCard mission={detail.mission} data={row.data} write={write} />}
+      <NeedsYou
+        store={store}
+        detail={detail}
+        sessions={sessions}
+        away={away}
+        disabled={disabled}
+        toChat={uncoverChat}
+      />
+      <ThreadList threads={useThreads(detail, machine)} onOpen={open} />
+    </>
+  );
+}
+
+function Page({ children }: { children: ReactNode }) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const top = useRef(0);
+  // This runs again when a closed pane opens. Not every browser keeps the place of what was hidden.
+  useLayoutEffect(() => {
+    if (scroller.current) scroller.current.scrollTop = top.current;
+  }, []);
+  return (
+    <div
+      ref={scroller}
+      className="min-h-0 flex-1 overflow-y-auto"
+      onScroll={(event) => {
+        top.current = event.currentTarget.scrollTop;
+      }}
+    >
+      <div className="mx-auto flex w-full max-w-[48rem] min-w-0 flex-col gap-5 px-4 pt-2 pb-5">
+        {children}
+      </div>
+    </div>
+  );
+}

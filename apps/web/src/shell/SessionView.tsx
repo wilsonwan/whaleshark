@@ -22,6 +22,7 @@ import {
 } from "../sessions";
 import { Timeline, type TimelineHandle } from "../timeline/Timeline";
 import { SummaryPage } from "../session-summary";
+import { ToolsPaneBeside } from "./tools-tab";
 
 const announcementsKept = 3;
 
@@ -40,19 +41,21 @@ function useRequestArrivals(session: Session) {
   return said;
 }
 
-/**
- * The conversation of a session. Several may be on one page, each of another session.
- * `coordinates` says that it is the chat with the coordinator of a project.
- */
+interface SessionViewProps {
+  session: Session;
+  visible: boolean;
+  /** Whether it is the chat with the coordinator of a project. */
+  coordinates?: boolean;
+  inPlaceOfComposer?: ReactNode;
+}
+
+/** The conversation of a session. Several may be on one page, each of another session. */
 export const SessionView = memo(function SessionView({
   session,
   visible,
   coordinates = false,
-}: {
-  session: Session;
-  visible: boolean;
-  coordinates?: boolean;
-}) {
+  inPlaceOfComposer,
+}: SessionViewProps) {
   const source = useSource();
   const { machine, id } = session;
   const key = source.forMachine ? id : machine + "/" + id;
@@ -68,14 +71,21 @@ export const SessionView = memo(function SessionView({
         >
           <QuickReplies key={id} session={id}>
             <ConversationSession.Provider value={id}>
-              <div
-                data-conversation={id}
-                className="contents"
-                onFocusCapture={use}
-                onPointerDownCapture={use}
-              >
-                <Conversation session={session} coordinates={coordinates} visible={visible} />
-              </div>
+              <ToolsPaneBeside.Provider value={!coordinates}>
+                <div
+                  data-conversation={id}
+                  className="contents"
+                  onFocusCapture={use}
+                  onPointerDownCapture={use}
+                >
+                  <Conversation
+                    session={session}
+                    coordinates={coordinates}
+                    visible={visible}
+                    inPlaceOfComposer={inPlaceOfComposer}
+                  />
+                </div>
+              </ToolsPaneBeside.Provider>
             </ConversationSession.Provider>
           </QuickReplies>
         </ConversationSchedules.Provider>
@@ -96,11 +106,9 @@ function Conversation({
   session,
   coordinates,
   visible,
-}: {
-  session: Session;
-  coordinates: boolean;
-  visible: boolean;
-}) {
+  inPlaceOfComposer,
+}: Required<Omit<SessionViewProps, "inPlaceOfComposer">> &
+  Pick<SessionViewProps, "inPlaceOfComposer">) {
   const conversing = useConversationSession() === session.id;
   const timeline = useRef<TimelineHandle>(null);
   const said = useRequestArrivals(session);
@@ -118,29 +126,37 @@ function Conversation({
           session={session}
           handle={timeline}
           foldsEarlier={coordinates}
+          keepsPlace={coordinates}
           visible={visible}
         />
         <div className="flex max-h-(--composer-height) [--composer-height:45cqh] shrink-0 flex-col-reverse overflow-y-auto [scrollbar-gutter:stable_both-edges]">
           <div data-column className={`${composerColumn} flex flex-col pb-2`}>
             <NextPill session={session} />
-            <Fragment key={session.id}>
-              <MoveStatus session={session}>
-                {(dismiss) => (
-                  <Composer
-                    session={session}
-                    to={coordinates ? "the coordinator" : undefined}
-                    onSent={() => {
-                      dismiss();
-                      timeline.current?.followEnd();
-                    }}
-                  >
-                    <WorktreeNotice session={session} />
-                    <CopyNotice session={session.id} />
-                    {conversing ? null : <PlayerBar session={session.id} />}
-                  </Composer>
-                )}
-              </MoveStatus>
-            </Fragment>
+            {inPlaceOfComposer ? (
+              <>
+                {conversing ? null : <PlayerBar session={session.id} />}
+                {inPlaceOfComposer}
+              </>
+            ) : (
+              <Fragment key={session.id}>
+                <MoveStatus session={session}>
+                  {(dismiss) => (
+                    <Composer
+                      session={session}
+                      to={coordinates ? "the coordinator" : undefined}
+                      onSent={() => {
+                        dismiss();
+                        timeline.current?.followEnd();
+                      }}
+                    >
+                      <WorktreeNotice session={session} />
+                      <CopyNotice session={session.id} />
+                      {conversing ? null : <PlayerBar session={session.id} />}
+                    </Composer>
+                  )}
+                </MoveStatus>
+              </Fragment>
+            )}
           </div>
         </div>
         <div aria-live="polite" className="sr-only">

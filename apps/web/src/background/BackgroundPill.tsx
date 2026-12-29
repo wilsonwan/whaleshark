@@ -10,6 +10,7 @@ import {
   type Outcome,
   type Session,
 } from "../sessions";
+import { useToolsPaneBeside } from "../shell";
 import { openTask, showTask, useDescendants } from "../subagents";
 import {
   StopSubagent,
@@ -152,6 +153,7 @@ function BackgroundList({
   const now = useNow();
   const ports = usePorts(session, rows);
   const browse = useOpenAddress(session);
+  const beside = useToolsPaneBeside();
   const opening = useRef<AbortController | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => () => opening.current?.abort(), [session.id]);
@@ -185,6 +187,8 @@ function BackgroundList({
   function openOf(row: BackgroundRow) {
     const item = row.kind === "task" ? row.item.id : row.kind === "entry" && row.entry.item;
     if (row.kind !== "session" && !item) return;
+    const itsSession = row.kind === "task" && sessionOn(source.getState(), row.item.on).session;
+    if (row.kind !== "session" && !itsSession && !beside) return;
     return () => {
       onLeave();
       if (row.kind === "session") openSession(source, row.session);

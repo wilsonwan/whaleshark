@@ -180,3 +180,31 @@ export function useShownWork(
   }, [source, session, item]);
   return found?.id === item ? found : undefined;
 }
+
+/** Whether the computer whose source is in use has the mission. */
+export function useHasMission(id: string | null): boolean {
+  const store = useSource().missions;
+  const has = () => id !== null && !!store?.snapshot().rows.has(id);
+  return useSyncExternalStore(store?.subscribe ?? nothing, has, has);
+}
+
+/**
+ * What waits in a mission: how much for the person, and whether something is new. In an archived
+ * mission nothing is, because nothing there can be marked as seen.
+ */
+export function useWaitsInMission(machine: string, id: string) {
+  const shown = useMission(id);
+  const away = useWaitingAwayOf(machine, id);
+  const whole = useWhole(machine);
+  const sessions = useSourceState()?.sessions;
+  const data = shown?.row.data;
+  const parts = shown?.detail?.parts;
+  const hasUnread = useMemo(() => {
+    const threads = new Set(parts?.flatMap(({ session }) => (session ? [whole(session)] : [])));
+    return !!sessions?.some((row) => row.unread && row.archivedAt === null && threads.has(row.id));
+  }, [parts, sessions, whole]);
+  return {
+    forPerson: (data?.needsYou ?? 0) + away.length,
+    hasNews: data?.archivedAt === null && (hasUnread || data.newDecisions > 0),
+  };
+}

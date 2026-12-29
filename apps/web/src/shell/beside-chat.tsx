@@ -75,9 +75,9 @@ export function ProjectWithSecond({
   return (
     <Project
       view={view}
-      chat={(coordinator, shown) => (
+      chat={(coordinator, inPlaceOfComposer) => (
         <>
-          {hasChat && chat(coordinator, shown)}
+          {hasChat && chat(coordinator, inPlaceOfComposer)}
           {session !== null && <Second id={session} visible={visible} />}
         </>
       )}

@@ -126,7 +126,7 @@ describe("the conversation that a command acts on", () => {
     }
   });
 
-  test("keeps its place while the focus is in a menu it opened, the palette or the overview", async () => {
+  test("keeps its place while the focus is in a menu it opened, the palette or the project pane", async () => {
     const { user } = await open();
     use("laptop");
     await user.click(screen.getByRole("button", { name: "Second menu" }));
@@ -161,12 +161,12 @@ describe("the conversation that a command acts on", () => {
     expect(current()).toBe("laptop");
   });
 
-  test("is none while the overview covers the only chat", async () => {
-    const { user } = await open(null, { width: 760 });
+  test("is none while the project pane covers the only chat", async () => {
+    const { user } = await open(null, { width: 600 });
     expect(current()).toBe("chat");
-    await user.click(screen.getByRole("button", { name: /^Overview/ }));
+    await user.click(screen.getByRole("button", { name: /^Project pane/ }));
     expect(current()).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Chat" }));
+    await user.click(screen.getByRole("button", { name: "Show the chat" }));
     expect(current()).toBe("chat");
   });
 

@@ -225,7 +225,7 @@ export function MenuGroup({ label, children }: { label: string; children: ReactN
 }
 
 export function MenuSeparator() {
-  return <BaseMenu.Separator className="mx-2.5 my-1 h-px bg-line" />;
+  return <BaseMenu.Separator className="mx-2.5 my-1 h-px bg-line first:hidden" />;
 }
 
 export function MenuSubmenu({

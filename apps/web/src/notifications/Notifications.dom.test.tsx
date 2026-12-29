@@ -1282,17 +1282,17 @@ async function projectAsking(count = 3) {
   return { fake, shown, click, focus, mission, missionId };
 }
 
-test("a project question alerts while Overview hides the chat", async () => {
+test("a project question alerts while the project pane hides the chat", async () => {
   const { fake, shown, focus, missionId } = await projectAsking();
   act(() => {
     setWindowSize(480);
     showView({ kind: "mission", machine: "local", id: missionId });
   });
   focus(true);
-  fireEvent.click(screen.getByRole("button", { name: /^Overview/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Project pane/ }));
   send(fake, { ...waiting, request: { id: "ask", kind: "question" } });
   expect(shown.show).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ key }));
-  fireEvent.click(screen.getByRole("button", { name: "Chat" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show the chat" }));
   expect(shown.close).toHaveBeenCalledExactlyOnceWith(key);
 });
 

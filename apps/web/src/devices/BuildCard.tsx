@@ -1,7 +1,7 @@
 import { useContext, useEffect, useState } from "react";
 import { type BuildItem, buildsFeature, type Device, type DeviceList } from "@whaleshark/protocol";
 import { ChevronDown, LoaderCircle, Package, Smartphone, Tablet } from "lucide-react";
-import { showToolsTab } from "../shell";
+import { showToolsTab, useToolsPaneBeside } from "../shell";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { Menu, MenuItem } from "../ui/Menu";
@@ -60,7 +60,8 @@ const canOpen = (list: DeviceList) => (device: Device) =>
 /** A build that the agent offers at `time`, with what it takes to try it. */
 export function BuildCard({ item, time }: { item: BuildItem; time: string }) {
   const session = useContext(DevicesSession);
-  const port = useDevicePort(buildsFeature, item.state === "ready");
+  const beside = useToolsPaneBeside();
+  const port = useDevicePort(buildsFeature, item.state === "ready" && beside);
   const list = useDevices(port);
   const [isAsking, setAsking] = useState(false);
   const latest = useBuildChoice(session, item.build);
