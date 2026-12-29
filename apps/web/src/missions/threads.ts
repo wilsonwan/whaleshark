@@ -61,6 +61,8 @@ export interface GivenThreads {
   sessions: readonly Session[] | undefined;
   /** Gives the id in `sessions` of a session of the project's computer. */
   whole: (id: string) => string;
+  /** The sessions that a pause cut off and that did nothing since. */
+  cutOff?: readonly string[];
   /** What the server says of the threads, by their ids. It wins over everything else. */
   named?: ReadonlyMap<string, NamedThread>;
 }
@@ -145,6 +147,7 @@ interface Facts {
   coordinator: Session | undefined;
   isRead: boolean;
   isAway: boolean;
+  isCutOff?: boolean;
 }
 
 const looksAt = ({ kind }: MissionAsk) => kind === "look";
@@ -257,7 +260,8 @@ function requestLine(session: Session) {
 export const reasonOf = (part: MissionPart | undefined) =>
   part?.note || firstLine(part?.detail ?? "");
 
-function lineOf(state: ThreadState, { part, session, members, asked }: Facts, about = "") {
+function lineOf(state: ThreadState, facts: Facts, about = "") {
+  const { part, session, members, asked, isCutOff } = facts;
   if (state === "resolved" || state === "archived") return "";
   if (state === "queued") return "Starts when there is room";
   if (state === "suggested") return about || reasonOf(part);
@@ -266,6 +270,7 @@ function lineOf(state: ThreadState, { part, session, members, asked }: Facts, ab
   const pull = openPull(part) ?? landingPull(session);
   return (
     asked[0]?.text ||
+    (isCutOff && !(session && failed(session)) && "Stopped by the pause") ||
     (session && wordsOf(session)?.text) ||
     part?.note ||
     (pull && `Pull request #${pull.number}`) ||
@@ -325,7 +330,7 @@ const same = (a: Thread, b: Thread) =>
  * is the same object, and the whole list is when nothing changed.
  */
 export function threadsOf(given: GivenThreads, before: readonly Thread[] = []): readonly Thread[] {
-  const { mission, parts, sessions, machine, whole, named } = given;
+  const { mission, parts, sessions, machine, whole, named, cutOff } = given;
   const rows = sessions ?? none;
   const { directory } = families(rows);
   const members = membersIn(rows);
@@ -363,6 +368,7 @@ export function threadsOf(given: GivenThreads, before: readonly Thread[] = []): 
       coordinator,
       isRead: sessions !== undefined,
       isAway: mission.archivedAt !== null,
+      isCutOff: opens !== null && cutOff?.includes(opens),
     };
     const state = own ? knownState(own.state) : stateOf(facts);
     const all = session ? [session, ...live] : live;

@@ -76,7 +76,8 @@ export type TurnEnd = ItemFields & { kind: "turn-end" } & (
         /** Why it failed, in one plain sentence. */
         why?: string;
       }
-    | { outcome: Exclude<TurnOutcome, "failed">; error?: never }
+    | { outcome: "stopped"; error?: never; stoppedBy?: "pause" }
+    | { outcome: "interrupted"; error?: never }
   );
 
 export const toolStatuses = ["running", "done", "failed", "declined", "cancelled"] as const;
@@ -222,8 +223,11 @@ export interface EditsPage extends TimelinePage {
 
 export const pageSize = 50;
 
-export const outcomeLabels: Record<TurnOutcome, string> = {
+const outcomeLabels: Record<TurnOutcome, string> = {
   stopped: "Stopped",
   interrupted: "Interrupted",
   failed: "Failed",
 };
+
+export const outcomeLabel = (end: TurnEnd): string =>
+  end.outcome === "stopped" && end.stoppedBy ? "Stopped by the pause" : outcomeLabels[end.outcome];

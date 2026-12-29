@@ -57,7 +57,9 @@ export function timelineItem(item: ServerItem): TimelineItem {
             ...(item.untrusted && { untrusted: item.untrusted }),
             ...(item.why && { why: item.why }),
           }
-        : { ...fields, kind: "turn-end", outcome: item.outcome };
+        : item.outcome === "stopped" && item.stoppedBy === "pause"
+          ? { ...fields, kind: "turn-end", outcome: "stopped", stoppedBy: "pause" }
+          : { ...fields, kind: "turn-end", outcome: item.outcome };
     case "request": {
       const details = requestDetails(item.details);
       if (!details) return { ...fields, kind: "unknown" };

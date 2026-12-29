@@ -72,6 +72,8 @@ const randomId = z.string().regex(/^[A-Za-z0-9_-]{22}$/);
 export const scheduleIdSchema = randomId;
 export const webhookIdSchema = randomId;
 /** An open word, or empty for none. Read one that you do not know as none. */
+/** The coordinator of a mission and one session for each of its parts. */
+export const maxMissionCutOff = 201;
 export const missionColorSchema = z.string().regex(/^[a-z-]{0,32}$/);
 export const runOutcomeSchema = z.enum([
   "starting",
@@ -842,6 +844,18 @@ export const entityKinds = {
        * It leaves `updatedAt` as it is. Absent from a server without `mission-library`.
        */
       library: z.object({ files: safeCount(), changedAt: safeCount() }).optional(),
+      /** Since when it is paused. Absent from an older server, as the two below. */
+      pausedAt: safeCount().nullable().optional(),
+      /**
+       * The sessions whose work a pause ended and that did nothing since: the coordinator first,
+       * then in the order of the plan. A change of it leaves `updatedAt` as it is.
+       */
+      cutOff: z.array(entityIdSchema).max(maxMissionCutOff).optional(),
+      /**
+       * How much news waits that the coordinator will not be told by itself. A change of it leaves
+       * `updatedAt` as it is.
+       */
+      newsWaiting: safeCount().optional(),
     }),
   },
   /**

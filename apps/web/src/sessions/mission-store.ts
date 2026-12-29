@@ -1,8 +1,10 @@
 import {
   missionIdSchema,
   missionEditsFeature,
+  missionLimitsFeature,
   missionLooksFeature,
   missionNamesFeature,
+  missionPauseFeature,
   missionsFeature,
   missionThreadEditsFeature,
   missionThreadNamesFeature,
@@ -46,6 +48,12 @@ const lost = "The connection was lost. Check before you try again.";
 
 export const tooOld = "The server on this connection is too old for projects.";
 
+const pauseMethods: ReadonlySet<MissionMethod> = new Set([
+  "missions.pause",
+  "missions.goOn",
+  "missions.tellNews",
+]);
+
 type Edits = NonNullable<Params<"missions.update">["ifUnchanged"]>;
 
 const comparable = (values: { [Key in keyof Edits]: unknown }, key: keyof Edits) =>
@@ -66,6 +74,8 @@ export function createMissions(request: Request) {
   let editsThreads = false;
   let namesThreads = false;
   let takesOnlyNames = false;
+  let hasPause = false;
+  let hasLimits = false;
   let generation = 0;
   const details = new Map<string, MissionDetail>();
   const failures = new Map<string, string>();
@@ -99,6 +109,8 @@ export function createMissions(request: Request) {
     hasThreads = hasFeature(status, missionThreadsFeature);
     hasUsage = hasFeature(status, missionUsageFeature);
     takesOnlyNames = hasFeature(status, missionNamesFeature);
+    hasPause = hasFeature(status, missionPauseFeature);
+    hasLimits = hasFeature(status, missionLimitsFeature);
     const looks = hasFeature(status, missionLooksFeature);
     const next =
       status.source === "sample"
@@ -182,7 +194,9 @@ export function createMissions(request: Request) {
       (method === "missions.changeThread" && !editsThreads) ||
       (method === "missions.create" &&
         !takesOnlyNames &&
-        isIncomplete(params as Params<"missions.create">))
+        isIncomplete(params as Params<"missions.create">)) ||
+      (pauseMethods.has(method) && !hasPause) ||
+      ("continueAfterLimit" in params && !hasLimits)
     )
       throw new MissionError(tooOld, "unknown_method");
     if (method === "missions.update") {

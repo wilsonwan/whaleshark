@@ -164,6 +164,8 @@ describe("compatibility", () => {
       "mission-notices",
       "mission-library",
       "mission-names",
+      "mission-pause",
+      "mission-limits",
       "mcp-apps",
       "mcp-edits",
       "start-anew",

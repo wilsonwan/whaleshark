@@ -70,6 +70,7 @@ interface Case {
   coordinator?: string | null;
   unread?: boolean;
   named?: GivenThreads["named"];
+  cutOff?: string[];
 }
 
 const given = ({ parts, sessions = [own()], asks = [], ...more }: Case): GivenThreads => ({
@@ -88,6 +89,7 @@ const given = ({ parts, sessions = [own()], asks = [], ...more }: Case): GivenTh
       ? sessions
       : [chat(), ...sessions],
   ...(more.named && { named: more.named }),
+  ...(more.cutOff && { cutOff: more.cutOff }),
 });
 const threadIn = (one: Case) => threadsOf(given(one))[0]!;
 
@@ -319,6 +321,21 @@ test("a row says the first thing there is to say", () => {
   const suggested = { session: null, detail: "\n Three pages.\nWith pictures." };
   expect(line({ parts: suggested })).toBe("Three pages.");
   expect(line({ parts: { ...suggested, ...note } })).toBe("Testing");
+});
+
+test("a row says that the pause cut its session off, after a question or a failure", () => {
+  const line = (one: Case) => threadIn({ cutOff: ["chat", "s"], ...one }).line;
+  const said = { line: { kind: "answer", text: "Half of it" } } as const;
+  const parts = { note: "Testing", ...pull("open") };
+  const stopped = own({ state: "stopped", ...said });
+  expect(line({ parts, sessions: [stopped] })).toBe("Stopped by the pause");
+  expect(line({ parts, sessions: [own(said)] })).toBe("Stopped by the pause");
+  expect(line({ parts, sessions: [stopped], cutOff: ["chat"] })).toBe("Half of it");
+  expect(line({ sessions: [stopped], asks: [ask()] })).toBe("Which colour?");
+  expect(line({ sessions: [needing("s", "approval", 1, inPart())] })).toBe("Approval");
+  const failure = own({ state: "error", line: { kind: "answer", text: "No room left" } });
+  expect(line({ sessions: [failure] })).toBe("No room left");
+  expect(line({ parts: { state: "done" }, sessions: [stopped] })).toBe("");
 });
 
 test("the secret that a subagent asks for stays hidden", () => {

@@ -44,6 +44,10 @@ export interface Definition {
   taught?: number;
   /** The message that brought them. */
   taughtIn?: string | undefined;
+  /** Since when it is paused. */
+  pausedAt?: number | null;
+  /** On when absent. */
+  continueAfterLimit?: boolean;
 }
 
 export interface StoredMission extends Definition {
@@ -618,6 +622,16 @@ export class MissionStore {
         `DELETE FROM mission_news WHERE mission=? AND session=? AND kind IN (${standKinds.map(() => "?").join(",")})`,
       )
       .run(mission, session, ...standKinds);
+  }
+
+  /** Takes back that sessions of a mission go on by themselves after a usage limit. */
+  cancelContinues(mission: string): void {
+    this.#db
+      .prepare(
+        `UPDATE sessions SET continue_at=NULL WHERE continue_at IS NOT NULL
+        AND id IN (SELECT session FROM mission_sessions WHERE mission=?)`,
+      )
+      .run(mission);
   }
 
   cancelReopening(mission: string): void {

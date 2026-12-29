@@ -127,8 +127,10 @@ internal fun ConversationItem(
             is ItemContent.TurnEnd if content.canRepeat -> failed(content)
             is ItemContent.TurnEnd -> {
                 val words =
-                    content.outcome.name.lowercase().replaceFirstChar(Char::uppercase) +
-                        (content.error?.let { "\n$it" } ?: "")
+                    if (content.byPause) STOPPED_BY_PAUSE
+                    else
+                        content.outcome.name.lowercase().replaceFirstChar(Char::uppercase) +
+                            (content.error?.let { "\n$it" } ?: "")
                 val failed = content.outcome == TurnOutcome.FAILED
                 Mark(
                     if (failed) LineIcons.circleAlert else LineIcons.circleStop,

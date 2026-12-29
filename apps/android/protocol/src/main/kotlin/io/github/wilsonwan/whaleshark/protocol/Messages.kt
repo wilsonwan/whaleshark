@@ -131,6 +131,7 @@ object ErrorCodes {
     const val TOO_MANY_UPLOADS = "too_many_uploads"
     const val STORAGE_FULL = "storage_full"
     const val TERMINAL_EXITED = "terminal_exited"
+    const val PROJECT_PAUSED = "project_paused"
 }
 
 object ByeReasons {

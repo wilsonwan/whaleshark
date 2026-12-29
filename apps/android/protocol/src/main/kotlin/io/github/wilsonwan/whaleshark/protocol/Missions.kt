@@ -23,6 +23,8 @@ const val MISSION_USAGE = "mission-usage"
 const val MISSION_THREAD_EDITS = "mission-thread-edits"
 const val MISSION_THREAD_ITEMS = "mission-thread-items"
 const val MISSION_NOTICES = "mission-notices"
+const val MISSION_PAUSE = "mission-pause"
+const val MISSION_LIMITS = "mission-limits"
 
 /** How much a mission notifies. */
 enum class MissionNotices(val wire: String) {
@@ -49,6 +51,7 @@ object MissionLimits {
     const val FOLDERS = 20
     const val SESSIONS = 16
     const val PARTS = 200
+    const val CUT_OFF = 201
     const val PART_TITLE = 200
     const val DETAIL = 4_000
     const val NOTE = 100
@@ -179,6 +182,13 @@ data class Mission(
     /** Null for a mission whose coordinator began at once, or that is older. */
     val opening: MissionOpening? = null,
     val color: MissionColor? = null,
+    /** Since when it is paused, or null, also from a server without [MISSION_PAUSE]. */
+    val pausedAt: Long? = null,
+    /**
+     * Whether its sessions go on by themselves after a usage limit. Null from a server without
+     * [MISSION_LIMITS].
+     */
+    val continueAfterLimit: Boolean? = null,
 )
 
 /** A state this version does not know is read as [NEXT]. */
@@ -337,6 +347,12 @@ internal fun readMissionData(f: Fields) =
         f.nullable("archivedAt", ::readCount),
         f.notices(),
         f.missionColor(),
+        f.nullable("pausedAt", ::readCount),
+        f.optional("cutOff") { _, _ ->
+                f.texts("cutOff", MissionLimits.CUT_OFF, Limits.MAX_ENTITY_ID_LENGTH)
+            }
+            .orEmpty(),
+        f.optional("newsWaiting", ::readCount) ?: 0,
     )
 
 internal fun readMissionThread(f: Fields): EntityData.MissionThread {
@@ -405,6 +421,8 @@ private fun readMission(f: Fields) =
         f.standIn(),
         f.opening(),
         f.missionColor(),
+        f.nullable("pausedAt", ::readCount),
+        f.optional("continueAfterLimit") { _, _ -> f.boolean("continueAfterLimit") },
     )
 
 private fun readPart(f: Fields): MissionPart {
@@ -511,6 +529,9 @@ object Missions {
     private val using = SessionMethod("missions.usage", ::readUsage)
     private val changingThread = SessionMethod("missions.changeThread") { Unit }
     private val archiving = SessionMethod("missions.archive") { readMission(it.fields("mission")) }
+    private val pausing = SessionMethod("missions.pause") { readMission(it.fields("mission")) }
+    private val continuing = SessionMethod("missions.goOn") { Unit }
+    private val telling = SessionMethod("missions.tellNews") { Unit }
     private val answering = SessionMethod("missions.answer") { Unit }
     private val keeping = SessionMethod("missions.keepDecision") { Unit }
     private val seeing = SessionMethod("missions.seen") { Unit }
@@ -533,6 +554,9 @@ object Missions {
             using,
             changingThread,
             archiving,
+            pausing,
+            continuing,
+            telling,
             answering,
             keeping,
             seeing,
@@ -677,6 +701,28 @@ object Missions {
     /** Stops its sessions and puts it away with them, or brings it back. */
     fun archive(id: String, archived: Boolean) =
         SessionCall(archiving, call(id) { put("archived", archived) })
+
+    /**
+     * Stops its sessions and lets nothing start in it, or resumes it. Only for a server with
+     * [MISSION_PAUSE], as the two below.
+     */
+    fun pause(id: String, paused: Boolean) =
+        SessionCall(pausing, call(id) { put("paused", paused) })
+
+    /** Lets the [sessions] go on that a pause cut off, or all of them with null. */
+    fun goOn(id: String, sessions: List<String>? = null) =
+        SessionCall(
+            continuing,
+            call(id) {
+                if (sessions != null) {
+                    require(sessions.size in 1..MissionLimits.CUT_OFF)
+                    putJsonArray("sessions") { sessions.forEach { add(entityId(it)) } }
+                }
+            },
+        )
+
+    /** Tells the coordinator the news that waits now. */
+    fun tellNews(id: String) = SessionCall(telling, call(id))
 
     /** Closes the [ask]. The coordinator is told the answer, unless [text] is null. */
     fun answer(id: String, ask: String, text: String?) =

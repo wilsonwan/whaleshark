@@ -220,6 +220,7 @@ describe("client connection", () => {
           "mission-thread-items",
           "mission-thread-names",
           "mission-notices",
+          "mission-pause",
           "mcp-apps",
           "mcp-edits",
           "start-anew",

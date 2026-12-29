@@ -1,6 +1,6 @@
 import type { SessionSource } from "../sessions";
 import { emptyTimeline, mergeTimeline, type HeldTimeline } from "./merge";
-import { outcomeLabels, pageSize, type TimelineItem, type TimelinePage } from "./model";
+import { outcomeLabel, pageSize, type TimelineItem, type TimelinePage } from "./model";
 
 /*
   It subscribes to the live stream first and then fetches the newest page, unless the source still
@@ -66,7 +66,7 @@ function announcement(item: TimelineItem, previous?: TimelineItem) {
   ) {
     return `${item.author} replied`;
   } else if (item.kind === "turn-end" && !previous) {
-    return outcomeLabels[item.outcome];
+    return outcomeLabel(item);
   } else if (
     item.kind === "tool" &&
     item.tool.kind === "command" &&

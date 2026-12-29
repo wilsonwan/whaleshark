@@ -546,7 +546,10 @@ export class Settings {
     const write = () => {
       if (params.continueAfterLimit === false)
         this.#options.db.exec(
-          "UPDATE sessions SET continue_at = NULL WHERE continue_at IS NOT NULL",
+          `UPDATE sessions SET continue_at = NULL
+          WHERE continue_at IS NOT NULL AND id NOT IN (
+            SELECT s.session FROM mission_sessions s JOIN missions m ON m.id = s.mission
+            WHERE coalesce(json_extract(m.definition, '$.continueAfterLimit'), 1))`,
         );
       const upsert = this.#options.db.prepare(
         "INSERT INTO settings (name, value) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value",

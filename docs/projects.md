@@ -28,7 +28,9 @@ enough.
   and writes the decision down, asks before a release and before anything about money or your accounts,
   merges when the checks pass, and shows you what can be seen.
 
-Every session of a project uses your account with the agent, like a session you start yourself.
+Every session of a project uses your account with the agent, like a session you start yourself. When a
+usage limit stops one, it goes on by itself after the limit ends, also while **Continue when the limit
+resets** is off in the settings of the computer.
 
 ## Find a project
 

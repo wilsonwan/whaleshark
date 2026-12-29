@@ -27,6 +27,8 @@ export interface MockMission {
   resolvedByPerson?: readonly string[];
   /** Names the threads as a server does that knows them, each with what differs from its part. */
   named?: Readonly<Record<string, Partial<MissionThread>>>;
+  cutOff?: string[];
+  newsWaiting?: number;
 }
 
 const plannedParts = ({ parts = [], turnedDown = {} }: MockMission) =>
@@ -190,6 +192,13 @@ export function mockMissions(given: readonly MockMission[] = []) {
           change(one, isOpening ? { state: "working", reached: null } : {}, more);
         return { outcome: "result", connection: 0, result: {} as Result<M> };
       }
+      const isRefused = method === "missions.goOn" || method === "missions.tellNews";
+      if (isRefused && held.get((params as { id: string }).id)?.mission.pausedAt)
+        return {
+          outcome: "error",
+          code: "project_paused",
+          message: "This project is paused. Resume it to go on.",
+        };
       const value = answer(method, params);
       return value
         ? { outcome: "result", connection: 0, result: value as Result<M> }
@@ -225,6 +234,9 @@ export function mockMissions(given: readonly MockMission[] = []) {
           createdAt,
           updatedAt,
           archivedAt,
+          pausedAt: one.mission.pausedAt ?? null,
+          cutOff: archivedAt === null ? (one.cutOff ?? []) : [],
+          newsWaiting: archivedAt === null ? (one.newsWaiting ?? 0) : 0,
         },
       },
       ...(one.named ? (one.parts ?? []) : []).map((part) => ({
@@ -301,6 +313,20 @@ export function mockMissions(given: readonly MockMission[] = []) {
         const { archived } = params as Params<"missions.archive">;
         return change(one, { archivedAt: archived ? now() : null });
       }
+      case "missions.pause": {
+        const { paused } = params as Params<"missions.pause">;
+        if (paused === !!one.mission.pausedAt) return { mission: one.mission };
+        return change(one, { pausedAt: paused ? now() : null });
+      }
+      case "missions.goOn": {
+        const { sessions } = params as Params<"missions.goOn">;
+        const cutOff = one.cutOff?.filter((id) => sessions && !sessions.includes(id));
+        publish({ ...one, cutOff });
+        return {};
+      }
+      case "missions.tellNews":
+        publish({ ...one, newsWaiting: 0 });
+        return {};
       case "missions.answer": {
         const { ask } = params as Params<"missions.answer">;
         const asks = one.asks?.filter(({ id }) => id !== ask);

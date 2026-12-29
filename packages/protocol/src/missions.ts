@@ -6,6 +6,7 @@ import {
   entityIdSchema,
   linkWordSchema,
   missionColorSchema,
+  maxMissionCutOff,
   missionIdSchema,
   missionNoticesSchema,
   missionThreadSchema,
@@ -45,6 +46,8 @@ export const missionNoticeLevels = [
 export type MissionNoticeLevel = (typeof missionNoticeLevels)[number];
 export const defaultMissionNotices = "coordinator-and-needs-you";
 export const missionLibraryFeature = "mission-library";
+export const missionPauseFeature = "mission-pause";
+export const missionLimitsFeature = "mission-limits";
 
 /** An app that announces it shows something useful in a mission whose coordinator is silent. */
 export const missionNamesFeature = "mission-names";
@@ -57,6 +60,8 @@ export const missionLimits = {
   folders: 20,
   sessions: 16,
   parts: 200,
+  /** The coordinator and one session for each part. */
+  cutOff: maxMissionCutOff,
   /** The most threads of one page. */
   threads: 100,
   /** The most threads and models of a report about usage. */
@@ -197,6 +202,13 @@ export const missionSchema = definition.extend({
   createdAt: safeCount(),
   updatedAt: safeCount(),
   archivedAt: safeCount().nullable(),
+  /** Since when it is paused. Absent from a server without `mission-pause`. */
+  pausedAt: safeCount().nullable().optional(),
+  /**
+   * Whether its sessions go on by themselves after a usage limit. Absent from a server without
+   * `mission-limits`.
+   */
+  continueAfterLimit: z.boolean().optional(),
 });
 export type Mission = z.output<typeof missionSchema>;
 
@@ -333,7 +345,7 @@ const missionUsageFigures = usageFiguresSchema.extend({
 });
 const edits = definition
   .omit({ coordinator: true })
-  .extend({ notify: z.enum(missionNoticeLevels) })
+  .extend({ notify: z.enum(missionNoticeLevels), continueAfterLimit: z.boolean() })
   .partial();
 
 export const missionMethods = {
@@ -455,6 +467,17 @@ export const missionMethods = {
   },
   /** Stops its sessions and puts it away with them, or brings it back. Nothing is deleted. */
   "missions.archive": { params: one.extend({ archived: z.boolean() }), result },
+  /** Pauses a mission or lets it go on. What is already so succeeds and changes nothing else. */
+  "missions.pause": { params: one.extend({ paused: z.boolean() }), result },
+  /** Lets sessions go on that a pause cut off. All of them when `sessions` is left out. */
+  "missions.goOn": {
+    params: one.extend({
+      sessions: z.array(entityIdSchema).min(1).max(missionLimits.cutOff).optional(),
+    }),
+    result: z.object({}),
+  },
+  /** Tells the coordinator the news that waits, also when the person stopped it. */
+  "missions.tellNews": { params: one, result: z.object({}) },
   /** Closes something the coordinator asked, and tells it the answer. Without a text it only closes. */
   "missions.answer": {
     params: one.extend({
