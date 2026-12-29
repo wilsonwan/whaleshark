@@ -8034,6 +8034,14 @@ export class Sessions implements ToolSessions {
     }
   }
 
+  /** Withdraws what one session suggests now. Its next turn may suggest something again. */
+  withdrawSuggestion(session: string): void {
+    const live = this.#sessions.get(session);
+    if (!live) return;
+    if (live.turn) live.turn.suggestion = undefined;
+    this.#guard(() => this.#showSuggestion(live, undefined));
+  }
+
   #writeContext(live: Live): void {
     const held = live.unwrittenContext;
     if (held === undefined) return;

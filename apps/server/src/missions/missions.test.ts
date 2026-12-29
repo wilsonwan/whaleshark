@@ -4483,3 +4483,63 @@ test("a stored level of a later version works as the default and stays", async (
   await h.end(chief, "Hello.");
   expect(told()).toMatchObject([{ session: chief, cause: "finished" }]);
 });
+
+test("a question of a thread that ends takes the proposed reply of the coordinator with it", async () => {
+  const h = setup();
+  const { chief, session } = await oneThread(h);
+  const { session: child } = await h.result<{ session: { id: string } }>(
+    "subagent_start",
+    { text: "Review" },
+    session,
+  );
+  await settle();
+  const other = await begin(h, { title: "Another shop" });
+  const [part] = await addParts(h, other.chief, "Till");
+  const elsewhere = await launchPart(h, other.chief, part!);
+  await h.end(other.chief);
+  await h.end(chief);
+  const own = h.sessions.start({ project, agent: agent.agent }).session.id;
+  await h.ask("sessions.send", { session: own, text: "Hello" });
+  const propose = () => {
+    h.report(chief, { type: "prompt-suggestion", text: "Bowline, with a loop" });
+    expect(h.data(chief).suggestion).toBe("Bowline, with a loop");
+  };
+  const open = (asking: string, key: string, details: object) => {
+    h.report(asking, { type: "request", key, details } as AdapterEvent);
+    propose();
+    return h.data(asking).request!.id;
+  };
+  const answers = [{ chosen: [], written: "Blue" }];
+
+  for (const asking of [session, child.id])
+    for (const [key, given] of [
+      ["answered", answers],
+      ["dismissed", null],
+    ] as const) {
+      const request = open(asking, key, question);
+      const answer = { kind: "question", answers: given } as const;
+      await h.ask("sessions.answer", { session: asking, request, answer });
+      expect(h.data(chief).suggestion).toBeUndefined();
+    }
+  const cancelled = open(session, "cancelled", question);
+  h.report(session, { type: "request-withdrawn", key: "cancelled" });
+  expect(h.data(session).request?.id).not.toBe(cancelled);
+  expect(h.data(chief).suggestion).toBeUndefined();
+
+  const permission = open(session, "permission", approval);
+  await h.ask("sessions.answer", {
+    session,
+    request: permission,
+    answer: { kind: "approval", choice: "allow" },
+  });
+  expect(h.data(chief).suggestion).toBe("Bowline, with a loop");
+  for (const asking of [elsewhere, own]) {
+    const request = open(asking, "other", question);
+    await h.ask("sessions.answer", {
+      session: asking,
+      request,
+      answer: { kind: "question", answers },
+    });
+    expect(h.data(chief).suggestion).toBe("Bowline, with a loop");
+  }
+});

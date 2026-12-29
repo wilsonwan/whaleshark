@@ -623,7 +623,11 @@ export class Missions {
     if (!owner) return;
     const { data } = current;
     const { mission } = owner;
-    if (previous?.data.request?.id !== data.request?.id) this.#publish(mission);
+    const asked = previous?.data.request;
+    if (asked?.id !== data.request?.id) {
+      this.#publish(mission);
+      if (asked?.kind === "question" && owner.part !== null) this.#withdrawReply(mission);
+    }
     if (owner.session !== current.id) return;
     if (previous?.data.mode !== data.mode) this.#modeChanged(owner, data);
     this.#pauses.sessionChanged(mission, current.id, previous?.data);
@@ -640,6 +644,12 @@ export class Missions {
       return;
     }
     if (previous) this.#partChanged(owner, previous.data, data);
+  }
+
+  /** What the message box of the chat proposes may answer a question that has ended. */
+  #withdrawReply(mission: string): void {
+    const coordinator = this.#coordinator(mission)?.session;
+    if (coordinator !== undefined) this.#options.sessions.withdrawSuggestion(coordinator);
   }
 
   #partChanged(member: Member, before: Session, data: Session): void {
