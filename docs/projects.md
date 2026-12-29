@@ -365,6 +365,15 @@ the app starts. **Go back** from a session leads to where you opened it: the ove
 the search. To pin, rename or resolve a thread, swipe its row to the left or hold it. See
 [the menu of a thread](#the-menu-of-a-thread).
 
+On a tablet, or a phone that folds open, the overview can stand beside the chat. Press **Overview**
+above the chat to open it there, and again to close it, or press the cross in its corner. A thread
+that you press then opens in the place of the chat, and the overview stays with that thread marked.
+**Go back** leads from the thread to the chat. Your phone remembers for each project whether the
+overview is open. In a very wide window it is open at first. In a less wide one it takes the place of
+the list of projects, and **Show session list** brings the list back. When the window gets too
+small for both, such as after you fold the phone, you see the chat alone, and the overview comes back
+with the room for it.
+
 To find a thread by its name, press the magnifying glass above the list and type a part of the name. It
 also finds threads that are resolved or archived.
 

@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import android.Manifest
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
@@ -227,8 +228,11 @@ internal fun ShellScreen(shell: Shell) {
     val source = currentMachine?.sessions
     val fitsDevice by rememberUpdatedState(window.containerDpSize.fitsDeviceBeside())
     val deviceBeside = over == DEVICE && fitsDevice
+    val fitsOverview by rememberUpdatedState(window.containerDpSize.fitsOverviewBeside())
+    /** The project whose overview is on the screen beside a conversation. */
+    var overviewBeside by remember { mutableStateOf<String?>(null) }
     fun bare() =
-        (over == null || over == DEVICE && fitsDevice) &&
+        (over == null || over == DEVICE && fitsDevice || over == OVERVIEW && fitsOverview) &&
             place == Place.SESSIONS &&
             pages.isEmpty() &&
             !composing
@@ -241,7 +245,9 @@ internal fun ShellScreen(shell: Shell) {
     fun shownInProject() = inProject?.takeIf {
         it.routes.isNotEmpty() &&
             when (place) {
-                Place.SESSIONS -> over == OVERVIEW && !it.behind
+                Place.SESSIONS ->
+                    if (fitsOverview) it.mission == overviewBeside
+                    else over == OVERVIEW && !it.behind
                 Place.MISSIONS -> missions.showsOverview && missions.waiting == it.mission
                 else -> false
             }
@@ -250,17 +256,19 @@ internal fun ShellScreen(shell: Shell) {
         if (!seen || pages.isNotEmpty()) null
         else if (place == Place.AUTOMATIONS) automation?.takeIf { editing == null }
         else shownInProject()?.takeIf { it.form == null }?.page
-    val screen =
-        if (shownAutomation != null)
-            NoticeDestination(
-                shownAutomation.automationMachine(),
-                NoticeSubject(shownAutomation.automationId(), NoticeAbout.AUTOMATION),
-            )
-        else if (uncovered && currentMachine != null)
+    val automationScreen = shownAutomation?.let {
+        NoticeDestination(
+            it.automationMachine(),
+            NoticeSubject(it.automationId(), NoticeAbout.AUTOMATION),
+        )
+    }
+    val conversationScreen =
+        if (uncovered && currentMachine != null)
             session?.let { NoticeDestination(currentMachine.entry.id, it) }
         else null
     val chat = source?.cards?.chat?.takeIf { uncovered && it.chat == session }
-    val screens = setOfNotNull(screen) + chat?.requestsOnScreen().orEmpty()
+    val screens =
+        setOfNotNull(automationScreen, conversationScreen) + chat?.requestsOnScreen().orEmpty()
     DisposableEffect(watch, screens, chat) {
         watch?.screen(*screens.toTypedArray()) { chat?.brings(it) == true }
         onDispose { watch?.screen() }
@@ -297,6 +305,7 @@ internal fun ShellScreen(shell: Shell) {
         val shown = shownInProject()
         return when {
             pages.isNotEmpty() || composing -> null
+            place == Place.SESSIONS && id != null && overviewBeside != null -> OpenedOn.Session(id)
             shown != null -> OpenedOn.Automation(shown.mission.substringAfterLast('/'))
             place == Place.MISSIONS ->
                 missions.waiting
@@ -317,13 +326,17 @@ internal fun ShellScreen(shell: Shell) {
         val of = on.shownDirectory().missionOf(id) ?: return
         if (!of.isThread(id)) chatPlace = (on.place ?: on.reading)?.takeIf { it.session == id }
     }
-    fun openSession(machine: Machine, id: String) {
+    fun openFrom(on: OpenedOn?, machine: Machine, id: String) {
         val alreadyShown = selected == machine.entry.id && session == id && bare()
-        val on = pageOn(machine)
         threadFrom =
             machine.sessions?.shownDirectory()?.threadFrom(id, on, threadFrom) ?: ThreadFrom.CHAT
-        if (threadFrom == ThreadFrom.CHAT || on is OpenedOn.Overview) leaveProjectAutomation()
-        inProject = inProject?.copy(behind = true)
+        val of = machine.sessions?.shownDirectory()?.missionOf(id)
+        val overviewStays =
+            overviewBeside != null &&
+                overviewBeside == of?.let { "${machine.entry.id}/${it.mission}" }
+        if (!overviewStays && (threadFrom == ThreadFrom.CHAT || on is OpenedOn.Overview))
+            leaveProjectAutomation()
+        inProject = inProject?.copy(behind = !overviewStays || threadFrom == ThreadFrom.OVERVIEW)
         keepChatPlace()
         leaveLinks()
         fromAutomation = false
@@ -360,12 +373,16 @@ internal fun ShellScreen(shell: Shell) {
             }
         }
     }
+    fun openSession(machine: Machine, id: String) = openFrom(pageOn(machine), machine, id)
+    fun keepOverview(machine: Machine, mission: String, open: Boolean) =
+        machine.sessions?.overviews?.keep(machine.entry.id, mission, open)
     fun openMission(machine: Machine, id: String, page: String? = null) {
         val chat = machine.sessions?.shownDirectory()?.chatOf(id)
         if (chat != null) {
             openSession(machine, chat)
             missions.forget()
-            over = page
+            over = page.takeUnless { it == OVERVIEW && fitsOverview }
+            if (page == OVERVIEW && fitsOverview) keepOverview(machine, id, open = true)
         } else {
             session = null
             over = null
@@ -542,6 +559,7 @@ internal fun ShellScreen(shell: Shell) {
     fun leaveSession(machine: Machine?, of: MissionOf?, left: String) {
         val behind = inProject.takeIf { threadFrom == ThreadFrom.OVERVIEW }
         val home = behind?.mission?.substringBeforeLast('/')?.let(::machineOf)
+        if (fitsOverview && over == OVERVIEW) over = null
         when {
             behind != null && home != null -> {
                 openOverview(home, behind.mission.substringAfterLast('/'), OVERVIEW)
@@ -555,7 +573,7 @@ internal fun ShellScreen(shell: Shell) {
                 openOverview(
                     machine,
                     of.mission,
-                    OVERVIEW.takeIf { threadFrom == ThreadFrom.OVERVIEW },
+                    OVERVIEW.takeIf { threadFrom == ThreadFrom.OVERVIEW && !fitsOverview },
                 )
             else -> {
                 session = null
@@ -570,6 +588,43 @@ internal fun ShellScreen(shell: Shell) {
         if (from == null || of?.isThread(from) != true || chatPlace?.session != id) return
         machine.sessions?.place = chatPlace
     }
+    fun ofCurrent(id: String?) = id?.let { source?.shownDirectory()?.missionOf(it) }
+    /** Leads from the overview to the chat with the coordinator, also from a thread beside it. */
+    fun openChat() {
+        over = null
+        val id = session ?: return
+        val of = ofCurrent(id) ?: return
+        if (currentMachine != null && of.isThread(id))
+            openOverview(currentMachine, of.mission, null)
+    }
+    fun closeOverview() {
+        val machine = currentMachine ?: return
+        ofCurrent(session)?.let { keepOverview(machine, it.mission, open = false) }
+        over = null
+        if (inProject?.behind == true) {
+            inProject = inProject?.copy(behind = false)
+            threadFrom = ThreadFrom.CHAT
+        }
+    }
+    fun openPage(page: String) {
+        val of = ofCurrent(session)
+        if (page != OVERVIEW || !fitsOverview || currentMachine == null || of == null) over = page
+        else if (overviewBeside != null) closeOverview()
+        else {
+            over = null
+            keepOverview(currentMachine, of.mission, open = true)
+        }
+    }
+    fun leaveAutomationPage() {
+        if (inProject?.form != null) {
+            inProject?.form?.let(::leaveDraft)
+            inProject = inProject?.copy(form = null)
+            return
+        }
+        if (inProject?.behind == true) threadFrom = ThreadFrom.CHAT
+        inProject = null
+        if (fitsOverview && over == OVERVIEW) over = null
+    }
     val archived = machines?.find { it.sessions?.archives?.showing == true }
     val page = pages.lastOrNull()
     val visited = subjectMachine?.sessions?.takeIf { it.links.visiting }
@@ -578,11 +633,7 @@ internal fun ShellScreen(shell: Shell) {
         when {
             page == "projects" && subjectMachine?.sessions?.projects?.back() == true -> Unit
             page != null -> pages = pages.dropLast(1)
-            shownInProject()?.form != null -> {
-                inProject?.form?.let(::leaveDraft)
-                inProject = inProject?.copy(form = null)
-            }
-            shownInProject() != null -> inProject = null
+            shownInProject()?.run { form != null || !behind } == true -> leaveAutomationPage()
             place == Place.FORGE && visited?.forge?.onItem == true ->
                 visited.forge.store?.leaving {
                     visited.links.visiting = false
@@ -598,9 +649,10 @@ internal fun ShellScreen(shell: Shell) {
                 place = Place.SESSIONS
             }
             over == TERMINAL_BROWSER -> over = TERMINAL
-            over == CHANGE_PROJECT -> over = OVERVIEW
+            over == CHANGE_PROJECT -> over = OVERVIEW.takeUnless { fitsOverview }
             over != null && over == fromSearch -> backToSearch()
-            over != null -> over = null
+            over == OVERVIEW && !fitsOverview -> openChat()
+            over != null && over != OVERVIEW -> over = null
             session != null && fromSearch != null -> backToSearch()
             session != null -> {
                 val left = session.orEmpty()
@@ -844,7 +896,51 @@ internal fun ShellScreen(shell: Shell) {
                         rowMenu(sources) { id, row, to ->
                             all.find { it.entry.id == id }?.let { openPlace(it, row, to) }
                         }
-                    val split = rememberSessionSplit(maxWidth)
+                    val besideOverview =
+                        if (
+                            !fitsOverview ||
+                                opened == null ||
+                                place != Place.SESSIONS ||
+                                pages.isNotEmpty() ||
+                                over != null && over != OVERVIEW
+                        )
+                            null
+                        else
+                            sources
+                                .find { it.id == selected }
+                                ?.projectOf(opened)
+                                ?.takeIf {
+                                    over == OVERVIEW ||
+                                        sessions
+                                            ?.overviews
+                                            ?.shows(it.connection, it.mission, maxWidth) == true
+                                }
+                    SideEffect { overviewBeside = besideOverview?.key }
+                    val automationAhead =
+                        besideOverview != null &&
+                            inProject?.run { !behind && mission == besideOverview.key } == true
+                    LaunchedEffect(besideOverview?.key, automationAhead, over) {
+                        val shown = besideOverview ?: return@LaunchedEffect
+                        if (automationAhead) over = OVERVIEW
+                        val kept = sessions?.overviews ?: return@LaunchedEffect
+                        if (
+                            over == OVERVIEW &&
+                                !kept.shows(shown.connection, shown.mission, maxWidth)
+                        )
+                            kept.keep(shown.connection, shown.mission, open = true)
+                    }
+                    val overviewFocus = remember { OverviewFocus() }
+                    val latestAhead = rememberUpdatedState(automationAhead)
+                    val pressed = remember {
+                        {
+                            if (fitsOverview && over == OVERVIEW && !latestAhead.value) over = null
+                        }
+                    }
+                    val split =
+                        rememberSessionSplit(
+                            maxWidth,
+                            besideOverview?.let { listBesideOverview(maxWidth) },
+                        )
                     val nextRequest by
                         rememberUpdatedState(
                             if (opened == null && (!wide || !bare() || pending != null)) null
@@ -1255,16 +1351,18 @@ internal fun ShellScreen(shell: Shell) {
                         }
                     val projectPages =
                         AutomationPages(
-                            back,
+                            ::leaveAutomationPage,
                             failed = false,
                             { inProject = inProject?.copy(page = it) },
-                            { inProject = inProject?.copy(form = it) },
+                            { inProject = inProject?.copy(form = it, behind = false) },
                             { gone ->
                                 if (inProject?.page == gone)
                                     inProject = inProject?.copy(page = null)
                             },
-                            ::openSession,
-                        )
+                        ) { on, id ->
+                            val shown = inProject?.mission?.substringAfterLast('/')
+                            openFrom(shown?.let(OpenedOn::Automation), on, id)
+                        }
                     val automations: @Composable (Frame, (@Composable () -> Unit)?) -> Unit =
                         { itsFrame, side ->
                             val shown = automation
@@ -1316,7 +1414,7 @@ internal fun ShellScreen(shell: Shell) {
                     val ownProject =
                         if (place == Place.MISSIONS) missions.waiting else ledFrom ?: ofProject
                     val leftProject = place == Place.MISSIONS && missions.waiting == null
-                    val overviews = rememberSaveableStateHolder()
+                    val overviews = rememberOverviewStates()
                     var lastProject by rememberSaveable { mutableStateOf<String?>(null) }
                     LaunchedEffect(ownProject, leftProject) {
                         if (ownProject == lastProject || ownProject == null && !leftProject)
@@ -1365,10 +1463,25 @@ internal fun ShellScreen(shell: Shell) {
                                 inProject = ProjectAutomation(project, "$on/$id", null)
                             },
                         ) { route ->
-                            if (route.startsWith(PAGE_IN_PROJECT))
-                                automationPage(route.removePrefix(PAGE_IN_PROJECT), projectPages)
-                            else automationForm(route.removePrefix(FORM_IN_PROJECT), projectPages)
+                            overviews.SaveableStateProvider(route) {
+                                if (route.startsWith(PAGE_IN_PROJECT))
+                                    automationPage(
+                                        route.removePrefix(PAGE_IN_PROJECT),
+                                        projectPages,
+                                    )
+                                else
+                                    automationForm(
+                                        route.removePrefix(FORM_IN_PROJECT),
+                                        projectPages,
+                                    )
+                            }
                         }
+                    var lastPages by rememberSaveable { mutableStateOf(emptyList<String>()) }
+                    val projectRoutes = inProject?.routes.orEmpty()
+                    LaunchedEffect(projectRoutes) {
+                        for (left in lastPages - projectRoutes.toSet()) overviews.removeState(left)
+                        lastPages = projectRoutes
+                    }
                     val latestMissions = rememberUpdatedState(missionActions)
                     fun projectAt() =
                         if (place == Place.MISSIONS)
@@ -1391,7 +1504,8 @@ internal fun ShellScreen(shell: Shell) {
                     ) { on, id, page ->
                         val shown = shownInProject()
                         machineOf(on)?.let {
-                            openMission(it, id, page ?: OVERVIEW.takeIf { shown != null })
+                            val open = shown != null || fitsOverview && missions.showsOverview
+                            openMission(it, id, page ?: OVERVIEW.takeIf { open })
                             inProject = shown?.copy(behind = false)
                         }
                     }
@@ -1448,16 +1562,20 @@ internal fun ShellScreen(shell: Shell) {
                     val withDevice =
                         deviceBeside && place == Place.SESSIONS && pages.isEmpty() && opened != null
                     val listCovered = withDevice && maxWidth < listAndDevice
-                    val sessionList = listOutside && !inSettings && !listCovered
+                    val overviewCovers =
+                        besideOverview != null && listBesideOverview(maxWidth).covered
+                    val sessionList = listOutside && !inSettings && !listCovered && !overviewCovers
                     val listToggle: @Composable () -> Unit = {
+                        val listGone = split.hidden || listCovered || overviewCovers
                         RoundAction(
-                            if (split.hidden || listCovered) LineIcons.panelLeftOpen
-                            else LineIcons.panelLeftClose,
-                            if (split.hidden || listCovered) "Show session list"
-                            else "Hide session list",
+                            if (listGone) LineIcons.panelLeftOpen else LineIcons.panelLeftClose,
+                            if (listGone) "Show session list" else "Hide session list",
                             "toggle-session-list",
                         ) {
-                            if (listCovered) {
+                            if (overviewCovers) {
+                                closeOverview()
+                                split.hidden = false
+                            } else if (listCovered) {
                                 over = null
                                 split.hidden = false
                             } else split.hidden = !split.hidden
@@ -1471,10 +1589,13 @@ internal fun ShellScreen(shell: Shell) {
                             archived?.let { "archive/${it.entry.id}" },
                             opened?.takeIf { wide || !composing }?.let { "session/$selected/$it" },
                             TERMINAL.takeIf { over == TERMINAL_BROWSER },
-                            OVERVIEW.takeIf { over == CHANGE_PROJECT },
-                            over.takeIf { !deviceBeside },
+                            OVERVIEW.takeIf { over == CHANGE_PROJECT && !fitsOverview },
+                            over.takeIf { !deviceBeside && !(it == OVERVIEW && fitsOverview) },
                         ) +
-                            inProject?.takeIf { over == OVERVIEW && !it.behind }?.routes.orEmpty() +
+                            inProject
+                                ?.takeIf { over == OVERVIEW && !it.behind && !fitsOverview }
+                                ?.routes
+                                .orEmpty() +
                             listOfNotNull(
                                 "$place".takeIf { place != Place.SESSIONS },
                                 automation
@@ -1674,9 +1795,9 @@ internal fun ShellScreen(shell: Shell) {
                                     if (wide) PlaceRail(frame)
                                     if (sessionList && split.mounted)
                                         Box(
-                                            Modifier.sessionListPane(split).opens(sheet) {
-                                                split.hidden = true
-                                            }
+                                            Modifier.sessionListPane(split)
+                                                .opens(sheet) { split.hidden = true }
+                                                .readInOrder(1, besideOverview != null)
                                         ) {
                                             CompositionLocalProvider(
                                                 LocalFloatingPlace provides floating
@@ -1728,6 +1849,13 @@ internal fun ShellScreen(shell: Shell) {
                                                 }
                                             },
                                         LocalFloatingPlace provides floating,
+                                        LocalOverviewSwitch provides
+                                            if (!fitsOverview || ofMission == null) null
+                                            else
+                                                OverviewSwitch(
+                                                    besideOverview != null,
+                                                    overviewFocus.button,
+                                                ),
                                     ) {
                                         NavDisplay(
                                             backStack = stack,
@@ -1739,7 +1867,10 @@ internal fun ShellScreen(shell: Shell) {
                                                         if (sessionList)
                                                             Modifier.listEdgeSwipe(split)
                                                         else Modifier
-                                                    ),
+                                                    )
+                                                    .onAnyPress(pressed)
+                                                    .takesFocus(overviewFocus)
+                                                    .readInOrder(2, besideOverview != null),
                                             transitionSpec = {
                                                 move(initialState, targetState, true)
                                             },
@@ -1782,6 +1913,8 @@ internal fun ShellScreen(shell: Shell) {
                                                             else Modifier
                                                         )
                                                 ) {
+                                                    if (route.startsWith("session/"))
+                                                        BackHandler(latestAhead.value) { back() }
                                                     val current = machine
                                                     val currentStarter = latestStarter.value
                                                     val toggle = listToggle.takeIf { wide }
@@ -1955,7 +2088,8 @@ internal fun ShellScreen(shell: Shell) {
                                                                 latestSources.value,
                                                                 latestMissions.value,
                                                             ) {
-                                                                over = it
+                                                                if (it == null) openChat()
+                                                                else over = it
                                                             }
                                                         isMissionRoute(route) ->
                                                             MissionRoute(
@@ -2043,7 +2177,7 @@ internal fun ShellScreen(shell: Shell) {
                                                                     all.size > 1,
                                                                     { openBeside(current, it) },
                                                                 ) {
-                                                                    over = it
+                                                                    openPage(it)
                                                                 }
                                                         else ->
                                                             key(
@@ -2144,7 +2278,7 @@ internal fun ShellScreen(shell: Shell) {
                                                                                 )
                                                                             },
                                                                         ) {
-                                                                            over = it
+                                                                            openPage(it)
                                                                         }
                                                                 }
                                                             }
@@ -2153,6 +2287,28 @@ internal fun ShellScreen(shell: Shell) {
                                             }
                                         }
                                     }
+                                    val projectSource = sources.find {
+                                        it.id == besideOverview?.connection
+                                    }
+                                    if (besideOverview != null && projectSource != null)
+                                        OverviewSide(Modifier.onAnyPress(pressed)) {
+                                            OverviewOf(
+                                                besideOverview,
+                                                projectSource,
+                                                inProject
+                                                    ?.takeIf { it.mission == besideOverview.key }
+                                                    ?.routes
+                                                    ?.lastOrNull(),
+                                                OverviewPane(besideOverview.session) {
+                                                    val inChat = opened == besideOverview.chat
+                                                    closeOverview()
+                                                    overviewFocus.leave(inChat)
+                                                },
+                                                missionActions,
+                                            ) {
+                                                if (it == null) openChat() else over = it
+                                            }
+                                        }
                                     val current = machine
                                     if (withDevice && current != null && sessions != null)
                                         Box(

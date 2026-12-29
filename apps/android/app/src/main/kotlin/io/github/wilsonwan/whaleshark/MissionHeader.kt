@@ -1,24 +1,31 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.Mission
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
+import io.github.wilsonwan.whaleshark.theme.projectsIcon
 
 /** The page over the chat with a coordinator that says how its project goes. */
 internal const val OVERVIEW = "overview"
@@ -35,24 +42,32 @@ internal fun overviewAction(mission: EntityData.Mission?, open: () -> Unit) =
 @Composable
 private fun OverviewButton(mission: EntityData.Mission?, shape: Shape, open: () -> Unit) {
     val waits = mission?.needsYou?.takeIf { it > 0 && mission.archivedAt == null }
+    val beside = LocalOverviewSwitch.current
+    val active = beside?.open == true
+    val colors = MaterialTheme.colorScheme
     HeaderSurface(
         open,
         Modifier.heightIn(min = touchTarget),
-        Modifier.testTag("project-overview").semantics {
-            contentDescription =
-                listOfNotNull("Overview", waits?.let { "$it for you" }).joinToString()
-        },
+        (if (beside == null) Modifier else Modifier.focusRequester(beside.focus).focusable())
+            .testTag("project-overview")
+            .semantics {
+                contentDescription =
+                    listOfNotNull(OVERVIEW_TITLE, waits?.let { "$it for you" }).joinToString()
+                if (beside != null) stateDescription = if (active) "Open" else "Closed"
+            },
         enabled = true,
         shape,
-        fillColor(),
-        MaterialTheme.colorScheme.onSurface,
+        if (active) colors.primaryContainer else fillColor(),
+        if (active) colors.primary else colors.onSurface,
     ) {
         Row(
             Modifier.padding(horizontal = 14.dp),
             Arrangement.spacedBy(6.dp),
             Alignment.CenterVertically,
         ) {
-            Text("Overview", maxLines = 1, style = MaterialTheme.typography.labelLarge)
+            if (beside != null && LocalDensity.current.fontScale > LARGE_TEXT)
+                Icon(projectsIcon, contentDescription = null, Modifier.size(iconSize))
+            else Text(OVERVIEW_TITLE, maxLines = 1, style = MaterialTheme.typography.labelLarge)
             if (waits != null) CountOf(waits)
         }
     }

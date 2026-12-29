@@ -338,6 +338,10 @@ class MissionScheduledTest : ShellFixture(ConversationClock.rule()) {
         go("overview-SCHEDULED")
     }
 
+    /** Opens the tab in the overview that stands beside the chat of a wide window. */
+    private fun TestScope.scheduledBeside() =
+        go("place-MISSIONS", "project-$shop", "overview-SCHEDULED")
+
     private fun TestScope.oldProject() =
         go(
             "place-MISSIONS",
@@ -383,16 +387,17 @@ class MissionScheduledTest : ShellFixture(ConversationClock.rule()) {
 
     private fun assertProjects() = tag("place-MISSIONS").assertIsSelected()
 
-    private fun assertTab() {
+    private fun assertTab(beside: Boolean = false) {
         tag("automation-page").assertDoesNotExist()
-        tag("conversation").assertDoesNotExist()
+        if (beside) tag("overview-beside").assertExists()
+        else tag("conversation").assertDoesNotExist()
         tag("overview").assertExists()
         tag("overview-SCHEDULED").assertIsSelected()
     }
 
-    private fun assertAt(session: String) {
+    private fun assertAt(session: String, beside: Boolean = false) {
         tag("automation-page").assertDoesNotExist()
-        tag("overview").assertDoesNotExist()
+        if (beside) tag("overview-beside").assertExists() else tag("overview").assertDoesNotExist()
         tag("conversation").assertExists()
         tag("menu-Session $session").assertExists()
     }
@@ -722,16 +727,16 @@ class MissionScheduledTest : ShellFixture(ConversationClock.rule()) {
         assertTab()
     }
 
-    private suspend fun TestScope.otherProject() {
+    private suspend fun TestScope.otherProject(beside: Boolean = false) {
         val fake = open()
         fake.change(
             fake.schedules.edit("builds", mapOf("target" to ScriptedSchedules.continues("teacher")))
         )
-        scheduled()
+        if (beside) scheduledBeside() else scheduled()
         page("builds")
         tag("automation-page").performScrollToNode(hasTestTag("automation-session"))
         go("automation-session")
-        assertAt("teacher")
+        assertAt("teacher", beside)
     }
 
     private fun assertOverviewOf(name: String) {
@@ -768,10 +773,14 @@ class MissionScheduledTest : ShellFixture(ConversationClock.rule()) {
     @Test
     @Config(qualifiers = "w1000dp-h800dp")
     fun aWideWindowMarksTheProjectOfTheOpenChat() = runTest {
-        otherProject()
+        otherProject(beside = true)
         tag("project-$school").assertIsSelected()
-        otherOverviewLeadsBack()
+        back()
+        assertPage("builds")
         tag("project-$shop").assertIsSelected()
+        back()
+        assertTab(beside = true)
+        tag("menu-Session chat").assertExists()
     }
 
     @Test
@@ -908,7 +917,7 @@ class MissionScheduledTest : ShellFixture(ConversationClock.rule()) {
         go("place-AUTOMATIONS", "automation-${id("folder")}", "automation-edit")
         tag("automation-name").reach().performTextReplacement("Half done")
         settle()
-        scheduled()
+        scheduledBeside()
         page("review")
         run("done")
         back()
@@ -1013,7 +1022,7 @@ class MissionScheduledTest : ShellFixture(ConversationClock.rule()) {
     @Config(qualifiers = "w1000dp-h800dp")
     fun aWideWindowKeepsTheListOfProjectsBesideIt() = runTest {
         open()
-        scheduled()
+        scheduledBeside()
         page("review")
         tag("project-$shop").assertIsSelected()
         run("done")
@@ -1022,30 +1031,28 @@ class MissionScheduledTest : ShellFixture(ConversationClock.rule()) {
         back()
         assertPage("review")
         go("back")
-        assertTab()
+        assertTab(beside = true)
         go("project-$shop")
-        assertAt("chat")
+        assertAt("chat", beside = true)
     }
 
     @Test
     @Config(qualifiers = "w1000dp-h800dp")
     fun anotherProjectOfTheListLeavesThePage() = runTest {
         open()
-        scheduled()
+        scheduledBeside()
         page("review")
         go("project-$school")
-        assertAt("teacher")
+        assertAt("teacher", beside = true)
         tag("project-$school").assertIsSelected()
         go("project-overview")
-        assertOverviewOf("Kite school")
-        back()
         assertAt("teacher")
         back()
         tag("conversation").assertDoesNotExist()
         tag("automation-page").assertDoesNotExist()
         tag("projects").assertExists()
-        go("project-$shop", "project-overview")
-        assertOverviewOf("New shop")
+        go("project-$shop")
+        assertAt("chat", beside = true)
     }
 
     @Test
@@ -1061,7 +1068,7 @@ class MissionScheduledTest : ShellFixture(ConversationClock.rule()) {
         assertTab()
         page("night")
         go("projects-filter", "projects-filter-ALL", "project-$shop")
-        assertAt("chat")
+        assertAt("chat", beside = true)
         go("projects-filter", "projects-filter-ARCHIVED", "project-$old")
         tag("overview").assertExists()
     }

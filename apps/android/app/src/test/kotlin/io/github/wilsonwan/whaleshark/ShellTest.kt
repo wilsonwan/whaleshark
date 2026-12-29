@@ -305,6 +305,7 @@ abstract class ShellFixture(
     internal val seenPlaces = KeptPlaces()
     internal var foldStore = KeptFolds()
     internal var cardStore = KeptCards()
+    internal var overviewStore = KeptOverviews()
     internal val drawings = ScriptedDrawings()
     internal val decoders = ScriptedDecoders()
     internal val costly = MutableStateFlow(false)
@@ -471,6 +472,7 @@ abstract class ShellFixture(
                     comments = commentStore,
                     folds = foldStore,
                     keptCards = cardStore,
+                    overviews = overviewStore,
                     clock = testScheduler.timeSource,
                     places = seenPlaces,
                 )

@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.selected
 
 /** What the row of a thread shows and offers. A row is drawn again only when this changes. */
 @Immutable
@@ -26,6 +27,8 @@ internal data class ThreadFacts(
     val id: String,
     /** Its session to open, or null when the computer lists none. */
     val opens: String?,
+    /** Whether its conversation is open beside the list. */
+    val isOpen: Boolean,
     val title: String,
     val state: ThreadState,
     val unread: Boolean,
@@ -61,6 +64,7 @@ internal fun MissionView.facts(thread: MissionThread): ThreadFacts {
     return ThreadFacts(
         thread.id,
         thread.own?.takeIf { session(it) != null },
+        thread.own != null && thread.own == doors.pane?.session,
         thread.title,
         thread.state,
         thread.unread,
@@ -167,6 +171,7 @@ internal fun ThreadSwipe(
         row(
             presses.testTag("thread-$id").clearAndSetSemantics {
                 contentDescription = facts.label
+                if (facts.isOpen) selected = true
                 val able = facts.offers.takeIf { facts.connected }.orEmpty()
                 customActions = able.map { act ->
                     CustomAccessibilityAction(act.label) {

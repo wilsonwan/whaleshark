@@ -447,6 +447,18 @@ internal fun ShownProject(
 internal fun DirectorySnapshot.chatOf(mission: String) =
     mission(mission)?.session?.takeIf { session(it) != null }
 
+/** The message box of the coordinator, also while another session is open. */
+private fun HomeSource.composerOfChat(mission: String): ComposerState? {
+    val sessions = sessions ?: return null
+    val now = sessions.link.directory.snapshot.value
+    return directory.chatOf(mission)?.let { sessions.composerFor(it, now.cursor?.epoch) }
+}
+
+private fun ComposerState.askFor(words: String) {
+    suggest(words)
+    wantsFocus = true
+}
+
 /**
  * The overview, or the form that changes the project, over the chat [session]. Without a chat it is
  * the overview of the project [waiting].
@@ -462,6 +474,7 @@ internal fun OverChat(
     waiting: String? = null,
     overviews: SaveableStateHolder = rememberSaveableStateHolder(),
     openAutomation: (project: String, id: String) -> Unit = { _, _ -> },
+    pane: OverviewPane? = null,
 ) {
     val mission = waiting ?: session?.let(source.directory::missionOf)?.mission
     if (mission == null) {
@@ -483,14 +496,11 @@ internal fun OverChat(
                 openSession,
                 chat = { words ->
                     show(null)
-                    val composer = source.sessions?.composer?.takeIf { it.id == session }
-                    if (words != null && composer != null) {
-                        composer.suggest(words)
-                        composer.wantsFocus = true
-                    }
+                    if (words != null) source.composerOfChat(mission)?.askFor(words)
                 },
                 change = { show(CHANGE_PROJECT) },
                 automation,
+                pane,
             )
     overviews.SaveableStateProvider(project) {
         MissionOverview(source, mission, doors)

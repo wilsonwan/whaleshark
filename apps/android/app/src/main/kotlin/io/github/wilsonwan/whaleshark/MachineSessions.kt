@@ -54,6 +54,7 @@ internal class MachineSessions(
     places: KeptPlaces = KeptPlaces(),
     val folds: KeptFolds = KeptFolds(),
     keptCards: KeptCards = KeptCards(),
+    val overviews: KeptOverviews = KeptOverviews(),
 ) {
     /** What messages call this connection. */
     var name by mutableStateOf(name)
