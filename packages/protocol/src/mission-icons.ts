@@ -599,14 +599,11 @@ const wordsOf = (text: string) =>
 const withoutFinalS = (word: string) =>
   word.length > 1 && word.endsWith("s") ? word.slice(0, -1) : undefined;
 
-const rowByWord = new Map<string, MissionIcon>();
-for (const entry of missionIcons)
-  for (const word of entry.words) if (!rowByWord.has(word)) rowByWord.set(word, entry);
-
 /** The look that a name leads to, with `icon` in its stored form. Both are empty when no word has one. */
 export function missionLookFor(name: string): { icon: string; color: string } {
   for (const word of wordsOf(name)) {
-    const found = rowByWord.get(word) ?? rowByWord.get(withoutFinalS(word) ?? "");
+    const single = withoutFinalS(word) ?? word;
+    const found = missionIcons.find(({ words }) => words.includes(word) || words.includes(single));
     if (found) return { icon: storedMissionIcon(found), color: found.color };
   }
   return { icon: "", color: "" };

@@ -46,10 +46,14 @@ test.each([
   expect(look(name)).toEqual(wanted);
 });
 
-test("a word as it stands comes before the same word without its last s", () => {
-  expect(look("Campaign")).toEqual(["dices", "red"]);
-  expect(look("Campaigns")).toEqual(["megaphone", "orange"]);
-  expect(look("Sprints")).toEqual(["timer", "orange"]);
+test.each([
+  ["Campaigns", ["dices", "red"]],
+  ["Reviews", ["search", "grey"]],
+  ["Interviews", ["briefcase", "brown"]],
+  ["Sprints", ["timer", "orange"]],
+])("the first row that has “%s” with or without its last s counts", (name, wanted) => {
+  expect(look(name)).toEqual(wanted);
+  expect(look(name.slice(0, -1))).toEqual(wanted);
 });
 
 test("the first row that has a word is the one that a name leads to", () => {
