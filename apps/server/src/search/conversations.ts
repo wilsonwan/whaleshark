@@ -16,7 +16,7 @@ const maxStepItems = 200;
 /** What a person or an agent wrote in an item, or null. Never anything about a secret. */
 export function writtenText(item: TimelineItem): string | null {
   if (item.kind === "agent") return item.text;
-  if (item.kind === "user") return item.automatic === undefined ? item.text : null;
+  if (item.kind === "user") return item.automatic || item.news ? null : item.text;
   if (item.kind !== "request" || item.details.kind !== "question") return null;
   return item.details.questions
     .flatMap(({ text }, index) => {
