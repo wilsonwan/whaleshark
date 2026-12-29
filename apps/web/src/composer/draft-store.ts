@@ -343,6 +343,28 @@ export function onlyPasteCopiesChanged(previous: string | null, saved: SavedDraf
   return withoutCopies(before) === withoutCopies(saved);
 }
 
+/** Whether the draft holds more than kept messages. */
+export function hasMessage(draft: Omit<SavedDraft, "at">) {
+  const { text, excerpts, files, pending, interrupted, question, replaces } = draft;
+  return !!(
+    text ||
+    excerpts?.length ||
+    files?.length ||
+    pending?.length ||
+    interrupted?.length ||
+    question ||
+    replaces ||
+    draft.returnedOnArchive
+  );
+}
+
+/** Whether what stands in the box is the same in both. */
+export function onlyKeptChanged(previous: string | null, saved: SavedDraft | null) {
+  const inBox = (draft: SavedDraft | null) =>
+    draft && hasMessage(draft) ? JSON.stringify({ ...draft, at: 0, kept: undefined }) : "";
+  return inBox(previous === null ? null : parse(previous)) === inBox(saved);
+}
+
 function pasteFiles(draft: Omit<SavedDraft, "at">) {
   return [draft, ...(draft.kept ?? [])].flatMap(
     (message) => message.files?.filter((row) => row.pasted) ?? [],

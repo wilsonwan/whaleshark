@@ -513,6 +513,7 @@ const definitions: readonly Command[] = [
   {
     id: "session.sendNext",
     title: "Send and go to next",
+    words: ["start", "another", "background", "new", "session"],
     shortcut: "Ctrl+Shift+Enter",
     available: () => !!focusedSendNext(),
     run: () => focusedSendNext()?.(),

@@ -55,6 +55,10 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
 - On the desktop, Return sends the message and Shift+Return always starts a new line. To start a
   new line with Return, choose **Settings** → **Sessions** → **Return key** → **Starts a new line**
   and press Ctrl+Return (Cmd+Return on a Mac) to send.
+- On the web and desktop, press Ctrl+Shift+Enter, or choose **Send and start another** from the menu
+  beside Send, to start the session and write the next message at once. The folder, agent and other
+  choices stay for it. A row under the box says what became of each message. One that could not
+  start waits there, also after you close the app, until you choose **Put back** or **Remove**.
 - A message you did not send stays in the box, also after you close the app.
   On your phone, the draft keeps its folder choice when you reconnect. If the folder was removed
   or **No folder** is no longer available, choose a folder before sending.
@@ -282,7 +286,8 @@ and desktop, it also applies to spoken messages.
 Choose **Send and go to next** from the menu beside Send (hold Send on the phone). When Return
 sends, you can also press Ctrl+Shift+Enter. This opens the first request in list order across
 connected computers, or the first unread answer if no request waits. You stay here if nothing
-waits, the send fails or the message waits for a connection.
+waits, the send fails or the message waits for a connection. On **New session**, the same key sends
+the message and lets you begin the next one.
 
 If someone changes a waiting message while you edit it, **Save** keeps your work open.
 Compare the updated message above your edit. Choose **Replace** on the web or desktop, or
