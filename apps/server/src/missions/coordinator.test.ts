@@ -9,6 +9,7 @@ import { migrations } from "../migrations.ts";
 import { longestNewsQuietMs, newsQuietMs } from "./hold.ts";
 import { instructions, instructionsVersion } from "./instructions.ts";
 import { resolvedItselfNotice } from "./missions.ts";
+import { fullPlan } from "./old-parts.ts";
 import { quietWords } from "./quiet-words.ts";
 import { askedInWords, MissionStore } from "./store.ts";
 import {
@@ -21,6 +22,7 @@ import {
   settle,
   setup,
   withFolders,
+  writeParts,
 } from "./test-missions.ts";
 
 interface Started {
@@ -152,16 +154,17 @@ test("without room the task stays in the plan and starts later by its id", async
   expect(h.data(session).mission).toEqual({ id, part: kept.id });
 });
 
-test("a project with the most threads refuses another one before anything is made", async () => {
+test("a project with the most open threads refuses another one before anything is made", async () => {
   const h = setup();
   const { id, chief } = await begin(h);
-  for (let at = 0; at < missionLimits.parts; at += 20)
-    await addParts(h, chief, ...Array.from({ length: 20 }, (_, i) => `Part ${at + i}`));
+  writeParts(h, id, fullPlan, { state: "next" });
   const sessions = h.agent.opened.length;
   const error = await refused(h, chief, "mission_start_session", { title: "More", text: "Go" });
-  expect(error).toMatch(/^limit_reached/);
+  expect(error).toBe(
+    "limit_reached: 180 threads of this project are open, and 180 is the most. Resolve with mission_resolve those with nothing left to do, or drop from the plan what is not needed with mission_part",
+  );
   expect(h.agent.opened).toHaveLength(sessions);
-  expect(await partsOf(h, id)).toHaveLength(missionLimits.parts);
+  expect(await partsOf(h, id)).toHaveLength(fullPlan);
 });
 
 test("another agent or model is for one thread only", async () => {

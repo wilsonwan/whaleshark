@@ -5,14 +5,12 @@ import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import {
   missionLimits,
   missionNoticeLevels,
-  type LinkedPullRequest,
   type MissionNoticeLevel,
   weekdays,
   type MissionThread,
 } from "@whaleshark/protocol";
 import type { AdapterEvent } from "../adapter.ts";
 import { AwayStore } from "../computer-links/away-store.ts";
-import type { PullDetails } from "../forge.ts";
 import { GitHub } from "../forge-github.ts";
 import { activeWatches, saveWatch } from "../watch-state.ts";
 import { goOnAfterMs } from "../cut-off.ts";
@@ -29,6 +27,7 @@ import { project } from "../tools/test-session-tools.ts";
 import { scheduleDelivery } from "../schedules/delivery.ts";
 import { longestNewsQuietMs, newsQuietMs } from "./hold.ts";
 import { fullContext, quietMs, resolvedNotice } from "./missions.ts";
+import { fullPlan } from "./old-parts.ts";
 import { MissionStore, newId } from "./store.ts";
 import {
   addParts,
@@ -39,8 +38,11 @@ import {
   type Harness,
   launchPart,
   question,
+  savePull,
   settle,
   setup,
+  watchThreads,
+  writeParts,
 } from "./test-missions.ts";
 import { maxRestingAtFirst, maxDirectoryThreads } from "./threads.ts";
 
@@ -1227,57 +1229,6 @@ async function watchProject(h: Harness, id: string) {
       .findLast((entity) => entity.kind === "mission" && entity.id === id)?.data;
 }
 
-function savePull(h: Harness, session: string) {
-  return (
-    state: LinkedPullRequest["state"],
-    {
-      failed = 0,
-      held = 0,
-      passed = 0,
-      number = 7,
-      details,
-    }: {
-      failed?: number;
-      held?: number;
-      passed?: number;
-      number?: number;
-      details?: PullDetails;
-    } = {},
-  ) =>
-    h.sessions.saveLinks(
-      session,
-      {
-        pulls: [
-          {
-            forge: "github",
-            repository: { host: "github.com", owner: "acme", name: "widget" },
-            linkedAt: 1,
-            details,
-            pullRequest: {
-              number,
-              state,
-              title: "Basket",
-              url: null,
-              head: "basket",
-              base: "main",
-              checks: {
-                summary: failed ? "failed" : passed ? "passed" : "pending",
-                held,
-                counts: { failed, passed, pending: failed || passed ? 0 : 1, skipped: 0 },
-                items: [],
-                truncated: false,
-              },
-              linkedBy: "tool",
-              checkedAt: 1,
-              headCommit: "a".repeat(40),
-            },
-          },
-        ],
-      },
-      "named",
-    );
-}
-
 test.each([{ failed: 0 }, { failed: 1 }, { failed: 0, another: true }])(
   "passing checks wake the coordinator once with %o",
   async ({ failed, another }) => {
@@ -1850,15 +1801,7 @@ test("a batch of parts fits as a whole or changes nothing", async () => {
   const h = setup();
   const { id, chief } = await begin(h);
   const store = new MissionStore(h.db);
-  for (let i = 1; i < missionLimits.parts; i++)
-    store.savePart(id, {
-      id: String(i).padStart(22, "0"),
-      title: "One",
-      detail: "",
-      note: "",
-      state: "next",
-      updatedAt: 0,
-    });
+  writeParts(h, id, fullPlan - 1, { state: "next" });
   const before = store.parts(id);
   const parts = [{ title: "Extra" }, { title: "Too many" }];
   expect(await h.call("mission_part", { parts }, chief)).toMatchObject({
@@ -1870,7 +1813,7 @@ test("a batch of parts fits as a whole or changes nothing", async () => {
     { parts: [...parts, { part: before[0]!.id, state: "dropped" }] },
     chief,
   );
-  expect(store.parts(id)).toHaveLength(missionLimits.parts);
+  expect(store.parts(id)).toHaveLength(fullPlan);
 });
 
 test("changes to one part build on earlier changes in the batch", async () => {
@@ -1986,28 +1929,6 @@ test("a full disk refuses to archive a project and its sessions", async () => {
   );
   expect(h.sessions.isArchived(chief)).toBe(false);
 });
-
-type Sent = MissionThread | { removed: true };
-
-async function watchThreads(h: Harness) {
-  h.peer.request(902, "directory.subscribe", {});
-  const { result } = await h.peer.reply(902);
-  const { entities } = result as { entities: { kind: string; id: string; data: Sent }[] };
-  const sent = () =>
-    h.peer.sent.flatMap((message) =>
-      message.type === "event" && message.name === "directory.changed"
-        ? (message.data as { entities: typeof entities }).entities.filter(
-            ({ kind }) => kind === "mission-thread",
-          )
-        : [],
-    );
-  const first = entities.filter(({ kind }) => kind === "mission-thread");
-  return {
-    first: new Map(first.map(({ id, data }) => [id, data])),
-    sent,
-    of: (id: string) => [...first, ...sent()].findLast((entity) => entity.id === id)?.data,
-  };
-}
 
 async function oneThread(h: Harness) {
   const { id, chief } = await begin(h);

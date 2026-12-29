@@ -3359,9 +3359,13 @@ and `endless` for one without an end.
   values of the fields it edits. If any differ, the server returns `conflict`
   and saves none of the changes. Older clients omit this check.
 - `missions.get` returns the mission with its `parts`, `decisions`, `asks` and
-  the names of the `files` of its memory. `parts` leaves out the suggestions
-  that the person turned down.
-- `missions.threads` returns every thread of the mission, see below.
+  the names of the `files` of its memory. `parts` is the plan, with at most 200
+  parts. It leaves out the suggestions that the person turned down. When
+  something is added to a plan of 180 parts, those at rest longest leave it: a
+  part that is done with nothing running, or a suggestion that was turned down.
+  They keep their sessions.
+- `missions.threads` returns every thread of the mission, also those that left
+  the plan, see below.
 - `missions.changeThread` changes one thread, see below.
 - `missions.startThreads` and `missions.changeTask` are for threads that have not
   started, see [Suggestions](#suggestions).
@@ -3434,8 +3438,8 @@ person writes first. Until the person has written, or a thread has a session,
 the coordinator of a mission with `opening` cannot start sessions.
 
 The entity `mission` says in short how it stands. `total` counts the `parts` of
-`missions.get`, so not what was turned down, and `done` those of them that are
-done. `needsYou` counts the open asks and the open requests of all its sessions.
+`missions.get` and those that were done when they left the plan, so not what was
+turned down. `done` counts those of them that are done. `needsYou` counts the open asks and the open requests of all its sessions.
 A new `updatedAt` says that `missions.get` returns something else.
 
 A server that announces `mission-pause` can **pause** a mission: all its work
@@ -3549,7 +3553,8 @@ because of what its session does, leaves `updatedAt` of its mission as it is.
 which is also the default). It returns `threads`, each with its `id` and the
 data above, the one made last first, and `next`: pass it as `before` for the
 page after it. It is `null` on the last page. The method also gives threads
-that the directory does not hold, and those of an archived mission.
+that left the plan or that the directory does not hold, and those of an archived
+mission.
 
 With `mission-thread-edits`, `missions.changeThread` takes `id`, the `thread` and
 exactly one of these:
@@ -3566,6 +3571,10 @@ deletes a session, and it leaves its branch, its worktree and its pull requests
 as they are. The coordinator hears of it with its next message and is not woken
 for it. A new message to a session of a resolved thread opens the thread too.
 
+A thread that left the plan comes back to it when it is opened, brought back or
+started. While 200 others are open, that gives `limit_reached`. A message to its
+session is never refused for this: it is taken, and the thread stays resolved.
+
 Resolving stops a session in one case. When all that keeps the thread at work is
 a turn that waits for the answer to a request of the kind `question`, that turn
 ends as with `sessions.stop`: the request is `cancelled`, the agent gets no
@@ -3580,6 +3589,7 @@ reply comes after that. The coordinator is not woken for this stop.
 | Resolve a thread without a session                                                                                     | `not_allowed`      |
 | Turn down a thread that has a session or is resolved                                                                   | `not_allowed`      |
 | Turn down a thread while a session is started for it                                                                   | `session_busy`     |
+| Open or bring back a thread that left the plan while 200 others are open                                               | `limit_reached`    |
 | The disk is full                                                                                                       | `storage_full`     |
 
 With `mission-thread-names`, a name that a person gives with `sessions.rename` or
@@ -3684,6 +3694,16 @@ first at most, and never during its turn.
 
 With `resolvedBy` `thread`, the session of the part said that nothing is left to
 do, and its turn ended well.
+
+With `resolvedBy` `quiet`, nothing happened in the thread for seven days. The
+server resolves one by itself when its mission is `endless`, neither archived nor
+paused, and the thread is `idle`. Its session is then not pinned, no pull request
+of it is a draft, no pause cut it off, no message is in its queue and no
+automation that is on will write into it. One without a `nextDueAt` does so only
+while a run of it goes on. The seven days count from the last activity
+or change of the thread, and begin anew when the mission is resumed, brought back
+or made `endless`. The session gets an item of the kind `notice` that says so. No
+turn starts and nobody is notified.
 
 When a session is started for a thread, or when the coordinator writes to one or
 suggests some, the timeline of the coordinator gets an item of the kind `threads`. Like the ones in `news`, its threads

@@ -89,9 +89,9 @@ export class SuggestionStore {
   line(mission: string): string[] {
     return this.#db
       .prepare(
-        `SELECT t.part FROM mission_threads t
-        JOIN mission_parts p ON p.mission=t.mission AND p.id=t.part
-        WHERE t.mission=? AND t.waits_since IS NOT NULL AND t.dismissed_at IS NULL
+        `SELECT t.part FROM mission_parts p
+        CROSS JOIN mission_threads t ON t.mission=p.mission AND t.part=p.id
+        WHERE p.mission=? AND t.waits_since IS NOT NULL AND t.dismissed_at IS NULL
           AND p.state<>'done' AND NOT EXISTS (
             SELECT 1 FROM mission_sessions s WHERE s.mission=t.mission AND s.part=t.part)
         ORDER BY t.waits_since, p.position`,

@@ -428,7 +428,7 @@ are, in this order:
 - **Idle**: nothing is going on, or you stopped the session.
 - **Suggested**: the coordinator suggested or plans it, but no session has begun. A suggestion starts
   nothing by itself.
-- **Resolved**: you or the coordinator finished it.
+- **Resolved**: you or the coordinator finished it, or nothing happened in it for a week.
 - **Archived**: its session is archived.
 
 Groups without a thread are left out. Press a heading to fold or unfold a group. A group that you fold
@@ -442,6 +442,16 @@ open pull request never does that. The session, branch and pull request of a res
 they are. If the thread only waits for the answer to a question, its turn is stopped and the question
 is closed. A new message to a resolved thread opens it again, whether you, the coordinator, another
 session or an automation writes it. If the project had reached its goal, it is at work again.
+
+In a project without an end, an idle thread in which nothing happens for a week is resolved by itself.
+It then says "This thread was resolved after a week in which nothing happened." It stays open while
+it is pinned, has a draft pull request or a message in its queue, while an automation is on that will
+write into it, or when a pause of the project stopped it. A one-time automation that already ran does
+not keep it open. A message opens it again. The week begins anew when you resume the project, bring it
+back from the archive or take away its end.
+
+In a project with very many threads, the list leaves out those that were finished longest ago. You
+still reach them from the chat and the search.
 
 A thread that you started from a suggestion waits in line when as many threads work as the project may
 have at once. It then says "Starts when there is room". The threads in line start by themselves, in

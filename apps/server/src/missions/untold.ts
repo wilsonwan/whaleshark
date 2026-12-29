@@ -6,10 +6,10 @@ const actSchema = z.object({
   /** The person changed the task before the start. */
   changed: z.literal(true).optional(),
   /**
-   * `message` for a thread that the message of a schedule or of another session opened, and
-   * `schedule` for one that an automation started.
+   * `message` for a thread that the message of a schedule or of another session opened, `schedule`
+   * for one that an automation started, and `quiet` for one in which nothing happened for a week.
    */
-  by: z.enum(["person", "message", "schedule"]),
+  by: z.enum(["person", "message", "schedule", "quiet"]),
   at: z.number(),
 });
 export type ThreadEdit = z.output<typeof actSchema>;
