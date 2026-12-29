@@ -19,7 +19,14 @@ import {
 } from "../test/app";
 import { closePicker, openModes, openPicker, pickerName, shownMode } from "../test/composer-picker";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
-import { connectedState, type FakeServer, fakeServer, machine, result } from "../test/server";
+import {
+  connectedState,
+  type FakeServer,
+  fakeServer,
+  machine,
+  onLocal,
+  result,
+} from "../test/server";
 import { readSavedSetting } from "../saved-settings";
 import { hour, project, session } from "../test/sessions";
 
@@ -356,6 +363,7 @@ describe("on several computers", () => {
   async function open(
     laptopFeatures = [sharedProjectsFeature, projectChoicesFeature],
     features = [sharedProjectsFeature, projectChoicesFeature],
+    own: Partial<Project> = {},
   ) {
     const states = [
       connectedState(1, "1", features),
@@ -375,8 +383,8 @@ describe("on several computers", () => {
     });
     const reset = { epoch: "e", seq: 1, reset: true };
     await act(async () => {
-      office.subscribed(1, { ...reset, entities: [machine("office", 1), entity("a")] });
-      laptop.subscribed(1, { ...reset, entities: [machine("laptop", 1), entity("b")] });
+      office.subscribed(1, { ...reset, entities: [machine("office", 1), entity("a", own)] });
+      laptop.subscribed(1, { ...reset, entities: [machine("laptop", 1), entity("b", own)] });
     });
     await waitFor(() =>
       expect(
@@ -385,7 +393,13 @@ describe("on several computers", () => {
     );
     act(() => showView({ kind: "project", id: `shared:${atlas.sharedKey}` }));
     const page = within(document.querySelector<HTMLElement>('[data-view="project"]')!);
-    return { user, office, laptop, page };
+    const stopOffice = () =>
+      act(async () => {
+        const stopped = localSummary({ ...onLocal, state: "connecting" }, { name: "office" });
+        machines.set([stopped, ...(await machines.part.list()).slice(1)]);
+        office.setState(stopped.state);
+      });
+    return { user, office, laptop, page, stopOffice };
   }
 
   test("a pin on the laptop applies to the joined folder even with an older office server", async () => {
@@ -437,8 +451,9 @@ describe("on several computers", () => {
     expect(asked(laptop, "projects.setChoices")).toEqual([]);
   });
 
+  const offered = [sharedProjectsFeature, projectChoicesFeature, gitTextRulesFeature];
+
   test("a style goes to each computer that offers it, and one that refuses is named", async () => {
-    const offered = [sharedProjectsFeature, projectChoicesFeature, gitTextRulesFeature];
     const { user, office, laptop, page } = await open(offered, offered);
     await answerBases(office);
     await user.click(await page.findByRole("combobox", { name: "Style" }));
@@ -453,6 +468,33 @@ describe("on several computers", () => {
       laptop.replyTo("projects.setChoices", { outcome: "failure", reason: "connection_lost" });
     });
     expect((await page.findByRole("alert")).textContent).toMatch(/^laptop did not change: /);
+  });
+
+  test("the style is there while only the second computer is connected", async () => {
+    const { laptop, page, stopOffice } = await open(offered, offered);
+    await stopOffice();
+    await answerBases(laptop);
+    expect(await page.findByRole("combobox", { name: "Work in" })).toBeTruthy();
+    expect(await page.findByRole("combobox", { name: "Style" })).toBeTruthy();
+  });
+
+  test("rules being typed stay when their computer stops, and go to the one that is left", async () => {
+    const { user, office, laptop, page, stopOffice } = await open(offered, offered, {
+      gitText: { style: "custom", rules: "" },
+    });
+    await answerBases(office);
+    const field = await page.findByRole<HTMLTextAreaElement>("textbox", { name: "Your rules" });
+    await user.type(field, "Start with");
+    await stopOffice();
+    expect(document.activeElement).toBe(field);
+    await answerBases(laptop);
+    await user.type(field, " TEA:");
+    await user.tab();
+    const gitText = { style: "custom", rules: "Start with TEA:" };
+    await waitFor(() =>
+      expect(asked(laptop, "projects.setChoices")).toEqual([{ project: "b", gitText }]),
+    );
+    expect(asked(office, "projects.setChoices")).toEqual([]);
   });
 
   test("the style is not there when no computer of the folder offers it", async () => {

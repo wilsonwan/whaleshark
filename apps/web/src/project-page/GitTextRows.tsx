@@ -1,7 +1,13 @@
 import { gitTextRulesFeature, type ProjectGitText } from "@whaleshark/protocol";
 import { useEffect, useRef, useState } from "react";
 import { changeable, offers, useComputers } from "../projects";
-import { type JoinedProject, type Project, useSource, useSourceState } from "../sessions";
+import {
+  type JoinedProject,
+  type Project,
+  SourceProvider,
+  useSource,
+  useSourceState,
+} from "../sessions";
 import {
   gitTextRulesError,
   gitTextRulesExample,
@@ -46,12 +52,24 @@ function useChooseGitText(entry: JoinedProject) {
 
 export function GitTextRows({ entry }: { entry: JoinedProject }) {
   const [first] = useGitTextTargets(entry);
-  return first ? <InRepository entry={entry} project={first.project} /> : null;
+  return first ? (
+    <SourceProvider source={first.source}>
+      <InRepository entry={entry} project={first.project} />
+    </SourceProvider>
+  ) : null;
+}
+
+/** Whether the folder is in Git. A lost connection keeps the last answer. */
+function useInGit(project: Project) {
+  const { bases, failure } = useBases(project.id, "settings");
+  const [last, setLast] = useState(false);
+  const inGit = !!bases || (last && failure?.code !== "not_a_repository");
+  if (inGit !== last) setLast(inGit);
+  return inGit;
 }
 
 function InRepository({ entry, project }: { entry: JoinedProject; project: Project }) {
-  const { bases } = useBases(project.id, "settings");
-  return bases ? <Rows entry={entry} project={project} /> : null;
+  return useInGit(project) ? <Rows entry={entry} project={project} /> : null;
 }
 
 /** `saved` is what was kept when the text was typed. Once the text is sent, a newer one counts. */
@@ -62,9 +80,7 @@ interface Draft {
 }
 
 function Rows({ entry, project }: { entry: JoinedProject; project: Project }) {
-  const root = useSource();
-  const source = root.forMachine?.(project.machine) ?? root;
-  const computer = source.getState()?.settings;
+  const computer = useSourceState()?.settings;
   const choose = useChooseGitText(entry);
   const { busy, wrapper, run } = useSelectAction();
   const [draft, setDraft] = useState<Draft | null>(null);
