@@ -112,6 +112,24 @@ conversation that you have not read, the blue line **New** stands above the firs
 seen. It goes when you leave the conversation or write in it. Each device keeps for itself what you
 have seen there, so there is no line on a device where you have not read the conversation before.
 
+On your phone, such a line shows the name of the thread and a sign for how it stands now, also in an
+older message. Its name is dark while the thread waits for you. Press the line to open the thread,
+and **Go back** to return to the same place in the chat.
+
+- Below a message stand the threads that the coordinator started with it.
+- Above a message stands the thread it is about: one that had news, or one that the coordinator
+  wrote to. The small arrow beside it opens what was reported. For several threads, one line says
+  "3 threads" and opens to each of them and to the reports. Until the coordinator answers, the line
+  says "3 threads reported".
+- Without a message that it belongs to, a line stands alone.
+
+A name that the coordinator writes as a link to a thread opens it too.
+
+On your phone, the chat and its threads also show when something was said. When you come back, the
+line **New** stands above the first message that you have not seen on this phone. In a thread, what
+the coordinator told it is one line, "Task from the coordinator" or "From the coordinator". Press it
+to read the words, and **Show the chat** to go to the coordinator.
+
 When a refresh shows that pending or failed checks have passed on a part’s pull request, the
 coordinator gets the news automatically.
 
@@ -125,10 +143,13 @@ your phone, press **Overview** above the chat. That button also shows how many t
 - **Rules**: your rules, and what the coordinator remembers. You can change both. On a computer, the
   goal of a project without an end stands here.
 - **Scheduled**: the [automations](pull-requests-and-automations.md#automations) of the project, such
-  as a check of the dependencies each Monday: when each one runs next, and how it went last. To get
-  one, ask the coordinator in the chat. Press an automation to open it on the **Automations** page,
-  where you can change it or turn it off. The tab comes with the first automation. Before that, open
-  it with **+**. It is on a computer only: the phone has no such list yet.
+  as a check of the dependencies each Monday: when each one runs next, and how it went last. An
+  automation stands here when a session of the project made it or gets its messages. To get one, ask
+  the coordinator in the chat. On a computer, press an automation to open it on the **Automations**
+  page, where you can change it or turn it off. The tab comes with the first automation. Before that,
+  open it with **+**. On your phone the tab is always there. Press an automation to open its page
+  inside the project, where you can run it now, change it and read its runs. **Go back** leads to the
+  tab again.
 - **Decisions**: what the coordinator decided without you. Those that you may see differently come
   first, with how to undo them. **Change** starts a message about it to the coordinator. On a
   computer, this tab comes with the first decision. Before that, open it with **+**.
@@ -141,7 +162,7 @@ part with the session that works on it. The threads stand in groups, by what eac
   question. Answer right below the row.
 - **Ready for review**: the pull request is open, or the coordinator has a result to show you.
 - **Working**: an agent works, or goes on by itself when a usage limit ends or with a message that
-  waits.
+  waits. A thread that waits for room to start is here too.
 - **Idle**: nothing goes on, and nothing waits for you.
 - **Suggested**: parts of the plan that nobody has started. The coordinator starts them.
 - **Resolved** and **Archived**: finished work, and work that was put away. Both are folded at first.

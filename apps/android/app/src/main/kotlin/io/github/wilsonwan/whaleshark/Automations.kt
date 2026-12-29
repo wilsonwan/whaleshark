@@ -189,11 +189,25 @@ internal class AutomationBook(private val machine: MachineSessions) {
     fun find(directory: DirectorySnapshot, id: String): Automation? =
         if (old) null else directory.schedule(id)?.let { automation(id, it) }
 
-    private fun automation(id: String, data: EntityData.Schedule) =
+    /** The same with the version that was read last, also while a newer one is on its way. */
+    fun lastRead(directory: DirectorySnapshot): List<Automation> =
+        if (old) emptyList()
+        else
+            directory.entities.values.mapNotNull { entity ->
+                (entity.data as? EntityData.Schedule)?.let {
+                    automation(entity.id, it, read[entity.id]?.value)
+                }
+            }
+
+    private fun automation(
+        id: String,
+        data: EntityData.Schedule,
+        detail: Schedule? = read[id]?.value?.takeIf { it.updatedAt >= data.updatedAt },
+    ) =
         Automation(
             id,
             data,
-            read[id]?.value?.takeIf { it.updatedAt >= data.updatedAt },
+            detail,
             failures[id],
             wanted[id]?.enabled ?: data.enabled,
             id in changing,

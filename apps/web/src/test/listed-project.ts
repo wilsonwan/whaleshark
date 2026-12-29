@@ -1,4 +1,4 @@
-import type { ListedProject } from "../missions/use";
+import type { ListedProject } from "../missions";
 import { friendsSource } from "./missions";
 
 /** A project as the lists have it, whose key is its name. */

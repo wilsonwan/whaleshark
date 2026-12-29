@@ -14,7 +14,10 @@ internal enum class RowPart {
     CHANGES,
     LINKS,
     DAY,
+    TIME,
+    NEW,
     NEWS,
+    THREADS,
     EARLIER,
 }
 
@@ -23,7 +26,9 @@ internal enum class RowPart {
  * that a new word redraws only the row it belongs to. The [steps] are those of a run of steps, the
  * edits that changed files, the requests that were asked as one, the subagents started one after
  * the other, or the news a coordinator got. Those in [waiting] wait for an answer. The [pulls] are
- * those the agent linked in one turn. The [words] are those of the folded days.
+ * those the agent linked in one turn. The [words] are those of the folded days, or of the line that
+ * stands for what the coordinator told a thread. The threads of [lines] hang below a sentence, or
+ * are those that a line above one names. The ones [above] a sentence have no row yet.
  */
 @Immutable
 internal data class ConversationRow(
@@ -35,6 +40,14 @@ internal data class ConversationRow(
     val waiting: Set<String> = emptySet(),
     val pulls: List<PullLink> = emptyList(),
     val words: String = "",
+    val lines: List<ThreadLine> = emptyList(),
+    val above: List<ThreadLine> = emptyList(),
+    /** Whether the person opened what stands behind the row. */
+    val opened: Boolean = false,
+    /** Whether the row touches the sentence that it is about. */
+    val leads: Boolean = false,
+    /** When the person wrote last, on the first row with a thread that was started since. */
+    val startedAfter: Long? = null,
 )
 
 internal val ConversationRow.isAnswer
@@ -47,13 +60,13 @@ internal fun ConversationRow.holds(id: String) =
 
 /** Where the item stands in the conversation, or what comes last before it. -1 without either. */
 internal fun List<ConversationRow>.indexOf(id: String, seq: Long): Int {
-    val written = indexOfFirst {
-        it.part in written && it.holds(id)
+    val written = indexOfFirst { row ->
+        row.part in writtenParts && row.holds(id) || row.lines.any { it.item == id }
     }
     return if (written >= 0) written else indexOfLast { it.item.seq <= seq }
 }
 
-private val written = setOf(RowPart.ITEM, RowPart.STEPS, RowPart.TOGETHER)
+internal val writtenParts = setOf(RowPart.ITEM, RowPart.STEPS, RowPart.TOGETHER)
 
 private fun stepsKey(id: String) = "steps-$id"
 

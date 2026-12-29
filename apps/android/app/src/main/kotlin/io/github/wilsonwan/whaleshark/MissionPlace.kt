@@ -193,6 +193,10 @@ internal class MissionActions(
     val openSession: (connection: String, id: String) -> Unit,
     /** The state of the overviews of projects, by their connection and id. */
     val overviews: SaveableStateHolder,
+    /** The pages of an automation over the overview that is on the screen. */
+    val automations: List<String>,
+    val openAutomation: (project: String, id: String) -> Unit,
+    val automation: @Composable (route: String) -> Unit,
 )
 
 internal fun sourceOf(sources: List<HomeSource>, key: String) = sources.find {
@@ -207,10 +211,11 @@ internal fun MissionsPlace(
     actions: MissionActions,
     side: (@Composable () -> Unit)?,
 ) {
+    val waiting = place.waiting.takeIf { place.made == null }
     val open =
         if (!frame.wide) null
         else if (place.makes) NEW_PROJECT
-        else place.waiting?.takeIf { place.made == null }?.let { "$IN_PROJECT$it" }
+        else waiting?.let { actions.automations.lastOrNull() ?: "$IN_PROJECT$it" }
     Panes(
         frame.listWidth,
         {
@@ -232,7 +237,11 @@ internal fun MissionsPlace(
     }
 }
 
-internal fun isMissionRoute(route: String) = route == NEW_PROJECT || route.startsWith(IN_PROJECT)
+internal fun isMissionRoute(route: String) =
+    route == NEW_PROJECT || route.startsWith(IN_PROJECT) || isAutomationInProject(route)
+
+private fun isAutomationInProject(route: String) =
+    route.startsWith(PAGE_IN_PROJECT) || route.startsWith(FORM_IN_PROJECT)
 
 @Composable
 internal fun MissionRoute(
@@ -250,6 +259,7 @@ internal fun MissionRoute(
             sources.find { it.id == connection }?.sessions?.missions?.start(plan)
         }
     }
+    if (isAutomationInProject(route)) return actions.automation(route)
     val key = remember(route) { route.removePrefix(IN_PROJECT) }
     val source = sourceOf(sources, key) ?: return
     OverChat(
@@ -261,6 +271,7 @@ internal fun MissionRoute(
         {},
         key.substringAfterLast('/'),
         actions.overviews,
+        actions.openAutomation,
     )
 }
 
@@ -383,6 +394,7 @@ internal fun ShownProject(
             show,
             shown.waiting,
             actions.overviews,
+            actions.openAutomation,
         )
     }
 }
@@ -405,6 +417,7 @@ internal fun OverChat(
     show: (String?) -> Unit,
     waiting: String? = null,
     overviews: SaveableStateHolder = rememberSaveableStateHolder(),
+    openAutomation: (project: String, id: String) -> Unit = { _, _ -> },
 ) {
     val mission = waiting ?: session?.let(source.directory::missionOf)?.mission
     if (mission == null) {
@@ -415,8 +428,10 @@ internal fun OverChat(
         return
     }
     if (route == CHANGE_PROJECT) return ChangeMission(source, mission, back ?: {})
+    val project = "${source.id}/$mission"
+    val automation = { id: String -> openAutomation(project, id) }
     val doors =
-        if (session == null) MissionDoors(back, openSession, chat = null, change = null)
+        if (session == null) MissionDoors(back, openSession, chat = null, change = null, automation)
         else
             MissionDoors(
                 back,
@@ -430,8 +445,9 @@ internal fun OverChat(
                     }
                 },
                 change = { show(CHANGE_PROJECT) },
+                automation,
             )
-    overviews.SaveableStateProvider("${source.id}/$mission") {
+    overviews.SaveableStateProvider(project) {
         MissionOverview(source, mission, doors)
     }
 }

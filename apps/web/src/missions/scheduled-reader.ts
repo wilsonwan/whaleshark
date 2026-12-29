@@ -8,7 +8,7 @@ import {
   sessionsOfProject,
   type ProjectSessions,
   type ScheduledItem,
-} from "./scheduled";
+} from "./project-schedules";
 import type { useSessionsOf } from "./use";
 
 export interface Scheduled {

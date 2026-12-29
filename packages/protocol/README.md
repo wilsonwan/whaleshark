@@ -600,7 +600,7 @@ A server that has these methods announces `github-repositories`. With an older s
 
 `projects.repositories` takes `{}` and returns `{ projects }`, each with `project`, `owner` and `name`: the projects whose folder is a clone of a repository on GitHub, by the remote `origin` or the only remote. It asks GitHub nothing.
 
-`repositoryAddress` in this package reads what a person types: `owner/name`, an address on github.com of a repository or of anything in it, or any address that Git clones.
+`repositoryAddress` in this package reads what a person types: `owner/name`, an address on github.com of a repository or of anything in it, or any address that Git clones. `withoutCloneCommand` first takes the repository out of a pasted `git clone` or `gh repo clone` command, and `cloneCommandExamples` holds the cases that every app must read alike.
 
 ### Cloning a project
 

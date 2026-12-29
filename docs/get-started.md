@@ -121,6 +121,8 @@ opens when it is added.
   better start for a lot of code.
 - Type `owner/name`, or paste an address, for any repository on GitHub. You see what it is, and
   whether it is private or public. Press it to clone it. An address on another Git host works too.
+  A whole `git clone` or `gh repo clone` command can be pasted too. Only the repository is taken from
+  it: options such as a branch, and the name of a folder, are left out.
 - What is **Already added** opens in place of a second copy.
 - If you are not signed in to GitHub, press **Sign in to GitHub** there. A public repository needs no
   sign-in.

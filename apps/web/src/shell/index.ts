@@ -32,3 +32,10 @@ export { toolTabIcons, type ToolTab } from "./tool-tabs";
 export { hideToolsPane, showToolsTab, ToolsPaneBeside, useToolsPaneBeside } from "./tools-tab";
 export { setToolsWide } from "../layout";
 export { resetToolTabs } from "./tool-tabs";
+export {
+  canStartProject,
+  closeNewProject,
+  openNewProject,
+  setCanStartProject,
+  useNewProjectOpen,
+} from "./new-project";

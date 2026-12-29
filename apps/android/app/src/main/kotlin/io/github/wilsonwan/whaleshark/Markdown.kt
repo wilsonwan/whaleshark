@@ -137,10 +137,27 @@ internal suspend fun parseMarkdown(
     val context = currentCoroutineContext()
     val parser =
         MarkdownParser(GFMFlavourDescriptor(), cancellationToken = { context.ensureActive() })
+    val whole = if (answer?.streaming == true) source.withWholeLink() else null
+    if (whole != null) {
+        val root = parser.buildMarkdownTreeFromString(whole as CharSequence)
+        if (root.endsWithLink(whole.length))
+            return MarkdownReader(
+                    whole,
+                    LinkMap.buildLinkMap(root, whole),
+                    pictures,
+                    answer,
+                    guide,
+                    arrived = source.length,
+                )
+                .blocks(root)
+    }
     val root = parser.buildMarkdownTreeFromString(source as CharSequence)
     val reader = MarkdownReader(source, LinkMap.buildLinkMap(root, source), pictures, answer, guide)
     return reader.blocks(root).ifEmpty { listOf(MarkdownBlock.Prose(AnnotatedString(source))) }
 }
+
+private fun ASTNode.endsWithLink(end: Int): Boolean =
+    endOffset == end && (type == Block.INLINE_LINK || children.any { it.endsWithLink(end) })
 
 /** Marks where a link or picture leads, in a text that spells it out after its caption. */
 internal const val TARGET = "target"
@@ -160,6 +177,8 @@ private class MarkdownReader(
     private val pictures: Boolean,
     private val answer: MarkdownSource?,
     private val guide: URI?,
+    /** How much of the [source] was written. The rest only closes a link. */
+    private val arrived: Int = source.length,
 ) {
     private val ASTNode.raw
         get() = source.substring(startOffset, endOffset)
@@ -391,6 +410,14 @@ private class MarkdownReader(
         }
         fun caption() {
             for (part in title.children.drop(1).dropLast(1)) draw(part)
+        }
+        val thread = if (image) null else threadIn(url)
+        if (thread != null) {
+            val start = length
+            caption()
+            if (length > start && node.endOffset <= arrived)
+                addStringAnnotation(THREAD, thread, start, length)
+            return
         }
         if (image || !url.isWebAddress()) {
             val from = length

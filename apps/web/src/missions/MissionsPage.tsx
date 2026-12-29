@@ -1,6 +1,6 @@
 import { Plus } from "lucide-react";
 import { useRef, useState } from "react";
-import { commandById, runCommand } from "../commands/registry";
+import { commandById, runCommand } from "../commands";
 import { useMinuteClock, useSourceState } from "../sessions";
 import { PageHeader } from "../shell";
 import { Button } from "../ui/Button";

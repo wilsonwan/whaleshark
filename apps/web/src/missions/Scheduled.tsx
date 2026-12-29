@@ -13,7 +13,7 @@ import {
 import { displayTitle, type MissionDetail } from "../sessions";
 import { Button } from "../ui/Button";
 import { moveAmongRows } from "../ui/ListDetail";
-import type { ScheduledItem } from "./scheduled";
+import type { ScheduledItem } from "./project-schedules";
 import { useScheduled } from "./scheduled-reader";
 import type { useSessionsOf } from "./use";
 

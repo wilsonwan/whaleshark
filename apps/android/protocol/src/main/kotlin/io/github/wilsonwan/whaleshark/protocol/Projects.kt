@@ -72,10 +72,11 @@ fun validClientPath(path: String) =
         '\u0000' !in path &&
         path.codePointCount(0, path.length) <= Limits.MAX_PATH_LENGTH
 
+/** White space as the server and the other apps know it. */
+internal fun Char.isSpace() = this in '\t'..'\r' || this == '\uFEFF' || Character.isSpaceChar(this)
+
 /** Removes the white space that the server's own trim removes. */
-internal fun String.trimmed() = trim {
-    it in '\t'..'\r' || it == '\uFEFF' || Character.isSpaceChar(it)
-}
+internal fun String.trimmed() = trim(Char::isSpace)
 
 const val MAX_RENAME_INPUT = 1000
 

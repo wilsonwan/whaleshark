@@ -67,7 +67,8 @@ private val foreground =
     Regex(
         "--(github-|ultracode-|syn-|status-(working|done|error|appr-badge-fg)|highlight-icon|diff-.*-fg)"
     )
-private val chart = Regex("--(chart-|time-|usage-)")
+private val chart = Regex("--(chart-|time-|usage-|look-\\w+$)")
+private val softLook = Regex("(--look-\\w+)-soft")
 
 internal fun derive(theme: ColourTheme): Map<ColorToken, Color> =
     with(ColorTokens) {
@@ -128,7 +129,8 @@ internal fun derive(theme: ColourTheme): Map<ColorToken, Color> =
             )
         val text = primary.adjust(ink) { controlsReadable(surface, it, sidebar) }
         val link = theme.accent.readable(ink, limit)
-        fun tint(amount: Double) = surface.mix(link, amount).readable(paper, limit, 1.0)
+        fun tint(amount: Double, colour: Int = link) =
+            surface.mix(colour, amount).readable(paper, limit, 1.0)
         val textLimit = combine(limit, controlLimit(surface, text, sidebar))
         fun secondary(amount: Double) = text.mix(surface, amount).readable(ink, textLimit)
         val muted = secondary(0.32)
@@ -153,6 +155,11 @@ internal fun derive(theme: ColourTheme): Map<ColorToken, Color> =
                     else -> continue
                 }
             colors[token] = token.rgb(dark).readable(ink, limit, minimum)
+        }
+        val named = entries.associateBy { it.cssName }
+        for ((name, token) in named) {
+            val look = softLook.matchEntire(name)?.let { named.getValue(it.groupValues[1]) }
+            if (look != null) colors[token] = tint(0.15, look.rgb(dark))
         }
         colors.mapValues { it.value.color() }
     }

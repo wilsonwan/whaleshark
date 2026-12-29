@@ -10,7 +10,7 @@ export { NewProject } from "./NewProject";
 export { MissionView } from "./MissionView";
 export { ProjectPane } from "./ProjectPane";
 export type { DrawThread } from "./ThreadPane";
-export { useHasMission, useWaitsInMission } from "./use";
+export { type ListedProject, useHasMission, useWaitsInMission } from "./use";
 export { AgentLine, agentIn, unable, useStartingAgent } from "./AgentLine";
 export { ChatThreadsContext, useChatThreads } from "./chat-threads";
 export { FirstThreads } from "./FirstThreads";
