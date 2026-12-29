@@ -865,6 +865,13 @@ class SeveralComputersTest : ComputersFixture() {
         press("show-$option")
     }
 
+    private fun TestScope.assertSearchSays(vararg chosen: String) {
+        press("search")
+        tag("filter-all").assertIsNotSelected()
+        for (chip in chosen) tag(chip).assertIsSelected()
+        press("session-search-close")
+    }
+
     private val site = FakeMachine.project("w", "site", "/code/site")
     private val onLaptop =
         "laptop" to
@@ -885,6 +892,7 @@ class SeveralComputersTest : ComputersFixture() {
                 tag("session-s").assertExists()
                 tag("session-t").assertDoesNotExist()
                 tag("session-u").assertDoesNotExist()
+                assertSearchSays("filter-laptop", "project-a")
                 val laptop = shell.machines.value!!.single { it.entry.id == "laptop" }
                 assertEquals("a", laptop.project.value)
             }
@@ -910,6 +918,7 @@ class SeveralComputersTest : ComputersFixture() {
                 tag("session-s").assertExists()
                 tag("session-u").assertExists()
                 tag("session-t").assertDoesNotExist()
+                assertSearchSays("project-a")
             }
         }
     }

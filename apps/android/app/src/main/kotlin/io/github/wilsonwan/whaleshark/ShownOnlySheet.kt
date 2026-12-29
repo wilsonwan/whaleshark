@@ -99,7 +99,7 @@ internal fun ShownOnlySheet(
     }
 }
 
-private fun ProjectFilter.holds(folder: JoinedProject) =
+internal fun ProjectFilter.holds(folder: JoinedProject) =
     folder.id == id || folder.places.any { places[it.machine] == it.project.id }
 
 /** With its place on every computer, where the filter knows only those it is limited to. */

@@ -128,16 +128,15 @@ internal fun SearchChips(
         }
     for (project in folderChoices(sources, filter)) key(project.id) {
         val first = project.places.first()
-        val own = ProjectFilter(project)
+        val chosen = filter.project?.holds(project) == true
         HeaderChip(
             project.name,
             "project-${first.project.id}",
-            filter.project?.id == project.id,
+            chosen,
             label =
                 if (several) "${project.name}, on ${project.computers(sources)}" else project.name,
         ) {
-            if (filter.project?.places?.get(first.machine) != first.project.id)
-                change(filter.copy(project = own))
+            if (!chosen) change(filter.copy(project = ProjectFilter(project)))
         }
     }
 }
