@@ -461,11 +461,11 @@ describe("the tabs", () => {
   });
 
   test("Decisions is there without opening it once there is one", async () => {
-    let decided: Mission["decisions"] = [];
+    const decided: NonNullable<Mission["decisions"]> = [];
     let add = () => {};
     const source = twoProjects((mission) => {
-      const all = mission.decisions;
-      decided = mission.decisions = [];
+      const all = mission.decisions ?? [];
+      mission.decisions = decided;
       add = () => decided.push(...all);
     });
     await open({ source });
