@@ -6,14 +6,15 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import type { FolderCommand } from "@whaleshark/protocol";
+import type { FolderCommand, Terminal } from "@whaleshark/protocol";
 import { machineOf } from "../composer/drafts";
 import { composerOf } from "../composer/focus";
 import { getLayout, toggleBottom } from "../layout/layout";
 import { openedSession } from "../sessions/current";
 import { useSource } from "../sessions";
 import { overlayOpen } from "../shell/overlays";
-import type { Selection, TerminalList } from "./list";
+import { focusPage } from "../ui/focus-page";
+import { sameTerminal, type Selection, type TerminalList } from "./list";
 import { createMockTerminalSource } from "./mock-source";
 import type { TerminalSource } from "./source";
 
@@ -81,9 +82,30 @@ export function useCanCreate() {
 }
 export const canClose = () => !!current?.shown?.state.selected && !!current.shown.state.port;
 export const canSwitch = () => (current?.shown?.state.records.length ?? 0) > 1;
+const terminalInput = () => document.querySelector<HTMLTextAreaElement>("[data-terminal-input]");
 export function closeTerminal() {
   const list = current?.shown;
-  if (list?.state.selected) void list.close(list.state.selected);
+  if (list?.state.selected) void closeAndMoveFocus(list, list.state.selected);
+}
+/**
+  Closes a terminal, or asks first. When the shown one is gone and the focus was in it, the message
+  box gets the focus, or what covers it, and then the terminal that is shown next, as soon as it can
+  be typed in.
+*/
+export async function closeAndMoveFocus(list: TerminalList, terminal: Terminal, confirmed = false) {
+  const wasShown = list.state.selected?.id === terminal.id;
+  const input = terminalInput();
+  await list.close(terminal, confirmed);
+  const { records, selected } = list.state;
+  if (!wasShown || list !== current?.shown || records.some((t) => sameTerminal(t, terminal)))
+    return;
+  const focused = document.activeElement;
+  if (focused !== document.body && !focused?.matches("[data-terminal-input]")) return;
+  const next = terminalInput();
+  if (next && next !== input) return next.focus();
+  const opened = openedSession();
+  focusPage(opened && composerOf(opened.session.id));
+  if (selected && selected.state !== "lost") requestFocus();
 }
 export function requestFocus() {
   if (!current) return;
@@ -113,7 +135,7 @@ export function terminalFocus() {
       : opened && composerOf(opened.session.id);
   }
   if (current?.shown?.state.starting) return null;
-  return document.querySelector<HTMLTextAreaElement>("[data-terminal-input]");
+  return terminalInput();
 }
 export function showTerminals(create: boolean | FolderCommand = false) {
   const opened = openedSession();

@@ -1,10 +1,17 @@
-import { describe, expect, test } from "vite-plus/test";
-import { commandForKey, commands } from "./registry";
+import { afterEach, describe, expect, test } from "vite-plus/test";
+import { resetSavedSettings, writeSavedSetting } from "../saved-settings";
+import { freePlace, type KeyChoices, withKeys, withoutKeys, withUsualKeys } from "./chosen-keys";
+import { commandById, commandForKey, commands } from "./registry";
 import { matchesShortcut, shortcutId } from "./shortcuts";
 
 function key(init: Partial<KeyboardEvent> & { key: string; code: string }) {
   return { ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...init };
 }
+
+afterEach(resetSavedSettings);
+
+const store = (choices: KeyChoices) => writeSavedSetting("keyboard.shortcuts", choices);
+const keysOf = (id: string) => commandById(id).shortcuts;
 
 describe("the command registry", () => {
   test("no two commands share a shortcut", () => {
@@ -46,5 +53,140 @@ describe("shortcuts", () => {
     expect(pressed("`", "Equal")).toBe("terminal.new");
     expect(pressed("&", "Digit7")).toBeUndefined();
     expect(pressed("B", "KeyB")).toBeUndefined();
+  });
+});
+
+describe("chosen keys", () => {
+  test("a command has its first key, the usual one unless changed or removed, and up to three more", () => {
+    expect(keysOf("session.new")).toEqual(["Ctrl+N"]);
+    expect(keysOf("git.pull")).toEqual([]);
+    store({
+      "git.pull/3": "Alt+3",
+      "git.pull": "Alt+1",
+      "session.new/2": "Alt+N",
+      "layout.sidebar": null,
+      "layout.sidebar/4": "Alt+B",
+    });
+    expect(keysOf("git.pull")).toEqual(["Alt+1", "Alt+3"]);
+    expect(commandById("git.pull").shortcut).toBe("Alt+1");
+    expect(keysOf("session.new")).toEqual(["Ctrl+N", "Alt+N"]);
+    expect(keysOf("layout.sidebar")).toEqual(["Alt+B"]);
+    expect(commandById("layout.sidebar").shortcut).toBe("Alt+B");
+  });
+
+  test("names and keys this version does not know do no harm and stay", () => {
+    const choices: KeyChoices = {
+      "later.command": "Alt+9",
+      "git.pull/2": "Hyper+J",
+      "git.pull/3": null,
+      "git.pull/5": "Alt+5",
+      "git.push": "Ctrl+C",
+      "session.new": "Ctrl+Shift+Escape",
+    };
+    store(choices);
+    expect(keysOf("git.pull")).toEqual([]);
+    expect(keysOf("git.push")).toEqual([]);
+    expect(keysOf("session.new")).toEqual(["Ctrl+N"]);
+    const pull = commandById("git.pull");
+    expect(withKeys(choices, pull, "Alt+J")).toEqual({ ...choices, "git.pull": "Alt+J" });
+    expect(withUsualKeys(choices, pull)).toBe(choices);
+  });
+
+  test("a new key takes the first free place, and a removed one frees its place alone", () => {
+    let choices: KeyChoices = {};
+    const change = (next: KeyChoices) => {
+      choices = next;
+      store(choices);
+    };
+    const sidebar = commandById("layout.sidebar");
+    for (const keys of ["Alt+2", "Alt+3", "Alt+4"]) change(withKeys(choices, sidebar, keys));
+    expect(Object.entries(choices)).toEqual([
+      ["layout.sidebar/2", "Alt+2"],
+      ["layout.sidebar/3", "Alt+3"],
+      ["layout.sidebar/4", "Alt+4"],
+    ]);
+    expect(freePlace(sidebar, choices)).toBeUndefined();
+    change(withoutKeys(choices, sidebar, "Alt+3"));
+    change(withKeys(choices, sidebar, "Alt+9"));
+    expect(Object.entries(choices).at(-1)).toEqual(["layout.sidebar/3", "Alt+9"]);
+    change(withoutKeys(choices, sidebar, "Ctrl+B"));
+    expect(choices["layout.sidebar"]).toBeNull();
+    expect(sidebar.shortcuts).toEqual(["Alt+2", "Alt+9", "Alt+4"]);
+    change(withKeys(choices, sidebar, "Ctrl+B"));
+    expect("layout.sidebar" in choices).toBe(false);
+    change(withKeys(choices, sidebar, "Alt+7", "Alt+2"));
+    expect(Object.entries(choices).at(-1)).toEqual(["layout.sidebar/2", "Alt+7"]);
+    expect(withUsualKeys(choices, sidebar)).toEqual({});
+
+    const pull = commandById("git.pull");
+    change(withKeys({}, pull, "Alt+1"));
+    expect(choices).toEqual({ "git.pull": "Alt+1" });
+    expect(withoutKeys(choices, pull, "Alt+1")).toEqual({});
+  });
+
+  test("of two commands with one key the newest choice is tried first, and a usual key last", () => {
+    const pressed = key({ key: "b", code: "KeyB", ctrlKey: true });
+    const tried = () => {
+      const ids: string[] = [];
+      const first = commandForKey(pressed, false, ({ id }) => {
+        ids.push(id);
+        return false;
+      });
+      expect(first?.id).toBe(ids[0]);
+      return ids;
+    };
+    expect(tried()).toEqual(["layout.sidebar"]);
+    store({ "git.pull": "Ctrl+B", "bots.open/2": "Ctrl+B" });
+    expect(tried()).toEqual(["bots.open", "git.pull", "layout.sidebar"]);
+    store({ "bots.open/2": "Ctrl+B", "git.pull": "Ctrl+B" });
+    expect(tried()).toEqual(["git.pull", "bots.open", "layout.sidebar"]);
+    expect(commandForKey(pressed, false, ({ id }) => id !== "git.pull")?.id).toBe("bots.open");
+    expect(commandForKey(pressed, false)?.id).toBe("bots.open");
+  });
+
+  test("Send and go to next does without its usual key while any key of another command is the same", () => {
+    expect(keysOf("session.sendNext")).toEqual(["Ctrl+Shift+Enter"]);
+    store({ "git.pull/2": "Ctrl+Shift+Enter" });
+    expect(keysOf("session.sendNext")).toEqual([]);
+    store({ "git.pull/2": "Ctrl+Shift+Enter", "session.sendNext/2": "Alt+J" });
+    expect(keysOf("session.sendNext")).toEqual(["Alt+J"]);
+  });
+
+  test("the usual keys are as they were", () => {
+    const usual = commands.flatMap(({ id, normalShortcut }) =>
+      normalShortcut ? [`${id} ${normalShortcut}`] : [],
+    );
+    expect(usual).toEqual([
+      "palette.open Ctrl+K",
+      "settings.open Ctrl+,",
+      "help.shortcuts Ctrl+/",
+      "session.new Ctrl+N",
+      "session.nextRequest Ctrl+Alt+U",
+      "settings.connections Ctrl+Shift+M",
+      "layout.sidebar Ctrl+B",
+      "layout.tools Ctrl+Alt+B",
+      "layout.thread Ctrl+Alt+J",
+      "thread.previous Alt+PageUp",
+      "thread.next Alt+PageDown",
+      "thread.resolve Ctrl+Alt+Enter",
+      "layout.bottom Ctrl+`",
+      "terminal.new Ctrl+Shift+`",
+      "terminal.next Ctrl+PageDown",
+      "terminal.previous Ctrl+PageUp",
+      "history.back Alt+Left",
+      "history.forward Alt+Right",
+      "session.sendNext Ctrl+Shift+Enter",
+      "session.sideChat Ctrl+Shift+S",
+      "composer.model Ctrl+Alt+1",
+      "composer.effort Ctrl+Alt+2",
+      "composer.permissions Ctrl+Alt+3",
+      "session.dictate Ctrl+Shift+D",
+      "files.show Ctrl+Shift+E",
+      "files.go Ctrl+P",
+      "files.search Ctrl+Shift+F",
+      "git.show Ctrl+Shift+G",
+      "forge.search Ctrl+F",
+      "forge.refresh F5",
+    ]);
   });
 });

@@ -116,3 +116,19 @@ test("on a first install the help icon has no dot, and the help menu opens the l
   );
   expect(within(about).getByText("No such folder")).toBeTruthy();
 });
+
+test("the sheet shows both keys of a command, and either finds it", async () => {
+  writeSavedSetting("keyboard.shortcuts", { "git.pull": "Alt+J", "git.pull/2": "Alt+K" });
+  const { user } = renderApp();
+  await user.keyboard("{Control>}/{/Control}");
+  const sheet = within(await screen.findByRole("dialog", { name: "Keyboard shortcuts" }));
+  const git = () => sheet.queryByRole("region", { name: "Git" })?.textContent;
+  expect(git()).toBe("GitPullAltJAltK");
+  const search = sheet.getByRole("searchbox", { name: "Search shortcuts" });
+  for (const keys of ["alt+j", "alt+k"]) {
+    await user.clear(search);
+    await user.type(search, keys);
+    expect(sheet.getAllByRole("region")).toHaveLength(1);
+    expect(git()).toBe("GitPullAltJAltK");
+  }
+});

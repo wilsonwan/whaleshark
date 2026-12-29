@@ -1,178 +1,265 @@
-import { useState, useLayoutEffect } from "react";
+import { Plus } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  acceptsNative,
-  browserKeys,
+  type AppCommand,
   commands,
-  shortcutGroups,
+  freePlace,
+  isKept,
+  type KeyChoices,
+  overlap,
   recordedKeys,
   refusal,
-  overlap,
+  sameKeys,
+  shortcutGroups,
+  withKeys,
+  withoutKeys,
+  withUsualKeys,
 } from "../commands";
 import { useSavedSetting } from "../saved-settings";
+import { useOverlays } from "../shell";
 import { Button } from "../ui/Button";
+import { Input } from "../ui/Input";
 import { KeyCaps } from "../ui/KeyHint";
-import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
+import { Select as SearchSelect } from "../ui/SearchSelect";
+import { takenAway, type Taken, whoHas } from "./key-questions";
+import { SettingsGroup, SettingsPageBody } from "./SettingsGroup";
+import { keyButtonMark, recordingButton, ShortcutRow } from "./ShortcutRow";
 
-type Edit = { id: string; failure?: string; takeover?: string };
+interface Edit {
+  id: string;
+  /** The place among the keys of the command that changes. */
+  at: number;
+  isRecording?: boolean;
+  failure?: string;
+  /** What is to be saved once it is said whose the keys are to be. */
+  question?: Taken & { keys: string; next: KeyChoices };
+}
+
+const tooMany = "Too many shortcuts were changed. Reset one of them first.";
 
 export function ShortcutsPage() {
   const [choices, save] = useSavedSetting("keyboard.shortcuts");
+  const [query, setQuery] = useState("");
   const [edit, setEdit] = useState<Edit>();
-  const groups = shortcutGroups(commands, "", true);
-  const rows = groups.flatMap((group) => group.shortcuts);
-  const conflicts = (id: string, keys: string) =>
-    rows.filter(
-      ({ command }) =>
-        command.id !== id &&
-        keys === (choices[command.id] === undefined ? command.normalShortcut : command.shortcut) &&
-        overlap(id, command.id),
-    );
-  function conflictNames(id: string, keys: string) {
-    const taken = conflicts(id, keys);
-    const names = taken.map((row) => row.name);
-    if (
-      acceptsNative(id, "browser") &&
-      !rows.some((row) => row.keys === keys && acceptsNative(row.command.id, "browser"))
-    ) {
-      const control = browserKeys.find((item) => item.keys === keys);
-      if (control) names.push(control.name);
-    }
-    return names;
+  const [beforeReset, setBeforeReset] = useState<KeyChoices>();
+  const { setting } = useOverlays();
+  const [found, setFound] = useState(setting);
+  if (setting !== found) {
+    setFound(setting);
+    if (setting) setQuery("");
   }
-  function change(id: string, keys: string | null, confirmed = false) {
-    if (keys && !confirmed && conflictNames(id, keys).length) {
-      setEdit({ id, takeover: keys });
-      return;
+  useEffect(
+    () => () => {
+      setQuery("");
+      setEdit(undefined);
+      setBeforeReset(undefined);
+    },
+    [],
+  );
+
+  const page = useRef<HTMLDivElement>(null);
+  const changed = useRef<Pick<Edit, "id" | "at">>(undefined);
+  const added = useRef(false);
+  useLayoutEffect(() => {
+    const was = changed.current;
+    changed.current = undefined;
+    if (was && document.activeElement === document.body) {
+      const mark = `[${keyButtonMark}="${was.id}"]`;
+      const buttons = [...(page.current?.querySelectorAll<HTMLElement>(mark) ?? [])];
+      (buttons[was.at] ?? buttons.at(-1))?.focus();
     }
-    const next = { ...choices };
-    if (keys) for (const row of conflicts(id, keys)) next[row.command.id] = null;
-    if (keys === rows.find((row) => row.command.id === id)?.command.normalShortcut) delete next[id];
-    else next[id] = keys;
+    if (added.current) recordingButton()?.scrollIntoView?.({ block: "center" });
+    added.current = false;
+  });
+
+  const all = shortcutGroups(commands, "", "all");
+  const rows = all.flatMap((group) => group.shortcuts);
+  const nameOf = (id: string) => rows.find(({ command }) => command.id === id)?.name ?? id;
+  const shown = useMemo(
+    () =>
+      new Set(
+        shortcutGroups(commands, query, "all").flatMap((group) =>
+          group.shortcuts.map(({ command }) => command.id),
+        ),
+      ),
+    [query],
+  );
+  const groups = all
+    .map((group) => ({
+      ...group,
+      shortcuts: group.shortcuts.filter(({ command }) => shown.has(command.id)),
+    }))
+    .filter((group) => group.shortcuts.length > 0);
+
+  function keep(id: string, at: number, next: KeyChoices) {
+    changed.current = { id, at };
+    if (!isKept(next)) return setEdit({ id, at, failure: tooMany });
     save(next);
+    setBeforeReset(undefined);
     setEdit(undefined);
   }
+  function offer(command: AppCommand, at: number, keys: string, next: KeyChoices) {
+    const taken = whoHas(command, keys, choices, next);
+    if (taken) setEdit({ id: command.id, at, question: { ...taken, keys, next } });
+    else keep(command.id, at, next);
+  }
+  function answer({ id, at, question }: Edit, how: "move" | "share") {
+    if (!question) return;
+    const { holders, keys, next } = question;
+    keep(id, at, how === "move" ? takenAway(next, holders, keys) : next);
+  }
+  function reset(command: AppCommand) {
+    const { normalShortcut: usual, shortcuts } = command;
+    const next = withUsualKeys(choices, command);
+    if (usual && !shortcuts.some((keys) => sameKeys(keys, usual))) offer(command, 0, usual, next);
+    else keep(command.id, 0, next);
+  }
 
-  const recording = edit && !edit.takeover ? edit.id : undefined;
   useLayoutEffect(() => {
-    if (!recording) return;
-    const id = recording;
-    const inUse = rows.filter((row) => overlap(id, row.command.id)).map((row) => row.keys);
-    const normal = rows.find((row) => row.command.id === id)?.command.normalShortcut;
-    if (normal) inUse.push(normal);
+    const command = commands.find(({ id }) => id === edit?.id);
+    if (!edit?.isRecording || !command) return;
+    const { id, at } = edit;
+    const { normalShortcut, shortcuts } = command;
+    const current = shortcuts[at];
+    const inUse = commands.flatMap((other) => (overlap(id, other.id) ? other.shortcuts : []));
+    if (normalShortcut) inUse.push(normalShortcut);
     function record(event: KeyboardEvent) {
       event.preventDefault();
       event.stopImmediatePropagation();
       if (event.repeat || event.isComposing) return;
-      if (event.key === "Escape") return setEdit(undefined);
+      if (event.key === "Escape") return stop({ id, at });
       const keys = recordedKeys(event, inUse);
       if (!keys) return;
-      if (keys === "Backspace") return change(id, null);
-      const failure = refusal(keys, event);
-      if (failure) setEdit({ id, failure });
-      else change(id, keys);
+      if (keys === "Backspace")
+        return current ? keep(id, at, withoutKeys(choices, command!, current)) : stop({ id, at });
+      if (current && sameKeys(current, keys)) return stop({ id, at });
+      const failure =
+        refusal(keys, event) ??
+        (shortcuts.some((own) => sameKeys(own, keys)) && `${nameOf(id)} has ${keys} already.`);
+      if (failure) setEdit({ id, at, isRecording: true, failure });
+      else offer(command!, at, keys, withKeys(choices, command!, keys, current));
     }
     window.addEventListener("keydown", record, true);
     return () => window.removeEventListener("keydown", record, true);
   });
-  return (
-    <SettingsPageBody>
-      {groups.map((group, index) => (
-        <SettingsGroup
-          key={group.name}
-          title={group.name}
-          caption={index === 0 && !edit && "Choose a shortcut to change it"}
-          actions={
-            index === 0 &&
-            Object.keys(choices).length > 0 && (
-              <Button
-                variant="quiet"
-                size="small"
-                onClick={() => {
-                  setEdit(undefined);
-                  save({});
-                }}
-              >
-                Reset all
-              </Button>
-            )
-          }
-        >
-          {group.shortcuts.map(({ name, keys, command }) => {
-            const { id, normalShortcut } = command;
-            const active = recording === id;
-            const takeover = edit?.id === id && edit.takeover;
-            const taken = takeover ? conflictNames(id, takeover) : [];
-            return (
-              <SettingsRow
-                key={id}
-                name={name}
-                description={active ? "Esc to cancel · Backspace to remove" : undefined}
-                failure={active ? edit?.failure : undefined}
-                control={() => (
-                  <>
-                    <Button
-                      size="small"
-                      variant="quiet"
-                      className="px-1"
-                      aria-label={`Change shortcut for ${name}`}
-                      aria-description={
-                        active
-                          ? "Press keys. Escape to cancel. Backspace to remove."
-                          : keys || "None"
-                      }
-                      data-record-shortcut={active ? "" : undefined}
-                      onBlur={() => {
-                        if (active) setEdit(undefined);
-                      }}
-                      onClick={() => setEdit(active ? undefined : { id })}
-                    >
-                      {active ? (
-                        <span className="text-appr-badge-fg">Press keys…</span>
-                      ) : keys ? (
-                        <KeyCaps keys={keys} />
-                      ) : (
-                        "None"
-                      )}
-                    </Button>
-                    {keys !== normalShortcut && normalShortcut && (
-                      <Button
-                        size="small"
-                        variant="quiet"
-                        aria-label={`Reset shortcut for ${name}`}
-                        title={`Reset to ${normalShortcut}`}
-                        onClick={() => change(id, normalShortcut)}
-                      >
-                        Reset
-                      </Button>
-                    )}
-                  </>
-                )}
-                below={
-                  takeover
-                    ? () => (
-                        <div className="flex flex-wrap items-center gap-2 text-small">
-                          <span className="text-appr-badge-fg">
-                            {taken.length
-                              ? `Move ${takeover} from ${taken.join(" and ")} to ${name}?`
-                              : `Use ${takeover}?`}
-                          </span>
-                          <div className="ml-auto flex gap-2">
-                            <Button size="small" variant="quiet" onClick={() => setEdit(undefined)}>
-                              Cancel
-                            </Button>
-                            <Button size="small" onClick={() => change(id, takeover, true)}>
-                              Use {takeover}
-                            </Button>
-                          </div>
-                        </div>
-                      )
-                    : undefined
-                }
-              />
-            );
-          })}
-        </SettingsGroup>
-      ))}
-    </SettingsPageBody>
+  function stop({ id, at }: Pick<Edit, "id" | "at">) {
+    changed.current = { id, at };
+    setEdit(undefined);
+  }
+
+  const canUndo = beforeReset !== undefined && Object.keys(choices).length === 0;
+  const resetAll = (
+    <Button
+      variant="quiet"
+      size="small"
+      onClick={() => {
+        setEdit(undefined);
+        setBeforeReset(canUndo ? undefined : choices);
+        save(canUndo ? beforeReset : {});
+      }}
+    >
+      {canUndo ? "Undo" : "Reset all"}
+    </Button>
   );
+  return (
+    <div ref={page}>
+      <SettingsPageBody>
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            type="search"
+            aria-label="Search shortcuts"
+            placeholder="Search shortcuts"
+            className="min-w-56 flex-1"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (event.key !== "Escape" || !query) return;
+              event.preventDefault();
+              event.stopPropagation();
+              setQuery("");
+            }}
+          />
+          <SearchSelect
+            wide
+            aria-label="Add shortcut"
+            placeholder="Add shortcut"
+            className="w-auto!"
+            icon={<Plus />}
+            value={null}
+            items={rows.map(({ name, command }) => ({
+              value: command.id,
+              label: name,
+              disabled: freePlace(command, choices) === undefined,
+              end: (
+                <span className="flex shrink-0 flex-wrap justify-end gap-x-2 gap-y-1">
+                  {command.shortcuts.map((keys) => (
+                    <KeyCaps key={keys} keys={keys} />
+                  ))}
+                </span>
+              ),
+            }))}
+            finalFocus={() => recordingButton() ?? true}
+            onValueChange={(id) => {
+              const command = commands.find((each) => each.id === id);
+              if (!command) return;
+              added.current = true;
+              setQuery("");
+              setEdit({ id, at: command.shortcuts.length, isRecording: true });
+            }}
+          />
+        </div>
+        {!groups.length && (
+          <p role="status" className="text-muted">
+            No shortcut matches “{query.trim()}”.
+          </p>
+        )}
+        {groups.map((group, index) => (
+          <SettingsGroup
+            key={group.name}
+            title={group.name}
+            caption={index === 0 && !edit && "Choose a shortcut to change it"}
+            actions={index === 0 && (canUndo || Object.keys(choices).length > 0) && resetAll}
+          >
+            {group.shortcuts.map((shortcut) => {
+              const { command } = shortcut;
+              const { id } = command;
+              const own = edit?.id === id ? edit : undefined;
+              return (
+                <ShortcutRow
+                  key={id}
+                  shortcut={shortcut}
+                  nameOf={nameOf}
+                  recording={own?.isRecording ? own.at : undefined}
+                  question={own?.question}
+                  failure={own?.failure}
+                  canAdd={freePlace(command, choices) !== undefined}
+                  canReset={isChanged(command, choices)}
+                  acts={{
+                    record: (at) => setEdit({ id, at, isRecording: true }),
+                    stop: () => own && stop(own),
+                    leave: () => setEdit(undefined),
+                    remove: (keys) =>
+                      keep(
+                        id,
+                        command.shortcuts.indexOf(keys),
+                        withoutKeys(choices, command, keys),
+                      ),
+                    reset: () => reset(command),
+                    use: (how) => own && answer(own, how),
+                  }}
+                />
+              );
+            })}
+          </SettingsGroup>
+        ))}
+      </SettingsPageBody>
+    </div>
+  );
+}
+
+function isChanged(command: AppCommand, choices: KeyChoices) {
+  const { normalShortcut: usual, shortcuts } = command;
+  const isUsual = shortcuts.length === (usual ? 1 : 0) && shortcuts[0] === usual;
+  return !isUsual || withUsualKeys(choices, command) !== choices;
 }

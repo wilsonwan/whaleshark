@@ -1,10 +1,11 @@
-import { writeSavedSetting } from "../saved-settings";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { readSavedSetting, writeSavedSetting } from "../saved-settings";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test } from "vite-plus/test";
 import { getLayout } from "../layout/layout";
 import { commandById, commandForKey } from "./registry";
 import { getOverlays, openSettings } from "../shell/overlays";
-import { renderApp } from "../test/app";
+import { currentView, getHistory, renderApp } from "../test/app";
+import { openSession, startGit } from "../test/git";
 
 const palette = "{Control>}k{/Control}";
 const settings = "{Control>},{/Control}";
@@ -247,4 +248,272 @@ test("an earlier shortcut assignment keeps priority when Return sends again", ()
   expect(commandById("session.sendNext").shortcut).toBeUndefined();
   const key = new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, shiftKey: true });
   expect(commandForKey(key, false)?.id).toBe("layout.sidebar");
+});
+
+const more = (name: string) => screen.getByRole("button", { name: "More for " + name });
+const secondKeys = (name: string) =>
+  screen.getByRole("button", { name: "Change shortcut 2 for " + name });
+const newKeys = (name: string) =>
+  screen.queryByRole("button", { name: "New shortcut for " + name });
+const row = (name: string) => document.querySelector<HTMLElement>(`[data-setting-name="${name}"]`)!;
+const stored = () => Object.entries(readSavedSetting("keyboard.shortcuts"));
+const theme = () => readSavedSetting("theme");
+
+type User = ReturnType<typeof renderApp>["user"];
+
+async function choose(user: User, name: string, item: string) {
+  await user.click(more(name));
+  await user.click(await screen.findByRole("menuitem", { name: item }));
+}
+
+async function addKeys(user: User, name: string, keys: string) {
+  await choose(user, name, "Add another shortcut");
+  await waitFor(() => expect(document.activeElement).toBe(newKeys(name)));
+  await user.keyboard(keys);
+}
+
+const alt = (key: string) => `{Alt>}${key}{/Alt}`;
+
+test("a command without a usual key gets one and a second, both work at once, and removing them ends that", async () => {
+  const { user } = renderApp();
+  act(() => openSettings("shortcuts"));
+  expect(changeKeys("Dark mode").textContent).toBe("None");
+  expect(screen.queryByRole("button", { name: "More for Dark mode" })).toBeNull();
+  await user.click(changeKeys("Dark mode"));
+  await user.keyboard("d");
+  expect(screen.getByRole("alert").textContent).toContain("writing");
+  await user.keyboard(alt("d"));
+  expect(changeKeys("Dark mode").textContent).toBe("AltD");
+  await addKeys(user, "Dark mode", alt("d"));
+  expect(screen.getByRole("alert").textContent).toBe("Dark mode has Alt+D already.");
+  await user.keyboard(alt("e"));
+  expect(document.activeElement).toBe(secondKeys("Dark mode"));
+  expect(secondKeys("Dark mode").textContent).toBe("AltE");
+  expect(stored()).toEqual([
+    ["appearance.dark", "Alt+D"],
+    ["appearance.dark/2", "Alt+E"],
+  ]);
+  for (const key of ["d", "e"]) {
+    act(() => writeSavedSetting("theme", "light"));
+    await user.keyboard(alt(key));
+    expect(theme()).toBe("dark");
+  }
+  await choose(user, "Dark mode", "Remove Alt+D");
+  act(() => writeSavedSetting("theme", "light"));
+  await user.keyboard(alt("d"));
+  expect(theme()).toBe("light");
+  await user.keyboard(alt("e"));
+  expect(theme()).toBe("dark");
+  await user.click(resetKeys("Dark mode"));
+  expect(changeKeys("Dark mode").textContent).toBe("None");
+  expect(stored()).toEqual([]);
+  expect(document.activeElement).toBe(changeKeys("Dark mode"));
+});
+
+test("Backspace removes a second key alone, only ends the recording of a new one, and Reset takes all others", async () => {
+  const { user } = renderApp();
+  act(() => openSettings("shortcuts"));
+  await addKeys(user, "Sidebar", alt("j"));
+  await choose(user, "Sidebar", "Add another shortcut");
+  await waitFor(() => expect(document.activeElement).toBe(newKeys("Sidebar")));
+  await user.keyboard("{Backspace}");
+  expect(newKeys("Sidebar")).toBeNull();
+  expect(stored()).toEqual([["layout.sidebar/2", "Alt+J"]]);
+  await user.click(secondKeys("Sidebar"));
+  await user.keyboard("{Backspace}");
+  expect(stored()).toEqual([]);
+  await addKeys(user, "Sidebar", alt("j"));
+  await user.click(changeKeys("Sidebar"));
+  await user.keyboard("{Backspace}");
+  expect(changeKeys("Sidebar").textContent).toBe("AltJ");
+  await user.click(resetKeys("Sidebar"));
+  expect(changeKeys("Sidebar").textContent).toBe("CtrlB");
+  expect(stored()).toEqual([]);
+});
+
+test("two commands can share a key, which both rows say with the one that runs, until one changes", async () => {
+  const { user } = renderApp();
+  act(() => openSettings("shortcuts"));
+  await user.click(changeKeys("Dark mode"));
+  await user.keyboard(sidebar);
+  expect(screen.getByText("Move Ctrl+B from Sidebar to Dark mode?")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Use for both" }));
+  expect(row("Dark mode").textContent).toContain(
+    "Ctrl+B is also used for Sidebar. Where both can run, Dark mode does.",
+  );
+  expect(row("Sidebar").textContent).toContain(
+    "Ctrl+B is also used for Dark mode. Where both can run, Dark mode does.",
+  );
+  act(() => writeSavedSetting("theme", "light"));
+  await user.keyboard(sidebar);
+  expect(theme()).toBe("dark");
+  expect(getLayout().state.sidebar).toBe(true);
+  await user.keyboard(sidebar);
+  expect(getLayout().state.sidebar).toBe(false);
+  await user.click(changeKeys("Sidebar"));
+  await user.keyboard(alt("j"));
+  expect(screen.queryByText(/is also used for/)).toBeNull();
+});
+
+test("moving a key takes only that one, also when it is the second key of the other command", async () => {
+  const { user } = renderApp();
+  act(() => openSettings("shortcuts"));
+  await addKeys(user, "Sidebar", alt("j"));
+  await user.click(changeKeys("Pull"));
+  await user.keyboard(alt("j"));
+  expect(screen.getByText("Move Alt+J from Sidebar to Pull?")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Use Alt+J" }));
+  expect(changeKeys("Pull").textContent).toBe("AltJ");
+  expect(changeKeys("Sidebar").textContent).toBe("CtrlB");
+  expect(stored()).toEqual([["git.pull", "Alt+J"]]);
+});
+
+test("a control of the browser and the usual key of Send and go to next cannot be shared", async () => {
+  const { user } = renderApp();
+  act(() => openSettings("shortcuts"));
+  for (const keys of ["{Control>}r{/Control}", "{Control>}{Shift>}{Enter}{/Shift}{/Control}"]) {
+    await user.click(changeKeys("Pull"));
+    await user.keyboard(keys);
+    expect(screen.getByText(/^Move .* to Pull\?$/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Use for both" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+  }
+  expect(stored()).toEqual([]);
+});
+
+test("the record of an earlier version works, with a double key it left and the further keys it kept", async () => {
+  writeSavedSetting("keyboard.shortcuts", {
+    "layout.sidebar/2": "Alt+J",
+    "git.pull": "Alt+K",
+    "session.new": "Alt+J",
+    "later.command": "Alt+9",
+  });
+  const { user } = renderApp();
+  act(() => openSettings("shortcuts"));
+  expect(secondKeys("Sidebar").textContent).toBe("AltJ");
+  expect(changeKeys("Pull").textContent).toBe("AltK");
+  expect(row("Sidebar").textContent).toContain(
+    "Alt+J is also used for New session. Where both can run, New session does.",
+  );
+  await user.click(resetKeys("New session"));
+  expect(stored()).toContainEqual(["later.command", "Alt+9"]);
+  await user.keyboard(alt("j"));
+  expect(getLayout().state.sidebar).toBe(false);
+});
+
+test("the 65th entry is refused in words and nothing is lost", async () => {
+  const full = Object.fromEntries(Array.from({ length: 64 }, (_, at) => [`later.${at}`, "Alt+9"]));
+  writeSavedSetting("keyboard.shortcuts", full);
+  const { user } = renderApp();
+  act(() => openSettings("shortcuts"));
+  await user.click(changeKeys("Pull"));
+  await user.keyboard(alt("j"));
+  expect(within(row("Pull")).getByRole("alert").textContent).toBe(
+    "Too many shortcuts were changed. Reset one of them first.",
+  );
+  expect(changeKeys("Pull").textContent).toBe("None");
+  expect(stored()).toEqual(Object.entries(full));
+});
+
+test("Reset all can be undone in the old order, until the next change", async () => {
+  const before = { "git.pull": "Ctrl+B", "layout.sidebar/2": "Alt+J", "git.push": "Ctrl+B" };
+  writeSavedSetting("keyboard.shortcuts", before);
+  const { user } = renderApp();
+  act(() => openSettings("shortcuts"));
+  await user.click(screen.getByRole("button", { name: "Reset all" }));
+  expect(stored()).toEqual([]);
+  await user.click(screen.getByRole("button", { name: "Undo" }));
+  expect(stored()).toEqual(Object.entries(before));
+  await user.click(screen.getByRole("button", { name: "Reset all" }));
+  await user.click(changeKeys("Fetch"));
+  await user.keyboard(alt("j"));
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  await user.click(resetKeys("Fetch"));
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+});
+
+test("the search of the page keeps a row whose key changed, and Escape empties it before it closes Settings", async () => {
+  const { user } = renderApp();
+  act(() => openSettings("shortcuts"));
+  const search = screen.getByRole<HTMLInputElement>("searchbox", { name: "Search shortcuts" });
+  await user.type(search, "ctrl+b");
+  expect(screen.getAllByRole("button", { name: /^Change shortcut for/ })).toHaveLength(1);
+  await user.click(changeKeys("Sidebar"));
+  await user.keyboard(alt("j"));
+  expect(changeKeys("Sidebar").textContent).toBe("AltJ");
+  await user.type(search, "x");
+  expect(screen.getByRole("status").textContent).toBe("No shortcut matches “ctrl+bx”.");
+  await user.keyboard("{Escape}");
+  expect(search.value).toBe("");
+  expect(getOverlays().settings).toBe("shortcuts");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(getOverlays().settings).toBeNull());
+});
+
+test("Add shortcut lists every command, empties the search and records in the chosen row", async () => {
+  writeSavedSetting("keyboard.shortcuts", {
+    "git.push": "Alt+1",
+    "git.push/2": "Alt+2",
+    "git.push/3": "Alt+3",
+    "git.push/4": "Alt+4",
+  });
+  const { user } = renderApp();
+  act(() => openSettings("shortcuts"));
+  const search = screen.getByRole<HTMLInputElement>("searchbox", { name: "Search shortcuts" });
+  await user.type(search, "terminal");
+  await user.click(screen.getByRole("combobox", { name: "Add shortcut" }));
+  await user.type(await screen.findByPlaceholderText("Search"), "pu");
+  const full = screen.getByRole("option", { name: /^Push/ });
+  expect(full.getAttribute("aria-disabled")).toBe("true");
+  expect(full.querySelectorAll(":scope kbd > kbd")).toHaveLength(8);
+  await user.click(screen.getByRole("option", { name: "Pull" }));
+  await waitFor(() => expect(document.activeElement).toBe(changeKeys("Pull")));
+  expect(search.value).toBe("");
+  await user.keyboard(alt("j"));
+  expect(changeKeys("Pull").textContent).toBe("AltJ");
+  await user.click(more("Push, or put on GitHub"));
+  await screen.findByRole("menuitem", { name: "Remove Alt+4" });
+  expect(screen.queryByRole("menuitem", { name: "Add another shortcut" })).toBeNull();
+});
+
+test("while a dialog is open, a command without a usual key does not run and its key is swallowed", async () => {
+  writeSavedSetting("keyboard.shortcuts", { "appearance.dark": "Alt+J" });
+  writeSavedSetting("theme", "light");
+  const { user } = renderApp();
+  await user.keyboard("{Control>}/{/Control}");
+  await screen.findByRole("dialog", { name: "Keyboard shortcuts" });
+  const alone = { ctrlKey: false, altKey: true };
+  expect(press("j", alone).defaultPrevented).toBe(true);
+  expect(theme()).toBe("light");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(press("j", alone).defaultPrevented).toBe(true);
+  expect(theme()).toBe("dark");
+});
+
+test("Ctrl+K still closes the palette when another command shares it", async () => {
+  writeSavedSetting("keyboard.shortcuts", { "git.pull": "Ctrl+K" });
+  const { user } = renderApp();
+  await user.keyboard(palette);
+  await screen.findByRole("dialog", { name: "Command palette" });
+  await user.keyboard(palette);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+test("Commit by its key ends in the message field, and a command that takes away the focus gives it to the page", async () => {
+  writeSavedSetting("keyboard.shortcuts", {
+    "git.commit": "Alt+J",
+    "bots.open": "Alt+K",
+    "forge.start/2": "Alt+K",
+  });
+  const { user } = startGit();
+  await openSession("s1");
+  await user.click(screen.getByRole("textbox", { name: "Message" }));
+  await user.keyboard(alt("j"));
+  await waitFor(() =>
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Commit message" })),
+  );
+  await user.keyboard(alt("k"));
+  await waitFor(() => expect(currentView(getHistory()).kind).toBe("coming-soon"));
+  await waitFor(() => expect(document.activeElement).not.toBe(document.body));
 });
