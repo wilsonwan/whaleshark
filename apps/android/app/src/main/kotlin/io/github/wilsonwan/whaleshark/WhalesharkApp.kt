@@ -202,6 +202,7 @@ open class WhalesharkApp : Application() {
     private val comments = KeptComments(scope, this)
     internal val toBring = ProjectsToBring(scope, this)
     private val seen = KeptSeen(scope, this)
+    private val folds = KeptFolds(scope, this)
     private val proofSound = ProofSound(scope, this)
     internal lateinit var proofVideos: ProofVideos
         private set
@@ -233,6 +234,7 @@ open class WhalesharkApp : Application() {
                 comments = comments,
                 toBring = toBring,
                 seen = seen,
+                folds = folds,
                 awake = SleepingClock,
             )
             .also { sessions ->
@@ -277,6 +279,7 @@ open class WhalesharkApp : Application() {
         scope.launch { comments.load() }
         scope.launch { toBring.load() }
         scope.launch { seen.load() }
+        scope.launch { folds.load() }
         scope.launch { proofSound.load() }
         reading = ReadingSettings(scope, this, shared = shared)
         voice = VoiceSettings(scope, this, shared = shared)
@@ -301,6 +304,7 @@ open class WhalesharkApp : Application() {
                     comments.forget(machine)
                     toBring.forget(machine)
                     seen.forget(machine)
+                    folds.forget(machine)
                 },
                 voice::rename,
                 added,

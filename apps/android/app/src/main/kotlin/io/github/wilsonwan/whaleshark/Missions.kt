@@ -45,12 +45,12 @@ internal class MissionDesk(private val machine: MachineSessions, val id: String)
     var busy by mutableStateOf(false)
         private set
 
-    var threads = ThreadsPlace()
+    var threads = ThreadsPlace(machine, id)
         private set
 
     /** The next overview of the project starts fresh. */
     fun leave() {
-        threads = ThreadsPlace()
+        threads = ThreadsPlace(machine, id)
     }
 
     private val texts = mutableStateMapOf<String, MissionText>()

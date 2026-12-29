@@ -26,7 +26,6 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -58,25 +57,22 @@ import io.github.wilsonwan.whaleshark.theme.rowCorner
 
 private const val ROOM_FOR_REQUEST = 0.7f
 
-/** How the person left the list of threads of one project. */
+/** How the person left the list of threads of one [project] of a [machine]. */
 @Stable
-internal class ThreadsPlace {
+internal class ThreadsPlace(private val machine: MachineSessions, private val project: String) {
     val list = LazyListState()
 
     /** What [list] showed last. */
     var shown = emptyList<ShownThread>()
 
-    /** The groups that the person folded or opened. */
-    private val opened = mutableStateMapOf<ThreadGroup, Boolean>()
-
     /** What was written for each ask of the coordinator and not sent. */
     val words = mutableMapOf<String, String>()
 
     fun open(section: ThreadSection, archived: Boolean) =
-        opened[section.group] ?: section.opens(archived)
+        machine.folds.opened(machine.machineId, project, section.group) ?: section.opens(archived)
 
     fun toggle(heading: ThreadItem.Heading) {
-        opened[heading.group] = !heading.open
+        machine.folds.keep(machine.machineId, project, heading.group, !heading.open)
     }
 }
 

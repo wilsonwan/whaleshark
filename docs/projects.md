@@ -135,10 +135,12 @@ part with the session that works on it. The threads stand in groups, by what eac
 - **Suggested**: parts of the plan that nobody has started. The coordinator starts them.
 - **Resolved** and **Archived**: finished work, and work that was put away. Both are folded at first.
 
-Press a thread to open its session, and the name of a group to fold or open it. **Go back** from a
-session leads to where you opened it: the overview or the chat. The goal and the progress stand at the
-top of **Rules**. Once the goal is reached, **Threads** begins with how that was checked and what could
-come next.
+Press a thread to open its session, and the name of a group to fold or open it. A group that you fold
+stays folded in that project, on this phone. **Resolved** and **Archived** are folded again each time
+the app starts. **Go back** from a session leads to where you opened it: the overview or the chat.
+
+The goal and the progress stand at the top of **Rules**. Once the goal is reached, **Threads** begins
+with how that was checked and what could come next.
 
 The sessions of a project stand only inside it, not among your own sessions. Search finds them.
 
@@ -174,8 +176,9 @@ are, in this order:
 - **Resolved**: the coordinator finished it.
 - **Archived**: its session is archived.
 
-Groups without a thread are left out. Press a heading to fold or unfold a group. **Resolved** and
-**Archived** are folded at first.
+Groups without a thread are left out. Press a heading to fold or unfold a group. A group that you fold
+stays folded in that project, on this device. **Resolved** and **Archived** are folded at first, and
+again each time the app starts.
 
 The coordinator resolves a thread when nothing is left to do in it, and the thread then says "The
 coordinator resolved this thread." Its session, branch and pull request stay as they are. If the
@@ -188,7 +191,8 @@ A blue dot means that there is something you have not read.
 
 Type in **Search threads** to find one by its name. With the button beside it you can group the
 threads by date or not at all, sort them by their last activity, and leave out the resolved or
-archived ones. Your choices stay on this device and count for all projects.
+archived ones. How you group and sort the threads and what you leave out stays on this device and
+counts for all projects. Which groups are folded is kept for each project.
 
 ## When it needs you
 

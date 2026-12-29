@@ -1,8 +1,14 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions
@@ -12,6 +18,7 @@ import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.part
 import io.github.wilsonwan.whaleshark.sessions.ScriptedTerminals
 import io.github.wilsonwan.whaleshark.sessions.Turn
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
@@ -522,6 +529,174 @@ class MissionsTest : ShellFixture() {
         tag("thread-${id("pay")}").assertDoesNotExist()
         go("threads-RESOLVED")
         tag(row).assertDoesNotExist()
+    }
+
+    private suspend fun FakeMachine.restsAndDone(name: String) {
+        val works = mapOf("$name-chat" to null, "$name-rests" to "rest", "$name-ends" to "done")
+        missions(
+            missions.add(
+                name,
+                "Project $name",
+                session = "$name-chat",
+                parts =
+                    listOf(
+                        part("$name-rest", "The photos", "working", session = "$name-rests"),
+                        part("$name-done", "The logo", "done", session = "$name-ends"),
+                    ),
+            )
+        )
+        for ((session, part) in works) change(
+            FakeMachine.session(session).sessionData {
+                put("state", "done")
+                putJsonObject("mission") {
+                    put("id", id(name))
+                    if (part != null) put("part", id("$name-$part"))
+                }
+            }
+        )
+    }
+
+    private fun assertOpen(group: ThreadGroup, open: Boolean) =
+        scrollTo("threads-$group")
+            .assertHeightIsAtLeast(48.dp)
+            .assert(
+                SemanticsMatcher.expectValue(
+                    SemanticsProperties.StateDescription,
+                    if (open) "Expanded" else "Collapsed",
+                )
+            )
+
+    private fun assertFolds(idle: Boolean, resolved: Boolean) {
+        assertOpen(ThreadGroup.IDLE, idle)
+        assertOpen(ThreadGroup.RESOLVED, resolved)
+    }
+
+    private suspend fun TestScope.storedFolds() =
+        KeptFolds(backgroundScope, app, StandardTestDispatcher(testScheduler)).also { it.load() }
+
+    /** The sessions of the machine as a new start of the app makes them. */
+    private suspend fun TestScope.restarted(): MachineSessions {
+        settle()
+        foldStore = storedFolds()
+        val machine = shell.machines.value!!.single()
+        return app.sessions!!(machine.connection!!, machine.project)
+    }
+
+    /** Shows the overview of [project] after a restart, and returns how to show another one. */
+    private suspend fun TestScope.restartAt(project: String): (String) -> Unit {
+        val sessions = restarted()
+        val machine = shell.machines.value!!.single()
+        var shown by mutableStateOf(project)
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                WhalesharkTheme {
+                    key(shown) {
+                        val source = machine.copy(sessions = sessions).source()
+                        MissionOverview(source, id(shown), MissionDoors(null, {}, null, null))
+                    }
+                }
+            }
+        }
+        settle()
+        return {
+            compose.runOnUiThread { shown = it }
+            settle()
+        }
+    }
+
+    @Test
+    fun whatIsFoldedCountsForItsProjectAlsoAfterARestart() = runTest {
+        foldStore = storedFolds()
+        open {
+            restsAndDone("shop")
+            restsAndDone("garden")
+        }
+        overview()
+        assertFolds(idle = true, resolved = false)
+        go("threads-IDLE", "threads-RESOLVED")
+        assertFolds(idle = false, resolved = true)
+        repeat(2) {
+            systemBack()
+            settle()
+        }
+        go("project-${id("garden")}", "project-overview")
+        assertFolds(idle = true, resolved = false)
+        repeat(2) {
+            systemBack()
+            settle()
+        }
+        go("project-${id("shop")}", "project-overview")
+        assertFolds(idle = false, resolved = true)
+
+        val show = restartAt("shop")
+        assertFolds(idle = false, resolved = false)
+        show("garden")
+        assertFolds(idle = true, resolved = false)
+    }
+
+    @Test
+    fun aRequestOpensItsGroupAfterARestartAlthoughItWasFolded() = runTest {
+        foldStore = storedFolds()
+        open {
+            missions(shopOf(listOf(part("pay", "The payment page", "working", session = "gone"))))
+            change(member("late", "pay"))
+            play("late", Turn.APPROVAL)
+        }
+        overview()
+        assertOpen(ThreadGroup.ARCHIVED, true)
+        go("threads-ARCHIVED")
+        assertOpen(ThreadGroup.ARCHIVED, false)
+        restartAt("shop")
+        assertOpen(ThreadGroup.ARCHIVED, true)
+        scrollTo("request").assertExists()
+    }
+
+    @Test
+    fun aRequestInResolvedIsNotHiddenByAnEarlierFold() = runTest {
+        foldStore = storedFolds()
+        open()
+        val sessions = shell.machines.value!!.single().sessions!!
+        val worker = sessions.link.directory.snapshot.value.session("worker")!!
+        val asking = ThreadSession("worker", worker.data as EntityData.Session)
+        val section =
+            ThreadSection(
+                ThreadGroup.RESOLVED,
+                listOf(ThreadRow(1, "worker", listOf(ThreadItem.Request(asking, null)))),
+            )
+        val before = sessions.missions.desk(id("shop")).threads
+        assertTrue(before.open(section, archived = false))
+        before.toggle(ThreadItem.Heading(ThreadGroup.RESOLVED, 1, open = true))
+        assertFalse(before.open(section, archived = false))
+        val after = restarted().missions.desk(id("shop")).threads
+        assertTrue(after.open(section, archived = false))
+    }
+
+    @Test
+    fun archivedIsOpenInAnArchivedProjectAndWhatWasFoldedStays() = runTest {
+        app.getSharedPreferences("project-folds", 0)
+            .edit()
+            .putString("m\n${id("shop")}", """{"at":1,"folded":["idle"]}""")
+            .commit()
+        foldStore = storedFolds()
+        open {
+            missions(
+                shopOf(
+                    listOf(
+                        part("pay", "The payment page", "working", session = "gone"),
+                        part("rest", "The photos", "working", session = "rests"),
+                    ),
+                    archivedAt = now,
+                )
+            )
+            change(member("rests", "rest", "done"))
+        }
+        go("place-MISSIONS", "projects-archived", "project-${id("shop")}", "project-overview")
+        assertOpen(ThreadGroup.ARCHIVED, true)
+        assertOpen(ThreadGroup.IDLE, false)
+        scrollTo("project-bring-back").performClick()
+        settle()
+        assertOpen(ThreadGroup.IDLE, false)
+        assertOpen(ThreadGroup.ARCHIVED, false)
     }
 
     @Test
