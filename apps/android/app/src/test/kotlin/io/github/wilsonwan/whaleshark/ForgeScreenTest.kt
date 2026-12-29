@@ -190,22 +190,19 @@ class ForgeScreenTest : ComputersFixture() {
             tag("forge-detail").performScrollToNode(hasText(text, substring = true))
         }
         show("commented")
+        awaitText("A".repeat(400))
         show("Review shortened on the server")
+        show("approved these changes")
+        awaitText("Second opinion")
         show("Second opinion")
         show("Review text unavailable")
-        show("approved these changes")
         fun unfold(tagName: String, ending: String) {
             tag("forge-detail").performScrollToNode(hasTestTag(tagName))
             tag(tagName).assertTextContains("Show more")
             compose.onNodeWithText(ending, substring = true).assertDoesNotExist()
             tag(tagName).performSemanticsAction(SemanticsActions.OnClick)
             tag(tagName).assertTextContains("Show less")
-            compose.waitUntil(10000) {
-                compose
-                    .onAllNodesWithText(ending, substring = true)
-                    .fetchSemanticsNodes()
-                    .isNotEmpty()
-            }
+            awaitText(ending)
             show(ending)
             tag("forge-detail").performScrollToNode(hasTestTag(tagName))
             tag(tagName)
@@ -1044,6 +1041,14 @@ class ForgeScreenTest : ComputersFixture() {
         tap("place-FORGE")
         compose.onNodeWithText("Needs access to your local network").assertIsDisplayed()
         compose.onNodeWithText("Last opened").assertDoesNotExist()
+    }
+
+    /** Markdown is read on another thread, which takes real time that no test clock covers. */
+    private fun TestScope.awaitText(text: String) {
+        compose.waitUntil(10000) {
+            testScheduler.runCurrent()
+            compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
     }
 
     private fun detailTag(name: String) {
@@ -3019,11 +3024,15 @@ class ForgeScreenTest : ComputersFixture() {
         fake.forge.enqueue("requestReviews", accepted, accepted)
         for ((name, label) in listOf("brook" to "Take back", "river" to "Ask again")) {
             val button = "reviewer-$name"
+            val before = fake.params("forge.requestReviews").size
+            awaitText("Keep the cookie.")
             tag("forge-detail").performScrollToNode(hasTestTag(button))
             tag(button).assertTextContains(label)
             tap(button)
             flush()
-            val sent = fake.params("forge.requestReviews").last()
+            val requests = fake.params("forge.requestReviews")
+            assertEquals("Requests after the tap on $button", before + 1, requests.size)
+            val sent = requests.last()
             assertEquals(JsonPrimitive(42), sent["number"])
             assertEquals(JsonPrimitive(name), sent.getValue("reviewers").jsonArray.single())
             assertTrue(sent.getValue("teams").jsonArray.isEmpty())
