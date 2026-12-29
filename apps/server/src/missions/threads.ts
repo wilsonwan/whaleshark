@@ -16,6 +16,7 @@ import { readStart } from "./suggestion-store.ts";
 import type { MissionStore, PartSession, StoredMission, StoredPart, ThreadRow } from "./store.ts";
 import { goesOn } from "./hold.ts";
 import {
+  hasFailed,
   isFailureLeft,
   runs,
   threadState,
@@ -32,6 +33,8 @@ interface Thread {
   data: MissionThread;
   /** Whether it waits because its session failed and nobody but the person deals with that. */
   isFailureLeft?: boolean;
+  /** Whether it waits because its session failed, whoever deals with that. */
+  hasFailed?: boolean;
 }
 
 interface Options {
@@ -147,6 +150,12 @@ export class Threads {
     return threads.map(({ id, data: { title, state } }) => ({ id, title, state }));
   }
 
+  /** Those of the parts that wait because their session failed. */
+  failed(id: string, parts: ReadonlySet<string>): string[] {
+    const threads = this.#read(this.#options.store.get(id), parts);
+    return threads.flatMap((thread) => (thread.hasFailed ? thread.id : []));
+  }
+
   /**
    * Which of its sessions have something to go on with, also those that it does not show, and
    * whether each only waits for the answer to a question.
@@ -187,7 +196,7 @@ export class Threads {
     const rows = store.threads(id, ids);
     const dismissed = store.dismissed(id, ids);
     const sessions = byPart(store.partSessions(id, ids));
-    const asks = store.asks(id);
+    const asks = store.openAsks(id);
     return plan.flatMap((part) => {
       const own = sessions.get(part.id) ?? [];
       const isDone = part.state === "done" && !own.some((one) => this.#runs(one));
@@ -247,7 +256,7 @@ export class Threads {
     const rows = store.threads(id, ids);
     const dismissed = store.dismissed(id, ids);
     const sessions = byPart(store.partSessions(id, ids));
-    const asks = store.asks(id);
+    const asks = store.openAsks(id);
     const failures = new Set(
       store.news(id).flatMap(({ kind, session }) => (kind === "failed" && session) || []),
     );
@@ -294,7 +303,12 @@ export class Threads {
         resolvedBy: isPartDone ? resolver(row) : null,
         createdAt,
       };
-      return { data, isFailureLeft: state === "waiting" && isFailureLeft(facts) };
+      const waits = state === "waiting";
+      return {
+        data,
+        isFailureLeft: waits && isFailureLeft(facts),
+        hasFailed: waits && hasFailed(facts.session!),
+      };
     };
     return wanted.map((part) => ({ id: part.id, ...read(part) }));
   }
@@ -335,7 +349,10 @@ const isNamed = (
   asks: readonly Pick<MissionAsk, "part" | "session">[],
   part: string,
   own: readonly PartSession[],
-) => asks.some((ask) => ask.part === part || own.some((one) => one.session === ask.session));
+) =>
+  asks.some((ask) =>
+    ask.part === null ? own.some((one) => one.session === ask.session) : ask.part === part,
+  );
 
 export const resolver = (row: ThreadRow | undefined) =>
   row?.resolvedAt == null ? "coordinator" : (row.resolvedBy ?? "coordinator");

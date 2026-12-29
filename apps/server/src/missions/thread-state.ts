@@ -60,7 +60,7 @@ export function threadState(facts: ThreadFacts): Standing {
   if (isLive) {
     const waiting = waitingSince(facts, session);
     if (waiting.length) return { state: "waiting", since: Math.min(...waiting) };
-    if (runs(session) || hasFailed(session)) return { state: "working", since: workingSince };
+    if (runs(session)) return { state: "working", since: workingSince };
     if (facts.hasOpenPullRequest && !facts.hasPullToMerge)
       return { state: "landing", since: lastActivity };
     if (facts.hasOpenPullRequest || facts.asks.some(isLook))
@@ -81,7 +81,8 @@ export function runs({ state, ...session }: ThreadSession): boolean {
   );
 }
 
-const hasFailed = ({ state, waitsForLimit }: ThreadSession) => state === "error" && !waitsForLimit;
+export const hasFailed = ({ state, waitsForLimit }: ThreadSession) =>
+  state === "error" && !waitsForLimit;
 
 /** Whether its session failed and the coordinator does not deal with that, or not any more. */
 export const isFailureLeft = ({ session, canCoordinatorAct }: ThreadFacts): boolean =>
@@ -92,6 +93,6 @@ function waitingSince(facts: ThreadFacts, session: ThreadSession): number[] {
   return [
     ...(requestedAt === undefined ? [] : [requestedAt]),
     ...facts.asks.filter((ask) => !isLook(ask)).map(({ at }) => at),
-    ...(isFailureLeft(facts) ? [lastActivity] : []),
+    ...(hasFailed(session) ? [lastActivity] : []),
   ];
 }

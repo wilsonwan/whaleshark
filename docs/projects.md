@@ -333,7 +333,8 @@ part with the session that works on it. The threads stand in groups, by what eac
 
 - **Pinned**: the threads whose session you pinned, until they are done.
 - **Waiting on you**: a session asks for something or stopped with an error, or the coordinator has a
-  question. Answer right below the row, or in the chat: both are the same.
+  question. Answer right below the row, or in the chat: both are the same. A thread that stopped with
+  an error stays here until somebody writes to it, resolves it or archives it.
 - **Ready for review**: an open pull request still needs somebody, or the coordinator has a result to
   show you.
 - **Working**: an agent works, or goes on by itself when a usage limit ends or with a message that
@@ -440,11 +441,10 @@ are, in this order:
 
 - **Pinned**: threads that you pinned, until they are resolved or archived.
 - **Waiting on you**: a session asks for something, the coordinator has a question, or a session
-  failed and the coordinator does nothing more about it. Answer in the chat, or press the thread and
-  answer there.
+  failed. Answer in the chat, or press the thread and answer there. A failed thread stays here, and in
+  the number of things that wait for you, until somebody writes to it, resolves it or archives it.
 - **Ready for review**: an open pull request still needs somebody, or there is a result to look at.
-- **Working**: a session works, has a message queued, or waits for a usage limit. A failed
-  session stays here while the coordinator can still take care of it.
+- **Working**: a session works, has a message queued, or waits for a usage limit.
 - **Landing**: the pull request merges by itself once it can, or stands in a merge queue. If several
   are open, all of them do.
 - **Idle**: nothing is going on, or you stopped the session.
@@ -465,11 +465,11 @@ You resolve a thread when you are done with it. The coordinator does so when not
 in it, and the thread then says "The coordinator resolved this thread." A thread that made or changed
 a file stays under **Idle** until you or the coordinator resolve it, so that you can look at the
 file. A small task without one can also end by itself, and its thread says "This thread resolved
-itself." A thread with an open pull request never does that. The session, branch and pull request of
-a resolved thread stay as they are. If the thread only waits for the answer to a question, its turn
-is stopped and the question is closed. A new message to a resolved thread opens it again, whether
-you, the coordinator, another session or an automation writes it. If the project had reached its
-goal, it is at work again.
+itself." A thread with an open pull request, or with something for you to look at or answer, never
+does that. The session, branch and pull request of a resolved thread stay as they are. If the thread
+only waits for the answer to a question, its turn is stopped and the question is closed. A new
+message to a resolved thread opens it again, whether you, the coordinator, another session or an
+automation writes it. If the project had reached its goal, it is at work again.
 
 In a project without an end, an idle thread in which nothing happens for a week is resolved by itself.
 It then says "This thread was resolved after a week in which nothing happened." It stays open while
@@ -528,6 +528,10 @@ The **Thread menu** of the open thread has these entries too, except **Mark as u
 the same. A thread cannot be resolved while it works or asks for a permission. If it waits for an
 answer, its question is closed, and **Undo** does not bring that back. A pinned thread leaves
 **Pinned** when it is resolved, and is there again when it is opened again.
+
+What you were to look at in the thread, and what the coordinator asked you about it, goes with it. It
+is there again when the thread is opened again. When the coordinator resolves a thread, its questions
+to you stay.
 
 To resolve several threads, point at a row and tick the box in the place of its sign. Then press
 **Resolve** in the bar at the lower edge. A thread that cannot be resolved stays ticked, and the app

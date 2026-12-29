@@ -792,6 +792,34 @@ test.each(Object.keys(forgets))("a thread stays open when %s", async (name) => {
   expect(closed(h, threads[0]!.session)).toBe(0);
 });
 
+test("a thread does not resolve itself while something in it waits for the person", async () => {
+  const h = setup();
+  const { id, chief, threads } = await working(h, "One", "Two");
+  const [one, two] = threads;
+  const ask = (input: object) =>
+    h.result<{ ask: string }>("mission_ask", { text: "Look at it", kind: "look", ...input }, chief);
+  await ask({ part: two!.id });
+  const { ask: first } = await ask({ session: one!.session });
+  expect(await refused(h, one!.session, "mission_close", { changedFiles: false })).toMatch(
+    /^not_allowed.*waits for the person/,
+  );
+  await h.ask("missions.answer", { id, ask: first });
+
+  await h.result("mission_close", { changedFiles: false }, one!.session);
+  await ask({ part: one!.id });
+  await h.end(one!.session);
+  expect((await partsOf(h, id))[0]!.state).not.toBe("done");
+  expect(closed(h, one!.session)).toBe(0);
+  const [, last] = (await h.ask("missions.get", { id })).asks;
+  await h.ask("missions.answer", { id, ask: last!.id });
+
+  await followUp(h, chief, { thread: one!.id, text: "Once more" });
+  await h.result("mission_close", { changedFiles: false }, one!.session);
+  await h.end(one!.session);
+  expect((await partsOf(h, id))[0]!.state).toBe("done");
+  expect(closed(h, one!.session)).toBe(1);
+});
+
 test("only a thread can resolve itself, and a restart forgets it", async () => {
   const h = setup();
   const { id, chief, threads } = await working(h, "One");

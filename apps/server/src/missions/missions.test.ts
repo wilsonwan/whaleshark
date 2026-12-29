@@ -1941,6 +1941,12 @@ async function oneThread(h: Harness) {
 }
 
 const failed = { type: "turn-ended", outcome: "failed", error: "No connection" } as const;
+const stop = async (h: Harness, session: string) => {
+  const stopping = h.sessions.stop({ session });
+  h.report(session, { type: "turn-ended", outcome: "interrupted" });
+  await stopping;
+  await settle();
+};
 
 test("a part is a thread from the plan to the end", async () => {
   const h = setup();
@@ -2021,62 +2027,276 @@ test.each(["question", "approval"])(
   },
 );
 
-test.each([true, false])(
-  "a failure is the coordinator’s until it was told and rested, also after a restart (told: %s)",
-  async (told) => {
-    const h = setup();
-    const { chief, part, session, threads } = await oneThread(h);
-    for (const key of [chief, session]) h.report(key, { type: "reference", reference: key });
+test("a failed thread waits for the person until its session works, whatever the coordinator does", async () => {
+  const h = setup();
+  const { id, chief, part, session, threads } = await oneThread(h);
+  const sent = await onAnotherDevice(h);
+  for (const key of [chief, session]) h.report(key, { type: "reference", reference: key });
+  const { updatedAt } = (await h.ask("missions.get", { id })).mission;
+  h.clock.advance(1000);
+  h.report(session, failed);
+  await settle();
+  const waits = { state: "waiting", since: h.data(session).lastActivity };
+  const count = threads.sent().length;
+  const stillWaits = () => {
+    expect(threads.of(part)).toMatchObject(waits);
+    expect(threads.sent()).toHaveLength(count);
+    expect(sent(id)).toMatchObject({ needsYou: 1, updatedAt });
+  };
+  stillWaits();
+
+  await h.end(chief);
+  stillWaits();
+  await h.wake();
+  expect(h.agentOf(chief).turns.at(-1)).toContain("No connection");
+  stillWaits();
+  h.report(chief, failed);
+  await settle();
+  stillWaits();
+  await h.ask("sessions.send", { session: chief, text: "What time is it?" });
+  stillWaits();
+  await stop(h, chief);
+  stillWaits();
+  await h.ask("sessions.send", { session: chief, text: "Go on" });
+  await h.end(chief, "It is three.");
+  stillWaits();
+
+  const after = setup({ db: h.db });
+  expect((await watchThreads(after)).of(part)).toEqual(threads.of(part));
+  const sentAfter = await onAnotherDevice(after);
+  expect(sentAfter(id)).toMatchObject({ needsYou: 1, updatedAt });
+  await after.ask("sessions.send", { session, text: "Again" });
+  expect(sentAfter(part)).toMatchObject({ state: "working" });
+  expect(sentAfter(id)).toMatchObject({ needsYou: 0 });
+  await after.end(session);
+  expect(sentAfter(id)).toMatchObject({ needsYou: 0 });
+});
+
+test("a failed thread waits also without a coordinator, and stops with its session", async () => {
+  const h = setup();
+  const { id, chief, part, session } = await oneThread(h);
+  const sent = await onAnotherDevice(h);
+  await h.end(chief);
+  await h.sessions.archive({ session: chief, archived: true });
+  h.sessions.deleteArchived(chief);
+  h.report(session, failed);
+  await settle();
+  expect(sent(part)).toMatchObject({ state: "waiting" });
+  expect(sent(id)).toMatchObject({ session: null, needsYou: 1 });
+  await h.ask("sessions.archive", { session, archived: true });
+  expect(sent(part)).toMatchObject({ state: "archived" });
+  expect(sent(id)).toMatchObject({ needsYou: 0 });
+  await h.ask("sessions.archive", { session, archived: false });
+  expect(sent(id)).toMatchObject({ needsYou: 1 });
+  await h.ask("sessions.archive", { session, archived: true });
+  h.sessions.deleteArchived(session);
+  await settle();
+  expect(sent(id)).toMatchObject({ needsYou: 0 });
+});
+
+test("a failed thread counts once with what else waits in it, and not while it is resolved", async () => {
+  const h = setup();
+  const { id, chief, part, session } = await oneThread(h);
+  const sent = await onAnotherDevice(h);
+  const { session: child } = await h.result<{ session: { id: string } }>(
+    "subagent_start",
+    { text: "Review" },
+    session,
+  );
+  await settle();
+  h.report(session, failed);
+  h.report(child.id, { type: "request", key: "a", details: approval });
+  await settle();
+  expect(sent(part)).toMatchObject({ state: "waiting" });
+  expect(sent(id)).toMatchObject({ needsYou: 1 });
+  const { ask } = await h.result<{ ask: string }>("mission_ask", { text: "Again?", part }, chief);
+  expect(sent(id)).toMatchObject({ needsYou: 2 });
+  await h.ask("sessions.answer", {
+    session: child.id,
+    request: h.data(child.id).request!.id,
+    answer: { kind: "approval", choice: "allow" },
+  });
+  await h.end(child.id);
+  expect(h.data(session).state).toBe("working");
+  h.report(session, failed);
+  await settle();
+  expect(sent(id)).toMatchObject({ needsYou: 1 });
+  await h.result("mission_ask", { close: ask }, chief);
+  expect(sent(id)).toMatchObject({ needsYou: 1 });
+
+  await changeThread(h, id, part, { resolved: true });
+  expect(sent(id)).toMatchObject({ needsYou: 0 });
+  await changeThread(h, id, part, { resolved: false });
+  expect(sent(part)).toMatchObject({ state: "waiting" });
+  expect(sent(id)).toMatchObject({ needsYou: 1 });
+  await h.end(chief);
+  await h.ask("missions.archive", { id, archived: true });
+  expect(sent(id)).toMatchObject({ needsYou: 0 });
+  await h.ask("missions.archive", { id, archived: false });
+  expect(sent(id)).toMatchObject({ needsYou: 1 });
+});
+
+const askPerson = async (h: Harness, chief: string, input: object) =>
+  (await h.result<{ ask: string }>("mission_ask", { text: "Which name?", ...input }, chief)).ask;
+const asksOf = async (h: Harness, id: string) => (await h.ask("missions.get", { id })).asks;
+const askRows = (h: Harness) => h.db.prepare("SELECT * FROM mission_asks ORDER BY rowid").all();
+
+test.each([
+  { how: "the person", restarts: false },
+  { how: "the person", restarts: true },
+  { how: "a message", restarts: false },
+])(
+  "what waits in a thread rests while the person has it resolved, until $how opens it (restart: $restarts)",
+  async ({ how, restarts }) => {
+    const before = setup();
+    const { id, chief, part, session } = await oneThread(before);
+    const [other] = await addParts(before, chief, "Till");
+    await before.end(session);
+    const look = await askPerson(before, chief, { kind: "look", blocks: true, part });
+    const about = await askPerson(before, chief, { blocks: true, session });
+    const till = await askPerson(before, chief, { part: other });
+    const all = await asksOf(before, id);
+    expect(all.map((ask) => ask.id)).toEqual([look, about, till]);
+    const rows = askRows(before);
+    const sentBefore = await onAnotherDevice(before);
+    expect(sentBefore(part)).toMatchObject({ state: "waiting" });
+    const { updatedAt } = (await before.ask("missions.get", { id })).mission;
+
+    before.clock.advance(1000);
+    await changeThread(before, id, part, { resolved: true });
+    expect(await asksOf(before, id)).toMatchObject([{ id: till }]);
+    expect(sentBefore(part)).toMatchObject({ state: "resolved" });
+    expect(sentBefore(id)).toMatchObject({ needsYou: 1 });
+    expect((sentBefore(id) as { updatedAt: number }).updatedAt).toBeGreaterThan(updatedAt);
+    const overview = await before.result("mission_read", {}, chief);
+    expect(overview).toMatchObject({ openWithThePerson: [{ id: till }] });
+    expect(askRows(before)).toEqual(rows);
+
+    const h = restarts ? setup({ db: before.db }) : before;
+    const told = listen(h);
+    const sent = await onAnotherDevice(h);
+    expect(sent(id)).toMatchObject({ needsYou: 1 });
+    if (how === "a message") await h.ask("sessions.send", { session, text: "One more" });
+    else await changeThread(h, id, part, { resolved: false });
+    expect(await asksOf(h, id)).toEqual(all);
+    expect(sent(part)).toMatchObject({ state: "waiting", since: all[1]!.at });
+    expect(sent(id)).toMatchObject({ needsYou: 3 });
+    expect(askRows(h)).toEqual(rows);
+    if (restarts) await h.ask("sessions.send", { session: chief, text: "Go on" });
     await h.end(chief);
-    h.clock.advance(1000);
-    h.report(session, failed);
-    await settle();
-    const at = h.data(session).lastActivity;
-    expect(threads.of(part)).toMatchObject({ state: "working", since: at });
-    if (told) {
-      await h.wake();
-      expect(h.agentOf(chief).turns.at(-1)).toContain("No connection");
-      expect(threads.of(part)).toMatchObject({ state: "working", since: at });
-      await h.end(chief);
-      expect(threads.of(part)).toMatchObject({ state: "waiting", since: at });
-    }
-    const before = threads.of(part);
-    const after = setup({ db: h.db });
-    expect((await watchThreads(after)).of(part)).toEqual(before);
+    expect(told()).toEqual([]);
   },
 );
 
-test.each(["stopped", "failed", "gone"])(
-  "a failed thread waits for the person at once when the coordinator is %s",
-  async (how) => {
-    const h = setup();
-    const { chief, part, session, threads } = await oneThread(h);
-    h.report(session, failed);
-    await settle();
-    expect(threads.of(part)).toMatchObject({ state: "working" });
-    if (how === "stopped") {
-      const stopping = h.sessions.stop({ session: chief });
-      h.report(chief, { type: "turn-ended", outcome: "interrupted" });
-      await stopping;
-    } else if (how === "failed") {
-      h.report(chief, failed);
-      await settle();
-    } else {
-      await h.end(chief);
-      expect(threads.of(part)).toMatchObject({ state: "working" });
-      h.db.prepare("DELETE FROM mission_sessions WHERE session=?").run(chief);
-      const after = setup({ db: h.db });
-      expect((await watchThreads(after)).of(part)).toMatchObject({ state: "waiting" });
-      return;
-    }
-    const waiting = { state: "waiting", since: h.data(session).lastActivity };
-    expect(threads.of(part)).toMatchObject(waiting);
-    if (how === "failed") {
-      await h.ask("sessions.send", { session: chief, text: "Go on" });
-      expect(threads.of(part)).toMatchObject({ state: "working" });
-    }
-  },
-);
+test("a thread that the coordinator resolved keeps its questions, and what is asked later", async () => {
+  const h = setup();
+  const { id, chief, part, session } = await oneThread(h);
+  await h.end(session);
+  const look = await askPerson(h, chief, { kind: "look", session });
+  const about = await askPerson(h, chief, { part });
+  h.clock.advance(1000);
+  await h.result("mission_resolve", { threads: [part], resolved: true }, chief);
+  const sent = await onAnotherDevice(h);
+  expect(await asksOf(h, id)).toMatchObject([{ id: about }]);
+  expect(sent(id)).toMatchObject({ needsYou: 1 });
+
+  h.clock.advance(1000);
+  const later = await askPerson(h, chief, { kind: "look", session });
+  expect(await asksOf(h, id)).toMatchObject([{ id: about }, { id: later }]);
+  const older = h.db.prepare("SELECT * FROM mission_threads").all();
+  h.db.prepare("DELETE FROM mission_threads").run();
+  expect(await asksOf(h, id)).toMatchObject([{ id: about }, { id: later }]);
+  expect(older).toHaveLength(1);
+
+  await changeThread(h, id, part, { resolved: false });
+  expect(await asksOf(h, id)).toMatchObject([{ id: look }, { id: about }, { id: later }]);
+  h.clock.advance(1000);
+  await h.result("mission_part", { parts: [{ part, state: "done" }] }, chief);
+  expect(await asksOf(h, id)).toMatchObject([{ id: about }]);
+  await h.result("mission_part", { parts: [{ part, state: "dropped" }] }, chief);
+  expect(await asksOf(h, id)).toMatchObject([{ id: about, part }]);
+  expect(sent(id)).toMatchObject({ needsYou: 1 });
+});
+
+test("what rests in a resolved thread takes no answer, and stays away with its session", async () => {
+  const h = setup();
+  const { id, chief, part, session } = await oneThread(h);
+  await h.end(session);
+  const look = await askPerson(h, chief, { kind: "look", session });
+  const about = await askPerson(h, chief, { session });
+  await h.end(chief);
+  h.clock.advance(1000);
+  await changeThread(h, id, part, { resolved: true });
+  const rows = askRows(h);
+  const { turns } = h.agentOf(chief);
+  const count = turns.length;
+  for (const [ask, text] of [
+    [look, undefined],
+    [about, undefined],
+    [about, "Basket"],
+  ])
+    expect((await h.request("missions.answer", { id, ask, text })).error?.code).toBe("not_found");
+  expect(askRows(h)).toEqual(rows);
+  expect(turns).toHaveLength(count);
+  expect(h.sessions.queue({ session: chief }).entries).toEqual([]);
+
+  await h.result("mission_ask", { close: about }, chief);
+  await h.ask("sessions.archive", { session, archived: true });
+  h.sessions.deleteArchived(session);
+  expect(await asksOf(h, id)).toEqual([]);
+  await changeThread(h, id, part, { resolved: false });
+  expect(await asksOf(h, id)).toMatchObject([{ id: look, part, session: null }]);
+});
+
+test("a notice about something in a thread ends with the thread and is not made again", async () => {
+  const { h, told, id, chief, part, session, standing } = await notices("needs-you");
+  await h.end(session);
+  await h.wake();
+  const ask = await askPerson(h, chief, { kind: "look", blocks: true, part });
+  await h.end(chief);
+  const notice = { session: chief, cause: "needs-you", request: { id: ask } };
+  expect(await standing()).toMatchObject([notice]);
+  h.clock.advance(1000);
+  await changeThread(h, id, part, { resolved: true });
+  expect(await standing()).toEqual([]);
+  await changeThread(h, id, part, { resolved: false });
+  expect(await asksOf(h, id)).toMatchObject([{ id: ask }]);
+  await h.ask("sessions.send", { session: chief, text: "Go on" });
+  await h.end(chief);
+  expect(await standing()).toEqual([]);
+  expect(told()).toMatchObject([notice]);
+});
+
+test("of more than the limit that waits after a thread opens again, the newest are open", async () => {
+  const h = setup();
+  const { id, chief, part, session } = await oneThread(h);
+  const [other] = await addParts(h, chief, "Till");
+  await h.end(session);
+  const store = new MissionStore(h.db);
+  const add = (count: number, about: string) =>
+    Array.from({ length: count }, () => {
+      h.clock.advance(1);
+      const ask = { id: newId(), text: "Look", part: about, session: null, item: null };
+      store.addAsk(id, { ...ask, kind: "look", choices: [], blocks: false, at: h.clock.now() });
+      return ask.id;
+    });
+  const early = add(missionLimits.asks, part);
+  h.clock.advance(1);
+  await changeThread(h, id, part, { resolved: true });
+  expect(await asksOf(h, id)).toEqual([]);
+  const late = add(missionLimits.asks - 1, other!);
+  const sent = await onAnotherDevice(h);
+  await changeThread(h, id, part, { resolved: false });
+  const open = async () => (await asksOf(h, id)).map((ask) => ask.id);
+  expect(await open()).toEqual([early.at(-1), ...late]);
+  expect(sent(id)).toMatchObject({ needsYou: missionLimits.asks });
+  expect(await h.call("mission_ask", { text: "Which name?" }, chief)).toMatchObject({
+    error: expect.stringMatching(/^limit_reached/),
+  });
+  await h.ask("missions.answer", { id, ask: late[0] });
+  expect(await open()).toEqual([...early.slice(-2), ...late.slice(1)]);
+  expect(sent(id)).toMatchObject({ needsYou: missionLimits.asks });
+});
 
 test("a session that changes only its line sends no thread and reads no parts", async () => {
   const h = setup();

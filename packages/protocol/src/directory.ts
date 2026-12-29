@@ -849,7 +849,10 @@ export const entityKinds = {
       session: entityIdSchema.nullable(),
       done: safeCount(),
       total: safeCount(),
-      /** How many things wait for the person: what the coordinator asks, and requests of sessions. */
+      /**
+       * How many things wait for the person: what the coordinator asks, requests of sessions, and
+       * failed threads that none of these is about.
+       */
       needsYou: safeCount(),
       /** How many decisions that the person may see differently were not seen yet. */
       newDecisions: safeCount(),
