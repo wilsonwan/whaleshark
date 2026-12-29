@@ -210,6 +210,60 @@ test("overlapping roots share the walk and the last configured copy still wins",
   expect(access.reads).toEqual([]);
 });
 
+test("overlapping roots keep the first positions of tied requests and the last figures", async () => {
+  const nested = join(dirname(path), "nested");
+  const other = join(nested, "a.jsonl");
+  const folders = [nested];
+  const open = () => {
+    reader.close();
+    reader = new NativeHistory(
+      home,
+      {},
+      async () => folders,
+      (agent) => answers[agent],
+      {
+        dataDir,
+        uid: statSync(home).uid,
+      },
+    );
+  };
+  write(pi("outer", now, 2));
+  mkdirSync(nested);
+  writeFileSync(other, pi("inner", now, 1));
+  open();
+  await reader.refresh();
+  expect(reader.rows.map((row) => row.input)).toEqual([1, 2]);
+  expect(access.stats).toHaveLength(2);
+  expect(access.reads).toHaveLength(2);
+  appendFileSync(other, pi("inner-again", now, 3, "shared"));
+  appendFileSync(path, pi("outer-again", now, 4, "shared"));
+  await reader.refresh();
+  expect(reader.rows.map((row) => row.input)).toEqual([1, 3, 2]);
+  open();
+  clearAccess();
+  await reader.refresh();
+  expect(reader.rows.map((row) => row.input)).toEqual([1, 3, 2]);
+  folders.pop();
+  await reader.refresh();
+  expect(reader.rows.map((row) => row.input)).toEqual([1, 4, 2]);
+  expect(access.reads).toEqual([]);
+});
+
+test("successive pieces of one line resume at the same fingerprint across restarts", async () => {
+  write(" ".repeat(512 * 1024) + pi("before"));
+  const start = statSync(path).size - 256;
+  await reader.refresh();
+  const next = pi("partial", now, 42);
+  for (const part of [next.slice(0, 10), next.slice(10, 60), next.slice(60, -1), "\n"]) {
+    restart();
+    clearAccess();
+    appendFileSync(path, part);
+    await reader.refresh();
+    expect(access.reads).toEqual([{ path, start }]);
+  }
+  expect(reader.rows.map((row) => row.input)).toEqual([9, 42]);
+});
+
 test("appending reads a bounded fingerprint and the new bytes, falling back on edits and inode changes", async () => {
   const padding = "🐳".repeat(100_000) + "\n";
   const first = pi("first");
@@ -435,6 +489,22 @@ test("a refusal removes the agent's bytes from a multi-page cache and its journa
   await reader.refresh();
   expect(reader.rows).toMatchObject([{ agent: "grok", input: 8 }]);
   expect(access.reads).toEqual([]);
+});
+
+test("refusal clears saved history even if the cache became read-only while stopped", async () => {
+  write(pi("withdrawn-request"));
+  await reader.refresh();
+  reader.close();
+  expect(cacheContains("withdrawn-request")).toBe(true);
+  chmodSync(cache, 0o400);
+  start();
+  answers.pi = false;
+  reader.forget("pi");
+  expect(cacheContains("withdrawn-request")).toBe(false);
+  answers.pi = true;
+  await reader.refresh();
+  expect(stored()).toEqual(["pi"]);
+  expect(statSync(cache).mode & 0o777).toBe(0o600);
 });
 
 test("an unsafe cache path is left alone and the report works from the sources", async () => {

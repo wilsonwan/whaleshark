@@ -1,4 +1,5 @@
 import { setImmediate } from "node:timers/promises";
+import type { UsageSources } from "./native-files.ts";
 import type { NativeUsage, UsageRows } from "./native-log.ts";
 import type { FilePosition, FileUsage, Stamp } from "./native-reader.ts";
 
@@ -103,11 +104,12 @@ export class AgentRows {
   rows: NativeUsage[] = [];
   #records = new Map<string, NativeUsage>();
   #ranges: KeyRange[] = [];
+  #visits?: string[];
   #rebuild = false;
   #appended: NativeUsage[] = [];
 
   async prepare(
-    sources: Map<string, Stamp>,
+    sources: UsageSources,
     since: number,
     signal: AbortSignal,
     restored?: Map<string, SavedFile>,
@@ -116,9 +118,16 @@ export class AgentRows {
       this.files = restored;
       this.#rebuild = true;
     }
+    const { stamps, visits } = sources;
+    if (
+      visits?.length !== this.#visits?.length ||
+      visits?.some((path, i) => path !== this.#visits?.[i])
+    )
+      this.#rebuild = true;
+    this.#visits = visits;
     const changed = new Map<string, Stamp>();
     const order = this.files.keys();
-    for (const [path, stamp] of sources) {
+    for (const [path, stamp] of stamps) {
       const file = this.files.get(path);
       if (file) {
         if (order.next().value !== path) this.#rebuild = true;
@@ -137,7 +146,7 @@ export class AgentRows {
         changed.set(path, stamp);
       else this.trim(path, file, since);
     }
-    for (const path of this.files.keys()) if (!sources.has(path)) this.drop(path);
+    for (const path of this.files.keys()) if (!stamps.has(path)) this.drop(path);
     await this.finish(sources, signal);
     if (this.rows.length && this.rows[0]!.at < since)
       this.rows = this.rows.filter((row) => row.at >= since);
@@ -300,11 +309,11 @@ export class AgentRows {
     return false;
   }
 
-  async finish(sources: Map<string, Stamp>, signal: AbortSignal) {
+  async finish(sources: UsageSources, signal: AbortSignal) {
     if (this.#rebuild) {
       this.#records = new Map();
       const ordered = new Map<string, SavedFile>();
-      for (const path of sources.keys()) {
+      for (const path of sources.stamps.keys()) {
         const file = this.files.get(path);
         if (file) ordered.set(path, file);
       }
@@ -313,7 +322,10 @@ export class AgentRows {
       this.#ranges = ranges ?? [];
       const combined: NativeUsage[] = [];
       let start = performance.now();
-      for (const file of ordered.values()) {
+      const paths = !ranges && sources.visits ? sources.visits : ordered.keys();
+      for (const path of paths) {
+        const file = ordered.get(path);
+        if (!file) continue;
         for (const { keys, rows } of file.blocks) {
           if (ranges) combined.push(...rows);
           else {

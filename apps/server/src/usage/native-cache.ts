@@ -88,13 +88,15 @@ function checked(row: Record<string, SQLOutputValue> | undefined) {
   return row.data;
 }
 
+function removeCacheFile(path: string, uid: number) {
+  const info = lstatSync(path, { throwIfNoEntry: false });
+  if (info?.isFile() && info.uid === uid) rmSync(path);
+}
+
 function present(path: string, uid: number) {
   const files = databaseFiles(path);
   if (!lstatSync(path, { throwIfNoEntry: false })) {
-    for (const sidecar of [files.wal, files.shm]) {
-      const info = lstatSync(sidecar, { throwIfNoEntry: false });
-      if (info?.isFile() && info.uid === uid) rmSync(sidecar);
-    }
+    for (const sidecar of [files.wal, files.shm]) removeCacheFile(sidecar, uid);
   }
   return checkDatabaseFiles(files, uid, () => "").db;
 }
@@ -175,6 +177,7 @@ export class NativeCache {
         this.#db = connect(this.#path);
       }
     } catch {
+      this.#discard();
       return;
     }
     return this.#db;
@@ -187,18 +190,14 @@ export class NativeCache {
   }
 
   #discard() {
-    try {
-      this.close();
-      const files = databaseFiles(this.#path);
-      checkDatabaseFiles(files, this.#uid, () => "");
-      for (const path of [files.wal, files.shm, files.db]) rmSync(path, { force: true });
-    } catch {
-      return;
-    }
+    this.close();
+    const files = databaseFiles(this.#path);
+    for (const path of [files.wal, files.shm, files.db])
+      bestEffort(() => removeCacheFile(path, this.#uid));
   }
 
   forget(agent: string) {
-    const db = this.#db;
+    const db = this.#open(false);
     if (!db) return;
     try {
       db.prepare("DELETE FROM files WHERE agent = ?").run(agent);

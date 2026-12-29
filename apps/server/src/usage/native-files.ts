@@ -28,6 +28,12 @@ async function stamp(path: string, database: boolean, since: number): Promise<St
 
 const parallel = 8;
 
+export interface UsageSources {
+  stamps: Map<string, Stamp>;
+  /** Full traversal order when overlapping roots visit the same path more than once. */
+  visits?: string[];
+}
+
 export class UsageFiles {
   #available = parallel;
   #waiting: (() => void)[] = [];
@@ -62,35 +68,38 @@ export class UsageFiles {
       }
       return (await Promise.all(paths)).flat();
     };
-    const folders = new Set([...roots].flatMap((root) => foldersOf(agent, root)));
-    const paths = await Promise.all([...folders].map((folder) => files(folder)));
-    const unique = new Set<string>();
-    for (const group of paths) {
-      for (const path of group) {
-        unique.delete(path);
-        unique.add(path);
-      }
-    }
-    return [...unique];
+    const folders = [...roots].flatMap((root) => foldersOf(agent, root));
+    return (await Promise.all(folders.map((folder) => files(folder)))).flat();
   }
 
-  async list(agent: string, roots: Set<string>, since: number, signal: AbortSignal) {
+  async list(
+    agent: string,
+    roots: Set<string>,
+    since: number,
+    signal: AbortSignal,
+  ): Promise<UsageSources> {
     const database = agent === "opencode" || agent === "antigravity";
-    const paths = await this.#paths(agent, roots, signal);
-    const jobs = paths.entries();
-    const stamps: (Stamp | undefined)[] = [];
+    const visits = await this.#paths(agent, roots, signal);
+    const unique = new Set<string>();
+    for (const path of visits) {
+      unique.delete(path);
+      unique.add(path);
+    }
+    const jobs = unique.values();
+    const found = new Map<string, Stamp>();
     const worker = async () => {
-      for (const [i, path] of jobs) {
+      for (const path of jobs) {
         if (signal.aborted) return;
-        stamps[i] = await this.#run(signal, () => stamp(path, database, since));
+        const info = await this.#run(signal, () => stamp(path, database, since));
+        if (info) found.set(path, info);
       }
     };
-    await Promise.all(Array.from({ length: Math.min(parallel, paths.length) }, worker));
-    const files = new Map<string, Stamp>();
-    for (const [i, path] of paths.entries()) {
-      const info = stamps[i];
-      if (info) files.set(path, info);
+    await Promise.all(Array.from({ length: Math.min(parallel, unique.size) }, worker));
+    const stamps = new Map<string, Stamp>();
+    for (const path of visits) {
+      const info = found.get(path);
+      if (info) stamps.set(path, info);
     }
-    return files;
+    return { stamps, visits: visits.length === unique.size ? undefined : visits };
   }
 }
