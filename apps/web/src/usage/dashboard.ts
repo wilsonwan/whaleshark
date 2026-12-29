@@ -1,6 +1,5 @@
 import type { AgentLimits, LimitWindow, Limits } from "@whaleshark/protocol";
 import { interval, type Report } from "./report";
-export type Metric = "Cost" | "Tokens" | "Limits";
 export const providers = new Map(
   Object.entries({
     codex: "Codex",
@@ -31,6 +30,7 @@ export interface Reading {
   machine: string;
   name: string;
   entry: AgentLimits;
+  previous?: boolean;
 }
 export interface Plan {
   reading: Reading;
@@ -86,7 +86,7 @@ export function accounts(readings: Reading[], nameOf: (agent: string) => string 
     const names = prior?.names ?? [];
     if (!names.includes(name)) names.push(name);
     const at = entry.readAt ?? 0,
-      current = entry.state === "ok";
+      current = !reading.previous && entry.state === "ok";
     const rank = (value: Limits) => (value.credits || value.banked !== null ? 1 : 0);
     if (
       !prior ||

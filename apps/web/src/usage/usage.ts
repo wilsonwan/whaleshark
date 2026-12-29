@@ -1,6 +1,15 @@
 import { ready } from "../sessions";
 import type { AgentLimits } from "@whaleshark/protocol";
-import type { Agent, ConnectionStatus } from "../sessions";
+import type { Agent, ConnectionStatus, SourceState } from "../sessions";
+
+export type Directory = Pick<SourceState, "machines" | "settings" | "filter">;
+
+export function machineSettings(state: Directory | null | undefined, machine: string) {
+  if (!state) return null;
+  return state.filter === undefined
+    ? state.settings
+    : (state.machines.find((row) => row.id === machine)?.settings ?? null);
+}
 
 export function connectionId(status: ConnectionStatus) {
   if (status.source === "sample") return 0;

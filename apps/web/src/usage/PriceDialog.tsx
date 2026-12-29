@@ -1,16 +1,15 @@
 import { ConnectionIcon } from "../machines/ConnectionIcon";
-import { CircleDollarSign } from "lucide-react";
-import { useEffect, useState } from "react";
-import { useSourceState, type MachineSettings, type SessionSource } from "../sessions";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { useFromSource, type SessionSource } from "../sessions";
 import { SharedOrOnlyHere } from "../settings";
-import { Dialog } from "../ui/Dialog";
-import { IconButton } from "../ui/IconButton";
 import { Select } from "../ui/SearchSelect";
 import { range } from "./dashboard";
-import { machineSettings, PriceOverrides } from "./PriceOverrides";
+import { machineSettings } from "./usage";
 import { append, request, type Page } from "./report-requests";
 
-export interface PriceMachine {
+const PriceOverrides = lazy(() => import("./PriceOverrides"));
+
+interface PriceMachine {
   id: string;
   name: string;
   source: SessionSource;
@@ -26,13 +25,8 @@ function usePriceTable(source: SessionSource) {
   return read?.source === source ? read.page : undefined;
 }
 
-function MachinePrices({
-  machine,
-  settings,
-}: {
-  machine: PriceMachine;
-  settings: MachineSettings | null;
-}) {
+function MachinePrices({ machine }: { machine: PriceMachine }) {
+  const settings = useFromSource((state) => machineSettings(state, machine.id));
   const table = usePriceTable(machine.source);
   if (!settings) return <p>Price overrides need a connection whose server has settings.</p>;
   if (!table) return <p role="status">Reading the price table…</p>;
@@ -59,8 +53,7 @@ function MachinePrices({
   );
 }
 
-function PriceEditor({ machines }: { machines: readonly PriceMachine[] }) {
-  const state = useSourceState();
+export function PriceEditor({ machines }: { machines: readonly PriceMachine[] }) {
   const [chosen, choose] = useState("");
   const machine = machines.find((row) => row.id === chosen) ?? machines[0];
   if (!machine) return <p>Price overrides need a connection that is on.</p>;
@@ -78,23 +71,9 @@ function PriceEditor({ machines }: { machines: readonly PriceMachine[] }) {
           onValueChange={choose}
         />
       )}
-      <MachinePrices
-        key={JSON.stringify([machine.id, machine.connection])}
-        machine={machine}
-        settings={machineSettings(state, machine.id)}
-      />
+      <Suspense fallback={<p role="status">Reading the price table…</p>}>
+        <MachinePrices key={JSON.stringify([machine.id, machine.connection])} machine={machine} />
+      </Suspense>
     </>
-  );
-}
-
-export function PriceDialog({ machines }: { machines: readonly PriceMachine[] }) {
-  return (
-    <Dialog
-      size="large"
-      title="Price overrides"
-      trigger={<IconButton label="Price overrides" icon={<CircleDollarSign />} />}
-    >
-      <PriceEditor machines={machines} />
-    </Dialog>
   );
 }

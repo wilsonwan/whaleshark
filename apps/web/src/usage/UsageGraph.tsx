@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { memo, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { cx } from "../ui/classes";
 import { agentDash } from "./dashboard";
 import { useAgentNames, useLineColours } from "./looks";
@@ -55,47 +55,52 @@ function moved(key: string, from: number, last: number) {
   }
 }
 
-export function UsageGraph({
-  name,
-  lines,
-  dates,
-  amount,
-}: {
+interface Props {
   name: string;
   lines: Line[];
   dates: number[];
   amount: (value: number) => string;
-}) {
-  const nameOf = useAgentNames();
-  const colourOf = useLineColours();
-  const [cursor, point] = useState<number>();
-  const chart = useRef<SVGSVGElement>(null);
-  const previous = useRef(new Map<string, number[]>());
+}
+
+const hour = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+const day = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
+const dateLabel = (dates: number[], index: number) =>
+  (dates.length === 24 ? hour : day).format(dates[index]!);
+
+function scale(lines: Line[]) {
   const high = Math.max(0, ...lines.flatMap(([, v]) => v));
   const unit = 10 ** Math.floor(Math.log10(high || 1));
-  const ceiling = high ? (Math.ceil(((high * 1.04) / unit) * 2) * unit) / 2 : 1;
+  return high ? (Math.ceil(((high * 1.04) / unit) * 2) * unit) / 2 : 1;
+}
+
+const Plot = memo(function Plot({
+  name,
+  lines,
+  dates,
+  amount,
+  ceiling,
+}: Props & { ceiling: number }) {
+  const colourOf = useLineColours();
+  const chart = useRef<SVGSVGElement>(null);
+  const previous = useRef(new Map<string, number[]>());
   const last = dates.length - 1;
-  const shown = cursor === undefined ? undefined : Math.min(cursor, last);
-  const y = (value: number) => floor - (190 * value) / ceiling;
-  const label = (index: number) =>
-    new Date(dates[index]!).toLocaleString(
-      undefined,
-      last === 23 ? { hour: "2-digit", minute: "2-digit" } : { day: "numeric", month: "short" },
-    );
   useLayoutEffect(() => {
     const svg = chart.current;
     if (!svg) return;
+    const nodes = svg.querySelectorAll("path");
     const paths = lines.map(([id, values], i) => {
       const end = points(values.map((v) => floor - (190 * v) / ceiling));
       return {
         id,
         end,
         start: previous.current.get(id),
-        area: svg.querySelectorAll("path")[i * 2]!,
-        line: svg.querySelectorAll("path")[i * 2 + 1]!,
+        area: nodes[i * 2]!,
+        line: nodes[i * 2 + 1]!,
       };
     });
     const start = performance.now();
+    for (const id of previous.current.keys())
+      if (!paths.some((p) => p.id === id)) previous.current.delete(id);
     let frame = 0;
     function animate(now: number) {
       const t = Math.max(0, Math.min(1, (now - start) / 440)),
@@ -111,10 +116,80 @@ export function UsageGraph({
       }
       if (t < 1) frame = requestAnimationFrame(animate);
     }
-    animate(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? start + 500 : start);
+    const moving = paths.some((p) => p.start && p.start.some((v, i) => v !== p.end[i]));
+    animate(
+      moving && !window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches
+        ? start
+        : start + 500,
+    );
     return () => cancelAnimationFrame(frame);
   }, [lines, ceiling]);
 
+  return (
+    <>
+      {[0, 1, 2, 3, 4].map((i) => (
+        <div
+          key={i}
+          aria-hidden
+          className="pointer-events-none absolute w-full border-t border-line"
+          style={{ top: 4 + i * 23.75 + "%" }}
+        >
+          <span className="absolute right-full -translate-y-1/2 pr-2 whitespace-nowrap">
+            {amount(((4 - i) * ceiling) / 4)}
+          </span>
+        </div>
+      ))}
+      <svg
+        ref={chart}
+        viewBox={`0 0 900 ${height}`}
+        preserveAspectRatio="none"
+        role="img"
+        aria-label={name}
+        className="relative block size-full overflow-visible"
+      >
+        {lines.map(([id]) => (
+          <g key={id}>
+            <path fill={colourOf(id)} opacity=".08" />
+            <path
+              fill="none"
+              stroke={colourOf(id)}
+              strokeWidth="2"
+              strokeLinejoin="round"
+              strokeDasharray={agentDash(id)}
+              vectorEffect="non-scaling-stroke"
+            />
+          </g>
+        ))}
+      </svg>
+      {[0, 0.25, 0.5, 0.75, 1].map((share, i) => {
+        const index = Math.round(last * share);
+        return (
+          <span
+            key={share}
+            aria-hidden
+            className={cx(
+              "absolute top-full pt-1.5 whitespace-nowrap",
+              i === 0 ? "" : i === 4 ? "-translate-x-full" : "-translate-x-1/2",
+              i % 2 ? "hidden @xl:block" : i === 2 ? "hidden @2xs:block" : "",
+            )}
+            style={{ left: (100 * index) / last + "%" }}
+          >
+            {dateLabel(dates, index)}
+          </span>
+        );
+      })}
+    </>
+  );
+});
+
+export const UsageGraph = memo(function UsageGraph({ name, lines, dates, amount }: Props) {
+  const nameOf = useAgentNames();
+  const colourOf = useLineColours();
+  const [cursor, point] = useState<number>();
+  const ceiling = useMemo(() => scale(lines), [lines]);
+  const last = dates.length - 1;
+  const shown = cursor === undefined ? undefined : Math.min(cursor, last);
+  const y = (value: number) => floor - (190 * value) / ceiling;
   function onKeyDown(event: KeyboardEvent) {
     if (event.key === "Escape" && cursor !== undefined) {
       event.stopPropagation();
@@ -137,7 +212,7 @@ export function UsageGraph({
         aria-valuemax={last}
         aria-valuenow={shown ?? last}
         aria-valuetext={
-          label(shown ?? last) +
+          dateLabel(dates, shown ?? last) +
           ": " +
           lines.map(([id, v]) => nameOf(id) + " " + amount(v[shown ?? last]!)).join(", ")
         }
@@ -150,61 +225,12 @@ export function UsageGraph({
         onPointerLeave={() => point(undefined)}
         onPointerMove={(event) => {
           const rect = event.currentTarget.getBoundingClientRect();
+          if (!rect.width) return;
           const index = Math.round((last * (event.clientX - rect.left)) / rect.width);
           point(Math.max(0, Math.min(last, index)));
         }}
       >
-        {[0, 1, 2, 3, 4].map((i) => (
-          <div
-            key={i}
-            aria-hidden
-            className="pointer-events-none absolute w-full border-t border-line"
-            style={{ top: 4 + i * 23.75 + "%" }}
-          >
-            <span className="absolute right-full -translate-y-1/2 pr-2 whitespace-nowrap">
-              {amount(((4 - i) * ceiling) / 4)}
-            </span>
-          </div>
-        ))}
-        <svg
-          ref={chart}
-          viewBox={`0 0 900 ${height}`}
-          preserveAspectRatio="none"
-          role="img"
-          aria-label={name}
-          className="relative block size-full overflow-visible"
-        >
-          {lines.map(([id]) => (
-            <g key={id}>
-              <path fill={colourOf(id)} opacity=".08" />
-              <path
-                fill="none"
-                stroke={colourOf(id)}
-                strokeWidth="2"
-                strokeLinejoin="round"
-                strokeDasharray={agentDash(id)}
-                vectorEffect="non-scaling-stroke"
-              />
-            </g>
-          ))}
-        </svg>
-        {[0, 0.25, 0.5, 0.75, 1].map((share, i) => {
-          const index = Math.round(last * share);
-          return (
-            <span
-              key={share}
-              aria-hidden
-              className={cx(
-                "absolute top-full pt-1.5 whitespace-nowrap",
-                i === 0 ? "" : i === 4 ? "-translate-x-full" : "-translate-x-1/2",
-                i % 2 ? "hidden @xl:block" : i === 2 ? "hidden @2xs:block" : "",
-              )}
-              style={{ left: (100 * index) / last + "%" }}
-            >
-              {label(index)}
-            </span>
-          );
-        })}
+        <Plot name={name} lines={lines} dates={dates} amount={amount} ceiling={ceiling} />
         {shown !== undefined && (
           <div
             aria-hidden
@@ -224,7 +250,7 @@ export function UsageGraph({
                 shown > last / 2 ? "right-2" : "left-2",
               )}
             >
-              <span className="text-muted">{label(shown)}</span>
+              <span className="text-muted">{dateLabel(dates, shown)}</span>
               {lines.map(([id, v]) => (
                 <span key={id} className="flex items-center gap-2">
                   <LineMark agent={id} />
@@ -238,4 +264,4 @@ export function UsageGraph({
       </div>
     </div>
   );
-}
+});
