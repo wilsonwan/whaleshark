@@ -119,13 +119,20 @@ The button beside the magnifying glass chooses what the list shows: **All projec
 ### Pin, mark and select
 
 Hold a row to select it, and press others to add them. **Archive** and a menu with the rest stand at
-the top: **Pin** and **Mark as unread**. The cross ends it. While rows are selected, no row moves.
+the top: **Pin**, **Mark as unread**, and for one project also **Rename**. The cross ends it. While
+rows are selected, no row moves.
 
 For one project you can also swipe. To the right pins it or takes the pin away. To the left opens
-**Archive**. An archived project has only **Bring back**.
+**Rename** and **Archive**. An archived project has only **Bring back**.
 
 A pin and the blue dot belong to the chat with the coordinator, so they are the same on all your
 devices. If something does not work, a line above the list names the project and says why.
+
+### Rename a project
+
+Choose **Rename**, type the new name and press **Save**. If somebody changed the name at the same
+time, you see that name, and your text stays until you save it or cancel. The menu of the
+**Overview** has it too, together with **Pin**.
 
 ## Follow it
 

@@ -291,6 +291,27 @@ class MissionsTest {
     }
 
     @Test
+    fun aNewTitleIsSentAloneAndCheckedWhenTheServerCan() {
+        val plain = Missions.rename(id, "Kites")
+        assertEquals("missions.update", plain.method.name)
+        assertEquals(
+            buildJsonObject {
+                put("id", id)
+                put("title", "Kites")
+            },
+            plain.params,
+        )
+        assertEquals(
+            buildJsonObject {
+                put("id", id)
+                put("title", "Kites")
+                putJsonObject("ifUnchanged") { put("title", "Shop") }
+            },
+            Missions.rename(id, "Kites", expected = "Shop").params,
+        )
+    }
+
+    @Test
     fun checkedEditsSendOnlyTheOriginalValuesThatChanged() {
         val plan = detail().mission.plan
         val next = plan.copy(goal = "New goal")

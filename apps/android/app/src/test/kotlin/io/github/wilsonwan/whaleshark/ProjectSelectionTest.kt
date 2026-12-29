@@ -79,6 +79,7 @@ class ProjectSelectionTest : ProjectListFixture() {
         press(row("garden"))
         fake.failNext("sessions.pin", "internal", "The disk is full.")
         press("menu-2 selected")
+        tag("selected-RENAME").assertDoesNotExist()
         press("selected-PIN")
         assertEquals(listOf("chat-shop" to "true", "chat-garden" to "true"), fake.pins())
         tag("selection-end").assertDoesNotExist()
@@ -152,7 +153,7 @@ class ProjectSelectionTest : ProjectListFixture() {
     @Test
     fun withoutTheChatThereIsNoPinAndNoMark() = runTest {
         open { project("shop", "The new shop", chat = null) }
-        assertEquals(listOf("Archive", "Select"), choices("shop"))
+        assertEquals(listOf("Rename", "Archive", "Select"), choices("shop"))
         hold("shop")
         press("menu-1 selected")
         tag("selected-PIN").assertIsNotEnabled()
@@ -183,6 +184,7 @@ class ProjectSelectionTest : ProjectListFixture() {
         order("letters", "shop", "garden")
         swipe("shop", -0.9f)
         assertTrue(fake.params("missions.archive").isEmpty())
+        tag("swipe-RENAME").assertIsDisplayed().assertWidthIsAtLeast(48.dp)
         tag("swipe-ARCHIVE").assertIsDisplayed().assertWidthIsAtLeast(48.dp)
         change(fake, chat("garden", now))
         order("letters", "shop", "garden")
@@ -212,7 +214,7 @@ class ProjectSelectionTest : ProjectListFixture() {
     @Test
     fun aScreenReaderHearsTheChoicesAndWhatIsSelected() = runTest {
         open()
-        assertEquals(listOf("Pin", "Archive", "Select"), choices("shop"))
+        assertEquals(listOf("Pin", "Rename", "Archive", "Select"), choices("shop"))
         hold("shop")
         assertEquals(
             listOf("Selected", "Not selected"),

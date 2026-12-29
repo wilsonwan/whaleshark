@@ -21,6 +21,7 @@ internal class MissionListState(
     filter: MissionFilter = MissionFilter.ALL,
     search: String? = null,
     selected: List<String> = emptyList(),
+    question: MissionQuestion? = null,
     var index: Int = 0,
     var offset: Int = 0,
 ) {
@@ -32,6 +33,8 @@ internal class MissionListState(
 
     /** The keys of the selected projects, in the order in which they were chosen. */
     var selected by mutableStateOf(selected)
+
+    var question by mutableStateOf(question)
 
     fun toggle(key: String) {
         selected = if (key in selected) selected - key else selected + key
@@ -62,15 +65,23 @@ internal class MissionListState(
         val saver =
             listSaver<MissionListState, Any?>(
                 save = {
-                    listOf(it.filter.name, it.search, ArrayList(it.selected), it.index, it.offset)
+                    listOf(
+                        it.filter.name,
+                        it.search,
+                        ArrayList(it.selected),
+                        with(MissionQuestion.saver) { save(it.question) },
+                        it.index,
+                        it.offset,
+                    )
                 },
-                restore = { (filter, search, selected, index, offset) ->
+                restore = { saved ->
                     MissionListState(
-                        MissionFilter.valueOf(filter as String),
-                        search as String?,
-                        (selected as List<*>).map { it as String },
-                        index as Int,
-                        offset as Int,
+                        MissionFilter.valueOf(saved[0] as String),
+                        saved[1] as String?,
+                        (saved[2] as List<*>).map { it as String },
+                        saved[3]?.let(MissionQuestion.saver::restore),
+                        saved[4] as Int,
+                        saved[5] as Int,
                     )
                 },
             )

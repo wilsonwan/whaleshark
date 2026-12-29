@@ -239,7 +239,7 @@ class ScriptedMissions {
         return when (method) {
             "missions.get" -> detail to null
             "missions.update" -> {
-                change(id, params - "id")
+                change(id, params - "id" - "ifUnchanged")
                 mission(id) to entity(id)
             }
             "missions.archive" -> {

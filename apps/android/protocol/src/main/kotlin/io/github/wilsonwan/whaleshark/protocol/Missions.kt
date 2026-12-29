@@ -9,6 +9,7 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 
 /**
  * Feature of servers that have missions. The apps call a mission a project: a stream of work that a
@@ -568,6 +569,19 @@ object Missions {
             SessionCall(updating, params)
         else null
     }
+
+    /**
+     * Changes only the title. With [expected] it fails with `conflict` when the title is no longer
+     * that one, which only a server with [MISSION_EDITS] takes.
+     */
+    fun rename(id: String, title: String, expected: String? = null) =
+        SessionCall(
+            updating,
+            call(id) {
+                put("title", title)
+                if (expected != null) putJsonObject("ifUnchanged") { put("title", expected) }
+            },
+        )
 
     fun get(id: String) = SessionCall(getting, call(id))
 

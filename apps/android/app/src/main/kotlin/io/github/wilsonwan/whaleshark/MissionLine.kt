@@ -60,7 +60,9 @@ internal fun MissionRow.swipeSides(): SwipeSides<MissionChoice> {
     val choices = listOf(this).choices().filter { it.able(listOf(this)) }
     return SwipeSides(
         listOf(MissionChoice.PIN, MissionChoice.UNPIN).find { it in choices },
-        listOf(MissionChoice.ARCHIVE, MissionChoice.BRING_BACK).filter { it in choices },
+        listOf(MissionChoice.RENAME, MissionChoice.ARCHIVE, MissionChoice.BRING_BACK).filter {
+            it in choices
+        },
         far = null,
     )
 }

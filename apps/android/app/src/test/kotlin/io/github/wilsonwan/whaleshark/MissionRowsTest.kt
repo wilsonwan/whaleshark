@@ -378,12 +378,13 @@ class MissionRowsTest {
         val unpin = MissionChoice.UNPIN
         val read = MissionChoice.READ
         val unread = MissionChoice.UNREAD
+        val rename = MissionChoice.RENAME
         val archive = MissionChoice.ARCHIVE
         class Case(val rows: List<MissionRow>, vararg val choices: MissionChoice)
         val cases =
             listOf(
-                Case(listOf(plain), pin, unread, archive),
-                Case(listOf(marked), unpin, read, archive),
+                Case(listOf(plain), pin, unread, rename, archive),
+                Case(listOf(marked), unpin, read, rename, archive),
                 Case(listOf(plain, marked), pin, read, archive),
                 Case(listOf(marked, marked.copy(unread = false)), unpin, read, archive),
                 Case(listOf(plain, plain), pin, unread, archive),

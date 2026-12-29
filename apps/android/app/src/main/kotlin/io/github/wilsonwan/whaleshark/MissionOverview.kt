@@ -130,15 +130,16 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
         }
     var choosing by rememberSaveable { mutableStateOf(false) }
     if (sessions != null) DisposableEffect(sessions, id) { onDispose(sessions.missions.open(id)) }
+    val own = row?.let { ownChoices(source, id, it) }
     LaunchedEffect(tab, detail) { if (tab == MissionTab.DECISIONS) desk?.seen() }
     Page(
         row?.name ?: OF_PROJECT,
         doors.back,
         Modifier.testTag("overview"),
         menu =
-            if (row == null || desk == null) emptyList()
+            if (row == null || desk == null || own == null) emptyList()
             else
-                missionMenu(row, desk, source.connected != null && !desk.busy, doors) {
+                missionMenu(row, desk, source.connected != null && !desk.busy, doors, own) {
                     choosing = true
                 },
     ) {
@@ -168,6 +169,8 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
             if (source.connected == null)
                 item("connection") { Box(missionSide) { ConnectionStatus(source.state) } }
             desk.problem?.let { item("problem") { Problem(it, desk::dismissProblem) } }
+            val changes = sessions.missions.changes
+            changes.failure?.let { item("failed") { Problem(it.text, changes::dismissFailure) } }
             if (row.session == null && !archived)
                 item("not-started") { Box(missionSide) { QuietWords(NOT_STARTED) } }
             item("tabs") { Tabs(row, tab) { tab = it } }
@@ -219,6 +222,7 @@ private fun missionMenu(
     desk: MissionDesk,
     able: Boolean,
     doors: MissionDoors,
+    own: OwnChoices,
     notices: () -> Unit,
 ): List<MenuEntry> {
     val archived = row.archivedAt != null
@@ -235,17 +239,18 @@ private fun missionMenu(
             )
         }
     if (archived) return listOfNotNull(level, archive)
-    return listOfNotNull(
-        MenuEntry(
-            "Change the project",
-            LineIcons.pencil,
-            enabled = able && desk.detail != null && doors.change != null,
-            tag = "project-change",
-            act = doors.change ?: {},
-        ),
-        level,
-        archive,
-    )
+    return own.entries +
+        listOfNotNull(
+            MenuEntry(
+                "Change the project",
+                LineIcons.pencil,
+                enabled = able && desk.detail != null && doors.change != null,
+                tag = "project-change",
+                act = doors.change ?: {},
+            ),
+            level,
+            archive,
+        )
 }
 
 @Composable

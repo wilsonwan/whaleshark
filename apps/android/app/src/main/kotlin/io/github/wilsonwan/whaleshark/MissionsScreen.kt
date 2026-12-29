@@ -122,7 +122,7 @@ internal fun MissionsScreen(
             rest.shownFor(choice),
             when {
                 rest.busy -> Hold.ALL
-                selecting || swipes.open != null -> Hold.PLACES
+                selecting || swipes.open != null || view.question != null -> Hold.PLACES
                 else -> Hold.NONE
             },
             rows::containsKey,
@@ -133,12 +133,15 @@ internal fun MissionsScreen(
     Follow(rest, choice, sections, remember(items) { items.map { it.key } })
     val now = clock(60_000)
     val opens by rememberUpdatedState(open)
-    val chooses by rememberUpdatedState { choice: MissionChoice, on: List<MissionRow> ->
-        for (source in sources) {
-            val own = on.filter { it.connection == source.id }
-            if (own.isNotEmpty()) source.sessions?.missions?.changes?.act(choice, own)
-        }
+    fun changes(connection: String) =
+        sources.find { it.id == connection }?.sessions?.missions?.changes
+    fun choose(choice: MissionChoice, on: List<MissionRow>) {
+        view.question = choice.question(on)
+        if (view.question != null) return
+        for ((connection, own) in on.groupBy { it.connection }) changes(connection)
+            ?.act(choice, own)
     }
+    val chooses by rememberUpdatedState(::choose)
     val acts =
         remember(rest, swipes) {
             MissionRowActs(
@@ -150,7 +153,12 @@ internal fun MissionsScreen(
                         view.toggle(row.key)
                     }
                 },
-                choose = { row, choice -> rest.press { chooses(choice, listOf(row)) } },
+                choose = { row, choice ->
+                    rest.press {
+                        swipes.open = null
+                        chooses(choice, listOf(row))
+                    }
+                },
             )
         }
     val failures =
@@ -168,10 +176,23 @@ internal fun MissionsScreen(
         if (!selecting) null
         else
             selectionHeader(chosen, endSelection) {
-                chooses(it, chosen)
-                endSelection()
+                choose(it, chosen)
+                if (view.question == null) endSelection()
             }
     val bare = sections.isEmpty() && filter == MissionFilter.ALL && view.search == null
+    val asked =
+        view.question?.takeIf { question ->
+            question.keys.any(rows::containsKey) || sources.all { it.directory.cursor != null }
+        }
+    if (asked != null)
+        AskMissions(
+            asked,
+            asked.keys.mapNotNull(rows::get).filter { !it.archived },
+            { changes(it.connection) },
+        ) { done ->
+            view.question = null
+            if (done) endSelection()
+        }
     TabPage(
         frame,
         title = selection?.title ?: frame.place.label,

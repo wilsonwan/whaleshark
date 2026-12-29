@@ -82,7 +82,7 @@ internal class MissionDraft(
         )
 }
 
-private fun String.points() = codePointCount(0, length)
+internal fun String.points() = codePointCount(0, length)
 
 /** What keeps the [plan] from being sent, where [agent] finds an agent of the computer. */
 internal fun missionProblem(
