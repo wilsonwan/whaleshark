@@ -347,6 +347,9 @@ export function MessageField({
         {suggestions.list}
         {dragging && <span className="px-2 text-small text-accent">Drop to attach</span>}
         <ExcerptChips
+          box={draft}
+          session={focusKey}
+          conversation={target?.session}
           excerpts={excerpts}
           disabled={readOnly}
           remove={(excerpt) => {

@@ -169,6 +169,9 @@ internal const val FILE = "file"
 internal const val CODE = "code"
 internal const val ANSWER_PART = "answer-part"
 internal const val TABLE_SOURCE = "table-source"
+
+/** The marker of what an answer quotes, where the others are of entries of a list. */
+internal const val QUOTED = "│"
 private const val MAX_INDENT_LEVELS = 8
 
 private class MarkdownReader(
@@ -216,7 +219,7 @@ private class MarkdownReader(
                         }
                     add(MarkdownBlock.Indented(marker, blocks(node, depth + 1)))
                 }
-                Block.BLOCK_QUOTE -> add(MarkdownBlock.Indented("│", blocks(node, depth + 1)))
+                Block.BLOCK_QUOTE -> add(MarkdownBlock.Indented(QUOTED, blocks(node, depth + 1)))
                 Token.HORIZONTAL_RULE -> add(MarkdownBlock.Rule)
                 Block.CODE_BLOCK -> add(MarkdownBlock.Code(null, code(node)))
                 Block.CODE_FENCE -> {

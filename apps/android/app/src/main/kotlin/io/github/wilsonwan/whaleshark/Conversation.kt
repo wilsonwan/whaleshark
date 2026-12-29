@@ -682,6 +682,7 @@ internal fun Conversation(
                                 state,
                                 source,
                                 ask?.let { it::ask },
+                                ask?.input,
                                 { link ->
                                     machine.place =
                                         SessionPlace(

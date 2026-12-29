@@ -1,9 +1,10 @@
 import { SelectionBar, useWordActions } from "../composer";
 import { TriangleAlert } from "lucide-react";
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { plainText } from "../git/paths";
 import { inSentence, useNoticeMachine } from "../machines/name";
 import { useConnection, useFromSource, type Session } from "../sessions";
+import type { PageWords } from "./desktop";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import type { Place, Visual, Visuals } from "./visuals";
@@ -91,17 +92,21 @@ function PageSelection({
   visual,
   visuals,
   beforeAsk,
+  leaves,
+  onComment,
 }: {
   session: Session;
   visual: Visual;
   visuals: Visuals;
   beforeAsk: (ask: () => void) => void;
+  leaves: boolean;
+  onComment: (open: boolean) => void;
 }) {
   const actions = useWordActions(session);
-  const words = visual.selection!;
+  const words = visual.selection;
   const root = visual.surface!.element;
   if (root.closest("[inert]")) return null;
-  const range = {
+  const rangeOf = (words: PageWords) => ({
     getBoundingClientRect() {
       const box = root.getBoundingClientRect();
       return new DOMRect(
@@ -111,17 +116,21 @@ function PageSelection({
         (words.bottom - words.top) * box.height,
       );
     },
-  };
+  });
   return (
     <SelectionBar
       floating
       root={root}
       {...actions}
       beforeAsk={beforeAsk}
-      page={{
-        range,
-        excerpt: { kind: "cited", source: `the page “${visual.title}”`, text: words.text },
-      }}
+      leaves={leaves}
+      onComment={onComment}
+      page={
+        words && {
+          range: rangeOf(words),
+          excerpt: { kind: "cited", source: `the page “${visual.title}”`, text: words.text },
+        }
+      }
       dismiss={() => visuals.dismissSelection(visual)}
     />
   );
@@ -148,6 +157,7 @@ function Room({
       ? visuals.full?.visual === visual
       : visuals.full?.visual !== visual && visual.beside === (place === "beside");
   const shown = visual.shown || !here;
+  const [commenting, setCommenting] = useState(false);
   return (
     <>
       <div
@@ -164,11 +174,13 @@ function Room({
           shown && "opacity-0",
         )}
       />
-      {here && session && visual.selection && visual.surface && (
+      {here && session && (visual.selection || commenting) && visual.surface && (
         <PageSelection
           session={session}
           visual={visual}
           visuals={visuals}
+          leaves={place === "full" || !!close}
+          onComment={setCommenting}
           beforeAsk={(ask) => {
             if (place === "full" && !close) return visuals.leaveFull(ask);
             close?.();

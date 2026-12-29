@@ -2825,8 +2825,11 @@ describe("quote reply", () => {
 
     await user.click(screen.getByRole("button", { name: "Ask about this" }));
     expect(waits()?.textContent).toBe("small");
-    expect(document.activeElement).toBe(messageField());
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Comment" }));
     expect(screen.queryByRole("toolbar", { name: "Selected words" })).toBeNull();
+    await user.keyboard("{Enter}");
+    expect(waits()?.textContent).toBe("small");
+    expect(document.activeElement).toBe(messageField());
 
     await openSession("b");
     expect(waits()).toBeNull();

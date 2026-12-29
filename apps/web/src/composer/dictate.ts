@@ -370,8 +370,18 @@ export function dictate(
   });
 }
 
+const comments = new WeakMap<Draft, Draft>();
+
+/** Lets the message of a draft wait for what is spoken into a comment that goes out with it. */
+export function waitForComment(draft: Draft, comment: Draft) {
+  comments.set(draft, comment);
+}
+
 /** Sends once what the microphone hears for the draft is written or attached, or at once. */
 export function finishBeforeSend(draft: Draft, agent: string, send: () => void) {
+  const comment = comments.get(draft);
+  if (comment && activeRecording(comment))
+    return finishBeforeSend(comment, agent, () => finishBeforeSend(draft, agent, send));
   const { dictation } = draft.read();
   if (dictation?.kind === "recording") return dictation.stop(send);
   const active = activeRecording(draft);

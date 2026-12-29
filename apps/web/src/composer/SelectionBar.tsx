@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { Excerpt } from "./excerpts";
-import { useAsk } from "./ask";
+import { useAsk, type Ask } from "./ask";
+import type { Asked } from "./comment";
+import { QuoteComment, type CommentAnchor } from "./QuoteComment";
 import { askInSideChat } from "./side-chat";
 import { useSource, type Session } from "../sessions";
 import { canHaveSideChat } from "../side-chat";
@@ -43,6 +45,7 @@ export function SelectionArea({
         root={root}
         {...actions}
         floating
+        leaves={!!close}
         beforeAsk={(ask) => {
           close?.();
           ask();
@@ -66,18 +69,32 @@ export function SelectionBar({
   page,
   dismiss,
   beforeAsk,
+  leaves = false,
+  onComment,
 }: {
   root: HTMLElement | null;
   floating?: boolean;
   page?: SelectedWords;
   dismiss?: () => void;
   beforeAsk?: (run: () => void) => void;
-  ask: ((excerpt: Excerpt) => void) | null;
+  /** Whether asking closes the place of the words, so that no comment can be written there. */
+  leaves?: boolean;
+  /** Told when a comment on the words begins, and when it ends. */
+  onComment?: (open: boolean) => void;
+  ask: Ask | null;
   /** Asks in the side chat of the session. */
   askAside?: ((excerpt: Excerpt) => void) | undefined;
 }) {
   const [local, setSelected] = useState<SelectedWords | null>(null);
   const selected = page ?? local;
+  const [asked, setAsked] = useState<(Asked & { anchor: CommentAnchor }) | null>(null);
+  const endComment = useCallback(() => {
+    setAsked(null);
+    onComment?.(false);
+  }, [onComment]);
+  useEffect(() => {
+    if (asked && selected) endComment();
+  }, [asked, selected, endComment]);
   const bar = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -153,22 +170,37 @@ export function SelectionBar({
     };
   }, [root, selected, place, floating]);
 
+  if (asked && !selected && root)
+    return (
+      <QuoteComment
+        asked={asked}
+        anchor={asked.anchor}
+        place={root}
+        view={floating ? undefined : root}
+        close={endComment}
+      />
+    );
   if (!selected || !root) return null;
-  const { excerpt } = selected;
+  const { excerpt, range } = selected;
   async function copy() {
     await navigator.clipboard.writeText(excerpt.text);
     document.getSelection()?.removeAllRanges();
     setSelected(null);
     dismiss?.();
   }
-  const then = (act: ((excerpt: Excerpt) => void) | null | undefined) =>
+  const then = (act: Ask | null | undefined) =>
     act &&
     (() => {
+      const comment = (words: Asked) => {
+        setAsked({ ...words, anchor: range });
+        onComment?.(true);
+      };
       document.getSelection()?.removeAllRanges();
       setSelected(null);
       dismiss?.();
-      if (beforeAsk) beforeAsk(() => act(excerpt));
-      else act(excerpt);
+      const run = () => act(excerpt, leaves ? undefined : comment);
+      if (beforeAsk) beforeAsk(run);
+      else run();
     });
   const toolbar = (
     <WordsBar key={excerpt.text} ref={bar} copy={copy} ask={then(ask)} askAside={then(askAside)} />

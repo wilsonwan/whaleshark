@@ -161,7 +161,15 @@ internal fun SideConversation(
                         if (it.part == RowPart.ITEM) it.item.content::class else it.part
                     },
                 ) { row ->
-                    QuoteActions(row, agent, state, source, chat::ask, { wanted = it }) {
+                    QuoteActions(
+                        row,
+                        agent,
+                        state,
+                        source,
+                        chat::ask,
+                        chat.input,
+                        { wanted = it },
+                    ) {
                         Box(Modifier.answerMark(row, marked)) {
                             ConversationItem(
                                 row,

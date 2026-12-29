@@ -9,7 +9,15 @@ import {
   type Attachment,
   type WorktreeBase,
 } from "@whaleshark/protocol";
-import { pictureSource, withNotes, isExcerptKind, pickedCommand, type Excerpt } from "./excerpts";
+import {
+  commentOf,
+  pictureSource,
+  withComment,
+  withNotes,
+  isExcerptKind,
+  pickedCommand,
+  type Excerpt,
+} from "./excerpts";
 
 export interface Place {
   machine: string;
@@ -158,16 +166,19 @@ export function excerptsOf({ quote, excerpts }: Record<string, unknown>): Excerp
   if (typeof quote === "string")
     return [{ kind: "quote", source: "the conversation", text: quote }];
   return (Array.isArray(excerpts) ? (excerpts as unknown[]) : []).flatMap((row) => {
-    const { kind, source, text, place } = record(row) ?? {};
+    const { kind, source, text, place, comment } = record(row) ?? {};
     const parsed = quotePlaceSchema.safeParse(place);
     return typeof source === "string" && typeof text === "string"
       ? [
-          {
-            kind: isExcerptKind(kind) ? kind : "quote",
-            source,
-            text,
-            ...(parsed.success && { place: parsed.data }),
-          },
+          withComment(
+            {
+              kind: isExcerptKind(kind) ? kind : "quote",
+              source,
+              text,
+              ...(parsed.success && { place: parsed.data }),
+            },
+            string(comment) ?? "",
+          ),
         ]
       : [];
   });
@@ -442,8 +453,13 @@ function storeWithRoom(key: string, raw: string) {
 
 export function savedExcerpts(words: readonly Excerpt[], files: readonly DraftFile[]) {
   const all = withNotes(words, files);
-  const excerpts = all.map((row) => ({ ...row, text: hideKeys(row.text) }));
-  return { excerpts, masked: excerpts.some((row, i) => row.text !== all[i]!.text) };
+  const excerpts = all.map((row) =>
+    withComment({ ...row, text: hideKeys(row.text) }, hideKeys(commentOf(row) ?? "")),
+  );
+  const masked = excerpts.some(
+    (row, i) => row.text !== all[i]!.text || commentOf(row) !== commentOf(all[i]!),
+  );
+  return { excerpts, masked };
 }
 
 function masked(message: SavedMessage): SavedMessage {

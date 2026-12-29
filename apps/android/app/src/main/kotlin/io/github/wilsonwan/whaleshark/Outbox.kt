@@ -60,7 +60,11 @@ internal data class UnsentMessage(
     fun isIn(entry: QueueEntry) =
         entry.from == null && isAs(entry.id, entry.text, entry.at, entry.attachments)
 
-    fun asEntry() = QueueEntry(key, "follow-up", text, at, content.files.map { it.attachment })
+    /** As a row, where the words beside an empty box name the message. */
+    fun asEntry(): QueueEntry {
+        val name = content.excerpts.name().takeIf { content.text.isBlank() }
+        return QueueEntry(key, "follow-up", name ?: text, at, content.files.map { it.attachment })
+    }
 }
 
 /** The messages that wait on this phone, oldest first. [files] keeps them when the app closes. */

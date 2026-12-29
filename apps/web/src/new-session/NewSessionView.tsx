@@ -51,6 +51,7 @@ import { messageText } from "../composer/Composer";
 import {
   DictationControls,
   EndButton,
+  hasComment,
   keepTried,
   sendHints,
   sendWaits,
@@ -332,7 +333,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
   const dictating = !!activeRecording(inputs);
   const speaking = dictating || dictation?.kind === "recording";
   const sending = sendsWhenReady(dictation);
-  const sendable = message !== "" || usableChips(chips).length > 0;
+  const sendable = message !== "" || hasComment(excerpts) || usableChips(chips).length > 0;
   const startable =
     live &&
     (!source.forMachine || !offersModels || models.status !== "loading") &&

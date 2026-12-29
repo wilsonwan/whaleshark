@@ -31,19 +31,54 @@ export interface Excerpt {
   source: string;
   place?: Pick<QuoteLink, "item" | "seq">;
   text: string;
+  /** What the person says about the words, for the kinds that `canHaveComment`. */
+  comment?: string;
 }
 
 export const isExcerptKind = (kind: unknown): kind is ExcerptKind =>
   typeof kind === "string" && Object.hasOwn(kinds, kind);
 
-export const sameExcerpt = (one: Excerpt, other: Excerpt) =>
+export const canHaveComment = ({ kind }: Excerpt) => kind === "quote" || kind === "cited";
+
+export const commentOf = (excerpt: Excerpt) =>
+  (canHaveComment(excerpt) && excerpt.comment) || undefined;
+
+export const hasComment = (excerpts: readonly Excerpt[]) =>
+  excerpts.some((excerpt) => commentOf(excerpt) !== undefined);
+
+/** The words with that comment in place of the one they had. */
+export function withComment({ comment: _, ...words }: Excerpt, comment: string): Excerpt {
+  const said = comment.replace(/\r\n?/g, "\n").trim();
+  return said && canHaveComment(words) ? { ...words, comment: said } : words;
+}
+
+export const sameWords = (one: Excerpt, other: Excerpt) =>
   one.kind === other.kind && one.source === other.source && one.text === other.text;
 
-/** Both lists, with each excerpt once. */
-export const joinExcerpts = (first: readonly Excerpt[], second: readonly Excerpt[]) => [
-  ...first,
-  ...second.filter((excerpt) => !first.some((other) => sameExcerpt(other, excerpt))),
-];
+export const sameExcerpt = (one: Excerpt, other: Excerpt) =>
+  sameWords(one, other) && commentOf(one) === commentOf(other);
+
+/** Both lists, with each excerpt once. The same words stay twice where their comments differ. */
+export function joinExcerpts(first: readonly Excerpt[], second: readonly Excerpt[]) {
+  const joined: Excerpt[] = [];
+  for (const excerpt of [...first, ...second]) {
+    const same = joined.filter((other) => sameWords(other, excerpt));
+    const comment = commentOf(excerpt);
+    if (same.some((other) => comment === undefined || commentOf(other) === comment)) continue;
+    const bare = same.find((other) => commentOf(other) === undefined);
+    if (bare) joined[joined.indexOf(bare)] = { ...excerpt, ...bare, comment };
+    else joined.push(excerpt);
+  }
+  return joined;
+}
+
+/** What names a message with nothing in its box: the first comment and its words, or the words. */
+export function nameOfExcerpts(excerpts: readonly Excerpt[] = []) {
+  const [first] = excerpts;
+  const commented = excerpts.find((excerpt) => commentOf(excerpt) !== undefined);
+  const named = commented ?? first;
+  return named && [commentOf(named), named.text.trim()].filter(Boolean).join(" · ");
+}
 
 export function fencedText(source: string, text: string) {
   const longest = Math.max(2, ...(text.match(/`+/g) ?? []).map((run) => run.length));
@@ -76,9 +111,11 @@ export function pickedCommand(text: string, command: unknown) {
 export function withExcerpts(excerpts: readonly Excerpt[], text: string, command?: string) {
   if (!excerpts.length) return text;
   const rest = command ? text.slice(command.length).replace(/^ /, "") : text;
-  return [command, ...excerpts.map((excerpt) => kinds[excerpt.kind].write(excerpt)), rest]
-    .filter(Boolean)
-    .join("\n\n");
+  const written = excerpts.flatMap((excerpt) => [
+    kinds[excerpt.kind].write(excerpt),
+    commentOf(excerpt),
+  ]);
+  return [command, ...written, rest].filter(Boolean).join("\n\n");
 }
 
 export function quoteLinks(excerpts: readonly Excerpt[], command?: string) {
@@ -90,7 +127,8 @@ export function quoteLinks(excerpts: readonly Excerpt[], command?: string) {
     const end = start + words.length;
     if (excerpt.kind === "quote" && excerpt.place) links.push({ ...excerpt.place, start, end });
     if (links.length === maxQuoteLinks) break;
-    start = end + 2;
+    const comment = commentOf(excerpt);
+    start = end + 2 + (comment ? comment.length + 2 : 0);
   }
   return links;
 }

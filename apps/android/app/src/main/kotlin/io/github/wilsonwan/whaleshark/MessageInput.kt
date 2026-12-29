@@ -26,6 +26,8 @@ internal class MessageInput(
     private val project: () -> String?,
     private val onEmpty: () -> Unit = {},
     private val mission: () -> String? = { null },
+    /** Shows the answer that the words of an excerpt are from. */
+    val go: ((AnswerPlace) -> Unit)? = null,
     private val target: (Connected) -> SuggestionTarget?,
 ) {
     val draft
@@ -35,6 +37,8 @@ internal class MessageInput(
     var showKept by mutableStateOf(false)
     var showPrompts by mutableStateOf(false)
     var showFolders by mutableStateOf(false)
+    var opened by mutableStateOf<OpenedExcerpt?>(null)
+    var choosing by mutableStateOf<PartChoice?>(null)
 
     fun leave() {
         focus(false)
@@ -42,6 +46,8 @@ internal class MessageInput(
         showKept = false
         showPrompts = false
         showFolders = false
+        opened = null
+        choosing = null
     }
 
     val offersLater
@@ -193,6 +199,24 @@ internal class MessageInput(
     fun remove(shown: Draft, excerpt: Excerpt) {
         if (!editable() || machine.drafts.sending(key) || draft !== shown) return
         replaceDraft(shown.withExcerpts(shown.excerpts - excerpt))
+    }
+
+    /** Keeps the [comment] on opened words with the message, from its first letter. */
+    fun write(comment: String, on: OpenedExcerpt) {
+        if (!editable() || machine.drafts.sending(key)) return
+        val excerpts = draft.excerpts.toMutableList()
+        val excerpt = on.excerptIn(excerpts) ?: return
+        on.comment = comment
+        excerpts[on.index] = excerpt.withComment(comment)
+        if (excerpts != draft.excerpts) replaceDraft(draft.withExcerpts(excerpts, joined = false))
+    }
+
+    /** Ends what [write] began, and makes one of words that now have the same comment twice. */
+    fun closeExcerpt() {
+        opened = null
+        if (!editable() || machine.drafts.sending(key)) return
+        val excerpts = draft.excerpts.distinctExcerpts()
+        if (excerpts != draft.excerpts) replaceDraft(draft.withExcerpts(excerpts))
     }
 
     fun moveCaret(index: Int) {

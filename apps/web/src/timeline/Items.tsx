@@ -19,8 +19,9 @@ import {
   Reply,
   BookBookmark,
 } from "lucide-react";
-import { memo, useContext, useState, useEffect, type ReactNode } from "react";
-import { Markdown, PlainText } from "../markdown";
+import { memo, useContext, useState, useEffect, type ReactElement, type ReactNode } from "react";
+import { PlainText } from "../markdown";
+import { SentParts } from "./SentParts";
 import { MessageMenu } from "../going-back";
 import { ReadAloudButton } from "../read-aloud";
 import { cx } from "../ui/classes";
@@ -68,7 +69,7 @@ function SentMessage({ item }: { item: UserMessage }) {
   const action = useContext(QuoteAction);
   const { text, quotes, names } = item;
   const named = { names, ThreadLink: useContext(ThreadLinks)?.Link };
-  const parts: ReactNode[] = [];
+  const parts: (string | ReactElement)[] = [];
   let start = 0;
   for (const link of quotes ?? []) {
     const go = link.seq < item.seq && action(link);
@@ -80,10 +81,9 @@ function SentMessage({ item }: { item: UserMessage }) {
       !text.startsWith("> ", link.start)
     )
       continue;
-    const before = text.slice(start, link.start);
-    if (before.trim()) parts.push(<Markdown key={start} text={before} breaks {...named} />);
     const words = text.slice(link.start, link.end).replace(/^> /gm, "");
     parts.push(
+      text.slice(start, link.start),
       <button
         key={link.start}
         type="button"
@@ -96,13 +96,7 @@ function SentMessage({ item }: { item: UserMessage }) {
     );
     start = link.end;
   }
-  if (!start) return <Markdown text={text} breaks {...named} />;
-  return (
-    <div className="flex min-w-0 flex-col gap-2.5 text-prose wrap-anywhere">
-      {parts}
-      {start < text.length && <Markdown text={text.slice(start)} breaks {...named} />}
-    </div>
-  );
+  return <SentParts parts={[...parts, text.slice(start)]} {...named} />;
 }
 
 function UserMessageView({ item, now, target }: MessageProps<UserMessage> & { target: boolean }) {

@@ -11,6 +11,7 @@ import { Revealed } from "../ui/Revealed";
 import { Tooltip } from "../ui/Tooltip";
 import { AttachmentChips } from "./AttachmentChips";
 import type { Draft } from "./drafts";
+import { hasComment } from "./excerpts";
 import { usePaste } from "./paste";
 import { useUndoTime } from "./removals";
 import { waitingWord } from "./waiting-word";
@@ -221,7 +222,12 @@ export function EditedRow({
 }) {
   const startsLine = useReturnStartsLine();
   const field = useRef<HTMLTextAreaElement>(null);
-  const { text, chips: files, failure } = useSyncExternalStore(draft.subscribe, draft.read);
+  const {
+    text,
+    excerpts,
+    chips: files,
+    failure,
+  } = useSyncExternalStore(draft.subscribe, draft.read);
   useLayoutEffect(() => () => draft.dropUploads(), [draft]);
   const [saving, setSaving] = useState(false);
   const change = (text: string, chips = draft.read().chips) => {
@@ -230,7 +236,8 @@ export function EditedRow({
   };
   const paste = usePaste(field, draft, capabilities, text, change, saving);
   const blocked =
-    (!text.trim() && files.length === 0) || files.some((chip) => chip.state !== "ready");
+    (!text.trim() && !hasComment(excerpts) && files.length === 0) ||
+    files.some((chip) => chip.state !== "ready");
   useLayoutEffect(() => {
     const element = field.current!;
     element.focus();

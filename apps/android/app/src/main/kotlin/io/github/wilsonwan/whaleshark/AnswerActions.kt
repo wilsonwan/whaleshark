@@ -43,7 +43,12 @@ internal fun Context.shareText(text: String) =
     }
 
 /** What a screen reader offers on every part of an answer, also where no row stands under it. */
-internal fun Modifier.answerActions(context: Context, text: String, speech: Speech?) = semantics {
+internal fun Modifier.answerActions(
+    context: Context,
+    text: String,
+    speech: Speech?,
+    quote: (() -> Unit)?,
+) = semantics {
     customActions = buildList {
         add(CustomAccessibilityAction("Copy") { context.copyText(text) })
         if (speech != null)
@@ -53,11 +58,18 @@ internal fun Modifier.answerActions(context: Context, text: String, speech: Spee
                     true
                 }
             )
+        if (quote != null)
+            add(
+                CustomAccessibilityAction(QUOTE_PART) {
+                    quote()
+                    true
+                }
+            )
     }
 }
 
 @Composable
-internal fun AnswerActions(text: String, speech: Speech?) {
+internal fun AnswerActions(text: String, speech: Speech?, quote: (() -> Unit)?) {
     val context = LocalContext.current
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Row(Modifier.offset(x = -(touchTarget - iconSize) / 2)) {
@@ -75,5 +87,7 @@ internal fun AnswerActions(text: String, speech: Speech?) {
                 Toast.makeText(context, "This answer is too long to share.", Toast.LENGTH_SHORT)
                     .show()
         }
+        if (quote != null)
+            IconAction(LineIcons.quote, QUOTE_PART, "quote-part", tint = muted, onClick = quote)
     }
 }

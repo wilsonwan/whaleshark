@@ -217,6 +217,9 @@ export function closeBox(draft: Draft, because: string): boolean {
   return true;
 }
 
+/** Puts the focus into the box of a draft, while it is drawn. */
+export const focusBox = (draft: Draft) => boxes.get(draft)?.element()?.focus();
+
 /** Tells whether the box is on the screen while it is mounted. `open` brings back what it is in. */
 export function useBox(draft: Draft, field: RefObject<HTMLElement | null>, open?: () => void) {
   useLayoutEffect(() => {
