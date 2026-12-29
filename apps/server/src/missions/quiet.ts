@@ -9,6 +9,7 @@ import type { Threads } from "./threads.ts";
 
 export const quietWeekMs = 7 * 24 * 60 * 60_000;
 export const quietLookMs = 60 * 60_000;
+/** The phone app knows it by its exact words, like those in missions.ts. */
 export const quietNotice = "This thread was resolved after a week in which nothing happened.";
 
 export interface QuietFacts {

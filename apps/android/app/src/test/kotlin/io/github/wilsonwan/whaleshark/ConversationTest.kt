@@ -325,6 +325,30 @@ class ConversationTest {
     }
 
     @Test
+    fun theEndOfAThreadIsOneQuietLine() {
+        val item = examples.first()
+        val ends =
+            listOf(
+                "This thread resolved itself.",
+                "The coordinator resolved this thread.",
+                "This thread was resolved after a week in which nothing happened.",
+            )
+        var words by mutableStateOf(ends.first())
+        show { key(words) { Shown(item.copy(content = ItemContent.Notice(words))) } }
+        val card = compose.onNodeWithContentDescription("Message from", substring = true)
+        for (end in ends) {
+            compose.runOnIdle { words = end }
+            compose.onNodeWithContentDescription(end).assertIsDisplayed()
+            card.assertDoesNotExist()
+            tag("item-${item.id}").assertExists()
+        }
+        for (more in listOf("${ends.first()} Nothing is left to do.", "Done. ${ends[1]}")) {
+            compose.runOnIdle { words = more }
+            card.assertIsDisplayed()
+        }
+    }
+
+    @Test
     fun emptyRowsOnlyOfferADisclosureWhenDetailsArrive() {
         val item = examples.first()
         var body by mutableStateOf<ItemContent>(ItemContent.Thinking("", true))

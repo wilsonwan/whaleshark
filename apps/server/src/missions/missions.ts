@@ -116,6 +116,7 @@ import {
 export const quietMs = 5000;
 /** How full the context of a coordinator is when it gets a fresh conversation. */
 export const fullContext = 0.7;
+/** The phone app knows these two by their exact words and draws them as one quiet line. */
 export const resolvedNotice = "The coordinator resolved this thread.";
 export const resolvedItselfNotice = "This thread resolved itself.";
 const maxShown = 5;

@@ -115,6 +115,7 @@ internal fun ConversationItem(
                     if (threads != null && row.lines.isNotEmpty())
                         ThreadsBelow(row, threads) { open(row.key) }
                 }
+            is ItemContent.Notice if content.endsThread -> Mark(LineIcons.circleCheck, content.text)
             is ItemContent.Notice ->
                 Surface(
                     Modifier.fillMaxWidth(),
