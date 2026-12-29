@@ -143,7 +143,13 @@ function deleteRecords(db: DatabaseSync, selected: string, key: string, sent: st
   run(
     `DELETE FROM settings WHERE name IN (SELECT 'instead:' || id FROM sessions WHERE id IN (${selected}))`,
   );
-  for (const kind of ["queue-revision:", "queue-quotes:", "queue-forwarded:", "queue-passing:"])
+  for (const kind of [
+    "queue-revision:",
+    "queue-quotes:",
+    "queue-forwarded:",
+    "queue-passing:",
+    "queue-fresh:",
+  ])
     run(`DELETE FROM settings WHERE name IN (
       SELECT '${kind}' || json_array(session_id,id) FROM queue_entries WHERE session_id IN (${selected})
     )`);

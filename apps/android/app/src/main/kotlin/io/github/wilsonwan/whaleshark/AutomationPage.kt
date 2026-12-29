@@ -25,6 +25,7 @@ import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.RunOutcome
 import io.github.wilsonwan.whaleshark.protocol.Schedule
+import io.github.wilsonwan.whaleshark.protocol.ScheduleDelivery
 import io.github.wilsonwan.whaleshark.protocol.ScheduleRun
 import io.github.wilsonwan.whaleshark.protocol.ScheduleTarget
 import io.github.wilsonwan.whaleshark.theme.ColorToken
@@ -337,7 +338,15 @@ private fun Facts(
                     )
                 }
             }
-            is ScheduleTarget.Same -> Text("Continues one session")
+            is ScheduleTarget.Same ->
+                Text(
+                    when (target.delivery) {
+                        ScheduleDelivery.FRESH -> "Starts fresh in one session each time"
+                        ScheduleDelivery.STEER ->
+                            "Goes on in one session and joins the running turn"
+                        else -> "Goes on in one session"
+                    }
+                )
             ScheduleTarget.Unknown ->
                 Text("In a way this version of the app does not know. Update the app to see it.")
         }

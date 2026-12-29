@@ -91,6 +91,7 @@ internal val announcedFeatures =
         "changed-settings",
         "changed-quick-replies",
         "usage-choice",
+        "schedule-delivery",
         "github-sign-in",
         "github-tool",
         "forge-confirmation",

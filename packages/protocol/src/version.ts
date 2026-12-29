@@ -37,6 +37,7 @@ import {
 import { faviconFeature, imageReadFeature } from "./images.ts";
 import { sessionPortsFeature } from "./ports.ts";
 import type { Hello } from "./messages.ts";
+import { scheduleDeliveryFeature } from "./schedules.ts";
 import { skillsFeature } from "./commands.ts";
 import { fileNamesFeature, fileViewsFeature } from "./files.ts";
 import { goingBackFeature, guardedEditsFeature } from "./going-back.ts";
@@ -314,6 +315,7 @@ export const supportedFeatures: readonly string[] = [
   resetIdFeature,
   cliConversationsFeature,
   usageChoiceFeature,
+  scheduleDeliveryFeature,
 ];
 
 /**
@@ -500,6 +502,8 @@ export const androidAppName = "whaleshark-android";
  * `continueAfterLimit`.
  * `usage-choice`: it reads usage outside Whaleshark only of the agents that `usageSources` allows,
  * takes `changed.usageSources`, and lists what can be read with `usage.sources`.
+ * `schedule-delivery`: the `self` target of a schedule takes `delivery`, to join the running turn or to
+ * start the agent anew for each run.
  * `browserPreview`: the desktop can share a page at a chosen size and colour scheme.
  * `browserFilm`: with `browserActions` also in use, it may ask the client to film the browser that is
  * shared for use, with the client method `browser.film`.
@@ -678,6 +682,7 @@ export const serverFeatures: readonly string[] = [
   resetIdFeature,
   cliConversationsFeature,
   usageChoiceFeature,
+  scheduleDeliveryFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

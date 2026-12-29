@@ -83,6 +83,8 @@ export interface Switch {
 export interface Turn {
   queuedMessage?: { text: string; files: string[]; quotes?: QuoteLink[] };
   quickMessages?: Set<string>;
+  /** The messages that automations sent into it before its agent started. */
+  joined?: Set<string>;
   browserActions?: AbortController;
   move?: () => Promise<Result<"sessions.moveToWorktree">>;
   handover?: number;
@@ -200,6 +202,8 @@ export interface Live {
   unconfirmedCommands?: boolean;
   /** Runs until what ended in the background is no longer written down. */
   forgetTimer?: unknown;
+  /** How often in a row the agent could not start fresh for the same waiting message. */
+  freshFailures?: number;
   keptBackground?: SessionBackground["unfinished"];
   /** When a turn last ended that the agent did not begin by itself. */
   restedAt?: number;

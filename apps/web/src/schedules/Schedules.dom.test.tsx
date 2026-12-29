@@ -911,12 +911,20 @@ test("an agent schedule stays in its creator's project and the server chooses pe
     target: { kind: "new", agent: "sample-ready", project: "p1" },
   });
 });
-async function editTarget(target: Schedule["target"]) {
+async function editTarget(target: Schedule["target"], capabilities = {}) {
   const bases = sampleBases();
   bases.remote.push({ remote: "origin", branch: "release" });
   const source = createMockSource(
-    { projects: [project("p1"), project("p2")], sessions: [], bases: { p1: bases } },
-    { agents: [{ ...agentWith("claudecode", {}), modes: [{ mode: "ask", enforcedBy: "agent" }] }] },
+    {
+      projects: [project("p1"), project("p2")],
+      sessions: ["s", "other"].map((id) => session(id, { agent: "claudecode" })),
+      bases: { p1: bases },
+    },
+    {
+      agents: [
+        { ...agentWith("claudecode", capabilities), modes: [{ mode: "ask", enforcedBy: "agent" }] },
+      ],
+    },
   );
   const store = source.schedules!;
   const { schedule } = await store.write(undefined, "schedules.create", {
@@ -1034,6 +1042,136 @@ test("a schedule saved with Claude Code's old default entry shows the default mo
   await user.click(button("Save"));
   expect(save.mock.lastCall![0].target).toMatchObject({ model: "opus", thinkingLevel: "high" });
 });
+const intoSession = (delivery?: "queue" | "steer" | "fresh") =>
+  ({ kind: "self", session: "s", ...(delivery && { delivery }) }) as const;
+const group = (name: string) => within(screen.getByRole("group", { name }));
+const pick = (user: ReturnType<typeof setupUser>, name: string, choice: string) =>
+  user.click(group(name).getByRole("button", { name: choice }));
+const chosen = (name: string) =>
+  group(name)
+    .getAllByRole("button")
+    .find((each) => each.getAttribute("aria-pressed") === "true")?.textContent;
+const working = "While the agent works";
+async function editDelivery(target: Schedule["target"], features = ["schedule-delivery"]) {
+  const data = await setup(undefined, false, features);
+  const { user } = renderApp({ source: data.source });
+  open();
+  const reply = (schedule: Schedule = { ...sample, target }) =>
+    act(async () => {
+      data.fake.replyTo("schedules.get", result({ schedule }));
+      await flush();
+    });
+  await reply();
+  await user.click(rowOf());
+  const sent = (method = "schedules.update") =>
+    data.requests().find((r) => r.method === method)?.params;
+  const edit = async () => {
+    await user.click(button("Edit"));
+    await reply();
+  };
+  return { ...data, user, reply, sent, edit };
+}
+
+test.each([
+  { from: undefined, each: "Goes on", while: "Join in", sends: "steer" },
+  { from: undefined, each: "Starts fresh", while: undefined, sends: "fresh" },
+  { from: "steer", each: "Goes on", while: "Wait", sends: "queue" },
+  { from: "fresh", each: "Goes on", while: "Wait", sends: "queue" },
+  { from: "fresh", each: "Goes on", while: "Join in", sends: "steer" },
+] as const)("from $from, $each and $while send $sends", async (choice) => {
+  const { user, sent, edit } = await editDelivery(intoSession(choice.from));
+  await edit();
+  expect(chosen("Runs as")).toBe("One session");
+  await pick(user, "Each run", choice.each);
+  if (choice.while) await pick(user, working, choice.while);
+  await user.click(button("Save"));
+  expect(sent()).toEqual({ id, target: intoSession(choice.sends), ifUpdatedAt: 2 });
+});
+
+test("starting fresh takes the second line away, and going on brings back what it held", async () => {
+  const { user, edit } = await editDelivery(intoSession());
+  await edit();
+  expect(chosen("Each run")).toBe("Goes on");
+  expect(chosen(working)).toBe("Wait");
+  expect(screen.getByText("The agent remembers the runs before.")).toBeTruthy();
+  expect(screen.getByText("Sent when the agent has finished.")).toBeTruthy();
+  await pick(user, working, "Join in");
+  expect(screen.getByText(/except while it waits for your answer/)).toBeTruthy();
+  await pick(user, "Each run", "Starts fresh");
+  expect(screen.queryByRole("group", { name: working })).toBeNull();
+  expect(screen.getByText(/without the earlier conversation/)).toBeTruthy();
+  await pick(user, "Each run", "Goes on");
+  expect(chosen(working)).toBe("Join in");
+});
+
+test("a new automation that waits says nothing about it", async () => {
+  const { user, sent } = await editDelivery(intoSession());
+  await more(user, "Duplicate");
+  await screen.findByRole("dialog", { name: "New automation" });
+  await pick(user, working, "Join in");
+  await pick(user, working, "Wait");
+  await user.click(button("Save"));
+  expect(sent("schedules.create")).toMatchObject({ prompt: sample.prompt });
+  expect(Reflect.get(Object(sent("schedules.create")), "target")).toEqual(intoSession());
+});
+
+test("another name alone sends no target", async () => {
+  const { user, sent, edit } = await editDelivery(intoSession("fresh"));
+  await edit();
+  await user.type(screen.getByLabelText("Name"), "r");
+  await user.click(button("Save"));
+  expect(sent()).toEqual({ id, name: sample.name + "r", ifUpdatedAt: 2 });
+});
+
+test("a copy keeps how it reaches the session, and the details say it", async () => {
+  const { user, sent } = await editDelivery(intoSession("steer"));
+  const runsAs = screen.getByRole("heading", { name: "Runs as" }).parentElement!;
+  expect(runsAs.textContent).toMatch(/Goes on in .* and joins the running turn/);
+  await more(user, "Duplicate");
+  await screen.findByRole("dialog", { name: "New automation" });
+  expect(chosen(working)).toBe("Join in");
+  await user.click(button("Save"));
+  expect(sent("schedules.create")).toMatchObject({ target: intoSession("steer") });
+});
+
+test("an older server gets and shows none of these choices", async () => {
+  const { user, sent, edit } = await editDelivery(intoSession(), []);
+  expect(screen.getByText(/^Goes on in/)).toBeTruthy();
+  await edit();
+  expect(chosen("Runs as")).toBe("One session");
+  for (const name of ["Each run", working])
+    expect(screen.queryByRole("group", { name })).toBeNull();
+  await user.type(screen.getByLabelText("Name"), "r");
+  await user.click(button("Save"));
+  expect(sent()).toEqual({ id, name: sample.name + "r", ifUpdatedAt: 2 });
+});
+
+test("an agent that takes no messages in a turn is named, and joining can still be chosen", async () => {
+  const { user, keep } = await editTarget(intoSession());
+  const note =
+    "claudecode takes no messages while it works, so this one waits until it has finished.";
+  await screen.findByRole("group", { name: working });
+  expect(screen.queryByText(note)).toBeNull();
+  await pick(user, working, "Join in");
+  expect(await screen.findByText(note)).toBeTruthy();
+  expect(await keep({ kind: "self", session: "other" })).toEqual({
+    kind: "self",
+    session: "other",
+    delivery: "steer",
+  });
+});
+
+test("keeping another session keeps the way that was chosen elsewhere", async () => {
+  const { user, keep } = await editTarget(intoSession(), { steer: true });
+  await user.click(await screen.findByRole("combobox", { name: "Session" }));
+  await user.click(await screen.findByRole("option", { name: /other/ }));
+  expect(await keep(intoSession("fresh"))).toEqual({
+    kind: "self",
+    session: "other",
+    delivery: "fresh",
+  });
+});
+
 test("delete sends at once when asking first is turned off", async () => {
   writeSavedSetting("ask.deleteAutomation", false);
   const { user, requests } = await start();

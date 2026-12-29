@@ -122,6 +122,7 @@ import io.github.wilsonwan.whaleshark.protocol.RESET_ID
 import io.github.wilsonwan.whaleshark.protocol.RESTORE_PIN
 import io.github.wilsonwan.whaleshark.protocol.SAY_INSTEAD
 import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
+import io.github.wilsonwan.whaleshark.protocol.SCHEDULE_DELIVERY
 import io.github.wilsonwan.whaleshark.protocol.SESSIONS_GO_ON
 import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_MOVE
@@ -286,6 +287,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         CHANGED_SETTINGS,
         CHANGED_QUICK_REPLIES,
         USAGE_CHOICE,
+        SCHEDULE_DELIVERY,
         GITHUB_SIGN_IN,
         GITHUB_TOOL,
         "forge-confirmation",

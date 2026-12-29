@@ -780,6 +780,10 @@ function serverHandlers(
     titleWriter: () => settings.values.titleWriter,
     titleApi,
     writerChecks: checks,
+    agentReady: async (adapter) => {
+      refuseTurnedOff(adapter.id);
+      return checks.get(adapter);
+    },
     answerScope: () => settings.values.agentAnswerScope,
     subagentSettings: () => settings.values,
     promptSuggestions: () => settings.values.promptSuggestions ?? true,

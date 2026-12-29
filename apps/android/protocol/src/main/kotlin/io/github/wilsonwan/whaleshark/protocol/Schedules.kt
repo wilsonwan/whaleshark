@@ -65,9 +65,20 @@ sealed interface ScheduleTime {
 /** The [hint] is about the name of the new branch. */
 data class ScheduleWorktree(val base: Base, val hint: String? = null)
 
+/**
+ * How an automation writes to a session that is there. It waits for the end of a turn otherwise.
+ */
+enum class ScheduleDelivery(val wire: String) {
+    /** Only sent, to take back another one. A reading without one means the same. */
+    QUEUE("queue"),
+    STEER("steer"),
+    FRESH("fresh"),
+}
+
 /** Which session an automation writes to. */
 sealed interface ScheduleTarget {
-    data class Same(val session: String) : ScheduleTarget
+    /** Null [delivery] waits. */
+    data class Same(val session: String, val delivery: ScheduleDelivery? = null) : ScheduleTarget
 
     /** A null [mode] is the default of the computer, and a null [worktree] the project's folder. */
     data class New(
@@ -226,6 +237,7 @@ private val targetKeys =
     setOf(
         "kind",
         "session",
+        "delivery",
         "project",
         "agent",
         "mode",
@@ -260,9 +272,17 @@ private fun Fields.known(time: ScheduleTime, target: ScheduleTarget): Boolean {
                 worktree.fields("base").string("kind") in baseKinds)
 }
 
+private fun readSame(target: Fields): ScheduleTarget {
+    val session = entity(target.required("session"), target.at("session"))
+    val wire = target.nullable("delivery", ::readString) ?: return ScheduleTarget.Same(session)
+    val delivery =
+        ScheduleDelivery.entries.find { it.wire == wire } ?: return ScheduleTarget.Unknown
+    return ScheduleTarget.Same(session, delivery.takeUnless { it == ScheduleDelivery.QUEUE })
+}
+
 private fun readTarget(target: Fields): ScheduleTarget =
     when (target.string("kind")) {
-        "self" -> ScheduleTarget.Same(entity(target.required("session"), target.at("session")))
+        "self" -> readSame(target)
         "new" ->
             ScheduleTarget.New(
                 entity(target.required("project"), target.at("project")),
@@ -379,6 +399,7 @@ private fun ScheduleTarget.json() = buildJsonObject {
         is ScheduleTarget.Same -> {
             put("kind", "self")
             put("session", entityId(target.session))
+            target.delivery?.let { put("delivery", it.wire) }
         }
         is ScheduleTarget.New -> {
             put("kind", "new")
@@ -424,7 +445,10 @@ fun createSchedule(plan: SchedulePlan) = SessionCall(SessionMethods.createSchedu
  */
 fun changeSchedule(from: Schedule, plan: SchedulePlan): SessionCall<Schedule>? {
     val before = from.plan.json()
-    val changes = plan.json().filter { (key, value) -> before[key] != value }
+    val waits = ScheduleTarget.Same((from.target as? ScheduleTarget.Same)?.session.orEmpty())
+    val same = from.target == waits && plan.target == waits.copy(delivery = ScheduleDelivery.QUEUE)
+    val next = if (same) plan.copy(target = waits) else plan
+    val changes = next.json().filter { (key, value) -> before[key] != value }
     if (changes.isEmpty()) return null
     return SessionCall(
         SessionMethods.updateSchedule,

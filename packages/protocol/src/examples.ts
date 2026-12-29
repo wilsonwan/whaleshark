@@ -1935,6 +1935,8 @@ const scheduleExamples = {
         trigger: { kind: "time", time: { kind: "every", minutes: 60 } },
         target: { kind: "self", session: sessionId },
       },
+      { ...scheduleKey, target: { kind: "self", session: sessionId, delivery: "queue" } },
+      { ...scheduleKey, target: { kind: "self", session: sessionId, delivery: "steer" } },
       { ...scheduleKey, trigger: { kind: "time", time: { kind: "once", at: 1766134800000 } } },
       { ...scheduleKey, script: null, ifUpdatedAt: schedule.updatedAt },
       { ...scheduleKey, approveScript: true, scriptSha256: scheduleCheck.sha256 },
@@ -1943,6 +1945,12 @@ const scheduleExamples = {
       { schedule },
       { schedule: { ...schedule, check: null } },
       { schedule: checkedSchedule },
+      {
+        schedule: {
+          ...schedule,
+          target: { kind: "self", session: sessionId, delivery: "fresh" },
+        },
+      },
     ],
   },
   "schedules.get": {

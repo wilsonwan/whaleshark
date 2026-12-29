@@ -38,6 +38,7 @@ import {
   type DeliverySessions,
   scheduleChoices,
   scheduleDelivery,
+  storedTarget,
   type Scheduled,
 } from "./delivery.ts";
 import type { ScopeStarter } from "./scope.ts";
@@ -302,6 +303,7 @@ export class Schedules {
     const { script, ...definition } = params;
     return this.#save({
       ...definition,
+      target: storedTarget(definition.target),
       check: scriptCheck(script),
       id: newId(),
       createdBy,
@@ -357,7 +359,12 @@ export class Schedules {
     changes: Partial<Pick<Schedule, "name" | "enabled" | "prompt" | "trigger" | "target">>,
   ): Schedule {
     const now = this.#clock.now();
-    const schedule = { ...old, ...changes, updatedAt: Math.max(now, old.updatedAt + 1) };
+    const schedule = {
+      ...old,
+      ...changes,
+      target: storedTarget(changes.target ?? old.target, old.target),
+      updatedAt: Math.max(now, old.updatedAt + 1),
+    };
     if (script !== undefined && script !== old.check?.script) schedule.check = scriptCheck(script);
     const { time } = schedule.trigger;
     if (schedule.enabled && (changes.enabled || changes.trigger)) checkFuture(time, now);
@@ -677,9 +684,11 @@ export class Schedules {
       createdBy.kind === "agent"
         ? { [sender]: { session: createdBy.session, signal, ceiling: modeCap! } }
         : {};
+    const way = target.kind === "self" ? target.delivery : undefined;
     const delivery: Scheduled = {
       id: schedule.id,
       signal,
+      into: way === "queue" ? undefined : way,
       guard: () => this.#guard(schedule),
       created: (id) => {
         this.#store.created(run.id, id);
