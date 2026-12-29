@@ -24,7 +24,7 @@ export function usePoint(session: Session, pane: DesktopBrowser["pane"], view?: 
     attach
   );
   const size = view?.preview?.size;
-  const { mark, save } = useBrowserMark(session.id);
+  const { mark, save } = useBrowserMark(session.id, view?.agentPage);
   const [capture, setCapture] = useState<string>();
   const frame = mark?.frame ?? capture;
   const [busy, setBusy] = useState(false);
@@ -95,6 +95,7 @@ export function usePoint(session: Session, pane: DesktopBrowser["pane"], view?: 
     ),
     stage: frame && (
       <Point
+        key={view?.agentPage}
         frame={frame}
         number={number}
         mark={mark}

@@ -70,6 +70,7 @@ export class BrowserShares {
   #paused = new Map<string, Share>();
   #opening = new Map<string, Opening>();
   #stopped = new Set<string>();
+  #retained = new Map<string, { session: string; requester: ClientRequester }>();
   #notices = new Map<string, Map<unknown, number>>();
   #closed = false;
 
@@ -79,7 +80,14 @@ export class BrowserShares {
   }
 
   announce(
-    { session, shared, generation, actions: control, failed }: ParsedParams<"browser.announce">,
+    {
+      session,
+      shared,
+      generation,
+      actions: control,
+      failed,
+      retained,
+    }: ParsedParams<"browser.announce">,
     requester?: ClientRequester,
   ) {
     const actions = control === true;
@@ -101,16 +109,20 @@ export class BrowserShares {
     const paused = this.#paused.get(session);
     const route = paused?.requester === requester ? paused : this.#routes.get(session);
     const opening = this.#opening.get(session);
-    if (!shared && opening?.requester === requester && opening.generation === generation) {
-      if (!failed) this.#stopped.add(session);
-      opening.pending.abort(failed ? new BrowserReadError() : stopped());
+    const matches = route?.requester === requester && route.generation === generation;
+    if (!shared) {
+      const pending = opening?.requester === requester && opening.generation === generation;
+      const kept = this.#retained.get(generation);
+      const closing = !retained && kept?.session === session && kept.requester === requester;
+      if (closing) this.#retained.delete(generation);
+      if (!failed && (pending || (matches && route.opened) || closing)) {
+        if (retained) this.#retained.set(generation, { session, requester });
+        this.#stopped.add(session);
+        opening?.pending.abort(stopped());
+      } else if (pending) opening.pending.abort(new BrowserReadError());
     }
-    if (route?.requester === requester && route.generation === generation) {
+    if (matches) {
       if (!shared) {
-        if (route.opened && !failed) {
-          this.#stopped.add(session);
-          opening?.pending.abort(stopped());
-        }
         this.#endShare(session, route, errorCode.browserNotShared);
       } else if (route.actions !== actions)
         throw new MethodError(errorCode.conflict, "A new share is required.");
@@ -138,7 +150,9 @@ export class BrowserShares {
     const held = new Set<string>();
     for (const routes of [this.#routes, this.#paused, this.#opening])
       for (const [id, active] of routes) if (active.requester === requester) held.add(id);
-    return !held.has(session) && held.size >= maxBrowserCalls;
+    let count = held.size;
+    for (const page of this.#retained.values()) if (page.requester === requester) count++;
+    return !held.has(session) && count >= maxBrowserCalls;
   }
 
   personWrote(session: string) {
@@ -256,6 +270,9 @@ export class BrowserShares {
     reason: "browser_not_shared" | "browser_unavailable" = errorCode.browserNotShared,
     controlOnly = false,
   ) {
+    if (!controlOnly)
+      for (const [generation, page] of this.#retained)
+        if (page.session === session) this.#retained.delete(generation);
     this.#opening
       .get(session)
       ?.pending.abort(new BrowserReadError(controlOnly ? "not_allowed" : reason));
@@ -284,6 +301,8 @@ export class BrowserShares {
 
   disconnect(requester: ClientRequester) {
     this.apps.disconnect(requester);
+    for (const [generation, page] of this.#retained)
+      if (page.requester === requester) this.#retained.delete(generation);
     for (const opening of this.#opening.values())
       if (opening.requester === requester) opening.pending.abort(new BrowserReadError());
     for (const [session, route] of [...this.#routes, ...this.#paused])
@@ -293,6 +312,7 @@ export class BrowserShares {
 
   close() {
     this.#closed = true;
+    this.#retained.clear();
     for (const opening of this.#opening.values()) opening.pending.abort(new BrowserReadError());
     for (const session of [...this.#routes.keys(), ...this.#paused.keys()])
       this.withdraw(session, errorCode.browserUnavailable);

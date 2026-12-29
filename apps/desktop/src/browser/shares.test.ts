@@ -232,11 +232,15 @@ test("a person can stop an agent page even without visiting the list of agents",
     generation,
   );
   expect(stop).toBeDefined();
-  stop!();
-  expect(peer.params()).toEqual({ session, generation, shared: false });
+  const close = stop!("retained");
+  expect(peer.params()).toEqual({ session, generation, shared: false, retained: true });
   expect(await peer.request(1, generation)).toMatchObject({
     error: { code: "browser_not_shared" },
   });
+  expect(close).toBeTypeOf("function");
+  if (close) close(true);
+  expect(peer.params()).toEqual({ session, generation, shared: false });
+  expect(peer.update.mock.calls).toEqual([["shared"], ["stopped"]]);
   peer.connection.close();
 });
 

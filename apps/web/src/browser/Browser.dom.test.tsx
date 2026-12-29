@@ -14,7 +14,7 @@ import { currentView, getHistory, showView } from "../history/history";
 import { MachinesProvider } from "../machines";
 import { createWorkspace, type Workspace } from "../machines/workspace";
 import { ConversationSession, ok, SourceProvider, useSourceState } from "../sessions";
-import { showToolsTab } from "../shell/tools-tab";
+import { getToolsTab, selectToolsTab, showToolsTab, ToolsPaneBeside } from "../shell/tools-tab";
 import { deferred } from "../test/agents";
 import { renderApp } from "../test/app";
 import { Popover } from "../ui/Popover";
@@ -401,6 +401,47 @@ test("an agent opening and filming a page leaves the active tool in front", asyn
   expect(files.getAttribute("aria-selected")).toBe("true");
 });
 
+test("a forwarded agent page explains who can use the port even after Stop", async () => {
+  const { user, emit } = await startView();
+  emit(agentPage);
+  await user.click(button("Agent page"));
+  expect(screen.getByText(/another account/)).toBeTruthy();
+  emit({ ...agentPage, sharing: "stopped", actions: undefined });
+  expect(screen.getByText(/another account/)).toBeTruthy();
+  await user.click(button("Your page"));
+  expect(screen.queryByText(/another account/)).toBeNull();
+});
+
+test("a fresh preview leaves the stopped tab in front and Stop targets the new page", async () => {
+  const { user, emit, field, request } = await startView();
+  emit(agentPage);
+  await user.click(button("Agent page"));
+  const kept = { ...agentPage, sharing: "stopped", actions: undefined };
+  emit(kept);
+  const next = {
+    ...agentPage,
+    agentPage: "c".repeat(32),
+    address: agentPage.address + "/next",
+    view: 9,
+    load: 10,
+  };
+  emit(next);
+  expect(field.value).toBe(kept.address);
+  expect(screen.getByText(/Its access has stopped/)).toBeTruthy();
+  await user.click(button("Stop agent access"));
+  expect(request).toHaveBeenCalledWith({ ...views, view: 9, load: 10, action: "unshare" });
+  await user.click(button("Agent page"));
+  expect(field.value).toBe(next.address);
+  await user.click(button("Stopped page 1"));
+  emit({ ...kept, title: "Still here" });
+  expect(screen.getByText("Still here")).toBeTruthy();
+  await user.click(button("Close agent page"));
+  expect(request).toHaveBeenCalledWith({ ...views, view: 7, load: 8, action: "dismiss" });
+  emit({ ...kept, state: "empty", load: 11 });
+  await user.click(button("Agent page"));
+  expect(field.value).toBe(next.address);
+});
+
 test("the person can stop recording or access on the agent page without leaving their own", async () => {
   const { user, emit, request, field } = await startView();
   emit(shown);
@@ -449,6 +490,46 @@ test("only the notice for the live page can show it, without loading a URL into 
   expect(screen.getByText("Personal update")).toBeTruthy();
   expect(addressField().value).toBe(shown.address);
 });
+
+test.each(["coordinator", "thread"])(
+  "a project notice opens the session's Browser from the %s",
+  async (place) => {
+    const workspace = createWorkspace({});
+    onTestFinished(() => workspace.close());
+    onTestFinished(workspace.store.start());
+    const user = setupUser();
+    const request = vi.fn(async ({ action }: { action: string }) => {
+      if (action === "list") return { ...snapshot, ...views };
+      if (action === "agentPage")
+        return [
+          agentPage,
+          { ...agentPage, view: 4, load: 5, agentPage: "a".repeat(32), sharing: "stopped" },
+        ];
+    });
+    const browser = { request, onChange: () => {}, onView: () => {} };
+    selectToolsTab("files");
+    const thread = place === "thread" ? "thread" : undefined;
+    showView({ kind: "mission", machine: target.machine, id: "project", thread });
+    render(
+      <ToolsPaneBeside.Provider value={false}>
+        {paneOf(workspace, browser, views.session, agentPage.agentPage)}
+      </ToolsPaneBeside.Provider>,
+    );
+    await screen.findByRole("button", { name: "Agent page" });
+    expect(button("Stopped page 1")).toBeTruthy();
+    expect(currentView(getHistory()).kind).toBe("mission");
+    await user.click(button("Show in Browser"));
+    expect(currentView(getHistory())).toEqual({
+      kind: "session",
+      id: views.machine + "/" + views.session,
+    });
+    expect(getToolsTab()).toBe("browser");
+    expect(addressField().value).toBe(agentPage.address);
+    await user.click(button("Stop agent access"));
+    expect(request).toHaveBeenCalledWith({ ...views, view: 7, load: 8, action: "unshare" });
+    await user.click(button("Your page"));
+  },
+);
 
 test("the toolbar is off without a page, and shows a page's title with its hidden characters marked", async () => {
   const { user, request, emit, field } = await startView();
@@ -1244,6 +1325,33 @@ test("a full message keeps the mark and comment until there is room", async () =
   await user.click(button("Add to message"));
   await screen.findByRole("button", { name: "Remove Keep this" });
   expect(screen.queryByRole("textbox", { name })).toBeNull();
+});
+
+test("each Browser tab keeps its own picture and unfinished comment", async () => {
+  const { current, user, emit, request } = await startMark();
+  act(() => emit({ ...current, pointing: true }));
+  const name = "What should be different here?";
+  async function comment(text: string) {
+    await user.click(button("Point at something"));
+    fireEvent.click(button("Mark a place"));
+    await user.type(await screen.findByRole("textbox", { name }), text);
+  }
+  await comment("My draft");
+  act(() => emit({ ...agentPage, session: current.session, pointing: true }));
+  await user.click(button("Agent page"));
+  expect(screen.queryByAltText("Page to mark")).toBeNull();
+  expect(button("Focus browser").disabled).toBe(false);
+  expect(request).toHaveBeenCalledWith(
+    expect.objectContaining({ view: agentPage.view, action: "place", rect: expect.any(Object) }),
+  );
+  await comment("Preview draft");
+  await user.click(button("Your page"));
+  expect(screen.getByDisplayValue("My draft")).toBeTruthy();
+  await user.click(button("Cancel"));
+  await user.click(button("Agent page"));
+  expect(screen.getByDisplayValue("Preview draft")).toBeTruthy();
+  await user.click(button("Cancel"));
+  await user.click(button("Your page"));
 });
 
 test("a browser mark stays with its picture in the remote session until removed or sent", async () => {

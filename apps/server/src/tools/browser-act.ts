@@ -23,6 +23,9 @@ async function useBrowser(call: ToolCall<BrowserActInput | { url: string }>) {
     const permission = personPermission(call, {
       tool: action ? "browser_act" : "browser_open",
       title: action ? "Allow this browser action?" : "Let the agent open this page in Browser?",
+      reason: action
+        ? null
+        : "For a remote page, Browser forwards its port to the desktop. Any program there, even under another account, can use the port without signing in while it is open.",
       shown: { ...input },
     });
     if (!permission) throw new BrowserReadError("not_allowed");

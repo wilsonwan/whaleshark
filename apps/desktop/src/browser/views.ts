@@ -30,7 +30,7 @@ import { browserChannels } from "../server-channels";
 import { positive, targetValid, type Target, type Forwards, type Choice } from "./forwards";
 import { bounded, destination } from "./address";
 import { filmPage, type PageFilm } from "./film";
-import type { FilmedLine } from "./shares";
+import type { FilmedLine, Withdraw } from "./shares";
 import { newWindows } from "./new-window";
 import { guard, keepDocument, pin, requests, sink } from "./network";
 
@@ -38,6 +38,7 @@ interface AgentPage {
   id: string;
   agent: string;
   generation: string;
+  closed?: (byPerson: boolean) => void;
   opening?: {
     loaded: (result: BrowserOpenResult) => void;
     failed: (error: BrowserReadError) => void;
@@ -100,16 +101,16 @@ interface View {
     placed: () => void;
     navigation: (url: string) => void;
   };
-  withdraw?: (state?: "failed" | "stopped", notify?: boolean) => void;
+  withdraw?: Withdraw;
   film?: Film;
   reading?: { cancel: () => void; timer: ReturnType<typeof setTimeout> };
   retire: () => void;
 }
-function tabKey(t: Target, agent = false) {
-  return JSON.stringify([t.machine, t.session, agent]);
+function tabKey(t: Target, page?: string) {
+  return JSON.stringify([t.machine, t.session, page]);
 }
-function key(t: Target, agent = false) {
-  return JSON.stringify([t.machine, t.route, t.session, agent]);
+function key(t: Target, page?: string) {
+  return JSON.stringify([t.machine, t.route, t.session, page]);
 }
 function pagePort(url: URL) {
   return Number(url.port || (url.protocol === "https:" ? 443 : 80));
@@ -146,8 +147,11 @@ export function browsers(
   let listener: ReturnType<typeof sink> | undefined;
   let closed = false;
   let reservedPort: number | undefined;
+  function agentViews(target: Target) {
+    return [...live.values()].filter((row) => row.agentPage && key(row.target) === key(target));
+  }
   function current(row: View) {
-    return live.get(key(row.target, !!row.agentPage)) === row && row.choice.current();
+    return live.get(key(row.target, row.agentPage?.id)) === row && row.choice.current();
   }
   function allowed(row: View, url: string) {
     return current(row) && destination(url, row.choice.url.origin);
@@ -438,7 +442,7 @@ export function browsers(
     send(row);
   }
   function end(row: View, state: State, by: "person" | "retry" | "app" = "app") {
-    const id = key(row.target, !!row.agentPage);
+    const id = key(row.target, row.agentPage?.id);
     if (live.get(id) !== row) return;
     stopFind(row);
     live.delete(id);
@@ -446,7 +450,8 @@ export function browsers(
       if (by === "retry") row.film?.interrupt();
       else row.agentPage.opening?.failed(new BrowserReadError());
       row.withdraw?.(by === "person" ? "stopped" : "failed", by !== "retry");
-      previews.delete(tabKey(row.target, true));
+      row.agentPage.closed?.(by === "person");
+      previews.delete(tabKey(row.target, row.agentPage.id));
       state = "empty";
     } else row.withdraw?.();
     clearTimeout(row.reading?.timer);
@@ -762,14 +767,14 @@ export function browsers(
     if (closed || signal.aborted) throw new BrowserReadError();
     const address = new URL(url);
     const automatic = address.hostname === "localhost";
-    const old = live.get(key(target, true));
+    const old = live.get(key(target, id));
     if (automatic && old?.agentPage?.generation === generation && old.choice.serverOrigin)
       address.hostname = new URL(old.choice.serverOrigin).hostname;
     const choice = await forwards.selectAgent(target, connection, address.href, signal);
     if (!choice) throw new BrowserReadError();
     const page: AgentPage = { id, agent, generation };
     const cancel = () => {
-      const row = live.get(key(target, true));
+      const row = live.get(key(target, id));
       if (row?.agentPage === page) end(row, "empty");
     };
     try {
@@ -796,7 +801,7 @@ export function browsers(
     } finally {
       page.opening = undefined;
       signal.removeEventListener("abort", cancel);
-      if (live.get(key(target, true))?.choice !== choice) choice.release?.();
+      if (live.get(key(target, id))?.choice !== choice) choice.release?.();
     }
     address.hostname = address.hostname === "[::1]" ? "127.0.0.1" : "[::1]";
     return openAgent(target, connection, agent, { ...params, url: address.href }, signal);
@@ -804,8 +809,15 @@ export function browsers(
   function loadPage(target: Target, choice: Choice, text: string, page?: AgentPage) {
     const port = pagePort(choice.url);
     if (port === devPort || port === reservedPort) return;
-    const id = key(target, !!page);
+    const id = key(target, page?.id);
     const old = live.get(id);
+    if (page && !old) {
+      const others = agentViews(target);
+      if (others.some((row) => row.agentPage?.generation === page.generation))
+        throw new BrowserReadError("browser_not_shared");
+      const active = others.find((row) => row.sharing === "shared");
+      if (active) end(active, "empty");
+    }
     const automatic = choice.url.hostname === "localhost";
     const keepIPv6 =
       automatic &&
@@ -821,20 +833,16 @@ export function browsers(
       if (loadPage(target, { ...choice, url }, text, page)) return true;
     };
     if (old) {
-      const samePage = old.agentPage?.generation === page?.generation;
       if (
         page &&
-        samePage &&
-        (!old.agentPage ||
+        (old.agentPage?.generation !== page.generation ||
           old.agentPage.agent !== page.agent ||
-          old.agentPage.id !== page.id ||
           old.sharing !== "shared")
       )
         throw new BrowserReadError("browser_not_shared");
       if (
         current(old) &&
         old.wc &&
-        samePage &&
         old.choice.url.origin === choice.url.origin &&
         old.choice.serverOrigin === choice.serverOrigin
       ) {
@@ -844,7 +852,7 @@ export function browsers(
         if (automatic) old.retryFamily = retry;
         return old;
       }
-      if (page && samePage && old.agentPage) {
+      if (page && old.agentPage) {
         old.agentPage = { ...old.agentPage, opening: undefined };
         end(old, "empty", "retry");
       } else end(old, "empty");
@@ -862,7 +870,7 @@ export function browsers(
     }
     if (!slot) return;
     slot.busy = true;
-    const saved = choice.preview ? previews.get(tabKey(target, !!page)) : undefined;
+    const saved = choice.preview ? previews.get(tabKey(target, page?.id)) : undefined;
     if (!page)
       for (const [previous, notice] of ended)
         if (notice.machine === target.machine && notice.session === target.session)
@@ -925,10 +933,11 @@ export function browsers(
     const { machine, route, session } = input;
     const target = { machine, route, session };
     sync();
-    const agentView = live.get(key(target, true));
-    if (action === "agentPage" && count === 4) return agentView && snapshot(agentView);
-    const forAgent = !!agentView && agentView.view === view;
-    const id = key(target, forAgent);
+    const agents = agentViews(target);
+    if (action === "agentPage" && count === 4)
+      return agents.length > 1 ? agents.map(snapshot) : agents[0] && snapshot(agents[0]);
+    const page = agents.find((other) => other.view === view)?.agentPage?.id;
+    const id = key(target, page);
     const row = live.get(id);
     if ((action === "status" || action === "peek") && count === 4) {
       if (action === "status") forwards.watch(target);
@@ -938,11 +947,15 @@ export function browsers(
       return open(target, connection, text);
     if (action === "closeTab" && count === 4) {
       const tab = tabKey(target);
-      if (!row && !agentView && [...live.values()].some((other) => tabKey(other.target) === tab))
+      if (
+        !row &&
+        !agents.length &&
+        [...live.values()].some((other) => tabKey(other.target) === tab)
+      )
         return;
       previews.delete(tab);
       if (row) end(row, "empty", "person");
-      if (agentView) end(agentView, "empty", "person");
+      for (const agent of agents) end(agent, "empty", "person");
       ended.delete(id);
       return;
     }
@@ -968,7 +981,7 @@ export function browsers(
         if (!next.size) row.wc.disableDeviceEmulation();
         row.scale = undefined;
       }
-      previews.set(tabKey(target, forAgent), { preview: next, scheme });
+      previews.set(tabKey(target, page), { preview: next, scheme });
       row.preview = next;
       if (row.scheme !== scheme) {
         row.scheme = scheme;
@@ -987,7 +1000,11 @@ export function browsers(
     if (action === "share" || action === "unshare") {
       if (!row || row.view !== view || !positive(load)) return;
       if (action === "unshare") {
-        if (count === 6) row.withdraw?.();
+        if (count !== 6 || !row.withdraw) return;
+        if (row.agentPage) {
+          const closed = row.withdraw("retained");
+          if (closed) row.agentPage.closed = closed;
+        } else row.withdraw();
         return;
       }
       const agent = agentIdSchema.safeParse(data.agent);
@@ -1061,7 +1078,7 @@ export function browsers(
     if (!row || row.view !== view || count !== (action === "place" ? 7 : 6)) return;
     if (row.load !== load && !(row.agentPage && action === "dismiss" && positive(load))) return;
     if (action === "dismiss") {
-      previews.delete(tabKey(target, forAgent));
+      previews.delete(tabKey(target, page));
       return end(row, "empty", "person");
     }
     if (action === "place") {

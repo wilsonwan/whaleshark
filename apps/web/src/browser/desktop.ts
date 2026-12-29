@@ -193,6 +193,9 @@ export function readBrowser(value: unknown): DesktopBrowser | undefined {
   };
 }
 
+export const forwardingNotice =
+  "Any program on this computer, including one running under another account, can use the port while it is open. There is no sign-in on the listener.";
+
 export const windowsNotice =
   "The server on that computer opens the port itself, so SSH rules there that forbid port forwarding do not stop it.";
 
@@ -425,18 +428,20 @@ function readPane(
       });
     },
     watch(target, bindings, listener, agent = false) {
-      let active = true,
-        latest = 0;
+      let active = true;
+      const latest = new Map<string | undefined, number>();
       const address = scope(target);
       if (!address) return () => {};
-      const deliver = (value: unknown) => {
+      const deliver = (value: unknown, initial = false) => {
         if (
           active &&
           isView(value, target) &&
           !!value.agentPage === agent &&
-          value.load >= latest
+          (initial
+            ? !latest.has(value.agentPage)
+            : value.load >= (latest.get(value.agentPage) ?? 0))
         ) {
-          latest = value.load;
+          latest.set(value.agentPage, value.load);
           listener(value);
         }
       };
@@ -454,7 +459,9 @@ function readPane(
         ? agentSnapshot(address)
         : send({ ...address, action: bindings ? "status" : "peek" });
       void snapshot.then((value) => {
-        if (!latest) deliver(value);
+        if (agent && Array.isArray(value)) {
+          for (const page of value) deliver(page, true);
+        } else deliver(value, true);
       });
       return () => {
         active = false;

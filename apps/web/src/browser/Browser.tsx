@@ -13,6 +13,7 @@ import { Input } from "../ui/Input";
 import { Menu, MenuItem } from "../ui/Menu";
 import { Revealed } from "../ui/Revealed";
 import {
+  forwardingNotice,
   windowsNotice,
   limits,
   reasons,
@@ -268,7 +269,7 @@ function Forwards({
               Forward a port
             </Button>
           }
-          description="Any program on this computer, including one running under another account, can use the port while it is open. There is no sign-in on the listener."
+          description={forwardingNotice}
         >
           {snapshot?.windows && machine !== "local" && <p>{windowsNotice}</p>}
           <form

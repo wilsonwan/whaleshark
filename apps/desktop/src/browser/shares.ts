@@ -27,6 +27,9 @@ export interface FilmedLine extends FilmLine {
 }
 /** Begins a film. What it returns ends that film because the agent wants no more. */
 export type Filmer = (line: FilmedLine, signal: AbortSignal) => Promise<() => void>;
+type ShareEnd = "failed" | "stopped" | "retained";
+/** A page kept after Stop can report its eventual close without keeping the share. */
+export type Withdraw = (state?: ShareEnd, notify?: boolean) => void | ((byPerson: boolean) => void);
 interface Film {
   over: AbortController;
   finish?: () => void;
@@ -46,7 +49,7 @@ interface Route {
   /** By their transfers. */
   films: Map<number, Film>;
   client: Pick<ClientConnection, "call" | "sendDataAfter">;
-  stop: (state?: "failed" | "stopped", notify?: boolean) => void;
+  stop: Withdraw;
 }
 export class BrowserShares {
   #routes = new Map<string, Route>();
@@ -157,7 +160,8 @@ export class BrowserShares {
     const generation = opened ?? randomBytes(16).toString("hex");
     const start = new AbortController();
     const current = () => this.#routes.get(generation) === route;
-    const announce = async (shared: boolean, failed = false) => {
+    const announce = async (state: "shared" | ShareEnd) => {
+      const shared = state === "shared";
       const controller = shared ? start : new AbortController();
       const timer = setTimeout(() => controller.abort(), browserDeadlineMs);
       try {
@@ -168,7 +172,8 @@ export class BrowserShares {
             generation,
             shared,
             ...(act && shared ? { actions: true } : {}),
-            ...(opened && failed ? { failed: true } : {}),
+            ...(opened && state === "failed" ? { failed: true } : {}),
+            ...(opened && state === "retained" ? { retained: true } : {}),
           },
           { signal: controller.signal },
         );
@@ -179,7 +184,7 @@ export class BrowserShares {
         clearTimeout(timer);
       }
     };
-    const stop = (state: "failed" | "stopped" = "stopped", notify = true) => {
+    const stop: Withdraw = (state = "stopped", notify = true) => {
       if (!current()) return;
       this.#routes.delete(generation);
       for (const film of route.films.values()) {
@@ -189,8 +194,13 @@ export class BrowserShares {
       route.films.clear();
       off();
       start.abort();
-      update(state);
-      if (!client.end && notify) void announce(false, state === "failed");
+      update(state === "retained" ? "stopped" : state);
+      if (client.end || !notify) return;
+      void announce(state);
+      if (opened && state === "retained")
+        return (byPerson: boolean) => {
+          if (!client.end) void announce(byPerson ? "stopped" : "failed");
+        };
     };
     const route: Route = { session, opened: !!opened, agent, client, films: new Map(), stop };
     this.#routes.set(generation, route);
@@ -206,7 +216,7 @@ export class BrowserShares {
       update("shared");
     };
     if (opened) accept(true);
-    else void announce(true).then(accept);
+    else void announce("shared").then(accept);
     return stop;
   }
 }

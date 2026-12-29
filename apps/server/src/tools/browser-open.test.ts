@@ -123,6 +123,7 @@ test.each(permissionModes)(
         kind: "request",
         details: {
           kind: "approval",
+          reason: expect.stringMatching(/forward.*port.*another account.*without signing in/i),
           subject: { kind: "tool", name, input: previewJson(input) },
           choices: [{ id: "allow", reach: "once" }, { id: "deny" }],
         },
@@ -231,12 +232,16 @@ test("the app and server negotiate an agent page, use it and deliver the two not
       { session, generation, input: action },
       expect.any(AbortSignal),
     );
-    await client.call("browser.announce", { session, generation, shared: false });
+    const closing = { session, generation, shared: false };
+    await client.call("browser.announce", { ...closing, retained: true });
     const timeline = await client.call("timeline.fetch", { session });
     expect(timeline.items.filter((item) => item.kind === "notice")).toMatchObject([
       { browserPage: id, text: "The agent opened a page on port 5050 in Browser." },
       { text: "The agent stopped using its browser page." },
     ]);
+    expect(await h.open()).toMatchObject({ error: expect.stringMatching(/^not_allowed/) });
+    h.sessions.send({ session, text: "Continue", delivery: "queue" });
+    await client.call("browser.announce", closing);
     expect(await h.open()).toMatchObject({ error: expect.stringMatching(/^not_allowed/) });
     expect(open).toHaveBeenCalledOnce();
   } finally {
@@ -415,6 +420,45 @@ test("Stop cancels reads and bars opening until the person writes, even across r
   expect(next.open.mock.calls[0]![0].generation).not.toBe(old);
   h.stopPage();
   expect(await h.result("browser_read", {})).toEqual(page);
+});
+
+test("closing a page kept after Stop makes the agent wait for another message", async () => {
+  const h = await running();
+  await h.result(name, input);
+  const { session, desktop } = h;
+  const closing = { session, generation: h.generation(), shared: false };
+  h.browser.announce({ ...closing, retained: true }, desktop);
+  h.browser.announce(closing, { ...desktop });
+  h.sessions.send({ session, text: "Continue", delivery: "queue" });
+  h.browser.announce(closing, desktop);
+  expect(await h.open()).toMatchObject({
+    error: expect.stringMatching(/^not_allowed: .*next message/),
+  });
+  expect(desktop.open).toHaveBeenCalledOnce();
+  expect(h.notices()).toHaveLength(2);
+  h.sessions.send({ session, text: "Try again", delivery: "queue" });
+  h.browser.announce(closing, desktop);
+  expect(await h.result(name, input)).toEqual(result);
+  expect(h.generation()).not.toBe(closing.generation);
+});
+
+test("kept pages occupy browser slots until the owning desktop closes them", async () => {
+  const h = await running();
+  const { session } = h;
+  for (let i = 0; i < 4; i++) {
+    await h.result(name, input);
+    h.browser.announce(
+      { session, generation: h.generation(), shared: false, retained: true },
+      h.desktop,
+    );
+    h.browser.personWrote(session);
+  }
+  const closing = { session, generation: h.generation(), shared: false };
+  h.browser.announce(closing, desktop());
+  expect(await h.open()).toMatchObject({ error: expect.stringMatching(/^limit_reached/) });
+  expect(h.desktop.open).toHaveBeenCalledTimes(4);
+  h.browser.announce({ ...closing, failed: true }, h.desktop);
+  expect(await h.result(name, input)).toEqual(result);
 });
 
 test("only a new message from the person lifts Stop, including a message added to the queue", async () => {

@@ -624,13 +624,16 @@ session and are deleted with it. When all of them take more than 2 GiB, the olde
 
 With a desktop app connected, the agent can open a local HTTP or HTTPS page on the session’s
 computer, such as `http://localhost:3000`. In modes that ask first, you see the address before it opens.
+If the page needs forwarding, Browser opens a port on your desktop. Programs running under
+other accounts on that computer can also use the port while it is open.
 Choose **Show in Browser** in the conversation to see **Agent page**. It has its own cookies
 and storage. The agent can read, use and film it. To give it access to **Your page**, use
 **Share with agent**.
 
-Press **Stop** beside the agent’s page to keep it for yourself, or close it to clear its storage.
-Either way, the agent cannot open another page until your next message. The page stays open
-after the agent replies and closes when you archive the session. The phone shows the notices
+Press **Stop** to keep the page for yourself. A later preview opens in a separate tab.
+Close a page to clear its storage. Each time you stop access or close an agent page, the agent
+must wait for your next message before opening another. Pages stay open between replies
+and close when you archive the session. The phone shows the notices
 when the agent opens a page and when its access ends.
 
 On the computer, open **Page size and colour** in the browser bar to try a phone, a tablet or your

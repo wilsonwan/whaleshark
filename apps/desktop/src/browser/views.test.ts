@@ -167,6 +167,7 @@ function sharing() {
   let act: BrowserShares["act"] | undefined;
   let film: Filmer | undefined;
   const withdraw = vi.fn();
+  const closed = vi.fn();
   const browser: NonNullable<ServerConnection["browser"]> = (
     _session,
     _agent,
@@ -179,14 +180,16 @@ function sharing() {
     film = filmer;
     read = handler;
     queueMicrotask(() => update("shared"));
-    return () => {
+    return (state) => {
       withdraw();
       update("stopped");
+      if (state === "retained") return closed;
     };
   };
   return {
     browser,
     withdraw,
+    closed,
     act: (input: BrowserActInput, signal = new AbortController().signal) =>
       act?.({ input, generation: "1".repeat(32), session: target.session }, signal),
     film: (line: FilmedLine, signal = new AbortController().signal) => film?.(line, signal),
@@ -738,18 +741,29 @@ test("only an active agent tab with the same generation can be used again", asyn
     code: "browser_not_shared",
   });
   expect(page.loadURL).toHaveBeenCalledTimes(2);
-  const again = b.openAgent(
-    target,
-    1,
-    "fixture",
-    { ...opened, generation: "2".repeat(32) },
-    signal,
-  );
+  const kept = b.last();
+  const next = { ...opened, generation: "2".repeat(32), page: "4".repeat(32) };
+  const again = b.openAgent(target, 1, "fixture", next, signal);
   await tick();
-  expect(page.dead).toBe(true);
-  expect(fromPartition.mock.results[0]!.value.clearData).toHaveBeenCalledOnce();
+  expect(page.dead).toBe(false);
+  expect(fromPartition).toHaveBeenCalledTimes(2);
+  expect(fromPartition.mock.results[0]!.value.clearData).not.toHaveBeenCalled();
   contents[1]!.finish();
   await again;
+  expect(await b.request({ ...target, action: "agentPage" })).toMatchObject([
+    { agentPage: opened.page, sharing: "stopped", address: url },
+    { agentPage: next.page, sharing: "shared", address: opened.url },
+  ]);
+  await b.command("dismiss", { view: kept.view, load: kept.load });
+  await tick();
+  expect(shared.closed).toHaveBeenCalledExactlyOnceWith(true);
+  expect(page.dead).toBe(true);
+  expect(fromPartition.mock.results[0]!.value.clearData).toHaveBeenCalledOnce();
+  expect(fromPartition.mock.results[1]!.value.clearData).not.toHaveBeenCalled();
+  expect(await b.request({ ...target, action: "agentPage" })).toMatchObject({
+    agentPage: next.page,
+    sharing: "shared",
+  });
   await b.request({ ...target, route: target.route + 1, action: "closeTab" });
   expect(contents[1]!.dead).toBe(false);
   await b.request({ ...target, action: "closeTab" });

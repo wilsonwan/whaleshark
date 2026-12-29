@@ -20,6 +20,7 @@ export const browserAnnounce = {
     shared: z.boolean(),
     actions: z.literal(true).optional(),
     failed: z.literal(true).optional(),
+    retained: z.literal(true).optional(),
   }),
   result: z.object({}),
 };
