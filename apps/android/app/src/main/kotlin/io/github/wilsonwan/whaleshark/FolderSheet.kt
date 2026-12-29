@@ -20,12 +20,14 @@ internal fun FolderSheet(
     machine: MachineSessions,
     connection: Connected,
     leave: () -> Unit,
+    /** Where it begins, or null for the home folder. */
+    start: String? = null,
     /** More buttons beside the one that takes the folder. */
     more: @Composable () -> Unit = {},
     choose: (String) -> Unit,
 ) {
     val directory by machine.link.directory.snapshot.collectAsState()
-    val view = remember(machine) { FolderBrowser(machine) }
+    val view = remember(machine) { FolderBrowser(machine, start) }
     LaunchedEffect(view, connection, directory.cursor?.epoch) { view.observe() }
     DisposableEffect(view) { onDispose(view::close) }
     val listing = view.listing(connection, directory)
@@ -52,8 +54,8 @@ internal fun FolderSheet(
                 Action("Up", "place-up", enabled = view.parent != null) {
                     view.parent?.let(view::navigate)
                 }
-                Action("Home", "place-home", enabled = view.home != null) {
-                    view.home?.let(view::navigate)
+                Action("Home", "place-home", enabled = view.home != null || view.error != null) {
+                    view.goHome()
                 }
             }
             if (view.loading) LinearProgressIndicator(Modifier.fillMaxWidth())

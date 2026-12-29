@@ -29,6 +29,7 @@ export { fencedText, joinExcerpts, quoteLinks, withExcerpts, type Excerpt } from
 export { useAsk } from "./ask";
 export { useAttach } from "./attach";
 export { composerOf, focusComposer } from "./focus";
+export { folderBoxAt } from "./named-folder";
 export { composerColumn } from "./MessageField";
 export { DictationControls } from "./DictationControls";
 export { editSent, putBack, stopEditingSent, takeOut, type SentWords } from "./put-back";

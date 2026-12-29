@@ -34,12 +34,14 @@ internal class MessageInput(
     var showAdd by mutableStateOf(false)
     var showKept by mutableStateOf(false)
     var showPrompts by mutableStateOf(false)
+    var showFolders by mutableStateOf(false)
 
     fun leave() {
         focus(false)
         showAdd = false
         showKept = false
         showPrompts = false
+        showFolders = false
     }
 
     val offersLater

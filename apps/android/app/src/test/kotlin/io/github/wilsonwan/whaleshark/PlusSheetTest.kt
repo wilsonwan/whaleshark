@@ -3,11 +3,14 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.runtime.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.test.*
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
 import java.text.DateFormat
 import java.time.Duration
 import java.util.Date
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -386,5 +389,177 @@ class PlusSheetTest : ConversationFixture() {
         tag("add-prompt").assertExists()
         tap("attach-file")
         text("Files can be attached when test is connected.").assertExists()
+    }
+
+    /** The folders of a computer where the session `s` works in `/demo`. */
+    private fun FakeMachine.withFolders() {
+        val entry = buildJsonObject {
+            put("name", "my shop")
+            put("hidden", false)
+            put("link", false)
+            put("git", false)
+            put("readable", true)
+        }
+        folders[null] = folderResult("/home", null, entry)
+        for (path in listOf("/home", "/home/my shop", "/demo", "/trees/lamp")) folders[path] =
+            if (path == "/home") folderResult(path, null, entry) else folderResult(path)
+    }
+
+    private fun TestScope.openFolders() {
+        tap("attach")
+        tap("add-folder")
+        compose.onNodeWithText("Name a folder").assertExists()
+    }
+
+    private fun TestScope.closeFolders() {
+        compose.dismissSheet("Name a folder")
+        settle()
+    }
+
+    private fun listed(machine: FakeMachine) =
+        machine.params("folders.list").map { it["path"]?.jsonPrimitive?.content }
+
+    @Test
+    fun aFolderOnTheComputerIsNamedAtTheCaret() = runTest {
+        val machine = open(1) { withFolders() }
+        settle()
+        tag("message").performTextReplacement("Compare this with ours")
+        tag("message").performTextInputSelection(TextRange(8, 12))
+        settle()
+        tap("attach")
+        val file = tag("add-project-file").fetchSemanticsNode().boundsInRoot
+        val row = tag("add-folder").assertTextContains("A folder on the computer")
+        row.assertHeightIsAtLeast(48.dp)
+        assertEquals(file.bottom, row.fetchSemanticsNode().boundsInRoot.top, 24f)
+        tap("add-folder")
+        assertEquals(listOf<String?>("/demo"), listed(machine))
+        tap("place-home")
+        tap("place-0")
+        tap("place-use")
+        assertEquals("Compare @\"/home/my shop\" with ours", box)
+        tag("place-use").assertDoesNotExist()
+        tag("message").assertIsFocused()
+        val input = checkNotNull(sessions.composer).input
+        assertEquals(TextRange("Compare @\"/home/my shop\" ".length), input.value.selection)
+        assertNull(input.suggestions)
+        openFolders()
+        tap("place-use")
+        assertEquals("Compare @\"/home/my shop\" @/demo with ours", box)
+        assertTrue(machine.params("projects.add").isEmpty())
+    }
+
+    @Test
+    fun closingTheFoldersOrLosingTheConnectionKeepsTheText() = runTest {
+        val machine = open(1) { withFolders() }
+        settle()
+        tag("message").performTextReplacement("Look")
+        openFolders()
+        closeFolders()
+        tag("place-use").assertDoesNotExist()
+        assertEquals("Look", box)
+        openFolders()
+        machine.drop()
+        settle()
+        tag("place-use").assertDoesNotExist()
+        assertEquals("Look", box)
+        tap("attach")
+        tag("add-prompt").assertExists()
+        tag("add-folder").assertDoesNotExist()
+        tap("close-sheet")
+        machine.connect()
+        settle()
+        tag("place-use").assertDoesNotExist()
+    }
+
+    @Test
+    fun theFoldersOfAWorktreeSessionBeginInTheWorktreeAndNeverInTheOriginal() = runTest {
+        val machine = worktreeSession("s")
+        machine.worktreeFolders["s"] = "/trees/lamp"
+        machine.withFolders()
+        showWorktree(machine)
+        openFolders()
+        assertEquals(listOf<String?>("/trees/lamp"), listed(machine))
+    }
+
+    @Test
+    fun aWorktreeOfTheParentIsWhereTheFoldersBegin() = runTest {
+        val machine = worktreeSession("s", "over")
+        machine.worktreeFolders["over"] = "/trees/lamp"
+        machine.withFolders()
+        showWorktree(machine)
+        openFolders()
+        assertEquals(listOf<String?>("/trees/lamp"), listed(machine))
+    }
+
+    @Test
+    fun anUnknownWorktreeBeginsAtHomeAndAMissingFolderLeavesTheWayThere() = runTest {
+        val machine = worktreeSession("s")
+        machine.withFolders()
+        showWorktree(machine)
+        openFolders()
+        assertEquals(listOf<String?>(null), listed(machine))
+        closeFolders()
+        machine.worktreeFolders["s"] = "/trees/gone"
+        machine.drop()
+        machine.connect()
+        settle()
+        openFolders()
+        assertEquals("/trees/gone", listed(machine).last())
+        tag("place-use").assertIsNotEnabled()
+        tap("place-home")
+        tap("place-use")
+        assertEquals("@/home ", box)
+    }
+
+    @Test
+    fun aFolderThatMakesTheMessageTooLongStaysOut() = runTest {
+        open(1)
+        settle()
+        val input = checkNotNull(sessions.composer).input
+        val text = "a".repeat(ProtocolLimits.MAX_MESSAGE_LENGTH - 2)
+        // Laying out so much text would take a minute.
+        compose.runOnUiThread {
+            input.edit(text)
+            input.nameFolder("/demo")
+            assertEquals(text, input.draft.text)
+            assertNotNull(input.draft.warning("Messages", ProtocolLimits.MAX_MESSAGE_LENGTH))
+            input.edit("")
+        }
+    }
+
+    private fun TestScope.worktreeSession(id: String, parent: String? = null): FakeMachine {
+        val tree = buildJsonObject {
+            put("branch", "ws/lamp")
+            put("state", "ready")
+        }
+        val rows = listOfNotNull(FakeMachine.session(id), parent?.let(FakeMachine::session))
+        return FakeMachine(
+            backgroundScope,
+            listOf(FakeMachine.project()) +
+                rows.map { row ->
+                    row.sessionData {
+                        if (parent == null || row !== rows[0]) put("worktree", tree)
+                        else put("parent", parent)
+                    }
+                },
+            timelines = mapOf(id to listOf(row(1))),
+        )
+    }
+
+    private suspend fun TestScope.showWorktree(machine: FakeMachine) {
+        machine.connect()
+        sessions =
+            MachineSessions(
+                machine,
+                "test",
+                backgroundScope,
+                MutableStateFlow(null),
+                StandardTestDispatcher(testScheduler),
+                clock = testScheduler.timeSource,
+            )
+        sessions.selected.value = "s"
+        testScheduler.runCurrent()
+        showConversation(machine)
+        settle()
     }
 }

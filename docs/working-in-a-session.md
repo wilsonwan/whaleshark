@@ -62,6 +62,9 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
 - A message you did not send stays in the box, also after you close the app.
   On your phone, the draft keeps its folder choice when you reconnect. If the folder was removed
   or **No folder** is no longer available, choose a folder before sending.
+- On the web and desktop, press Up in an empty message box to bring back your last message with its
+  files. Press Up again for the ones before it and Down for the newer ones. Change it and send it as
+  a new message. The conversation stays as it is.
 - Press **+**, then **Keep for later** to put the message and its files aside on this device.
   In **Kept messages**, press one to bring it back and keep what is in the box in its place, or
   remove one to make room when you have 20 in this session.
@@ -88,7 +91,11 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
   If you reopen the app after an upload failed or stopped, remove the failed attachment before
   sending. To include the file, attach it again.
   On the desktop, drop files on a session in the sidebar to open it with the files in the message box.
-  Drop a folder on the app to open **Add folder** with its path filled in, only on this computer.
+- Press **+**, then **A folder on the computer** to name a folder outside the folder of the session.
+  Only its path goes into the message, and the agent reads the folder where it is. Nothing is copied
+  or added to Whaleshark. On the desktop, you can also drop one folder on the message box, if the
+  agent works on this computer. Dropped anywhere else in the app, it opens **Add folder** with its
+  path filled in.
 - A paste of more than 5,000 characters or more than 80 lines becomes a file called **Pasted text**
   if the agent takes files and there is room. Open it to read it or choose **Put in the message**,
   or paste straight into the box with Ctrl+Shift+V (Cmd+Shift+V on Mac).

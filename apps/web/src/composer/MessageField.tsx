@@ -42,6 +42,7 @@ import { archivedText, type Chip, type Draft } from "./drafts";
 import { ExcerptChips } from "./ExcerptChips";
 import { LiveWords, useLiveWords } from "./LiveWords";
 import { NamedWords } from "./NamedWords";
+import { type FolderPlace, useNamedFolder } from "./named-folder";
 import { useSuggestions } from "./Suggestions";
 import type { ThreadsToName } from "./thread-offers";
 import { registerComposer } from "./focus";
@@ -69,6 +70,8 @@ export function MessageField({
   onChange,
   onSend,
   onAltArrowUp,
+  onArrow,
+  folderPlace,
   name = "Message",
   placeholder,
   prediction,
@@ -89,6 +92,10 @@ export function MessageField({
   onSend: (alt: boolean) => void;
   /** Called for Alt+Up. Returns whether it used the key. */
   onAltArrowUp?: () => boolean;
+  /** Called for a key that no list and no input method takes. Returns whether it used the key. */
+  onArrow?: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean;
+  /** Where the folders are that the message can name. */
+  folderPlace: FolderPlace;
   name?: string | undefined;
   placeholder: string;
   /** A suggested message, shown while the field is empty, that Tab or Right arrow puts in it. */
@@ -157,6 +164,16 @@ export function MessageField({
     (PastedKey & { text: string; start: number; end: number }) | null
   >(null);
   const caret = useRef<number | undefined>(undefined);
+  const folders = useNamedFolder(field, {
+    draft,
+    value,
+    onChange,
+    caret,
+    place: folderPlace,
+    readOnly: !!readOnly,
+    offline,
+    closeList: suggestions.close,
+  });
   const insertPasted = (text: string) => {
     if (!pastedKey) return;
     const { start, end } = pastedKey;
@@ -285,6 +302,10 @@ export function MessageField({
       if (!event.repeat && onAltArrowUp?.()) event.preventDefault();
       return;
     }
+    if (!suggestions.open && !readOnly && onArrow?.(event)) {
+      suggestions.close();
+      return;
+    }
     submitOnReturn(
       event,
       startsLine,
@@ -296,6 +317,7 @@ export function MessageField({
   return (
     <div className="flex flex-col gap-1.5">
       <div
+        ref={folders.box}
         className={`focus-within:composer-surface @container flex max-h-[calc(var(--composer-height)-var(--spacing)*2)] flex-col gap-1 rounded-sheet border bg-fill p-1.5 ${dragging || hears ? "border-accent" : "border-line-strong focus-within:border-accent"}`}
         onDragOver={(event) => {
           if (!event.dataTransfer.types.includes("Files")) return;
@@ -460,6 +482,7 @@ export function MessageField({
                 {threads ? "A thread or a file" : "A file from the folder"}
               </MenuItem>
             )}
+            {folders.item}
             {target && skilled && (
               <MenuItem icon={<WandSparkles />} disabled={!!offline} onClick={() => write("/")}>
                 Skills
@@ -492,6 +515,7 @@ export function MessageField({
             onOpenChange={setKeptOpen}
             box={field}
           />
+          {folders.dialog}
           <SavedPrompts
             open={prompts}
             onOpenChange={setPrompts}

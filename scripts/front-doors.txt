@@ -639,7 +639,6 @@ palette/CommandPalette.tsx <- App.tsx
 palette/recent.ts <- sessions/open.ts
 projects/AddProjectDialog.tsx <- App.tsx
 projects/Clones.tsx <- settings/ProjectsPage.tsx
-projects/ProjectIcon.tsx <- new-session/NewSessionView.tsx
 projects/ProjectIcon.tsx <- palette/steps.tsx
 projects/ProjectIcon.tsx <- schedules/Editor.tsx
 projects/ProjectIcon.tsx <- settings/ProjectsPage.tsx

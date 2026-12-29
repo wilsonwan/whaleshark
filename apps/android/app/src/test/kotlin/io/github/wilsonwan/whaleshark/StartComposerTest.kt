@@ -59,6 +59,32 @@ class StartComposerTest : ShellFixture() {
         tag("new-place").assertDoesNotExist()
     }
 
+    @Test
+    fun aFolderIsNamedInAMessageThatStartsASession() = runTest {
+        val fake = FakeMachine(backgroundScope)
+        fake.features = listOf("no-folder")
+        fake.folders[null] = folderResult("/home")
+        fake.folders["/demo"] = folderResult("/demo")
+        openList(fake)
+        tap("new-session")
+        flush()
+        fun name(begins: String?) {
+            tap("attach")
+            tap("add-folder")
+            flush()
+            assertEquals(begins, fake.params("folders.list").last()["path"]?.jsonPrimitive?.content)
+            tap("place-use")
+            flush()
+        }
+        name("/demo")
+        tag("message").assertTextContains("@/demo ")
+        tap("new-project")
+        tap("new-project-none")
+        name(null)
+        tag("message").assertTextContains("@/demo @/home ")
+        assertTrue(fake.params("projects.add").isEmpty())
+    }
+
     private suspend fun TestScope.disconnectNoFolderDraft(): FakeMachine {
         val fake = FakeMachine(backgroundScope)
         fake.features = listOf("no-folder")

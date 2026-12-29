@@ -2,6 +2,7 @@ import { useVisibleSession } from "../notifications";
 import { useThreadsToName } from "../missions";
 import { QuickReplies } from "../sessions";
 import { MoveStatus } from "../session-move";
+import { FolderDialog } from "../projects";
 import { ConversationSchedules } from "../schedules";
 import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { WorktreeNotice } from "../worktrees/SessionWorktree";
@@ -162,6 +163,8 @@ function Conversation({
                       session={session}
                       {...boxWords[as]}
                       threads={threads}
+                      timeline={timeline}
+                      FolderDialog={FolderDialog}
                       onSent={() => {
                         dismiss();
                         timeline.current?.followEnd();

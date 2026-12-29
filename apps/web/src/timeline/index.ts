@@ -5,3 +5,4 @@ export { SideConversation } from "./SideConversation";
 export { StopSubagent } from "./StopSubagent";
 export { useFeed, useSubagentStop } from "./use-feed";
 export { messageTime } from "./time";
+export type { TimelineHandle, WrittenMessages } from "./Timeline";

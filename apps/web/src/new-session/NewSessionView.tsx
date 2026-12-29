@@ -5,7 +5,7 @@ import { commandById, registerSendNext } from "../commands";
 import { useSpeechTarget } from "../dictation/place";
 import { localMachine } from "../desktop/server";
 import { useFolderOrder } from "../folder-pins";
-import { ProjectIcon } from "../projects/ProjectIcon";
+import { FolderDialog, ProjectIcon } from "../projects";
 import {
   useCallback,
   useEffect,
@@ -530,6 +530,11 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
               });
             }}
             onSend={() => send()}
+            folderPlace={{
+              Dialog: FolderDialog,
+              start: () => (tree.worktree ? undefined : chosenProject?.path),
+              refusal: isAutomatic ? "Choose a computer first" : undefined,
+            }}
             placeholder={
               automation ? "Say what to do, and when" : "Describe a task or ask a question"
             }
