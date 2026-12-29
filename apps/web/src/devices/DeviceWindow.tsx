@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { PanelRight, PictureInPicture2, X } from "lucide-react";
+import { useDesktop } from "../connection";
+import { QuitHint } from "../quit-key";
 import {
   openSessionPage,
   SourceProvider,
@@ -87,6 +89,7 @@ function WindowForSession({
   showTab: () => void;
 }) {
   const source = useSource();
+  const { quitKey } = useDesktop();
   const choice = useChosenDevice(session);
   const [initialWidth] = useState(() =>
     choice === sessionDesktop ? Math.min(1280, screen.availWidth) : width,
@@ -125,6 +128,7 @@ function WindowForSession({
               }
             />
           </div>
+          {quitKey && <QuitHint quitKey={quitKey} />}
         </OwnWindow>
       </DeviceProvider>
     </SourceProvider>

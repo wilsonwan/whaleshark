@@ -1,4 +1,4 @@
-import { windowChannels } from "./window-channels";
+import { quitKeyChannels, windowChannels } from "./window-channels";
 import { updates } from "./update/channels";
 import { notificationChannels } from "./notification-channels";
 import { maxFileBytes } from "@whaleshark/protocol";
@@ -48,6 +48,21 @@ test("restart waits for the current page's answer", async () => {
   expect(await window.prepareRestart!(true)).toBe(false);
   off();
   expect(await window.prepareRestart!(true)).toBeUndefined();
+});
+
+test("the page chooses how Ctrl+Q quits, and hears what to say about it until it stops", () => {
+  const quitKey = exposed.quitKey!;
+  quitKey.set!("twice");
+  expect(ipcRenderer.send.mock.calls).toEqual([[quitKeyChannels.set, "twice"]]);
+  const listener = vi.fn();
+  const stop = quitKey.onHint!(listener) as () => void;
+  const forward = ipcRenderer.on.mock.calls.find(
+    ([channel]) => channel === quitKeyChannels.hint,
+  )![1] as (event: unknown, value: unknown) => void;
+  forward({}, "release");
+  expect(listener.mock.calls).toEqual([["release"]]);
+  stop();
+  expect(ipcRenderer.off).toHaveBeenCalledWith(quitKeyChannels.hint, forward);
 });
 
 test("a request from the page carries its options and its machine", async () => {

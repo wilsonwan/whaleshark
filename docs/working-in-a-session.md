@@ -894,6 +894,10 @@ shortcut** in the menu of a row, a command gets a second key, and up to four. If
 the key, you can move it or choose **Use for both**. Both rows then say who shares the key, and which
 command runs when both can.
 
+A short **Ctrl+Q** does not quit the desktop app, in case you meant another key. Hold it until the app
+says **Let go to quit**, or press it twice quickly. To quit only with two presses, or with one, open
+**Settings**, then **General**, and change **Quit with Ctrl+Q**.
+
 The menu of a session has **Pin**, **Snooze** and **Archive**. If you unpin a session, choose
 **Undo** to put it back in its old place. Choose **Until I wake it** to snooze without a timer.
 Choose **Wake now** to bring it back, or write to it. Archive keeps the session.

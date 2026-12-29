@@ -10,6 +10,7 @@ export type { SetupReport } from "../machines/setup-report";
 import { parseVersion } from "@whaleshark/protocol";
 import { readLinux, type DesktopLinux } from "./linux";
 import { readMachines, type DesktopMachines } from "../machines/interface";
+import { readQuitKey, type DesktopQuitKey } from "./quit-key";
 import { readZoom, type DesktopZoom } from "./zoom";
 import { readServers, unavailableServer, type DesktopServer } from "./server";
 
@@ -49,6 +50,7 @@ export interface Desktop {
   /** Missing in a plain browser, or when the desktop interface lacks a part. */
   window?: DesktopWindow;
   zoom?: DesktopZoom;
+  quitKey?: DesktopQuitKey;
   server?: DesktopServer;
   machines?: DesktopMachines;
   browser?: DesktopBrowser;
@@ -145,6 +147,7 @@ export function readDesktop(source: unknown): Desktop {
   };
   const window = part(readWindow, "window");
   const zoom = part(readZoom, "zoom");
+  const quitKey = part(readQuitKey, "quitKey");
   const instance = part(readInstance, "instance");
   const app = part(readVersion, "app");
   const platform = part((value) => platforms.find((name) => name === value), "platform");
@@ -207,6 +210,7 @@ export function readDesktop(source: unknown): Desktop {
     ...(carriedServer ? { carriedServer } : {}),
     ...(window ? { window } : {}),
     ...(zoom && { zoom }),
+    ...(quitKey && { quitKey }),
     ...(server ? { server } : {}),
     ...(update && { update }),
     ...(notifications ? { notifications } : {}),

@@ -62,6 +62,12 @@ export const settingsItems: readonly SettingsItem[] = [
     terms: terms + " confirm question dialog",
   })),
   {
+    page: "general",
+    name: "Quit with Ctrl+Q",
+    terms: "close exit leave app window shortcut hold keys press twice at once by mistake",
+    systems: ["linux", "windows"],
+  },
+  {
     page: "notifications",
     name: "Notifications on this computer",
     terms: "alert all turn off mute",

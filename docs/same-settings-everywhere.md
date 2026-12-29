@@ -68,6 +68,7 @@ change colours a program sets by RGB value or by number from 16 to 255.
 - The code font of the phone, which has fonts of its own, and whether it shows **Usage**.
 - The microphone, the dictation shortcut and the voices that belong to the device.
 - [Keyboard shortcuts](working-in-a-session.md#keep-order) on the desktop.
+- How **Ctrl+Q** quits the desktop app.
 - Notifications.
 - Whether **Changes** ignores whitespace.
 - Which computers a folder is still to be added to.

@@ -20,7 +20,7 @@ import {
   type Startup,
 } from "./server-channels";
 import { checkShell, type ClosedPageVisits } from "./smoke-page";
-import { windowChannels } from "./window-channels";
+import { quitKeyChannels, windowChannels } from "./window-channels";
 
 let nextUpload = 0;
 let beforeRestart: ((starting: boolean) => Promise<boolean>) | undefined;
@@ -185,6 +185,10 @@ contextBridge.exposeInMainWorld("whaleshark", {
       };
     },
     onScreenLock: (listener: unknown) => listen(windowChannels.screenLocked, listener),
+  },
+  quitKey: {
+    set: (choice: unknown) => ipcRenderer.send(quitKeyChannels.set, choice),
+    onHint: (listener: unknown) => listen(quitKeyChannels.hint, listener),
   },
   zoom: {
     get: () => ipcRenderer.sendSync(windowChannels.zoom) as unknown,

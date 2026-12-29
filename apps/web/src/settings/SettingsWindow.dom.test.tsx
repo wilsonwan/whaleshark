@@ -327,6 +327,45 @@ describe("a window too narrow for the list beside the page", () => {
 });
 
 describe("General page", () => {
+  test("in the desktop app, how Ctrl+Q quits is the last row of Ask first and says what it does", async () => {
+    const quitKey = { set: vi.fn(), onHint: () => () => {} };
+    const { user } = renderApp({ desktop: { platform: "linux", quitKey } });
+    act(() => openSettings("general", "Quit with Ctrl+Q"));
+    const group = await screen.findByRole("region", { name: "Ask first" });
+    const rows = [...group.querySelectorAll<HTMLElement>("[data-setting-name]")];
+    const row = rows.at(-1)!;
+    expect(row.dataset.settingName).toBe("Quit with Ctrl+Q");
+    const choice = within(row).getByRole("combobox", { name: "Quit with Ctrl+Q" });
+    expect(choice.textContent).toBe("Hold");
+    expect(within(row).getByText("Two quick presses quit too")).toBeTruthy();
+    for (const [label, value, words] of [
+      ["Press twice", "twice", "Holding does not quit"],
+      ["At once", "once", "One press quits"],
+      ["Hold", "hold", "Two quick presses quit too"],
+    ]) {
+      await user.click(choice);
+      await user.click(await screen.findByRole("option", { name: label }));
+      expect(readSavedSetting("window.quitKey")).toBe(value);
+      expect(quitKey.set).toHaveBeenLastCalledWith(value);
+      expect(within(row).getByText(words!)).toBeTruthy();
+    }
+  });
+
+  test("how Ctrl+Q quits is not there in a browser, and only the desktop apps find it", async () => {
+    renderApp();
+    act(() => openSettings("general"));
+    await screen.findByRole("region", { name: "Ask first" });
+    expect(screen.queryByText("Quit with Ctrl+Q")).toBeNull();
+    for (const query of ["quit ctrl+q", "close window", "exit", "shortcut quit", "hold"]) {
+      const on = (system?: "linux" | "windows" | "macos") =>
+        findSettings(query, system).map((item) => item.name);
+      expect(on("linux")).toContain("Quit with Ctrl+Q");
+      expect(on("windows")).toContain("Quit with Ctrl+Q");
+      expect(on("macos")).not.toContain("Quit with Ctrl+Q");
+      expect(on()).not.toContain("Quit with Ctrl+Q");
+    }
+  });
+
   test("Minimal disables reasoning without losing the saved choice", async () => {
     const { user } = renderApp({ source: createMockSource({ projects: [], sessions: [] }) });
     await user.click(screen.getByRole("button", { name: "Settings" }));
