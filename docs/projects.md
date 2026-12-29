@@ -178,6 +178,12 @@ are, in this order:
 Groups without a thread are left out. Press a heading to fold or unfold a group. **Resolved** and
 **Archived** are folded at first.
 
+The coordinator resolves a thread when nothing is left to do in it, and the thread then says "The
+coordinator resolved this thread." Its session, branch and pull request stay as they are. If the
+thread only waits for the answer to a question, its turn is stopped and the question is closed. A new
+message to a resolved thread opens it again, whether you, the coordinator, another session or an
+automation writes it. If the project had reached its goal, it is at work again.
+
 A blue dot means that there is something you have not read.
 
 Press a thread to open it in the pane, beside the chat. You can read and write in both. The arrow

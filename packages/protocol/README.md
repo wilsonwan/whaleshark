@@ -3270,8 +3270,10 @@ of projects; the coordinator works in the first), an agent and model for the
   values of the fields it edits. If any differ, the server returns `conflict`
   and saves none of the changes. Older clients omit this check.
 - `missions.get` returns the mission with its `parts`, `decisions`, `asks` and
-  the names of the `files` of its memory.
+  the names of the `files` of its memory. `parts` leaves out the suggestions
+  that the person turned down.
 - `missions.threads` returns every thread of the mission, see below.
+- `missions.changeThread` changes one thread, see below.
 - `missions.usage` returns what each thread used, see below.
 - `missions.archive` stops its sessions and archives them with it, or brings
   them back. Nothing is deleted.
@@ -3292,9 +3294,10 @@ are the same, also in `ifUnchanged`. Send it only to a server that announces
 `mission-looks`: an older one drops it. No client has to announce anything to
 receive it, in the results and in the entity `mission`.
 
-The entity `mission` says in short how it stands. `needsYou` counts the open
-asks and the open requests of all its sessions. A new `updatedAt` says that
-`missions.get` returns something else.
+The entity `mission` says in short how it stands. `total` counts the `parts` of
+`missions.get`, so not what was turned down, and `done` those of them that are
+done. `needsYou` counts the open asks and the open requests of all its sessions.
+A new `updatedAt` says that `missions.get` returns something else.
 
 A server that announces `mission-threads` also says where each **thread** of a
 mission stands. A thread is a part of the plan together with the session that
@@ -3311,7 +3314,9 @@ The entity `mission-thread` has:
   what the part says, at most 500 characters. Empty with a session.
 - `origin`: who made it, `coordinator`, `person`, `moved` or `schedule`.
 - `resolvedAt` and `resolvedBy` (`person`, `coordinator` or `quiet`) while the
-  part is done, whatever the state is. Both are `null` otherwise.
+  part is done, whatever the state is. Both are `null` otherwise. They are of the
+  moment when the part became done, and a later change of its note leaves them as
+  they are.
 - `createdAt`.
 
 The first of these states that fits is the one it has:
@@ -3320,6 +3325,7 @@ The first of these states that fits is the one it has:
 | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
 | `archived`  | Its session was archived alone, not with the mission.                                                                                                                  | When it was archived.                                      |
 | `resolved`  | The part is done and nothing runs.                                                                                                                                     | `resolvedAt`.                                              |
+| `archived`  | It was turned down before it started. Its `session` is `null`, and this holds in an archived mission too.                                                              | When it was turned down.                                   |
 | `queued`    | A person asked to start it, and there was no room.                                                                                                                     | When they asked.                                           |
 | `suggested` | It has no session.                                                                                                                                                     | `createdAt`.                                               |
 | `waiting`   | Its session or a subagent of it has an open request, an ask that is not a `look` names it, or its session failed and the coordinator does not deal with that any more. | The oldest of these.                                       |
@@ -3336,14 +3342,45 @@ mission is put there, those are all that are neither `resolved` nor `archived`,
 and the 50 others with the latest `since`. It holds at most 2,000 in all, and
 leaves out resolved and archived ones first, then those with the oldest
 `since`. `{ removed: true }` comes when a part is dropped, when the mission is
-archived, or because of that limit. A thread that changes leaves `updatedAt` of
-its mission as it is.
+archived, or because of that limit. A thread that only moves to another state,
+because of what its session does, leaves `updatedAt` of its mission as it is.
 
 `missions.threads` takes `id`, and optionally `before` and `limit` (1 to 100,
 which is also the default). It returns `threads`, each with its `id` and the
 data above, the one made last first, and `next`: pass it as `before` for the
 page after it. It is `null` on the last page. The method also gives threads
 that the directory does not hold, and those of an archived mission.
+
+With `mission-thread-edits`, `missions.changeThread` takes `id`, the `thread` and
+exactly one of these:
+
+- `resolved`: `true` sets the part to `done` with `resolvedBy` `person`. `false`
+  opens it again: the part is `working` with a session, or else `next`.
+- `dismissed`: `true` turns down a thread that has not started. `false` brings it
+  back.
+
+It returns `{}`, also when that is already so. Then nothing is written or sent.
+Otherwise `updatedAt` of the mission rises. A mission that was `reached` is
+`working` again when a thread is opened or brought back. None of this archives or
+deletes a session, and it leaves its branch, its worktree and its pull requests
+as they are. The coordinator hears of it with its next message and is not woken
+for it. A new message to a session of a resolved thread opens the thread too.
+
+Resolving stops a session in one case. When all that keeps the thread at work is
+a turn that waits for the answer to a request of the kind `question`, that turn
+ends as with `sessions.stop`: the request is `cancelled`, the agent gets no
+answer, and `needsYou` no longer counts it. Then the thread is resolved, and the
+reply comes after that. The coordinator is not woken for this stop.
+
+| Refused                                                                                                                | Code               |
+| ---------------------------------------------------------------------------------------------------------------------- | ------------------ |
+| There is no such mission, or no such thread in it                                                                      | `not_found`        |
+| The mission is archived, or is being archived                                                                          | `session_archived` |
+| Resolve a thread while one of its sessions works or waits for a permission, trust or a secret, or while one is started | `session_busy`     |
+| Resolve a thread without a session                                                                                     | `not_allowed`      |
+| Turn down a thread that has a session or is resolved                                                                   | `not_allowed`      |
+| Turn down a thread while a session is started for it                                                                   | `session_busy`     |
+| The disk is full                                                                                                       | `storage_full`     |
 
 A server that announces `mission-usage` also answers `missions.usage`. It takes
 `id`, and optionally `since`, `until` and `thread`. It counts turns that ended

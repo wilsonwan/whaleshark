@@ -22,6 +22,7 @@ import {
   missionEditsFeature,
   missionLooksFeature,
   missionsFeature,
+  missionThreadEditsFeature,
   missionThreadItemsFeature,
   missionThreadsFeature,
   missionUsageFeature,
@@ -277,6 +278,7 @@ export const supportedFeatures: readonly string[] = [
   missionEditsFeature,
   missionThreadsFeature,
   missionUsageFeature,
+  missionThreadEditsFeature,
   missionThreadItemsFeature,
   mcpAppsFeature,
   mcpEditsFeature,
@@ -450,6 +452,8 @@ export const androidAppName = "whaleshark-android";
  * `mission-threads`: it says where each thread of a mission stands, with the directory entity
  * `mission-thread` and the method `missions.threads`.
  * `mission-usage`: it says what each thread of a mission used, with the method `missions.usage`.
+ * `mission-thread-edits`: a person resolves a thread, opens it again or turns it down, with
+ * `missions.changeThread`.
  * `mission-thread-items`: the chat of a mission holds items of the kind `threads`. A client that does
  * not announce it gets a `notice` with the same words in place of each.
  * `browserPreview`: the desktop can share a page at a chosen size and colour scheme.
@@ -609,6 +613,7 @@ export const serverFeatures: readonly string[] = [
   missionLooksFeature,
   missionThreadsFeature,
   missionUsageFeature,
+  missionThreadEditsFeature,
   missionThreadItemsFeature,
   mcpAppsFeature,
   mcpEditsFeature,

@@ -95,15 +95,22 @@ test("the check at start clears what is stale once and deletes nothing", () => {
   const rows = () =>
     db
       .prepare(
-        "SELECT part, start, waits_since, resolved_at, resolved_by, updated FROM mission_threads",
+        "SELECT part, start, waits_since, resolved_at, resolved_by, dismissed_at, updated FROM mission_threads",
       )
       .all();
   store.tidyThreads(9);
-  const full = { start: "{}", waits_since: 2, resolved_at: 3, resolved_by: "quiet", updated: 1 };
+  const full = {
+    start: "{}",
+    waits_since: 2,
+    resolved_at: 3,
+    resolved_by: "quiet",
+    dismissed_at: 4,
+    updated: 1,
+  };
   const tidied = [
     { ...full, part: "open", resolved_at: null, resolved_by: null, updated: 9 },
-    { ...full, part: "done" },
-    { ...full, part: "started", start: null, waits_since: null, updated: 9 },
+    { ...full, part: "done", dismissed_at: null, updated: 9 },
+    { ...full, part: "started", start: null, waits_since: null, dismissed_at: null, updated: 9 },
     { ...full, part: "gone" },
   ];
   expect(rows()).toEqual(tidied);
