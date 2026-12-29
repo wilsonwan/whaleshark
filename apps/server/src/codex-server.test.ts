@@ -1229,15 +1229,38 @@ describe("Codex requests", () => {
     expect(sentRequests(session).filter((m) => String(m.id).startsWith("ask-"))).toEqual([]);
     await next.client.call("sessions.setMode", { session, mode: "auto" });
     expect(await turn(next, session, "hello")).toBe("done");
-    expect(await turn(next, session, "reviewed")).toBe("done");
+    await next.client.call("sessions.send", { session, text: "reviewed" });
+    await waitForState(next, session, "needs-you");
     const resumed = known(await timeline(next, session));
-    expect(resumed.at(-2)).toMatchObject({ kind: "tool", status: "declined" });
+    expect(resumed.at(-3)).toMatchObject({ kind: "tool", status: "declined" });
+    expect(resumed.at(-1)).toMatchObject({
+      kind: "request",
+      outcome: "open",
+      details: {
+        questions: [
+          {
+            text: "Auto did not allow this step: Running pwd. What should the agent do now?",
+          },
+        ],
+      },
+    });
     expect(lastAgentText(resumed)).toContain("Automatic review");
     expect(sentRequests(session).find((m) => m.method === "thread/resume")?.params).toMatchObject({
       threadId: reference,
       approvalsReviewer: "auto_review",
       excludeTurns: true,
     });
+  });
+
+  test("a step that the person refused in Auto leaves the session done", async () => {
+    const { client, session, send, answer, items } = await setup();
+    await client.client.call("sessions.setMode", { session, mode: "auto" });
+    const [prompt] = await send("ask");
+    await answer(prompt!.request, "deny");
+    await waitForState(client, session, "done");
+    const all = await items();
+    expect(all.find((item) => item.kind === "tool")).toMatchObject({ status: "declined" });
+    expect(all.filter((item) => item.kind === "request")).toHaveLength(1);
   });
 
   test("a declined edit shows the file and no command output", async () => {

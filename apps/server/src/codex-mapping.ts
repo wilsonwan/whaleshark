@@ -45,6 +45,8 @@ export interface MappingSink {
   sandboxFailure?(text: string): string | undefined;
   receipt?(id: string): void;
   rerouted?(model: string): void;
+  /** Whether Codex reviews its steps itself. */
+  reviews?(): boolean;
   drop(reason: string): void;
 }
 
@@ -538,7 +540,7 @@ export class CodexMapping {
       if (app) read.content.tool.app = app;
     }
     if (phase === "started") this.#started(key, type, read);
-    else this.#completed(key, type, read);
+    else this.#completed(key, type, read, !this.#sink.requests?.handled(id));
   }
 
   #heldCall(key: string, phase: ItemPhase, content: ItemContent) {
@@ -651,7 +653,7 @@ export class CodexMapping {
     this.#sink.report({ type: "item-added", key, content });
   }
 
-  #completed(key: string, type: string, read: ReadItem): void {
+  #completed(key: string, type: string, read: ReadItem, unasked = false): void {
     const open = this.#open.get(key);
     if (open !== undefined && open.type !== type) {
       return this.#sink.drop("an item from Codex that completed as another type");
@@ -664,11 +666,17 @@ export class CodexMapping {
       content.kind === "tool" &&
       content.tool.kind === "command" &&
       content.tool.output === null;
+    const refused =
+      unasked &&
+      content.kind === "tool" &&
+      content.status === "declined" &&
+      this.#sink.reviews?.() === true;
     this.#sink.report({
       type: open === undefined ? "item-added" : "item-changed",
       key,
       content: this.#fit(content),
       ...(keepOutput && { keepOutput }),
+      ...(refused && { refusedByAgent: refused }),
     });
     if (read.unreadablePart !== undefined) this.#sink.drop(read.unreadablePart);
   }

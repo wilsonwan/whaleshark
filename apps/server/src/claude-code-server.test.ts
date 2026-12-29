@@ -249,6 +249,33 @@ describe("on one server", () => {
     return subject.command;
   };
 
+  test("a step that the check of auto mode refused leaves a question, and its answer goes on", async () => {
+    const { client, project } = await serve();
+    const session = await claude(client, project, "auto");
+    await client.client.call("sessions.send", { session, text: "auto-refused" });
+    const [question] = await waitForOpenRequests(client, session);
+    expect(states(client, session).at(-1)).toBe("needs-you");
+    const items = known(await timeline(client, session));
+    expect(kinds(items)).toEqual(["user", "tool:command", "agent", "request"]);
+    expect(items[1]).toMatchObject({ status: "declined" });
+    expect(question?.details).toMatchObject({
+      questions: [
+        {
+          text: "Auto did not allow this step: Running git push --force origin main. What should the agent do now?",
+        },
+      ],
+    });
+    await answerRequest(client, session, question!, {
+      kind: "question",
+      answers: [{ chosen: [], written: "default" }],
+    });
+    await waitForState(client, session, "done");
+    const after = known(await timeline(client, session));
+    expect(after[3]).toMatchObject({ kind: "request", outcome: "answered" });
+    expect(after[4]).toMatchObject({ kind: "user", text: "default" });
+    expect(lastAgentText(after)).toBe(closingText);
+  });
+
   describe("approvals", () => {
     test("a Write approval shows the file it replaces and the lines it removes", async () => {
       const { client, project } = await serve();

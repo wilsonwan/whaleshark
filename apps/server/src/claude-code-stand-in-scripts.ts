@@ -156,6 +156,8 @@ export const askSessionText = "The session command is done.";
 export const askAbandonedText = "The turn ended with a prompt still open.";
 export const withdrawText = "The question went away.";
 export const subagentAskText = "The subagent asked and finished.";
+export const checkRefusedText = "The auto mode classifier refused this action.";
+export const checkRefusedClosingText = "I stopped, because the push was refused.";
 export const autoRefusedText = "Auto mode could not check this action, and nobody was asked.";
 export const withdrawnResultText = "The permission request was cancelled.";
 export const modeRefusedText = "This turn runs in a mode nobody chose.";
@@ -1525,6 +1527,23 @@ export const standInScripts: Record<string, StandInScript> = {
       isError: true,
     });
     await success(player, "Three tools failed.");
+  },
+
+  async "auto-refused"(player) {
+    const message = new Assistant(player, { partial: true });
+    const id = await message.tool("Bash", { command: "git push --force origin main" });
+    await message.end();
+    await player.write({
+      type: "system",
+      subtype: "permission_denied",
+      tool_name: "Bash",
+      tool_use_id: id,
+      decision_reason_type: "classifier",
+      message: checkRefusedText,
+      ...envelope(player),
+    });
+    await toolResult(player, id, { text: checkRefusedText, isError: true });
+    await closeWith(player, checkRefusedClosingText);
   },
 
   async subagent(player) {

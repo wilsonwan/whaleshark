@@ -533,6 +533,7 @@ export type AdapterEvent =
       outputPending?: boolean;
       replacesSubagent?: string;
       omittedSubagents?: number;
+      refusedByAgent?: true;
     }
   /**
    * The whole new content of an item it added. With `keepOutput`, a tool keeps the output that the
@@ -546,6 +547,8 @@ export type AdapterEvent =
       /** The message or thinking text continues the streamed text instead of replacing it. */
       appendText?: boolean;
       outputPending?: boolean;
+      /** The agent's own automatic check refused the step, and not a rule, a hook or the person. */
+      refusedByAgent?: true;
     }
   /** Text added to the end of an item's growing text: a message's, thinking's or a tool's output. */
   | { type: "text-appended"; key: string; text: string }

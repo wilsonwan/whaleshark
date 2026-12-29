@@ -141,10 +141,11 @@ import {
   settingsRequest,
   tooManyRequestsText,
   unshownRequestText,
-  type Closing,
   type OpenRequest,
+  type RefusalRequest,
   type SecretRequest,
   type SettingsRequest,
+  type StoredClosing,
   type TrustRequest,
 } from "./requests.ts";
 import {
@@ -183,6 +184,7 @@ import {
   StepText,
   startedText,
   compactingText,
+  type Scrub,
 } from "./session-line-text.ts";
 import { headAfter, headBefore, type Turns } from "./going-back/heads.ts";
 import type { FolderFiles, Plan, Trees } from "./going-back/folder-files.ts";
@@ -269,6 +271,9 @@ import {
   type WrittenRequest,
   type RestingScope,
   openRequests,
+  hasAgentRequests,
+  refusalRequest,
+  stateBehindRefusal,
   type RequestScope,
   worksOn,
   type TurnInput,
@@ -287,6 +292,8 @@ import {
   diagnostic,
   lateSwitch,
 } from "./session-errors.ts";
+import { refusalAnswer, refusalMessage, refusalQuestion, refusedAfter } from "./auto-refusals.ts";
+import { awaitsJob } from "./terminals/jobs.ts";
 import { type TurnOutcome, settlement, failureCode } from "./turn-outcome.ts";
 import {
   itemEvents,
@@ -539,12 +546,19 @@ interface TurnStart {
 
 type Notice = Extract<ItemContent, { kind: "notice" }>;
 
-type StoredClosing =
-  | Exclude<Closing, { answers: unknown }>
-  | {
-      outcome: "answered";
-      answers: NonNullable<Extract<ItemContent, { kind: "request" }>["answers"]>;
-    };
+const requestClosed = () =>
+  new MethodError(
+    errorCode.requestClosed,
+    "The request is no longer open: it was answered, dismissed or cancelled",
+  );
+
+const answerFirst = () =>
+  new MethodError(errorCode.sessionBusy, "Answer the open request before switching.");
+
+const answeredFiles = (closing: StoredClosing): string[] =>
+  "answers" in closing
+    ? closing.answers.flatMap(({ attachments }) => attachments?.map(({ id }) => id) ?? [])
+    : [];
 
 interface ModeChange {
   id: string;
@@ -1750,6 +1764,7 @@ export class Sessions implements ToolSessions {
       [cutting]?: () => Cut;
       [quickMessage]?: true;
       [deferredDenial]?: true;
+      [refusalAnswer]?: StoredClosing;
     },
   ): TurnStart {
     const watch = params[watchDelivery];
@@ -1765,6 +1780,7 @@ export class Sessions implements ToolSessions {
     )
       throw new MethodError(errorCode.sessionArchived, "the session is archived");
     const live = this.#get(params.session);
+    if (params[refusalAnswer] && !refusalRequest(live)) throw requestClosed();
     if (params.key !== undefined && this.#hasMessage(live, params.key)) return {};
     this.#refuseSource(live);
     const source = activeSender(params);
@@ -1882,6 +1898,7 @@ export class Sessions implements ToolSessions {
           report: source?.push?.id,
           key: params.key,
           replacingDenial: params[deferredDenial] && instead !== undefined,
+          refusalAnswer: params[refusalAnswer],
           quotes: params.quotes,
           forwarded,
           suggestion: source?.suggestion,
@@ -1935,7 +1952,7 @@ export class Sessions implements ToolSessions {
       if (!source && !schedule && !job && !watch && !told)
         wroteAgain(this.#options.db, params.session, archived);
       this.#store.appendEntry(live.record.id, { ...entry, text });
-      if ((fresh || (held === "paused" && live.record.state === "done")) && !live.turn)
+      if ((fresh || (held === "paused" && stateBehindRefusal(live) === "done")) && !live.turn)
         this.#store.delayQueue(live.record.id);
       if (params.quotes?.length)
         this.#store.saveQueueLinks(live.record.id, entry.id, params.quotes);
@@ -2161,7 +2178,7 @@ export class Sessions implements ToolSessions {
     this.#checkRoom(live);
     const drain =
       live.turn === undefined &&
-      live.record.state === "done" &&
+      stateBehindRefusal(live) === "done" &&
       !this.#stopping.has(live.record.id) &&
       (live.record.worktree !== null || !this.#claims.get(live.record.id)?.move);
     const { entry } = removed;
@@ -2491,6 +2508,7 @@ export class Sessions implements ToolSessions {
       affected.push(live);
     }
     if (!archived) this.#checkCap(affected.length);
+    else for (const live of affected) this.#cancelRefusal(live);
     const change = archived
       ? { archivedAt: this.#clock.now(), archiveGroup: group, snoozedUntil: null }
       : { archivedAt: null, archiveGroup: null };
@@ -2647,7 +2665,11 @@ export class Sessions implements ToolSessions {
   /** Whether a queued message goes out by itself. A stop and a failure hold the queue. */
   sendsQueue(id: string): boolean {
     const live = this.#sessions.get(id);
-    if (live?.record.state !== "done" || !live.queue.some(({ kind }) => kind === "follow-up"))
+    if (
+      !live ||
+      stateBehindRefusal(live) !== "done" ||
+      !live.queue.some(({ kind }) => kind === "follow-up")
+    )
       return false;
     const { worktree } = this.#owner(id).record;
     return (
@@ -2882,6 +2904,7 @@ export class Sessions implements ToolSessions {
     let count = 0;
     try {
       const saved = this.#markStopping(tree, params.session);
+      this.#cancelRefusal(root);
       const running = tree.flatMap((id) => {
         const live = this.#find(id);
         return live && worksOrRuns(live) ? [{ id, depth: this.#depth(live.record) }] : [];
@@ -3288,19 +3311,14 @@ export class Sessions implements ToolSessions {
       /** The coordinator of a project answers its thread, whoever started the session. */
       mayAnswer?: true;
     },
-  ): Result<"sessions.answer"> {
+  ): TurnStart {
     this.checkComputerMove(params.session);
     const live = this.#get(params.session);
     const turn = scopesOf(live).find(({ requests }) => requests.has(params.request));
     const source = activeSender(params);
     const request = turn?.requests.get(params.request);
     if (turn === undefined || request === undefined) {
-      if (this.#isRequestItem(live.record.id, params.request)) {
-        throw new MethodError(
-          errorCode.requestClosed,
-          "The request is no longer open: it was answered, dismissed or cancelled",
-        );
-      }
+      if (this.#isRequestItem(live.record.id, params.request)) throw requestClosed();
       throw new MethodError(
         errorCode.notFound,
         `The session has no request with the id ${quote(params.request, 64)}`,
@@ -3329,6 +3347,11 @@ export class Sessions implements ToolSessions {
     }
     const closing = closingOf(request.form, params.answer);
     if (typeof closing === "string") throw new MethodError(errorCode.invalidParams, closing);
+    if ("refused" in request) {
+      if ("answers" in closing) return this.#answerRefusal(live, request, closing.answers);
+      this.#closeRequests(live, turn, [request], closing, { changes: { unread: null } });
+      return {};
+    }
     const instead = params.answer.kind === "approval" ? params.answer.instead : undefined;
     const follows =
       instead !== undefined &&
@@ -3394,6 +3417,21 @@ export class Sessions implements ToolSessions {
       if (follows && !defer) this.#sendInstead(live, instead);
     });
     return {};
+  }
+
+  /** The message to the agent closes the question, so that it stays open when it cannot be sent. */
+  #answerRefusal(live: Live, request: RefusalRequest, answers: QuestionAnswer[]): TurnStart {
+    const session = live.record.id;
+    const started = this.inWorktree(session, () => {
+      const { prepared, reply } = this.#prepareAnswers(live, answers);
+      const [answer] = reply.answers;
+      if (!answer || refusalRequest(live) !== request) throw requestClosed();
+      const text = refusalMessage(request, answer, (words, options) =>
+        live.secrets.scrub(words, options),
+      );
+      return this.send({ session, text, [refusalAnswer]: prepared }).pending ?? {};
+    });
+    return started instanceof Promise ? { pending: started } : {};
   }
 
   #prepareAnswers(live: Live, answers: QuestionAnswer[]) {
@@ -3686,7 +3724,9 @@ export class Sessions implements ToolSessions {
       const now = await plan(cut.later);
       if (now?.lost && now.lost.token !== confirmed) return { lost: now.lost };
       let removed: string[] = [];
+      let refusal: RefusalRequest | undefined;
       await this.#changeFiles(live, now, (after) => {
+        refusal = this.#writeRefusalClosed(live, { outcome: "cancelled" }, this.#clock.now());
         const cutResult = this.#cut(
           live,
           {
@@ -3698,6 +3738,7 @@ export class Sessions implements ToolSessions {
         removed = cutResult.removed;
         this.#store.updateSession({ ...live.record, ...cutResult.changed, seq: live.timeline.seq });
       });
+      if (refusal) this.#forgetRefusal(live, refusal, "cancelled");
       this.#options.attachments.removeFiles(removed);
       this.#readAgain(live);
       this.#options.log(`Session ${session} went back to an earlier message`);
@@ -3872,7 +3913,7 @@ export class Sessions implements ToolSessions {
         pendingHandover: record.pendingHandover,
         title: record.title,
         context: live.unwrittenContext?.figure ?? record.context,
-        state: record.state,
+        state: stateBehindRefusal(live),
         plan: record.plan,
       },
     };
@@ -5034,8 +5075,7 @@ export class Sessions implements ToolSessions {
 
   #checkSwitch(id: string, change: "switch" | "move" | "anew" = "switch") {
     const live = this.#get(id);
-    if (live.turn?.requests.size)
-      throw new MethodError(errorCode.sessionBusy, "Answer the open request before switching.");
+    if (live.turn?.requests.size) throw answerFirst();
     if (live.turn)
       throw new MethodError(
         errorCode.sessionBusy,
@@ -5120,8 +5160,9 @@ export class Sessions implements ToolSessions {
     params: ParsedParams<"sessions.switchAgent">,
     checks: Pick<AgentChecks, "get">,
   ): Promise<Result<"sessions.switchAgent">> {
-    this.#get(params.session);
+    const live = this.#get(params.session);
     this.#refusePendingChange(params.session);
+    if (refusalRequest(live)) throw answerFirst();
     return this.#changeAgent(params, checks);
   }
 
@@ -6189,6 +6230,7 @@ export class Sessions implements ToolSessions {
           if (event.content && mayChangeFiles(event.content))
             this.#files?.toolStarted(live.record.id);
           turn?.record.item(event);
+          if (turn) turn.refused = refusedAfter(turn.refused, event);
           this.#logEnded(live.record.id, event.content);
           this.#showLine(live);
         }
@@ -6217,7 +6259,7 @@ export class Sessions implements ToolSessions {
       live.replacement ??= {
         requests: new Map(),
         requestKeys: new Set(),
-        state: live.record.state,
+        state: stateBehindRefusal(live),
       };
     const turn = background ? this.#besideScope(live) : (live.replacement ?? live.turn);
     if (turn === undefined) return this.#drop(live, "a request while no turn runs");
@@ -6387,7 +6429,10 @@ export class Sessions implements ToolSessions {
     turn.record?.asks(request.id, request.kind);
     live.record = next;
     live.suggestion = undefined;
-    if (live.turn) live.turn.suggestion = undefined;
+    if (live.turn) {
+      live.turn.suggestion = undefined;
+      live.turn.refused = undefined;
+    }
     this.#letJoinedWait(live);
     this.#put(live);
     const open = turn.requests.get(request.id);
@@ -6436,22 +6481,21 @@ export class Sessions implements ToolSessions {
     turn: RequestScope,
     requests: readonly OpenRequest[],
     closing: StoredClosing & { answeredBy?: { session: string } },
-    settings?: { write: () => void; notices: string[] },
+    settings?: { write?: () => void; notices?: string[]; changes?: Partial<SessionRecord> },
   ): void {
     const now = this.#clock.now();
     const open = openRequests(live).length - requests.length;
     const resting = live.replacement ?? live.beside;
     const state = live.turn ? "working" : (resting?.state ?? "working");
-    const next: SessionRecord = { ...live.record, state: open > 0 ? "needs-you" : state };
+    const next: SessionRecord = {
+      ...live.record,
+      ...settings?.changes,
+      state: open > 0 ? "needs-you" : state,
+    };
     live.timeline.commit(() => {
       if (!open && !live.turn) this.#cutOff.clearRecovery(next.id);
-      settings?.write();
-      if ("answers" in closing) {
-        const sent = closing.answers.flatMap(
-          (answer) => answer.attachments?.map((file) => file.id) ?? [],
-        );
-        if (sent.length) this.#options.attachments.send(sent, now);
-      }
+      settings?.write?.();
+      this.#sendAnswered(closing, now);
       for (const request of requests) this.#writeClosed(live, request, closing, now);
       for (const text of settings?.notices ?? [])
         live.timeline.addNow(randomUUID(), { kind: "notice", text }, now);
@@ -6472,6 +6516,86 @@ export class Sessions implements ToolSessions {
       if (closing.outcome === "cancelled" && request.kind === "approval" && "settle" in request)
         request.settle();
     }
+  }
+
+  #sendAnswered(closing: StoredClosing, now: number): void {
+    const sent = answeredFiles(closing);
+    if (sent.length) this.#options.attachments.send(sent, now);
+  }
+
+  /** Whether the turn that ends leaves the person to say what becomes of the step Auto refused. */
+  #asksAboutRefusal(live: Live, turn: Turn, outcome: TurnOutcome): boolean {
+    const { id, parent, mode, archivedAt } = live.record;
+    return (
+      turn.refused !== undefined &&
+      outcome.kind === "done" &&
+      !turn.compact &&
+      !turn.move &&
+      mode === "auto" &&
+      archivedAt === null &&
+      !parent &&
+      !this.#options.mission?.(id, parent) &&
+      !this.#closed &&
+      !this.#stopping.has(id) &&
+      !live.hold &&
+      !live.queue.some(({ passing }) => !passing) &&
+      !openRequests(live).length &&
+      !live.background.running.length &&
+      !live.unconfirmedCommands &&
+      !live.timeline.hasRunningSubagent() &&
+      !this.hasRunningChildren(id) &&
+      this.#cutOff.instead(id) === undefined &&
+      !awaitsJob(this.#options.db, id)
+    );
+  }
+
+  /** Runs inside a commit of the session's timeline. */
+  #writeRefusal(live: Live, refused: ItemContent, at: number): RefusalRequest {
+    const scrub: Scrub = (text, options) => live.secrets.scrub(text, options);
+    const details = refusalQuestion(refused, scrub);
+    const id = randomUUID();
+    const { seq } = live.timeline.addNow(
+      id,
+      { kind: "request", request: id, details, outcome: "open", background: true },
+      at,
+    );
+    return {
+      id,
+      seq,
+      at,
+      line: requestText(details, scrub),
+      kind: "question",
+      personOnly: true,
+      form: answerForm(details),
+      refused,
+    };
+  }
+
+  /** Runs inside a commit of the session's timeline. `#forgetRefusal` follows once it is committed. */
+  #writeRefusalClosed(live: Live, closing: StoredClosing, now: number): RefusalRequest | undefined {
+    const request = refusalRequest(live);
+    if (!request) return undefined;
+    this.#cutOff.clearRecovery(live.record.id);
+    this.#sendAnswered(closing, now);
+    this.#writeClosed(live, request, closing, now);
+    return request;
+  }
+
+  #forgetRefusal(live: Live, { id, kind }: RefusalRequest, outcome: string): void {
+    live.beside?.requests.delete(id);
+    this.#logClosed(live.record.id, id, kind, outcome);
+  }
+
+  #cancelRefusal(live: Live): void {
+    const request = refusalRequest(live);
+    if (request && live.beside)
+      this.#closeRequests(
+        live,
+        live.beside,
+        [request],
+        { outcome: "cancelled" },
+        { changes: { unread: null } },
+      );
   }
 
   #answerTrust(live: Live, trusted: boolean): void {
@@ -6576,8 +6700,7 @@ export class Sessions implements ToolSessions {
    */
   async startAfresh(id: string): Promise<boolean> {
     const live = this.#get(id);
-    if (this.#claims.get(id)?.computer || worksOrRuns(live) || openRequests(live).length)
-      return false;
+    if (this.#claims.get(id)?.computer || worksOrRuns(live) || hasAgentRequests(live)) return false;
     try {
       this.#checkSwitch(id);
     } catch (error) {
@@ -6796,9 +6919,10 @@ export class Sessions implements ToolSessions {
   #endScope(live: Live, name: "replacement" | "beside") {
     const scope = live[name];
     if (!scope) return;
-    if (scope.requests.size)
-      this.#closeRequests(live, scope, [...scope.requests.values()], { outcome: "cancelled" });
-    live[name] = undefined;
+    const asked = [...scope.requests.values()].filter((request) => !("refused" in request));
+    if (asked.length) this.#closeRequests(live, scope, asked, { outcome: "cancelled" });
+    if (scope.requests.size) scope.requestKeys.clear();
+    else live[name] = undefined;
   }
 
   #forgetAdapter(live: Live): void {
@@ -6859,9 +6983,11 @@ export class Sessions implements ToolSessions {
           ? { ...outcome, by: turn.stop?.by }
           : outcome,
     );
+    const refused = this.#asksAboutRefusal(live, turn, outcome) ? turn.refused : undefined;
+    let refusal: RefusalRequest | undefined;
     const next: SessionRecord = {
       ...live.record,
-      state: live.beside?.requests.size ? "needs-you" : state,
+      state: refused || live.beside?.requests.size ? "needs-you" : state,
       limit,
       lastActivity: now,
     };
@@ -6962,6 +7088,7 @@ export class Sessions implements ToolSessions {
         const text = planContinue(next, settings);
         if (text) live.timeline.addNow(randomUUID(), { kind: "notice", text }, now);
       }
+      if (refused) refusal = this.#writeRefusal(live, refused, now);
       next.seq = live.timeline.seq;
       next.unread = afterActivity(next.unread, next.seq);
       this.#store.updateSession(next);
@@ -7002,6 +7129,11 @@ export class Sessions implements ToolSessions {
     }
     this.#options.attachments.release(turn);
     if (turn.stop) this.#clock.clearTimeout(turn.stop.timer);
+    if (refusal) {
+      live.beside ??= { requests: new Map(), requestKeys: new Set(), state };
+      live.beside.requests.set(refusal.id, refusal);
+      this.#options.log(`Opened the question ${refusal.id} in session ${next.id}`);
+    }
     live.record = next;
     if (returned.length > 0 || hasPassing || retry) this.#changeQueue(live);
     this.#endDrops(live);
@@ -7343,7 +7475,7 @@ export class Sessions implements ToolSessions {
     const next: SessionRecord = {
       ...live.record,
       ...from,
-      state: openRequests(live).length ? "needs-you" : "working",
+      state: hasAgentRequests(live) ? "needs-you" : "working",
       limit: undefined,
       guidedFromAway: this.#staysGuided(live, input),
     };
@@ -7360,9 +7492,15 @@ export class Sessions implements ToolSessions {
     let publishSchedules: (() => void) | undefined;
     let publishAsked: (() => void) | undefined;
     const timelines = parent ? [live.timeline, parent.timeline] : [live.timeline];
+    const refusalClosing: StoredClosing = (input.kind === "message" && input.refusalAnswer) || {
+      outcome: "cancelled",
+    };
+    let refusal: RefusalRequest | undefined;
     const save = () => {
       this.#cancelIdle(live);
       live.timeline.beginTurn();
+      refusal = this.#writeRefusalClosed(live, refusalClosing, now);
+      firstSeq = live.timeline.seq + 1;
       this.#beginOwnedTurn(live, input);
       this.#store.clearDelay(next.id);
       this.#interrupted.delete(next.id);
@@ -7527,6 +7665,7 @@ export class Sessions implements ToolSessions {
       if (broughtBack) publishSchedules = this.#schedules?.unarchive([next.id]);
     };
     Timeline.commitAll(timelines, save, entry !== undefined);
+    if (refusal) this.#forgetRefusal(live, refusal, refusalClosing.outcome);
     live.record = next;
     publishSchedules?.();
     if (cut) {
@@ -7585,6 +7724,7 @@ export class Sessions implements ToolSessions {
         turn,
         ids([...(cutOff?.attachments ?? []), ...(missed?.attachments ?? []), ...input.attachments]),
       );
+      this.#options.attachments.hold(turn, answeredFiles(refusalClosing));
       if (adapter.id === "opencode" && next.reference === undefined && !next.copyOf) {
         if (this.#options.titleWriter?.())
           turn.firstTitle = { title: from.title ?? firstTitle(input.text) };
@@ -7676,8 +7816,11 @@ export class Sessions implements ToolSessions {
   }
 
   /** A stop or a failure holds the queue, but not a run that came afterwards for a fresh agent. */
-  #sendsWaiting({ record, queue }: Live): boolean {
-    return record.state === "done" || (queue.some(waitsFresh) && this.#store.isDelayed(record.id));
+  #sendsWaiting(live: Live): boolean {
+    return (
+      stateBehindRefusal(live) === "done" ||
+      (live.queue.some(waitsFresh) && this.#store.isDelayed(live.record.id))
+    );
   }
 
   #drainLater(live: Live, ms: number): void {
@@ -7812,7 +7955,7 @@ export class Sessions implements ToolSessions {
   }
 
   #worksStill(live: Live): boolean {
-    if (worksOrRuns(live) || openRequests(live).length) return true;
+    if (worksOrRuns(live) || hasAgentRequests(live)) return true;
     try {
       this.#checkSwitch(live.record.id, "anew");
       return false;
@@ -8090,6 +8233,7 @@ export class Sessions implements ToolSessions {
       this.#store.updateSession(next);
     });
     live.record = next;
+    turn.refused = undefined;
     if (entry.passing) this.#options.toldTurn?.(live.record.id);
     this.#changeQueue(live);
     this.#put(live);

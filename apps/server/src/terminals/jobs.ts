@@ -64,6 +64,12 @@ export function jobExit(job: Job) {
   return job.state === "exited" ? { code: job.code, signal: job.signal } : undefined;
 }
 
+/** Whether a job of the session still runs, or its end is still to be told to the agent. */
+export const awaitsJob = (db: DatabaseSync, session: string): boolean =>
+  db
+    .prepare("SELECT 1 FROM terminal_jobs WHERE session=? AND told=0 AND suppressed=0 LIMIT 1")
+    .get(session) !== undefined;
+
 export class TerminalJobs {
   #options: Options;
   #db: DatabaseSync;

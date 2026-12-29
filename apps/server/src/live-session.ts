@@ -1,6 +1,7 @@
 import type { NewsDelivery } from "./missions/link.ts";
 import type {
   Forwarded,
+  ItemContent,
   NamedThreads,
   QuoteLink,
   Result,
@@ -17,7 +18,7 @@ import type { GoBack } from "./pages/pages.ts";
 import { GivenSecrets } from "./given-secrets.ts";
 import { MethodError } from "./method-error.ts";
 import { TurnRecord } from "./record/turns.ts";
-import type { OpenRequest } from "./requests.ts";
+import type { OpenRequest, RefusalRequest, StoredClosing } from "./requests.ts";
 import type { QueuedEntry, SessionRecord } from "./session-store.ts";
 import { Timeline } from "./timeline.ts";
 import type { RequestFiles } from "./files-together.ts";
@@ -46,6 +47,8 @@ export type GivenInput =
       report?: string;
       key?: string;
       replacingDenial?: boolean;
+      /** What the person answered to the question about a refused step, which it closes. */
+      refusalAnswer?: StoredClosing;
       quotes?: QuoteLink[];
       /** The coordinator of a project passed on the words of the person. */
       forwarded?: Forwarded;
@@ -135,6 +138,8 @@ export interface Turn {
   /** The agent began it by itself. */
   own: boolean;
   suggestion?: string;
+  /** The last step that the agent's own check refused, until the agent goes on in another way. */
+  refused?: ItemContent;
   step: StepText;
   record: TurnRecord;
 }
@@ -154,6 +159,18 @@ export const scopesOf = (live: Live): RequestScope[] =>
 
 export const openRequests = (live: Live): OpenRequest[] =>
   scopesOf(live).flatMap(({ requests }) => [...requests.values()]);
+
+export const refusalRequest = (live: Live): RefusalRequest | undefined =>
+  [...(live.beside?.requests.values() ?? [])].find((request) => "refused" in request);
+
+export const hasAgentRequests = (live: Live): boolean =>
+  openRequests(live).some((request) => !("refused" in request));
+
+/** The state of the session without the question about a refused step, which holds nothing up. */
+export const stateBehindRefusal = (live: Live): SessionState =>
+  live.beside && refusalRequest(live) && !hasAgentRequests(live)
+    ? live.beside.state
+    : live.record.state;
 
 /** Whether its turn only waits for answers to questions, and nothing else is at work or queued. */
 export const onlyAsks = ({ turn, replacement, beside, queue, timeline }: Live): boolean =>

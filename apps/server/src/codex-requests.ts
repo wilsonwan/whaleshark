@@ -64,6 +64,7 @@ export class CodexRequests {
   #settled = new Map<RpcId, string | null>();
   #children = new Map<string, string | undefined>();
   #edits = new Map<string, { edit: Edit | null; bytes: number }>();
+  #steps = new Set<string>();
   #bytes = 0;
   #thread?: string;
   #turn?: string;
@@ -86,6 +87,7 @@ export class CodexRequests {
     this.#pending.clear();
     this.#children.clear();
     this.#edits.clear();
+    this.#steps.clear();
     this.#bytes = 0;
   }
 
@@ -106,6 +108,11 @@ export class CodexRequests {
 
   active(thread: string, turn: string): boolean {
     return (thread === this.#thread ? this.#turn : this.#children.get(thread)) === turn;
+  }
+
+  /** Whether Codex left a step of this turn's conversation to Whaleshark, so its own check did not. */
+  handled(item: string): boolean {
+    return this.#steps.has(item);
   }
 
   get retainedBytes() {
@@ -332,7 +339,7 @@ export class CodexRequests {
     } else if (!current || !validId(params.itemId)) {
       this.#remove(id, call);
       return this.#send(id);
-    }
+    } else if (!child) this.#steps.add(params.itemId);
     const editKey = method === editApproval ? thread + ":" + params.itemId : undefined;
     const edit = editKey ? this.#edits.get(editKey)?.edit : undefined;
     const prompt = secret ? undefined : codexPrompt(method, params, child, this.#sink.clean, edit);
