@@ -6,5 +6,6 @@ export { SidebarMissions, useMissionsNeedPerson } from "./SidebarMissions";
 export { MissionsPage } from "./MissionsPage";
 export { MissionView } from "./MissionView";
 export { ProjectPane } from "./ProjectPane";
+export type { DrawThread } from "./ThreadPane";
 export { useHasMission, useWaitsInMission } from "./use";
 export { AgentLine, agentIn, unable, useStartingAgent } from "./AgentLine";

@@ -36,10 +36,11 @@ import {
   useSource,
   useFromSource,
 } from "../sessions";
-import { PageHeader, showToolsTab } from "../shell";
+import { PageHeader, showToolsTab, type ToolTab } from "../shell";
 import {
   subagentEntries,
   type SubagentEntry,
+  showTask,
   type SubagentState,
   useSubagents,
 } from "../subagents";
@@ -55,6 +56,7 @@ import { Branch } from "./Branch";
 import { Line, LineButton } from "./Line";
 import { latestPlan, type Plan } from "./plan";
 import { openSteps, ToDo } from "./ToDo";
+import { useShowBeside } from "./show-beside";
 
 const name = "Session summary";
 /** How many rows a list on the card shows before it says how many more there are. */
@@ -109,11 +111,17 @@ function StartedBySession({ session }: { session: Session }) {
   );
 }
 
-function Changes({ totals }: { totals: { added: number; removed: number } | null }) {
+function Changes({
+  totals,
+  onClick,
+}: {
+  totals: { added: number; removed: number } | null;
+  onClick: () => void;
+}) {
   return (
     <LineButton
       icon={<FileDiff />}
-      onClick={() => showToolsTab("changes")}
+      onClick={onClick}
       end={
         totals && (
           <span className="flex gap-1.5">
@@ -154,7 +162,15 @@ const subagentIcons: Record<SubagentState, (says: string) => ReactNode> = {
   stopped: () => <Square aria-hidden data-state="stopped" className="size-3!" />,
 };
 
-function Subagents({ entries, counted }: { entries: readonly SubagentEntry[]; counted: boolean }) {
+function Subagents({
+  entries,
+  counted,
+  showAll,
+}: {
+  entries: readonly SubagentEntry[];
+  counted: boolean;
+  showAll: () => void;
+}) {
   return (
     <>
       <SectionHeading level={3} className="px-2">
@@ -171,12 +187,12 @@ function Subagents({ entries, counted }: { entries: readonly SubagentEntry[]; co
           <bdi>{name}</bdi>
         </LineButton>
       ))}
-      <More all={entries.length} counted={counted} onClick={() => showToolsTab("subagents")} />
+      <More all={entries.length} counted={counted} onClick={showAll} />
     </>
   );
 }
 
-function Links({ items }: { items: readonly LinkedItem[] }) {
+function Links({ items, show }: { items: readonly LinkedItem[]; show: () => void }) {
   return (
     <>
       <SectionHeading level={3} className="px-2">
@@ -192,13 +208,13 @@ function Links({ items }: { items: readonly LinkedItem[] }) {
             end={`#${item.number}`}
             title={item.title}
             aria-label={`${kind} #${item.number}, ${item.state}${item.title && ", " + item.title}`}
-            onClick={() => showToolsTab("pull-request")}
+            onClick={show}
           >
             <Revealed text={item.title || kind} />
           </LineButton>
         );
       })}
-      <More all={items.length} onClick={() => showToolsTab("pull-request")} />
+      <More all={items.length} onClick={show} />
     </>
   );
 }
@@ -249,6 +265,7 @@ function Group({ children }: { children: ReactNode }) {
 function useFacts(session: Session) {
   const source = useSource();
   const subagents = useSubagents(session);
+  const showBeside = useShowBeside(session);
   const capabilities = useCapabilities(source, session.agent);
   const plan: Plan | null = session.plan
     ? { kind: "steps", steps: session.plan }
@@ -257,7 +274,7 @@ function useFacts(session: Session) {
     plan: plan?.kind === "steps" && plan.steps.length === 0 ? null : plan,
     totals: useEditTotals(subagents.items),
     whole: !subagents.hasOlder,
-    subagents: subagentEntries(subagents, source),
+    subagents: subagentEntries(subagents, source, (id) => showBeside(() => showTask(id))),
     links: useLinkedItems(session),
     limit: useTightestLimit(session),
     contextLow:
@@ -281,6 +298,8 @@ function Content({
   const withoutFolder = useFromSource((state) => isWithoutFolder(state, session.project));
   const working = openSteps(plan);
   const desktop = useSessionDesktop(session);
+  const showBeside = useShowBeside(session);
+  const showTab = (tab: ToolTab) => showBeside(() => showToolsTab(tab));
   return (
     <>
       {plan && working && (
@@ -296,7 +315,7 @@ function Content({
             onClick={() => {
               close();
               chooseDesktopHere(session);
-              showToolsTab("device");
+              showTab("device");
             }}
             end={desktop.use?.person ? "In use" : "Watch"}
           >
@@ -304,7 +323,9 @@ function Content({
           </LineButton>
         )}
         {!withoutFolder && <Branch session={session} />}
-        {!withoutFolder && totals && <Changes totals={whole ? totals : null} />}
+        {!withoutFolder && totals && (
+          <Changes totals={whole ? totals : null} onClick={() => showTab("changes")} />
+        )}
         {session.webhook && <Line icon={<Webhook />}>Started by a webhook</Line>}
         {session.schedule && <StartedByAutomation id={session.schedule} />}
         <StartedBySession session={session} />
@@ -312,12 +333,12 @@ function Content({
       </Group>
       {!withoutFolder && links.length > 0 && (
         <Group>
-          <Links items={links} />
+          <Links items={links} show={() => showTab("pull-request")} />
         </Group>
       )}
       {subagents.length > 0 && (
         <Group>
-          <Subagents entries={subagents} counted={whole} />
+          <Subagents entries={subagents} counted={whole} showAll={() => showTab("subagents")} />
         </Group>
       )}
       <Group>

@@ -1,6 +1,6 @@
 import { Tabs as BaseTabs } from "@base-ui/react/tabs";
 import { ChevronsRight, X } from "lucide-react";
-import { useRef, useState, type HTMLAttributes, type ReactNode } from "react";
+import { Activity, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
 import { cx, disabledLook, inlineIcon } from "./classes";
 import { IconButton } from "./IconButton";
 import { Menu, MenuItem } from "./Menu";
@@ -18,6 +18,8 @@ export interface TabItem<Value extends string> {
   close?: { label: string; onClose: () => void };
   /** Shown on hover. */
   title?: string;
+  /** Whether what the panel holds is kept, hidden, while another tab is chosen. It may change. */
+  isKept?: boolean;
   /** Drag and drop handlers for the tab. */
   drag?: Pick<
     HTMLAttributes<HTMLElement>,
@@ -30,6 +32,8 @@ export interface TabsProps<Value extends string> {
   value?: Value;
   defaultValue?: Value;
   onValueChange?: (value: Value) => void;
+  /** Called for a press on the tab that is chosen already. */
+  onChosenPress?: (value: Value) => void;
   "aria-label"?: string;
   className?: string;
   /** Shown after the tabs. */
@@ -57,6 +61,7 @@ export function Tabs<Value extends string>({
   value,
   defaultValue,
   onValueChange,
+  onChosenPress,
   className,
   end,
   segmented = false,
@@ -101,6 +106,9 @@ export function Tabs<Value extends string>({
               {...tab.drag}
               value={tab.value}
               disabled={tab.disabled}
+              onClick={() => {
+                if (tab.value === selected) onChosenPress?.(tab.value);
+              }}
               className={cx(
                 "inline-flex max-w-60 min-w-0 items-center gap-1.5 rounded-full",
                 tab.close ? "ps-3 pe-8" : "px-3",
@@ -187,8 +195,17 @@ export function Tabs<Value extends string>({
       )}
       {tabs.map((tab) =>
         tab.panel === undefined ? null : (
-          <BaseTabs.Panel key={tab.value} value={tab.value} className="min-w-0 text-ui">
-            {tab.panel}
+          <BaseTabs.Panel
+            key={tab.value}
+            value={tab.value}
+            keepMounted={tab.isKept ?? false}
+            className="min-w-0 text-ui"
+          >
+            {tab.isKept !== undefined ? (
+              <Activity mode={tab.value === selected ? "visible" : "hidden"}>{tab.panel}</Activity>
+            ) : (
+              tab.panel
+            )}
           </BaseTabs.Panel>
         ),
       )}

@@ -1,9 +1,8 @@
 import { ChevronRight, Plus } from "lucide-react";
 import { useState } from "react";
 import { counted } from "../links";
-import { showView } from "../history";
 import { newMachine } from "../new-session";
-import { useSourceState } from "../sessions";
+import { openMission, useSourceState } from "../sessions";
 import { PageHeader } from "../shell";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
@@ -116,7 +115,7 @@ function MissionLine({
           <span className="text-small text-highlight-icon">{data.needsYou} for you</span>
         )
       }
-      onClick={() => showView({ kind: "mission", machine: mission.machine, id })}
+      onClick={() => openMission(mission.machine, id)}
     />
   );
 }

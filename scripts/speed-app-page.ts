@@ -35,18 +35,20 @@ export async function placeOf({ selector, words }: { selector: string; words: st
 }
 
 /**
- * Waits for the next press, and then until the message with the number `last` is on the screen with
- * at least `rows` rows of the project pane. `timed` then gives the milliseconds from the press
+ * Waits for the next press, and then until the message with the number `last` is on the screen in
+ * a conversation of the element `inside`, with at least `rows` rows of the project pane. `timed` then gives the milliseconds from the press
  * until the frame with all of it was drawn.
  */
-export function timePress({ last, rows }: { last: number; rows: number }) {
+export function timePress({ last, rows, inside }: { last: number; rows: number; inside: string }) {
   const isOnScreen = (element: Element | null | undefined) => {
     if (!element) return false;
     const { top, bottom, width, height } = element.getBoundingClientRect();
     return width > 0 && height > 0 && bottom > 0 && top < innerHeight;
   };
   const isThere = () =>
-    isOnScreen(document.querySelector(`[aria-label="Conversation"] [data-seq="${last}"]`)) &&
+    isOnScreen(
+      document.querySelector(`${inside} [aria-label="Conversation"] [data-seq="${last}"]`),
+    ) &&
     (rows === 0 || document.querySelectorAll(`aside[aria-label="Project pane"] li`).length >= rows);
   (window as Watched).timed = new Promise((resolve, reject) => {
     addEventListener(

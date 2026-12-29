@@ -1,17 +1,20 @@
 import { Copy, Files, Folder, GitBranch } from "lucide-react";
 import { useRef, useState } from "react";
 import { PathText, plainText, useSessionFolderStatus } from "../git";
-import { showToolsTab } from "../shell";
+import { showToolsTab, useToolsPaneBeside } from "../shell";
 import type { Session } from "../sessions";
 import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
 import { WorktreeItems } from "../worktrees";
 import { LineButton } from "./Line";
+import { useShowBeside } from "./show-beside";
 
 /** The branch a session works on. Press it for its folder and what can be done with it. */
 export function Branch({ session }: { session: Session }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const { folder, branch, worktree } = useSessionFolderStatus(session);
   const [copied, setCopied] = useState(false);
+  const isPage = useToolsPaneBeside();
+  const showBeside = useShowBeside(session);
   if (!branch && !folder) return null;
   return (
     <Menu
@@ -48,11 +51,15 @@ export function Branch({ session }: { session: Session }) {
       >
         {copied ? "Copied" : "Copy path"}
       </MenuItem>
-      <MenuItem icon={<Files />} onClick={() => showToolsTab("files")}>
+      <MenuItem icon={<Files />} onClick={() => showBeside(() => showToolsTab("files"))}>
         Show files
       </MenuItem>
-      <MenuSeparator />
-      <WorktreeItems session={session} invoker={() => trigger.current} />
+      {isPage && (
+        <>
+          <MenuSeparator />
+          <WorktreeItems session={session} invoker={() => trigger.current} />
+        </>
+      )}
     </Menu>
   );
 }

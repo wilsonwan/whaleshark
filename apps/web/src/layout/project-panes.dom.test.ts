@@ -113,3 +113,20 @@ test.each(["{", "null", '"0.5"', "0", "1", "1.5", "[0.5]"])(
     expect(projectPaneShare()).toBe(0.4);
   },
 );
+
+test("a closed pane forgets its thread when the app ends, and an open one keeps it", () => {
+  changeProjectPane(project, { open: false, thread: "laptop" });
+  changeProjectPane("other", { thread: "laptop" });
+  expect(projectPaneOf(project).thread).toBe("laptop");
+  resetProjectPanes();
+  expect(projectPaneOf(project)).toEqual({ ...initial, open: false });
+  expect(projectPaneOf("other")).toEqual({ ...initial, thread: "laptop" });
+  changeProjectPane(project, { open: true });
+  resetProjectPanes();
+  expect(projectPaneOf(project)).toEqual(initial);
+});
+
+test("a thread of a wrong type counts as missing, and only that", () => {
+  store({ [project]: { open: true, tab: "rules", thread: 7 } });
+  expect(projectPaneOf(project)).toEqual({ ...initial, tab: "rules" });
+});

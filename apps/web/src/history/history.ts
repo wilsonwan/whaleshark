@@ -11,7 +11,13 @@ export type View =
   | { kind: "webhooks"; machine: string; id?: string }
   | { kind: "schedules"; machine: string; id?: string }
   | { kind: "missions" }
-  | { kind: "mission"; machine: string; id: string }
+  | {
+      kind: "mission";
+      machine: string;
+      id: string;
+      /** The open thread: the id of its part. Without one the pane of the project shows its list. */
+      thread?: string;
+    }
   | {
       kind: "new";
       /** Whether the session is asked for an automation. */
@@ -30,6 +36,7 @@ export type View =
     };
 
 export type ProjectView = Extract<View, { kind: "project" }>;
+export type MissionPlace = Extract<View, { kind: "mission" }>;
 
 export interface ViewHistory {
   views: readonly View[];
@@ -41,11 +48,18 @@ export const historyLimit = 50;
 
 const newView: View = { kind: "new" };
 
-export function sameView(a: View, b: View) {
+/** Whether two views show the same page, whichever thread is open beside the chat of a project. */
+export function samePage(a: View, b: View) {
+  return a.kind === "mission"
+    ? b.kind === "mission" && a.machine === b.machine && a.id === b.id
+    : sameView(a, b);
+}
+
+export function sameView(a: View, b: View): boolean {
   if (a.kind === "settings") return b.kind === "settings";
   if (a.kind === "usage") return b.kind === "usage";
   if (a.kind === "missions") return b.kind === "missions";
-  if (a.kind === "mission") return b.kind === "mission" && a.machine === b.machine && a.id === b.id;
+  if (a.kind === "mission") return b.kind === "mission" && samePage(a, b) && a.thread === b.thread;
   if (a.kind === "start") return b.kind === "start";
   if (a.kind === "coming-soon") return b.kind === "coming-soon" && a.feature === b.feature;
   if (a.kind === "forge")
@@ -102,10 +116,60 @@ export function withBack(history: ViewHistory): ViewHistory {
   return history.index > 0 ? { ...history, index: history.index - 1 } : history;
 }
 
-function withForward(history: ViewHistory): ViewHistory {
+export function withForward(history: ViewHistory): ViewHistory {
   return history.index < history.views.length - 1
     ? { ...history, index: history.index + 1 }
     : history;
+}
+
+/** The place of a project with its list instead of a thread. */
+export const withList = ({ machine, id }: MissionPlace): MissionPlace => ({
+  kind: "mission",
+  machine,
+  id,
+});
+
+/** Shows a project with one of its threads. It takes the place of another thread of the project. */
+export function withThread(history: ViewHistory, place: MissionPlace): ViewHistory {
+  const now = currentView(history);
+  if (sameView(now, place)) return history;
+  if (now.kind !== "mission" || !now.thread || !samePage(now, place))
+    return withView(history, place);
+  return { ...history, views: [...history.views.slice(0, history.index), place] };
+}
+
+/** Leaves the open thread for the list: back to it when that is the view before. */
+export function withoutThread(history: ViewHistory): ViewHistory {
+  const now = currentView(history);
+  if (now.kind !== "mission" || !now.thread) return history;
+  const list = withList(now);
+  const before = history.views[history.index - 1];
+  return before && sameView(before, list)
+    ? withBack(history)
+    : rewritten(history, (view, isShown) => (isShown ? list : view));
+}
+
+/** Drops a thread that its project no longer has, wherever it was open. */
+export function withoutGoneThread(history: ViewHistory, gone: MissionPlace): ViewHistory {
+  return history.views.some((view) => sameView(view, gone))
+    ? rewritten(history, (view) => (sameView(view, gone) ? withList(gone) : view))
+    : history;
+}
+
+/** Changes or drops views. Neighbours that become the same are merged into one. */
+function rewritten(
+  history: ViewHistory,
+  change: (view: View, isShown: boolean) => View | null,
+): ViewHistory {
+  const views: View[] = [];
+  let index = 0;
+  history.views.forEach((view, position) => {
+    const isShown = position === history.index;
+    const kept = change(view, isShown);
+    if (kept && !(views.length > 0 && sameView(views.at(-1)!, kept))) views.push(kept);
+    if (isShown) index = views.length - 1;
+  });
+  return { views, index };
 }
 
 /**
@@ -122,15 +186,7 @@ export function withoutMissing(
       ? keep(view)
       : view.kind !== "session" || exists(view.id);
   if (history.views.every(valid)) return history;
-  const views: View[] = [];
-  let index = 0;
-  history.views.forEach((view, position) => {
-    const current = position === history.index;
-    const kept = valid(view) ? view : current ? newView : null;
-    if (kept && !(views.length > 0 && sameView(views.at(-1)!, kept))) views.push(kept);
-    if (current) index = views.length - 1;
-  });
-  return { views, index };
+  return rewritten(history, (view, isShown) => (valid(view) ? view : isShown ? newView : null));
 }
 
 /** Shows the view that Getting started lies over, and leaves no way back to Getting started. */
@@ -143,7 +199,11 @@ export function withoutStart(history: ViewHistory): ViewHistory {
 }
 
 let visit = 0;
+/** Changes with every new page. Another thread beside the chat of a project is none. */
 export const viewVisit = () => visit;
+let place = 0;
+/** Changes with every new view, also with every thread. */
+export const placeVisit = () => place;
 let history: ViewHistory = initialHistory;
 const listeners = new Set<() => void>();
 
@@ -168,14 +228,19 @@ function publish(
   if (!sameView(currentView(history), currentView(next))) {
     const guard = Array.from(guards).findLast((ask) => !approved.includes(ask));
     if (guard) {
-      const before = visit;
+      const before = place;
       return guard(() => {
-        if (visit !== before || !guards.has(guard)) return;
+        if (place !== before || !guards.has(guard)) return;
         publish(change, shown, [...approved, guard]);
       });
     }
   }
-  if (currentView(history) !== currentView(next)) visit++;
+  const left = currentView(history);
+  const entered = currentView(next);
+  if (left !== entered) {
+    place++;
+    if (left.kind !== "mission" || !samePage(left, entered)) visit++;
+  }
   history = next;
   shown?.();
   for (const listener of listeners) listener();
@@ -232,12 +297,41 @@ export function canGoForward() {
   return history.index < history.views.length - 1;
 }
 
+export function openThreadView(place: MissionPlace, shown?: () => void) {
+  show((current) => withThread(current, place), shown);
+}
+
+/** Shows the list of the project on the page in place of its open thread. */
+export function leaveThreadView(shown?: () => void) {
+  show(withoutThread, shown);
+}
+
+export function dropThread(gone: MissionPlace) {
+  publish((current) => withoutGoneThread(current, gone));
+}
+
+type Move = (left: View, entered: View) => void;
+let moved: Move | null = null;
+
+/** Calls back before a view shows that Back or Forward leads to, unless it only lay under Settings. */
+export function onHistoryMove(listener: Move) {
+  moved = listener;
+}
+
+function move(change: (history: ViewHistory) => ViewHistory) {
+  const left = workingView(history);
+  publish(change, () => {
+    const entered = workingView(history);
+    if (entered !== left) moved?.(left, entered);
+  });
+}
+
 export function goBack() {
-  publish(withBack);
+  move(withBack);
 }
 
 export function goForward() {
-  publish(withForward);
+  move(withForward);
 }
 
 export function dropMissingViews(

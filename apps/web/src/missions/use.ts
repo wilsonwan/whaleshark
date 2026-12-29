@@ -189,10 +189,11 @@ export function useHasMission(id: string | null): boolean {
 }
 
 /**
- * What waits in a mission: how much for the person, and whether something is new. In an archived
- * mission nothing is, because nothing there can be marked as seen.
+ * What waits in a mission: how much for the person, and whether something is new, besides in the
+ * session that is `open`. In an archived mission nothing is new, because nothing there can be
+ * marked as seen.
  */
-export function useWaitsInMission(machine: string, id: string) {
+export function useWaitsInMission(machine: string, id: string, open?: string) {
   const shown = useMission(id);
   const away = useWaitingAwayOf(machine, id);
   const whole = useWhole(machine);
@@ -201,8 +202,10 @@ export function useWaitsInMission(machine: string, id: string) {
   const parts = shown?.detail?.parts;
   const hasUnread = useMemo(() => {
     const threads = new Set(parts?.flatMap(({ session }) => (session ? [whole(session)] : [])));
-    return !!sessions?.some((row) => row.unread && row.archivedAt === null && threads.has(row.id));
-  }, [parts, sessions, whole]);
+    return !!sessions?.some(
+      (row) => row.unread && row.id !== open && row.archivedAt === null && threads.has(row.id),
+    );
+  }, [parts, sessions, whole, open]);
   return {
     forPerson: (data?.needsYou ?? 0) + away.length,
     hasNews: data?.archivedAt === null && (hasUnread || data.newDecisions > 0),

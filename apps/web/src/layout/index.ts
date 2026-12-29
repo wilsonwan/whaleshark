@@ -7,17 +7,22 @@ export {
   useLayout,
 } from "./layout";
 export {
+  areThreadsShown,
   changeProjectPane,
   changeProjectPaneShare,
   coverChat,
+  coversChat,
   projectOnPage,
+  projectPaneOf,
   resetProjectPanes,
+  showThreads,
   toggleProjectPane,
   uncoverChat,
   useProjectPane,
   type ProjectPaneChoice,
 } from "./project-panes";
 export {
+  pageCovered,
   sessionCovered,
   setToolsWide,
   useFullScreenDialog,

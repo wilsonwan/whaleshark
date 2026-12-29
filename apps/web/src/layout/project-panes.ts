@@ -12,11 +12,14 @@ export interface ProjectPaneChoice {
   tab: string;
   /** The tabs that were opened by hand. */
   added: readonly string[];
+  /** The open thread. Without one the pane shows the list. */
+  thread?: string | undefined;
 }
 
+const threadsTab = "threads";
 const initial: ProjectPaneChoice = Object.freeze({
   open: true,
-  tab: "threads",
+  tab: threadsTab,
   added: [],
 });
 const initialShare = 0.4;
@@ -45,13 +48,14 @@ function storedShare(): number {
 }
 
 function choiceIn(entry: unknown): ProjectPaneChoice {
-  const { open, tab, added } = isRecord(entry) ? entry : {};
+  const { open, tab, added, thread } = isRecord(entry) ? entry : {};
   return {
     open: typeof open === "boolean" ? open : initial.open,
     tab: typeof tab === "string" ? tab : initial.tab,
     added: Array.isArray(added)
       ? added.filter((name): name is string => typeof name === "string")
       : initial.added,
+    ...(typeof thread === "string" && { thread }),
   };
 }
 
@@ -75,10 +79,16 @@ function subscribe(listener: () => void) {
   };
 }
 
+/** The pane of a project. One that was closed when the app ended no longer has its thread. */
 export function projectPaneOf(project: string): ProjectPaneChoice {
-  const choice = known.get(project) ?? choiceIn(storedEntries()[project]);
-  known.set(project, choice);
-  return choice;
+  const kept = known.get(project);
+  if (kept) return kept;
+  const { thread, ...choice } = choiceIn(storedEntries()[project]);
+  const isForgotten = thread !== undefined && !choice.open;
+  if (isForgotten) unsaved.set(project, { ...unsaved.get(project), thread: undefined });
+  const read = isForgotten || thread === undefined ? choice : { ...choice, thread };
+  known.set(project, read);
+  return read;
 }
 
 function save() {
@@ -138,7 +148,21 @@ export function uncoverChat() {
 
 const covers = (project: string) => covered?.project === project && covered.narrow === isNarrow();
 
+/** Whether the pane of a project stands in the place of its chat. */
+export const coversChat = covers;
+
 const isOpen = (project: string) => (isNarrow() ? covers(project) : projectPaneOf(project).open);
+
+/** Whether the threads of the project on the page are on the screen. */
+export const areThreadsShown = (project: string) =>
+  isOpen(project) && projectPaneOf(project).tab === threadsTab;
+
+/** Puts the threads of a project on the screen, in a narrow window in the place of its chat. */
+export function showThreads(project: string) {
+  const { open, tab } = projectPaneOf(project);
+  if (!open || tab !== threadsTab) changeProjectPane(project, { open: true, tab: threadsTab });
+  if (isNarrow()) coverChat(project);
+}
 
 function close(project: string) {
   if (!isNarrow()) changeProjectPane(project, { open: false });
@@ -178,7 +202,12 @@ export function useProjectPane(project: string | null, onPage: boolean) {
       setProjectAtSide(null);
     };
   }, [shown]);
-  useLayoutEffect(() => uncoverChat, [project, narrow]);
+  useLayoutEffect(
+    () => () => {
+      if (covered?.project === project && covered.narrow === narrow) uncoverChat();
+    },
+    [project, narrow],
+  );
   const read = project === null ? none : () => projectPaneOf(project);
   const choice = useSyncExternalStore(subscribe, read, read);
   const share = useSyncExternalStore(subscribe, projectPaneShare, projectPaneShare);

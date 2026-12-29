@@ -80,8 +80,9 @@ Escape.
 
 A narrow window shows either the chat or the pane. The same button changes between them.
 
-The pane is equally wide in every project. Each project keeps for itself whether its pane is open and
-which tab you used. All of this stays on this device.
+The pane is equally wide in every project. Each project keeps for itself whether its pane is open,
+which tab you used and which thread was open. All of this stays on this device. A project whose pane
+was closed when the app ended opens with its list of threads.
 
 ### Threads
 
@@ -103,8 +104,19 @@ are, in this order:
 Groups without a thread are left out. Press a heading to fold or unfold a group. **Resolved** and
 **Archived** are folded at first.
 
-Press a thread to open its session. You can write there too, and **Go back** leads to the project.
 A blue dot means that there is something you have not read.
+
+Press a thread to open it in the pane, beside the chat. You can read and write in both. The arrow
+**Back to the threads**, or another press on **Threads**, leads to the list. Ctrl+Alt+J moves the
+cursor between the message boxes of the chat and the thread, and shows what is hidden.
+
+Press **Open as a page** to see the session of the thread with its files, changes, terminal and
+browser. In a narrow pane this is in the **Thread menu**. **Go back** leads to the project with the
+thread still open, and so does the name of the project beside the title.
+
+In a narrow window the thread shows in the place of the chat. A mark on the arrow says that something
+else waits for you in the list, or is new there. **Show the chat** changes to the chat and leaves the
+thread open behind it.
 
 Type in **Search threads** to find one by its name. With the button beside it you can group the
 threads by date or not at all, sort them by their last activity, and leave out the resolved or

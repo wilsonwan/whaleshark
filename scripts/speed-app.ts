@@ -35,9 +35,12 @@ const settleMs = 1000;
 const quietMs = 10_000;
 
 const projectRow = 'nav[aria-label="Projects"] button';
-const threadRow = 'aside[aria-label="Project pane"] button[data-thread]';
+const pane = 'aside[aria-label="Project pane"]';
+const threadRow = `${pane} button[data-thread]`;
+const threadArrow = `${pane} [aria-label^="Back to the threads"]`;
 const otherRow = "button";
-const field = 'body:has(aside[aria-label="Project pane"]) main textarea[aria-label="Message"]';
+const chatField = `body:has(${pane}) main textarea[aria-label="Message"]`;
+const threadField = `${pane} textarea[aria-label="Reply in the thread"]`;
 
 /** What changed or was read in the seconds without a key, by its name. */
 export type Touched = Readonly<Record<string, number>>;
@@ -214,30 +217,44 @@ export async function playApp(checkout: string, project: LargeProject): Promise<
         mobile: false,
       });
 
+    const press = async (selector: string, words = "") =>
+      page.press(await page.run(placeOf, { selector, words }));
     const open = async (selector: string, words: string, last: number, rows = 0) => {
       const place = await page.run(placeOf, { selector, words });
-      await page.run(timePress, { last, rows });
+      await page.run(timePress, { last, rows, inside: selector === threadRow ? pane : "main" });
       await page.press(place);
       return page.run(timed, undefined);
     };
     const { parts, chat, partItems } = project.size;
     const rows = 2 + parts.working + parts.checking + parts.next;
     const openProject = () => open(projectRow, project.title, chat, rows);
+    const openThread = (index: number) =>
+      open(threadRow, project.titles.working[index]!, partItems);
+    const typeIn = async (field: string) => {
+      await press(field);
+      const keys: number[] = [];
+      for (const letter of letters) {
+        const next = performance.now() + letterEveryMs;
+        await page.run(timeKey, { field });
+        await page.type(letter);
+        keys.push(await page.run(timed, undefined));
+        await sleep(Math.max(0, next - performance.now()));
+      }
+      return median(keys);
+    };
     const first = await openProject();
     const again: number[] = [];
     const part: number[] = [];
     for (let time = 0; time < timesOpened; time++) {
       await open(otherRow, project.others[time]!, 2);
       again.push(await openProject());
-      part.push(await open(threadRow, project.titles.working[time]!, partItems));
+      part.push(await openThread(time));
+      await press(threadArrow);
     }
 
     await makeBusy(computer, project);
-    for (const [selector, words] of [
-      [projectRow, project.title],
-      [field, ""],
-    ] as const)
-      await page.press(await page.run(placeOf, { selector, words }));
+    await press(projectRow, project.title);
+    await press(chatField);
     await sleep(settleMs);
     await page.run(watchChanges, undefined);
     const before = await busySeconds(page);
@@ -246,14 +263,10 @@ export async function playApp(checkout: string, project: LargeProject): Promise<
     const work = ((await busySeconds(page)) - before) * 1000;
     const to = Date.now();
     const { messages, rows: changed } = await page.run(touched, undefined);
-    const keys: number[] = [];
-    for (const letter of letters) {
-      const next = performance.now() + letterEveryMs;
-      await page.run(timeKey, { field });
-      await page.type(letter);
-      keys.push(await page.run(timed, undefined));
-      await sleep(Math.max(0, next - performance.now()));
-    }
+    const chatKey = await typeIn(chatField);
+    await openThread(0);
+    const threadKey = await typeIn(threadField);
+    const besideKey = await typeIn(chatField);
     await app.stop();
     await stopServer(server);
     return {
@@ -261,7 +274,9 @@ export async function playApp(checkout: string, project: LargeProject): Promise<
         "open the project, first time": first,
         "open the project again": median(again),
         "open a part": median(part),
-        "a key in the message box, while 16 work": median(keys),
+        "a key in the message box, while 16 work": chatKey,
+        "a key in the message box of the thread, while 16 work": threadKey,
+        "a key in the message box beside a thread, while 16 work": besideKey,
         "work of the page in 10 busy seconds": work,
       },
       touched: {

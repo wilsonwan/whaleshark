@@ -8,7 +8,13 @@ import {
   type FocusEvent,
   type KeyboardEvent,
 } from "react";
-import { sinceText, useMinuteClock } from "../sessions";
+import {
+  isFocusUnmoved,
+  sinceText,
+  useMinuteClock,
+  useWantedThreadFocus,
+  wantThreadFocus,
+} from "../sessions";
 import { cx } from "../ui/classes";
 import { Input } from "../ui/Input";
 import { groupNames, groupThreads, namedLike, type ThreadGroup } from "./thread-groups";
@@ -51,6 +57,25 @@ export function ThreadList({
       ? null
       : list.current?.querySelector<HTMLElement>(`[${rowAttribute}="${CSS.escape(id)}"]`);
 
+  const nearestTo = (id: string) => {
+    const group = groups.find((one) => one.threads.some((thread) => thread.id === id));
+    const heading =
+      group && list.current?.querySelector<HTMLElement>(`[data-group="${group.key}"]`);
+    return rowElement(id) ?? heading ?? field.current;
+  };
+
+  const wanted = useWantedThreadFocus();
+  useLayoutEffect(() => {
+    if (wanted?.on !== "list") return;
+    const nearest = isFocusUnmoved(wanted) ? nearestTo(wanted.thread) : null;
+    wantThreadFocus(null);
+    if (!nearest) return;
+    nearest.focus();
+    requestAnimationFrame(() => {
+      if (document.activeElement === nearest) nearest.scrollIntoView?.({ block: "nearest" });
+    });
+  });
+
   useLayoutEffect(() => {
     const id = focused.current;
     if (id === undefined) return;
@@ -58,10 +83,7 @@ export function ThreadList({
     if (row && row === document.activeElement) return;
     focused.current = undefined;
     if (document.activeElement !== document.body) return;
-    const group = groups.find((one) => one.threads.some((thread) => thread.id === id));
-    const heading =
-      group && list.current?.querySelector<HTMLElement>(`[data-group="${group.key}"]`);
-    (row ?? heading ?? field.current)?.focus();
+    nearestTo(id)?.focus();
   });
 
   if (!threads.length)

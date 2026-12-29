@@ -3,7 +3,7 @@ import { setRestarting } from "../update";
 import type { DesktopWindow } from "../desktop";
 import { finishOngoing, forgetOngoing, startOngoing, type DictationSource } from "../dictation";
 import { currentView, getHistory, showView } from "../history";
-import { showSession, type SessionSource } from "../sessions";
+import { showSession, shownAs, type SessionSource } from "../sessions";
 import {
   closeOverlaysTo,
   getOverlays,
@@ -103,8 +103,10 @@ function goBack({ draft, session, sessions }: Entry) {
   openers.get(draft)?.();
   if (session === newSessionKey) showView({ kind: "new" });
   else showSession(sessions, session);
-  const view = currentView(getHistory());
-  const there = view.kind === "session" ? view.id === session : view.kind === "new" && !session;
+  const there =
+    session === newSessionKey
+      ? currentView(getHistory()).kind === "new"
+      : shownAs(sessions, session) !== undefined;
   if (!there) return;
   setToolsWide(false);
   wanted = draft;

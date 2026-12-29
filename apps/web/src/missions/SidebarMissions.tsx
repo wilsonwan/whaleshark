@@ -2,7 +2,7 @@ import { Button } from "@base-ui/react/button";
 import { Waypoints } from "lucide-react";
 import type { ReactNode } from "react";
 import { showView, type View } from "../history";
-import { Dot, families, ownerOf, useSourceState } from "../sessions";
+import { Dot, families, openMission, ownerOf, useSourceState } from "../sessions";
 import { cx, openInSidebar } from "../ui/classes";
 import { MissionIcon } from "./Icon";
 import { useMissions } from "./use";
@@ -42,7 +42,7 @@ export function SidebarMissions({ view }: { view: View }) {
           key={`${machine}/${id}`}
           open={shown === `${machine}/${id}`}
           says={data.needsYou ? "Needs you" : undefined}
-          onOpen={() => showView({ kind: "mission", machine, id })}
+          onOpen={() => openMission(machine, id)}
         >
           <MissionIcon icon={data.icon} />
           <span className="min-w-0 truncate">{data.title}</span>

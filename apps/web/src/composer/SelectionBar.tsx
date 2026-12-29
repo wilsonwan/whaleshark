@@ -14,11 +14,12 @@ export function useWordActions(session: Session) {
   const source = useSource();
   const ask = useAsk(session);
   const capabilities = useCapabilities(source, session.agent);
-  const beside = useToolsPaneBeside();
+  const hasToolsPane = useToolsPaneBeside();
+  const hasPage = hasToolsPane || session.mission?.part !== undefined;
   return {
     ask,
     askAside:
-      ask && beside && canHaveSideChat(session, capabilities)
+      ask && hasPage && canHaveSideChat(session, capabilities)
         ? (excerpt: Excerpt) => askInSideChat(source, session, excerpt)
         : undefined,
   };

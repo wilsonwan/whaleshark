@@ -7,10 +7,10 @@ import {
   ScrollText,
   type LucideIcon,
 } from "lucide-react";
-import { memo, useCallback, useLayoutEffect, useRef, type ReactNode } from "react";
-import type { View } from "../history";
+import { Activity, memo, useCallback, useLayoutEffect, useRef, type ReactNode } from "react";
+import type { MissionPlace } from "../history";
 import { changeProjectPane, coverChat, uncoverChat, type ProjectPaneChoice } from "../layout";
-import { useSource } from "../sessions";
+import { leaveThread, useSource } from "../sessions";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { Mark } from "../ui/Mark";
@@ -23,6 +23,7 @@ import { NeedsYou } from "./NeedsYou";
 import { Rules } from "./Rules";
 import type { MissionDetail } from "../sessions";
 import { ThreadList } from "./ThreadList";
+import { ThreadPane, type DrawThread } from "./ThreadPane";
 import {
   useMission,
   useSessionsOf,
@@ -119,7 +120,7 @@ const barLooks = {
 };
 
 export interface ProjectPaneProps {
-  view: Extract<View, { kind: "mission" }>;
+  view: MissionPlace;
   /** The key under which the choices for it are kept. */
   project: string;
   tab: ProjectPaneChoice["tab"];
@@ -129,13 +130,16 @@ export interface ProjectPaneProps {
   /** Whether the window has room for it beside the chat. */
   hasRoom: boolean;
   desktop: boolean;
+  /** Whether the person can see what it shows. */
+  visible: boolean;
+  conversation: DrawThread;
   /** Shown in front of the tabs. */
   start: ReactNode;
   /** The window's own controls, at the end of the bar. */
   controls: ReactNode;
 }
 
-/** What stands beside the chat of a project: how the work stands, its rules and its decisions. */
+/** What stands beside the chat of a project: its threads or one of them, its rules and its decisions. */
 export const ProjectPane = memo(function ProjectPane({
   view,
   project,
@@ -144,6 +148,8 @@ export const ProjectPane = memo(function ProjectPane({
   covers,
   hasRoom,
   desktop,
+  visible,
+  conversation,
   start,
   controls,
 }: ProjectPaneProps) {
@@ -190,10 +196,29 @@ export const ProjectPane = memo(function ProjectPane({
     );
   };
   const look = barLooks[desktop ? "desktop" : "browser"];
+  const isOnThreads = selected.value === "threads";
+  const hasThread = view.thread !== undefined;
+  const hasOneBar = hasThread && isOnThreads && !hasRoom;
+  const threads = (list: ReactNode) => (
+    <>
+      <Activity mode={hasThread ? "hidden" : "visible"}>
+        <DrawnWhenShown isShown={isOnThreads && !hasThread}>{list}</DrawnWhenShown>
+      </Activity>
+      {hasThread && (
+        <ThreadPane
+          view={view}
+          visible={visible && isOnThreads}
+          conversation={conversation}
+          bar={hasOneBar ? { start, end: controls, drags: desktop } : null}
+        />
+      )}
+    </>
+  );
   const items = open.map((entry): TabItem<Tab> => {
     const { value, label, Icon, Panel } = entry;
     const counted = entry.count?.(shown, away.length);
     const isEmpty = !isThere(entry) && added.includes(value);
+    const page = <Page key={value}>{body(Panel)}</Page>;
     return {
       value,
       icon: <Icon aria-hidden className={look.icon} />,
@@ -222,7 +247,7 @@ export const ProjectPane = memo(function ProjectPane({
             }),
         },
       }),
-      panel: <Page key={value}>{body(Panel)}</Page>,
+      ...(value === "threads" ? { panel: threads(page), isKept: hasThread } : { panel: page }),
     };
   });
   return (
@@ -232,11 +257,14 @@ export const ProjectPane = memo(function ProjectPane({
         tabs={items}
         value={selected.value}
         onValueChange={choose}
+        onChosenPress={leaveThread}
         className="min-h-0 flex-1 gap-0! [&>[role=tabpanel]]:flex [&>[role=tabpanel]]:min-h-0 [&>[role=tabpanel]]:flex-1 [&>[role=tabpanel]]:flex-col"
         bar={{
           drags: desktop,
-          className: `min-h-(--bar-height) gap-y-0 px-(--bar-inset) ${look.bar}`,
-          start,
+          className: hasOneBar
+            ? "hidden"
+            : `min-h-(--bar-height) gap-y-0 px-(--bar-inset) ${look.bar}`,
+          start: hasOneBar ? null : start,
           beside: closed.length > 0 && (
             <Menu
               finalFocus={() => false}
@@ -263,7 +291,7 @@ export const ProjectPane = memo(function ProjectPane({
                   onClick={() => (covers ? uncoverChat() : coverChat(project))}
                 />
               )}
-              {controls}
+              {hasOneBar ? null : controls}
             </div>
           ),
         }}
@@ -271,6 +299,11 @@ export const ProjectPane = memo(function ProjectPane({
     </div>
   );
 });
+
+const DrawnWhenShown = memo(
+  ({ children }: { isShown: boolean; children: ReactNode }) => children,
+  (_, next) => !next.isShown,
+);
 
 function Loaded({
   Panel,

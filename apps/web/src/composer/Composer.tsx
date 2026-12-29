@@ -91,13 +91,16 @@ const sendLabels: Record<Delivery, SendLabel> = {
 export function Composer({
   session,
   onSent,
-  to,
+  name,
+  placeholder,
   children,
 }: {
   session: Session;
   onSent: () => void;
-  /** Whom the message is for. The agent when missing. */
-  to?: string;
+  /** What tells its box from another one on the page. */
+  name?: string;
+  /** Asks for a message to the agent when missing. */
+  placeholder?: string;
   children?: ReactNode;
 }) {
   const source = useSource();
@@ -590,7 +593,8 @@ export function Composer({
         onChange={type}
         onSend={(alt) => submit(alt ? alternate : enterDelivery)}
         onAltArrowUp={() => editNewest.current?.() ?? false}
-        placeholder={`Message ${to ?? session.agentName}`}
+        name={name}
+        placeholder={placeholder ?? `Message ${session.agentName}`}
         prediction={
           predicted === undefined
             ? undefined

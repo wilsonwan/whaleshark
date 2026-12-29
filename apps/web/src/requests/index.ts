@@ -19,7 +19,7 @@ export {
   requestTitle,
 } from "./model";
 export { namedInputs } from "./inputs";
-export { requestCard } from "./navigation";
+export { ownRequestCard, requestCard } from "./navigation";
 export { RequestCard } from "./RequestCard";
 export {
   allowedOf,

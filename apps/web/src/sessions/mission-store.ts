@@ -168,6 +168,8 @@ export function createMissions(request: Request) {
     snapshot: () => snapshot,
     /** The mission as last read, kept while its connection is away. */
     known: (id: string) => details.get(id),
+    /** Whether the mission changed since it was read. */
+    isOutdated,
     failure: (id: string) => failures.get(id),
     retry: (id: string) => void load(id),
     /** Reads the mission now and after each change, until the returned function is called. */

@@ -34,6 +34,8 @@ const forge = [
   "forge.external",
 ];
 
+const mission = ["layout.tools", "layout.thread"];
+
 const others = ["session.new", "session.nextRequest", "palette.automation", "project.add"];
 
 function idsFor(view: View["kind"]) {
@@ -44,6 +46,8 @@ function idsFor(view: View["kind"]) {
       return newSession;
     case "forge":
       return forge;
+    case "mission":
+      return [...mission, ...others];
     default:
       return others;
   }
