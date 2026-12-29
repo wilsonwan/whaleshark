@@ -289,6 +289,8 @@ export const savedSettings = {
   "ask.deleteAutomation": everywhere(yesNo(true)),
   "ask.stopAgent": everywhere(yesNo(true)),
   "ask.closeTerminal": everywhere(yesNo(true)),
+  /** How Ctrl+Q quits the desktop app: held down, pressed twice, or at the first press. */
+  "window.quitKey": onDevice(oneOf(["hold", "twice", "once"], "hold")),
 
   "sessions.waitForEnd": everywhere(yesNo(false)),
   "newSession.fetchFirst": everywhere(yesNo(true)),

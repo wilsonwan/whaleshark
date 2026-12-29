@@ -12,3 +12,5 @@ export const windowChannels = {
   maximisedChanged: "window:maximised-changed",
   screenLocked: "window:screen-locked",
 } as const;
+
+export const quitKeyChannels = { set: "quit-key:set", hint: "quit-key:hint" } as const;

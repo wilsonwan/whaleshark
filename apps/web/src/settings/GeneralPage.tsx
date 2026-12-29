@@ -1,6 +1,7 @@
 import { ChangeSettings } from "./ChangeSettings";
 import { ColourThemes } from "./ColourThemes";
 import { savedSettings } from "@whaleshark/protocol";
+import { useDesktop } from "../connection";
 import { useSavedSetting } from "../saved-settings";
 import { codeFontLabels, codeFonts, fontPresetLabels, fontPresets, modeLabels } from "../theme";
 import { Select } from "../ui/SearchSelect";
@@ -24,6 +25,16 @@ const readerDescriptions = {
   Minimal: "Hide progress updates, tool calls and reasoning",
   Balanced: "Group related steps to keep replies easy to scan",
   Full: "Show progress updates and tool calls in detail",
+};
+const quitKeyItems = [
+  { value: "hold", label: "Hold" },
+  { value: "twice", label: "Press twice" },
+  { value: "once", label: "At once" },
+] as const;
+const quitKeyDescriptions = {
+  hold: "Two quick presses quit too",
+  twice: "Holding does not quit",
+  once: "One press quits",
 };
 const fontItems = fontPresets.map((font) => ({ value: font, label: fontPresetLabels[font] }));
 const codeFontItems = codeFonts.map((font) => ({ value: font, label: codeFontLabels[font] }));
@@ -89,6 +100,7 @@ export function GeneralPage() {
         {(Object.keys(confirmations) as Confirmation[]).map((confirmation) => (
           <ConfirmationSetting key={confirmation} confirmation={confirmation} />
         ))}
+        <QuitKeySetting />
       </SettingsGroup>
     </SettingsPageBody>
   );
@@ -139,6 +151,27 @@ function ConfirmationSetting({ confirmation }: { confirmation: Confirmation }) {
       name={name}
       description={description}
       control={(id) => <Switch aria-labelledby={id} checked={asks} onCheckedChange={setAsks} />}
+    />
+  );
+}
+
+function QuitKeySetting() {
+  const { quitKey } = useDesktop();
+  const [choice, setChoice] = useSavedSetting("window.quitKey");
+  if (!quitKey) return null;
+  return (
+    <SettingsRow
+      name="Quit with Ctrl+Q"
+      description={quitKeyDescriptions[choice]}
+      control={(id) => (
+        <Select
+          aria-labelledby={id}
+          className="w-auto"
+          items={quitKeyItems}
+          value={choice}
+          onValueChange={setChoice}
+        />
+      )}
     />
   );
 }

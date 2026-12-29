@@ -48,6 +48,7 @@ import { GuestsProvider, ShareDialogs } from "./guests";
 import { HubProvider, LinkedProvider } from "./hub";
 import { AccessCards, ChangedKey, OtherComputersProvider } from "./other-computers";
 import { PhonesAfterUpdate } from "./phones";
+import { QuitHint, useQuitKeyChoice } from "./quit-key";
 import { CommandPalette } from "./palette/CommandPalette";
 import { useNewMachine } from "./new-session/memory";
 import { abandonStart } from "./new-session/start";
@@ -194,10 +195,15 @@ function useRetainHistory(source: SessionSource, forge: ForgeNavigation) {
 type AppProps = Parameters<typeof AppContent>[0];
 
 export function App(props: AppProps) {
+  const { quitKey } = props.desktop ?? startupDesktop;
+  useQuitKeyChoice(quitKey);
   return (
-    <CrashBoundary>
-      <AppContent {...props} />
-    </CrashBoundary>
+    <>
+      <CrashBoundary>
+        <AppContent {...props} />
+      </CrashBoundary>
+      {quitKey && <QuitHint quitKey={quitKey} />}
+    </>
   );
 }
 

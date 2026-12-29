@@ -310,6 +310,7 @@ object SettingNames {
             "dictation.microphone",
             "readAloud.deviceVoice",
             "proofs.aloud",
+            "window.quitKey",
             "notify.on",
             "notify.approval",
             "notify.question",

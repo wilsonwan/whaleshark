@@ -44,6 +44,14 @@ test("the colours of changes and how files start are the same everywhere, and Ig
     expect(savedSettings["changes.start"].read(value)).toBe(value);
 });
 
+test("how Ctrl+Q quits belongs to the device, and is to hold it at first", () => {
+  const { belongs, initial, values, read } = savedSettings["window.quitKey"];
+  expect([belongs, initial]).toEqual(["device", "hold"]);
+  expect(values).toEqual(["hold", "twice", "once"]);
+  for (const value of values) expect(read(value)).toBe(value);
+  for (const value of ["Hold", "never", null, true]) expect(read(value)).toBeUndefined();
+});
+
 test("an order keeps a name this version does not know and gains the ones it misses", () => {
   expect(savedSettings["sidebar.order"].read(["bots", "notes", "bots"])).toEqual([
     "bots",
