@@ -125,6 +125,12 @@ class HomePaneTest : ShellFixture() {
 
     private val longTitle = "Move the settings of the project to a page of their own"
 
+    private fun SemanticsNodeInteraction.textLayout(): TextLayoutResult {
+        val layouts = mutableListOf<TextLayoutResult>()
+        performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
+        return layouts.single()
+    }
+
     @Test
     fun onlyOrdinaryWritingMarksASessionEvenWhileEditingAnotherMessage() = runTest {
         val key = DraftKey("studio", "s")
@@ -263,6 +269,35 @@ class HomePaneTest : ShellFixture() {
     }
 
     @Test
+    @Config(qualifiers = "w320dp-h800dp-mdpi")
+    fun aDraftLeavesRoomForTheTitleAndApprovalOnANarrowPhone() = runTest {
+        val folder = "North garden maintenance"
+        drafts[DraftKey("studio", "asks")] = Draft("Check the gate")
+        show(
+            withDrafts(
+                source(
+                    "studio",
+                    "project" to EntityData.Project(folder, "/garden", null),
+                    "asks" to session(SessionState.NEEDS_YOU, 10, "approval", longTitle),
+                )
+            )
+        )
+        val title = compose.onNodeWithText(longTitle, useUnmergedTree = true).assertIsDisplayed()
+        val dot = mark("row-needs").assertIsDisplayed()
+        assertTrue(title.textLayout().isLineEllipsized(0))
+        assertTrue(title.getUnclippedBoundsInRoot().right <= dot.getUnclippedBoundsInRoot().left)
+        val detail =
+            compose
+                .onNodeWithText("Draft · $folder · Asks for an approval", useUnmergedTree = true)
+                .assertIsDisplayed()
+        assertTrue(title.getUnclippedBoundsInRoot().bottom <= detail.getUnclippedBoundsInRoot().top)
+        val layout = detail.textLayout()
+        assertTrue(layout.lineCount > 1)
+        assertFalse(layout.hasVisualOverflow)
+        assertFalse(layout.isLineEllipsized(layout.lineCount - 1))
+    }
+
+    @Test
     fun unsentRowsFollowFolderAndComputerFiltersWithNoSessions() = runTest {
         val studio = DraftKey("studio", null)
         val attic = DraftKey("attic", null)
@@ -331,11 +366,7 @@ class HomePaneTest : ShellFixture() {
             16.dp,
             title.getUnclippedBoundsInRoot().left - row.getUnclippedBoundsInRoot().left,
         )
-        val layouts = mutableListOf<TextLayoutResult>()
-        title.performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
-            assertTrue(it(layouts))
-        }
-        assertTrue(layouts.single().isLineEllipsized(0))
+        assertTrue(title.textLayout().isLineEllipsized(0))
         drafts[key] = Draft("   \n")
         row.assertDoesNotExist()
         compose.onNodeWithText("Unsent").assertDoesNotExist()

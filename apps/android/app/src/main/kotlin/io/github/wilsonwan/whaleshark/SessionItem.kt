@@ -364,7 +364,11 @@ internal fun SessionItem(
                                 row.project.takeIf { showProject && reason != row.project },
                             ),
                             found,
-                            Modifier.weight(1f),
+                            maxLines =
+                                if (draft && found == null && row.mark == RowMark.NEEDS_YOU)
+                                    maxOf(2, rowLines())
+                                else rowLines(),
+                            modifier = Modifier.weight(1f),
                         )
                         if (away) AwayMark(source.name)
                     }
@@ -507,6 +511,7 @@ private fun Sentence(
     row: SessionRow,
     places: List<String>,
     found: FoundPlace?,
+    maxLines: Int,
     modifier: Modifier,
 ) {
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
@@ -543,7 +548,7 @@ private fun Sentence(
         modifier,
         color = quiet,
         inlineContent = marks,
-        maxLines = rowLines(),
+        maxLines = maxLines,
         overflow = TextOverflow.Ellipsis,
         style = MaterialTheme.typography.bodyMedium,
     )

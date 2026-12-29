@@ -2,52 +2,66 @@ package io.github.wilsonwan.whaleshark
 
 import android.os.Looper
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.test.*
-import io.github.wilsonwan.whaleshark.connection.Address
-import io.github.wilsonwan.whaleshark.connection.MachineEntry
-import io.github.wilsonwan.whaleshark.protocol.EntityData
-import io.github.wilsonwan.whaleshark.protocol.SessionState
+import androidx.lifecycle.Lifecycle
+import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import java.time.Duration
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.put
 import org.junit.Assert.*
 import org.junit.Test
 import org.robolectric.Shadows.shadowOf
 
-class PhoneStorageTest : ShellFixture() {
+class PhoneStorageTest : ComputersFixture() {
     @Test
-    fun restartingOfflineShowsDraftsOnTheRightComputerEvenWhenSessionIdsMatch() {
-        val entries =
-            listOf("studio", "attic").map { id ->
-                MachineEntry(id, id, "sam", listOf(Address("$id.example", 22)))
-            }
-        val phone = app.noBackupFilesDir
-        SavedMachines(phone, app.engine.knownHosts).write(entries)
-        for (entry in entries) {
-            val title = if (entry.id == "studio") "Planting" else "Drawing"
-            shell.lists.write(
-                entry.id,
-                snapshot(
-                        "project" to EntityData.Project("Garden", "/garden", null),
-                        "same" to session(SessionState.DONE, title = title),
-                    )
-                    .forTheList(),
+    fun restartingOfflineShowsDraftsOnTheRightComputerEvenWhenSessionIdsMatch() = runTest {
+        fun listFor(title: String, activity: Int) =
+            listOf(
+                FakeMachine.project("project", "Garden", "/garden"),
+                FakeMachine.session("same", "project").sessionData {
+                    put("title", title)
+                    put("lastActivity", activity)
+                    put("state", "done")
+                },
             )
+        val machines =
+            computers("studio" to listFor("Planting", 2), "attic" to listFor("Drawing", 1))
+        fun row(title: String) =
+            compose.onNode(
+                hasTestTag("session-same") and hasContentDescription(title, substring = true)
+            )
+        val mark = hasContentDescription("Draft", substring = true)
+        row("Planting").performClick()
+        loaded("message")
+        tag("message").performTextReplacement("Three new trees")
+        press("back")
+        row("Planting").assert(mark)
+        press("new-session")
+        tag("choose-connection").assertContentDescriptionEquals("Connection: studio")
+        tag("message").performTextReplacement("Check the soil\nWhat grows here?")
+        systemBack()
+        settle()
+        tag("draft-studio").assertIsDisplayed()
+
+        val folder = app.noBackupFilesDir.resolve("drafts")
+        val first = folder.resolve(draftFileName(DraftKey("studio", null)))
+        val ongoing = folder.resolve(draftFileName(DraftKey("studio", "same")))
+        val lists = machines.keys.map { shell.lists.file(it) }
+        compose.waitUntil(10000) {
+            Snapshot.sendApplyNotifications()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+            first.isFile && ongoing.isFile && lists.all { it.isFile }
         }
-        val first = DraftKey("studio", null)
-        val ongoing = DraftKey("studio", "same")
-        val previous = Drafts(DraftFiles { phone })
-        previous[first] = Draft("Check the soil\nWhat grows here?")
-        previous.belongsTo(first, Origin("project"))
-        previous[ongoing] = Draft("Three new trees")
-        runBlocking {
-            assertTrue(previous.saveCurrent(first))
-            assertTrue(previous.saveCurrent(ongoing))
-        }
+        val scenario = compose.activityRule.scenario
+        scenario.moveToState(Lifecycle.State.CREATED)
+        app.sessions = null
         val fresh = ScriptedApp()
         fresh.restartWith(app)
         try {
@@ -55,17 +69,13 @@ class PhoneStorageTest : ShellFixture() {
                 shadowOf(Looper.getMainLooper()).idle()
                 fresh.shell.machines.value != null
             }
+            scenario.moveToState(Lifecycle.State.RESUMED)
             compose.runOnUiThread {
                 compose.activity.setContent {
                     WhalesharkTheme { WindowLayers { ShellScreen(fresh.shell) } }
                 }
             }
             awaitTag("draft-studio")
-            fun row(title: String) =
-                compose.onNode(
-                    hasTestTag("session-same") and hasContentDescription(title, substring = true)
-                )
-            val mark = hasContentDescription("Draft", substring = true)
             row("Planting")
                 .assert(mark)
                 .assertContentDescriptionContains("studio is not connected", substring = true)
