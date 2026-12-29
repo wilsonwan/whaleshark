@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { attachmentIdSchema } from "./attachments.ts";
-import { entityIdSchema } from "./directory.ts";
+import { entityIdSchema, missionIdSchema } from "./directory.ts";
 import { fileVersionSchema } from "./files.ts";
 import { gitPathSchema } from "./git.ts";
 import { safeCount } from "./messages.ts";
@@ -14,6 +14,8 @@ export const mediaMethods = {
       source: z.union([
         z.object({ session: entityIdSchema, path: gitPathSchema }),
         z.object({ attachment: attachmentIdSchema }),
+        /** A file of a library, also a hidden one. Only to a server with `mission-library`. */
+        z.object({ mission: missionIdSchema, file: missionIdSchema }),
       ]),
       version: fileVersionSchema.optional(),
       offset: safeCount(),

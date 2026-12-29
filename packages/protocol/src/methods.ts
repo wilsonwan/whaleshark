@@ -680,7 +680,7 @@ export const methods = {
    * reply comes once they are all stored.
    */
   "attachments.upload": {
-    params: attachmentsUploadParamsSchema,
+    params: attachmentsUploadParamsSchema.refine(({ audio, asFile }) => !(audio && asFile)),
     result: attachmentsUploadResultSchema,
   },
   "attachments.cancelUpload": {

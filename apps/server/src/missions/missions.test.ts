@@ -8,8 +8,6 @@ import {
   type MissionNoticeLevel,
   weekdays,
   type MissionThread,
-  type ParsedParams,
-  type Result,
 } from "@whaleshark/protocol";
 import type { AdapterEvent } from "../adapter.ts";
 import { AwayStore } from "../computer-links/away-store.ts";
@@ -25,133 +23,21 @@ import { writtenText } from "../search/conversations.ts";
 import { SessionStore } from "../session-store.ts";
 import { SideChatStore } from "../side-chats/store.ts";
 import { memoryDatabase, setupConnection } from "../test-connection.ts";
-import { tick } from "../tools/test-secrets.ts";
-import { project, setup as sessionSetup } from "../tools/test-session-tools.ts";
+import { project } from "../tools/test-session-tools.ts";
 import { scheduleDelivery } from "../schedules/delivery.ts";
 import { fullContext, longestQuietMs, quietMs, resolvedNotice } from "./missions.ts";
 import { MissionStore, newId } from "./store.ts";
+import {
+  addParts,
+  agent,
+  begin,
+  definition,
+  launchPart,
+  settle,
+  setup,
+  type Harness,
+} from "./test-missions.ts";
 import { maxRestingAtFirst, maxDirectoryThreads } from "./threads.ts";
-
-type MissionMethod = Extract<keyof typeof methodNames, string>;
-const methodNames = {
-  "savedSettings.put": 1,
-  "notifications.subscribe": 1,
-  "directory.subscribe": 1,
-  "hub.follow": 1,
-  "projects.remove": 1,
-  "pullRequests.watch": 1,
-  "missions.create": 1,
-  "settings.update": 1,
-  "missions.update": 1,
-  "missions.get": 1,
-  "missions.threads": 1,
-  "missions.usage": 1,
-  "missions.changeThread": 1,
-  "missions.archive": 1,
-  "missions.answer": 1,
-  "missions.keepDecision": 1,
-  "missions.seen": 1,
-  "missions.readFile": 1,
-  "missions.writeFile": 1,
-  "sessions.setMode": 1,
-  "sessions.archive": 1,
-  "sessions.send": 1,
-  "sessions.sendQueued": 1,
-  "sessions.answer": 1,
-  "sessions.goBack": 1,
-  "sessions.compact": 1,
-} as const;
-
-const settle = async () => {
-  for (let i = 0; i < 12; i++) await tick();
-};
-
-const agent = { agent: "test", model: null, thinkingLevel: null };
-const definition = {
-  title: "The new shop",
-  icon: "🛒",
-  goal: "People can order in the new shop.",
-  folders: [project],
-  coordinator: { ...agent, model: "large", thinkingLevel: "high" },
-  worker: { ...agent, model: "small" },
-};
-
-function setup(options: Parameters<typeof sessionSetup>[0] = {}) {
-  const h = sessionSetup(options);
-  let last = 0;
-  const request = async <M extends MissionMethod>(
-    method: M,
-    params: unknown,
-    meanwhile?: () => Promise<void>,
-  ) => {
-    const id = ++last;
-    h.peer.request(id, method, params);
-    await settle();
-    await meanwhile?.();
-    return (await h.peer.reply(id)) as {
-      result?: Result<M>;
-      error?: { code: string; message: string };
-    };
-  };
-  const ask = async <M extends MissionMethod>(method: M, params: unknown) => {
-    const { result, error } = await request(method, params);
-    if (error) throw new Error(`${error.code}: ${error.message}`);
-    return result!;
-  };
-  const agentOf = (session: string) => {
-    const found = h.agent.opened.filter(({ options }) => options.sessionId === session).at(-1);
-    if (!found) throw new Error("The agent of the session is not open");
-    return found;
-  };
-  const report = (session: string, event: AdapterEvent) => agentOf(session).options.report(event);
-  let items = 0;
-  const say = (session: string, text: string) =>
-    report(session, {
-      type: "item-added",
-      key: String(++items),
-      content: { kind: "agent", author: "Tester", model: null, streaming: false, text },
-    });
-  const end = async (session: string, text?: string) => {
-    if (text !== undefined) say(session, text);
-    report(session, { type: "turn-ended", outcome: "done" });
-    await settle();
-  };
-  const wake = async (ms = quietMs) => {
-    h.clock.advance(ms);
-    await settle();
-  };
-  const chat = (session: string) =>
-    h.sessions.fetch({ session }).items.flatMap((item) => (item.kind === "user" ? [item] : []));
-  return { ...h, request, ask, agentOf, report, say, end, wake, chat };
-}
-type Harness = ReturnType<typeof setup>;
-
-async function begin(
-  h: Harness,
-  changes: Partial<ParsedParams<"missions.create">> = {},
-): Promise<{ id: string; chief: string }> {
-  const { mission } = await h.ask("missions.create", { ...definition, mode: "auto", ...changes });
-  return { id: mission.id, chief: mission.session! };
-}
-
-async function addParts(h: Harness, chief: string, ...titles: string[]) {
-  const { parts } = await h.result<{ parts: { id: string }[] }>(
-    "mission_part",
-    { parts: titles.map((title) => ({ title })) },
-    chief,
-  );
-  return parts.map(({ id }) => id);
-}
-
-async function launchPart(h: Harness, chief: string, part: string, input: object = {}) {
-  const { session } = await h.result<{ session: { id: string } }>(
-    "mission_start_session",
-    { part, text: "Build it", ...input },
-    chief,
-  );
-  await settle();
-  return session.id;
-}
 
 const question = {
   kind: "question",

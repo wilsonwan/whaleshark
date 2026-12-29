@@ -37,7 +37,8 @@ function sequenceLength(lead: number): number {
   return 1;
 }
 
-function wholeCharactersEnd(bytes: Buffer): number {
+/** Where the last character that is there in full ends. */
+export function wholeCharactersEnd(bytes: Buffer): number {
   for (let back = 1; back <= Math.min(maxCharacterBytes, bytes.length); back++) {
     const byte = bytes[bytes.length - back]!;
     if (isContinuation(byte)) continue;
@@ -123,13 +124,33 @@ export async function readBuildFile<T>(
     if (stat.size > maxBuildBytes)
       throw new MethodError(errorCode.invalidParams, "A build is at most 1 GiB.");
     const size = Number(stat.size);
+    return keep(size, piecesOf(call, file, size));
+  });
+}
+
+async function* piecesOf(call: FileCall, file: OpenFile, size: number) {
+  for (let from = 0; from < size;) {
+    const piece = await readBytes(call, file, from, Math.min(buildPieceBytes, size - from));
+    if (!piece.length) return;
+    from += piece.length;
+    yield piece;
+  }
+}
+
+/** Reads any file piece by piece. The last one is followed by `changed` when others wrote to it. */
+export async function readUnchangedFile<T>(
+  call: FileCall,
+  path: string,
+  keep: (size: number, pieces: AsyncIterable<Buffer>) => Promise<T>,
+): Promise<T> {
+  if (!isGitPath(path)) throw outsideFolder();
+  return withFile(call, path, (file, stat) => {
+    const size = Number(stat.size);
     async function* pieces() {
-      for (let from = 0; from < size;) {
-        const piece = await readBytes(call, file, from, Math.min(buildPieceBytes, size - from));
-        if (!piece.length) return;
-        from += piece.length;
-        yield piece;
-      }
+      yield* piecesOf(call, file, size);
+      const after = await call.fs(() => file.stat());
+      if (after.size !== stat.size || after.mtimeNs !== stat.mtimeNs)
+        throw new MethodError(errorCode.changed, "The file changed while it was read. Try again.");
     }
     return keep(size, pieces());
   });

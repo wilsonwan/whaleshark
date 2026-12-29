@@ -3005,6 +3005,8 @@ A client uploads each attachment's bytes to the server, which stores them on the
 - A server that predates this answers `attachments.upload` with `unknown_method` and skips the frames.
 - When the connection is lost during an upload, the upload ends and its partial file is removed.
 
+With `asFile: true` the bytes are stored as a `file` without a media type, whatever they are, so that only the limit of a file holds for a picture. It is for the [files of a mission](#the-files-of-a-mission). A client sends it only to a server that announces `mission-library`. Together with `audio` it fails with `invalid_params`.
+
 ### The attachment
 
 | Field       | Meaning                                                                                                                 |
@@ -3015,7 +3017,7 @@ A client uploads each attachment's bytes to the server, which stores them on the
 | `size`      | Its size in bytes.                                                                                                      |
 | `mediaType` | For an image, `image/png`, `image/jpeg`, `image/gif` or `image/webp`. For a recording, `audio/wav`. For a file, `null`. |
 
-The name is shown to people and given to the agent, and is never used alone as a path. The kind and the media type come from the bytes, never from the name or the client: the first bytes of a PNG, JPEG, GIF or WebP make an `image`, and anything else is a `file`.
+The name is shown to people and given to the agent, and is never used alone as a path. The kind and the media type come from the bytes, never from the name or the client: the first bytes of a PNG, JPEG, GIF or WebP make an `image`, and anything else is a `file`, as is everything that came with `asFile`.
 
 ### Limits
 
@@ -3491,6 +3493,85 @@ server is older and the level cannot be chosen.
 
 A server without `mission-notices` notifies as at `needs-you`, but not about
 threads that failed.
+
+#### The files of a mission
+
+A server that announces `mission-library` keeps files for all sessions of a
+mission. The person adds some, and the coordinator and its threads add what they
+made. No client has to announce anything. An older server has none of what
+follows, so a client offers no files there.
+
+The server has its own copy of each file: what changes on the computer later
+changes nothing here. An entry is a `file` or a `folder` and has a `path`, such
+as `Drinks/menu.pdf`: 1 to 10 names of at most 255 characters each with `/`
+between them, together at most 400. No name is blank, `.` or `..`, and there are
+no control characters or line separators. The server stores the path in Unicode
+NFC. No two entries that are shown have the same path. An empty folder can
+exist, and adding a file makes the folders that are missing on the way.
+
+An entry says who added it: its `origin` is `person` or `agent`, `thread` is the
+thread with its title now, and `session` the session of the agent. Both are null
+for a person, and only `thread` for the coordinator. `kind` and `origin` are open
+words: leave out an entry of a kind that you do not know. `mediaType` is a guess
+to show the file by, from its bytes and its name, and never a promise.
+`firstLine` is the first line of a text that is not blank, cut to 200 characters.
+
+- `missions.library` returns every entry that is shown, in no promised order, the
+  `bytes` of its files together, and the `limits` of this server.
+- `missions.libraryRemoved` returns what can be brought back, removed last first,
+  a page at a time. Send `next` as `before` for the next page. What went with a
+  folder is not listed: the folder says in `files` how many come back with it.
+- `missions.libraryAdd` puts a stored attachment into the library. An upload that
+  is on no message is taken over and is gone from the attachments. One that is on
+  a message stays there, and the library has a copy. The same call can be sent
+  again after a lost answer: it returns the entry that the first one made, as
+  long as that is shown. The same bytes at the same path make no second entry.
+- `missions.libraryFolder` makes an empty folder.
+- `missions.libraryPin` pins an entry or takes the pin away.
+- `missions.libraryRemove` hides an entry with `removed: true`, a folder with all
+  that is in it, and brings it back with `removed: false`. A folder brings back
+  what went with it, and not what was removed before. When a folder with its path
+  is there again, the files join that one, and it is the entry that is returned.
+
+Nothing here deletes a file. `replace` hides the file that has the path now, with
+the new one in its `replacedBy`; the new one is pinned if the old one was. With
+`replace`, bringing back an old version makes the two change places. A file never
+takes the place of a folder, or a folder that of a file.
+
+| Code               | When                                                                                                             |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| `not_found`        | There is no such mission or entry, the attachment is not stored any more, or the entry to pin is hidden.         |
+| `session_archived` | The mission is archived. What reads still works.                                                                 |
+| `conflict`         | The path is taken and `replace` is not set, or a file and a folder would stand in one place. The message has it. |
+| `limit_reached`    | It does not fit. The message says the limit, and for the bytes what is left.                                     |
+| `storage_full`     | Less than 64 MiB would be left on the disk.                                                                      |
+
+Only what is shown counts for the limits, so removing always makes room.
+
+`media.read` reads a file with the source `{ mission, file }`, also a hidden one,
+so that a person can look before bringing it back. Its `version` is that of the
+entry. It fails with `changed` for another one, and with `not_found` for a folder
+and for a file that is gone from the disk.
+
+The entity `mission` has `library`: how many `files` it shows, and when it last
+changed, in `changedAt`. A new `changedAt` says that `missions.library` returns
+something else. The `updatedAt` of the mission stays the same. While many files
+come in, the entity is sent at most twice a second, and the last change always
+arrives.
+
+To add files, a client does this:
+
+1. It reads `missions.library`. It leaves out what `isLeftOutOfLibrary` names when
+   the person chose a whole folder. The path of each file then begins with the
+   name of that folder, such as `site/img/logo.svg`.
+2. It compares the number and the sizes with `limits` before it uploads anything,
+   so that the person hears of a limit at once and not after 300 files.
+3. It compares the paths, in NFC, with the list. When some are taken by files, it
+   asks once whether to replace them, and sends `replace` for those.
+4. It uploads one file with `attachments.upload` and `asFile`, calls
+   `missions.libraryAdd`, and goes on with the next. That leaves the room for
+   attachments free. For a whole folder it sends `fromFolder`: the server then
+   returns a null `entry` for a file that is left out.
 
 ### Schedules
 

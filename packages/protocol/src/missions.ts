@@ -1,7 +1,10 @@
 import { z } from "zod";
 import { agentIdSchema } from "./agent-identity.ts";
+import { mebibyte } from "./attachment-limits.ts";
+import { attachmentIdSchema } from "./attachments.ts";
 import {
   entityIdSchema,
+  linkWordSchema,
   missionColorSchema,
   missionIdSchema,
   missionNoticesSchema,
@@ -10,6 +13,7 @@ import {
   pullRequestSummarySchema,
   thinkingLevelIdSchema,
 } from "./directory.ts";
+import { fileVersionSchema } from "./files.ts";
 import { boundedText, safeCount } from "./messages.ts";
 import { permissionModeSchema } from "./permissions.ts";
 import { itemIdSchema } from "./timeline.ts";
@@ -39,6 +43,7 @@ export const missionNoticeLevels = [
 ] as const;
 export type MissionNoticeLevel = (typeof missionNoticeLevels)[number];
 export const defaultMissionNotices = "coordinator-and-needs-you";
+export const missionLibraryFeature = "mission-library";
 
 export const missionLimits = {
   title: 100,
@@ -69,6 +74,15 @@ export const missionLimits = {
   file: 20_000,
   /** The memory's index goes to every session at its start, so it is kept short. */
   index: 6000,
+  /** The most files and folders that a library shows, and the most bytes of these files. */
+  library: 500,
+  libraryFolders: 200,
+  libraryBytes: 1024 * mebibyte,
+  /** In characters, and in names. */
+  libraryPath: 400,
+  libraryDepth: 10,
+  /** The most entries of one page of what was removed. */
+  libraryPage: 100,
 } as const;
 
 export const defaultMissionSessions = 4;
@@ -217,7 +231,75 @@ export const missionFileSchema = z.object({
   updatedAt: safeCount(),
 });
 
+const maxLibraryName = 255;
+const badInLibraryPath = /[\p{Cc}\p{Zl}\p{Zp}\p{Cs}]/u;
+
+const isLibraryName = (name: string) =>
+  name !== "." && name !== ".." && name.trim() !== "" && Array.from(name).length <= maxLibraryName;
+
+/**
+ * Where a file or folder stands in the library of a mission: 1 to 10 names with `/` between them.
+ * The server stores its NFC form, and refuses a path whose NFC form breaks these rules.
+ */
+export const missionLibraryPathSchema = boundedText(missionLimits.libraryPath).refine((path) => {
+  const names = path.split("/");
+  return (
+    names.length <= missionLimits.libraryDepth &&
+    names.every(isLibraryName) &&
+    !badInLibraryPath.test(path)
+  );
+}, `expected 1 to ${missionLimits.libraryDepth} names with / between them`);
+
+const leftOutNames: ReadonlySet<string> = new Set([
+  "node_modules",
+  "bower_components",
+  "jspm_packages",
+  "__pycache__",
+  "site-packages",
+  "venv",
+  "Pods",
+  "Thumbs.db",
+  "desktop.ini",
+]);
+
+/** Whether a file is left out when a whole folder is added. The first name is the folder that was chosen. */
+export function isLeftOutOfLibrary(path: string): boolean {
+  return path
+    .split("/")
+    .slice(1)
+    .some((name) => name.startsWith(".") || leftOutNames.has(name));
+}
+
+/** A file or folder that a mission keeps for all its sessions. */
+export const missionLibraryEntrySchema = z.object({
+  id: missionIdSchema,
+  /** `file` or `folder`: an open word. Leave out one you do not know. */
+  kind: linkWordSchema,
+  path: missionLibraryPathSchema,
+  /** In bytes. 0 for a folder. */
+  size: safeCount(),
+  /** For `media.read`: other bytes have another version. Null for a folder. */
+  version: fileVersionSchema.nullable(),
+  /** A guess to show it by, never a promise about the bytes. Null when unknown and for a folder. */
+  mediaType: z.string().max(100).nullable(),
+  /** The first line of a text that is not blank, cut to 200 characters. Else empty. */
+  firstLine: z.string().max(400),
+  pinned: z.boolean(),
+  /** `person` or `agent`: an open word. */
+  origin: linkWordSchema,
+  /** The thread that added it, with its title now. Null for a person, for the coordinator, and when the title is not known any more. */
+  thread: z.object({ id: missionIdSchema, title: boundedText(missionLimits.partTitle) }).nullable(),
+  /** The session of the agent that added it. */
+  session: entityIdSchema.nullable(),
+  createdAt: safeCount(),
+  removedAt: safeCount().nullable(),
+  /** The file that took its place. */
+  replacedBy: missionIdSchema.nullable(),
+});
+export type MissionLibraryEntry = z.output<typeof missionLibraryEntrySchema>;
+
 const one = z.object({ id: missionIdSchema });
+const libraryResult = z.object({ entry: missionLibraryEntrySchema });
 const result = z.object({ mission: missionSchema });
 const missionUsageFigures = usageFiguresSchema.extend({
   /** The models that did it, the one with the most tokens first. */
@@ -368,5 +450,74 @@ export const missionMethods = {
       ifUpdatedAt: safeCount().nullable().optional(),
     }),
     result: z.object({}),
+  },
+  /** What the library shows: every folder and file, in no promised order. */
+  "missions.library": {
+    params: one,
+    result: z.object({
+      entries: z
+        .array(missionLibraryEntrySchema)
+        .max(missionLimits.library + missionLimits.libraryFolders),
+      /** Of the files in `entries`. */
+      bytes: safeCount(),
+      /** What this server allows. */
+      limits: z.object({
+        files: safeCount(),
+        folders: safeCount(),
+        bytes: safeCount(),
+        fileBytes: safeCount(),
+      }),
+    }),
+  },
+  /** What can be brought back, removed last first. What went with a folder is not listed apart from it. */
+  "missions.libraryRemoved": {
+    params: one.extend({
+      /** A `next` of an earlier page. */
+      before: safeCount().optional(),
+      /** `missionLimits.libraryPage` when it is left out. */
+      limit: z.int().min(1).max(missionLimits.libraryPage).optional(),
+    }),
+    result: z.object({
+      entries: z
+        .array(
+          missionLibraryEntrySchema.extend({
+            /** For a folder, how many files come back with it. 0 for a file. */
+            files: safeCount(),
+          }),
+        )
+        .max(missionLimits.libraryPage),
+      /** Null on the last page. */
+      next: safeCount().nullable(),
+    }),
+  },
+  /** Puts a stored attachment into the library. `entry` is null when `fromFolder` left it out. */
+  "missions.libraryAdd": {
+    params: one.extend({
+      attachment: attachmentIdSchema,
+      path: missionLibraryPathSchema,
+      /** Whether it takes the place of a file with the same path. */
+      replace: z.boolean().optional(),
+      /** It is part of a folder that is added as a whole. */
+      fromFolder: z.boolean().optional(),
+    }),
+    result: z.object({ entry: missionLibraryEntrySchema.nullable() }),
+  },
+  "missions.libraryFolder": {
+    params: one.extend({ path: missionLibraryPathSchema }),
+    result: libraryResult,
+  },
+  "missions.libraryPin": {
+    params: one.extend({ entry: missionIdSchema, pinned: z.boolean() }),
+    result: libraryResult,
+  },
+  /** Hides an entry, or brings it back. Nothing is deleted. */
+  "missions.libraryRemove": {
+    params: one.extend({
+      entry: missionIdSchema,
+      removed: z.boolean(),
+      /** For bringing back: whether it takes the place of files that have its paths now. */
+      replace: z.boolean().optional(),
+    }),
+    result: libraryResult,
   },
 };

@@ -75,6 +75,7 @@ export interface HandlerSetupOptions {
   movePacking?: HandlerOptions["movePacking"];
   linkedWork?: HandlerOptions["linkedWork"];
   runGit?: HandlerOptions["runGit"];
+  library?: HandlerOptions["library"];
 }
 
 /**
@@ -132,6 +133,7 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
       ...(options.movePacking && { movePacking: options.movePacking }),
       ...(options.linkedWork && { linkedWork: options.linkedWork }),
       ...(options.runGit && { runGit: options.runGit }),
+      ...(options.library && { library: options.library }),
       memory: roomy().memory,
       idleCloseMs,
       checkCacheMs,

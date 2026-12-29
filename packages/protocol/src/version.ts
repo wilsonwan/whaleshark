@@ -20,6 +20,7 @@ import { hubFeature, hubMcpFeature, hubMcpMovesFeature, hubReachFeature } from "
 import { mcpAppsFeature, mcpEditsFeature } from "./mcp.ts";
 import {
   missionEditsFeature,
+  missionLibraryFeature,
   missionLooksFeature,
   missionNoticesFeature,
   missionsFeature,
@@ -458,6 +459,9 @@ export const androidAppName = "whaleshark-android";
  * `missions.changeThread`.
  * `mission-thread-items`: the chat of a mission holds items of the kind `threads`. A client that does
  * not announce it gets a `notice` with the same words in place of each.
+ * `mission-library`: a mission keeps files for all its sessions, with the methods
+ * `missions.library*`, the field `library` of the entity `mission`, the source of a mission's file in
+ * `media.read`, and `asFile` in `attachments.upload`. No client has to announce it.
  * `browserPreview`: the desktop can share a page at a chosen size and colour scheme.
  * `browserFilm`: with `browserActions` also in use, it may ask the client to film the browser that is
  * shared for use, with the client method `browser.film`.
@@ -618,6 +622,7 @@ export const serverFeatures: readonly string[] = [
   missionThreadEditsFeature,
   missionThreadItemsFeature,
   missionNoticesFeature,
+  missionLibraryFeature,
   mcpAppsFeature,
   mcpEditsFeature,
   startAnewFeature,
