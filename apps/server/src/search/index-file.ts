@@ -6,7 +6,7 @@ import { indexKey, matchOf, wordsOf, type Phrase } from "./words.ts";
 
 export const searchFileName = "search.db";
 
-const layout = 3;
+const layout = 4;
 /** Leaves room for this many texts with the same time, and keeps places within 2^53. */
 const placesPerMillisecond = 1024;
 const maxTime = 8e12;

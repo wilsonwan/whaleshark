@@ -1,5 +1,5 @@
 import { cutString } from "../item-size.ts";
-import type { LeftThread } from "./left-threads.ts";
+import { inLineNote, type LeftThread } from "./left-threads.ts";
 import { quietWords } from "./quiet-words.ts";
 import type { StoredMission } from "./store.ts";
 import { threadLink } from "./thread-link.ts";
@@ -63,6 +63,8 @@ const maxNamed = 20;
 export function leftThreads(
   left: readonly LeftThread[],
   threads: ReadonlyMap<string, { title: string; state: string }>,
+  /** Those that go on with the new message. */
+  started: ReadonlySet<string>,
 ): string | undefined {
   const acts = new Map<string, Set<string>>();
   for (const { part, act } of left) {
@@ -75,6 +77,9 @@ export function leftThreads(
     );
   }
   if (!acts.size) return undefined;
+  for (const [part, done] of acts)
+    if (started.has(part)) acts.set(part, new Set(["started", ...done]));
+  const isInLine = [...acts.keys()].some((id) => threads.get(id)!.state === "queued");
   const lines = [...acts].slice(-maxNamed).map(([id, done]) => {
     const { title, state } = threads.get(id)!;
     return `- ${threadLink({ id, title: cutString(title, 100) })}, ${state}, was ${[...done].join(" and ")} there`;
@@ -82,6 +87,8 @@ export function leftThreads(
   return [
     "This comes from Whaleshark, not from the person. The person went back in this chat, or changed a message and sent it again. What came after it is gone from here, but the threads of that time are still there, with their work:",
     ...lines,
-    "If the new message is about the same work, go on in that thread with mission_follow_up, and with now when it works. Do not start another one for it. mission_part changes its title. What was only suggested there has not started: suggest it again with mission_suggest and its id, or drop it with mission_part.",
+    "The new message takes the place of the old one. So a thread that was started there goes on with the new words: tell it with mission_follow_up what is different now, and with now when it works. That holds also when it is resolved, when a detail of its subject changed, and when the message says to start a thread: the person means this one. Then give it a title that fits with mission_part. Start another thread only when the message asks for more threads than before, or for something that has nothing to do with them. If it asks for no work any more, leave them as they are and answer it. Tell a thread that was only written to there when the new message still concerns it. " +
+      (isInLine ? `${inLineNote} ` : "") +
+      "What was only suggested there has not started: suggest it again with mission_suggest and its id, or drop it with mission_part.",
   ].join("\n");
 }

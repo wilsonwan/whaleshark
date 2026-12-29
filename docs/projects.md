@@ -275,7 +275,9 @@ your files. A new thread begins with them too. In the thread it looks like a mes
 coordinator added** to read that. Such a message never answers a permission for you.
 
 If you go back in the chat or change a message there, the threads that were started after it stay and
-work on. The coordinator hears of them and goes on in them.
+work on. The coordinator hears of them and goes on in them. A thread that your message had started
+goes on with your new words, also when it was resolved. It gets a title that fits, and what it did
+before stays above. A new thread starts only when you ask for something else or for more.
 
 ### When you hear about finished threads
 
