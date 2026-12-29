@@ -406,31 +406,55 @@ class ProjectsScreenTest : ShellFixture() {
     }
 
     @Test
-    fun removingAProjectConfirmsWhatGoesAndTakesItOffTheList() = runTest {
-        val fake = openProjects(FakeMachine.project(), FakeMachine.session("s"))
-        fake.keptWorktrees = listOf("/w/fix" to "fix")
+    fun anotherDeviceFinishingTheArchiveClearsThePreviousFailure() = runTest {
+        val fake = openProjects(FakeMachine.project(), features = listOf("folder-archive"))
         tap("project-row-p")
-        tap("menu-Demo")
-        tap("remove-project")
+        fake.failNext("projects.setArchived", "failed", "No room.")
+        tap("archive-folder")
         testScheduler.runCurrent()
-        compose.onNodeWithText("Remove \"Demo\"?").assertExists()
-        compose.onNodeWithText("The folder on disk is not changed: /demo").assertExists()
-        compose.onNodeWithText("1 session will be deleted, archived ones included").assertExists()
-        compose
-            .onNodeWithText("1 worktree will be kept on disk because it has unsaved work:")
-            .assertExists()
-        compose.onNodeWithText("/w/fix").assertExists()
-        tap("remove-project-cancel")
-        tag("remove-project-dialog").assertDoesNotExist()
+        val failure = compose.onNodeWithText("No room.", substring = true)
+        failure.assertExists()
+        fake.change(FakeMachine.project(archived = true))
+        testScheduler.runCurrent()
+        tag("archive-folder").assertTextEquals("Bring back")
+        failure.assertDoesNotExist()
+        fake.change(FakeMachine.project())
+        testScheduler.runCurrent()
+        tag("archive-folder").assertTextEquals("Archive folder")
+        failure.assertDoesNotExist()
+        assertEquals(1, fake.params("projects.setArchived").size)
+    }
+
+    @Test
+    fun aFailedArchiveStaysOnThePageAndCanBeRetriedOnce() = runTest {
+        val fake =
+            openProjects(
+                FakeMachine.project(),
+                FakeMachine.session("s"),
+                features = listOf("folder-archive"),
+            )
+        tap("project-row-p")
+        val gate = fake.stall("projects.setArchived")
+        fake.failNext("projects.setArchived", "not_allowed", "Storage is full.")
+        twice("archive-folder")
+        testScheduler.runCurrent()
+        tag("archive-folder").assertIsNotEnabled()
+        tag("new-session-here").assertExists()
+        assertEquals(1, fake.params("projects.setArchived").size)
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        compose.onNodeWithText("Storage is full.", substring = true).assertExists()
+        tag("new-session-here").assertExists()
+        tag("archive-folder").assertIsEnabled().performClick()
+        testScheduler.runCurrent()
+        tag("project-page").assertExists()
+        tag("new-session-here").assertDoesNotExist()
+        compose.onNodeWithText("Storage is full.", substring = true).assertDoesNotExist()
+        tag("archive-folder").assertTextEquals("Bring back").performClick()
+        testScheduler.runCurrent()
+        tag("new-session-here").assertExists()
+        assertEquals(3, fake.params("projects.setArchived").size)
+        assertTrue(fake.params("projects.removal").isEmpty())
         assertTrue(fake.params("projects.remove").isEmpty())
-        tap("menu-Demo")
-        tap("remove-project")
-        testScheduler.runCurrent()
-        tap("remove-project-confirm")
-        testScheduler.runCurrent()
-        tag("remove-project-dialog").assertDoesNotExist()
-        tag("project-page").assertDoesNotExist()
-        tag("project-row-p").assertDoesNotExist()
-        assertEquals(1, fake.params("projects.remove").size)
     }
 }

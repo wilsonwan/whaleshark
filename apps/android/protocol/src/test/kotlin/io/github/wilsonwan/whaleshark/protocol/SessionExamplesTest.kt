@@ -424,7 +424,7 @@ class SessionExamplesTest {
                                 value is AgentCommand && it.name == "skill" ->
                                     fields["skill"] ?: JsonPrimitive(false)
                                 value is EntityData.Project &&
-                                    (it.name == "apart" || it.name == "withoutFolder") ->
+                                    it.name in listOf("apart", "withoutFolder", "archived") ->
                                     fields[it.name] ?: JsonPrimitive(false)
                                 value is GitEntry && it.name == "leftOut" ->
                                     fields["leftOut"] ?: JsonPrimitive(false)
@@ -778,6 +778,8 @@ class SessionExamplesTest {
                 }
             "projects.repositories" -> projectRepositories()
             "projects.rename" -> renameProject(p.str("id"), p.str("name"))
+            "projects.setArchived" ->
+                setProjectArchived(p.str("id"), p.getValue("archived").jsonPrimitive.boolean)
             "projects.setTrust" ->
                 setProjectTrust(
                     p.str("project"),
@@ -1340,6 +1342,7 @@ class SessionExamplesTest {
                 "forge.repository",
                 "clones.cancel",
                 "projects.rename",
+                "projects.setArchived",
                 "pullRequests.get",
                 "pullRequests.watch",
                 "pullRequests.generate",
@@ -2092,6 +2095,7 @@ class SessionExamplesTest {
                 "forge.repositories",
                 "forge.repository",
                 "projects.rename",
+                "projects.setArchived",
                 "projects.removal",
                 "projects.remove",
                 "forge.lineComment",

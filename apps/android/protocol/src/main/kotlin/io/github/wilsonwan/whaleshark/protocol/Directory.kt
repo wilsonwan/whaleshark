@@ -65,6 +65,7 @@ sealed interface EntityData {
         val icon: String? = null,
         val commands: List<FolderCommand>? = null,
         val gitText: ProjectGitText? = null,
+        val archived: Boolean = false,
     ) : EntityData {
         override val kind: String
             get() = "project"
@@ -561,6 +562,7 @@ internal fun readProject(data: Fields) =
             data.optional("sharedKey") { value, path -> readText(value, path, MAX_ADDRESS) },
         address = data.optional("address") { value, path -> readText(value, path, MAX_ADDRESS) },
         withoutFolder = data.optional("withoutFolder", ::readBoolean) == true,
+        archived = data.optional("archived", ::readBoolean) == true,
         apart = data.optional("apart", ::readBoolean) == true,
         commands =
             data.optional("commands") { _, _ ->

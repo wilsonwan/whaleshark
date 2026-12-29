@@ -606,6 +606,8 @@ export const entityKinds = {
         /** The project's name, for people. Two projects may have the same name. */
         name: boundedText(maxProjectNameLength),
         withoutFolder: z.literal(true).optional(),
+        /** Excluded from interactive new sessions. Existing sessions and schedules stay. */
+        archived: z.literal(true).optional(),
         /** The folder's real path. No two projects have the same path. */
         path: boundedText(maxPathLength),
         /** Absent from older servers. */

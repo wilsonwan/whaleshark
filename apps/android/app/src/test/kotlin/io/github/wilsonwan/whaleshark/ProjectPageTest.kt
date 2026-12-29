@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark
 import android.graphics.Bitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.protocol.FOLDER_ARCHIVE
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_PINS
 import io.github.wilsonwan.whaleshark.protocol.GIT_TEXT_RULES
 import io.github.wilsonwan.whaleshark.protocol.LETTER_ICON
@@ -564,6 +565,57 @@ class ProjectPageTest : ComputersFixture() {
     }
 
     @Test
+    fun aPinnedFolderKeepsItsPageSessionsAndPositionThroughOneTapRestore() = runTest {
+        val laptop =
+            shown(
+                    "laptop" to
+                        listOf(
+                            atlas("a"),
+                            FakeMachine.project("b", "Apple", "/code/b"),
+                            FakeMachine.session("s", "a"),
+                            FakeMachine.settings(),
+                        )
+                ) {
+                    features = features + FOLDER_PINS + FOLDER_ARCHIVE
+                }
+                .getValue("laptop")
+        fromMenu("Atlas", "pin-folder")
+        val pins = listOf("project:a\nshared:$SAME")
+        assertEquals(pins, app.reading.pinnedFolders)
+        tag("new-session-here").assertExists()
+        compose.onNodeWithText("sessions and files will stay", substring = true).assertExists()
+        press("archive-folder")
+        tag("project-page").assertExists()
+        tag("new-session-here").assertDoesNotExist()
+        compose.onNodeWithText("Archived").assertExists()
+        tag("archive-folder").assertTextEquals("Bring back")
+        scrollTo("session-s").assertExists()
+        scrollTo("project-agent").assertExists()
+        assertEquals(pins, app.reading.pinnedFolders)
+        press("back")
+        fun top(id: String) = tag("project-row-$id").fetchSemanticsNode().boundsInRoot.top
+        tag("project-row-a").assertContentDescriptionEquals("Atlas, /code/a")
+        assertTrue(top("b") < top("a"))
+        compose.onNodeWithText("Archived").assertExists()
+        press("restore-folder-a")
+        tag("project-page").assertDoesNotExist()
+        compose.onNodeWithText("Archived").assertDoesNotExist()
+        assertTrue(top("a") < top("b"))
+        assertEquals(pins, app.reading.pinnedFolders)
+        assertEquals(
+            listOf(true, false),
+            laptop.params("projects.setArchived").map {
+                it.getValue("archived").jsonPrimitive.boolean
+            },
+        )
+        assertTrue(laptop.params("projects.remove").isEmpty())
+        press("project-row-a")
+        tag("new-session-here").assertExists()
+        open("session-s")
+        tag("message").assertExists()
+    }
+
+    @Test
     fun aNewSessionStartsInTheProject() = runTest {
         shown("laptop" to listOf(FakeMachine.project("z", "zoo", "/z"), atlas("a")))
         press("new-session-here")
@@ -577,6 +629,8 @@ class ProjectPageTest : ComputersFixture() {
         computers("laptop" to listOf(atlas("a"), FakeMachine.settings()))
         openSettings("projects")
         press("project-row-a")
+        tag("archive-folder").assertDoesNotExist()
+        tag("new-session-here").assertExists()
         scrollTo("project-trust").assertExists()
         for (name in
             listOf("project-agent", "project-permissions", "project-place", "add-command")) tag(
@@ -586,6 +640,7 @@ class ProjectPageTest : ComputersFixture() {
         press("menu-Atlas")
         tag("change-icon").assertDoesNotExist()
         tag("pin-folder").assertDoesNotExist()
+        tag("remove-project").assertDoesNotExist()
     }
 
     @Test

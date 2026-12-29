@@ -63,7 +63,10 @@ private fun rememberAskAgent(machines: List<Machine>, asked: (Machine) -> Unit):
             val machine = machines.find { it.entry.id == id }
             val sessions = machine?.sessions
             if (sessions != null) {
-                val projects = sessions.link.directory.snapshot.value.projectList(null).projects
+                val projects =
+                    sessions.link.directory.snapshot.value
+                        .projectList(null, forNewSession = true)
+                        .projects
                 problem =
                     if (projects.none { it.id != null }) "Add a folder on ${machine.name} first."
                     else blocked(sessions)

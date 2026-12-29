@@ -1854,6 +1854,7 @@ function serverHandlers(
         params,
       ),
     "projects.rename": async (params) => ({ project: clientProject(await shared.rename(params)) }),
+    "projects.setArchived": (params) => ({ project: clientProject(projects.setArchived(params)) }),
     "projects.setApart": async (params) => {
       await shared.setApart(params);
       return {};

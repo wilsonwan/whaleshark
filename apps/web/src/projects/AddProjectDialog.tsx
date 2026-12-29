@@ -248,6 +248,7 @@ function AddDialog({
               }}
               places={places}
               projects={projects}
+              forNewSession={!taker}
               problem={problem}
               disabled={!live || isBusy}
               onFolder={(path) => void addFolder(path)}

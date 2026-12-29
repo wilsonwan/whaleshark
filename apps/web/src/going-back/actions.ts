@@ -1,7 +1,14 @@
 import type { SessionPoint } from "@whaleshark/protocol";
 import { createContext, useEffect, useMemo, useState } from "react";
 import { composerOf, editSent, focusComposer, sessionDraft } from "../composer";
-import { moving, connectionId, useConnection, useSource, type Session } from "../sessions";
+import {
+  moving,
+  connectionId,
+  useConnection,
+  useFolderArchived,
+  useSource,
+  type Session,
+} from "../sessions";
 import { copyFrom, goBack, useGoing, type Message } from "./store";
 
 export interface MessageActions {
@@ -26,6 +33,7 @@ export function useMessageActions(
   const connection = connectionId(useConnection());
   const { id, state, agent } = session;
   const archived = session.archivedAt !== null || moving(session);
+  const folderArchived = useFolderArchived(session.project);
   const { reconcile } = useGoing(source, id);
   const back = session.wentBack !== undefined;
   const needsPoints = newest !== undefined || back || !!reconcile;
@@ -65,7 +73,11 @@ export function useMessageActions(
       points.size === 0 || archived || connection === null
         ? null
         : {
-            points,
+            points: folderArchived
+              ? new Map(
+                  [...points].map(([key, point]) => [key, { ...point, copy: false }] as const),
+                )
+              : points,
             edit(message) {
               const field = composerOf(id);
               const draft = sessionDraft(source, id);
@@ -82,6 +94,6 @@ export function useMessageActions(
             },
             copy: (item) => void copyFrom(source, id, item),
           },
-    [points, archived, connection, source, id],
+    [points, archived, folderArchived, connection, source, id],
   );
 }

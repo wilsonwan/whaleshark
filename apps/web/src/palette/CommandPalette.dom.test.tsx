@@ -756,6 +756,19 @@ describe("second steps", () => {
     expect(startSession).toHaveBeenLastCalledWith(expect.objectContaining({ text: "Build again" }));
   });
 
+  test("archiving removes a folder shortcut and leaves its sessions searchable", async () => {
+    const { user, source } = start([session("one", { title: "Fix a link", project: "p2" })]);
+    act(() => source.put({ projects: [{ ...projects[1]!, archived: true }] }));
+    const dialog = await openPalette(user);
+    await user.paste("api-gateway");
+    expect(options(dialog, "Folders")).toEqual([]);
+    expect(options(dialog, "Sessions")).toEqual(["Fix a link"]);
+    await user.clear(within(dialog).getByRole("combobox"));
+    await user.paste("new session in");
+    await user.keyboard("{Enter}");
+    expect(options(dialog, "Folders")).toEqual(["whaleshark"]);
+  });
+
   test("New session in… lists projects, Backspace steps back, and choosing one starts there", async () => {
     const { user } = start();
     const dialog = await openPalette(user);

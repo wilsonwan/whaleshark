@@ -161,6 +161,7 @@ private fun LazyListState.nearBottom(threshold: Int): Boolean {
 internal fun Conversation(
     store: TimelineStore,
     session: EntityData.Session,
+    folderArchived: Boolean,
     agent: String,
     connected: Boolean,
     epoch: String?,
@@ -647,6 +648,7 @@ internal fun Conversation(
             goingBack,
             controls,
             session,
+            folderArchived,
             source.takeIf { connected },
             remember(messages, switched) {
                 val last = messages.ownMessages().lastOrNull()?.let { messages[it].item }

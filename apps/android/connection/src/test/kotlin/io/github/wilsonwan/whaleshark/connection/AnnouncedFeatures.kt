@@ -122,6 +122,7 @@ internal val announcedFeatures =
         "folder-commands",
         "command-pages",
         "folder-pins",
+        "folder-archive",
         "saved-settings",
         "kept-filters",
         "hub",

@@ -123,6 +123,34 @@ class StartComposerTest : ComputersFixture() {
     }
 
     @Test
+    fun anArchivedFolderLeavesThePickerAndItsDraftWaitsForTheFolderToComeBack() = runTest {
+        val fake = FakeMachine(backgroundScope)
+        fake.features = listOf("folder-archive", "no-folder")
+        openList(fake)
+        fake.change(projectEntry("q", "Other"))
+        tap("new-session")
+        testScheduler.runCurrent()
+        tag("message").performTextReplacement("Check this")
+        fake.change(FakeMachine.project(archived = true))
+        testScheduler.runCurrent()
+        tag("start").assertIsNotEnabled().assert(state(ARCHIVED_DRAFT))
+        compose.onNodeWithText(ARCHIVED_DRAFT).assertExists()
+        tag("message").assertTextContains("Check this")
+        tap("new-project")
+        tag("new-project-p").assertDoesNotExist()
+        tag("new-project-q").assertExists()
+        tag("new-project-add").assertExists()
+        tag("new-project-none").assertExists()
+        fake.change(FakeMachine.project())
+        testScheduler.runCurrent()
+        tag("new-project-p").assertIsSelected()
+        dismissSheet("Folder")
+        tag("start").assertIsEnabled()
+        tag("message").assertTextContains("Check this")
+        assertTrue(fake.params("sessions.start").isEmpty())
+    }
+
+    @Test
     fun draftWaitsForAChoiceWhenItsFolderIsRemoved() = runTest {
         val fake = openList()
         fake.change(projectEntry("q", "Other"))

@@ -147,6 +147,7 @@ class FakeMachine(
             address: String? = null,
             apart: Boolean = false,
             withoutFolder: Boolean = false,
+            archived: Boolean = false,
         ) = buildJsonObject {
             put("id", id)
             put("seq", 1)
@@ -159,6 +160,7 @@ class FakeMachine(
                 if (address != null) put("address", address)
                 if (apart) put("apart", true)
                 if (withoutFolder) put("withoutFolder", true)
+                if (archived) put("archived", true)
                 if (secrets.isNotEmpty())
                     putJsonArray("env") {
                         for (name in secrets) addJsonObject {
@@ -1321,6 +1323,7 @@ class FakeMachine(
             "projects.add",
             "projects.create",
             "projects.rename",
+            "projects.setArchived",
             "projects.setApart",
             "projects.setTrust" -> {
                 val entity =
@@ -1339,13 +1342,16 @@ class FakeMachine(
                             path,
                         )
                     } else {
-                        val renames = call.method == "projects.rename"
                         val key =
-                            EntityKey("project", params.string(if (renames) "id" else "project"))
+                            EntityKey(
+                                "project",
+                                params.string(if ("id" in params) "id" else "project"),
+                            )
                         val old = entries[key] ?: return refused("not_found")
                         val field =
                             when (call.method) {
                                 "projects.rename" -> "name"
+                                "projects.setArchived" -> "archived"
                                 "projects.setApart" -> "apart"
                                 else -> "trust"
                             }

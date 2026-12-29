@@ -4,7 +4,7 @@ export { bringTo, resetBringing, useBringing, wayToBring } from "./bringing";
 export { changeable, type Computer, useChangeAll, useComputers } from "./computers";
 export { NameField, useRenaming } from "./NameField";
 export { openSession } from "./open-session";
-export { RemoveJoinedDialog } from "./RemoveProjectDialog";
+export { useFolderArchive } from "./FolderArchive";
 export { newHereMark, showProject } from "./show-project";
 export { TrustSelect } from "./TrustSelect";
 export { ProjectComputers } from "./ProjectComputers";

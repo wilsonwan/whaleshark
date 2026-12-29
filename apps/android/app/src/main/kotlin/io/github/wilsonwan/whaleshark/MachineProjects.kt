@@ -7,7 +7,6 @@ import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -41,17 +40,6 @@ internal class ProjectEditor(val id: String, val epoch: String, val alone: Boole
     /** The connection to the computer whose permissions and trust the person is choosing. */
     var trusting by mutableStateOf<String?>(null)
 
-    /** Whether the person is choosing the computers it goes from. */
-    var removing by mutableStateOf(false)
-
-    val removals = mutableStateMapOf<MachineProjects, RemovalDialog>()
-
-    fun closeRemovals() {
-        for ((projects, dialog) in removals) projects.discardRemoval(dialog)
-        removals.clear()
-        removing = false
-    }
-
     fun edit(value: String) {
         rename = rename?.edit(value, MAX_RENAME_INPUT)
         error = null
@@ -59,13 +47,10 @@ internal class ProjectEditor(val id: String, val epoch: String, val alone: Boole
 }
 
 internal class RemovalDialog(val id: String, val epoch: String) {
-    var inBatch by mutableStateOf(false)
     var shown by mutableStateOf<ProjectRemoval?>(null)
     var changed by mutableStateOf(false)
     var busy by mutableStateOf(false)
     var removing by mutableStateOf(false)
-    val confirmed
-        get() = removing || inBatch
 
     var error by mutableStateOf<String?>(null)
     var counted: Map<String, RemovalSession>? = null
@@ -99,6 +84,8 @@ internal fun SessionResult.Failure.projectMessage() = if (replyLost) displayMess
 internal class MachineProjects(private val machine: MachineSessions) {
     private val directory
         get() = machine.link.directory.snapshot.value
+
+    val archiveChanges = mutableStateMapOf<String, FolderChange>()
 
     val commandEdits = mutableStateMapOf<String, CommandEdit>()
 
@@ -135,12 +122,10 @@ internal class MachineProjects(private val machine: MachineSessions) {
     fun observe() {
         val snapshot = directory
         val current = snapshot.cursor?.epoch
+        if (epoch != current) archiveChanges.clear()
         epoch = current
         editor?.let {
-            if (it.epoch != current || snapshot.project(it.id) == null) {
-                it.closeRemovals()
-                editor = null
-            }
+            if (it.epoch != current || snapshot.project(it.id) == null) editor = null
         }
         removal?.let {
             if (it.epoch != current || snapshot.project(it.id) == null) removal = null
@@ -182,9 +167,6 @@ internal class MachineProjects(private val machine: MachineSessions) {
     fun back(): Boolean {
         val sheet = editor
         when {
-            sheet?.removing == true -> {
-                if (sheet.removals.values.none { it.inBatch }) sheet.closeRemovals()
-            }
             removal != null -> closeRemoval()
             sheet?.rename != null -> {
                 sheet.rename = null
@@ -220,7 +202,9 @@ internal class MachineProjects(private val machine: MachineSessions) {
             closeAdder()
             return view.taken(project)
         }
-        startsSession = adder?.opensSession == true
+        if (view?.opensSession == true && directory.project(project)?.archived == true)
+            return view.finder.refused(ARCHIVED_DRAFT)
+        startsSession = view?.opensSession == true
         closeAdder()
         if (startsSession || machine.newSession.draft.empty) machine.newSession.startIn(project)
     }
@@ -258,6 +242,7 @@ internal class MachineProjects(private val machine: MachineSessions) {
 
     /** Lets a new session start in the project [id]. */
     fun newSession(id: String) {
+        if (directory.project(id)?.archived != false) return
         startsSession = true
         machine.newSession.startHere(id)
     }
@@ -267,58 +252,26 @@ internal class MachineProjects(private val machine: MachineSessions) {
         if (adder?.taken != null) goTo(id) else open(id, epoch)
     }
 
-    fun askRemoval(id: String, sheet: ProjectEditor? = editor) {
+    fun askRemoval(id: String) {
         val connection = machine.connection ?: return
         val epoch = directory.cursor?.epoch ?: return
-        if (sheet == null || removal != null || busy(id) || directory.project(id) == null) return
+        if (editor?.id != id || removal != null || busy(id) || directory.project(id) == null) return
         val dialog = RemovalDialog(id, epoch)
-        sheet.removals[this] = dialog
         removal = dialog
         count(dialog, connection)
     }
 
-    fun selection(sheet: ProjectEditor, id: String) = removal?.takeIf {
-        it === sheet.removals[this] && it.id == id && current(it)
-    }
-
     private fun current(dialog: RemovalDialog) =
-        (removal === dialog || dialog.confirmed) &&
+        (removal === dialog || dialog.removing) &&
             dialog.epoch == directory.cursor?.epoch &&
             directory.project(dialog.id) != null
 
-    /** Removes the project here last, so that the page stays while another can still fail. */
-    fun removeWith(sheet: ProjectEditor, asked: Map<MachineProjects, RemovalDialog>) {
-        if (editor !== sheet || !sheet.removing) return
-        if (directory.cursor?.epoch != sheet.epoch || directory.project(sheet.id) == null) return
-        for ((projects, dialog) in asked) {
-            if (dialog.confirmed || projects.selection(sheet, dialog.id) !== dialog) return
-        }
-        val others = asked - this
-        machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            for (dialog in asked.values) dialog.inBatch = true
-            try {
-                others.mapNotNull { (projects, dialog) -> projects.removeAsked(dialog) }.joinAll()
-                if (others.values.any { it.inBatch }) return@launch
-                asked[this@MachineProjects]?.let { removeAsked(it)?.join() }
-                if (sheet.removals.none { (projects, dialog) -> projects.removal === dialog })
-                    sheet.closeRemovals()
-            } finally {
-                for (dialog in asked.values) dialog.inBatch = false
-            }
-        }
-    }
-
-    private fun removeAsked(dialog: RemovalDialog): Job? {
-        val connection = machine.connection ?: return null
-        return count(dialog, connection, remove = true)
-    }
-
-    fun discardRemoval(dialog: RemovalDialog) {
+    private fun discardRemoval(dialog: RemovalDialog) {
         if (removal === dialog) removal = null
     }
 
     fun closeRemoval() {
-        removal?.takeUnless { it.confirmed }?.let(::discardRemoval)
+        removal?.takeUnless { it.removing }?.let(::discardRemoval)
     }
 
     fun count(dialog: RemovalDialog, connection: Connected, remove: Boolean = false): Job? {
@@ -330,7 +283,6 @@ internal class MachineProjects(private val machine: MachineSessions) {
         return machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 val removes = removeIfUnchanged(dialog, connection, remove)
-                if (removes is SessionResult.Success) dialog.inBatch = false
                 if (removal !== dialog) return@launch
                 when (removes) {
                     is SessionResult.Success -> {
@@ -357,10 +309,7 @@ internal class MachineProjects(private val machine: MachineSessions) {
         val counts = machine.actions.projectRemoval(connection, dialog.id)
         if (!current(dialog)) return null
         if (counts is SessionResult.Failure) {
-            if (counts.code == "not_found") {
-                dialog.inBatch = false
-                discardRemoval(dialog)
-            }
+            if (counts.code == "not_found") discardRemoval(dialog)
             return counts
         }
         val fresh = (counts as SessionResult.Success).value

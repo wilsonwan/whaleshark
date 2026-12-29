@@ -9,8 +9,8 @@ import {
   openSession,
   ProjectComputers,
   ProjectIcon,
-  RemoveJoinedDialog,
   useChangeAll,
+  useFolderArchive,
   useRenaming,
 } from "../projects";
 import {
@@ -20,10 +20,11 @@ import {
   useSource,
   useSourceState,
 } from "../sessions";
-import { SettingsGroup } from "../settings";
+import { SettingsGroup, SettingsRow } from "../settings";
 import { openProjectSettings, PageHeader } from "../shell";
+import { Badge } from "../ui/Badge";
 import { IconButton } from "../ui/IconButton";
-import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
+import { Menu, MenuItem } from "../ui/Menu";
 import { GitTextRows } from "./GitTextRows";
 import { IconDialog } from "./IconDialog";
 import { OnComputer, StartRows, useStartTargets } from "./StartRows";
@@ -43,7 +44,8 @@ function Page({ entry, sessions }: { entry: JoinedProject } & Pick<ProjectPagePr
   const state = useSourceState();
   const targets = changeable(root, state?.machines, entry);
   const isAlone = (state?.machines.length ?? 0) < 2;
-  const [first] = targets;
+  const first = targets.find(({ project }) => !project.archived);
+  const archive = useFolderArchive(entry);
   return (
     <div data-view="project" className="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <Header entry={entry} />
@@ -65,6 +67,20 @@ function Page({ entry, sessions }: { entry: JoinedProject } & Pick<ProjectPagePr
         {sessions(entry)}
         <StartRows entry={entry} isAlone={isAlone} />
         <GitTextRows entry={entry} />
+        {archive.visible && (
+          <SettingsGroup label="Folder archive">
+            <SettingsRow
+              name={archive.restore ? "New session choices" : "Archive folder"}
+              description={
+                archive.restore
+                  ? "Bring this folder back to the choices for new sessions."
+                  : "Hide this folder from new session choices. Its sessions and files will stay."
+              }
+              control={() => archive.button}
+              failure={archive.problem}
+            />
+          </SettingsGroup>
+        )}
         {!isAlone && (
           <SettingsGroup title="Computers">
             <ProjectComputers
@@ -84,7 +100,7 @@ function Header({ entry }: { entry: JoinedProject }) {
   const pinKeys = useFolderOrder().keys.get(entry.id);
   const changeAll = useChangeAll(entry);
   const { renaming, setRenaming, startRename, actions, menuFocus } = useRenaming();
-  const [open, setOpen] = useState<"icon" | "removal" | null>(null);
+  const [open, setOpen] = useState(false);
   const [chooser] = useStartTargets(entry);
   const first = entry.projects[0]!;
   const place =
@@ -112,6 +128,7 @@ function Header({ entry }: { entry: JoinedProject }) {
                 <bdi>{entry.name}</bdi>
               </h1>
             )}
+            {entry.archived && <Badge className="shrink-0">Archived</Badge>}
             <span className="min-w-12 shrink-4 truncate text-muted @max-md:hidden">{place}</span>
           </div>
         }
@@ -120,29 +137,31 @@ function Header({ entry }: { entry: JoinedProject }) {
           align="end"
           {...menuFocus}
           trigger={
-            <IconButton ref={actions} label={`Actions for ${entry.name}`} icon={<Ellipsis />} />
+            <IconButton
+              ref={actions}
+              data-folder-actions=""
+              label={`Actions for ${entry.name}`}
+              icon={<Ellipsis />}
+            />
           }
         >
           <FolderPin pinKeys={pinKeys} />
           <MenuItem disabled={renaming} onClick={startRename}>
             Rename
           </MenuItem>
-          {chooser && <MenuItem onClick={() => setOpen("icon")}>Change icon…</MenuItem>}
+          {chooser && <MenuItem onClick={() => setOpen(true)}>Change icon…</MenuItem>}
           <MenuItem
             onClick={() => openProjectSettings(first.id, root.forMachine?.(first.machine) ?? root)}
           >
             Folder settings
           </MenuItem>
-          <MenuSeparator />
-          <MenuItem onClick={() => setOpen("removal")}>Remove folder…</MenuItem>
         </Menu>
       </PageHeader>
-      {open === "icon" && chooser && (
+      {open && chooser && (
         <SourceProvider source={chooser.source}>
-          <IconDialog entry={entry} project={chooser.project} onClose={() => setOpen(null)} />
+          <IconDialog entry={entry} project={chooser.project} onClose={() => setOpen(false)} />
         </SourceProvider>
       )}
-      {open === "removal" && <RemoveJoinedDialog entry={entry} onClose={() => setOpen(null)} />}
     </>
   );
 }

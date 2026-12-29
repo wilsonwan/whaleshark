@@ -373,6 +373,91 @@ class NewSessionTest {
     }
 
     @Test
+    fun archivedFoldersCannotWinTheFilterTheRememberedChoiceOrRecency() = runTest {
+        val entries =
+            listOf(
+                FakeMachine.project("a", "Atlas", "/a", archived = true),
+                FakeMachine.project("b", "Beta", "/b"),
+                FakeMachine.project("c", "Coast", "/c"),
+                FakeMachine.session("latest", "a").sessionData { put("lastActivity", 9000) },
+                FakeMachine.session("earlier", "c").sessionData { put("lastActivity", 5000) },
+            )
+        val fake = FakeMachine(backgroundScope, entries)
+        fake.connect()
+        val machine = owner(fake)
+        val form = machine.newSession
+        assertEquals("c", machine.choices().project?.id)
+        form.edit("")
+        form.lastProject = "a"
+        form.startIn("a")
+        form.open("a")
+        form.chooseProject("a")
+        assertEquals("c", machine.choices().project?.id)
+        assertFalse(form.propose("a", "Open the issue"))
+        val snapshot = fake.directory.snapshot.value
+        assertEquals("a", snapshot.projectList("a").chosen.id)
+        assertEquals("Atlas", snapshot.sessions().first { it.id == "latest" }.project)
+    }
+
+    @Test
+    fun bringingAFolderBackKeepsTheIssueOnItsDraft() = runTest {
+        val fake = FakeMachine(backgroundScope)
+        fake.connect()
+        val machine = owner(fake)
+        val form = machine.newSession
+        form.edit("")
+        assertTrue(form.propose("p", "Review", StartedFrom(false, 41)))
+        testScheduler.runCurrent()
+        fake.change(FakeMachine.project(archived = true))
+        testScheduler.runCurrent()
+        assertNull(machine.choices().project)
+        assertFalse(machine.tap())
+        fake.change(FakeMachine.project())
+        testScheduler.runCurrent()
+        assertEquals("p", machine.choices().project?.id)
+        assertEquals("Review", form.draft.text)
+        assertTrue(machine.tap())
+        testScheduler.runCurrent()
+        val start = fake.params("sessions.start").single()
+        assertEquals(JsonPrimitive(41), start.getValue("from").jsonObject["number"])
+    }
+
+    @Test
+    fun anArchiveOnAnotherDeviceKeepsTheDraftAndFileUntilAnExplicitChoice() = runTest {
+        val fake = FakeMachine(backgroundScope)
+        fake.connect()
+        fake.capabilities("files")
+        val machine = owner(fake)
+        val form = machine.newSession
+        fake.change(FakeMachine.project("q", "Other", "/other"))
+        form.input.add(picked("photo"))
+        testScheduler.runCurrent()
+        val before = machine.choices()
+        assertEquals("p", before.project?.id)
+        fake.change(FakeMachine.project(archived = true))
+        assertFalse(machine.tap(before))
+        testScheduler.runCurrent()
+        assertNull(machine.choices().project)
+        assertFalse(machine.tap())
+        assertEquals("first", form.draft.text)
+        assertEquals(listOf("photo"), form.draft.chips.map { it.name })
+        assertTrue(fake.params("sessions.start").isEmpty())
+        fake.change(FakeMachine.project())
+        testScheduler.runCurrent()
+        assertEquals("p", machine.choices().project?.id)
+        fake.change(FakeMachine.project(archived = true))
+        testScheduler.runCurrent()
+        form.chooseProject("q")
+        testScheduler.runCurrent()
+        assertTrue(machine.tap())
+        testScheduler.runCurrent()
+        assertEquals(JsonPrimitive("q"), fake.params("sessions.start").single()["project"])
+        val sent = fake.params("sessions.send").single()
+        assertEquals(JsonPrimitive("first"), sent["text"])
+        assertEquals(JsonArray(listOf(JsonPrimitive("upload-1"))), sent["attachments"])
+    }
+
+    @Test
     fun projectsPreferTheFilterThenTheLastConversationThenTheNewestSession() = runTest {
         val entries =
             listOf(

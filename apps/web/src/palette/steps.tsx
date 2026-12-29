@@ -121,7 +121,9 @@ export function projectChoice(state: SourceState | undefined, entry: JoinedProje
 }
 
 export function projectGroups(state: SourceState | undefined): ChoiceGroup[] {
-  const choices = joinProjects(state?.projects ?? []).map((entry) => projectChoice(state, entry));
+  const choices = joinProjects(state?.projects.filter((row) => !row.archived) ?? []).map((entry) =>
+    projectChoice(state, entry),
+  );
   const isAlone = (state?.machines.length ?? 0) < 2;
   return [
     {

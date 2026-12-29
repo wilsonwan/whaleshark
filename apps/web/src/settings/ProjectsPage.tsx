@@ -14,11 +14,11 @@ import {
   useBringing,
   useChangeAll,
   useComputers,
+  useFolderArchive,
   useRenaming,
   wayToBring,
   RelocateFolder,
 } from "../projects";
-import { RemoveJoinedDialog, RemoveProjectDialog } from "../projects/RemoveProjectDialog";
 import { Clones } from "../projects/Clones";
 import { folderCommandsFeature } from "@whaleshark/protocol";
 import { ProjectCommands } from "./ProjectCommands";
@@ -39,7 +39,7 @@ import {
 } from "../sessions";
 import { openAddProject, openWordList, revealed, useOverlays } from "../shell/overlays";
 import { Button } from "../ui/Button";
-import { Menu, MenuCheckboxItem, MenuItem, MenuSeparator } from "../ui/Menu";
+import { Menu, MenuCheckboxItem, MenuItem } from "../ui/Menu";
 import { DefaultProjectTrust } from "./MachineSetting";
 import { ProjectsFolder } from "./ProjectsFolder";
 import { chooseScope, ownScope, useScope } from "./scope";
@@ -110,6 +110,40 @@ export function ProjectsPage() {
   const counts = new Map<string, number>();
   for (const row of ownSessions(state?.sessions))
     if (row.archivedAt === null) counts.set(row.project, (counts.get(row.project) ?? 0) + 1);
+  const byProject = new Map(
+    all.flatMap((entry) => entry.projects.map((row) => [row.id, entry] as const)),
+  );
+  const rows = (archived: boolean) =>
+    entries
+      ? entries
+          .filter((entry) => !!entry.archived === archived)
+          .map((entry) => (
+            <JoinedRow
+              key={entry.id}
+              entry={entry}
+              pinKeys={keys.get(entry.id)}
+              sessions={entry.projects.reduce((sum, { id }) => sum + (counts.get(id) ?? 0), 0)}
+              isAlone={!all.some((other) => other !== entry && isOfOneName(entry, other))}
+              isRevealed={entry.projects.some(({ id }) => id === reveal)}
+            />
+          ))
+      : projects
+          .filter((project) => !!byProject.get(project.id)?.archived === archived)
+          .map((project) => (
+            <SourceProvider
+              key={project.id}
+              source={source.forMachine?.(project.machine) ?? source}
+            >
+              <ProjectRow
+                entry={byProject.get(project.id)!}
+                project={project}
+                pinKeys={keys.get(project.id)}
+                sessions={counts.get(project.id) ?? 0}
+                several={several}
+              />
+            </SourceProvider>
+          ));
+  const archived = rows(true);
   return (
     <SettingsPageBody>
       {source.forMachine ? (
@@ -130,34 +164,12 @@ export function ProjectsPage() {
         <ProjectsFolder />
         <DefaultProjectTrust />
       </SettingsGroup>
-      <div ref={group}>
+      <div ref={group} className="flex flex-col gap-5">
         <SettingsGroup title="Folders" actions={<AddProjectButton />}>
           {projects.length === 0 && (
             <p className="px-3.5 py-1.5 text-small text-muted">No folders</p>
           )}
-          {entries?.map((entry) => (
-            <JoinedRow
-              key={entry.id}
-              entry={entry}
-              pinKeys={keys.get(entry.id)}
-              sessions={entry.projects.reduce((sum, { id }) => sum + (counts.get(id) ?? 0), 0)}
-              isAlone={!all.some((other) => other !== entry && isOfOneName(entry, other))}
-              isRevealed={entry.projects.some(({ id }) => id === reveal)}
-            />
-          ))}
-          {(entries ? [] : projects).map((project) => (
-            <SourceProvider
-              key={project.id}
-              source={source.forMachine?.(project.machine) ?? source}
-            >
-              <ProjectRow
-                project={project}
-                pinKeys={keys.get(project.id)}
-                sessions={counts.get(project.id) ?? 0}
-                several={several}
-              />
-            </SourceProvider>
-          ))}
+          {rows(false)}
           {projects.length > 0 && (
             <p className="px-3.5 py-1.5 text-small text-muted">
               Agents run what a trusted folder brings along: its own settings, hooks and MCP
@@ -165,6 +177,7 @@ export function ProjectsPage() {
             </p>
           )}
         </SettingsGroup>
+        {archived.length > 0 && <SettingsGroup title="Archived">{archived}</SettingsGroup>}
       </div>
       {chosen !== null && <FromOtherComputers machine={chosen} entries={all} />}
     </SettingsPageBody>
@@ -193,7 +206,7 @@ function JoinedRow({
   const bringing = useBringing();
   const [isOpen, setOpen] = useState(isRevealed);
   if (isRevealed && !isOpen) setOpen(true);
-  const [removing, setRemoving] = useState(false);
+  const archive = useFolderArchive(entry);
   const [failure, setFailure] = useState<string | null>(null);
   const { renaming, setRenaming, startRename, actions, menuFocus } = useRenaming();
   const id = useId();
@@ -210,7 +223,7 @@ function JoinedRow({
   const isJoinedByName = entry.address === undefined && entry.projects.length > 1;
   return (
     <div data-project-id={entry.projects.map((project) => project.id).join(" ")}>
-      <div className="flex items-center gap-4 px-3.5 py-1.5">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 px-3.5 py-1.5">
         <ProjectIcon project={entry.projects[0]!.id} name={entry.name} size="-mr-1 size-6" />
         {renaming ? (
           <div className="min-w-0 flex-1">
@@ -249,6 +262,7 @@ function JoinedRow({
         {sessions > 0 && (
           <span className="shrink-0 text-small text-muted">{sessionCount(sessions)}</span>
         )}
+        {archive.restore && archive.button}
         <Menu
           align="end"
           {...menuFocus}
@@ -269,8 +283,7 @@ function JoinedRow({
           {entry.apart && !isAlone && (
             <MenuItem onClick={() => void setApart(false)}>These are the same folder</MenuItem>
           )}
-          <MenuSeparator />
-          <MenuItem onClick={() => setRemoving(true)}>Remove folder…</MenuItem>
+          {!archive.restore && archive.menu}
         </Menu>
       </div>
       {failure !== null && (
@@ -282,11 +295,13 @@ function JoinedRow({
         {isOpen && (
           <ProjectComputers
             entry={entry}
-            row={(project) => <ProjectRow key={project.id} project={project} ofEntry />}
+            row={(project) => (
+              <ProjectRow key={project.id} entry={entry} project={project} ofEntry />
+            )}
           />
         )}
       </div>
-      {removing && <RemoveJoinedDialog entry={entry} onClose={() => setRemoving(false)} />}
+      {archive.notice}
     </div>
   );
 }
@@ -353,12 +368,14 @@ function FromOtherComputers({
 }
 
 function ProjectRow({
+  entry,
   project,
   pinKeys,
   sessions = 0,
   several = false,
   ofEntry = false,
 }: {
+  entry: JoinedProject;
   project: Project;
   pinKeys?: string[] | undefined;
   sessions?: number;
@@ -374,7 +391,7 @@ function ProjectRow({
   const [commands, showCommands] = useState(false);
   const supportsCommands = hasFeature(source.getConnection(), folderCommandsFeature);
   const [variables, showVariables] = useState(false);
-  const [removing, setRemoving] = useState(false);
+  const archive = useFolderArchive(entry);
   const { renaming, setRenaming, startRename, actions, menuFocus } = useRenaming();
   const [trustFailure, setTrustFailure] = useState<string | null>(null);
   const nameId = useId();
@@ -416,7 +433,7 @@ function ProjectRow({
           </span>
           <RelocateFolder project={project.id} />
         </div>
-        <div className="flex items-center gap-4 max-[30rem]:gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-4 max-[30rem]:gap-2">
           {sessions > 0 && (
             <span className="shrink-0 text-small text-muted">{sessionCount(sessions)}</span>
           )}
@@ -428,6 +445,7 @@ function ProjectRow({
               onFailure={setTrustFailure}
             />
           )}
+          {!ofEntry && archive.restore && archive.button}
           <Menu
             align="end"
             {...menuFocus}
@@ -476,14 +494,11 @@ function ProjectRow({
             >
               MCP file in this repository
             </MenuCheckboxItem>
-            <MenuSeparator />
-            <MenuItem onClick={() => setRemoving(true)}>
-              {ofEntry ? "Remove here…" : "Remove folder…"}
-            </MenuItem>
+            {!ofEntry && !archive.restore && archive.menu}
           </Menu>
         </div>
       </div>
-      {removing && <RemoveProjectDialog project={project} onClose={() => setRemoving(false)} />}
+      {!ofEntry && archive.notice}
       {worktrees && <ProjectWorktrees project={project.id} />}
       {commands && (
         <Activity mode={supportsCommands ? "visible" : "hidden"}>

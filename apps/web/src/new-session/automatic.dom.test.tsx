@@ -22,12 +22,28 @@ beforeEach(() => {
 
 type Choice = Result<"computerLinks.choose">;
 
-const atlas = (id: string): Entity => ({
+const atlas = (id: string, archived = false): Entity => ({
   kind: "project",
   id,
-  seq: 1,
-  data: { name: "atlas", path: "/work/atlas", trust: "ask", sharedKey: "github.com/acme/atlas" },
+  seq: archived ? 2 : 1,
+  data: {
+    name: "atlas",
+    path: "/work/atlas",
+    trust: "ask",
+    sharedKey: "github.com/acme/atlas",
+    ...(archived && { archived: true }),
+  },
 });
+
+async function archive(computer: Computer, id: string) {
+  await act(async () => {
+    computer.emit({
+      name: "directory.changed",
+      data: { epoch: "e", previous: 1, seq: 2, entities: [atlas(id, true)] },
+    });
+    await flush();
+  });
+}
 
 /** Kiln shares its work. Lamp has the same project under another id. */
 async function start(
@@ -113,8 +129,42 @@ test("a new session begins with Automatic and starts on the chosen computer", as
   ]);
 });
 
+test("Automatic leaves out the archived copy of a shared folder", async () => {
+  const h = await start();
+  await waitFor(() => expect(h.connection.textContent).toContain("Automatic"));
+  await archive(h.lamp, "p2");
+  h.answers(() => ({ state: "chosen", computer: h.kiln.id }));
+  await h.send("Build here");
+  expect(h.kiln.of("computerLinks.choose")).toEqual([
+    expect.objectContaining({ project: "p1", among: [h.kiln.id] }),
+  ]);
+  expect(h.kiln.of("sessions.start")[0]).toMatchObject({ project: "p1" });
+  expect(h.lamp.of("sessions.start")).toEqual([]);
+});
+
 const chord = "{Control>}{Shift>}{Enter}{/Shift}{/Control}";
 const box = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+
+test.each(["Kiln", "Lamp"])(
+  "the draft stays put when %s archives the folder while Automatic chooses a computer",
+  async (name) => {
+    const h = await start();
+    const choice = deferred<Choice>();
+    h.answers(() => choice.promise);
+    await h.send("Build it");
+    expect(h.kiln.of("computerLinks.choose")).toHaveLength(1);
+    if (name === "Kiln") await archive(h.kiln, "p1");
+    else await archive(h.lamp, "p2");
+    await act(async () => {
+      choice.resolve({ state: "chosen", computer: h.lamp.id });
+      await flush();
+    });
+    expect(h.lamp.of("sessions.start")).toEqual([]);
+    expect(h.kiln.of("sessions.start")).toEqual([]);
+    expect(box().value).toBe("Build it");
+    expect(await screen.findByText(/Choose another folder or bring this one back/)).toBeTruthy();
+  },
+);
 
 test("a message sent in the background stays in the box until its computer is found", async () => {
   const h = await start();

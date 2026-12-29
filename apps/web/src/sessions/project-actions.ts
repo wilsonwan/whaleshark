@@ -39,6 +39,9 @@ export const failed = <T>(message: string, code?: string): Outcome<T> => ({
   failure: code === undefined ? { message } : { message, code },
 });
 
+export const archivedFolderText =
+  "This folder is archived. Choose another folder or bring this one back before sending.";
+
 export const appFailures = {
   not_connected: "The app is not connected to the server, so it cannot do this now",
   connection_lost: "The connection to the server was lost before it answered",

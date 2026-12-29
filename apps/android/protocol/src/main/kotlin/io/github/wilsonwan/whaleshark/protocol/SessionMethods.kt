@@ -199,6 +199,7 @@ object SessionMethods {
             )
         }
     val projectToTrust = SessionMethod("projects.toTrust") { it.boolean("holds") }
+    val setProjectArchived = SessionMethod("projects.setArchived", ::readProjectResult)
     val renameProject = SessionMethod("projects.rename", ::readProjectResult)
     val titleApiState =
         SessionMethod("titleApi.state") {
@@ -487,6 +488,7 @@ object SessionMethods {
                 projectMissing,
                 relocateProject,
                 renameProject,
+                setProjectArchived,
                 setTrust,
                 setProjectSecret,
                 updateSettings,

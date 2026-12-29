@@ -2768,6 +2768,7 @@ const scheduleDirectory = [
         seq: 38,
         data: {
           name: "api",
+          archived: true,
           path: "/home/ada/code/api",
           trust: "ask",
           startAgent: { agent: "claudecode", model: "opus", thinkingLevel: "high", fast: false },
@@ -2932,6 +2933,17 @@ const projectsCreate = {
 const projectsFreeName = {
   params: [{ name: "My first app" }, { name: "api", parent: "/home/ada/code" }],
   result: [{ name: "My first app" }, { name: "api-2" }],
+};
+
+const projectsSetArchived = {
+  params: [
+    { id: apiId, archived: true },
+    { id: apiId, archived: false },
+  ],
+  result: [
+    { project: { id: apiId, name: "api", path: "/home/ada/code/api", archived: true } },
+    { project: { id: apiId, name: "api", path: "/home/ada/code/api" } },
+  ],
 };
 
 const projectsRename = {
@@ -8069,6 +8081,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("clones.subscribe", 230, clonesSubscribe.params),
     ...requests("clones.cancel", 235, clonesCancel.params),
     ...requests("projects.rename", 240, projectsRename.params),
+    ...requests("projects.setArchived", 242, projectsSetArchived.params),
     ...requests("projects.icon", 245, projectsIcon.params),
     ...requests("projects.removal", 246, projectsRemoval.params),
     ...requests("projects.remove", 98231, projectsRemove.params),
@@ -8302,6 +8315,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(230, clonesSubscribe.result),
     ...replies(235, clonesCancel.result),
     ...replies(240, projectsRename.result),
+    ...replies(242, projectsSetArchived.result),
     ...replies(6950, setupProviders.result),
     ...replies(6900, setupStart.result),
     ...replies(6910, setupInput.result),
@@ -9430,6 +9444,7 @@ export const methodExamples: Record<
   "clones.subscribe": clonesSubscribe,
   "clones.cancel": clonesCancel,
   "projects.rename": projectsRename,
+  "projects.setArchived": projectsSetArchived,
   "projects.icon": projectsIcon,
   "projects.removal": projectsRemoval,
   "projects.remove": projectsRemove,

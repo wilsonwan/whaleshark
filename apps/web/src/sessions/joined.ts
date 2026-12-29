@@ -12,6 +12,7 @@ export interface JoinedProject {
   address?: string;
   /** Whether the person keeps it apart from others with the same key. */
   apart?: true;
+  archived?: true;
 }
 
 const joined = new WeakMap<readonly Project[], readonly JoinedProject[]>();
@@ -40,6 +41,7 @@ export function joinProjects(projects: readonly Project[]): readonly JoinedProje
       ...(sharedKey !== undefined && { sharedKey }),
       ...(address !== undefined && { address }),
       ...(apart && { apart }),
+      ...(group.every((row) => row.archived) && { archived: true }),
     };
   });
   joined.set(projects, entries);

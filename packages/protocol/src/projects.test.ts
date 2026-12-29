@@ -1,5 +1,7 @@
 import { describe, expect, test } from "vite-plus/test";
+import { entityKinds } from "./directory.ts";
 import { entryPath, foldersListParamsSchema, foldersListResultSchema } from "./folders.ts";
+import { methods } from "./methods.ts";
 import { clientPathSchema } from "./paths.ts";
 import {
   projectsAddParamsSchema,
@@ -10,6 +12,22 @@ import {
 
 const id = "3b9e1f4a-62c8-4d0e-a7b5-8c1d2e3f4a5b";
 const project = { id, name: "api", path: "/home/ada/code/api" };
+
+test("projects.setArchived takes an id and a boolean and keeps the project live", () => {
+  const { params, result } = methods["projects.setArchived"];
+  for (const archived of [true, false]) {
+    expect(params.parse({ id, archived })).toEqual({ id, archived });
+    const data = { name: project.name, path: project.path, ...(archived && { archived }) };
+    expect(entityKinds.project.data.parse(data)).toEqual(data);
+    const reply = { project: { id, ...data } };
+    expect(result.parse(reply)).toEqual(reply);
+  }
+  for (const invalid of [{ id }, { id: "", archived: true }, { id, archived: "false" }]) {
+    expect(params.safeParse(invalid).success).toBe(false);
+  }
+  expect(result.safeParse({ project: { ...project, archived: false } }).success).toBe(false);
+  expect(projectsAddResultSchema.parse({ project })).toEqual({ project });
+});
 
 describe("paths a client sends", () => {
   test.each(["/home/ada/../ada//code/", "~", "~/code"])("%s is valid", (path) => {

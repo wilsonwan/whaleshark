@@ -1,5 +1,7 @@
 import type { Attachment } from "@whaleshark/protocol";
 import {
+  actionState,
+  archivedFolderText,
   type Failure,
   linkIssue,
   mayHaveArrived,
@@ -104,7 +106,19 @@ export async function requestStart(
 ): Promise<StartAnswer> {
   const key = newKey();
   const at = Date.now();
-  const machine = machineOf(source.getConnection());
+  const connection = source.getConnection();
+  const machine = machineOf(connection);
+  if (
+    actionState(source, connection)?.projects.some(
+      (row) => row.id === request.project && row.archived,
+    )
+  )
+    return {
+      key,
+      at,
+      machine,
+      outcome: { outcome: "not-started", failure: { message: archivedFolderText } },
+    };
   const outcome = await source.startSession(
     from?.project === request.project
       ? {

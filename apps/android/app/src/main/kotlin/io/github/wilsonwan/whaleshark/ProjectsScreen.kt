@@ -211,7 +211,9 @@ private fun ProjectRows(
             if (only == null || !several) emptyList()
             else joined.filter { it.on(only.entry.id) == null && it.way != null }
         LazyColumn(Modifier.testTag("project-list"), list, PaddingValues(vertical = 8.dp)) {
-            items(rows, key = { it.id }) { project ->
+            val (active, archived) = rows.partition { !it.archived }
+            items(active + archived, key = { it.id }) { project ->
+                if (project === archived.firstOrNull()) Group("Archived")
                 val lead =
                     only
                         ?: machines
@@ -227,11 +229,28 @@ private fun ProjectRows(
                         lead.sessions.projects.open(data.id, epoch)
                     }
                 }
-                if (only != null) ProjectRow(lead.sessions, data, open)
-                else {
-                    val coming = waiting.filter { it.key == project.way?.key }
-                    JoinedRow(lead.sessions, project, data.id, machines, coming, open)
+                val archive = project.folderArchive(machines)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        if (only != null) ProjectRow(lead.sessions, data, open)
+                        else {
+                            val coming = waiting.filter { it.key == project.way?.key }
+                            JoinedRow(lead.sessions, project, data.id, machines, coming, open)
+                        }
+                    }
+                    if (archive?.restore == true)
+                        Action(
+                            "Bring back",
+                            "restore-folder-${data.id}",
+                            Modifier.padding(end = 20.dp),
+                            enabled = archive.enabled,
+                            onClick = archive.change,
+                        )
                 }
+                if (archive?.restore == true)
+                    archive.problem?.let {
+                        Box(Modifier.padding(horizontal = 20.dp)) { MessageLine(it) }
+                    }
             }
             if (only != null && offered.isNotEmpty())
                 item("offers") { Offers(only, offered, machines, waiting) }

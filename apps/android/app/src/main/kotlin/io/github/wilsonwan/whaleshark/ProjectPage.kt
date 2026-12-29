@@ -1,13 +1,11 @@
 package io.github.wilsonwan.whaleshark
 
-import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -41,12 +39,7 @@ internal fun ProjectPage(
 ) {
     val projects = machine.sessions?.projects ?: return
     val data = project.on(machine.entry.id)?.data ?: return
-    val activity = LocalActivity.current
-    DisposableEffect(sheet) {
-        onDispose {
-            if (activity?.isChangingConfigurations != true) sheet.closeRemovals()
-        }
-    }
+    val archive = project.folderArchive(machines)
     val connection = machine.state() as? Connected
     val busy = projects.busy(sheet.id)
     val enabled = connection != null && !busy
@@ -155,19 +148,6 @@ internal fun ProjectPage(
                     everywhere { on, id -> on.setApart(id, false, ::failed) }
                 }
             )
-        add(
-            MenuEntry(
-                "Remove folder…",
-                LineIcons.trash,
-                divided = true,
-                enabled = enabled,
-                alert = true,
-                tag = "remove-project",
-            ) {
-                if (project.places.size > 1) sheet.removing = true
-                else projects.askRemoval(sheet.id)
-            }
-        )
     }
     val sources = machines.map { key(it.entry.id) { it.source() } }
     val now = sessionClock(sources)
@@ -209,8 +189,27 @@ internal fun ProjectPage(
                 }
             }
             sheet.error?.let { item("error") { Box(side) { MessageLine(it) } } }
-            if (connection != null)
+            if (connection != null && !data.archived)
                 item("new-session") { NewSessionHere { projects.newSession(sheet.id) } }
+            if (project.archived) item("archived") { Group("Archived") }
+            if (archive != null)
+                item("archive") {
+                    Column(side.padding(vertical = 8.dp)) {
+                        Caption(
+                            if (archive.restore)
+                                "Bring this folder back to the choices for new sessions."
+                            else
+                                "This folder will disappear from new-session choices. Its sessions and files will stay."
+                        )
+                        Action(
+                            if (archive.restore) "Bring back" else "Archive folder",
+                            "archive-folder",
+                            enabled = archive.enabled,
+                            onClick = archive.change,
+                        )
+                        archive.problem?.let { MessageLine(it) }
+                    }
+                }
             projectSessions(rows, sources, now, several, sheet, sessionsMenu)
             if (reachable.isNotEmpty())
                 item("start") {
@@ -232,11 +231,6 @@ internal fun ProjectPage(
                 for (one in keeping) one.projects.setIcon(one.project.id, icon, ::failed)
             }
     }
-    if (sheet.removing) RemoveJoinedDialog(projects, sheet, project, machines)
-    else
-        projects.selection(sheet, sheet.id)?.let {
-            RemoveProjectDialog(projects, it, data, connection)
-        }
 }
 
 @Composable

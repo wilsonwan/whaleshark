@@ -206,6 +206,7 @@ const bringing = [
   "projects.clone",
   "projects.create",
   "projects.rename",
+  "projects.setArchived",
   "projects.relocate",
   "projects.setChoices",
   "projects.setSecret",

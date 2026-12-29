@@ -229,6 +229,11 @@ export function routed(
       subscribe(whole, ({ source }, id) => source.watchProjectIcon(id, listener)),
     setProjectApart: (id, apart) => entity(id, (s, key) => s.setProjectApart(key, apart)),
     renameProject: (id, name) => entity(id, (s, key) => s.renameProject(key, name)),
+    async setProjectArchived(id, archived) {
+      const result = await entity(id, (s, key) => s.setProjectArchived(key, archived));
+      flush();
+      return result;
+    },
     projectMissing: (id) => entity(id, (s, key) => s.projectMissing(key)),
     relocateProject: (id, path, confirm) =>
       entity(id, (s, key) => s.relocateProject(key, path, confirm)),

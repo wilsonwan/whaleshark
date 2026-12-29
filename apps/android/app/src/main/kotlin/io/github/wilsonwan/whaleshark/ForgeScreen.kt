@@ -156,6 +156,7 @@ internal fun ForgeScreen(
             val actions: @Composable () -> Unit = {
                 ForgeActions(store, view) { active() && nav.store === store }
             }
+            val archived = directory.project(store.project)?.archived == true
             val detail: @Composable (IssueProposal) -> Unit = { proposal ->
                 key(store, view.item, view.tab) {
                     ForgeDetailPane(
@@ -163,6 +164,7 @@ internal fun ForgeScreen(
                         store,
                         view,
                         enabled,
+                        archived,
                         proposal,
                         positions,
                         folded,
@@ -199,7 +201,8 @@ internal fun ForgeScreen(
                     }
                 val main = view.mainControls(controls)
                 val startable =
-                    view.form == null &&
+                    !archived &&
+                        view.form == null &&
                         !whole &&
                         view.selection.runId == null &&
                         (view.detail != null || view.selection.pull != null)

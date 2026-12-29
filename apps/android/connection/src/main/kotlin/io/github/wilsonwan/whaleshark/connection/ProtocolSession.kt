@@ -47,6 +47,7 @@ import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.FILE_NAMES
 import io.github.wilsonwan.whaleshark.protocol.FILE_VIEWS
+import io.github.wilsonwan.whaleshark.protocol.FOLDER_ARCHIVE
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_COMMANDS
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_PINS
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_REPOSITORIES
@@ -326,6 +327,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         FOLDER_COMMANDS,
         COMMAND_PAGES,
         FOLDER_PINS,
+        FOLDER_ARCHIVE,
         SavedSettings.FEATURE,
         SavedSettings.KEPT_FILTERS,
         Hub.FEATURE,

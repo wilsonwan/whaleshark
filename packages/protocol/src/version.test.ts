@@ -141,6 +141,7 @@ describe("compatibility", () => {
       "folder-commands",
       "command-pages",
       "folder-pins",
+      "folder-archive",
       "going-back",
       "guarded-edits",
       "quote-places",

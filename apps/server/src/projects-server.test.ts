@@ -2,6 +2,7 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
+  readFileSync,
   readdirSync,
   realpathSync,
   symlinkSync,
@@ -28,6 +29,7 @@ import {
   vi,
 } from "vite-plus/test";
 import { latestVersion, migrations } from "./migrations.ts";
+import { entityData, startSession, turn, waitForState } from "./test-session-server.ts";
 import {
   connectProtocolClient,
   killStartedServers,
@@ -459,6 +461,99 @@ describe("on one server", () => {
 
 describe("on a server of its own", () => {
   useFolders("each");
+
+  test("a live folder archive survives a restart and keeps sessions, files and scheduled work", async () => {
+    const server = await start("sessions");
+    const desktop = await connect();
+    const phone = await connect();
+    const { id } = await add(desktop, work);
+    writeFileSync(join(work, "notes"), "Keep me");
+    const pins = {
+      name: "sidebar.pinnedFolders",
+      value: ["project:other", "project:" + id],
+      stamp: { at: Date.now(), count: 0, by: "desktop" },
+    };
+    expect(await desktop.client.call("savedSettings.put", { settings: [pins] })).toEqual({
+      refused: [],
+    });
+    await desktop.client.call("projects.setTrust", { project: id, trust: "trusted" });
+    await desktop.client.call("projects.setVariables", {
+      project: id,
+      env: [{ name: "TEAM", value: "blue" }],
+    });
+    await desktop.client.call("projects.setChoices", {
+      project: id,
+      icon: "logo.png",
+      startMode: "ask",
+      commands: [{ name: "Test", line: "make test" }],
+    });
+    const session = await startSession(desktop, "fake", id);
+    const { schedule } = await desktop.client.call("schedules.create", {
+      name: "Read notes",
+      enabled: true,
+      trigger: { kind: "time", time: { kind: "every", minutes: 60 } },
+      prompt: "default",
+      target: { kind: "new", project: id, agent: "fake" },
+    });
+    const original = await entityData(phone, "project", id);
+    const archived = { ...original, archived: true };
+    const archive = () => desktop.client.call("projects.setArchived", { id, archived: true });
+    expect(await archive()).toEqual({ project: { id, ...archived } });
+    const changed = await phone.waitForEvent(
+      (event) =>
+        event.name === "directory.changed" && event.data.entities.some((row) => row.id === id),
+    );
+    expect(changed.data).toMatchObject({ entities: [{ kind: "project", id, data: archived }] });
+    expect(await archive()).toEqual({ project: { id, ...archived } });
+    await phone.client.call("ping");
+    expect(
+      phone.events.filter(
+        (event) =>
+          event.name === "directory.changed" && event.data.entities.some((row) => row.id === id),
+      ),
+    ).toHaveLength(1);
+    expect(await turn(phone, session, "default")).toBe("done");
+    await phone.client.call("schedules.runNow", { id: schedule.id });
+    const started = await phone.waitForChange(() =>
+      phone.events
+        .flatMap((event) => (event.name === "directory.changed" ? event.data.entities : []))
+        .find((row) => row.kind === "session" && row.data.schedule === schedule.id),
+    );
+    expect(started.data).toMatchObject({ project: id });
+    await waitForState(phone, started.id, "done");
+    await stop(server);
+
+    await start("sessions");
+    const again = await connect();
+    expect(await entityData(again, "project", id)).toEqual(archived);
+    expect(await entityData(again, "session", session)).toMatchObject({
+      project: id,
+      state: "done",
+    });
+    const restore = () => again.client.call("projects.setArchived", { id, archived: false });
+    expect(await restore()).toEqual({ project: { id, ...original } });
+    expect(await restore()).toEqual({ project: { id, ...original } });
+    expect(await entityData(again, "project", id)).toEqual(original);
+    const { settings } = await again.client.call("savedSettings.subscribe", {});
+    expect(settings).toContainEqual(pins);
+    expect(readFileSync(join(work, "notes"), "utf8")).toBe("Keep me");
+  });
+
+  test("the archive rejects unknown, removed and private folders", async () => {
+    await start("sessions");
+    const client = await connect();
+    const { id } = await add(client, work);
+    await client.client.call("projects.remove", { id });
+    const { session } = await client.client.call("sessions.start", {
+      project: "no-folder",
+      agent: "fake",
+    });
+    const request = (id: string) =>
+      refusal(client.client.call("projects.setArchived", { id, archived: true }));
+    expect((await request("unknown")).code).toBe("not_found");
+    expect((await request(id)).code).toBe("not_found");
+    expect((await request(session.data.project)).code).toBe("not_allowed");
+  });
 
   test("a restart puts every project in the new snapshot, after the machine, with the same ids, names and paths", async () => {
     for (const name of ["api", "web", "docs"]) mkdirSync(join(work, name));

@@ -327,196 +327,137 @@ class SeveralComputersTest : ComputersFixture() {
     }
 
     @Test
-    fun removingAsksFromWhichComputersAndLeavesTheOthers() = runTest {
+    fun archivingChecksEveryComputerBeforeChangingAnyFolder() = runTest {
+        val all =
+            computers("laptop" to listOf(atlas), "office" to listOf(atlasAt("b"))) {
+                features = features + FOLDER_ARCHIVE
+            }
+        val office = all.getValue("office")
+        office.drop()
+        openSettings("projects")
+        press("project-row-a")
+        tag("archive-folder").assertIsNotEnabled()
+        compose.onNodeWithText("Connect to office.").assertExists()
+        office.features = office.features - FOLDER_ARCHIVE
+        office.connect()
+        settle()
+        tag("archive-folder").assertIsNotEnabled()
+        compose.onNodeWithText("Update the server on office.").assertExists()
+        for (fake in all.values) {
+            assertTrue(fake.params("projects.setArchived").isEmpty())
+            assertTrue(fake.params("projects.remove").isEmpty())
+        }
+        office.drop()
+        office.features = office.features + FOLDER_ARCHIVE
+        office.connect()
+        settle()
+        press("archive-folder")
+        compose.onNodeWithText("Archived").assertExists()
+        assertEquals(JsonPrimitive("b"), office.params("projects.setArchived").single()["id"])
+    }
+
+    @Test
+    fun aJoinedFolderOnlyMovesAfterBothServersAgreeAndARepeatUsesTheirOwnIds() = runTest {
         val all =
             computers(
                 "laptop" to listOf(atlas, FakeMachine.session("s", "a")),
                 "office" to listOf(atlasAt("b")),
-                "shelf" to listOf(atlasAt("c")),
-            )
+            ) {
+                features = features + FOLDER_ARCHIVE
+            }
         val laptop = all.getValue("laptop")
         val office = all.getValue("office")
         openSettings("projects")
+        press("choose-connection")
+        press("connection-laptop")
         press("project-row-a")
-        fromMenu("Atlas", "remove-project")
-        for (name in all.keys) tag("remove-from-$name").assertIsOff()
-        tag("remove-project-confirm").assertIsNotEnabled()
-        press("remove-from-laptop")
-        press("remove-from-office")
-        compose.onNodeWithText("1 session will be deleted, archived ones included").assertExists()
-        office.failNext("projects.remove", "failed", "It is in use.")
-        press("remove-project-confirm")
-        compose.onNodeWithText("It is in use.").assertExists()
-        assertTrue(laptop.params("projects.remove").isEmpty())
+        office.failNext("projects.setArchived", "failed", "No room.")
+        press("archive-folder")
+        val message = "Archived on laptop. office — No room."
+        compose.onNodeWithText(message).assertExists()
+        compose.onNodeWithText("Archived").assertDoesNotExist()
+        assertEquals(true, laptop.directory.snapshot.value.project("a")?.archived)
+        assertEquals(false, office.directory.snapshot.value.project("b")?.archived)
+        val choices =
+            joinProjects(all.map { (name, fake) -> name to fake.directory.snapshot.value })
+                .forNewSessions()
+        assertEquals(listOf("office"), choices.single().places.map { it.machine })
         compose.activityRule.scenario.recreate()
-        awaitTag("remove-from-laptop")
-        tag("remove-from-laptop").assertIsOn()
-        press("remove-project-confirm")
-        assertEquals(1, laptop.params("projects.remove").size)
-        assertEquals(2, office.params("projects.remove").size)
-        assertTrue(all.getValue("shelf").params("projects.remove").isEmpty())
-        tag("remove-project-dialog").assertDoesNotExist()
-        tag("project-row-c").assertContentDescriptionEquals("Atlas, shelf")
-    }
-
-    @Test
-    fun losingTheOpenProjectClearsItsRemovalChoicesOnOtherComputers() = runTest {
-        val officeNotes =
-            FakeMachine.project("m", "notes", "/home/notes", sharedKey = "folder:notes")
-        val all =
-            computers(
-                "laptop" to listOf(atlas, notes),
-                "office" to listOf(atlasAt("b"), officeNotes),
-            )
-        openSettings("projects")
-        press("project-row-a")
-        fromMenu("Atlas", "remove-project")
-        press("remove-from-office")
-        tag("remove-from-office").assertIsOn()
-        all.getValue("laptop").removeProject("a")
-        settle()
-        press("project-row-n")
-        fromMenu("notes", "remove-project")
-        for (name in all.keys) tag("remove-from-$name").assertIsOff()
-        tag("remove-project-confirm").assertIsNotEnabled()
-        press("remove-from-office")
-        press("remove-project-confirm")
-        assertEquals(
-            JsonPrimitive("m"),
-            all.getValue("office").params("projects.remove").single()["id"],
-        )
-        assertTrue(all.getValue("laptop").params("projects.remove").isEmpty())
-    }
-
-    @Test
-    fun openingANotificationLeavesThePreviousFoldersRemovalBehind() = runTest {
-        val office =
-            computers(
-                    "laptop" to listOf(atlas),
-                    "office" to listOf(atlasAt("b"), notes, FakeMachine.session("s", "n")),
-                )
-                .getValue("office")
-        openSettings("projects")
-        press("project-row-a")
-        fromMenu("Atlas", "remove-project")
-        press("remove-from-office")
-        tag("remove-from-office").assertIsOn()
-        app.watch.tap(Opening(NoticeDestination("office", "s")))
-        settle()
-        awaitTag("conversation")
-        compose.onNodeWithContentDescription("Menu").performClick()
-        press("menu-Details")
-        compose.onNode(hasText("notes") and hasClickAction()).performClick()
-        settle()
-        fromMenu("notes", "remove-project")
-        tag("remove-project-dialog").assertExists()
-        assertEquals(JsonPrimitive("n"), office.params("projects.removal").last()["id"])
-    }
-
-    @Test
-    fun aSingleComputerFinishesRemovalAfterLeavingDuringTheRecount() = runTest {
-        val office =
-            computers("office" to listOf(atlas, notes, FakeMachine.session("s", "n")))
-                .getValue("office")
-        openSettings("projects")
-        press("project-row-a")
-        fromMenu("Atlas", "remove-project")
-        val gate = office.stall("projects.removal")
-        press("remove-project-confirm")
-        assertEquals(2, office.params("projects.removal").size)
-        app.watch.tap(Opening(NoticeDestination("office", "s")))
-        settle()
-        awaitTag("conversation")
-        gate.complete(Unit)
-        settle()
-        assertEquals(listOf(JsonPrimitive("a")), office.params("projects.remove").map { it["id"] })
-    }
-
-    @Test
-    fun aConfirmedRemovalLeavesRoomForAnotherFoldersDialog() = runTest {
-        val office =
-            computers(
-                    "laptop" to listOf(atlas),
-                    "office" to listOf(atlasAt("b"), notes, FakeMachine.session("s", "n")),
-                )
-                .getValue("office")
-        openSettings("projects")
-        press("project-row-a")
-        fromMenu("Atlas", "remove-project")
-        press("remove-from-office")
-        val gate = office.stall("projects.removal")
-        press("remove-project-confirm")
-        assertEquals(2, office.params("projects.removal").size)
-        app.watch.tap(Opening(NoticeDestination("office", "s")))
-        settle()
-        awaitTag("conversation")
-        compose.onNodeWithContentDescription("Menu").performClick()
-        press("menu-Details")
-        compose.onNode(hasText("notes") and hasClickAction()).performClick()
-        settle()
-        fromMenu("notes", "remove-project")
-        tag("remove-project-dialog").assertExists()
-        gate.complete(Unit)
-        settle()
-        assertEquals(JsonPrimitive("b"), office.params("projects.remove").single()["id"])
-        tag("remove-project-dialog").assertExists()
-        press("remove-project-cancel")
+        awaitTag("archive-folder")
+        compose.onNodeWithText(message).assertExists()
+        press("archive-folder")
+        compose.onNodeWithText("Archived").assertExists()
         press("back")
-        tag("project-page").assertDoesNotExist()
+        tag("project-row-a").assertContentDescriptionEquals("Atlas, /code/atlas")
+        office.failNext("projects.setArchived", "failed", "Busy.")
+        press("restore-folder-a")
+        compose.onNodeWithText("Archived").assertDoesNotExist()
+        compose.onNodeWithText("Brought back on laptop. office — Busy.").assertExists()
+        press("restore-folder-a")
+        tag("restore-folder-a").assertDoesNotExist()
+        for ((fake, id) in listOf(laptop to "a", office to "b")) {
+            assertEquals(
+                listOf(true, true, false, false),
+                fake.params("projects.setArchived").map {
+                    assertEquals(JsonPrimitive(id), it["id"])
+                    it.getValue("archived").jsonPrimitive.boolean
+                },
+            )
+            assertEquals(false, fake.directory.snapshot.value.project(id)?.archived)
+            assertTrue(fake.params("projects.remove").isEmpty())
+        }
+        assertEquals("s", laptop.directory.snapshot.value.sessions().single().id)
     }
 
     @Test
-    fun openingANotificationLetsConfirmedRemovalsFinish() = runTest {
+    fun leavingThePageKeepsOnlyItsOwnArchivePending() = runTest {
         val all =
             computers(
-                "laptop" to listOf(atlas, FakeMachine.session("t", "a")),
+                "laptop" to listOf(atlas),
                 "office" to listOf(atlasAt("b"), notes, FakeMachine.session("s", "n")),
-            )
-        val laptop = all.getValue("laptop")
+            ) {
+                features = features + FOLDER_ARCHIVE
+            }
         val office = all.getValue("office")
+        val gate = office.stall("projects.setArchived")
         openSettings("projects")
         press("project-row-a")
-        fromMenu("Atlas", "remove-project")
-        press("remove-from-laptop")
-        press("remove-from-office")
-        val gate = office.stall("projects.remove")
-        press("remove-project-confirm")
-        assertEquals(JsonPrimitive("b"), office.params("projects.remove").single()["id"])
-        assertTrue(laptop.params("projects.remove").isEmpty())
+        press("archive-folder")
+        tag("archive-folder").assertIsNotEnabled()
         app.watch.tap(Opening(NoticeDestination("office", "s")))
         settle()
         awaitTag("conversation")
+        compose.onNodeWithContentDescription("Menu").performClick()
+        press("menu-Details")
+        compose.onNode(hasText("notes") and hasClickAction()).performClick()
+        settle()
+        tag("archive-folder").assertIsEnabled()
         gate.complete(Unit)
         settle()
-        assertEquals(1, office.params("projects.remove").size)
-        assertEquals(1, laptop.params("projects.remove").size)
-        assertEquals(JsonPrimitive("a"), laptop.params("projects.remove").single()["id"])
+        tag("archive-folder").assertTextEquals("Archive folder")
+        assertEquals(true, office.directory.snapshot.value.project("b")?.archived)
+        assertEquals(false, office.directory.snapshot.value.project("n")?.archived)
     }
 
     @Test
-    fun aDifferentCheckoutNeedsAFreshRemovalChoice() = runTest {
+    fun aDifferentCheckoutUsesTheLocalIdOfTheJoinedFolder() = runTest {
         fun checkout(name: String) =
             FakeMachine.project("c", name, "/other/atlas", sharedKey = KEY, address = ADDRESS)
-        val office =
+        val all =
             computers(
-                    "laptop" to listOf(atlas),
-                    "office" to listOf(atlasAt("b"), checkout("Second")),
-                )
-                .getValue("office")
+                "laptop" to listOf(atlas),
+                "office" to listOf(atlasAt("b"), checkout("Second")),
+            ) {
+                features = features + FOLDER_ARCHIVE
+            }
+        val office = all.getValue("office")
         openSettings("projects")
         press("project-row-a")
-        fromMenu("Atlas", "remove-project")
-        press("remove-from-office")
-        tag("remove-from-office").assertIsOn()
         office.change(checkout("Another"))
         settle()
-        tag("remove-from-office").assertIsOff()
-        tag("remove-project-confirm").assertIsNotEnabled()
-        press("remove-from-office")
-        tag("remove-from-office").assertIsOn()
-        assertEquals(JsonPrimitive("c"), office.params("projects.removal").last()["id"])
-        press("remove-project-confirm")
-        assertEquals(JsonPrimitive("c"), office.params("projects.remove").single()["id"])
+        press("archive-folder")
+        assertEquals(JsonPrimitive("c"), office.params("projects.setArchived").single()["id"])
+        assertEquals(false, office.directory.snapshot.value.project("b")?.archived)
     }
 
     @Test
