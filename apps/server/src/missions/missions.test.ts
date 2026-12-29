@@ -5,12 +5,14 @@ import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import {
   missionLimits,
   missionNoticeLevels,
+  type LinkedPullRequest,
   type MissionNoticeLevel,
   weekdays,
   type MissionThread,
 } from "@whaleshark/protocol";
 import type { AdapterEvent } from "../adapter.ts";
 import { AwayStore } from "../computer-links/away-store.ts";
+import type { PullDetails } from "../forge.ts";
 import { GitHub } from "../forge-github.ts";
 import { activeWatches, saveWatch } from "../watch-state.ts";
 import { goOnAfterMs } from "../cut-off.ts";
@@ -1227,8 +1229,20 @@ async function watchProject(h: Harness, id: string) {
 
 function savePull(h: Harness, session: string) {
   return (
-    state: "open" | "closed" | "merged",
-    { failed = 0, held = 0, passed = 0, number = 7 } = {},
+    state: LinkedPullRequest["state"],
+    {
+      failed = 0,
+      held = 0,
+      passed = 0,
+      number = 7,
+      details,
+    }: {
+      failed?: number;
+      held?: number;
+      passed?: number;
+      number?: number;
+      details?: PullDetails;
+    } = {},
   ) =>
     h.sessions.saveLinks(
       session,
@@ -1238,6 +1252,7 @@ function savePull(h: Harness, session: string) {
             forge: "github",
             repository: { host: "github.com", owner: "acme", name: "widget" },
             linkedAt: 1,
+            details,
             pullRequest: {
               number,
               state,
@@ -2193,6 +2208,67 @@ test("asks and pull requests of a thread change where it stands", async () => {
   expect(threads.sent()).toHaveLength(count);
   pull("merged");
   expect(threads.of(part)).toMatchObject({ state: "idle", since: rested });
+});
+
+test("a thread whose open pull requests all merge by themselves is landing", async () => {
+  const h = setup();
+  const { chief, id, part, session, threads } = await oneThread(h);
+  const short = await watchProject(h, id);
+  await h.end(session);
+  await h.end(chief);
+  await h.wake();
+  await h.end(chief);
+  const since = h.data(session).lastActivity;
+  const turns = h.agentOf(chief).turns.length;
+  const pull = savePull(h, session);
+  const stands = (state: string) => expect(threads.of(part)).toMatchObject({ state, since });
+  const landing = { details: { landing: true } };
+  const waiting = { details: { landing: false } };
+  const project = async () => (await h.ask("missions.get", { id })).mission.updatedAt;
+
+  pull("open");
+  stands("review");
+  const updatedAt = await project();
+  let sent = threads.sent().length;
+  const moves = (state: string, details: object) => {
+    h.clock.advance(1000);
+    pull("open", details);
+    stands(state);
+    expect(threads.sent()).toHaveLength(++sent);
+  };
+  moves("landing", landing);
+  pull("open");
+  pull("open", landing);
+  stands("landing");
+  expect(threads.sent()).toHaveLength(sent);
+  expect((await watchThreads(setup({ db: h.db }))).of(part)).toEqual(threads.of(part));
+  moves("review", waiting);
+  pull("open", waiting);
+  expect(threads.sent()).toHaveLength(sent);
+  moves("landing", landing);
+  expect(await project()).toBe(updatedAt);
+  expect(short()?.updatedAt).toBe(updatedAt);
+
+  pull("open", { number: 8 });
+  stands("review");
+  pull("open", { number: 8, ...landing });
+  stands("landing");
+  pull("draft", { number: 8 });
+  stands("landing");
+  pull("draft", landing);
+  stands("idle");
+  pull("open", landing);
+  stands("landing");
+  await h.wake();
+  expect(h.agentOf(chief).turns).toHaveLength(turns);
+
+  await h.ask("sessions.send", { session, text: "Go on" });
+  expect(threads.of(part)).toMatchObject({ state: "working" });
+  await h.end(session);
+  expect(threads.of(part)).toMatchObject({
+    state: "landing",
+    since: h.data(session).lastActivity,
+  });
 });
 
 test("a held queue does not count as work, one that goes out by itself does", async () => {

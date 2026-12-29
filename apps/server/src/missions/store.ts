@@ -110,6 +110,8 @@ export interface PartSession {
   /** Whether it was archived together with its mission. */
   isPutAway: boolean;
   hasOpenPullRequest: boolean;
+  /** Whether an open one does not merge by itself, as far as is known. */
+  hasPullToMerge: boolean;
 }
 
 const readMission = (row: Row): StoredMission => ({
@@ -426,7 +428,10 @@ export class MissionStore {
       .prepare(
         `SELECT m.session, m.part, m.put_away, s.state, s.created, s.last_activity, s.archived_at,
           EXISTS (SELECT 1 FROM session_pull_requests p
-            WHERE p.session_id=m.session AND p.state='open') AS open_pull
+            WHERE p.session_id=m.session AND p.state='open') AS open_pull,
+          EXISTS (SELECT 1 FROM session_pull_requests p
+            WHERE p.session_id=m.session AND p.state='open'
+              AND json_extract(p.details, '$.landing') IS NOT 1) AS pull_to_merge
         FROM mission_sessions m JOIN sessions s ON s.id=m.session
         WHERE m.mission=? AND m.part IS NOT NULL ORDER BY m.rowid`,
       )
@@ -440,6 +445,7 @@ export class MissionStore {
         archivedAt: time(row.archived_at),
         isPutAway: !!row.put_away,
         hasOpenPullRequest: !!row.open_pull,
+        hasPullToMerge: !!row.pull_to_merge,
       }));
   }
 
