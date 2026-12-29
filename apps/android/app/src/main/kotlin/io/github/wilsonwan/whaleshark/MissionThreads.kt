@@ -42,6 +42,7 @@ internal enum class ThreadState(val group: ThreadGroup) {
     SUGGESTED(ThreadGroup.SUGGESTED),
     RESOLVED(ThreadGroup.RESOLVED),
     ARCHIVED(ThreadGroup.ARCHIVED),
+    IN_ARCHIVED_PROJECT(ThreadGroup.ARCHIVED),
 }
 
 internal class ThreadSession(val id: String, val session: EntityData.Session) {
@@ -68,7 +69,9 @@ private val shownStates =
     )
 
 internal val EntityData.MissionThread.shownState
-    get() = shownStates.getValue(state)
+    get() =
+        if (on != null && state == MissionThreadState.ARCHIVED) ThreadState.IN_ARCHIVED_PROJECT
+        else shownStates.getValue(state)
 
 /** On which computer the thread runs, such as "On Desk". */
 internal val ThreadElsewhere.place
@@ -89,10 +92,10 @@ internal class MissionThread(
     val asks: List<MissionAsk>,
     /** Null for a thread at rest that the server does not list any more. */
     private val listed: EntityData.MissionThread?,
-    /** The other computer that it runs on, or null for one that runs here. */
-    val on: ThreadElsewhere? = null,
     /** Whether a pause cut off its own session, which did nothing since. */
     private val isCutOff: Boolean = false,
+    /** The other computer that it runs on, or null for one that runs here. */
+    val on: ThreadElsewhere? = null,
     inArchive: Boolean = false,
 ) {
     val id
@@ -115,12 +118,10 @@ internal class MissionThread(
     private val queues =
         session != null && session.state != SessionState.STOPPED && (session.queue?.count ?: 0) > 0
 
-    private val isPutAway =
-        if (own != null) session == null || session.archivedAt != null else on != null && inArchive
-
     private val workedOut =
         when {
-            isPutAway -> ThreadState.ARCHIVED
+            own != null && (session == null || session.archivedAt != null) -> ThreadState.ARCHIVED
+            on != null && inArchive -> ThreadState.IN_ARCHIVED_PROJECT
             part.state == PartState.DONE && !works && asking.isEmpty() -> ThreadState.RESOLVED
             own == null && on == null -> ThreadState.SUGGESTED
             failed || asking.isNotEmpty() || asks.any { !it.look } -> ThreadState.WAITING
@@ -281,8 +282,8 @@ internal fun missionThreads(detail: MissionDetail, directory: DirectorySnapshot)
                 sessions,
                 asks[part.id].orEmpty(),
                 listed,
-                on,
                 own in cutOff || on?.let { cutOff.any(it::isSession) } == true,
+                on,
                 detail.mission.archivedAt != null,
             )
         }

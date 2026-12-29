@@ -24,10 +24,10 @@ class ScriptedMissions {
             state: String,
             note: String = "",
             session: String? = null,
+            on: String? = null,
             pulls: List<Int> = emptyList(),
             updatedAt: Long = 1,
             detail: String = "",
-            on: String? = null,
         ) = buildJsonObject {
             put("id", id(id))
             put("title", title)

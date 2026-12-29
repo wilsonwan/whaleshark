@@ -248,13 +248,24 @@ data class MissionPart(
     val state: PartState,
     val note: String,
     val session: String?,
+    /** The other computer that it was started on. [session] is null then. */
+    val on: ThreadElsewhere? = null,
     val pulls: List<Long>,
     val updatedAt: Long,
     /** What its agent is told to do. */
     val detail: String = "",
-    /** The other computer that it was started on. [session] is null then. */
-    val on: ThreadElsewhere? = null,
 )
+
+/** A part of the plan with a local session or none. */
+fun MissionPart(
+    id: String,
+    title: String,
+    state: PartState,
+    note: String,
+    session: String?,
+    pulls: List<Long>,
+    updatedAt: Long,
+) = MissionPart(id, title, state, note, session, null, pulls, updatedAt)
 
 data class MissionDecision(
     val id: String,
@@ -589,10 +600,10 @@ private fun readPart(f: Fields): MissionPart {
         PartState.entries.find { it.wire == state } ?: PartState.NEXT,
         f.bounded("note", MissionLimits.NOTE),
         f.nullable("session", ::entity),
+        f.optional("on", ::readElsewhere),
         f.listKept("pullRequests", MissionLimits.PULLS) { it.count("number") },
         f.count("updatedAt"),
         if ("detail" in f.json) f.bounded("detail", MissionLimits.DETAIL) else "",
-        f.optional("on", ::readElsewhere),
     )
 }
 

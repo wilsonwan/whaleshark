@@ -115,6 +115,7 @@ const waits = ({ state }: News) => state === "needs-you";
 const historySchema = z.object({
   items: z.array(z.object({ seq: z.int(), kind: z.string(), from: z.unknown().optional() })),
 });
+const emptyQueueSchema = z.object({ entries: z.tuple([]), next: z.null() });
 
 function showsLaterTurn(text: string, starterEnd: number | undefined): boolean | undefined {
   const items = historySchema.safeParse(JSON.parse(text)).data?.items;
@@ -620,21 +621,29 @@ export class AwayThreads implements AwayThreadsHook {
         );
   }
 
-  #message(thread: AwayThread, text: string) {
+  async #message(caller: string, thread: AwayThread, text: string, signal: AbortSignal) {
+    let queued = thread.told === "queued";
+    if (queued && thread.id !== null) {
+      const queue = await this.#ask(caller, thread.id, "session_queue", signal, {});
+      queued = !("text" in queue && emptyQueueSchema.safeParse(JSON.parse(queue.text)).success);
+      this.#host.checkActive(thread.mission);
+    }
     const mission = this.#host.store.get(thread.mission);
     const known = knownOf(mission);
     const update =
       thread.told === known ? undefined : projectUpdate(givenGoal(mission), mission.rules);
-    return { known, update, message: update ? `${update}\n\n${text}` : text };
+    return {
+      told: queued ? "queued" : known,
+      update,
+      message: update ? `${update}\n\n${text}` : text,
+    };
   }
 
-  #accepted(thread: AwayThread, known: string, reply: string) {
+  #accepted(thread: AwayThread, told: string, reply: string) {
     const { delivery = "answered" } = JSON.parse(reply) as { delivery?: string };
-    const queuedUpdate =
-      delivery !== "started" &&
-      (thread.told === "queued" || (delivery === "queued" && thread.told !== known));
+    const queuedUpdate = delivery === "queued" && thread.told !== told;
     this.#set(thread, {
-      told: queuedUpdate ? "queued" : known,
+      told: queuedUpdate ? "queued" : told,
       cut_at: null,
       cut_told_at: null,
     });
@@ -660,7 +669,7 @@ export class AwayThreads implements AwayThreadsHook {
     const place = this.#works(thread) && !this.#isDone(thread) ? undefined : host.hold(id, part);
     let isSent = false;
     try {
-      const { known, update, message } = this.#message(thread, text);
+      const { told, update, message } = await this.#message(caller, thread, text, signal);
       let answer = message;
       const question = before?.request?.kind === "question" ? before.request.id : undefined;
       if (question !== undefined && characters(message) > maxWrittenLength) {
@@ -696,7 +705,7 @@ export class AwayThreads implements AwayThreadsHook {
         );
       isSent = true;
       if (wakeMe) host.wake(id, part);
-      const delivery = this.#accepted(thread, known, outcome.text);
+      const delivery = this.#accepted(thread, told, outcome.text);
       host.reopen(id, part, "coordinator");
       host.noteThread(caller, id, part, "sent");
       if (wakeMe && !place && !this.#works(thread)) host.changed(id, [part], false);
@@ -813,19 +822,14 @@ export class AwayThreads implements AwayThreadsHook {
     const thread = this.#with(id);
     const coordinator = thread && this.#host.coordinator(thread.mission);
     if (!coordinator) return;
-    const { known, message } = this.#message(thread, text);
-    const outcome = await this.#send(
-      coordinator,
-      id,
-      message,
-      "queue",
-      new AbortController().signal,
-    );
+    const { signal } = new AbortController();
+    const { told, message } = await this.#message(coordinator, thread, text, signal);
+    const outcome = await this.#send(coordinator, id, message, "queue", signal);
     if ("error" in outcome) {
       const problem = refusal(outcome.error);
       throw new MethodError(problem.code, problem.message);
     }
-    this.#accepted(thread, known, outcome.text);
+    this.#accepted(thread, told, outcome.text);
     this.#host.changed(thread.mission, [thread.part], true);
   }
 }

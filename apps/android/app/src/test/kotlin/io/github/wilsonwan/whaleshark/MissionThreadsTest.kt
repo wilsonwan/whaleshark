@@ -437,7 +437,6 @@ class MissionThreadsTest {
         mission: String = SHOP,
         about: String = "",
         suggestion: ThreadSuggestion? = null,
-        on: ThreadElsewhere? = null,
     ) =
         "pay" to
             EntityData.MissionThread(
@@ -452,12 +451,14 @@ class MissionThreadsTest {
                 null,
                 1,
                 suggestion,
-                on = on,
             )
 
     @Test
     fun aThreadOnAnotherComputerSaysWhichFirst() {
         val desk = ThreadElsewhere("7d1f0c52-3a84-4b6e-9f2d-5c8a1e6b0d94", "Desk", "there")
+        fun elsewhere(state: MissionThreadState, on: ThreadElsewhere = desk) =
+            listed(state, session = null).let { (id, data) -> id to data.copy(on = on) }
+
         fun thread(
             state: MissionThreadState,
             note: String = "",
@@ -466,7 +467,7 @@ class MissionThreadsTest {
         ) =
             thread(
                 part(session = null, note = note),
-                listed(state, session = null, on = on),
+                elsewhere(state, on),
                 asks = asks,
             )
         val works = thread(MissionThreadState.WORKING, note = "Testing")
@@ -475,13 +476,16 @@ class MissionThreadsTest {
         assertEquals("Now, working, On Desk · Testing, 16 h ago", works.label(now))
         assertEquals("On Desk", thread(MissionThreadState.IDLE).line()?.words)
         assertEquals("On Desk", thread(MissionThreadState.RESOLVED, note = "Merged").line()?.words)
+        val archived = thread(MissionThreadState.ARCHIVED, note = "Tests passed")
+        assertEquals(ARCHIVED, archived.group)
+        assertEquals("On Desk · Tests passed", archived.line()?.words)
         val away = desk.copy(unreachable = true)
         assertEquals(
             "On Desk, which is away",
             thread(MissionThreadState.WORKING, on = away).line()?.words,
         )
         val shop = SHOP to mission().copy(cutOff = listOf("away-for:${desk.computer}:there"))
-        val rests = listed(MissionThreadState.IDLE, session = null, on = desk)
+        val rests = elsewhere(MissionThreadState.IDLE)
         assertEquals(
             "On Desk · Stopped by the pause",
             thread(part(session = null), rests, shop).line()?.words,
