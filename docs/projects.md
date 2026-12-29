@@ -68,6 +68,8 @@ When the goal is reached, the coordinator says how it checked that, and may sugg
 next. Press a suggestion to go on with it. You can also choose **Change the project** and save a new
 goal or turn on **Has no end**. The coordinator starts again without a message from you.
 
-To put a project away, choose **Archive the project** in its menu. Its sessions go with it. Nothing is
-deleted. Under **Projects**, open the archived project and choose **Rules** to read its rules and
-memory. Press **Bring back** to change them or answer questions again.
+To put a project away, choose **Archive the project** in its menu. Its sessions go with it, and the
+automations that they made stop. Nothing is deleted. Under **Projects**, open the archived project and
+choose **Rules** to read its rules and memory. Press **Bring back** to change them or answer questions
+again. That also turns on the automations that were on before. Times that passed in the meantime are not
+made up for.
