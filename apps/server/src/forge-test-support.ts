@@ -158,7 +158,13 @@ export function standIn(root: string, installed = true) {
   if (installed) install();
   const clock = new TestClock();
   const logs: string[] = [];
-  const forge = new GitHub({ clock, environment: async () => env, log: (line) => logs.push(line) });
+  const credit = { drop: false };
+  const forge = new GitHub({
+    clock,
+    environment: async () => env,
+    log: (line) => logs.push(line),
+    dropAgentCredit: () => credit.drop,
+  });
   const controller = new AbortController();
   const request = (signal = controller.signal): ForgeRequest => ({
     signal,
@@ -190,6 +196,7 @@ export function standIn(root: string, installed = true) {
   return {
     env,
     forge,
+    credit,
     clock,
     request,
     logs,

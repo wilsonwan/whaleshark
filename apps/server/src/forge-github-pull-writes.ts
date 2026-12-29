@@ -6,6 +6,7 @@ import {
   type ForgeAutoMerge,
   type ForgeSubmittedReview,
 } from "@whaleshark/protocol";
+import { withoutAgentCredit } from "./agent-credit.ts";
 import type { Forge, ForgeRepository, ForgeWriteRequest } from "./forge.ts";
 import { withFooter } from "./forge-bodies.ts";
 import { pathOf, record } from "./forge-github-fields.ts";
@@ -38,6 +39,11 @@ const threadTarget = `query ThreadTarget($id:ID!) {
   node(id:$id) { __typename ... on PullRequestReviewThread {
     id pullRequest { id number repository { nameWithOwner } }
   } }
+}`;
+const mergeText = `query MergeText($owner:String!,$name:String!,$number:Int!,$method:PullRequestMergeMethod!) {
+  repository(owner:$owner,name:$name) {
+    nameWithOwner pullRequest(number:$number) { id title viewerMergeBodyText(mergeType:$method) }
+  }
 }`;
 const summaryFields = `pullRequest { id repository { nameWithOwner } ${pullSummaryFields} }`;
 const autoFields =
@@ -105,6 +111,8 @@ function conflict(): never {
 }
 
 export abstract class GitHubPullWrites extends GitHubWrites {
+  protected abstract readonly dropAgentCredit: () => boolean;
+
   #target(repo: ForgeRepository, n: number, request: ForgeWriteRequest, method?: ForgeMergeMethod) {
     const path = pathOf(repo) + "/pulls/" + number(n);
     return this.runner.api(
@@ -135,6 +143,55 @@ export abstract class GitHubPullWrites extends GitHubWrites {
       },
       { query: pullTarget, variables: { owner: repo.owner, name: repo.name, number: n } },
     );
+  }
+
+  /**
+   * The text of a merge without the lines that credit an agent. It is what was `given`, also when
+   * that is nothing and GitHub's own text needs no change.
+   */
+  async #mergeText(
+    repo: ForgeRepository,
+    n: number,
+    pullRequestId: string,
+    method: ForgeMergeMethod | undefined,
+    given: string | undefined,
+    stopped: string,
+    request: ForgeWriteRequest,
+  ) {
+    if (!method || method === "rebase" || !this.dropAgentCredit()) return given;
+    const rest = given === undefined ? undefined : withoutAgentCredit(given);
+    if (rest || (given !== undefined && rest === undefined)) return rest || given;
+    const variables = {
+      owner: repo.owner,
+      name: repo.name,
+      number: n,
+      method: method.toUpperCase(),
+    };
+    try {
+      return await this.runner.api(
+        request,
+        "mergeText",
+        "graphql",
+        (json) => {
+          const repository = record(record(record(json).data).repository ?? missing());
+          const pull = record(repository.pullRequest ?? missing());
+          const { title, viewerMergeBodyText: text } = pull;
+          if (
+            !sameRepository(repo, repository) ||
+            pull.id !== pullRequestId ||
+            typeof title !== "string" ||
+            typeof text !== "string"
+          )
+            invalid();
+          if (rest === "") return title;
+          const own = withoutAgentCredit(text);
+          return own === "" ? title : own;
+        },
+        { query: mergeText, variables },
+      );
+    } catch (error) {
+      afterChange(error, stopped);
+    }
   }
 
   async #thread(repo: ForgeRepository, n: number, threadId: string, request: ForgeWriteRequest) {
@@ -434,13 +491,22 @@ export abstract class GitHubPullWrites extends GitHubWrites {
     { method, expectedBase, expectedHead, title, message }: Parameters<Forge["merge"]>[2],
     request: ForgeWriteRequest,
   ) {
-    const { pull, path } = await this.#target(repo, n, request, method);
+    const { pull, path, pullRequestId } = await this.#target(repo, n, request, method);
     checkHead(pull, expectedHead);
     if (
       (expectedBase !== undefined && pull.baseRefName !== expectedBase) ||
       (request.writeGuard && pull.baseRefName !== request.writeGuard.expectedBase)
     )
       throw new MethodError(errorCode.forgeConflict, "The base changed.");
+    const text = await this.#mergeText(
+      repo,
+      n,
+      pullRequestId,
+      method,
+      message,
+      "Nothing was merged, because GitHub did not say what the message would be.",
+      request,
+    );
     return this.runner.api(
       request,
       "merge",
@@ -450,7 +516,7 @@ export abstract class GitHubPullWrites extends GitHubWrites {
         if (merged !== true) invalid();
         return { merged, commit: sha == null ? null : checkedCommit(sha) } as const;
       },
-      { sha: expectedHead, merge_method: method, commit_title: title, commit_message: message },
+      { sha: expectedHead, merge_method: method, commit_title: title, commit_message: text },
       this.mutation(repo, request, "PUT", 200),
     );
   }
@@ -463,8 +529,18 @@ export abstract class GitHubPullWrites extends GitHubWrites {
   ) {
     const { pull, pullRequestId } = await this.#target(repo, n, request, method);
     if (enabled) checkHead(pull, expectedHead);
+    const commitBody = await this.#mergeText(
+      repo,
+      n,
+      pullRequestId,
+      enabled ? method : undefined,
+      undefined,
+      "Automatic merging was not turned on, because GitHub did not say what the message would be.",
+      request,
+    );
     const input = {
       pullRequestId,
+      commitBody,
       expectedHeadOid: expectedHead,
       mergeMethod: method?.toUpperCase(),
     };

@@ -483,6 +483,11 @@ again before you commit or publish. Nothing is pushed when this check stops a co
 another branch or push to a fork, you can still be ahead of the branch you pull from after a push.
 If someone else pushed to your branch, bring their commits into your branch before opening a PR.
 
+To have these texts written your way, open **Settings**, then **Commits and PRs**, on either device.
+Choose **Conventional Commits**, or choose **Your rules** and write them, such as "Start every title with
+the ticket number". The page of a folder has the same choice for that folder alone, and what you choose
+there comes first. You can still change each text before it is used.
+
 On either device, press **Stop** during a push, pull or fetch, even during the push after a commit.
 Git shows what the remote took or where the pull left the folder, without undoing anything.
 
@@ -490,8 +495,15 @@ Git shows what the remote took or where the pull left the folder, without undoin
 2. The button becomes **Open a PR**. The title and the description are written for you too.
 3. The pull request then stands there with its checks.
 
+If the repository has a pull request template, the suggested description fills it in. Turn this off with
+**Use the repository's template** in the same settings.
+
+**Leave out agent credit**, also there, takes lines that credit an agent out of the message when
+Whaleshark merges or squashes a pull request. People who are named in the message stay. The commits
+themselves do not change, so a rebase keeps them as they are, and so does everything already in a branch.
+
 The arrow beside the button has the other ways: only commit, commit on a new branch, do all of it in one
-go, or choose files. **Commit on a new branch** makes a branch that is named after the message and commits
+go, or choose files. **Commit on a new branch** makes a branch named after the first line of the message and commits
 there. The branch you were on stays as it was, and nothing is pushed. If the session works on the main
 branch, the button says so, and **Start a branch** moves the changes to a new branch first.
 

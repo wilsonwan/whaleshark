@@ -935,6 +935,7 @@ function serverHandlers(
     environment: () => environments.get(),
     clock: sessionClock,
     log: parts.log,
+    dropAgentCredit: () => settings.values.dropAgentCredit ?? false,
   });
   const cloneWays = gitHubCloneWays(gitHub, () => forges.request());
   const clones = new Clones({

@@ -245,6 +245,32 @@ test("send only selected edit, state and merge fields and confirm the returned s
   expect(api()).toHaveLength(30);
 });
 
+test("the setting for agent credit reaches the merges of every app at once", async () => {
+  const { gh, client, params, script, changes } = fresh();
+  const credit = "Co-authored-by: Codex <noreply@openai.com>";
+  gh.answer(none, {
+    ...script,
+    MergeText: repo({
+      nameWithOwner: "acme/widget",
+      pullRequest: {
+        id: target.id,
+        title: "Title",
+        viewerMergeBodyText: "Count again\n\n" + credit,
+      },
+    }),
+  });
+  const squash = { ...params, ...head, method: "squash" as const };
+  for (const dropAgentCredit of [true, false]) {
+    await client.call("settings.update", { dropAgentCredit });
+    await client.call("forge.merge", squash);
+  }
+  const body = { sha, merge_method: "squash" };
+  expect(changes().map((change) => change.body)).toEqual([
+    { ...body, commit_message: "Count again" },
+    body,
+  ]);
+});
+
 test("ask people and teams together and take back just one request", async () => {
   const { client, gh, script, params, changes } = fresh();
   const endpoint = path + "/requested_reviewers";

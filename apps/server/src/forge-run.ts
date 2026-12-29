@@ -116,6 +116,7 @@ const pullWrites = [
   "requestReviews",
   "pullTarget",
   "threadTarget",
+  "mergeText",
   "addLineComment",
   "reply",
   "review",
@@ -157,6 +158,8 @@ export interface GhOptions {
   /** Used when the environment has no `gh` of its own. */
   tool?: Pick<GitHubTool, "folder" | "path" | "available" | "renew">;
   log: (line: string) => void;
+  /** Whether merge and squash messages lose the lines that credit an agent. */
+  dropAgentCredit?: () => boolean;
   onSignedOut?: (reason: MethodError) => void;
   onRateLimit?: (reason: MethodError) => void;
 }
