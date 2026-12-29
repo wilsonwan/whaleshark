@@ -271,7 +271,6 @@ git/PathText.tsx <- forge/PullFields.tsx
 git/PathText.tsx <- forge/PullRequest.tsx
 git/PathText.tsx <- palette/CommandPalette.tsx
 git/PathText.tsx <- projects/Clones.tsx
-git/PathText.tsx <- projects/RemoveProjectDialog.tsx
 git/PathText.tsx <- settings/ProjectWorktrees.tsx
 git/PathText.tsx <- worktrees/Bases.tsx
 git/PathText.tsx <- worktrees/CleanupDialog.tsx
@@ -642,8 +641,6 @@ projects/Clones.tsx <- settings/ProjectsPage.tsx
 projects/ProjectIcon.tsx <- palette/steps.tsx
 projects/ProjectIcon.tsx <- schedules/Editor.tsx
 projects/ProjectIcon.tsx <- settings/ProjectsPage.tsx
-projects/RemoveProjectDialog.tsx <- sessions/ProjectGroupHeading.tsx
-projects/RemoveProjectDialog.tsx <- settings/ProjectsPage.tsx
 projects/icon-store.ts <- sessions/server-source.ts
 read-aloud/mock.ts <- machines/workspace.ts
 requests/NextRequest.tsx <- sessions/SessionLists.tsx
