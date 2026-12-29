@@ -1,9 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
-import android.app.Activity
 import android.content.ClipboardManager
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -12,7 +9,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import io.github.wilsonwan.whaleshark.protocol.MEDIA_PAGE_BYTES
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
-import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -21,7 +17,6 @@ import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
 import org.robolectric.RuntimeEnvironment
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -461,58 +456,93 @@ class LibraryTabTest : LibraryFixture() {
         scrollTo("file-old-30.txt").assertExists()
     }
 
-    private fun save(name: String, place: Uri) {
-        val request = shadowOf(compose.activity).nextStartedActivityForResult
-        assertEquals(Intent.ACTION_CREATE_DOCUMENT, request.intent.action)
-        assertEquals(name, request.intent.getStringExtra(Intent.EXTRA_TITLE))
-        compose.runOnUiThread {
-            compose.activity.activityResultRegistry.dispatchResult(
-                request.requestCode,
-                Activity.RESULT_OK,
-                Intent().setData(place),
-            )
+    @Test
+    fun removedFoldersComeBackWithTheirFilesInPlaceOfNewerOnes() = runTest {
+        library.file("Drinks/menu.pdf", ByteArray(5))
+        library.file("Drinks/tea.txt")
+        library.hide("Drinks")
+        library.file("Drinks/menu.pdf", ByteArray(9))
+        library.folder("Cups")
+        library.hide("Cups")
+        library.file("Cups")
+        val fake = open()
+        files()
+        removedList()
+        fun bringBack(name: String) {
+            compose.onNodeWithContentDescription("Bring back $name").performClick()
+            settle()
         }
+        bringBack("Drinks")
+        words("“Drinks” has other files with the same names now").assertExists()
+        go("bring-back-cancel")
+        assertEquals(listOf("Cups", "Drinks", "Drinks/menu.pdf"), library.paths)
+        bringBack("Drinks")
+        go("bring-back-replace")
+        val last = fake.asked("missions.libraryRemove").last()
+        assertEquals(true, last["replace"]?.jsonPrimitive?.boolean)
+        rest()
+        compose.onNodeWithContentDescription("Bring back Drinks").assertDoesNotExist()
+        words("Replaced just now").assertExists()
+        bringBack("Cups")
+        words("There is another “Cups” now").assertExists()
+        go("bring-back-replace")
+        compose.onNodeWithText("There is a file with this name.").assertExists()
+        dismissSheet()
+        settle()
+        go("file-Drinks")
+        assertEquals(setOf("Drinks/menu.pdf", "Drinks/tea.txt"), rows().toSet())
+        row("Drinks/menu.pdf").assert(hasText("5 B", substring = true))
     }
 
     @Test
-    fun aDownloadWritesTheWholeFileOrSaysThatItFailed() = runTest {
+    fun aDownloadWritesTheWholeFile() = runTest {
         val data = ByteArray(MEDIA_PAGE_BYTES * 2 + 5) { it.toByte() }
         library.file("film.bin", data)
-        library.file("other.bin", ByteArray(9))
-        val others = OtherFiles().also { install("files.example", it) }
-        val fake = open()
+        val others = OtherDocuments().also { install(DOCUMENTS, it) }
+        open()
         files()
         hold("file-film.bin")
         go("library-download")
-        val place = Uri.parse("content://files.example/film")
-        val written = ByteArrayOutputStream()
-        shadowOf(app.contentResolver).registerOutputStream(place, written)
-        save("film.bin", place)
+        val written = save("film.bin", "film")
         until("the whole file") { written.size() == data.size }
         assertArrayEquals(data, written.toByteArray())
         until("no line") {
             compose.onAllNodesWithTag("file-stop").fetchSemanticsNodes().isEmpty()
         }
-        hold("file-other.bin")
-        go("library-download")
-        val other = Uri.parse("content://files.example/other")
-        shadowOf(app.contentResolver).registerOutputStream(other, ByteArrayOutputStream())
-        val reads = fake.asked("media.read").size
-        val held = fake.hold("media.read")
-        save("other.bin", other)
-        until("the first page is asked for") { fake.asked("media.read").size > reads }
-        words("Saving…").assertExists()
-        fake.failNext("media.read", "internal", "Read failed")
-        held.complete(Unit)
-        until("the failure") {
-            compose
-                .onAllNodesWithText("The file could not be saved.", substring = true)
-                .fetchSemanticsNodes()
-                .isNotEmpty()
+        assertEquals(emptyList<String>(), others.deleted)
+    }
+
+    @Test
+    fun aDownloadThatFailsOrIsStoppedLeavesNothing() = runTest {
+        library.file("film.bin", ByteArray(MEDIA_PAGE_BYTES + 5))
+        val others = OtherDocuments().also { install(DOCUMENTS, it) }
+        val fake = open()
+        files()
+        val ends = listOf(false, true).flatMap { listOf(it to 1, it to 2) }
+        for ((stopped, page) in ends) {
+            val id = "${if (stopped) "stopped" else "failed"} at page $page"
+            val reads = fake.asked("media.read").size
+            val held = List(page) { fake.hold("media.read") }
+            hold("file-film.bin")
+            go("library-download")
+            save("film.bin", id)
+            held.dropLast(1).forEach { it.complete(Unit) }
+            until("$id: it is asked for") { fake.asked("media.read").size == reads + page }
+            words("Saving…").assertExists()
+            if (stopped) go("file-stop") else fake.failNext("media.read", "internal", "Read failed")
+            held.last().complete(Unit)
+            until("$id: nothing is left") { id in others.deleted }
+            if (!stopped) {
+                until("$id: the failure") {
+                    compose
+                        .onAllNodesWithText("The file could not be saved.", substring = true)
+                        .fetchSemanticsNodes()
+                        .isNotEmpty()
+                }
+                go("file-stop")
+            }
+            row("film.bin").assert(hasText("You"))
         }
-        assertEquals(listOf(other), others.deleted)
-        go("file-stop")
-        row("other.bin").assert(hasText("You"))
     }
 
     @Test
@@ -579,6 +609,63 @@ class LibraryTabTest : LibraryFixture() {
         settle()
         go("thread-files-${id("poem")}")
         words("Green leaves").assertExists()
+    }
+
+    @Test
+    fun theChipGoesWithTheLastFile() = runTest {
+        fun made(name: String) = library.file(name, origin = "agent", thread = poem)
+        made("a.txt")
+        val fake = open()
+        overview()
+        val chip = "thread-files-${id("poem")}"
+        tag(chip).assertExists()
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        library.hide("a.txt")
+        fake.filesChanged()
+        rest()
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        settle()
+        tag(chip).assertDoesNotExist()
+        for (place in listOf("overview", "conversation")) {
+            made("b.txt")
+            made("c.txt")
+            fake.filesChanged()
+            rest()
+            if (place == "conversation") go("thread-${id("poem")}")
+            tag(place).assertExists()
+            go(chip, "thread-file-b.txt")
+            for (name in listOf("b.txt", "c.txt")) {
+                library.hide(name)
+                fake.filesChanged()
+                testScheduler.advanceTimeBy(1000)
+                settle()
+            }
+            tag("file-gone").assertExists()
+            dismissSheet("b.txt")
+            settle()
+            compose.onNodeWithText("There are no files here now.").assertExists()
+            dismissSheet()
+            settle()
+            tag(chip).assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun aFileThatIsBackStaysUntilTheProjectSaysSo() = runTest {
+        library.file("a.txt")
+        val fake = open()
+        files()
+        val book = shell.machines.value!!.single().sessions!!.library
+        val desk = book.desk(id("shop"))
+        val entry = desk.shelf!!.entries.single()
+        library.hide("a.txt")
+        fake.filesChanged()
+        rest()
+        row("a.txt").assertDoesNotExist()
+        desk.take(entry)
+        book.observe()
+        settle()
+        row("a.txt").assertExists()
     }
 
     @Test

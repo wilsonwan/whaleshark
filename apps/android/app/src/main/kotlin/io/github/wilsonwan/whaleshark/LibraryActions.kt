@@ -26,7 +26,6 @@ import io.github.wilsonwan.whaleshark.theme.LineIcons
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -211,21 +210,7 @@ internal class LibraryHost(
     fun save(entry: LibraryEntry, to: Uri) =
         start(entry, "Saving…") {
             val resolver = context.applicationContext.contentResolver
-            val parts = parts(entry)
-            val saved =
-                withContext(Dispatchers.IO) {
-                    fun discard() {
-                        resolver.delete(to, null, null)
-                    }
-                    if (parts != null)
-                        parts.saveDocument({ resolver.openOutputStream(to) }, ::discard)
-                    else {
-                        try {
-                            discard()
-                        } catch (_: RuntimeException) {}
-                        false
-                    }
-                }
+            val saved = resolver.saveDocument(to) { parts(entry) }
             "The file could not be saved.".takeUnless { saved }
         }
 

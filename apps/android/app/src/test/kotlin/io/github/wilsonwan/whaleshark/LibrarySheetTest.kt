@@ -152,6 +152,23 @@ class LibrarySheetTest : LibraryFixture() {
         assertFalse(open.flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION != 0)
     }
 
+    @Test
+    fun aSoundThatCannotBeSavedLeavesNothing() = runTest {
+        library.file("song.mp3", ByteArray(20))
+        val others = OtherDocuments().also { install(DOCUMENTS, it) }
+        val fake = open { features = features + MEDIA }
+        shell.machines.value!!.single().sessions!!.mediaFilms = {
+            ScriptedFilm(testScheduler.timeSource, 1000)
+        }
+        files()
+        show("song.mp3")
+        go("media-save")
+        fake.failNext("media.read", "internal", "Read failed")
+        save("song.mp3", "song")
+        untilShown("Could not save the file.")
+        assertEquals(listOf("song"), others.deleted)
+    }
+
     private fun TestScope.untilShown(text: String) =
         until("“$text”") {
             compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()

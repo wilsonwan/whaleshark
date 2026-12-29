@@ -1,8 +1,15 @@
 package io.github.wilsonwan.whaleshark
 
+import android.Manifest
+import android.app.Activity
 import android.content.ContentProvider
+import android.content.Intent
 import android.content.pm.ProviderInfo
+import android.database.MatrixCursor
 import android.graphics.Bitmap
+import android.os.CancellationSignal
+import android.provider.DocumentsContract
+import android.provider.DocumentsProvider
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedLibrary
@@ -13,8 +20,37 @@ import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.serialization.json.*
+import org.junit.Assert.assertEquals
 import org.junit.Assert.fail
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowContentResolver
+
+/** Where Android puts new documents. It refuses a plain delete of one. */
+internal class OtherDocuments : DocumentsProvider() {
+    val deleted = mutableListOf<String>()
+
+    override fun onCreate() = true
+
+    override fun deleteDocument(documentId: String) {
+        deleted += documentId
+    }
+
+    override fun queryRoots(projection: Array<out String>?) = MatrixCursor(emptyArray())
+
+    override fun queryDocument(documentId: String, projection: Array<out String>?) =
+        MatrixCursor(emptyArray())
+
+    override fun queryChildDocuments(
+        parentDocumentId: String,
+        projection: Array<out String>?,
+        sortOrder: String?,
+    ) = MatrixCursor(emptyArray())
+
+    override fun openDocument(documentId: String, mode: String, signal: CancellationSignal?) =
+        error("Unexpected open")
+}
+
+internal const val DOCUMENTS = "files.example"
 
 /** A project with two threads at work, "poem" and "site", and a resolved one, "logo". */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -115,8 +151,34 @@ abstract class LibraryFixture : ShellFixture() {
     }
 
     protected fun install(authority: String, provider: ContentProvider) {
-        provider.attachInfo(app, ProviderInfo().apply { this.authority = authority })
+        val info =
+            ProviderInfo().apply {
+                this.authority = authority
+                exported = true
+                grantUriPermissions = true
+                readPermission = Manifest.permission.MANAGE_DOCUMENTS
+                writePermission = Manifest.permission.MANAGE_DOCUMENTS
+            }
+        provider.attachInfo(app, info)
         ShadowContentResolver.registerProviderInternal(authority, provider)
+    }
+
+    /** Chooses the new document [id] as the place that is asked for to save [name]. */
+    protected fun save(name: String, id: String): ByteArrayOutputStream {
+        val request = shadowOf(compose.activity).nextStartedActivityForResult
+        assertEquals(Intent.ACTION_CREATE_DOCUMENT, request.intent.action)
+        assertEquals(name, request.intent.getStringExtra(Intent.EXTRA_TITLE))
+        val place = DocumentsContract.buildDocumentUri(DOCUMENTS, id)
+        val written = ByteArrayOutputStream()
+        shadowOf(app.contentResolver).registerOutputStream(place, written)
+        compose.runOnUiThread {
+            compose.activity.activityResultRegistry.dispatchResult(
+                request.requestCode,
+                Activity.RESULT_OK,
+                Intent().setData(place),
+            )
+        }
+        return written
     }
 
     protected fun png(width: Int, height: Int): ByteArray {

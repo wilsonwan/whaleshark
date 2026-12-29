@@ -32,7 +32,6 @@ private const val TREES = "trees"
 /** The files of another app by their number, and a tree of folders by the path in it. */
 internal class OtherFiles(private val tree: List<String> = emptyList()) : ContentProvider() {
     val names = mutableListOf<Pair<String, Long?>>()
-    val deleted = mutableListOf<Uri>()
 
     override fun onCreate() = true
 
@@ -82,7 +81,7 @@ internal class OtherFiles(private val tree: List<String> = emptyList()) : Conten
     override fun insert(uri: Uri, values: ContentValues?): Uri = error("Unexpected insert")
 
     override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int =
-        1.also { deleted += uri }
+        error("Unexpected delete")
 
     override fun update(
         uri: Uri,

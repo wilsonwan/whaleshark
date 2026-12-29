@@ -87,6 +87,14 @@ internal class LibraryDesk(private val machine: MachineSessions, val id: String)
 
     /** What calls gave back while a read was on its way, whose answer may be older. */
     private val meanwhile = mutableListOf<LibraryEntry>()
+    private var emptiedAt: Long? = null
+
+    /** Takes over that the project has no file left since [changedAt]. */
+    fun empty(changedAt: Long) {
+        if (reading || emptiedAt == changedAt) return
+        emptiedAt = changedAt
+        show(shelf?.entries?.filter { it.folder } ?: return)
+    }
 
     fun observe(changedAt: Long, connection: Connected) {
         val current = connection to changedAt
@@ -250,6 +258,7 @@ internal class LibraryBook(private val machine: MachineSessions) {
     }
 
     fun observe() {
+        for ((id, desk) in desks) state(id)?.let { if (it.files == 0L) desk.empty(it.changedAt) }
         val connection = machine.connection ?: return
         for (id in viewers.keys.toList()) state(id)?.let {
             desk(id).observe(it.changedAt, connection)

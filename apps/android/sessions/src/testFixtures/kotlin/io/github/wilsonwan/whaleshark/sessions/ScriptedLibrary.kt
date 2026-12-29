@@ -199,21 +199,30 @@ class ScriptedLibrary {
             }
             "missions.libraryRemove" -> {
                 val item = find(word("entry"))
-                if (flag("removed")) hide(item.path) else bringBack(item, flag("replace"))
-                entry(item.id)
+                if (flag("removed")) hide(item.path)
+                entry(if (flag("removed")) item.id else bringBack(item, flag("replace")).id)
             }
             else -> throw Refused("unknown_method", method)
         }
     }
 
-    private fun bringBack(item: Item, replace: Boolean) {
-        val other = shown.find { it.path == item.path }
-        if (other != null && !replace) throw Refused("conflict", "There is a file with this name.")
-        if (other != null) hide(other.path, by = item.id)
-        item.removedAt = null
-        item.replacedBy = null
-        for (inside in items) if (inside.hiddenWith == item.id) inside.hiddenWith = null
+    /** Gives what stands there then. A folder joins the one that has its path. */
+    private fun bringBack(item: Item, replace: Boolean): Item {
+        val back = listOf(item) + items.filter { it.hiddenWith == item.id }
+        val there = shown.associateBy { it.path }
+        for (each in back) there[each.path]?.let {
+            if (each.folder != it.folder || !each.folder && !replace)
+                throw Refused("conflict", "There is a file with this name.")
+        }
+        for (each in back) {
+            if (there[each.path]?.folder == true) items -= each
+            else if (each.path in there) hide(each.path, by = each.id)
+            each.removedAt = null
+            each.replacedBy = null
+            each.hiddenWith = null
+        }
         changed()
+        return there[item.path]?.takeIf { it.folder } ?: item
     }
 
     private fun removed(before: Long?): JsonObject {

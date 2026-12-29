@@ -525,7 +525,7 @@ private class RemovedFiles(private val host: LibraryHost, private val scope: Cor
             when (val result = desk.act(MissionLibrary.bringBack(desk.id, entry.id, replace))) {
                 is SessionResult.Success -> entries.removeAll { it.entry.id == entry.id }
                 is SessionResult.Failure ->
-                    if (result.code == "conflict" && !replace && !entry.folder) question = entry
+                    if (result.code == "conflict" && !replace) question = entry
                     else refusal = result.message
             }
             busy = null
@@ -577,13 +577,17 @@ private fun RemovedFilesSheet(host: LibraryHost, close: () -> Unit) {
         }
     }
     removed.question?.let { entry ->
+        val name = "“${nameOf(entry.path)}”"
+        val joins = entry.folder && host.desk.shelf?.byPath?.get(entry.path)?.folder == true
         AlertDialog(
             onDismissRequest = { removed.question = null },
             modifier = Modifier.testTag("bring-back-question"),
             title = {
                 FileWords(
-                    "There is another “${nameOf(entry.path)}” now. " +
-                        "Bring this one back in its place?",
+                    if (joins)
+                        "$name has other files with the same names now. " +
+                            "Bring the old ones back in their place?"
+                    else "There is another $name now. Bring this one back in its place?",
                     MaterialTheme.typography.titleLarge,
                     lines = 5,
                 )

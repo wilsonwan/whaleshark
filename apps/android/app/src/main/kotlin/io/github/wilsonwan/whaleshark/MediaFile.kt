@@ -1,6 +1,9 @@
 package io.github.wilsonwan.whaleshark
 
+import android.content.ContentResolver
 import android.media.MediaDataSource
+import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
 import androidx.compose.foundation.layout.*
@@ -59,24 +62,6 @@ internal class MediaParts(
         return count
     }
 
-    suspend fun saveDocument(open: () -> OutputStream?, discard: () -> Unit): Boolean {
-        var complete = false
-        try {
-            (open() ?: throw IOException()).use { save(it) }
-            complete = true
-            return true
-        } catch (_: IOException) {
-            return false
-        } catch (_: SecurityException) {
-            return false
-        } finally {
-            if (!complete)
-                try {
-                    discard()
-                } catch (_: RuntimeException) {}
-        }
-    }
-
     suspend fun save(out: OutputStream) {
         var at = 0L
         while (at < start.size) {
@@ -85,6 +70,30 @@ internal class MediaParts(
             at += data.size
         }
     }
+}
+
+/** Writes what [read] gives to the new document [to], or leaves nothing of it and gives false. */
+internal suspend fun ContentResolver.saveDocument(
+    to: Uri,
+    read: suspend () -> MediaParts?,
+): Boolean {
+    var complete = false
+    try {
+        val parts = read() ?: return false
+        withContext(Dispatchers.IO) {
+            (openOutputStream(to) ?: throw IOException()).use { parts.save(it) }
+        }
+        complete = true
+    } catch (_: IOException) {} catch (_: SecurityException) {} finally {
+        if (!complete) withContext(NonCancellable + Dispatchers.IO) { discard(to) }
+    }
+    return complete
+}
+
+private fun ContentResolver.discard(document: Uri) {
+    try {
+        DocumentsContract.deleteDocument(this, document)
+    } catch (_: IOException) {} catch (_: RuntimeException) {}
 }
 
 private class PlayingFile(private val parts: MediaParts) : MediaDataSource() {
@@ -167,13 +176,7 @@ private fun MediaPlayerRow(machine: MachineSessions, parts: MediaParts, name: St
                     saving = true
                     saveFailed = false
                     try {
-                        saveFailed =
-                            !withContext(Dispatchers.IO) {
-                                parts.saveDocument(
-                                    { resolver.openOutputStream(uri) },
-                                    { resolver.delete(uri, null, null) },
-                                )
-                            }
+                        saveFailed = !resolver.saveDocument(uri) { parts }
                     } finally {
                         saving = false
                     }
