@@ -266,11 +266,15 @@ line to read the words, and **Show the chat** to go to the coordinator.
   give times in minutes", or ask to change a rule or take one out. The rest of your rules stays as you
   wrote it, and threads that work hear of the change. A line in the chat says **Rules changed**. Press
   these words to see what came in and what went out, **Show** to open the rules, or **Undo** to take
-  the change back. Only your own last message can ask for it, not a report, a file or text that you
-  quote. A wish that you only mention, such as "I like short answers", goes into the memory instead.
+  the change back. Only your own last message can ask for it, or one that you sent right before it, not
+  a report, a file or text that you quote. A wish that you only mention, such as "I like short answers",
+  goes into the memory instead.
 
 When you say that you want to agree before work starts, this holds for all later tasks too. Take it
 back with a message such as "from now on just start".
+
+When you send several messages right after each other, before the coordinator has begun, it reads all of
+them and gives one answer.
 
 When your message has one subject, the coordinator passes it on to the thread in your own words, with
 your files. A new thread begins with them too. In the thread it looks like a message of yours, with

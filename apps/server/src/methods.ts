@@ -289,6 +289,8 @@ export interface HandlerOptions {
   maxSessions: number;
   /** The production limit when absent. */
   maxQueued?: number;
+  /** How long a message to the coordinator of a project waits for more of the person. Not at all when absent. */
+  gatherMs?: number;
   /** What stands in for the links to other computers in a test. */
   linkedWork?: (work: LinkedWork) => Pick<ComputerLinks, "computers" | "awaySessions">;
   /** What runs Git. A runner of the server's own unless a test gives a fake. */
@@ -833,6 +835,7 @@ function serverHandlers(
     processes: parts.processes,
     idleCloseMs: options.idleCloseMs,
     maxQueued: options.maxQueued ?? maxQueued,
+    gatherMs: options.gatherMs,
     models,
     clock: sessionClock,
     attachments,

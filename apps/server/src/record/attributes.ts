@@ -90,6 +90,7 @@ export const steps = [
   "environment",
   "worktree_presence",
   "open_agent",
+  "more_messages",
   "send_message",
   "session_move",
 ] as const;

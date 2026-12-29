@@ -65,6 +65,7 @@ export interface HandlerSetupOptions {
   fail?: (error: unknown) => void;
   maxSessions?: number;
   maxQueued?: number;
+  gatherMs?: number;
   sessionClock?: HandlerOptions["sessionClock"];
   guestLauncher?: HandlerOptions["guestLauncher"];
   guestsOutside?: HandlerOptions["guestsOutside"];
@@ -129,6 +130,7 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
       maxProjects: options.maxProjects ?? maxProjects,
       maxSessions: options.maxSessions ?? maxSessions,
       maxQueued: options.maxQueued,
+      gatherMs: options.gatherMs,
       devices: options.devices,
       ...(options.movePacking && { movePacking: options.movePacking }),
       ...(options.linkedWork && { linkedWork: options.linkedWork }),

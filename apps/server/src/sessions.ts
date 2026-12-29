@@ -6,6 +6,13 @@ import type { ModelChoice } from "./missions/model-line.ts";
 import type { SentWords } from "./missions/named.ts";
 import { markedText } from "./missions/passed-on.ts";
 import { withoutQuietWords } from "./missions/quiet-words.ts";
+import {
+  beforeTheLast,
+  takesMore,
+  Together,
+  togetherText,
+  type Words,
+} from "./missions/together.ts";
 import { join } from "node:path";
 import { existsSync, realpathSync, rmSync } from "node:fs";
 import { osReason } from "./exit.ts";
@@ -414,6 +421,8 @@ export interface SessionsOptions {
   fail: (error: unknown) => void;
   processes: AgentProcessRecorder;
   idleCloseMs: number;
+  /** How long after a message to a coordinator its agent gets it at the earliest. */
+  gatherMs?: number;
   maxQueued: number;
   models: Pick<AgentModels, "checkChoice">;
   clock?: SessionClock;
@@ -2955,6 +2964,7 @@ export class Sessions implements ToolSessions {
       const done = new Promise<void>((settled) => (resolve = settled));
       const timer = this.#clock.setTimeout(() => this.#stopTimedOut(live, turn), stopTimeoutMs);
       turn.stop = { done, resolve, timer, by };
+      turn.together?.endWait();
       this.#options.quickReplies?.()?.end(live.record.id);
       try {
         live.adapter?.interrupt();
@@ -4066,6 +4076,7 @@ export class Sessions implements ToolSessions {
         if (request.kind === "approval" && "settle" in request) request.settle();
       closing.push(this.#closeWithLastItems(live));
       if (live.turn?.stop) this.#clock.clearTimeout(live.turn.stop.timer);
+      live.turn?.together?.endWait();
       this.#clock.clearTimeout(live.forgetTimer);
       this.#guard(() => live.timeline.flushAll());
       this.#guard(() => this.#writeContext(live));
@@ -5547,7 +5558,74 @@ export class Sessions implements ToolSessions {
     }
   }
 
+  #isCoordinator(id: string): boolean {
+    const mission = this.#options.mission?.(id, null);
+    return mission !== undefined && mission.part === undefined;
+  }
+
+  /** Gives the person a moment to send more. False when the agent does not get the turn any more. */
+  async #gather(live: Live, turn: Turn): Promise<boolean> {
+    const { together } = turn;
+    if (!together || together.isOver(this.#clock)) return true;
+    await turn.record.step("more_messages", () => together.wait(this.#clock));
+    if (this.#closed || live.turn !== turn) return false;
+    if (!turn.stop) return true;
+    this.#guard(() => this.#settle(live, { kind: "stopped" }));
+    return false;
+  }
+
+  /** Puts what the person sent since into the chat, for the agent to get it with `first`. */
+  #join(live: Live, turn: Turn, adapter: AgentAdapter, first: Words): void {
+    const { together } = turn;
+    if (!together) return;
+    const { id } = live.record;
+    const waiting = together.among(live.queue, first, adapter.capabilities.steer, (entry) => {
+      const attachments = this.#entryAttachments(live, entry);
+      try {
+        this.#options.attachments.requireFiles(attachments);
+      } catch (error) {
+        if (!(error instanceof MethodError)) throw error;
+        return undefined;
+      }
+      return { text: this.#text(live, entry), attachments };
+    });
+    if (!waiting.length) return;
+    const joined = waiting.map(({ entry, text, attachments }) => {
+      const names = this.#options.names?.(id, text);
+      turn.names.set(entry.id, names);
+      return { text, attachments, aside: this.#options.aside?.(id, { text, names }) };
+    });
+    const all = [...together.joined, ...joined];
+    const now = this.#clock.now();
+    const next: SessionRecord = { ...live.record };
+    const save = () => {
+      for (const { entry, text, attachments } of waiting)
+        this.#addTaken(live, turn, entry, text, attachments, now);
+      next.seq = live.timeline.seq;
+      this.#cutOff.saveRecovery(id, { seq: next.seq, prefix: beforeTheLast(first, all) });
+      this.#store.updateSession(next);
+    };
+    try {
+      Timeline.commitAll([live.timeline], save, true);
+    } catch (error) {
+      if (!(error instanceof MethodError)) throw error;
+      this.#options.log(`Kept messages of session ${id} in its queue: ${error.code}`);
+      return;
+    }
+    together.joined = all;
+    turn.messageSeq = next.seq;
+    live.record = next;
+    for (const { entry, attachments } of waiting) {
+      this.#options.attachments.hold(turn, ids(attachments));
+      turn.quickMessages?.delete(entry.id);
+      this.#options.log(`Joined the queued message ${entry.id} of session ${id} to its turn`);
+    }
+    this.#changeQueue(live);
+    this.#put(live);
+  }
+
   async #begin(live: Live, turn: Turn, adapter: AgentAdapter, input: GivenInput): Promise<void> {
+    if (live.adapter && !live.adapter.closing && !(await this.#gather(live, turn))) return;
     if (live.opening) {
       const { opening } = live;
       await turn.record.step("earlier_agent", () => opening);
@@ -5641,9 +5719,7 @@ export class Sessions implements ToolSessions {
           this.#endHold(live, generation);
         };
         const report = (event: AdapterEvent) => this.#report(live, generation, event);
-        const mission = this.#options.mission?.(id, null);
-        const isCoordinator = mission !== undefined && mission.part === undefined;
-        const take = isCoordinator ? withoutQuietWords(report) : report;
+        const take = this.#isCoordinator(id) ? withoutQuietWords(report) : report;
         const opening = turn.record
           .step("open_agent", () =>
             adapter.open({
@@ -5739,6 +5815,7 @@ export class Sessions implements ToolSessions {
           return;
         }
         live.adapter = opened;
+        if (!(await this.#gather(live, turn))) return;
       }
       if (live.turn !== turn) return;
       if (turn.stop) outcome = { kind: "stopped" };
@@ -5771,9 +5848,14 @@ export class Sessions implements ToolSessions {
         turn.briefed = true;
         if (brief !== undefined) prompt = brief + "\n\n" + prompt;
         const attachments = [...(turn.cutOff?.attachments ?? []), ...input.attachments];
+        const lead = [turn.cutOff?.text, aside, message].filter((part) => part !== undefined);
+        this.#join(live, turn, adapter, { text: lead.join("\n\n"), attachments });
+        const joined = turn.together?.joined ?? [];
+        const files = this.#handed([...attachments, ...joined.flatMap((one) => one.attachments)]);
+        const messageStart = prompt.length - message.length;
         const taker = opened;
         await turn.record.step("send_message", async () =>
-          taker.startTurn(prompt, this.#handed(attachments), prompt.length - message.length),
+          taker.startTurn(togetherText(prompt, joined), files, messageStart),
         );
         if (live.turn !== turn || live.adapter !== opened) return;
         turn.startedIn = opened;
@@ -7389,6 +7471,11 @@ export class Sessions implements ToolSessions {
       names: new Map([["start", names]]),
       filesNewer: next.wentBack?.filesNewer === true,
       cutOff,
+      ...(!queued &&
+        takesMore(input) &&
+        this.#isCoordinator(next.id) && {
+          together: new Together(now + (this.#options.gatherMs ?? 0), live.queue),
+        }),
       record: new TurnRecord({
         session: live.record.id,
         project: live.record.project,
@@ -7859,6 +7946,36 @@ export class Sessions implements ToolSessions {
     return text;
   }
 
+  /** Moves a message from the queue into the conversation. Run it in the caller's transaction. */
+  #addTaken(
+    live: Live,
+    turn: Turn,
+    entry: QueuedEntry,
+    text: string,
+    attachments: readonly StoredAttachment[],
+    now: number,
+  ): void {
+    const { id } = live.record;
+    const links = this.#store.removeEntry(id, entry.id);
+    if (entry.watch) this.#releaseWatch(live, entry.id, turn.firstSeq);
+    this.pages.told(turn.told.get(entry.id));
+    this.#options.attachments.send(ids(attachments), now);
+    live.timeline.addNow(
+      entry.id,
+      {
+        ...userContent(
+          text,
+          attachments.map(publicAttachment),
+          entry.origin?.session ?? entry.scheduledBy,
+          this.#store.quoteLinks(id, text, links),
+          { ...entry, names: turn.names.get(entry.id) },
+        ),
+        ...automaticInput(entry),
+      },
+      now,
+    );
+  }
+
   #taken(live: Live, key: unknown): void {
     const { turn } = live;
     if (turn === undefined) return this.#drop(live, "a taken message while no turn runs");
@@ -7875,24 +7992,7 @@ export class Sessions implements ToolSessions {
     live.timeline.commit(() => {
       const { db } = this.#options;
       if (db instanceof PatientDatabase) db.saveReceipt(live.record.id, entry.id);
-      const links = this.#store.removeEntry(live.record.id, entry.id);
-      if (entry.watch) this.#releaseWatch(live, entry.id, turn.firstSeq);
-      this.pages.told(turn.told.get(entry.id));
-      this.#options.attachments.send(ids(attachments), now);
-      live.timeline.addNow(
-        entry.id,
-        {
-          ...userContent(
-            text,
-            attachments.map(publicAttachment),
-            entry.origin?.session ?? entry.scheduledBy,
-            this.#store.quoteLinks(next.id, text, links),
-            { ...entry, names: turn.names.get(entry.id) },
-          ),
-          ...automaticInput(entry),
-        },
-        now,
-      );
+      this.#addTaken(live, turn, entry, text, attachments, now);
       next.seq = live.timeline.seq;
       this.#cutOff.saveRecovery(next.id, { seq: next.seq, accepted: true });
       this.#store.updateSession(next);
