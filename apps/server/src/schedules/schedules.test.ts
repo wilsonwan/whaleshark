@@ -73,6 +73,7 @@ function setup(
   const high = testAdapter("high", fullAccessOnly);
   let access!: () => unknown;
   const handlers = setupHandlers({
+    virtualFolders: ["/srv/api", "/srv/web"],
     db,
     directory,
     sessionClock: clock,

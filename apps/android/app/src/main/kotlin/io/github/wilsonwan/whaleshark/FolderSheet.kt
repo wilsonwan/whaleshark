@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
@@ -24,6 +25,7 @@ internal fun FolderSheet(
     start: String? = null,
     /** More buttons beside the one that takes the folder. */
     more: @Composable () -> Unit = {},
+    explanation: String? = null,
     choose: (String) -> Unit,
 ) {
     val directory by machine.link.directory.snapshot.collectAsState()
@@ -31,25 +33,49 @@ internal fun FolderSheet(
     LaunchedEffect(view, connection, directory.cursor?.epoch) { view.observe() }
     DisposableEffect(view) { onDispose(view::close) }
     val listing = view.listing(connection, directory)
+    val keyboard = Modifier.onPreviewKeyEvent {
+        if (it.key != Key.Escape) false
+        else {
+            if (it.type == KeyEventType.KeyDown) leave()
+            true
+        }
+    }
     Sheet(title, leave, tall = true) {
         Column(
-            Modifier.padding(horizontal = 16.dp).fillMaxWidth().padding(vertical = 8.dp),
+            keyboard.padding(horizontal = 16.dp).fillMaxWidth().padding(vertical = 8.dp),
             Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                listing?.path.orEmpty().marked(),
-                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                style = MaterialTheme.typography.titleMedium,
-            )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Action(
+            if (explanation == null)
+                Text(
+                    listing?.path.orEmpty().marked(),
+                    Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            else {
+                Text(explanation)
+                ProjectField(
+                    view.field,
+                    "Folder path",
+                    "place",
+                    true,
+                    view::edit,
                     "Use this folder",
-                    "place-use",
-                    enabled = listing != null,
-                    look = Look.FILLED,
+                    !view.loading && view.fieldError == null && view.field.text.isNotEmpty(),
+                    view.fieldError,
                 ) {
-                    listing?.path?.let(choose)
+                    choose(view.field.text)
                 }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (explanation == null)
+                    Action(
+                        "Use this folder",
+                        "place-use",
+                        enabled = listing != null,
+                        look = Look.FILLED,
+                    ) {
+                        listing?.path?.let(choose)
+                    }
                 more()
                 Action("Up", "place-up", enabled = view.parent != null) {
                     view.parent?.let(view::navigate)
@@ -61,7 +87,7 @@ internal fun FolderSheet(
             if (view.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             view.error?.let { FailureLine(it.marked(), "place-retry", view::retry) }
         }
-        LazyColumn(Modifier.weight(1f).testTag("place-folders")) {
+        LazyColumn(keyboard.weight(1f).testTag("place-folders")) {
             if (listing?.entries?.isEmpty() == true)
                 item {
                     Text(

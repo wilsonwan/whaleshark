@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { ComputerMoves, noMoves } from "./session-moves.ts";
 import type { MovePacking, MovePackingOptions } from "./session-move-pack.ts";
-import { folderMissing, relocate } from "./project-relocation.ts";
+import { directoryMissing, folderMissing, relocate } from "./project-relocation.ts";
 import type { ForwardSocketFactory } from "./forward-socket.ts";
 import { skillsHandlers } from "./skills/handlers.ts";
 import { PortForwards } from "./port-forwards.ts";
@@ -67,6 +67,7 @@ import { Clones } from "./clone.ts";
 import { Folders, type FolderReader } from "./folders.ts";
 import {
   cleanPrivateFolders,
+  continueWithoutFolder,
   movePrivateFolder,
   privateProject,
   privateFiles,
@@ -284,6 +285,7 @@ export interface HandlerOptions {
   maxProjects: number;
   /** Where a listing reads folders. The file system unless a test gives a fake. */
   reader?: FolderReader;
+  sessionFolderMissing?: (path: string) => boolean;
   /** The clock that times a listing. The system's unless a test gives a fake. */
   clock?: Clock;
   adapters: readonly AgentAdapter[];
@@ -793,6 +795,13 @@ function serverHandlers(
     removedAgent: (id) => custom.removedName(id),
     ownAgentName: ownName,
     restoreFolder: (id) => restorePrivateFolder(projects.get(id)),
+    projectMissing: (id) => {
+      const project = projects.get(id);
+      return (
+        !project ||
+        (!project.withoutFolder && (options.sessionFolderMissing ?? directoryMissing)(project.path))
+      );
+    },
     moves: {
       preflight: (project, signal, started) => moves.preflight(project, signal, started),
       run: (params) => sessionWorktrees.move(params, "after-turn"),
@@ -2012,6 +2021,8 @@ function serverHandlers(
     "sessions.compact": (params) =>
       sessions.inWorktree(params.session, () => sessions.compact(params).pending ?? {}),
     "sessions.commands": (params) => sessions.commands(params),
+    "sessions.continueWithoutFolder": (params) =>
+      continueWithoutFolder(parts.dataDir, projects, sessions, params),
     "sessions.send": send,
     "sessions.stop": (params) => sessions.stop(params),
     "sessions.points": (params) => sessions.sessionPoints(params),

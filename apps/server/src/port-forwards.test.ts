@@ -109,6 +109,7 @@ function setup(real = false) {
   const log = (line: string) => logs.push(line);
   const agent = testAdapter();
   const handlers = setupHandlers({
+    virtualFolders: ["/nonexistent/api"],
     db,
     log,
     adapters: [agent.adapter],

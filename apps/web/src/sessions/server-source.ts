@@ -2391,6 +2391,8 @@ export function createServerSource(
     },
     requestDetails: requestDetailsOf,
     setMode: (session, mode) => call("sessions.setMode", { session, mode }, () => undefined),
+    continueWithoutFolder: (session, project) =>
+      call("sessions.continueWithoutFolder", { session, project }, (result) => result.project),
     projectMissing: (project) => call("projects.missing", { project }, (result) => result.missing),
     relocateProject: (project, path, confirm) =>
       call("projects.relocate", { project, path, ...(confirm && { confirm }) }, (result) => result),

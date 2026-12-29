@@ -78,6 +78,7 @@ function setup({
   agent.adapter.check = async () => found;
   let access!: () => unknown;
   const handlers = setupHandlers({
+    virtualFolders: ["/srv/api"],
     db,
     directory: new Directory(),
     sessionClock: clock,

@@ -275,6 +275,7 @@ export class Projects {
     realPath: string,
     trust: ProjectTrust = this.#options.defaultTrust(),
     privateId?: string,
+    recovery?: ParsedParams<"sessions.continueWithoutFolder">,
   ): StoredProject {
     this.checkAdd(realPath, privateId !== undefined);
     const project = {
@@ -292,6 +293,20 @@ export class Projects {
         project.path,
         project.trust,
       );
+      if (recovery) {
+        const previous = this.get(recovery.project);
+        const changed = db
+          .prepare(`UPDATE sessions SET project_id = ?
+          WHERE id = ? AND project_id = ? AND archived_at IS NULL
+          AND worktree_id IS NULL AND parent_id IS NULL`)
+          .run(project.id, recovery.session, recovery.project);
+        if (!previous || changed.changes !== 1)
+          throw new MethodError(
+            errorCode.notAllowed,
+            "The session's folder changed. Check it again.",
+          );
+        rememberPreviousFolder(db, project.id, previous.path);
+      }
     });
     this.#remember(project);
     this.#put(project);

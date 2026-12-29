@@ -275,6 +275,14 @@ internal class MachineSessions(
 
     fun heldFor(id: String) = composers[id]?.held
 
+    fun recoveryFor(id: String) = composers[id]?.folderRecovery
+
+    fun folderFound(project: String) {
+        for (controls in composers.values) controls.folderRecovery
+            .takeIf { it.project == project }
+            ?.recovered()
+    }
+
     fun composerFor(id: String, epoch: String?): ComposerState {
         val previous = composers[id]
         if (previous != null && previous.epoch == null && epoch != null) previous.follow(epoch)
@@ -328,6 +336,8 @@ internal class MachineSessions(
                     val summary = waiting(row)
                     val known = controls.epoch
                     val removed = known != null && known != epoch || row == null && key != id
+                    if (!removed && row != null)
+                        controls.folderRecovery.follow(row, state as? Connected)
                     if (removed || controls.request?.summary != summary) {
                         controls.request?.let { old ->
                             controls.request = null

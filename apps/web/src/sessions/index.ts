@@ -13,6 +13,13 @@ export {
 export { isTaken, TakeableConversations, useIsTaken, useTakenConversation } from "./one-place";
 export { commandSource, currentConversation, openedSession } from "./current";
 export { agentRunning } from "./running";
+export {
+  canRecover,
+  folderBlocked,
+  folderRecovery,
+  useFolderRecovery,
+  type FolderRecovery,
+} from "./folder-recovery";
 export { checkClone, type Clone, type CloneInput, unknownClone } from "./clones";
 export {
   actionState,

@@ -77,7 +77,11 @@ import { recordReceiverFeature } from "./record-receiver.ts";
 import { commandPagesFeature, folderCommandsFeature } from "./folder-commands.ts";
 import { folderArchiveFeature, projectRemovalCountFeature } from "./projects.ts";
 import { projectChoicesFeature } from "./project-choices.ts";
-import { projectPlacesFeature, projectRelocationFeature } from "./project-places.ts";
+import {
+  projectPlacesFeature,
+  projectRelocationFeature,
+  sessionFolderRecoveryFeature,
+} from "./project-places.ts";
 import { sharedProjectsFeature, folderPinsFeature } from "./shared-projects.ts";
 import {
   deleteSessionFeature,
@@ -277,6 +281,7 @@ export const supportedFeatures: readonly string[] = [
   sessionsGoOnFeature,
   projectPlacesFeature,
   projectRelocationFeature,
+  sessionFolderRecoveryFeature,
   skillsFeature,
   skillTextFeature,
   projectChoicesFeature,
@@ -473,6 +478,8 @@ export const androidAppName = "whaleshark-android";
  * for a folder that holds something an agent reads by itself.
  * `project-relocation`: it checks a folder with `projects.missing` and accepts a replacement
  * with `projects.relocate`.
+ * `session-folder-recovery`: `sessions.continueWithoutFolder` lets one session whose folder
+ * is missing continue in a new private folder.
  * `skills`: it finds the skills of an agent before it starts with `skills.list`.
  * `skill-text`: it offers local skill instructions as editable text with `skills.read`.
  * `folder-commands`: saves commands with `projects.setChoices` and runs one with `terminals.create`.
@@ -675,6 +682,7 @@ export const serverFeatures: readonly string[] = [
   sessionsGoOnFeature,
   projectPlacesFeature,
   projectRelocationFeature,
+  sessionFolderRecoveryFeature,
   skillsFeature,
   skillTextFeature,
   projectChoicesFeature,

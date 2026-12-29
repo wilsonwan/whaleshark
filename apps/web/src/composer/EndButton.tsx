@@ -5,7 +5,7 @@ import { cx } from "../ui/classes";
 import { KeyHint } from "../ui/KeyHint";
 import { Tooltip } from "../ui/Tooltip";
 
-export type SendLabel = "Answer" | "Send" | "Send now" | "Send when done";
+export type SendLabel = "Answer" | "Resume" | "Send" | "Send now" | "Send when done";
 
 export type EndAction =
   | { kind: "voice" }
@@ -91,12 +91,14 @@ export function EndButton({
   sendKey = "Enter",
   onPress,
   onAnswer,
+  onResume,
 }: {
   action: EndAction;
   sendKey?: string;
   onPress: (kind: EndAction["kind"]) => void;
   /** Takes a press on "Answer", in place of `onPress`. */
   onAnswer?: () => void;
+  onResume?: () => void;
 }) {
   const [held, setHeld] = useState<EndAction>();
   const pressed = useRef<EndAction>(undefined);
@@ -121,7 +123,8 @@ export function EndButton({
     const meant = shown ?? action;
     clicked.current = meant;
     setHeld(undefined);
-    if (onAnswer && meant.kind === "send" && meant.label === "Answer") onAnswer();
+    if (meant.kind === "send" && meant.label === "Resume") onResume?.();
+    else if (onAnswer && meant.kind === "send" && meant.label === "Answer") onAnswer();
     else onPress(meant.kind);
   };
   const send = action.kind === "send" ? action : undefined;
@@ -145,9 +148,11 @@ export function EndButton({
         className={cx(
           "grid size-8 shrink-0 place-items-center rounded-full transition-[color,background-color,opacity] data-disabled:cursor-default [&_svg]:size-4 [&_svg]:stroke-[2]",
           look(action),
+          label === "Resume" && "w-auto px-3 text-small font-medium",
         )}
       >
-        <Icon shown={!!send && !send.working}>
+        {label === "Resume" && <span className="col-start-1 row-start-1">{label}</span>}
+        <Icon shown={!!send && !send.working && label !== "Resume"}>
           <ArrowUp />
         </Icon>
         <Icon shown={action.kind === "voice"}>

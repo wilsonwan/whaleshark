@@ -152,7 +152,17 @@ internal fun Composer(
     val talking = controls.conversation != null
     val listening = controls.dictating && !talking
     val openNext = LocalAfterSend.current
+    val recovery = controls.folderRecovery
+    val repeat = !editing && recovery.repeat != null
+    val resume = repeat || !editing && recovery.resumeDraft
+    val blocked = !editing && (recovery.blocked || session.worktreeBlocked)
     fun send(chosen: SendAction, accepted: (() -> Unit)? = null) {
+        if (blocked || !editing && recovery.blocked) return
+        if (repeat) {
+            if (connection != null) recovery.resume(connection)
+            return
+        }
+        if (resume && (controls.draft !== draft || !recovery.resumeDraft)) return
         if (controls.dictating)
             return controls.machine.dictation.finishAndSend(controls) {
                 controls.sendWritten(chosen, accepted, after)
@@ -164,14 +174,17 @@ internal fun Composer(
     fun sendEnd(action: SendAction) =
         EndAction(
             EndLook.SEND,
-            action.label,
+            if (resume) "Resume" else action.label,
             "send",
             disabled =
                 when {
+                    blocked -> "Check the session’s folder before sending."
                     editing && !controls.held.changes && offline != null -> offline
                     reserved -> "Updating the queued message."
                     sending -> "Saving the message."
                     controls.sendsWhenWritten -> "Writing the last words, then sending."
+                    repeat && controls.busy(Operation.AGAIN) -> "Resuming the message."
+                    repeat -> offline
                     warning != null -> warning
                     problem != null -> problem
                     !listening && !draft.sendable -> "Enter a message."
@@ -181,6 +194,7 @@ internal fun Composer(
             working = sending || controls.sendsWhenWritten,
             alternatives =
                 buildList {
+                    if (resume || blocked) return@buildList
                     if (available == SendAction.STEER) {
                         add(
                             Alternative(
@@ -237,7 +251,8 @@ internal fun Composer(
             talking && controls.dictating -> null
             session.running && (action == null || !draft.sendable && !listening) -> stopEnd
             action == null || talking && !something -> null
-            something || listening || editing || speech == null -> sendEnd(action)
+            resume || blocked || something || listening || editing || speech == null ->
+                sendEnd(action)
             else ->
                 EndAction(
                     EndLook.VOICE,
@@ -339,7 +354,16 @@ internal fun Composer(
                 ) {
                     val writing = !talking && !controls.dictating
                     if (session.running && writing && end?.look == EndLook.SEND) EndButton(stopEnd)
-                    end?.let { EndButton(it) }
+                    if (resume && end?.look == EndLook.SEND)
+                        Action(
+                            end.label,
+                            end.tag,
+                            Modifier.semantics { contentDescription = end.label },
+                            enabled = end.enabled,
+                            look = Look.FILLED,
+                            onClick = end.act,
+                        )
+                    else end?.let { EndButton(it) }
                 }
             }
             if (ask != null && asking)

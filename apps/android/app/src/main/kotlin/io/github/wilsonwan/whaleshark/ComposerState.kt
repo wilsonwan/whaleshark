@@ -92,6 +92,8 @@ internal class ComposerState(
     /** The order of the queued messages and what was removed from them. */
     val waiting = WaitingState(this)
 
+    val folderRecovery = FolderRecovery(this)
+
     /** The messages of the session that wait on this phone. */
     val held = HeldState(this)
 
@@ -302,6 +304,10 @@ internal class ComposerState(
         if (sending || (entry != null) != (action == SendAction.SAVE)) return false
         fun ready(row: EntityData.Session) =
             !row.move.blocksWriting &&
+                (entry != null ||
+                    !row.worktreeBlocked &&
+                        !folderRecovery.blocked &&
+                        folderRecovery.repeat == null) &&
                 !dictating &&
                 !reserved &&
                 row.agent == agent &&
@@ -361,6 +367,7 @@ internal class ComposerState(
             if (!found) lostEdit()
         } else {
             val replaces = replacing
+            folderRecovery.sentDraft()
             failure = null
             machine.unsent.add(
                 id,
@@ -410,25 +417,37 @@ internal class ComposerState(
             sent = Sent(draft.message, after)
     }
 
-    private suspend fun SessionActions.Writes.resend(message: ItemContent.User) =
+    private suspend fun SessionActions.Writes.resend(
+        message: ItemContent.User,
+        key: String? = null,
+    ) =
         send(
             id,
             message.text,
             attachments = message.attachments,
             again = true,
+            key = key,
             quotes = message.quotes,
         )
 
     /** Sends an earlier [message] again as it was, and leaves the draft alone. */
-    fun sendAgain(connection: Connected, message: ItemContent.User) {
-        write(connection, Operation.AGAIN, { !it.running && it.archivedAt == null }) {
-            resend(message)
+    fun sendAgain(
+        connection: Connected,
+        message: ItemContent.User,
+        key: String? = null,
+        sent: () -> Unit = {},
+    ) {
+        write(connection, Operation.AGAIN, ::canRetry, onSuccess = sent) {
+            resend(message, key)
         }
     }
 
+    private fun canRetry(row: EntityData.Session) =
+        !row.running && row.archivedAt == null && !row.worktreeBlocked && !folderRecovery.blocked
+
     /** Tells the agent to continue the turn that failed, and leaves the draft alone. */
     fun carryOn(connection: Connected) {
-        write(connection, Operation.AGAIN, { !it.running && it.archivedAt == null }) {
+        write(connection, Operation.AGAIN, ::canRetry) {
             send(id, GO_ON_TEXT)
         }
     }
@@ -530,6 +549,7 @@ internal class ComposerState(
     }
 
     fun unqueue(connection: Connected, agent: String, entry: QueueEntry, action: QueueAction) {
+        if (action == QueueAction.SEND_NOW && folderRecovery.blocked) return
         if (action == QueueAction.EDIT && entry.editsInPlace(connection)) {
             if (waiting.has(connection, entry)) edit(entry)
             return

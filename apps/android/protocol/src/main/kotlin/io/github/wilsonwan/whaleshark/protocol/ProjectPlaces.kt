@@ -63,6 +63,16 @@ fun projectToTrust(project: String) =
     )
 
 const val PROJECT_RELOCATION = "project-relocation"
+const val SESSION_FOLDER_RECOVERY = "session-folder-recovery"
+
+fun continueWithoutFolder(session: String, project: String) =
+    SessionCall(
+        SessionMethods.continueWithoutFolder,
+        buildJsonObject {
+            put("session", entityId(session))
+            put("project", entityId(project))
+        },
+    )
 
 data class Relocation(val warning: String, val confirm: String, val missing: List<String>)
 

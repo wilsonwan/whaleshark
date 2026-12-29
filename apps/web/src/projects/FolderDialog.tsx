@@ -113,6 +113,8 @@ export function FolderDialog({
     title: string;
     parent?: string;
     useField?: boolean;
+    acceptPath?: boolean;
+    description?: string;
     /** May say why the folder cannot be taken, which then stands below the path. */
     choose: (path?: string) => void | Promise<string | undefined>;
     focus: RefObject<HTMLElement | null>;
@@ -248,6 +250,7 @@ export function FolderDialog({
     else
       void browse(
         shown.listing?.path ?? (shown.location === "~" ? picker?.parent : shown.location),
+        picker?.acceptPath,
       );
   });
   const followTyped = useEffectEvent((place: { folder: string; pick?: string }) => {
@@ -305,11 +308,11 @@ export function FolderDialog({
 
   const goUp = () => {
     setTyped(null);
-    if (up !== null) void browse(up);
+    if (up !== null) void browse(up, picker?.acceptPath);
   };
   const goHome = () => {
     setTyped(null);
-    void browse(undefined);
+    void browse(undefined, picker?.acceptPath);
   };
 
   function switchHidden(next: boolean) {
@@ -341,8 +344,18 @@ export function FolderDialog({
       case "End":
         next = enabled.at(-1);
         break;
+      case "ArrowRight":
+        if (picker?.acceptPath && enabled[at]) {
+          event.preventDefault();
+          openEntry(enabled[at]);
+        }
+        return;
       case "Enter": {
         event.preventDefault();
+        if (picker?.acceptPath && field && !adding) {
+          void pick(field);
+          return;
+        }
         const entry = enabled[at];
         if (entry) openEntry(entry);
         return;
@@ -418,7 +431,8 @@ export function FolderDialog({
             event.preventDefault();
             if (field !== "") {
               setTyped(null);
-              void browse(field, true);
+              if (picker?.acceptPath && live && !adding) void pick(field);
+              else void browse(field, true);
             }
           }}
         />
@@ -558,6 +572,7 @@ export function FolderDialog({
     <Dialog
       title={picker ? picker.title : worktree ? "Worktree folder" : `Look elsewhere on ${machine}`}
       size="large"
+      description={picker?.description}
       open={open}
       onOpenChange={(next) => {
         if (!next && !adding) onClose();

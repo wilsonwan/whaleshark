@@ -67,6 +67,18 @@ async function mock(count = 2, size = 1) {
   return { source, parts, rows, machines };
 }
 
+test("a missing folder and the session leaving it must belong to the same computer", async () => {
+  const { source, parts } = await mock();
+  const localMove = vi.spyOn(parts[0]!, "continueWithoutFolder");
+  const move = vi.spyOn(parts[1]!, "continueWithoutFolder").mockResolvedValue(ok("fresh"));
+  const owner = source.forMachine(forgeId);
+  expect(await owner.continueWithoutFolder(key, "local/p1")).toEqual(failed(missingMachine));
+  expect(move).not.toHaveBeenCalled();
+  expect(await owner.continueWithoutFolder(key, forgeId + "/p1")).toEqual(ok(forgeId + "/fresh"));
+  expect(move).toHaveBeenCalledExactlyOnceWith(raw, "p1");
+  expect(localMove).not.toHaveBeenCalled();
+});
+
 test("a permanent deletion names the computer that held the session", async () => {
   const { source, parts } = await mock();
   const changed = vi.fn();

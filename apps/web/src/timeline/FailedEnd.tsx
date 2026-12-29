@@ -48,7 +48,7 @@ function Actions({ again, waits }: { again: SendAgain; waits: boolean }) {
         )}
         <Button
           variant={waits && goOn ? "default" : "primary"}
-          disabled={busy}
+          disabled={busy || again.blocked}
           onClick={() => void press(again.send)}
         >
           Try again
@@ -96,7 +96,7 @@ function End({
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <p className={cx("wrap-anywhere", !last && "text-muted")}>{reason}</p>
         {details && <ErrorDetails words={error} />}
-        {last && !waits && <RelocateFolder project={last.project} />}
+        {last && !last.checkedFolder && !waits && <RelocateFolder project={last.project} />}
         {last && <Actions again={last} waits={waits} />}
       </div>
     </div>

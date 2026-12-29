@@ -99,6 +99,7 @@ import { NewSessionView } from "../new-session/NewSessionView";
 import { StartsMark, useUnseenStarts } from "../new-session";
 import { NextRequest } from "../requests/NextRequest";
 import {
+  isWithoutFolder,
   projectName,
   useSource,
   SourceProvider,
@@ -576,7 +577,9 @@ function useShownSession(view: View) {
   return session
     ? {
         session,
-        project: projectName(state, session.project),
+        project: isWithoutFolder(state, session.project)
+          ? "No folder"
+          : projectName(state, session.project),
         owner: ownerOf(session, families(state?.sessions)),
       }
     : null;

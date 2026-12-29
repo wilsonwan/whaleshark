@@ -9,7 +9,10 @@ export interface SendAgain {
   end: string;
   project: string;
   /** Carries on with the turn that failed. Gives why it could not, or null. */
-  send: () => Promise<string | null>;
+  send: (key?: string) => Promise<string | null>;
+  repeatsMessage?: boolean;
+  checkedFolder?: boolean;
+  blocked?: boolean;
   /** The session continues by itself when its usage limit resets. */
   scheduled?: boolean;
   /** Schedules that, or takes it back. Absent when the server cannot. */
@@ -56,6 +59,7 @@ export function sendAgain(
   return {
     end: end.id,
     project: session.project,
+    repeatsMessage: !!repeated,
     scheduled: session.limitWait?.action === "continue",
     ...(canGoOn &&
       session.parent == null && {
@@ -64,11 +68,12 @@ export function sendAgain(
           return done.ok ? null : done.failure.message;
         },
       }),
-    async send() {
+    async send(key) {
       const args: Parameters<SessionSource["send"]> = repeated
         ? [session.id, repeated.text, "start", repeated.attachments?.map(({ id }) => id), true]
         : [session.id, goOnText, "start"];
-      if (repeated?.quotes?.length) args.push(undefined, undefined, repeated.quotes);
+      if (key) args[5] = key;
+      if (repeated?.quotes?.length) args[7] = repeated.quotes;
       const done = await source.send(...args);
       return done.ok ? null : done.failure.message;
     },

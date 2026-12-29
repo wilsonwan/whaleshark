@@ -6,6 +6,7 @@ import {
   newFolderFeature,
   sharedProjectsFeature,
   projectRelocationFeature,
+  sessionFolderRecoveryFeature,
 } from "@whaleshark/protocol";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vite-plus/test";
@@ -14,6 +15,8 @@ import { closeSettings, openAddProject, openSettings } from "../shell";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings";
 import { chooseScope } from "../settings";
 import { createWorkspace, renderApp } from "../test/app";
+import { openSession } from "../test/agents";
+import { turnEndItem, userItem } from "../test/timeline";
 import { changed, refused, running } from "../test/clones";
 import { anvilId, fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
 import {
@@ -48,12 +51,22 @@ async function start({
   office = [] as Entity[],
   laptop = [] as Entity[],
   relocate = false,
+  recover = false,
   controlClones = false,
 } = {}) {
   resetAlsoOn();
   const states = [
     connectedState(1, "1", features),
-    connectedState(1, "1", relocate ? [...features, projectRelocationFeature] : features, forgeId),
+    connectedState(
+      1,
+      "1",
+      [
+        ...features,
+        ...(relocate ? [projectRelocationFeature] : []),
+        ...(recover ? [sessionFolderRecoveryFeature] : []),
+      ],
+      forgeId,
+    ),
   ];
   const off = { state: "connecting", socket: "ssh://shelf", machine: anvilId } as const;
   const machines = fakeMachines([
@@ -430,4 +443,58 @@ test("only the computer with the missing folder gets the picker and the change",
     laptop.replyTo("projects.relocate", result({ warning: "", confirm: "", missing: [] })),
   );
   expect(screen.queryByText("Choose another place")).toBeNull();
+});
+
+test("recovery lists and accepts a folder only on the computer that owns the failed session", async () => {
+  const { office, laptop, user } = await start({
+    office: [project("p1", "atlas", atlas), sessionEntity("s", 1)],
+    laptop: [project("p1", "atlas", atlas), sessionEntity("s", 1, { state: "error" })],
+    relocate: true,
+    recover: true,
+  });
+  act(() => closeSettings());
+  await openSession(forgeId + "/s");
+  await waitFor(() => expect(laptop.waiting()).toContain("timeline.subscribe"));
+  await act(async () =>
+    laptop.replyTo(
+      "timeline.subscribe",
+      result({
+        epoch: "e",
+        seq: 2,
+        reset: true,
+        older: false,
+        items: [userItem(1), turnEndItem(2, "failed")],
+      }),
+    ),
+  );
+  await waitFor(() => expect(laptop.waiting()).toContain("projects.missing"));
+  await act(async () => laptop.replyTo("projects.missing", result({ missing: true })));
+  await user.click(await screen.findByRole("button", { name: "Choose another place" }));
+  await waitFor(() => expect(laptop.waiting()).toContain("folders.list"));
+  await act(async () =>
+    laptop.replyTo(
+      "folders.list",
+      result({
+        path: "/home/lee",
+        home: "/home/lee",
+        parent: "/home",
+        truncated: false,
+        entries: [{ name: "moved", git: true, link: false, readable: true }],
+      }),
+    ),
+  );
+  const list = screen.getByRole("listbox");
+  act(() => list.focus());
+  await user.keyboard("{ArrowDown}{Enter}");
+  expect(asked(laptop, "projects.relocate")).toEqual([{ project: "p1", path: "/home/lee/moved" }]);
+  await act(async () =>
+    laptop.replyTo(
+      "projects.relocate",
+      result({ warning: "", confirm: "", missing: [{ folder: "/gone/tree" }] }),
+    ),
+  );
+  expect(await screen.findByRole("button", { name: "Resume" })).toBeTruthy();
+  expect(screen.getByText(/Worktrees not found: \/gone\/tree/)).toBeTruthy();
+  for (const method of ["projects.missing", "projects.relocate", "folders.list", "sessions.send"])
+    expect(asked(office, method)).toEqual([]);
 });

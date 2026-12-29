@@ -33,6 +33,7 @@ function connected(options: { trust?: ProjectTrust; offered?: readonly OfferedMo
   const client = setupConnection({
     directory,
     handlers: setupHandlers({
+      virtualFolders: ["/srv/api"],
       db,
       directory,
       adapters: [adapter],

@@ -17,6 +17,7 @@ import { migrations } from "./migrations.ts";
 import type { AgentAdapter } from "./adapter.ts";
 import { serverEnvironmentReader } from "./agent-environment.ts";
 import { maxProjects } from "./projects.ts";
+import { directoryMissing } from "./project-relocation.ts";
 import { checkCacheMs } from "./agent-checks.ts";
 import { idleCloseMs, maxSessions } from "./sessions.ts";
 import { MemoryProcesses } from "./test-sessions.ts";
@@ -62,6 +63,7 @@ export interface HandlerSetupOptions {
   directory?: Directory;
   db?: DatabaseSync;
   reader?: FolderReader;
+  virtualFolders?: readonly string[];
   clock?: Clock;
   home?: string;
   dataDir?: string;
@@ -152,6 +154,10 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
       search: testSearch,
       tools: firstTools(),
       ...(options.reader ? { reader: options.reader } : {}),
+      ...(options.virtualFolders && {
+        sessionFolderMissing: (path: string) =>
+          !options.virtualFolders?.includes(path) && directoryMissing(path),
+      }),
       ...(options.clock ? { clock: options.clock } : {}),
       ...(options.sessionClock ? { sessionClock: options.sessionClock } : {}),
       ...(options.presenceFiles ? { presenceFiles: options.presenceFiles } : {}),

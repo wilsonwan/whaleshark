@@ -200,6 +200,26 @@ To use another agent or change what it may do, press the name of the agent and m
 
 Next: [Working in a session](working-in-a-session.md).
 
+## When a session’s folder is missing
+
+If a message cannot start because the folder is gone, look at the path at the end of the
+conversation. You can still edit your message while you decide what to do.
+
+- **Choose another place** if you renamed or moved the folder. Browse or type its new path on the
+  same computer. This updates every session that uses the folder there. Check the warning before
+  accepting a different repository or one Whaleshark cannot recognise.
+- **Continue in an empty folder** if you only need the conversation. Press **Continue** to give
+  this session its own empty folder. The heading says **No folder**. No files move and other
+  sessions keep their original folder.
+- **Check again** if you put the folder back. Whaleshark checks the original path and tells you
+  if it is still missing or the computer could not check it.
+
+When the folder is ready, press **Resume** to send a message that could not start, with its
+attachments and quotes. Nothing is sent automatically. If you edit a message that came back into
+the box, press **Send** to send your changes. If the failed message is already in the conversation,
+**Resume** leaves any newer draft in the box. When the agent has already worked on a message,
+you can send a new one. These choices do not restore lost files or missing worktrees.
+
 ## Linux on Windows
 
 Windows 11 can have Linux in it. The part that does this is called WSL 2 and comes from Microsoft.
