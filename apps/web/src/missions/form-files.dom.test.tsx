@@ -1,25 +1,13 @@
-import {
-  act,
-  createEvent,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, createEvent, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { missionLibraryFeature, missionNamesFeature, missionsFeature } from "@whaleshark/protocol";
-import { useState } from "react";
 import { describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { readDesktop } from "../desktop";
-import { failed, MissionError, SourceProvider } from "../sessions";
+import { failed, MissionError } from "../sessions";
 import { currentView, getHistory, renderApp, showView } from "../test/app";
-import { setupUser } from "../test/fast-clock";
 import { friends, missionId } from "../test/missions";
 import { connectedState } from "../test/server";
 import { createMockSource, project, session } from "../test/sessions";
-import { AddContext, noContext, type Context } from "./AddContext";
 import { fromDialog } from "./chosen-files";
-import { FormFiles } from "./form-files";
 import { adderOf } from "./library-add";
 
 type Source = ReturnType<typeof createMockSource>;
@@ -232,52 +220,27 @@ describe("the menu", () => {
     expect(rows()).toEqual(["plan.md7 bytes"]);
   });
 
-  function renderNearlyFullContext() {
-    const projects = Array.from({ length: 21 }, (_, i) => trusted(`p${i + 1}`, `Folder ${i + 1}`));
-    const sessions = [session("mine")];
-    const source = createMockSource({ projects, sessions });
-    const files = new FormFiles();
-    const folders = projects.slice(0, 19).map(({ id }) => id);
-    function NearlyFull() {
-      const [value, setValue] = useState<Context>({ ...noContext, folders, isAgreed: true });
-      return (
-        <AddContext
-          value={value}
-          projects={projects}
-          movable={sessions}
-          error={undefined}
-          cloneError={undefined}
-          files={files}
-          takesFiles
-          isBusy={false}
-          onDropped={() => {}}
-          onChange={setValue}
-        />
-      );
-    }
-    render(
-      <SourceProvider source={source}>
-        <NearlyFull />
-      </SourceProvider>,
-    );
-  }
-
   test("with 20 folders only the entries for folders are grey", async () => {
-    const user = setupUser();
-    renderNearlyFullContext();
-    const add = screen.getByRole("button", { name: "Add context" });
-    const openMenu = async () => {
-      await user.click(add);
-      const items = await screen.findAllByRole("menuitem");
+    const projects = Array.from({ length: 21 }, (_, i) => trusted(`p${i + 1}`, `Folder ${i + 1}`));
+    await open(createMockSource({ projects, sessions: [session("mine")] }));
+    const add = plus();
+    const openMenu = () => {
+      fireEvent.click(add);
+      const items = screen.getAllByRole("menuitem");
       expect(items.map((item) => item.textContent)).toEqual(allEntries);
-      return items.map((item) => item.ariaDisabled);
+      return items;
     };
-    expect(await openMenu()).toEqual([null, null, null, null, null]);
-    await user.click(screen.getByRole("menuitem", { name: /^Folder/ }));
-    const list = within(await screen.findByRole("dialog", { name: "Add a folder" }));
-    await user.click(list.getByRole("button", { name: "Folder 20" }));
-    expect(screen.getAllByRole("button", { name: /^Take out / })).toHaveLength(20);
-    expect(await openMenu()).toEqual(["true", "true", null, null, null]);
+    const chosen = projects.slice(0, 20).map(({ name }) => name);
+    for (const [index, folder] of chosen.entries()) {
+      const items = openMenu();
+      expect(items.map((item) => item.ariaDisabled)).toEqual([null, null, null, null, null]);
+      fireEvent.click(items[0]!);
+      if (index === 0) fireEvent.click(screen.getByRole("button", { name: "Choose" }));
+      const list = within(screen.getByRole("dialog", { name: "Add a folder" }));
+      fireEvent.click(list.getByRole("button", { name: folder }));
+    }
+    expect(rows()).toEqual(chosen);
+    expect(openMenu().map((item) => item.ariaDisabled)).toEqual(["true", "true", null, null, null]);
   });
 });
 
