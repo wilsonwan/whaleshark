@@ -366,7 +366,7 @@ const definitions: readonly Command[] = [
     words: ["project", "coordinator", "message", "focus"],
     shortcut: "Ctrl+Alt+J",
     available: hasOpenThread,
-    run: switchChatAndThread,
+    run: () => switchChatAndThread(composerOf, () => getOverlays().palette),
     focusAfter: () => null,
   },
   {

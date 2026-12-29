@@ -1,4 +1,3 @@
-import { composerOf } from "../composer";
 import { currentView, getHistory } from "../history";
 import { closeSidebarOver, uncoverChat } from "../layout";
 import {
@@ -9,7 +8,6 @@ import {
   showOpenThread,
   threadSession,
 } from "../sessions";
-import { getOverlays } from "../shell";
 import { focusOnceShown } from "../ui/focus-once-shown";
 
 function opened() {
@@ -20,27 +18,29 @@ function opened() {
 
 export const hasOpenThread = () => opened() !== null;
 
-const boxOf = (session: string | undefined) =>
-  session === undefined ? null : (composerOf(session) ?? conversationOf(session));
-
-/** Whether the person is in the thread. The palette has the focus itself, so there the last use counts. */
-function isInThread(session: string | undefined) {
-  if (getOverlays().palette) return session !== undefined && currentConversationId() === session;
-  return !!document.activeElement?.closest("[data-thread-pane]");
-}
-
-/** Puts the cursor into the chat from the open thread, and into the thread from anywhere else. */
-export function switchChatAndThread() {
+/**
+ * Puts the cursor into the chat from the open thread, and into the thread from anywhere else.
+ * While the palette is open it has the focus itself, so there the last use counts.
+ */
+export function switchChatAndThread(
+  boxOf: (session: string) => HTMLElement | null,
+  isPaletteOpen: () => boolean,
+) {
   const now = opened();
   if (!now) return;
-  const chat = coordinatorOf(now.source, now.view);
-  if (!isInThread(threadSession(now.source, now.view))) return showOpenThread();
+  const thread = threadSession(now.source, now.view);
+  const isInThread = isPaletteOpen()
+    ? thread !== undefined && currentConversationId() === thread
+    : !!document.activeElement?.closest("[data-thread-pane]");
+  if (!isInThread) return showOpenThread();
   closeSidebarOver();
   uncoverChat();
+  const chat = coordinatorOf(now.source, now.view);
+  if (chat === undefined) return;
   requestAnimationFrame(() =>
     focusOnceShown(
-      () => boxOf(chat) ?? undefined,
-      () => hasOpenThread() && !getOverlays().palette,
+      () => boxOf(chat) ?? conversationOf(chat) ?? undefined,
+      () => hasOpenThread() && !isPaletteOpen(),
     ),
   );
 }
