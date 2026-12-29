@@ -116,6 +116,13 @@ private fun OtherWays(machine: MachineSessions, changes: SessionChanges) {
                 }
                 .takeIf { work.pushes },
             reasonedEntry(
+                "Commit on a new branch",
+                LineIcons.gitBranch,
+                "commit-new-branch",
+                work.newBranchRefusal,
+                work::commitOnNewBranch,
+            ),
+            reasonedEntry(
                     "Commit, push and open a PR",
                     LineIcons.gitPullRequest,
                     "commit-publish",

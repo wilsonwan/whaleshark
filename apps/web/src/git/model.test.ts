@@ -9,6 +9,7 @@ import {
   nothingToCommit,
   listCount,
   listLabel,
+  newBranchAvailability,
   noticeText,
   notices,
   pathsOf,
@@ -235,6 +236,26 @@ describe("what can be done", () => {
     expect(commit({}, "Fix it", { connected: false, running: false })).toBe("Not connected");
   });
 
+  test("a commit on a new branch needs what a commit needs, a commit before it and a server that knows it", () => {
+    const make = (
+      change: Partial<GitRepository>,
+      message = "Fix it",
+      known = true,
+      moment = idle,
+    ) =>
+      reason(
+        newBranchAvailability(repository({ counts: staged, ...change }), message, moment, known),
+      );
+    expect(make({})).toBe("enabled");
+    expect(make({ branch: null, upstream: null, noRemote: true })).toBe("enabled");
+    expect(make({ head: null })).toBe("Make a commit first");
+    expect(make({}, "Fix it", false)).toBe("Update the server to do this");
+    expect(make({ head: null }, "Fix it", false)).toBe("Make a commit first");
+    expect(make({ head: null }, " ", false)).toBe("Write a commit message");
+    expect(make({ operation: "merge", head: null })).toBe("A merge is in progress");
+    expect(make({}, "Fix it", true, { connected: false, running: false })).toBe("Not connected");
+  });
+
   test("pull needs a branch, no operation and an upstream", () => {
     const pull = (change: Partial<GitRepository>, moment: Moment = idle) =>
       reason(pullAvailability(repository(change), moment));
@@ -285,6 +306,9 @@ describe("results", () => {
       "Pushed main to origin/main.",
     );
     expect(committedText(head)).toBe("Committed 0123456.");
+    expect(committedText(head, "add-\u202ethe-form")).toBe(
+      "Committed 0123456 on add-[U+202E]the-form.",
+    );
   });
 });
 

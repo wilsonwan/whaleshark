@@ -79,7 +79,12 @@ internal data class GitProblem(
     val signIn: Boolean = false,
     val oldServer: Boolean = false,
     val interrupted: Boolean = false,
-)
+    /** Whether the first part of what was asked is done, so that it must be read. */
+    val halfway: Boolean = false,
+) {
+    val waitsToBeSeen
+        get() = interrupted || halfway
+}
 
 internal class GitHubDraft(val checkout: GitRepository, val owners: List<String>) {
     var owner by mutableStateOf(owners.first())
@@ -140,6 +145,8 @@ private const val BUSY = "Another Git action is running"
 private const val NO_REMOTE = "This repository has no remote"
 private const val NO_COMMIT = "Make a commit first"
 private const val DETACHED = "HEAD is detached"
+private const val CHECKOUT_CHANGED = "The checkout changed. Refresh and try again."
+private const val STAGED_CHANGED = "The staged files changed. Review them and try again."
 private const val OLD_SERVER =
     "The server is too old to commit, push and open pull requests from here."
 private const val NO_WRITER = "This agent cannot suggest pull request text."
@@ -189,9 +196,12 @@ internal class GitWork(
     var writingMessage by mutableStateOf(false)
         private set
 
+    /** The connection to a server that cannot write the text or start a branch. */
+    private var cannotWrite by mutableStateOf<Connected?>(null)
+
     /** False when this server cannot write the text or start a branch. */
-    var writesMessage by mutableStateOf(true)
-        private set
+    val writesMessage
+        get() = cannotWrite == null
 
     /** The paths reviewed in a selection, including files seen on later refreshes. */
     private var known by mutableStateOf(before.known)
@@ -261,6 +271,10 @@ internal class GitWork(
     var problem by mutableStateOf<GitProblem?>(null)
         private set
 
+    /** What the last action did where the page would not show it. */
+    var outcome by mutableStateOf<String?>(null)
+        private set
+
     var reading by mutableStateOf<PullReading?>(null)
         private set
 
@@ -276,6 +290,9 @@ internal class GitWork(
 
     private var sending: SentCommit? = null
     private var unanswered: SentCommit? = null
+
+    /** The branch that the action which runs has made for its commit. */
+    private var branchMade: String? = null
 
     private val otherDrafts =
         mutableMapOf<String, WrittenPull>().apply {
@@ -587,6 +604,13 @@ internal class GitWork(
         }
     }
 
+    /** Why the changes cannot be committed on a new branch now. */
+    val newBranchRefusal
+        get() =
+            refusal(GitStep.COMMIT)
+                ?: NO_COMMIT.takeIf { repository?.head == null }
+                ?: "Update the server to do this".takeIf { !writesMessage }
+
     /** Whether it is known if the branch can get a pull request, and why not when it cannot. */
     val showsPull
         get() = reading != null && (offersPull || pullRefusal != null)
@@ -660,6 +684,10 @@ internal class GitWork(
         repository?.let(::compare)
         repository?.let(::settle)
         if (repository != null) readPull()
+        if (cannotWrite != null && machine.connection.let { it != null && it !== cannotWrite }) {
+            cannotWrite = null
+            textWanted = true
+        }
         updateSelection()
     }
 
@@ -756,7 +784,7 @@ internal class GitWork(
                     message = text
                 }
                 is SessionResult.Failure ->
-                    if (result.code == ErrorCodes.UNKNOWN_METHOD) writesMessage = false
+                    if (result.code == ErrorCodes.UNKNOWN_METHOD) cannotWrite = connection
                     else if (asked) problem = result.problem()
                 null -> Unit
             }
@@ -921,6 +949,74 @@ internal class GitWork(
         }
     }
 
+    /** Makes a branch that is named after the message and commits there, without a push. */
+    fun commitOnNewBranch() {
+        if (running != null) return
+        problem = newBranchRefusal?.let { GitProblem("$it.") }
+        if (problem != null) return
+        val before = repository ?: return
+        val order = Order()
+        run(
+            GitStep.BRANCH,
+            { commitOnNewBranch(before, order) },
+            commits = true,
+        ) {
+            commitMade(order.message)
+            changes.take(it.status)
+            outcome = "Committed ${it.commit.orEmpty().take(SHORT_ID)} on ${branchMade.orEmpty()}."
+        }
+    }
+
+    private suspend fun SessionActions.Writes.commitOnNewBranch(
+        before: GitRepository,
+        order: Order,
+    ): SessionResult<GitWritten> {
+        when (val latest = checkedStatus()) {
+            is SessionResult.Failure -> return latest
+            is SessionResult.Success ->
+                changedSince(before, latest.value)?.let {
+                    return it
+                }
+        }
+        val started =
+            when (val made = startBranch(order.message)) {
+                is SessionResult.Failure -> return made
+                is SessionResult.Success -> made.value
+            }
+        val moved = before.copy(branch = started.branch)
+        branchMade = started.branch
+        running = GitStep.COMMIT
+        if (message == order.message) {
+            edits++
+            typed = true
+        }
+        val status =
+            started.status
+                ?: when (val latest = checkedStatus()) {
+                    is SessionResult.Failure -> return latest
+                    is SessionResult.Success -> latest.value
+                }
+        return changedSince(moved, status) ?: commitChosen(moved, order)
+    }
+
+    private suspend fun SessionActions.Writes.changedSince(
+        before: GitRepository,
+        status: GitStatus,
+    ): SessionResult.Failure? {
+        val was = before.index
+        val now = status.repository?.index
+        val known = was != null && now != null
+        val checked = checked(status, before, checkIndex = !known)
+        return checked as? SessionResult.Failure
+            ?: SessionResult.Failure(STAGED_CHANGED).takeIf { known && was != now }
+    }
+
+    private suspend fun SessionActions.Writes.startBranch(hint: String) =
+        send(gitStartBranch(target, hint)).also {
+            if (it is SessionResult.Failure && it.code == ErrorCodes.UNKNOWN_METHOD)
+                cannotWrite = machine.connection
+        }
+
     private suspend fun SessionActions.Writes.change(
         step: GitStep,
         id: String?,
@@ -935,7 +1031,7 @@ internal class GitWork(
                 if (expected != null) send(gitPush(target, id, expected))
                 else pushChecked(before) { send(gitPush(target, id, checkout = it)) }
             GitStep.SWITCH -> error("Choose a branch first")
-            GitStep.BRANCH -> send(gitStartBranch(target, message.ifBlank { "Changes" }))
+            GitStep.BRANCH -> startBranch(message.ifBlank { "Changes" })
             GitStep.PUBLISH -> error("A pull request has its own form")
         }
 
@@ -964,29 +1060,32 @@ internal class GitWork(
     ): SessionResult<GitStatus> =
         when (val latest = send(gitStatus(target, after))) {
             is SessionResult.Failure -> latest
-            is SessionResult.Success -> {
-                val repo = latest.value.repository
-                if (
-                    expected != null &&
-                        (repo == null ||
-                            repo.root != expected.root ||
-                            repo.branch != expected.branch ||
-                            repo.head != expected.head)
-                )
-                    SessionResult.Failure("The checkout changed. Refresh and try again.")
-                else if (checkIndex && expected != null) {
-                    when (val files = checkedEntries(latest.value)) {
-                        is SessionResult.Failure -> files
-                        is SessionResult.Success ->
-                            if (expected.entries.stagedFiles() != files.value.stagedFiles())
-                                SessionResult.Failure(
-                                    "The staged files changed. Review them and try again."
-                                )
-                            else latest
-                    }
-                } else latest
-            }
+            is SessionResult.Success -> checked(latest.value, expected, checkIndex)
         }
+
+    private suspend fun SessionActions.Writes.checked(
+        latest: GitStatus,
+        expected: GitRepository?,
+        checkIndex: Boolean,
+    ): SessionResult<GitStatus> {
+        val repo = latest.repository
+        if (
+            expected != null &&
+                (repo == null ||
+                    repo.root != expected.root ||
+                    repo.branch != expected.branch ||
+                    repo.head != expected.head)
+        )
+            return SessionResult.Failure(CHECKOUT_CHANGED)
+        if (checkIndex && expected != null)
+            when (val files = checkedEntries(latest)) {
+                is SessionResult.Failure -> return files
+                is SessionResult.Success ->
+                    if (expected.entries.stagedFiles() != files.value.stagedFiles())
+                        return SessionResult.Failure(STAGED_CHANGED)
+            }
+        return SessionResult.Success(latest)
+    }
 
     private suspend fun SessionActions.Writes.checkedEntries(
         status: GitStatus,
@@ -1032,21 +1131,29 @@ internal class GitWork(
     }
         .map { Triple(it.path, it.oldPath, it.staged) }
 
+    /** What the person asked to commit, which a later read of the folder does not change. */
+    private inner class Order {
+        val message = this@GitWork.message
+        val selection = selection()
+        val files = checkedFiles()
+    }
+
     private suspend fun SessionActions.Writes.commitChosen(
-        before: GitRepository
+        before: GitRepository,
+        order: Order = Order(),
     ): SessionResult<GitWritten> {
         var checkout = before.takeIf {
             machine.connection?.features?.contains(GIT_COMMIT_CHECKOUT) == true
         }
-        val automatic = serverChooses && before.counts.staged == 0L
+        val automatic = order.selection == null && before.counts.staged == 0L
         val all = automatic && canAutoStage
-        val stageFirst = !serverChooses || automatic && !all
+        val stageFirst = order.selection != null || automatic && !all
         if (stageFirst) {
             if (automatic) {
                 val latest = checkedStatus(before, checkIndex = true)
                 if (latest is SessionResult.Failure) return latest
             }
-            when (val staged = stage(selection(), checkout)) {
+            when (val staged = stage(order.selection, checkout, before = before)) {
                 is SessionResult.Failure -> return staged
                 is SessionResult.Success -> checkout = staged.value
             }
@@ -1056,8 +1163,11 @@ internal class GitWork(
             val latest = checkedStatus(before, checkIndex = checkIndex)
             if (latest is SessionResult.Failure) return latest
         }
-        return commit(message) { send(gitCommit(target, message.trim(), all, checkout)) }
+        sending = SentCommit(before, order.files, order.message, null)
+        return send(gitCommit(target, order.message.trim(), all, checkout))
     }
+
+    private fun checkedFiles() = choosable.filter(::checked).mapTo(mutableSetOf()) { it.path }
 
     private suspend fun SessionActions.Writes.publishPlan(
         plan: PullPlan,
@@ -1086,36 +1196,25 @@ internal class GitWork(
                 is SessionResult.Success -> checked = checked.copy(expected = staged.value)
             }
         }
-        return commit(text, formMessage) { send(publishPullRequest(session, checked)) }
-    }
-
-    private suspend fun <T> commit(
-        text: String,
-        formMessage: String? = null,
-        send: suspend () -> SessionResult<T>,
-    ): SessionResult<T> {
-        sending = repository?.let {
-            val paths = choosable.filter(::checked).mapTo(mutableSetOf()) { file -> file.path }
-            SentCommit(it, paths, text, formMessage)
-        }
-        return send()
+        sending = repository?.let { SentCommit(it, checkedFiles(), text, formMessage) }
+        return send(publishPullRequest(session, checked))
     }
 
     private fun <T> run(
         step: GitStep,
         action: suspend SessionActions.Writes.() -> SessionResult<T>,
+        commits: Boolean = step == GitStep.COMMIT || step == GitStep.PUBLISH,
         done: (T) -> Unit,
     ) {
         val connection = machine.connection ?: return
-        if (
-            (step == GitStep.COMMIT || step == GitStep.PUBLISH) &&
-                indexChangedSinceReview(repository?.reviewStamp())
-        ) {
-            problem = GitProblem("The staged files changed. Review them and try again.")
+        if (commits && indexChangedSinceReview(repository?.reviewStamp())) {
+            problem = GitProblem(STAGED_CHANGED)
             return
         }
         problem = null
+        outcome = null
         sending = null
+        branchMade = null
         running = step
         machine.scope.launch {
             val result =
@@ -1129,7 +1228,7 @@ internal class GitWork(
             when (result) {
                 is SessionResult.Success -> done(result.value)
                 is SessionResult.Failure -> {
-                    problem = result.problem()
+                    problem = result.problem().after(branchMade, result.replyLost)
                     if (result.replyLost) sending?.let { unanswered = it }
                     changes.load()
                 }
@@ -1146,6 +1245,12 @@ internal class GitWork(
             oldServer = code == ErrorCodes.UNKNOWN_METHOD,
             interrupted = code == "git_interrupted",
         )
+
+    private fun GitProblem.after(branch: String?, lost: Boolean): GitProblem {
+        if (branch == null || message == CHECKOUT_CHANGED) return this
+        val commit = if (lost) "" else ", but were not committed"
+        return copy(message = "The changes are now on $branch$commit. $message", halfway = true)
+    }
 
     private fun List<GitEntry>.withRenameSources() = flatMap { file ->
         listOfNotNull(file.path, file.oldPath.takeIf { file.staged == "renamed" })
@@ -1171,6 +1276,7 @@ internal class GitWork(
         selection: Selection?,
         expected: GitRepository? = null,
         destination: ForgeRepository? = null,
+        before: GitRepository? = repository,
     ): SessionResult<GitRepository?> {
         var checkout = expected
         suspend fun writePart(call: SessionCall<GitWritten>): SessionResult.Failure? {
@@ -1196,7 +1302,7 @@ internal class GitWork(
             return SessionResult.Success(checkout)
         }
         val status =
-            when (val latest = checkedStatus(expected ?: repository)) {
+            when (val latest = checkedStatus(expected ?: before)) {
                 is SessionResult.Failure -> return latest
                 is SessionResult.Success -> latest.value
             }
@@ -1208,7 +1314,7 @@ internal class GitWork(
         val selected = selection.files.map { it.path }.toSet()
         val current = entries.byPath()
         if (indexChangedSinceReview(status.repository?.reviewStamp(entries)))
-            return SessionResult.Failure("The staged files changed. Review them and try again.")
+            return SessionResult.Failure(STAGED_CHANGED)
         val staged = entries.filter { it.staged != null }.distinctBy { it.path }
         val paths =
             selected
@@ -1239,6 +1345,7 @@ internal class GitWork(
     /** Opens the form of a pull request, with the words written before or new ones. */
     fun compose() {
         problem = null
+        outcome = null
         note = null
         publishing = true
         machine.gitHub.readAccount()
@@ -1261,15 +1368,22 @@ internal class GitWork(
     }
 
     private var seen: GitProblem? = null
+    private var seenOutcome: String? = null
 
     fun shown(problem: GitProblem) {
         seen = problem
     }
 
+    fun shownOutcome() {
+        seenOutcome = outcome
+    }
+
     fun leaveForm() {
         publishing = false
-        if (problem?.interrupted != true || problem === seen) problem = null
+        if (problem?.waitsToBeSeen != true || problem === seen) problem = null
+        if (outcome === seenOutcome) outcome = null
         seen = null
+        seenOutcome = null
     }
 
     /** Goes on after a sign-in to GitHub. */
@@ -1419,6 +1533,7 @@ internal class GitWork(
 
     private companion object {
         const val MAX_TITLE = 200
+        const val SHORT_ID = 7
         val usualMainBranches = setOf("main", "master")
         const val LONG_MESSAGE = "Use up to 20,000 characters for the commit message"
     }

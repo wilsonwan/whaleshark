@@ -146,7 +146,7 @@ private fun PanelColumn(room: Dp, side: Dp, content: @Composable ColumnScope.() 
 @Composable
 private fun Problem(machine: MachineSessions, work: GitWork) {
     val problem = work.problem ?: return
-    if (problem.interrupted) SideEffect { work.shown(problem) }
+    if (problem.waitsToBeSeen) SideEffect { work.shown(problem) }
     val text = remember(problem) { revealHidden(problem.message) }
     Text(
         text,
@@ -158,6 +158,21 @@ private fun Problem(machine: MachineSessions, work: GitWork) {
     )
     if (problem.oldServer) UpdateHere(machine)
     if (problem.signIn) GitHubSignInButton(machine.gitHub, "git-sign-in", Modifier.fillMaxWidth())
+}
+
+@Composable
+private fun Outcome(work: GitWork) {
+    val outcome = work.outcome ?: return
+    SideEffect(work::shownOutcome)
+    Text(
+        remember(outcome) { fileLabel(outcome) },
+        Modifier.padding(horizontal = 8.dp).testTag("git-outcome").semantics {
+            liveRegion = LiveRegionMode.Polite
+        },
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodyMedium,
+        inlineContent = marks,
+    )
 }
 
 /** The next step with the session's changes, at the lower edge of their page. */
@@ -186,9 +201,10 @@ internal fun GitPanel(
     val pull = work.pull.takeIf { step == null }
     val asks = trouble != null || work.diverged || work.problem != null || unread != null
     val leftOut = trouble == null && work.leftOut.isNotEmpty()
-    if (step == null && pull == null && !asks && !leftOut) return
+    if (step == null && pull == null && !asks && !leftOut && work.outcome == null) return
     PanelColumn(room, 12.dp) {
         Problem(machine, work)
+        Outcome(work)
         when {
             work.canStop ->
                 StepButton(checkNotNull(running), work, Modifier.fillMaxWidth(), work::stop)

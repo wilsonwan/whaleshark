@@ -448,9 +448,10 @@ Git shows what the remote took or where the pull left the folder, without undoin
 2. The button becomes **Open a PR**. The title and the description are written for you too.
 3. The pull request then stands there with its checks.
 
-The arrow beside the button has the other ways: only commit, do all of it in one go, or choose files. If
-the session works on the main branch, the button says so, and **Start a branch** moves the changes to a
-new branch first.
+The arrow beside the button has the other ways: only commit, commit on a new branch, do all of it in one
+go, or choose files. **Commit on a new branch** makes a branch that is named after the message and commits
+there. The branch you were on stays as it was, and nothing is pushed. If the session works on the main
+branch, the button says so, and **Start a branch** moves the changes to a new branch first.
 
 On either device, a grey entry in these menus says why it cannot be used.
 
@@ -474,7 +475,8 @@ files, and is not read for the text. The page says so. Press **Include** to take
    changes to a new branch first.
 3. The button then offers **Open a PR**. After that the PR stands there with its checks.
 
-The arrow beside the button lets you commit, do it all in one go, or **Choose files**. If you staged
+The arrow beside the button lets you commit, use **Commit on a new branch**, which does not push, do it all
+in one go, or **Choose files**. If you staged
 changes, only those files are checked. Changing another file’s checkbox keeps the staged version. To use the
 version on disk, uncheck the file and check it again, or choose **Commit all files**.
 After you choose, newly changed files stay unchecked and say **New since you chose**.

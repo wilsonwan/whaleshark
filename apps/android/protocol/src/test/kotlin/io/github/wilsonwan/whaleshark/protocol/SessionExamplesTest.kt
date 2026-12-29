@@ -1467,6 +1467,8 @@ class SessionExamplesTest {
                         assertEquals(status == null, result.status == null)
                         if (status != null) compareFields(status, result.status)
                         assertEquals(raw["commit"]?.jsonPrimitive?.content, result.commit)
+                        if (method == GitWrites.startBranch)
+                            assertEquals(raw.str("branch"), result.branch)
                     }
                     is TerminalRecord -> compareTerminal(raw.obj("terminal"), result)
                     is AttachedTerminal -> {

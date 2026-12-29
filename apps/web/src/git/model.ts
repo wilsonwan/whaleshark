@@ -365,6 +365,19 @@ export function commitAvailability(
   return moment.running ? refuse(busy) : enabled;
 }
 
+/** `known` is false when the server cannot start a branch. */
+export function newBranchAvailability(
+  repository: GitRepository,
+  message: string,
+  moment: Moment,
+  known: boolean,
+): Availability {
+  const commit = commitAvailability(repository, message, moment);
+  if (!commit.enabled) return commit;
+  if (repository.head === null) return refuse(noCommit);
+  return known ? enabled : refuse("Update the server to do this");
+}
+
 export function pulledText(result: PullResult): string {
   if (!result.updated) return "Already up to date.";
   const head = result.status?.repository?.head;
@@ -377,7 +390,12 @@ export function pushedText(result: PushResult): string {
 
 export const fetchedText = "Fetched.";
 
-export const committedText = (commit: string) => `Committed ${shortId(commit)}.`;
+export const committedText = (commit: string, branch?: string) =>
+  `Committed ${shortId(commit)}${branch === undefined ? "" : ` on ${plainText(branch)}`}.`;
+
+/** What to say when a commit did not follow the branch that was made for it. */
+export const movedText = (branch: string, reason: string, uncertain: boolean) =>
+  `The changes are now on ${plainText(branch)}${uncertain ? "" : ", but were not committed"}. ${reason}`;
 
 export type DiffContent = { mode?: string } & (
   | { kind: "mode"; mode: string }

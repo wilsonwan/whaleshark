@@ -13,6 +13,7 @@ import {
   commitAvailability,
   commitsToPush,
   leftOutPaths,
+  newBranchAvailability,
   nothingToCommit,
   pushAvailability,
   refusalOf,
@@ -39,6 +40,7 @@ const doing: Partial<Record<WriteAction, string>> = {
   push: "Pushing…",
   publish: "Opening the PR…",
   branch: "Starting a branch…",
+  commitOnBranch: "Starting a branch…",
 };
 
 function MessageField({ store, snapshot }: Pick<CommitBoxProps, "store" | "snapshot">) {
@@ -127,10 +129,12 @@ function OtherWays({
   step,
   publishes,
   commit,
+  newBranch,
 }: Pick<CommitBoxProps, "store" | "repository"> & {
   step: NextStep;
   publishes: boolean;
   commit: Availability;
+  newBranch: Availability;
 }) {
   const choosing = useRef(false);
   return (
@@ -147,6 +151,13 @@ function OtherWays({
           Commit only
         </MenuItem>
       )}
+      <MenuItem
+        icon={<GitBranch />}
+        refusal={refusalOf(newBranch)}
+        onClick={() => void store.commitOnNewBranch()}
+      >
+        Commit on a new branch
+      </MenuItem>
       {publishes ? (
         <MenuItem refusal={refusalOf(commit)} onClick={() => void store.publishNow()}>
           Commit, push and open a PR
@@ -236,6 +247,12 @@ export function CommitBox({ store, snapshot, repository, moment }: CommitBoxProp
               step={step}
               publishes={offersPublish(repository, snapshot)}
               commit={commit}
+              newBranch={newBranchAvailability(
+                repository,
+                snapshot.message,
+                moment,
+                snapshot.writes,
+              )}
             />
           ) : null}
           {dirty && main && snapshot.writes ? (

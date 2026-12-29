@@ -34,7 +34,7 @@ interface PublishMemory {
     action: WriteAction;
     done: Promise<unknown>;
     onCommit?: (message: string) => void;
-    onPush?: (status: GitStatus | null) => void;
+    onStep?: (action: WriteAction, status: GitStatus | null, kept?: string) => void;
   } | null;
   pushFailure?: string;
   result: Outcome<Published> | null;

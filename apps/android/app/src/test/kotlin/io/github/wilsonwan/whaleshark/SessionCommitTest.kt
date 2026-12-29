@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.state.ToggleableState
@@ -2365,7 +2366,236 @@ class SessionCommitTest : ShellFixture() {
         assertOn("commit-publish")
     }
 
+    private val index = "a".repeat(64)
     private val newHead = "head" to JsonPrimitive("b".repeat(40))
+
+    /** Leaves [entries] behind on the new branch, and [rest] of them after the commit. */
+    private fun FakeMachine.startsBranch(
+        entries: List<JsonObject>,
+        rest: List<JsonObject> = emptyList(),
+        index: String? = null,
+    ) {
+        fun on(files: List<JsonObject>) =
+            this.files.status(*files.toTypedArray(), branch = "add-the-form")
+        files.after["git.startBranch"] =
+            if (index == null) on(entries) else on(entries).withIndex(index)
+        files.after["git.commit"] = on(rest).with(newHead)
+    }
+
+    private val FakeMachine.writes
+        get() =
+            calls
+                .map { it.method }
+                .filter { it in setOf("git.startBranch", "git.stage", "git.commit", "git.push") }
+
+    private fun TestScope.typeAndCommitOnNewBranch(text: String = "Add the form") {
+        tag("git-message").performTextInput(text)
+        way("commit-new-branch")
+    }
+
+    @Test
+    fun oneWayCommitsTheChosenFilesOnANewBranchWithoutAPush() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.features = fake.features + listOf("git-commit-checkout", "git-auto-stage")
+        openList(fake)
+        fake.pull()
+        val files = fake.files
+        val all = listOf("a.kt", "b.kt", "c.kt").map { files.changed(it) }
+        files.status = files.status(*all.toTypedArray()).withIndex(index)
+        fake.startsBranch(all, listOf(all[2]), index = index)
+        files.after["git.stage"] =
+            files
+                .status(
+                    files.changed("a.kt", staged = "modified", unstaged = null),
+                    files.changed("b.kt", staged = "modified", unstaged = null),
+                    all[2],
+                    branch = "add-the-form",
+                )
+                .withIndex("b".repeat(64))
+        openChanges()
+        way("choose-files")
+        press("choose-2")
+        val branch = fake.hold("git.startBranch")
+        val commit = fake.hold("git.commit")
+        typeAndCommitOnNewBranch(" Add the form ")
+        tag("git-next").assertTextEquals("Starting a branch…").assertIsNotEnabled()
+        tag("commit-ways").assertIsNotEnabled()
+        branch.complete(Unit)
+        settle()
+        tag("git-next").assertTextEquals("Committing…").assertIsNotEnabled()
+        openMenu()
+        assertOff("git-push", "Another Git action is running")
+        press("git-refresh")
+        val reads = fake.params("pullRequests.get").size
+        commit.complete(Unit)
+        settle()
+
+        assertEquals(listOf("git.startBranch", "git.stage", "git.commit"), fake.writes)
+        assertEquals(
+            JsonPrimitive("Add the form"),
+            fake.params("git.startBranch").single()["hint"],
+        )
+        assertEquals(listOf("a.kt", "b.kt"), fake.params("git.stage").single().paths())
+        val sent = fake.params("git.commit").single()
+        assertEquals(JsonPrimitive("Add the form"), sent["message"])
+        val checkout = sent.getValue("checkout").jsonObject
+        assertEquals(JsonPrimitive("add-the-form"), checkout["branch"])
+        assertEquals(JsonPrimitive("a".repeat(40)), checkout["head"])
+        assertEquals(JsonPrimitive("b".repeat(64)), checkout["index"])
+        tag("git-outcome").assertTextEquals("Committed bbbbbbb on add-the-form.")
+        assertEquals(
+            LiveRegionMode.Polite,
+            tag("git-outcome").fetchSemanticsNode().config[SemanticsProperties.LiveRegion],
+        )
+        assertFalse(exists("git-message"))
+        compose.onNodeWithText("add-the-form").assertExists()
+        compose.onNodeWithText("c.kt", substring = true).assertExists()
+        assertTrue(fake.params("pullRequests.get").size > reads)
+
+        press("back")
+        tap("menu-New session")
+        press("session-changes")
+        assertFalse(exists("git-outcome"))
+    }
+
+    @Test
+    fun aCommitOnANewBranchWorksFromAnotherBranchAndWithoutOne() = runTest {
+        val fake = openList()
+        val files = fake.files
+        val changed = files.changed("a.kt", staged = "modified", unstaged = null)
+        files.status = files.status(changed, branch = "topic")
+        fake.startsBranch(listOf(changed))
+        openChanges()
+        typeAndCommitOnNewBranch()
+        assertEquals(listOf("git.startBranch", "git.commit"), fake.writes)
+        assertFalse(exists("git-next"))
+        tag("git-outcome").assertExists()
+
+        files.status = files.status(changed).with("branch" to JsonNull)
+        openMenu()
+        press("git-refresh")
+        typeAndCommitOnNewBranch()
+        assertEquals(2, fake.params("git.commit").size)
+        openMenu()
+        press("git-fetch")
+        assertFalse(exists("git-outcome"))
+    }
+
+    @Test
+    fun aCommitOnANewBranchIsOffWithTheReasonOfACommitAndTwoOfItsOwn() = runTest {
+        val fake = openList()
+        val files = fake.files
+        files.status = files.status(files.changed("a.kt"))
+        openChanges()
+        press("commit-ways")
+        assertOff("commit-new-branch", "Write a commit message")
+        press("choose-files")
+        tag("git-message").performTextInput("Add the form")
+        press("commit-ways")
+        assertOn("commit-new-branch")
+        files.status = files.status(files.changed("a.kt")).with("head" to JsonNull)
+        reconnect(fake)
+        assertOff("commit-new-branch", "Make a commit first")
+
+        files.status = files.status(files.changed("a.kt"))
+        reconnect(fake)
+        fake.failNext("git.startBranch", "unknown_method", "Unknown method")
+        press("commit-new-branch")
+        tag("git-problem").assertTextContains("The server is too old", substring = true)
+        assertEquals(listOf("git.startBranch"), fake.writes)
+        press("commit-ways")
+        assertOff("commit-new-branch", "Update the server to do this")
+        reconnect(fake)
+        assertOn("commit-new-branch")
+    }
+
+    @Test
+    fun aRefusedCommitOnANewBranchSaysBothAndTheNextCommitStaysThere() = runTest {
+        val fake = openList()
+        val files = fake.files
+        val both = listOf(files.changed("a.kt"), files.changed("b.kt"))
+        files.commitText = "Add the form"
+        files.status = files.status(*both.toTypedArray())
+        fake.startsBranch(both, listOf(both[1]))
+        openChanges()
+        way("choose-files")
+        press("choose-1")
+        tag("git-message").assert(hasText("Add the form"))
+        files.commitText = "Something else"
+        fake.failNext("git.commit", "hook_failed", "The hook said no.")
+        val commit = fake.hold("git.commit")
+        way("commit-new-branch")
+        press("back")
+        commit.complete(Unit)
+        settle()
+        tap("menu-New session")
+        press("session-changes")
+        tag("git-problem")
+            .assertTextEquals(
+                "The changes are now on add-the-form, but were not committed. The hook said no."
+            )
+        compose.onNodeWithText("add-the-form").assertExists()
+        tag("git-message").assert(hasText("Add the form"))
+        tag("choose-0").assertIsOn()
+        tag("choose-1").assertIsOff()
+
+        press("git-next")
+        assertEquals(1, fake.params("git.startBranch").size)
+        assertEquals(2, fake.params("git.commit").size)
+        assertFalse(exists("git-message"))
+    }
+
+    @Test
+    fun aCheckoutThatChangedBeforeGetsNoNewBranch() = runTest {
+        val fake = openList()
+        val files = fake.files
+        val changed = files.changed("a.kt")
+        files.status = files.status(changed).withIndex(index)
+        openChanges()
+        files.status = files.status(changed, branch = "other").withIndex(index)
+        typeAndCommitOnNewBranch()
+        tag("git-problem").assertTextEquals("The checkout changed. Refresh and try again.")
+        files.status = files.status(changed, branch = "other").withIndex("b".repeat(64))
+        way("commit-new-branch")
+        tag("git-problem").assertTextEquals("The staged files changed. Review them and try again.")
+        assertTrue(fake.writes.isEmpty())
+        tag("git-message").assert(hasText("Add the form"))
+    }
+
+    @Test
+    fun aBranchThatCannotBeMadeLeavesEverythingAsItWas() = runTest {
+        val fake = openList()
+        val files = fake.files
+        files.status = files.status(files.changed("a.kt"))
+        openChanges()
+        fake.failNext("git.startBranch", "git_failed", "The branch cannot be made.")
+        typeAndCommitOnNewBranch()
+        tag("git-problem").assertTextEquals("The branch cannot be made.")
+        assertEquals(listOf("git.startBranch"), fake.writes)
+        tag("git-message").assert(hasText("Add the form"))
+    }
+
+    @Test
+    fun aLostReplyToTheCommitIsRecognisedOnTheNewBranch() = runTest {
+        val fake = openList()
+        val files = fake.files
+        val changed = files.changed("a.kt", staged = "modified", unstaged = null)
+        files.status = files.status(changed)
+        fake.startsBranch(listOf(changed))
+        openChanges()
+        tag("git-message").performTextInput("Add the form")
+        loseTheReplyTo("git.commit", fake) { way("commit-new-branch") }
+        tag("git-problem")
+            .assertTextContains("The changes are now on add-the-form. ", substring = true)
+        tag("git-problem").assertTextContains("The outcome is unknown", substring = true)
+        fake.connect()
+        settle()
+        assertFalse(exists("git-problem"))
+        files.status = files.status(files.changed("b.kt"), branch = "add-the-form").with(newHead)
+        reconnect(fake)
+        tag("git-message").assert(hasText("Add the form").not())
+    }
 
     @Test
     @Config(qualifiers = "w320dp-h640dp-mdpi", fontScale = 2f)
