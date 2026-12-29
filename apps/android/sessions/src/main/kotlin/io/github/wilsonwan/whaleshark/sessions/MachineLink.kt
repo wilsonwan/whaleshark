@@ -222,6 +222,8 @@ internal class SessionClient(val link: MachineLink, private val machine: () -> S
                                 cutMessage(serverText(error.message)).replace('\n', ' ')
                             error.code == ErrorCodes.REQUEST_CLOSED ->
                                 "This request was already answered or has ended."
+                            error.code == ErrorCodes.PROJECT_PAUSED ->
+                                "This project is paused. Resume it to go on."
                             else -> "The answer could not be sent."
                         }
                     SessionResult.Failure(message, error.code)
