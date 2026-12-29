@@ -351,7 +351,7 @@ const definitions: readonly Command[] = [
     shortcut: "Ctrl+Alt+U",
     words: ["session", "needs you", "waiting", "approval", "question", "trust", "secret"],
     available: hasNextRequest,
-    run: openNextRequest,
+    run: () => openNextRequest(),
     focusAfter: focusRequestAfterPalette,
   },
   {

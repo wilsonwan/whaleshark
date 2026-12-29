@@ -246,6 +246,7 @@ Secrets are never saved.
 
 After your answer you see how many other sessions need you, for example **2 more need you · Next**,
 above the message box. Press it to open the next one, also when that is on another computer.
+What you can see on the page already is not counted, such as a card in the chat of a project.
 It goes away when you write or leave the session.
 
 - **Approval:** the agent wants to run a command or change a file. The title says in one sentence what

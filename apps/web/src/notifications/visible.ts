@@ -5,6 +5,7 @@ const listeners = new Set<() => void>();
 
 export const isSessionVisible = (key: string) => visible.has(key);
 
+/** Hears when a session or a request comes on the screen, and when one leaves it. */
 export function onSessionVisible(listener: () => void) {
   listeners.add(listener);
   return () => {
@@ -19,6 +20,9 @@ const requestKey = (session: string, request: string) => JSON.stringify([session
 export const isRequestVisible = (session: string, request: string) =>
   requests.has(requestKey(session, request));
 
+/** What the person can see now, for a part of the page that cannot import from here. */
+export const sight = { isSessionVisible, isRequestVisible, onSessionVisible };
+
 function useCounted(counts: Map<string, number>, key: string | undefined) {
   useLayoutEffect(() => {
     if (key === undefined) return;
@@ -26,8 +30,9 @@ function useCounted(counts: Map<string, number>, key: string | undefined) {
     for (const listener of listeners) listener();
     return () => {
       const left = counts.get(key)! - 1;
-      if (left) counts.set(key, left);
-      else counts.delete(key);
+      if (left) return void counts.set(key, left);
+      counts.delete(key);
+      for (const listener of listeners) listener();
     };
   }, [counts, key]);
 }
