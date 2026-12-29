@@ -13,6 +13,15 @@ export interface NativeUsage {
   cost: number | null;
 }
 
+export interface LogState {
+  session: string;
+  cwd: string;
+  model: string;
+  total: number;
+}
+
+export type UsageRows = Map<string, NativeUsage>;
+
 export function fields(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -30,13 +39,31 @@ export function dollars(value: unknown) {
 export class UsageLog {
   agent: string;
   session: string;
-  cwd = "";
-  model = "";
-  total = 0;
-  rows = new Map<string, NativeUsage>();
-  constructor(agent: string, session: string) {
+  cwd: string;
+  model: string;
+  total: number;
+  rows: UsageRows = new Map();
+  retimed = new Set<string>();
+  #since: number;
+  #known?: (key: string) => boolean;
+  constructor(
+    agent: string,
+    session: string,
+    since = 0,
+    state?: LogState,
+    known?: (key: string) => boolean,
+  ) {
     this.agent = agent;
-    this.session = session;
+    this.session = state?.session ?? session;
+    this.cwd = state?.cwd ?? "";
+    this.model = state?.model ?? "";
+    this.total = state?.total ?? 0;
+    this.#since = since;
+    this.#known = known;
+  }
+  get state(): LogState {
+    const { session, cwd, model, total } = this;
+    return { session, cwd, model, total };
   }
   add(
     id: unknown,
@@ -57,7 +84,13 @@ export class UsageLog {
       !(input || output || read || write || cost)
     )
       return;
-    this.rows.set(this.agent + ":" + key, {
+    const previous = this.rows.get(key);
+    if (previous && previous.at !== at) {
+      this.rows.delete(key);
+      if (this.#known?.(key)) this.retimed.add(key);
+    }
+    if (at < this.#since && !this.#known?.(key)) return;
+    this.rows.set(key, {
       agent: this.agent,
       session: this.session,
       cwd: this.cwd,
