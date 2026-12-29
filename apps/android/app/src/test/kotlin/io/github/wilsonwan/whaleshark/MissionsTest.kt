@@ -5,8 +5,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
@@ -149,6 +151,29 @@ class MissionsTest : ShellFixture() {
         fake.change(member("chat"))
         settle()
         tag("overview").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp")
+    fun theHintOfTheMessageBoxIsNeverCut() = runTest {
+        open()
+        go("place-MISSIONS", "project-${id("shop")}")
+        fun assertSeen(words: String) {
+            compose.onNodeWithTag("message").assertTextEquals("Message the coordinator", "")
+            val laidOut = mutableListOf<TextLayoutResult>()
+            compose
+                .onNodeWithText("Message the coordinator", useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+                    check(it(laidOut))
+                }
+            val shown = laidOut.single()
+            assertEquals(words, shown.layoutInput.text.text)
+            assertFalse(shown.isLineEllipsized(0))
+        }
+        assertSeen("Message")
+        tap("message")
+        settle()
+        assertSeen("Message the coordinator")
     }
 
     @Test

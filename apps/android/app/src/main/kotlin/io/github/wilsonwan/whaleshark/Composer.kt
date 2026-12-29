@@ -301,6 +301,7 @@ internal fun Composer(
                     if (session.coordinates) "Message the coordinator" else "Message",
                     room,
                     enabled = !reserved,
+                    shortPlaceholder = "Message",
                     attachable = known?.files == true || known?.images == true,
                     unattachable =
                         "Files can be attached when $name is connected."

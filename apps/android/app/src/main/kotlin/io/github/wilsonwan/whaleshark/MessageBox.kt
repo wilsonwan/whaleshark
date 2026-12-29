@@ -61,6 +61,8 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -99,9 +101,10 @@ internal fun Notices(room: Dp, content: @Composable ColumnScope.() -> Unit) {
  * The [room] is the height of the pane the box stands in. An [open] box has its controls in a row
  * under the text, with [middle] between them, and a closed one is a single row. While the owner
  * dictates, the row holds the recording and the [actions]. A [prediction] takes the place of the
- * [placeholder]. The line of a [waiting] request stands above the text, with what else goes [above]
- * it under that line. A [textOnly] box offers no attachments. The sheet that names a folder on the
- * computer begins in [folder], or in the home folder.
+ * [placeholder], and [shortPlaceholder] is what is seen of that until the box has its full width.
+ * The line of a [waiting] request stands above the text, with what else goes [above] it under that
+ * line. A [textOnly] box offers no attachments. The sheet that names a folder on the computer
+ * begins in [folder], or in the home folder.
  */
 @Composable
 internal fun MessageBox(
@@ -113,6 +116,7 @@ internal fun MessageBox(
     open: Boolean,
     dictate: Connected?,
     modifier: Modifier = Modifier,
+    shortPlaceholder: String = placeholder,
     busy: Boolean = false,
     focus: FocusRequester = remember { FocusRequester() },
     left: (() -> Unit)? = null,
@@ -134,6 +138,7 @@ internal fun MessageBox(
     val recording = owner.dictating
     val closing = !open && !recording && enabled && !busy && share > 0f
     val travel = share * share * share * share
+    val words = if (recording) owner.listening() else placeholder
     val colors = MaterialTheme.colorScheme
     val window = LocalWindowInfo.current.containerSize.height
     val limit = with(LocalDensity.current) { window.toDp() } * WINDOW_SHARE
@@ -167,7 +172,7 @@ internal fun MessageBox(
                                 }
                         },
                         enabled,
-                        if (recording) owner.listening() else placeholder,
+                        words,
                         recording ||
                             (launcher && busy) ||
                             (owner is ComposerState && owner.savingDraft),
@@ -177,6 +182,7 @@ internal fun MessageBox(
                         activate,
                         launcher,
                         onReturn,
+                        seen = if (recording || share == 1f) words else shortPlaceholder,
                     )
                     Box(Modifier.padding(messageControlPadding).zIndex(1f)) {
                         if (recording) CancelDictation(owner)
@@ -377,6 +383,7 @@ private fun KeyboardAway(act: () -> Unit) {
     }
 }
 
+/** A screen reader hears the [placeholder], of which [seen] is shown. */
 @Composable
 internal fun DraftField(
     input: MessageInput,
@@ -390,6 +397,7 @@ internal fun DraftField(
     activate: (() -> Unit)? = null,
     launcher: Boolean = false,
     onReturn: (() -> Unit)? = null,
+    seen: String = placeholder,
 ) {
     val focus = LocalFocusManager.current
     val window = LocalWindowInfo.current
@@ -464,7 +472,12 @@ internal fun DraftField(
                     },
             placeholder = {
                 if (prediction == null)
-                    Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        seen,
+                        Modifier.semantics { text = AnnotatedString(placeholder) },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 else
                     Text(
                         revealHidden(prediction.text),
