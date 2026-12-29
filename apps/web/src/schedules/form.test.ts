@@ -61,6 +61,20 @@ test("omit normalized multiline text, keep deliberate changes and remove explici
   });
   expect(changes(definition, sample)).toEqual({ script: null });
 });
+test("waiting said or left out is the same, and any other way is a change", () => {
+  const into = (delivery?: "queue" | "steer" | "fresh") =>
+    ({ kind: "self", session: "s", ...(delivery && { delivery }) }) as const;
+  const patch = (next: Definition["target"], before: Definition["target"]) =>
+    changes(
+      { ...definition, script: sample.check!.script, target: next },
+      { ...sample, target: before },
+    );
+  expect(patch(into("queue"), into())).toEqual({});
+  expect(patch(into(), into("queue"))).toEqual({});
+  expect(patch(into("steer"), into("steer"))).toEqual({});
+  expect(patch(into("steer"), into())).toEqual({ target: into("steer") });
+  expect(patch(into("queue"), into("fresh"))).toEqual({ target: into("queue") });
+});
 test("each problem names the field it belongs to", () => {
   expect(check({ ...definition, name: "" })?.field).toBe("name");
   expect(check({ ...definition, prompt: " " })?.field).toBe("prompt");

@@ -270,7 +270,7 @@ import {
   errorKind,
   trustChangedReason,
   busySubagents,
-  switchFailed,
+  SwitchFailed,
   diagnostic,
   lateSwitch,
 } from "./session-errors.ts";
@@ -293,6 +293,9 @@ export const maxForwardedMessageLength = 20_000;
 
 const maxPageCallsPerMinute = 10;
 const pageCallWindowMs = 60_000;
+const storageRetryMs = 1000;
+const lookAgainMs = 60_000;
+const maxFreshFailures = 10;
 
 /** The longest the server waits between two checks of the snoozed sessions. */
 export const wakeCheckMs = 60_000;
@@ -367,6 +370,8 @@ export interface SessionsOptions {
   linkedName?: (id: string) => string | undefined;
   titleWriter?: () => TitleWriter | null | undefined;
   writerChecks?: Pick<AgentChecks, "get">;
+  /** Whether an agent can start a session now. Rejects for one that is turned off. */
+  agentReady?: AgentChecks["get"];
   titleApi?: TitleService;
   answerScope?: () => "started" | "any" | undefined;
   subagentSettings?: () => Partial<typeof defaultSubagentSettings>;
@@ -529,7 +534,7 @@ export class Sessions implements ToolSessions {
   readonly #cutOff: CutOffStore;
   readonly #starterTurns: StarterTurns;
   #goOnTimer: unknown;
-  #waitingDrains = new Map<Live, unknown>();
+  #waitingDrains = new Map<Live, { timer: unknown; ms: number; version: number }>();
   /** The holds that show the sessions as working until they go on after a restart. */
   #goOnHolds = new Map<string, Live["hold"]>();
   readonly usage: UsageHistory;
@@ -1741,12 +1746,14 @@ export class Sessions implements ToolSessions {
           pending: pending.then(() => this.send({ ...params, delivery: "queue" }).pending ?? {}),
         };
     }
+    const fresh = schedule?.into === "fresh";
     const waiting =
+      fresh ||
       behindDenial ||
       held !== undefined ||
       (source?.push?.followUp &&
         (live.record.state === "error" || live.record.state === "stopped"));
-    if (!live.turn && !waiting && this.#stopping.has(params.session))
+    if (!live.turn && (!waiting || fresh) && this.#stopping.has(params.session))
       throw new ActionError(errorCode.sessionBusy, "The session is being stopped");
     if (source?.push !== undefined && live.record.archivedAt !== null)
       throw new MethodError(errorCode.sessionArchived, "The session is archived");
@@ -1820,8 +1827,7 @@ export class Sessions implements ToolSessions {
     };
     if (live.turn === undefined && !waiting) {
       this.#options.attachments.requireFiles(attachments);
-      const automatic =
-        (live.record.state === "idle" || cut?.start === true) && !live.record.titleByUser;
+      const naming = this.#naming(live, text, cut?.start);
       this.#startTurn(
         live,
         adapter,
@@ -1843,28 +1849,20 @@ export class Sessions implements ToolSessions {
           ...(params[missionAnswer] && { accepted: params[missionAnswer] }),
           ...(told && { automatic: "mission", ...told }),
         },
-        {
-          ...written,
-          ...(automatic && { title: firstTitle(text) }),
-        },
+        { ...written, ...naming },
         undefined,
         cut,
       );
       if (source) source.delivery = { delivery: "started" };
       source?.accepted?.();
-      if (automatic) {
-        const writer = this.#writers.writer(adapter.id, live.record.project, "title");
-        if (writer && writer.safe(text)) this.#titles.add(params.session, text, now, writer);
-        else {
-          const choice = this.#options.titleWriter?.();
-          if (choice && choice !== "api" && !this.#findAdapter(choice.agent))
-            this.#options.log(`The agent could not write the title of session ${params.session}`);
-        }
-      }
+      if (naming) this.#writeTitle(live, text);
       if (archived) this.#unarchived(live);
       return {};
     }
-    const kind = behindDenial ? "follow-up" : queueKind(params.delivery ?? "start");
+    const joins = schedule?.into === "steer" && this.#takesMessage(live, adapter);
+    const kind = behindDenial
+      ? "follow-up"
+      : queueKind(joins ? "steer" : (params.delivery ?? "start"));
     if (kind === undefined) {
       throw new MethodError(
         errorCode.sessionBusy,
@@ -1888,13 +1886,14 @@ export class Sessions implements ToolSessions {
       job: job?.id,
       watch: watch?.number,
       forwarded,
+      ...(fresh && { fresh }),
     };
     let publishAsked: (() => void) | undefined;
     const publishSchedules = inDurableTransaction(this.#options.db, () => {
       if (!source && !schedule && !job && !watch && !told)
         wroteAgain(this.#options.db, params.session, archived);
       this.#store.appendEntry(live.record.id, { ...entry, text });
-      if (held === "paused" && !live.turn && live.record.state === "done")
+      if ((fresh || (held === "paused" && live.record.state === "done")) && !live.turn)
         this.#store.delayQueue(live.record.id);
       if (params.quotes?.length)
         this.#store.saveQueueLinks(live.record.id, entry.id, params.quotes);
@@ -1925,9 +1924,37 @@ export class Sessions implements ToolSessions {
     if (kind === "steer" && live.turn) {
       if (params[quickMessage] && !source && !schedule && !job && !watch && !told)
         (live.turn.quickMessages ??= new Set()).add(entry.id);
+      if (joins && !live.turn.startedIn) (live.turn.joined ??= new Set()).add(entry.id);
       this.#handSteer(live, live.turn, entry.id, text, attachments);
     }
+    if (fresh && !live.turn) this.#drain(live);
     return {};
+  }
+
+  /** Whether a message can go into the turn that runs without coming between it and the person. */
+  #takesMessage(live: Live, adapter: AgentAdapter): boolean {
+    const { turn } = live;
+    return (
+      !!turn &&
+      !turn.stop &&
+      !turn.compact &&
+      adapter.capabilities.steer &&
+      !openRequests(live).length
+    );
+  }
+
+  /** The title that the first message gives a session, unless the person gave it one. */
+  #naming({ record }: Live, text: string, startsOver = false) {
+    if ((record.state !== "idle" && !startsOver) || record.titleByUser) return undefined;
+    return { title: firstTitle(text) };
+  }
+
+  #writeTitle({ record: { id, agent, project } }: Live, text: string): void {
+    const writer = this.#writers.writer(agent, project, "title");
+    if (writer && writer.safe(text)) return this.#titles.add(id, text, this.#clock.now(), writer);
+    const choice = this.#options.titleWriter?.();
+    if (choice && choice !== "api" && !this.#findAdapter(choice.agent))
+      this.#options.log(`The agent could not write the title of session ${id}`);
   }
 
   /**
@@ -4006,7 +4033,7 @@ export class Sessions implements ToolSessions {
     const scheduledWork = this.#schedules?.close();
     this.#clock.clearTimeout(this.#wakeTimer);
     this.#clock.clearTimeout(this.#goOnTimer);
-    for (const timer of this.#waitingDrains.values()) this.#clock.clearTimeout(timer);
+    for (const { timer } of this.#waitingDrains.values()) this.#clock.clearTimeout(timer);
     this.#waitingDrains.clear();
     const closing: Promise<void>[] = [this.#titles.close()];
     for (const live of [...this.#sessions.values(), ...this.#heldArchived.values()]) {
@@ -4902,7 +4929,14 @@ export class Sessions implements ToolSessions {
 
   #claims = new Map<
     string,
-    { done: Promise<void>; cancel: () => void; move?: boolean; computer?: boolean }
+    {
+      done: Promise<void>;
+      cancel: () => void;
+      move?: boolean;
+      computer?: boolean;
+      /** The agent starts anew for a message that goes first, so another one waits for that. */
+      sends?: boolean;
+    }
   >();
   #closing = new Map<string, Promise<void>>();
 
@@ -5000,12 +5034,25 @@ export class Sessions implements ToolSessions {
   }
 
   async switchAgent(
+    params: ParsedParams<"sessions.switchAgent">,
+    checks: Pick<AgentChecks, "get">,
+  ): Promise<Result<"sessions.switchAgent">> {
+    this.#get(params.session);
+    this.#refusePendingChange(params.session);
+    return this.#changeAgent(params, checks);
+  }
+
+  /**
+   * With `send`, an agent that knows nothing yet stays, and `send` runs right after the change, in the
+   * same step, so that no other message comes first.
+   */
+  async #changeAgent(
     { session, agent, giveSummary }: ParsedParams<"sessions.switchAgent">,
     checks: Pick<AgentChecks, "get">,
+    send?: () => void,
   ): Promise<Result<"sessions.switchAgent">> {
     const until = this.#clock.now() + 30_000;
     const old = this.#get(session).record.agent;
-    this.#refusePendingChange(session);
     if (Array.from(this.#claims.values()).filter((claim) => !claim.move).length >= 4)
       throw new MethodError(
         errorCode.sessionBusy,
@@ -5030,7 +5077,8 @@ export class Sessions implements ToolSessions {
       errorCode.timedOut,
       "The agent switch took too long. Try again.",
     );
-    const claim = { done, cancel: () => reject(expired) };
+    let isReady = false;
+    const claim = { done, cancel: () => reject(expired), sends: send !== undefined };
     this.#claims.set(session, claim);
     const timer = this.#clock.setTimeout(claim.cancel, Math.max(0, until - this.#clock.now()));
     const active = () => {
@@ -5053,6 +5101,10 @@ export class Sessions implements ToolSessions {
       const live = current(previous);
       if (check.state !== "ready") throw new MethodError(errorCode.agentUnavailable, check.message);
       this.#switchAgentMode(live, adapter);
+      if (send && this.#knowsNothing(live)) {
+        isReady = true;
+        return {};
+      }
       const seq = live.timeline.seq;
       const previousName = this.#findAdapter(old)?.name;
       const removedName = previousName ? undefined : this.#options.removedAgent?.(old);
@@ -5068,7 +5120,7 @@ export class Sessions implements ToolSessions {
       try {
         active();
         if (live.secrets.contains(from.name) || live.secrets.contains(to.name))
-          throw switchFailed();
+          throw new SwitchFailed();
         record =
           giveSummary === false
             ? { handover: noHandover, leftOut: 0, kept: 0 }
@@ -5076,7 +5128,7 @@ export class Sessions implements ToolSessions {
       } catch (error) {
         active();
         if (isStorageError(error)) throw error;
-        throw switchFailed();
+        throw new SwitchFailed();
       }
       active();
       if (live.adapter) {
@@ -5088,10 +5140,10 @@ export class Sessions implements ToolSessions {
             deadline.expired,
             timeout,
           ]);
-          if (closed === "timed-out" || this.#clock.now() >= closeBy) throw switchFailed();
+          if (closed === "timed-out" || this.#clock.now() >= closeBy) throw new SwitchFailed();
         } catch {
           active();
-          throw switchFailed();
+          throw new SwitchFailed();
         } finally {
           deadline.cancel();
         }
@@ -5178,12 +5230,25 @@ export class Sessions implements ToolSessions {
       this.#options.log(
         `Switched session ${session} from ${old} to ${agent}, kept ${kept} entries, left out ${leftOut}, ${characters(handover)} characters`,
       );
+      isReady = true;
       return {};
     } finally {
       this.#clock.clearTimeout(timer);
       this.#claims.delete(session);
-      release();
+      try {
+        if (isReady) send?.();
+      } finally {
+        release();
+      }
     }
+  }
+
+  /** Whether the agent has had no message and is to be given no summary of earlier ones. */
+  #knowsNothing({ record }: Live): boolean {
+    const { id, reference, copyOf, wentBack, pendingHandover } = record;
+    if (pendingHandover !== undefined) return false;
+    if (this.#store.awaitingFirstMessage(id)) return true;
+    return !reference && !copyOf && !wentBack && !this.#store.hasMessages(id);
   }
 
   #deadline(): { expired: Promise<"timed-out">; cancel: () => void } {
@@ -6096,6 +6161,7 @@ export class Sessions implements ToolSessions {
     live.record = next;
     live.suggestion = undefined;
     if (live.turn) live.turn.suggestion = undefined;
+    this.#letJoinedWait(live);
     this.#put(live);
     const open = turn.requests.get(request.id);
     if (open?.kind === "question" && !open.personOnly) {
@@ -6107,6 +6173,18 @@ export class Sessions implements ToolSessions {
       }
     }
     this.#options.log(`Opened the ${request.kind} ${request.id} in session ${live.record.id}`);
+  }
+
+  /** What an automation sent into a turn that has yet to start does not follow an answer. */
+  #letJoinedWait(live: Live): void {
+    const { turn } = live;
+    if (!turn?.joined || turn.startedIn) return;
+    const joined = turn.joined;
+    turn.joined = undefined;
+    inTransaction(this.#options.db, () => {
+      for (const id of joined) this.#store.steerWaits(live.record.id, id);
+    });
+    this.#changeQueue(live);
   }
 
   #withdraw(live: Live, key: unknown): void {
@@ -7326,11 +7404,42 @@ export class Sessions implements ToolSessions {
     if (
       !this.#closed &&
       live &&
-      live.record.state === "done" &&
+      this.#sendsWaiting(live) &&
       live.record.archivedAt === null &&
       !this.#goesOn(live.record)
     )
       this.#drain(live);
+  }
+
+  /** A stop or a failure holds the queue, but not a run that came afterwards for a fresh agent. */
+  #sendsWaiting({ record, queue }: Live): boolean {
+    return record.state === "done" || (queue.some(waitsFresh) && this.#store.isDelayed(record.id));
+  }
+
+  #drainLater(live: Live, ms: number): void {
+    const version = live.stopVersion;
+    const waiting = this.#waitingDrains.get(live);
+    if (this.#closed || (waiting?.version === version && waiting.ms <= ms)) return;
+    if (waiting) this.#clock.clearTimeout(waiting.timer);
+    const timer = this.#clock.setTimeout(
+      () =>
+        this.#guard(() => {
+          this.#waitingDrains.delete(live);
+          if (
+            !this.#closed &&
+            this.#sessions.get(live.record.id) === live &&
+            version === live.stopVersion &&
+            this.#sendsWaiting(live) &&
+            !live.turn &&
+            live.record.archivedAt === null
+          ) {
+            if (ms === lookAgainMs && this.#keepsFresh(live)) this.#drainLater(live, ms);
+            else this.#drain(live);
+          }
+        }),
+      ms,
+    );
+    this.#waitingDrains.set(live, { timer, ms, version });
   }
 
   #drain(live: Live): void {
@@ -7375,26 +7484,10 @@ export class Sessions implements ToolSessions {
       return;
     const deferred = (error: unknown) => {
       if (!(error instanceof MethodError)) throw error;
-      if (error.code === errorCode.storageFull && !this.#closed && !this.#waitingDrains.has(live)) {
-        const version = live.stopVersion;
-        const timer = this.#clock.setTimeout(
-          () =>
-            this.#guard(() => {
-              this.#waitingDrains.delete(live);
-              if (
-                !this.#closed &&
-                this.#sessions.get(live.record.id) === live &&
-                version === live.stopVersion &&
-                live.record.state === "done" &&
-                !live.turn &&
-                live.record.archivedAt === null
-              )
-                this.#drain(live);
-            }),
-          1000,
-        );
-        this.#waitingDrains.set(live, timer);
-      }
+      const next = this.#nextToSend(live);
+      if (next?.fresh) return this.#freshFailed(live, next, error);
+      if (error.code === errorCode.storageFull) this.#drainLater(live, storageRetryMs);
+      else if (this.#keepsFresh(live)) this.#drainLater(live, lookAgainMs);
       this.#options.log(`Deferred queue drain for session ${live.record.id}: ${error.code}`);
     };
     try {
@@ -7403,17 +7496,121 @@ export class Sessions implements ToolSessions {
         if (!live.turn && live.record.archivedAt === null) this.#drain(live);
       });
       if (pending) pending.catch(deferred).catch(this.#escalate);
-      else this.#deliverNext(live);
+      else this.#deliverNext(live, (entry) => this.#goesOut(live, entry));
     } catch (error) {
       deferred(error);
     }
   }
 
-  #deliverNext(live: Live): void {
+  #goesOut({ record: { state } }: Live, entry: QueuedEntry): boolean {
+    const isHeld = state === "idle" || state === "error" || state === "stopped";
+    return entry.kind === "follow-up" && (!isHeld || !!entry.fresh);
+  }
+
+  #nextToSend(live: Live): QueuedEntry | undefined {
+    const keepsFresh = this.#keepsFresh(live);
+    return live.queue.find((entry) => this.#goesOut(live, entry) && !(keepsFresh && entry.fresh));
+  }
+
+  /** Whether a message waits for a fresh agent until nothing works in the session any more. */
+  #keepsFresh(live: Live): boolean {
+    return live.queue.some(waitsFresh) && this.#worksStill(live);
+  }
+
+  #deliverNext(
+    live: Live,
+    goesOut = ({ kind }: QueuedEntry): boolean => kind === "follow-up",
+  ): void {
+    const keepsFresh = this.#keepsFresh(live);
+    if (keepsFresh) this.#drainLater(live, lookAgainMs);
     const entry = live.queue.find(
-      (queued) => queued.kind === "follow-up" && this.#canDeliver(live, queued),
+      (queued) =>
+        goesOut(queued) && !(keepsFresh && queued.fresh) && this.#canDeliver(live, queued),
     );
     if (entry === undefined) return;
+    if (entry.fresh) this.#deliverFresh(live, entry).catch(this.#escalate);
+    else this.#deliverEntry(live, entry);
+  }
+
+  /** Starts the agent anew and sends it the message. */
+  async #deliverFresh(live: Live, entry: QueuedEntry): Promise<void> {
+    const { id, agent } = live.record;
+    const version = live.stopVersion;
+    try {
+      await this.#changeAgent({ session: id, agent, giveSummary: false }, this.#freshChecks, () =>
+        this.#sendFresh(live, entry.id, version),
+      );
+    } catch (error) {
+      if (this.#closed) return;
+      if (!(error instanceof MethodError)) throw error;
+      this.#freshFailed(live, entry, error);
+    }
+  }
+
+  #worksStill(live: Live): boolean {
+    if (worksOrRuns(live) || openRequests(live).length) return true;
+    try {
+      this.#checkSwitch(live.record.id, "anew");
+      return false;
+    } catch (error) {
+      if (!(error instanceof MethodError)) throw error;
+      return true;
+    }
+  }
+
+  readonly #freshChecks: Pick<AgentChecks, "get"> = {
+    get: async (adapter) => {
+      const check = await this.#options.agentReady?.(adapter);
+      if (check?.state === "unknown") throw new MethodError(errorCode.timedOut, check.message);
+      return check ?? { state: "ready", version: null };
+    },
+  };
+
+  #sendFresh(live: Live, id: string, version: number): void {
+    if (this.#closed || live.stopVersion !== version || live.record.archivedAt !== null) return;
+    const entry = live.queue.find((queued) => queued.id === id && waitsFresh(queued));
+    const isPaused = this.#options.pause?.of(live.record.id) !== undefined;
+    if (!entry || isPaused || !this.#canDeliver(live, entry))
+      return this.resumeQueue(live.record.id);
+    live.freshFailures = 0;
+    const text = this.#text(live, entry);
+    const naming = this.#naming(live, text);
+    this.#deliverEntry(live, entry, naming);
+    if (naming) this.#writeTitle(live, text);
+  }
+
+  /** Tries again what may pass by itself, and holds the message for the person otherwise. */
+  #freshFailed(live: Live, { id }: QueuedEntry, error: MethodError): void {
+    const isFull = error.code === errorCode.storageFull;
+    const isBusy = isFull || error.code === errorCode.sessionBusy;
+    if (!isBusy) live.freshFailures = (live.freshFailures ?? 0) + 1;
+    const passes = isBusy || error.code === errorCode.timedOut || error instanceof SwitchFailed;
+    if (passes && (live.freshFailures ?? 0) < maxFreshFailures) {
+      this.#drainLater(live, isFull ? storageRetryMs : lookAgainMs);
+      this.#options.log(`Deferred a fresh start of session ${live.record.id}: ${error.code}`);
+      return;
+    }
+    live.freshFailures = 0;
+    const entry = live.queue.find((queued) => queued.id === id && waitsFresh(queued));
+    if (entry) {
+      const why = live.secrets.scrub(error.message);
+      this.#holdMessage(
+        live,
+        entry,
+        cutString(
+          `The message of an automation was held because its agent could not start fresh. ${why}`,
+          maxNoticeLength,
+        ),
+      );
+    }
+    this.resumeQueue(live.record.id);
+  }
+
+  #deliverEntry(
+    live: Live,
+    entry: QueuedEntry,
+    from: Partial<Pick<SessionRecord, "title">> = {},
+  ): void {
     const text = this.#text(live, entry);
     const attachments = this.#entryAttachments(live, entry);
     try {
@@ -7440,7 +7637,7 @@ export class Sessions implements ToolSessions {
         forwarded: entry.forwarded,
         ...automaticInput(entry),
       },
-      { lastActivity: live.record.lastActivity },
+      { lastActivity: live.record.lastActivity, ...from },
       entry,
     );
     this.#options.log(
@@ -8143,7 +8340,7 @@ export class Sessions implements ToolSessions {
    * Runs `work`, a send or a compaction, at once for a session with no worktree. For one with a
    * worktree, it runs after the session's work that came before it, once no removal of the worktree
    * runs, right after the worktree's presence was checked and marked; `work` refuses a worktree that
-   * is missing or removed.
+   * is missing or removed. While the agent starts anew for a message, it runs after that.
    */
   inWorktree<T>(
     sessionId: string,
@@ -8151,7 +8348,11 @@ export class Sessions implements ToolSessions {
     params?: object,
     active?: () => void,
   ): T | Promise<T> {
-    if (!active) this.#refuseClaim(sessionId);
+    if (!active) {
+      const claim = this.#claims.get(sessionId);
+      if (claim?.sends) return claim.done.then(() => this.inWorktree(sessionId, work, params));
+      this.#refuseClaim(sessionId);
+    }
     const owner = this.#owner(sessionId);
     if (owner.record.worktree === null) return work();
     return this.#inWorktree(owner.record.id, work, params, active);
@@ -8634,6 +8835,8 @@ function automaticInput({ watch, job, schedule }: QueuedEntry) {
 function ids(attachments: readonly StoredAttachment[]): string[] {
   return attachments.map((attachment) => attachment.id);
 }
+
+const waitsFresh = ({ kind, fresh }: QueuedEntry) => kind === "follow-up" && !!fresh;
 
 function queueKind(delivery: Delivery): QueueKind | undefined {
   switch (delivery) {

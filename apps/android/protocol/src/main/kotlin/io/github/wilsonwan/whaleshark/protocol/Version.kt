@@ -16,6 +16,9 @@ const val CHANGED_QUICK_REPLIES = "changed-quick-replies"
 /** A server that announces it asks which agents it may read for the usage outside Whaleshark. */
 const val USAGE_CHOICE = "usage-choice"
 
+/** A server that announces it takes [ScheduleDelivery] in the target of an automation. */
+const val SCHEDULE_DELIVERY = "schedule-delivery"
+
 fun compatible(server: Hello): Boolean = server.protocol == PROTOCOL_MAJOR.toLong()
 
 /** The features both sides announced, in the order of [ours]. */

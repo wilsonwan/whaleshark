@@ -48,9 +48,10 @@ export function run(n: number): ScheduleRun {
     reason: null,
   };
 }
-export const connected = (n: number) => connectedState(n, "1", ["schedule-checks"]);
-export async function setup(rows = [summary()], old = false) {
-  const fake = fakeServer(old ? connectedState(1) : connected(1));
+export const connected = (n: number, ...more: string[]) =>
+  connectedState(n, "1", ["schedule-checks", ...more]);
+export async function setup(rows = [summary()], old = false, features: string[] = []) {
+  const fake = fakeServer(old ? connectedState(1) : connected(1, ...features));
   const source = createServerSource(fake.server);
   await flush();
   fake.subscribed(1, {

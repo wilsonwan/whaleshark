@@ -94,6 +94,17 @@ function ScriptSection({ script }: { script: string }) {
   );
 }
 
+function Continues({
+  target: { session, delivery },
+}: {
+  target: Extract<Detail["target"], { kind: "self" }>;
+}) {
+  const link = <SessionLink id={session} />;
+  if (delivery === "fresh") return <>Starts fresh in {link} each time</>;
+  if (delivery === "steer") return <>Goes on in {link} and joins the running turn</>;
+  return <>Goes on in {link}</>;
+}
+
 function Facts({
   value,
   machine,
@@ -137,13 +148,7 @@ function Facts({
       )}
       <DetailSection title="Runs as">
         <span className="text-small">
-          {target.kind === "new" ? (
-            "A new session"
-          ) : (
-            <>
-              Continues <SessionLink id={target.session} />
-            </>
-          )}
+          {target.kind === "new" ? "A new session" : <Continues target={target} />}
         </span>
       </DetailSection>
       {agent && (

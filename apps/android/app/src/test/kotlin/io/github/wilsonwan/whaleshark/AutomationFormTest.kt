@@ -1,6 +1,8 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.protocol.SCHEDULE_DELIVERY
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedSchedules
 import io.github.wilsonwan.whaleshark.theme.automationTemplates
@@ -214,6 +216,138 @@ class AutomationFormTest : ShellFixture() {
             ScriptedSchedules.continues("s"),
             fake.params("schedules.create").single()["target"],
         )
+    }
+
+    private fun into(session: String, delivery: String? = null) =
+        JsonObject(
+            ScriptedSchedules.continues(session) +
+                listOfNotNull(delivery?.let { "delivery" to JsonPrimitive(it) })
+        )
+
+    /** Opens an automation that writes to the session `s`, on a computer that offers the ways. */
+    private suspend fun TestScope.editInto(
+        delivery: String?,
+        offers: Boolean = true,
+        prepare: FakeMachine.() -> Unit = { capabilities("steer") },
+    ): FakeMachine {
+        val fake = open {
+            if (offers) features = features + SCHEDULE_DELIVERY
+            prepare()
+            automations(schedules.add("talk", "Look again", target = into("s", delivery)))
+        }
+        edit("talk")
+        return fake
+    }
+
+    private fun shows(row: String, value: String) =
+        tag(row).performScrollTo().assertTextContains(value).assertHeightIsAtLeast(48.dp)
+
+    @Test
+    fun eachWayIntoOneSessionIsChosenAndSent() = runTest {
+        val fake = editInto(null)
+        tag("automation-where").performScrollTo().assertTextContains("The same session each time")
+        shows("automation-each-run", "Goes on")
+        shows("automation-while-working", "Waits")
+        press("automation-while-working")
+        tap("automation-joins")
+        shows("automation-while-working", "Joins in")
+        tag("automation-deaf").assertDoesNotExist()
+        press("automation-each-run")
+        tap("automation-starts-fresh")
+        shows("automation-each-run", "Starts fresh")
+        tag("automation-while-working").assertDoesNotExist()
+        press("automation-each-run")
+        tap("automation-goes-on")
+        shows("automation-while-working", "Joins in")
+        tap("automation-save")
+        settle()
+        assertEquals(into("s", "steer"), fake.params("schedules.update").last()["target"])
+        text("Goes on in one session and joins the running turn").assertExists()
+
+        tap("automation-edit")
+        settle()
+        press("automation-each-run")
+        tap("automation-starts-fresh")
+        tap("automation-save")
+        settle()
+        assertEquals(into("s", "fresh"), fake.params("schedules.update").last()["target"])
+        text("Starts fresh in one session each time").assertExists()
+
+        tap("automation-edit")
+        settle()
+        press("automation-each-run")
+        tap("automation-goes-on")
+        shows("automation-while-working", "Waits")
+        tap("automation-save")
+        settle()
+        assertEquals(into("s", "queue"), fake.params("schedules.update").last()["target"])
+        text("Goes on in one session").assertExists()
+    }
+
+    @Test
+    fun anotherNameOfOneThatJoinsSendsNoTarget() = runTest {
+        val fake = editInto("steer")
+        type("automation-name", "Look once more")
+        tap("automation-save")
+        settle()
+        assertEquals(
+            setOf("id", "name", "ifUpdatedAt"),
+            fake.params("schedules.update").single().keys,
+        )
+    }
+
+    @Test
+    fun aCopyKeepsTheWayIntoTheSession() = runTest {
+        val fake = editInto("fresh")
+        systemBack()
+        settle()
+        tag("menu-Look again").performClick()
+        tap("automation-duplicate")
+        settle()
+        shows("automation-each-run", "Starts fresh")
+        tap("automation-save")
+        settle()
+        assertEquals(into("s", "fresh"), fake.params("schedules.create").single()["target"])
+    }
+
+    @Test
+    fun keepingMyWayAfterAChangeOfTheSessionElsewhereSendsBoth() = runTest {
+        val fake = editInto(null)
+        fake.change(FakeMachine.session("t"))
+        settle()
+        press("automation-while-working")
+        tap("automation-joins")
+        fake.change(fake.schedules.edit("talk", mapOf("target" to into("t"))))
+        settle()
+        press("automation-keep")
+        settle()
+        tap("automation-save")
+        settle()
+        assertEquals(into("t", "steer"), fake.params("schedules.update").single()["target"])
+    }
+
+    @Test
+    fun anAgentThatTakesNoMessagesInATurnIsNamedAndCanStillBeChosen() = runTest {
+        editInto(null) { capabilities("models") }
+        tag("automation-deaf").assertDoesNotExist()
+        press("automation-while-working")
+        val note = "takes no messages while it works"
+        tag("automation-joins").assertTextContains(note, substring = true)
+        tap("automation-joins")
+        shows("automation-while-working", "Joins in")
+        tag("automation-deaf").assertTextContains(note, substring = true)
+    }
+
+    @Test
+    fun anOlderServerIsAskedForNoneOfIt() = runTest {
+        val fake = editInto(null, offers = false)
+        tag("automation-where").performScrollTo().assertTextContains("The same session each time")
+        for (row in listOf("automation-each-run", "automation-while-working")) tag(row)
+            .assertDoesNotExist()
+        type("automation-name", "Look once more")
+        tap("automation-save")
+        settle()
+        assertNull(fake.params("schedules.update").single()["target"])
     }
 
     @Test

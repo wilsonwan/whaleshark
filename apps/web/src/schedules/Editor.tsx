@@ -3,7 +3,7 @@ import type { Schedule } from "@whaleshark/protocol";
 import { ChevronRight } from "lucide-react";
 import { useId, useMemo, useState } from "react";
 import { defaultModel, findModel, keptLevel, chosenModel } from "../agent-line/choices";
-import { useOfferedAgents, useListAgentsWhenShown } from "../new-session/agents";
+import { knownAgent, useOfferedAgents, useListAgentsWhenShown } from "../new-session/agents";
 import { canRun, startingAgent } from "../new-session/choose";
 import { ComposerPicker } from "../new-session/ComposerPicker";
 import { memoryFor, newMachine, pickedIn } from "../new-session/memory";
@@ -65,6 +65,8 @@ interface Target {
   base?: Base | undefined;
   fetch?: boolean | undefined;
   hint: string;
+  fresh: boolean;
+  joins: boolean;
 }
 
 /** What the person changed in the form. */
@@ -93,11 +95,69 @@ const inLine = "w-auto! max-w-72!";
 /** What stands under More, so that a problem there opens it. */
 const underMore = new Set<Place>(["script"]);
 
+const waysOf = {
+  goesOn: "The agent remembers the runs before.",
+  fresh: "A new agent without the earlier conversation, which you can still read.",
+  waits: "Sent when the agent has finished.",
+  joins: "Given to the agent in the middle of its work, except while it waits for your answer.",
+};
+
+/** How a message reaches the one session. What a server without these choices does is not shown. */
+function Ways({
+  fresh,
+  joins,
+  deaf,
+  aim,
+}: Pick<Target, "fresh" | "joins"> & {
+  /** The name of the session's agent when it takes no messages while it works. */
+  deaf: string | undefined;
+  aim: (values: Partial<Target>) => void;
+}) {
+  const quiet = (text: string) => <p className="text-small text-muted">{text}</p>;
+  return (
+    <>
+      <Line label="Each run" below={quiet(fresh ? waysOf.fresh : waysOf.goesOn)}>
+        <SegmentedControl
+          aria-label="Each run"
+          options={[
+            { value: "goes-on", label: "Goes on" },
+            { value: "fresh", label: "Starts fresh" },
+          ]}
+          value={fresh ? "fresh" : "goes-on"}
+          onValueChange={(value) => aim({ fresh: value === "fresh" })}
+        />
+      </Line>
+      {!fresh && (
+        <Line
+          label="While the agent works"
+          below={quiet(
+            !joins
+              ? waysOf.waits
+              : deaf === undefined
+                ? waysOf.joins
+                : `${deaf} takes no messages while it works, so this one waits until it has finished.`,
+          )}
+        >
+          <SegmentedControl
+            aria-label="While the agent works"
+            options={[
+              { value: "wait", label: "Wait" },
+              { value: "join", label: "Join in" },
+            ]}
+            value={joins ? "join" : "wait"}
+            onValueChange={(value) => aim({ joins: value === "join" })}
+          />
+        </Line>
+      )}
+    </>
+  );
+}
+
 /** What the person did not change shows `original`, also when that is replaced. */
 export function Editor({
   original,
   draft,
-  written: before,
+  written: earlier,
   onTouch,
   save,
   cancel,
@@ -133,7 +193,7 @@ export function Editor({
   const memory = memoryFor(source.machineId ?? newMachine());
   const initial = original?.target ?? draft?.from;
   const start = initial?.kind === "new" ? initial : undefined;
-  const [own, change] = useState<Written>(before ?? {});
+  const [own, change] = useState<Written>(earlier ?? {});
   function edit(values: Written) {
     if (saving) return;
     onTouch?.(values);
@@ -156,6 +216,8 @@ export function Editor({
       : null;
   const setTime = (next: Time) => edit({ time: choose(own.time, time, next, !!original) });
   const suggested = prompt.trim() && nameFrom(prompt, written);
+  const deliveries = source.schedules?.snapshot().deliveries ?? false;
+  const before = initial?.kind === "self" ? initial.delivery : undefined;
   const saved = initial?.kind === "self" ? whole(source, initial.session) : undefined;
   const offerable = creator ? [creator] : [...ownSessions(state?.sessions).map((s) => s.id), saved];
   const sessions =
@@ -174,10 +236,12 @@ export function Editor({
     worktree: start ? !!start.worktree : draft?.worktree,
     base: start?.worktree?.base,
     hint: start?.worktree?.hint ?? "",
+    fresh: before === "fresh",
+    joins: before === "steer",
     ...own.target,
   };
   const aim = (values: Partial<Target>) => edit({ target: { ...own.target, ...values } });
-  const { kind, mode, hint } = place;
+  const { kind, mode, hint, fresh, joins } = place;
   const lastProject = projects.find((p) => p.id === memory.project)?.id;
   const project = place.project ?? lastProject ?? projects[0]?.id;
   const chosenProject = projects.find((p) => p.id === project);
@@ -200,6 +264,9 @@ export function Editor({
   const { list, reload } = useOfferedAgents(source, start?.agent);
   useListAgentsWhenShown(source, "schedules");
   const agents = list.status === "listed" ? list.agents : [];
+  const listener = state?.sessions.find((s) => s.id === session)?.agent;
+  const works = listener === undefined ? null : knownAgent(source, listener);
+  const deaf = works?.capabilities.steer === false ? works.name : undefined;
   const preset = usePreset(
     source,
     list.status === "listed" ? list.agents : null,
@@ -251,7 +318,9 @@ export function Editor({
     else if (kind === "self") {
       if (!session || !sessions.some((s) => s.id === session))
         return fail("runs", "Choose an available session.");
-      target = { kind, session: raw(session) };
+      const waits = original && before ? "queue" : undefined;
+      const delivery = fresh ? "fresh" : joins ? "steer" : waits;
+      target = { kind, session: raw(session), ...(deliveries && delivery && { delivery }) };
     } else {
       if (!project || !projects.some((p) => p.id === project))
         return fail("project", "Choose an available folder.");
@@ -361,23 +430,26 @@ export function Editor({
             aria-label="Runs as"
             options={[
               { value: "new", label: "New session" },
-              { value: "self", label: "Continue a session" },
+              { value: "self", label: "One session" },
             ]}
             value={kind}
             onValueChange={(kind) => aim({ kind })}
           />
         </Line>
         {kind === "self" ? (
-          <Line label="Session" error={errorOf("runs")}>
-            <Select
-              aria-label="Session"
-              className={inLine}
-              placeholder="Choose a session"
-              items={sessionItems}
-              value={session ?? null}
-              onValueChange={(session) => aim({ session })}
-            />
-          </Line>
+          <>
+            <Line label="Session" error={errorOf("runs")}>
+              <Select
+                aria-label="Session"
+                className={inLine}
+                placeholder="Choose a session"
+                items={sessionItems}
+                value={session ?? null}
+                onValueChange={(session) => aim({ session })}
+              />
+            </Line>
+            {deliveries && <Ways fresh={fresh} joins={joins} deaf={deaf} aim={aim} />}
+          </>
         ) : (
           <>
             <Line label="Model" error={errorOf("agent")}>

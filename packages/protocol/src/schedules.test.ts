@@ -56,6 +56,15 @@ test("schedule fields are bounded in code points and inherited start choices sta
   expect(methods["schedules.update"].params.safeParse({ id, ifUpdatedAt: 1 }).success).toBe(false);
 });
 
+test("a message for a session that exists waits, joins the turn or starts afresh", () => {
+  const into = (delivery?: unknown) =>
+    create.safeParse({ ...input, target: { kind: "self", session: "s", delivery } });
+  for (const delivery of ["queue", "steer", "fresh"])
+    expect(into(delivery).data?.target).toEqual({ kind: "self", session: "s", delivery });
+  expect(into().data?.target).toEqual({ kind: "self", session: "s" });
+  for (const delivery of ["now", "start", null]) expect(into(delivery).success).toBe(false);
+});
+
 test("time choices have exact bounds and the minimum gap wraps around a week", () => {
   const accepts = (time: unknown) =>
     create.safeParse({ ...input, trigger: { kind: "time", time } }).success;

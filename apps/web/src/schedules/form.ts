@@ -77,9 +77,15 @@ function same(a: unknown, b: unknown): boolean {
   }
   return false;
 }
+/** Waiting for the end of the turn is the same whether it is said or not. */
+const wayless = (target: Definition["target"]) =>
+  target.kind === "self" && target.delivery === "queue"
+    ? { kind: target.kind, session: target.session }
+    : target;
 export function changes(value: Definition, original: Schedule) {
   const patch: Partial<Definition> = {};
-  for (const key of ["name", "enabled", "prompt", "trigger", "target"] as const) {
+  if (!same(wayless(value.target), wayless(original.target))) patch.target = value.target;
+  for (const key of ["name", "enabled", "prompt", "trigger"] as const) {
     if (!same(value[key], original[key])) Object.assign(patch, { [key]: value[key] });
   }
   if ((value.script ?? null) !== (original.check?.script ?? null))

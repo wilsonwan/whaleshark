@@ -145,6 +145,16 @@ and the other device switched from daily to hourly, you keep your daily schedule
 On the phone, open **Automate** and press **+**. The form asks for the same things. It keeps what you
 typed until you save or discard it.
 
+Under **Where**, choose whether each run gets a new session or all runs write into **One session**.
+With one session, **Each run** says what the agent knows. **Goes on** keeps what it remembers from the
+runs before. **Starts fresh** gives the message to a new agent, and you can still read everything from
+before. A run that starts fresh waits until the session rests. When each run goes on, **While the agent
+works** says when it gets the message: choose **Wait** to send it when the agent has finished, or
+**Join in** to give it to the agent in the middle of its work. While the agent asks you something, the
+message waits until the agent has finished. It also waits when the agent takes no messages while it
+works. The phone has the same choices, and calls the last two **Waits** and **Joins in**. You see them
+when the server is new enough.
+
 With **Run a script first**, under **More**, a small script decides if there is work for the agent. It runs as your
 user, without asking, from the moment the automation is on. Read a script before you use it.
 What a script starts is stopped when the script ends.
@@ -153,7 +163,7 @@ What a script starts is stopped when the script ends.
 automation, and not among your own sessions. Press a run to open its session. The history keeps the last
 200 runs. A session that still works or needs you stays under **Runs** even after it leaves the history.
 A mark at **Automations** shows when a run works or needs you. To have one among your sessions, choose **Keep
-in the list** in its menu. An automation that continues a session writes into that session, which
+in the list** in its menu. An automation with **One session** writes into that session, which
 stays in the list. When you delete an automation, its sessions move to the list.
 
 The computer with the server must be on. A run that is more than 12 hours late is skipped and shows

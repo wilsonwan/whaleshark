@@ -8,6 +8,7 @@ import io.github.wilsonwan.whaleshark.protocol.MAX_SCHEDULE_PROMPT
 import io.github.wilsonwan.whaleshark.protocol.MAX_SCHEDULE_SCRIPT
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.protocol.Schedule
+import io.github.wilsonwan.whaleshark.protocol.ScheduleDelivery
 import io.github.wilsonwan.whaleshark.protocol.SchedulePlan
 import io.github.wilsonwan.whaleshark.protocol.ScheduleTarget
 import io.github.wilsonwan.whaleshark.protocol.ScheduleTime
@@ -80,6 +81,12 @@ internal data class TargetDraft(
     val worktree: Boolean? = null,
     val base: Base? = null,
     val hint: String = "",
+    /** Whether each run in the one session starts with a new agent. */
+    val fresh: Boolean = false,
+    /**
+     * Whether the message joins a running turn. It stays while [fresh] makes it count for nothing.
+     */
+    val joins: Boolean = false,
 )
 
 private fun TargetDraft.merge(before: TargetDraft, latest: TargetDraft): TargetDraft {
@@ -106,12 +113,20 @@ private fun TargetDraft.merge(before: TargetDraft, latest: TargetDraft): TargetD
                 else branch
             } else keep(base, before.base, latest.base),
         hint = keep(hint, before.hint, latest.hint),
+        fresh = keep(fresh, before.fresh, latest.fresh),
+        joins = keep(joins, before.joins, latest.joins),
     )
 }
 
 private fun ScheduleTarget.draft() =
     when (this) {
-        is ScheduleTarget.Same -> TargetDraft(continues = true, session = session)
+        is ScheduleTarget.Same ->
+            TargetDraft(
+                continues = true,
+                session = session,
+                fresh = delivery == ScheduleDelivery.FRESH,
+                joins = delivery == ScheduleDelivery.STEER,
+            )
         is ScheduleTarget.New ->
             TargetDraft(
                 project = project,

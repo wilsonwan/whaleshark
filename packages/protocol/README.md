@@ -3876,9 +3876,36 @@ that a worktree cannot set a fixed branch and its hint defaults to the
 schedule name. The new session retains its `schedule` id after deletion.
 An agent creator also appears as `startedBy` and limits the new session
 to the lower of its saved and current permission modes. A target with
-`kind: "self"` takes a top-level `session`. A running turn gets a queued
-follow-up. Archived sessions are skipped. A missing session disables the
-schedule.
+`kind: "self"` takes a top-level `session`. Archived sessions are skipped.
+A missing session disables the schedule.
+
+Where the feature `schedule-delivery` is in use, a `self` target takes an
+optional `delivery`:
+
+- `queue`: a running turn gets a queued follow-up, and the agent goes on
+  with what it knows. This is what happens without the field.
+- `steer`: the message joins the running turn. With no turn it starts one.
+  It waits as with `queue` when the turn is being stopped or only compacts,
+  when the agent has no `steer`, and while a question or a permission is
+  open. A message that waited for this reason goes out after the turn, not
+  after the answer.
+- `fresh`: the message waits until nothing works in the session. While it
+  waits for something other than a turn, such as a background command, the
+  messages behind it in the queue go out first. Then the server starts the
+  agent anew without a summary, as `sessions.switchAgent` with `giveSummary:
+  false` does, and gives it the message. It leaves the new start out when
+  the agent has had no message since the last one. A person who edits the
+  waiting message or sends it at once makes it their own, for the agent that
+  is there. When a new agent cannot be started, for example because its
+  program is gone or it is turned off, the message is `held` in the queue
+  and a notice says why.
+
+The server never stores or returns `queue`: the field is then absent. An
+update with a `self` target of the same session and without `delivery` keeps
+the stored value, since an older client can send the target without knowing
+the field. Send `queue` to go back to waiting. With another session, a
+missing field means `queue`. Each run uses the value that the schedule had
+when the run was claimed.
 
 Archiving an agent creator disables those of its schedules that are
 enabled and have a `nextDueAt`, with a `disabledReason` that says they
@@ -3892,6 +3919,8 @@ worked out, stays disabled with a reason that says so.
 An agent switch fails with `session_busy` while a scheduled delivery to
 that session waits for a slot or starts. If delivery reaches the session
 during a switch, the run records `failed` with reason `session_busy`.
+While the server itself starts the agent anew for a `fresh` run, a message
+to the session waits for that instead of failing.
 The first message after a switch carries the pending handover even when
 a schedule sends it.
 

@@ -177,6 +177,7 @@ describe("compatibility", () => {
       "reset-id",
       "cli-conversations",
       "usage-choice",
+      "schedule-delivery",
     ]);
   });
 

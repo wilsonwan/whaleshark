@@ -86,6 +86,13 @@ export function mockSchedules(session?: Session) {
     };
     if (current && ifUpdatedAt !== undefined && ifUpdatedAt !== current.updatedAt)
       return { code: "conflict", message: "The automation changed" };
+    const target = fields.target ?? current?.target;
+    if (target?.kind === "self") {
+      const before = current?.target.kind === "self" ? current.target : undefined;
+      const kept = before?.session === target.session ? before.delivery : undefined;
+      const { delivery = kept, ...rest } = target;
+      fields.target = !delivery || delivery === "queue" ? rest : { ...rest, delivery };
+    }
     const schedule: Schedule = {
       createdAt: now,
       createdBy: { kind: "person" },

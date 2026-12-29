@@ -240,6 +240,7 @@ describe("client connection", () => {
           "reset-id",
           "cli-conversations",
           "usage-choice",
+          "schedule-delivery",
           ...(preview
             ? [
                 "portForwardStreams",
