@@ -255,7 +255,13 @@ export function Viewer({
         otherwise={<RawFallback store={store} />}
       />
     ) : shown ? (
-      <Shown file={file} store={store} format={shown} quotable={isQuotable(file)} />
+      <Shown
+        file={file}
+        store={store}
+        format={shown}
+        quotable={isQuotable(file)}
+        inDialog={inDialog}
+      />
     ) : (
       <>
         {file.large ? <p className="px-2 text-muted">Too large to highlight</p> : null}

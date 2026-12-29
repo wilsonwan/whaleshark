@@ -77,11 +77,13 @@ export function Shown({
   store,
   format,
   quotable,
+  inDialog = false,
 }: {
   file: OpenFile;
   store: Pick<FilesStore, "more">;
   format: "markdown" | "html" | "csv" | "tsv";
   quotable: boolean;
+  inDialog?: boolean;
 }) {
   const text = file.text;
   const table = useMemo(
@@ -94,7 +96,7 @@ export function Shown({
     if (!complete) store.more();
   }, [complete, store, file, file.loading, file.next]);
   if (!complete) return null;
-  if (format === "html") return <ClosedPage path={file.path} text={text} />;
+  if (format === "html") return <ClosedPage path={file.path} text={text} inDialog={inDialog} />;
   if (!table)
     return (
       <div

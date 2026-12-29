@@ -10,6 +10,7 @@ import {
 import { PathText, plainText, splitPath } from "../git";
 import { Button } from "../ui/Button";
 import { DialogCloseButton, DialogFrame, DialogTitle } from "../ui/Dialog";
+import { ScrollRootContext } from "../ui/keep-in-place";
 import { currentFiles, openFile, SessionFolder, viewerTarget } from "./context";
 import { FilesStore, Transfers } from "./store";
 import { type FilePictureProps, Viewer } from "./Viewer";
@@ -80,13 +81,15 @@ export function FileDialog({
             "Session folder unavailable"
           )}
         </div>
-        <Viewer
-          store={reader}
-          file={reader.file!}
-          session={reader.session}
-          Picture={Picture}
-          inDialog
-        />
+        <ScrollRootContext value={null}>
+          <Viewer
+            store={reader}
+            file={reader.file!}
+            session={reader.session}
+            Picture={Picture}
+            inDialog
+          />
+        </ScrollRootContext>
       </div>
     </DialogFrame>
   );

@@ -110,7 +110,11 @@ export function Tree({
   const [wanted, setWanted] = useState<string>();
   const { rows, notices } = visible(store, children);
   const index = rows.findIndex((row) => row.path === store.active);
-  const active = Math.max(0, index);
+  const waiting =
+    index < 0 &&
+    store.expanded.has(store.active) &&
+    store.folders.get(splitPath(store.active).folder)?.loading;
+  const active = waiting ? -1 : Math.max(0, index);
   useLayoutEffect(() => {
     ref.current!.scrollTop = store.treeScroll;
   }, [store]);
@@ -126,7 +130,7 @@ export function Tree({
       setWanted(undefined);
     } else if (index >= 0 && !tree.contains(document.activeElement))
       target?.scrollIntoView?.({ block: "nearest" });
-  }, [index, wanted, store, store.active, rows.length]);
+  }, [active, index, wanted, store, store.active, rows.length]);
   function move(row?: Row) {
     if (!row) return;
     store.active = row.path;
@@ -193,7 +197,7 @@ export function Tree({
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setWanted(undefined);
       }}
-      tabIndex={rows.length ? -1 : 0}
+      tabIndex={rows.length && !waiting ? -1 : 0}
       onScroll={(e) => {
         store.treeScroll = e.currentTarget.scrollTop;
       }}

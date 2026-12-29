@@ -1,9 +1,21 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { expect, test, vi } from "vite-plus/test";
+import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { readSavedSetting } from "../saved-settings";
 import { failed, ok } from "../sessions";
 import { createMockSource, renderApp } from "../test/app";
-import { click, enter, field, item, page, setup, start, type, viewer } from "../test/files";
+import {
+  click,
+  deferred,
+  enter,
+  field,
+  item,
+  page,
+  setup,
+  start,
+  tree,
+  type,
+  viewer,
+} from "../test/files";
 import { openSession, showTool } from "../test/git";
 import { connectedState } from "../test/server";
 import { project, session } from "../test/sessions";
@@ -269,6 +281,61 @@ test("a binary without a preview still has its name, path and a way back", async
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+test.each([
+  ["chart.png", "png"],
+  ["photo.jpeg", "jpeg"],
+  ["map.svg", "svg+xml"],
+])("an uncached %s is visible to the dialog's picture reader", async (name, format) => {
+  const { source, user } = setup({
+    [name]: format === "svg+xml" ? { text: "<svg/>" } : { hidden: "binary", size: 12 },
+  });
+  const url = "data:image/" + format + ";base64," + btoa("image");
+  vi.spyOn(source, "readPicture").mockResolvedValue(ok(url));
+  await openSession("s1");
+  await act(async () => source.write("s1", agentItem(1, `See [picture](${name}).`)));
+  const link = await linkTo("picture");
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      readonly observe;
+      constructor(
+        notify: (entries: { isIntersecting: boolean }[]) => void,
+        { root }: IntersectionObserverInit = {},
+      ) {
+        this.observe = (target: Element) =>
+          notify([{ isIntersecting: (root ?? document).contains(target) }]);
+      }
+      disconnect() {}
+    },
+  );
+  onTestFinished(() => void vi.unstubAllGlobals());
+  await user.click(link);
+  const dialog = await screen.findByRole("dialog", { name });
+  const open = await within(dialog).findByRole("button", { name: "Open picture, " + name });
+  expect(open.querySelector("img")?.src).toBe(url);
+});
+
+test("Escape still closes the dialog after a click inside the sandboxed HTML preview", async () => {
+  const { source, user } = setup({ "report.html": { text: "<h1>Sales</h1>" } });
+  await openSession("s1");
+  await act(async () => source.write("s1", agentItem(1, "Read report.html.")));
+  const link = await linkTo("report.html");
+  await user.click(link);
+  const dialog = await screen.findByRole("dialog", { name: "report.html" });
+  const page = within(dialog).getByRole("region", { name: "Page report.html" });
+  const frame = page.querySelector("iframe")!;
+  expect(frame.getAttribute("sandbox")).toBe("");
+  act(() => {
+    frame.focus();
+    fireEvent.blur(window);
+  });
+  await waitFor(() => expect(document.activeElement).toBe(page));
+  expect(frame.tabIndex).toBe(-1);
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(link));
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
 test("a link to a folder goes straight to its tree without a file read", async () => {
   const { source, user, files } = setup(folder);
   await openSession("s1");
@@ -281,6 +348,27 @@ test("a link to a folder goes straight to its tree without a file read", async (
   expect(item(/^retry\.ts/)).toBeTruthy();
   expect(files.read).not.toHaveBeenCalled();
   expect(screen.queryByRole("button", { name: "missing" })).toBeNull();
+});
+
+test("a deep folder link waits for its row before moving focus from the tree", async () => {
+  const data = { ...folder, "src/pay/archive/invoice.txt": { text: "Paid" } };
+  const mock = createMockFilesSource(data);
+  const parent = deferred<void>();
+  const { source, user } = setup(data, {
+    async list(session, path) {
+      if (path === "src/pay") await parent.promise;
+      return mock.list(session, path);
+    },
+  });
+  await openSession("s1");
+  await act(async () => source.write("s1", agentItem(1, "See [archive](src/pay/archive/).")));
+  await user.click(await linkTo("archive"));
+  expect(item("docs, folder")).toBeTruthy();
+  expect(document.activeElement).toBe(tree());
+  await act(async () => parent.resolve());
+  expect(document.activeElement).toBe(item("archive, folder"));
+  await user.keyboard("{ArrowRight}");
+  expect(document.activeElement).toBe(item(/^invoice\.txt/));
 });
 
 test("an exact folder path works inside the session and never probes outside it", async () => {
