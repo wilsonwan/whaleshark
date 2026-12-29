@@ -1,6 +1,7 @@
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { timelineItemSchema, withThreadTitles, type TimelineItem } from "@whaleshark/protocol";
 import { busyTimeoutMs, readNumber } from "../database.ts";
+import { isStoredCodexMark } from "../codex-marks.ts";
 import type { IndexedText } from "./index-file.ts";
 
 export interface StoredSession {
@@ -23,7 +24,7 @@ export function writtenText(item: TimelineItem): string | null {
 }
 
 function markdownOf(item: TimelineItem): string | null {
-  if (item.kind === "agent") return item.text;
+  if (item.kind === "agent") return isStoredCodexMark(item.author, item.text) ? null : item.text;
   if (item.kind === "user") return item.automatic || item.news ? null : item.text;
   if (item.kind !== "request" || item.details.kind !== "question") return null;
   return item.details.questions

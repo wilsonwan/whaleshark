@@ -1,3 +1,4 @@
+import { codexMarks } from "./codex-marks.ts";
 import { requestTimeoutMs } from "./codex-models.ts";
 import { CodexAnswerError, CodexSilentError, isFields, type CodexRpc } from "./codex-rpc.ts";
 
@@ -104,7 +105,8 @@ export class CodexSuggestions {
     if (this.#sampling !== sampling) return;
     this.#sampling = undefined;
     if (this.#latestTurn !== turn || !isFields(result) || result.sourceTurnId !== turn) return;
-    const text = typeof result.text === "string" ? result.text.trim() : "";
+    const text =
+      typeof result.text === "string" && !codexMarks(result.text) ? result.text.trim() : "";
     this.#sink.report(text === noSuggestion ? "" : text);
   }
 }

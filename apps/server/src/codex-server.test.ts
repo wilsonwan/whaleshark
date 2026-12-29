@@ -19,6 +19,7 @@ import {
   defaultText,
   imagePath,
   loginStatusText,
+  markExamples,
   mcpText,
   modifiedPath,
   reasoningParts,
@@ -204,6 +205,23 @@ function sharedCodex() {
 describe("a turn", () => {
   const shared = sharedCodex();
 
+  test("marks leave only browser steps and examples stay exactly as written", async () => {
+    const { server, client, session } = await shared.open();
+    await client.client.call("timeline.subscribe", { session });
+    expect(await turn(client, session, "marks")).toBe("done");
+    expect(states(client, session)).toEqual(["idle", "working", "done"]);
+    const steps = await timeline(client, session);
+    checkOrder(steps);
+    expect(kinds(steps)).toEqual(["user", "tool:other", "tool:other", "tool:other"]);
+    expect(JSON.stringify([steps, client.events])).not.toContain("::browser-complete");
+    expect(await turn(client, session, "mark-examples")).toBe("done");
+    const examples = known(await timeline(client, session)).slice(steps.length + 1);
+    expect(examples).toMatchObject(
+      markExamples.map((text) => ({ kind: "agent", text, streaming: false })),
+    );
+    expect(server.stderr()).not.toContain(`Dropped an event of session ${session}`);
+  });
+
   test("an unknown completion status ends the turn without a stop", async () => {
     const { client, session } = await shared.open();
     expect(await turn(client, session, "unknown-status")).toBe("error");
@@ -348,6 +366,7 @@ describe("a turn", () => {
     });
     expect(requests[4]?.params).toEqual({ cwd: folder, includeLayers: true });
     expect(requests[5]?.params).toEqual({
+      developerInstructions: "[instructions]",
       approvalPolicy: "never",
       approvalsReviewer: "user",
       config: {
@@ -435,7 +454,15 @@ describe("a turn", () => {
     expect(started.get("cwd")).toBe(folder);
     expect(started.get("arguments")).toBe("app-server --listen stdio://");
     expect(started.get("request")).toBe("thread/start");
-    expect(started.get("fields")).toBe("approvalPolicy, approvalsReviewer, config, sandbox");
+    expect(started.get("fields")).toBe(
+      "approvalPolicy, approvalsReviewer, config, developerInstructions, sandbox",
+    );
+    expect(started.get("instructions")).toBe(
+      "Your own browser control may be unavailable in this session, so check it once before promising to use it. " +
+        "If it reports that the browser access host is unavailable, do not try workarounds. " +
+        "Instead, tell the person at once that opening the ChatGPT app on that computer may help " +
+        "and offer Whaleshark's browser tools meanwhile if available.",
+    );
     expect(started.get("cwd named")).toBe("false");
     expect(started.get("config named")).toBe("true");
     expect(started.get("approvalPolicy")).toBe("never");
@@ -452,8 +479,9 @@ describe("a turn", () => {
     const again = await environment(client, session);
     expect(again.get("request")).toBe("thread/resume");
     expect(again.get("fields")).toBe(
-      "approvalPolicy, approvalsReviewer, config, excludeTurns, model, sandbox, threadId",
+      "approvalPolicy, approvalsReviewer, config, developerInstructions, excludeTurns, model, sandbox, threadId",
     );
+    expect(again.get("instructions")).toBe(started.get("instructions"));
     expect(again.get("cwd")).toBe(folder);
     expect(again.get("arguments")).toBe("app-server --listen stdio://");
     expect(again.get("cwd named")).toBe("false");

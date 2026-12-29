@@ -7,6 +7,19 @@ import { readCommands } from "./agent-commands.ts";
 import { isFields, type Fields } from "./codex-rpc.ts";
 import type { TextCleaner } from "./clean-text.ts";
 
+const browserAdvice =
+  "Your own browser control may be unavailable in this session, so check it once before promising to use it. " +
+  "If it reports that the browser access host is unavailable, do not try workarounds. " +
+  "Instead, tell the person at once that opening the ChatGPT app on that computer may help " +
+  "and offer Whaleshark's browser tools meanwhile if available.";
+
+export function sessionInstructions(answer: Fields | undefined): string {
+  const configured = isFields(answer?.config) ? answer.config.developer_instructions : undefined;
+  return typeof configured === "string" && configured
+    ? configured + "\n\n" + browserAdvice
+    : browserAdvice;
+}
+
 export class UnavailableSkillError extends Error {}
 
 export interface Skills {

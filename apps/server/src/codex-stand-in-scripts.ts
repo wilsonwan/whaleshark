@@ -113,6 +113,15 @@ export const defaultText = [
 
 export const closingText = "All done: every kind of item is in the timeline.";
 
+const browserMark = '::browser-complete{title="Checked the timetable"}';
+export const markExamples = [
+  `Here is ${browserMark} in a sentence.`,
+  "`" + browserMark + "`",
+  "```text\n" + browserMark + "\n```",
+  "std::vector{1}",
+  browserMark + "\nThe next train leaves at noon.\n",
+];
+
 export const backgroundText = "It runs in the background.";
 
 export const commandText = "pnpm test";
@@ -305,13 +314,14 @@ async function say(
   player: StandInPlayer,
   pieces: readonly string[],
   streamed: boolean,
+  phase = "final_answer",
 ): Promise<void> {
   const id = player.itemId();
   if (streamed) {
-    await item(player, "started", agentMessage(id, ""));
+    await item(player, "started", agentMessage(id, "", phase));
     for (const piece of pieces) await agentDelta(player, id, piece);
   }
-  await item(player, "completed", agentMessage(id, pieces.join("")));
+  await item(player, "completed", agentMessage(id, pieces.join(""), phase));
 }
 
 async function leave(player: StandInPlayer, command: string, ms = 600_000): Promise<void> {
@@ -824,6 +834,33 @@ async function childReports(player: StandInPlayer, reports: Record<string, strin
 }
 
 export const standInScripts: Record<string, StandInScript> = {
+  async marks(player) {
+    await begin(player, "marks");
+    await say(player, [browserMark], false, "commentary");
+    const escaped = String.raw`::browser-complete{title="Found \"Express\" fares"}`;
+    await say(player, [...escaped], true, "commentary");
+    await say(
+      player,
+      ['::note{id="a"}\n::browser-complete{title="Read the map"}'],
+      true,
+      "commentary",
+    );
+    await say(player, ["::browser-complete{}"], true, "commentary");
+    await say(player, ['::other{value="hidden"}'], true);
+    await finish(player);
+  },
+  async "mark-examples"(player) {
+    await begin(player, "mark-examples");
+    for (const [index, example] of markExamples.entries())
+      await say(
+        player,
+        [...example],
+        true,
+        index === markExamples.length - 1 ? "final_answer" : "commentary",
+      );
+    await finish(player);
+  },
+
   async "mcp-relay"(player) {
     const { FakeTools } = await import("./fake-tool-scripts.ts");
     const servers = player.threadRequest.servers!.filter((s) => s.name !== "whaleshark");
@@ -1479,6 +1516,7 @@ export const standInScripts: Record<string, StandInScript> = {
       `arguments: ${player.programArguments.join(" ")}`,
       `request: ${threadRequest.method}`,
       `fields: ${threadRequest.fields.join(", ")}`,
+      `instructions: ${String(threadRequest.params.developerInstructions)}`,
       `cwd named: ${"cwd" in threadRequest.params}`,
       `config named: ${"config" in threadRequest.params}`,
       `approvalPolicy: ${String(threadRequest.params.approvalPolicy)}`,

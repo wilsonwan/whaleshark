@@ -32,11 +32,13 @@ import {
   type SessionContext,
   type SessionEntity,
   type SessionState,
+  type TimelineItem,
   type WorktreeBase,
   type WorktreeState,
 } from "@whaleshark/protocol";
 
 import type { ConversationPoint } from "./adapter.ts";
+import { isStoredCodexMark } from "./codex-marks.ts";
 import type { WentBack } from "./going-back/store.ts";
 import { readForwarded } from "./missions/passed-on.ts";
 import { LinkStore, linkColumns, pullSummaries } from "./link-store.ts";
@@ -205,12 +207,41 @@ export function withRunChild(body: string, child: unknown): string {
   return typeof child === "string" ? JSON.stringify({ ...JSON.parse(body), child }) : body;
 }
 
+function hidesMark(item: TimelineItem) {
+  return item.kind === "agent" && isStoredCodexMark(item.author, item.text);
+}
+
+const agentMessages = `FROM timeline_items
+  WHERE session_id = ? AND json_extract(body, '$.kind') = 'agent'`;
+
+export const lastAnswerQuery = `
+  SELECT seq, json_extract(body, '$.author') AS author,
+    CASE WHEN instr(body, '::') THEN json_extract(body, '$.text')
+      ELSE substr(json_extract(body, '$.text'), 1, 4000) END AS text
+  ${agentMessages}
+    AND trim(json_extract(body, '$.text'), char(9, 10, 13, 32)) <> ''
+  ORDER BY seq DESC`;
+
+export function lastVisibleMessage(statement: StatementSync, session: string) {
+  for (const { seq, author, text } of statement.iterate(session)) {
+    if (!isStoredCodexMark(author, text)) return { seq: Number(seq), text: String(text) };
+  }
+  return null;
+}
+
+function* visibleBodies(rows: Iterable<Record<string, unknown>>) {
+  for (const row of rows) {
+    const body = String(row.body);
+    if (body.includes("::") && hidesMark(JSON.parse(body) as TimelineItem)) continue;
+    yield withRunChild(body, row.child_id);
+  }
+}
+
 /** The bodies of the rows, or undefined when there are more than a client takes to catch up. */
 export function catchUp(rows: Iterable<Record<string, unknown>>): string[] | undefined {
   const bodies: string[] = [];
   let bytes = 0;
-  for (const row of rows) {
-    const body = withRunChild(String(row.body), row.child_id);
+  for (const body of visibleBodies(rows)) {
     bytes += Buffer.byteLength(body) + 1;
     if (bodies.length === maxCatchUpItems || bytes > maxCatchUpBytes) return undefined;
     bodies.push(body);
@@ -226,8 +257,7 @@ export function pageOf(
   const bodies: string[] = [];
   let bytes = 0;
   let older = false;
-  for (const row of rows) {
-    const body = withRunChild(String(row.body), row.child_id);
+  for (const body of visibleBodies(rows)) {
     const size = Buffer.byteLength(body) + 1;
     if (bodies.length === maxItems || (bodies.length > 0 && bytes + size > maxPageBytes)) {
       older = true;
@@ -462,7 +492,7 @@ const boundedItem = `seq, length(CAST(body AS BLOB)) AS bytes,
 function readItem(row: Record<string, unknown> | undefined) {
   if (typeof row?.body !== "string") return;
   const item = timelineItemSchema.safeParse(JSON.parse(row.body));
-  if (item.success && item.data.seq === row.seq) return item.data;
+  if (item.success && item.data.seq === row.seq && !hidesMark(item.data)) return item.data;
 }
 
 export function archivedSessionCount(db: DatabaseSync): number {
@@ -1248,23 +1278,15 @@ export class SessionStore {
   }
 
   lastAgentMessage(sessionId: string): { seq: number; text: string } | null {
-    const row = this.db
-      .prepare(
-        "SELECT seq, json_extract(body, '$.text') AS text FROM timeline_items WHERE session_id = ? AND json_extract(body, '$.kind') = 'agent' ORDER BY seq DESC LIMIT 1",
-      )
-      .get(sessionId);
-    return row === undefined ? null : { seq: Number(row.seq), text: String(row.text) };
+    const statement = this.db.prepare(`
+      SELECT seq, json_extract(body, '$.author') AS author, json_extract(body, '$.text') AS text
+      ${agentMessages} ORDER BY seq DESC`);
+    return lastVisibleMessage(statement, sessionId);
   }
 
   /** The `seq` of the last message of the agent that has text, or 0 without one. */
   lastSaidSeq(sessionId: string): number {
-    const row = this.db
-      .prepare(
-        `SELECT seq FROM timeline_items WHERE session_id = ? AND json_extract(body, '$.kind') = 'agent'
-          AND trim(json_extract(body, '$.text'), char(9, 10, 13, 32)) <> '' ORDER BY seq DESC LIMIT 1`,
-      )
-      .get(sessionId);
-    return Number(row?.seq ?? 0);
+    return lastVisibleMessage(this.db.prepare(lastAnswerQuery), sessionId)?.seq ?? 0;
   }
 
   saveReport(id: string, parent: string, notice: string) {

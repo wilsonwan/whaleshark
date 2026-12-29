@@ -256,6 +256,23 @@ describe("Codex", () => {
         ),
     ],
     [
+      "browser step title",
+      200,
+      (text, clean) =>
+        mapped(
+          (mapping) =>
+            mapping.notification("item/completed", {
+              ...scope,
+              item: {
+                id: "browser",
+                type: "agentMessage",
+                text: `::browser-complete{title=${JSON.stringify(text)}}`,
+              },
+            }),
+          clean,
+        ),
+    ],
+    [
       "turn error",
       maxOtherStringLength,
       (text, clean) =>

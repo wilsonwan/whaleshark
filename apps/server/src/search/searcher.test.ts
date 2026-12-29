@@ -89,6 +89,19 @@ const agent = (text: string, streaming = false): ItemContent => ({
 const places = (query: string) =>
   searcher.find(query).places.map((place) => `${place.session}:${place.seq}`);
 
+test("search skips old Codex marks even in an existing index, keeping other authors and examples", () => {
+  const text = '::browser-complete{title="Searched timetables"}';
+  const codex = { kind: "agent", author: "Codex", model: null, streaming: false, text } as const;
+  for (const name of ["old", "new", "user", "other", "example"]) session(name);
+  const seq = write("old", codex);
+  index.put("old", seq, [{ seq, time: clock, text }]);
+  write("new", codex);
+  write("user", user(text));
+  write("other", agent(text));
+  write("example", { ...codex, text: "I wrote " + text });
+  expect(places("timetables").sort()).toEqual(["example:1", "other:1", "user:1"]);
+});
+
 test("counts only matches in the requested project toward the session limit", () => {
   db.exec("INSERT INTO projects (id, name, path) VALUES ('q', 'other', '/other')");
   session("older");
