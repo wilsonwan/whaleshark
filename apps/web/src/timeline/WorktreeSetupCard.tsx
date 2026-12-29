@@ -13,7 +13,7 @@ import {
   Terminal,
   X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   connectionId,
   hasFeature,
@@ -31,6 +31,7 @@ import { Revealed } from "../ui/Revealed";
 import { clockAhead } from "./Jobs";
 
 const refreshMs = 800;
+const retryRefreshMs = 3000;
 const titles = {
   running: "Preparing worktree",
   succeeded: "Starting agent",
@@ -67,6 +68,10 @@ function agentState(setup: WorktreeSetup) {
 function preparingWorktree(setup: WorktreeSetup) {
   const agent = agentState(setup);
   return setup.state === "running" || agent === "running" || agent === "pending";
+}
+
+function retryable(state: WorktreeSetup["state"]) {
+  return state === "failed" || state === "cancelled";
 }
 
 function Step({ step, name }: { step: WorktreeSetupStep; name: string }) {
@@ -205,6 +210,14 @@ function LiveSetup({ session, ahead }: { session: string; ahead: number }) {
   const [error, fail] = useState("");
   const [details, expand] = useState(false);
   const [editing, edit] = useState(false);
+  const shown = useRef<string | undefined>(undefined);
+  const showAttempt = useCallback((next: WorktreeSetup | null) => {
+    shown.current = next?.attempt;
+    setSetup(next);
+    fail("");
+    expand(false);
+    edit(false);
+  }, []);
   const row = useFromSource((state) => state?.sessions.find((s) => s.id === session));
   const project = useFromSource((state) => state?.projects.find((p) => p.id === row?.project));
   const tree = row?.worktree?.state;
@@ -216,19 +229,22 @@ function LiveSetup({ session, ahead }: { session: string; ahead: number }) {
       const result = await source.worktreeSetup(session);
       if (!active) return;
       if (!result.ok) {
-        timer = setTimeout(() => void refresh(), 3000);
+        timer = setTimeout(() => void refresh(), retryRefreshMs);
         return;
       }
       const next = result.value;
-      setSetup(next);
-      if (next && preparingWorktree(next)) timer = setTimeout(() => void refresh(), refreshMs);
+      if (shown.current === next?.attempt) setSetup(next);
+      else showAttempt(next);
+      if (!next) return;
+      if (preparingWorktree(next)) timer = setTimeout(() => void refresh(), refreshMs);
+      else if (retryable(next.state)) timer = setTimeout(() => void refresh(), retryRefreshMs);
     }
     void refresh();
     return () => {
       active = false;
       clearTimeout(timer);
     };
-  }, [source, session, busy, row?.workingSince]);
+  }, [source, session, busy, row?.workingSince, showAttempt]);
 
   if (!setup) return null;
   const { attempt, state, command, steps, terminal, started, ended, reason, exitCode } = setup;
@@ -240,7 +256,7 @@ function LiveSetup({ session, ahead }: { session: string; ahead: number }) {
     state === "succeeded" && agentFailed ? "Setup complete. Agent did not start." : titles[state];
   const now = Date.now() + ahead;
   const total = state === "succeeded" && !agentFailed ? now - started : (ended ?? now) - started;
-  const canRetry = state === "failed" || state === "cancelled";
+  const canRetry = retryable(state);
   const problem =
     reason ??
     (exitCode !== undefined
@@ -253,11 +269,8 @@ function LiveSetup({ session, ahead }: { session: string; ahead: number }) {
     const result = running
       ? await source.cancelWorktreeSetup(session, attempt)
       : await source.retryWorktreeSetup(session, attempt);
-    if (result.ok) {
-      setSetup(result.value);
-      expand(false);
-      edit(false);
-    } else fail(result.failure.message);
+    if (result.ok) showAttempt(result.value);
+    else fail(result.failure.message);
     setBusy(false);
   }
 

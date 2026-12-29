@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { lstatSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   errorCode,
   jobNameSchema,
@@ -17,7 +18,8 @@ import {
   type TerminalStartedBy,
 } from "@whaleshark/protocol";
 import type { AgentEnvironment } from "../agent-environment.ts";
-import { killProcessGroup } from "../agent-process.ts";
+import { killGraceMs, killProcessGroup } from "../agent-process.ts";
+import { programsOf, signalPrograms } from "../agent-programs.ts";
 import type { Transfers } from "../connection.ts";
 import { quote } from "../log.ts";
 import { MethodError } from "../method-error.ts";
@@ -122,6 +124,21 @@ type HostState =
   | { kind: "connected"; connection: HostConnection; pid: number }
   | { kind: "unavailable"; reason: string }
   | { kind: "stopped" };
+
+export async function closeSetupTerminal(terminals: Pick<Terminals, "close">, id: string) {
+  await terminals.close(id);
+  const marks = new Set([id]);
+  const checkMs = 50;
+  for (let waited = 0; ; waited += checkMs) {
+    const programs = programsOf(marks, terminalVariable);
+    if (!programs.length) return;
+    if (waited >= 2 * killGraceMs)
+      throw new MethodError(errorCode.timedOut, "Some setup processes are still running.");
+    if (waited === 0) signalPrograms(programs, "SIGTERM");
+    else if (waited >= killGraceMs) signalPrograms(programs, "SIGKILL");
+    await delay(checkMs);
+  }
+}
 
 /**
  * The server's terminals: the ones its terminal host holds, and those lost with an earlier host,
@@ -527,7 +544,8 @@ export class Terminals {
     if (entry === undefined) throw unavailable("The terminal host sent an invalid reply.");
     if (signal?.aborted) {
       if (entry.terminal.job) this.jobs?.cancel(entry.terminal.id);
-      await this.close(entry.terminal.id);
+      if (checkSetup) await closeSetupTerminal(this, entry.terminal.id);
+      else await this.close(entry.terminal.id);
       throw signal.reason;
     }
     this.#options.log(`Created terminal ${entry.terminal.id} for ${targetText(target)}`);

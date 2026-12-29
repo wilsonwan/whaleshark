@@ -1,7 +1,12 @@
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { DatabaseSync } from "node:sqlite";
 import { errorCode, type FolderCommand, type Terminal } from "@whaleshark/protocol";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { MethodError } from "./method-error.ts";
+import { terminalVariable } from "./terminals/host-protocol.ts";
+import { isAlive } from "./terminals/test-terminals.ts";
 import { TestClock } from "./test-sessions.ts";
 import type { EventSender, Terminals } from "./terminals/terminals.ts";
 import { WorktreeSetups } from "./worktree-setups.ts";
@@ -14,7 +19,7 @@ function holdLaunch() {
   return { promise, release };
 }
 
-function scene() {
+function scene(prefix = "term-") {
   const db = new DatabaseSync(":memory:");
   onTestFinished(() => db.close());
   const clock = new TestClock();
@@ -42,7 +47,7 @@ function scene() {
       signal?.throwIfAborted();
       check!(worktree.sessionFolder);
       const terminal: Terminal = {
-        id: "term-" + ++count,
+        id: prefix + ++count,
         target,
         name: command!.name,
         command,
@@ -205,6 +210,36 @@ test("interrupted setup never reruns on its own, cannot retry on a missing tree 
   expect(s.history()).toHaveLength(3);
   expect(String(s.history()[0]!.snapshot)).toContain(first.attempt);
   expect(String(s.history()[1]!.snapshot)).toContain('"exitCode":3');
+});
+
+test("cancel stops a detached setup child before retry and leaves other terminals alone", async () => {
+  const s = scene(randomUUID());
+  s.start();
+  const running = await s.read();
+  async function detached(terminal: string) {
+    const child = spawn("sleep", ["30"], {
+      detached: true,
+      stdio: "ignore",
+      env: { [terminalVariable]: terminal },
+    });
+    await once(child, "spawn");
+    const exited = once(child, "exit");
+    onTestFinished(async () => {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      await exited;
+    });
+    return child.pid!;
+  }
+  const pid = await detached(running.terminal!);
+  const other = await detached(randomUUID());
+  expect(isAlive(pid)).toBe(true);
+  const cancelling = s.cancel(running.attempt);
+  await expect(s.retry(running.attempt)).rejects.toMatchObject({ code: errorCode.conflict });
+  expect((await cancelling).setup?.state).toBe("cancelled");
+  expect(isAlive(pid)).toBe(false);
+  await s.retry(running.attempt);
+  expect(isAlive(other)).toBe(true);
+  expect((await s.read()).state).toBe("running");
 });
 
 test("a restricted agent cannot run setup and a revoked role cannot slip through during launch", async () => {

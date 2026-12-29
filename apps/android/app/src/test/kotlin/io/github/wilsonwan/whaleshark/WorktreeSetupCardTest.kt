@@ -18,12 +18,13 @@ class WorktreeSetupCardTest : ShellFixture() {
     private lateinit var terminals: ScriptedTerminals
     private val started = System.currentTimeMillis() - 1200
     private val lines = mutableListOf("old", "one", "two", "three", "four", "")
+    private var attempt = 1
     private var state = "running"
     private var agent = "succeeded"
 
     private fun setup() = buildJsonObject {
         putJsonObject("setup") {
-            put("attempt", "attempt-1")
+            put("attempt", "attempt-$attempt")
             putJsonObject("command") {
                 put("name", "Prepare")
                 put("line", "make prepare --verbose")
@@ -33,7 +34,7 @@ class WorktreeSetupCardTest : ShellFixture() {
             if (state != "running") put("ended", started + 2700)
             if (state == "failed") put("exitCode", 3)
             if (state == "skipped") put("reason", "The agent needs full access.")
-            else put("terminal", "setup-1")
+            else if (state != "cancelled") put("terminal", "setup-$attempt")
             putJsonArray("steps") {
                 fun step(kind: String, status: String, ms: Int? = null) {
                     addJsonObject {
@@ -173,6 +174,31 @@ class WorktreeSetupCardTest : ShellFixture() {
         compose.onNodeWithText("Retry").assertDoesNotExist()
         compose.onNodeWithText("Cancel").assertDoesNotExist()
         assertTrue(fake.params("terminals.create").isEmpty())
+    }
+
+    @Test
+    fun aDesktopRetryReplacesAFailureOrCancellationWithoutReconnecting() = runTest {
+        state = "failed"
+        enter()
+        loaded("worktree-setup")
+        compose.onNodeWithText("Worktree setup failed").assertExists()
+        attempt = 2
+        state = "cancelled"
+        repeat(3) { refresh() }
+        compose.onNodeWithText("Worktree setup cancelled").assertExists()
+        attempt = 3
+        terminals.add("setup-3", "Prepare")
+        lines.clear()
+        lines += "fresh output"
+        state = "running"
+        repeat(3) { refresh() }
+        compose.onNodeWithText("Preparing worktree").assertExists()
+        tag("setup-output").assertTextEquals("fresh output")
+        assertEquals(JsonPrimitive("setup-3"), fake.params("terminals.read").last()["terminal"])
+        state = "succeeded"
+        refresh()
+        tag("worktree-setup").assertDoesNotExist()
+        tag("item-first").assertExists()
     }
 
     @Test

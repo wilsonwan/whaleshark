@@ -297,28 +297,34 @@ describe("automatic setup in a new worktree", () => {
     expect(messages).toMatchObject([{ text: "folder" }, { text: "folder" }]);
   });
 
-  test("cancelling setup stops its child, keeps the branch and leaves the agent usable", async () => {
+  test("cancelling setup stops both ordinary and detached children and leaves the branch and agent usable", async () => {
     repository();
     await serve();
     const client = await connect();
     const project = await addProject(await terminalClient(), folder);
-    await approve(client, project, "sleep 300 & echo $! > child; wait");
+    await approve(
+      client,
+      project,
+      "sleep 300 & echo $! > child; setsid sh -c 'trap \"\" TERM; echo $$ > detached; exec sleep 300' </dev/null >/dev/null 2>&1 & wait",
+    );
     const {
       session: { id },
     } = await startInWorktree(client, project);
     const target = { session: id };
     const before = await client.client.call("sessions.worktree", target);
-    const child = join(before.sessionFolder, "child");
-    await vi.waitFor(() => expect(existsSync(child)).toBe(true), wait);
-    const pid = Number(readFileSync(child, "utf8").trim());
-    expect(isAlive(pid)).toBe(true);
+    const children = ["child", "detached"].map((name) => join(before.sessionFolder, name));
+    const pids = await vi.waitFor(() => {
+      const ids = children.map((path) => Number(readFileSync(path, "utf8").trim()));
+      expect(ids.every(isAlive)).toBe(true);
+      return ids;
+    }, wait);
     expect(await turn(client, id, "folder")).toBe("done");
     const running = await setup(client, id);
     const action = { ...target, attempt: running.attempt };
     expect(await client.client.call("sessions.cancelWorktreeSetup", action)).toMatchObject({
       setup: { state: "cancelled", reason: expect.stringMatching(/cancelled/) },
     });
-    await vi.waitFor(() => expect(isAlive(pid)).toBe(false), wait);
+    expect(pids.some(isAlive)).toBe(false);
     expect(await client.client.call("sessions.worktree", target)).toEqual(before);
     expect(await turn(client, id, "folder")).toBe("done");
     expect(known(await timeline(client, id)).filter((item) => item.kind === "user")).toMatchObject([

@@ -14,7 +14,7 @@ import {
 import { MethodError } from "./method-error.ts";
 import { inDurableTransaction } from "./session-store.ts";
 import type { sender, SentBy, Sessions } from "./sessions.ts";
-import type { Terminals } from "./terminals/terminals.ts";
+import { closeSetupTerminal, type Terminals } from "./terminals/terminals.ts";
 import type { SessionClock } from "./timeline.ts";
 
 type Source = SentBy[typeof sender];
@@ -238,7 +238,8 @@ export class WorktreeSetups {
       }
       const current = this.#require(action);
       const terminal = this.#terminal(current);
-      if (terminal?.state === "running") await this.#options.terminals.close(terminal.id);
+      if (terminal?.state === "running")
+        await closeSetupTerminal(this.#options.terminals, terminal.id);
       else if (!opening) {
         this.#reconcile(current);
         throw stale();

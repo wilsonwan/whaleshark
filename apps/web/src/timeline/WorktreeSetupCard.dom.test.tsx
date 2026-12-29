@@ -17,7 +17,7 @@ function attempt(state: WorktreeSetup["state"] = "running", id = "one"): Worktre
     attempt: id,
     state,
     command,
-    terminal: "term-" + id,
+    ...(state !== "cancelled" && { terminal: "term-" + id }),
     started: Date.now() - 1600,
     ...(state !== "running" && { ended: Date.now() }),
     ...(state === "failed" && { exitCode: 3 }),
@@ -174,6 +174,34 @@ test("cancel names this attempt, leaves the conversation and offers retry", asyn
   expect(retry).toHaveBeenCalledWith("a", "one");
   expect(button("Cancel")).toBeTruthy();
 });
+
+test.each(["failed", "cancelled"] as const)(
+  "another window can retry a %s setup while this conversation stays open",
+  async (stateBefore) => {
+    const { user, state, read, output, retry } = await show(attempt(stateBefore));
+    if (stateBefore === "failed") {
+      retry.mockResolvedValueOnce(failed("The command changed."));
+      await user.click(button("Retry"));
+      expect(card()?.textContent).toContain("The command changed.");
+      await user.click(button("Details"));
+      expect(screen.getByLabelText("Setup output").textContent).toContain("old");
+    } else expect(output).not.toHaveBeenCalled();
+    state.setup = attempt("running", "two");
+    state.output = ["new output"];
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(card()?.textContent).toContain("Preparing worktree");
+    expect(card()?.textContent).not.toContain("The command changed.");
+    expect(button("Details").getAttribute("aria-expanded")).toBe("false");
+    expect(output).toHaveBeenLastCalledWith("a", "term-two");
+    expect(screen.getByLabelText("Setup output").textContent).toBe("new output");
+    state.setup = attempt("succeeded", "two");
+    await tick();
+    expect(card()).toBeNull();
+    const count = read.mock.calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(read).toHaveBeenCalledTimes(count);
+  },
+);
 
 test("no setup on an older connection, then the latest skipped attempt on reconnect", async () => {
   const { read, reconnect } = await show(

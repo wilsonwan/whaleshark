@@ -97,6 +97,7 @@ const noSuchRevisionExit = 1;
 const maxLockFileBytes = 4096;
 const controlCharacters = /\p{Cc}/gu;
 const commitId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const copyLimits = { files: "file count", bytes: "byte", time: "time" };
 
 type GitOperation = (typeof gitOperations)[number];
 
@@ -1331,7 +1332,7 @@ export class Worktrees {
     const before = clock.now();
     try {
       const entries = projects.worktreeSettings(project).copyIgnored;
-      const result = await copyIgnored({
+      const { unreadable, ...result } = await copyIgnored({
         check,
         copied,
         ...(run && { protectedFolders: [this.#options.dataDir, located.common, located.gitDir] }),
@@ -1345,16 +1346,22 @@ export class Worktrees {
       });
       if (entries.length) {
         const elapsedMs = Math.max(0, clock.now() - before);
-        measured?.(
-          result.files > 0
-            ? { kind: "copy", state: "succeeded", elapsedMs }
-            : {
-                kind: "copy",
-                state: "skipped",
-                elapsedMs,
-                reason: "No matching files were copied.",
-              },
-        );
+        const problems = [];
+        if (result.limit)
+          problems.push(`Copying stopped at the ${copyLimits[result.limit]} limit.`);
+        if (unreadable) problems.push("Some matching files could not be read or written.");
+        if (problems.length)
+          measured?.({ kind: "copy", state: "failed", elapsedMs, reason: problems.join(" ") });
+        else if (result.files) measured?.({ kind: "copy", state: "succeeded", elapsedMs });
+        else
+          measured?.({
+            kind: "copy",
+            state: "skipped",
+            elapsedMs,
+            reason: result.skippedCount
+              ? "Matching paths were skipped."
+              : "No matching files were found.",
+          });
       }
       return result;
     } catch (error) {

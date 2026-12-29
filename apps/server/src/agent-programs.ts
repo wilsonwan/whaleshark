@@ -14,15 +14,15 @@ export interface Program {
   group: number;
 }
 
-/** The programs that came from the agent processes with these marks, and not this server itself. */
-export function programsOf(marks: ReadonlySet<string>): Program[] {
+/** Programs with one of these inherited marks, excluding this server. */
+export function programsOf(marks: ReadonlySet<string>, variable = agentVariable): Program[] {
   if (marks.size === 0) return [];
   return readdirSync("/proc").flatMap((name) => {
     const pid = Number(name);
     if (!Number.isSafeInteger(pid) || pid === process.pid) return [];
     try {
       const found = readProcess(pid);
-      const mark = markIn(readFileSync(`/proc/${pid}/environ`, "latin1"));
+      const mark = markIn(readFileSync(`/proc/${pid}/environ`, "latin1"), variable);
       return found && mark !== undefined && marks.has(mark) ? [{ pid, ...found }] : [];
     } catch {
       return [];
@@ -30,11 +30,11 @@ export function programsOf(marks: ReadonlySet<string>): Program[] {
   });
 }
 
-function markIn(environment: string): string | undefined {
-  const opening = `${agentVariable}=`;
+function markIn(environment: string, variable: string): string | undefined {
+  const opening = `${variable}=`;
   return environment
     .split("\0")
-    .find((variable) => variable.startsWith(opening))
+    .find((entry) => entry.startsWith(opening))
     ?.slice(opening.length);
 }
 

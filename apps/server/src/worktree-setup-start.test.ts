@@ -5,6 +5,7 @@ import { deliverPrompt, scheduleDelivery } from "./schedules/delivery.ts";
 import { open, remoteWithClone, useWorktreeScene } from "./session-worktrees-test-support.ts";
 import { sender } from "./sessions.ts";
 import { Terminals } from "./terminals/terminals.ts";
+import * as copying from "./worktree-copy.ts";
 
 useWorktreeScene();
 
@@ -129,6 +130,67 @@ test("only requested fetches are timed and an empty copy list is skipped", async
     expect(setup?.steps[2]?.elapsedMs).toBeUndefined();
   }
   expect(create).toHaveBeenCalledTimes(2);
+});
+
+test.each([
+  ["files", /file count limit/],
+  ["bytes", /byte limit/],
+  ["time", /time limit/],
+] as const)(
+  "a partial copy at the %s limit reports why it stopped and still launches setup",
+  async (limit, reason) => {
+    const scene = await open();
+    await scene.call("projects.setChoices", { project: scene.project, commands: [command] });
+    const create = vi.spyOn(Terminals.prototype, "create").mockRejectedValue(new Error());
+    vi.spyOn(copying, "copyIgnored").mockResolvedValueOnce({
+      files: 1,
+      bytes: 9,
+      skipped: [],
+      skippedCount: 0,
+      limit,
+    });
+    const session = await scene.start({ branch: "partial" });
+    const { setup } = await scene.call("sessions.worktreeSetup", { session });
+    expect(setup?.steps[2]).toMatchObject({
+      kind: "copy",
+      state: "failed",
+      elapsedMs: expect.any(Number),
+      reason: expect.stringMatching(reason),
+    });
+    expect(create).toHaveBeenCalledOnce();
+    expect((await scene.details(session)).state).toBe("ready");
+  },
+);
+
+test("the copy step distinguishes unreadable, skipped and missing matches", async () => {
+  const scene = await open();
+  const project = scene.project;
+  await scene.call("projects.setChoices", { project, commands: [command] });
+  vi.spyOn(Terminals.prototype, "create").mockRejectedValue(new Error());
+  const copy = copying.copyIgnored;
+  vi.spyOn(copying, "copyIgnored").mockImplementationOnce((options) =>
+    copy({ ...options, ignored: () => Promise.reject(new Error("Cannot check ignored files")) }),
+  );
+  const step = async (branch: string) => {
+    const session = await scene.start({ branch });
+    return (await scene.call("sessions.worktreeSetup", { session })).setup?.steps[2];
+  };
+  expect(await step("unreadable")).toMatchObject({
+    kind: "copy",
+    state: "failed",
+    reason: expect.stringMatching(/could not be read or written/),
+  });
+  await scene.call("projects.setWorktreeSettings", { project, copyIgnored: ["a.txt"] });
+  expect(await step("tracked")).toMatchObject({
+    state: "skipped",
+    reason: expect.stringMatching(/Matching paths were skipped/),
+  });
+  await scene.call("projects.setWorktreeSettings", { project, copyIgnored: [".missing"] });
+  expect(await step("missing")).toMatchObject({
+    kind: "copy",
+    state: "skipped",
+    reason: expect.stringMatching(/No matching files/),
+  });
 });
 
 test("a refused checkout and an ordinary session never reach setup", async () => {

@@ -39,6 +39,7 @@ import io.github.wilsonwan.whaleshark.theme.LineIcons
 import kotlinx.coroutines.delay
 
 private const val REFRESH_MS = 800L
+private const val RETRY_REFRESH_MS = 3000L
 
 private fun setupTime(ms: Long) =
     if (ms < 1000) "${ms.coerceAtLeast(0)}ms" else "${ms / 1000}.${ms % 1000 / 100}s"
@@ -75,15 +76,19 @@ internal fun WorktreeSetupCard(worktree: WorktreeState, workingSince: Long?) {
             while (true) {
                 val read = desk.machine.actions.worktreeSetup(connection, desk.session)
                 if (read is Failure) {
-                    delay(3000)
+                    delay(RETRY_REFRESH_MS)
                     continue
                 }
                 val setup = (read as Success).value.setup
                 latest = setup
                 now = System.currentTimeMillis() + connection.clockAhead
-                if (setup == null || (setup.state != WorktreeSetupState.RUNNING && !setup.waiting))
-                    break
-                delay(REFRESH_MS)
+                if (setup == null) break
+                when {
+                    setup.state == WorktreeSetupState.RUNNING || setup.waiting -> delay(REFRESH_MS)
+                    setup.state == WorktreeSetupState.FAILED ||
+                        setup.state == WorktreeSetupState.CANCELLED -> delay(RETRY_REFRESH_MS)
+                    else -> break
+                }
             }
         }
     }
