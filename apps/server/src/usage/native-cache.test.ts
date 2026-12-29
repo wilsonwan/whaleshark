@@ -237,8 +237,35 @@ test("appending reads a bounded fingerprint and the new bytes, falling back on e
   expect(reader.rows).toHaveLength(5);
 });
 
-test("a long unfinished line stays skipped after a restart and the following one counts", async () => {
+test("a newline in the chunk that crosses the unfinished line limit still completes the answer", async () => {
+  write(" ".repeat(16 * 1024 * 1024) + pi("complete", now, 42));
+  await reader.refresh();
+  expect(reader.rows).toMatchObject([{ input: 42 }]);
+});
+
+test("resuming partway through a chunk keeps the original unfinished line boundary", async () => {
+  write(" ".repeat(250 * 1024) + pi("before"));
+  await reader.refresh();
+  restart();
+  appendFileSync(
+    path,
+    " ".repeat(16 * 1024 * 1024 + 12 * 1024) + pi("skipped", now, 42) + pi("after", now, 6),
+  );
+  await reader.refresh();
+  expect(reader.rows.map(({ input }) => input)).toEqual([9, 6]);
+});
+
+test("a short final chunk can still gain its newline after a restart", async () => {
   write(pi("before") + " ".repeat(16 * 1024 * 1024 + 1));
+  await reader.refresh();
+  restart();
+  appendFileSync(path, pi("inside", now, 42) + pi("after", now, 6));
+  await reader.refresh();
+  expect(reader.rows.map((row) => row.input)).toEqual([9, 42, 6]);
+});
+
+test("a line still too long at a full chunk boundary stays skipped across a restart", async () => {
+  write(pi("before") + " ".repeat(17 * 1024 * 1024));
   const oldSize = statSync(path).size;
   await reader.refresh();
   expect(reader.rows).toHaveLength(1);
@@ -294,6 +321,37 @@ test("an unanswered agent and a folder search alone never reach disk", async () 
   restart();
   expect(stored()).toEqual([]);
   expect(reader.rows).toEqual([]);
+});
+
+test("folder searches expire saved rows without saving answers found only by those searches", async () => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  write(pi("old-answer", now - 90 * day) + pi("kept-answer", now));
+  await reader.refresh();
+  restart();
+  appendFileSync(path, pi("folders-only", now + 1000));
+  await vi.waitFor(async () => {
+    const result = await reader.snapshot("folders");
+    expect(result.scanning).toBe(false);
+    expect(result.rows).toHaveLength(3);
+  });
+  clock.mockReturnValue(now + 2 * day);
+  expect((await reader.snapshot("folders")).rows).toHaveLength(2);
+  expect(cacheContains("old-answer")).toBe(false);
+  expect(cacheContains("kept-answer")).toBe(true);
+  expect(cacheContains("folders-only")).toBe(false);
+  restart();
+  await reader.refresh();
+  expect(reader.rows.map(({ at }) => at)).toEqual([now, now + 1000]);
+});
+
+test("a folder search removes the saved path when the entire file ages out", async () => {
+  write(pi("old-answer"));
+  await reader.refresh();
+  expect(stored()).toEqual(["pi"]);
+  vi.spyOn(Date, "now").mockReturnValue(now + 92 * day);
+  expect((await reader.snapshot("folders")).rows).toEqual([]);
+  expect(stored()).toEqual([]);
+  expect(cacheContains(path)).toBe(false);
 });
 
 test("saved figures return during a scan, and a no removes them immediately and cancels the read", async () => {
@@ -596,24 +654,75 @@ test("correcting a fast clock brings eligible rows back, even after a restart", 
   expect(access.reads).toEqual([{ path, start: 0 }]);
 });
 
-test("answers tied at a new time keep their order when a previous copy ages out", async () => {
+test("a corrected answer keeps its original position when its timestamp ties on a full read", async () => {
+  write(pi("a", now - 1000, 1) + pi("b", now, 2) + pi("a", now, 3));
+  await reader.refresh();
+  expect(reader.rows.map(({ input }) => input)).toEqual([3, 2]);
+});
+
+test("a correction keeps its position when the earlier copy crosses the cutoff during the append", async () => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  write(pi("a", now - 90 * day, 1) + pi("b", now, 2));
+  await reader.refresh();
+  clock.mockReturnValue(now + 2 * day);
+  appendFileSync(path, pi("a", now, 3));
+  await reader.refresh();
+  expect(reader.rows.map(({ input }) => input)).toEqual([3, 2]);
+});
+
+test("a late correction to an expired ID ties in its original position, even before its newline", async () => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  write(pi("a", now - 90 * day, 1) + pi("b", now, 2));
+  await reader.refresh();
+  clock.mockReturnValue(now + 2 * day);
+  await reader.refresh();
+  expect(reader.rows.map(({ input }) => input)).toEqual([2]);
+  restart();
+  appendFileSync(path, pi("a", now, 3).trimEnd());
+  await reader.refresh();
+  expect(reader.rows.map(({ input }) => input)).toEqual([3, 2]);
+  restart();
+  appendFileSync(path, "\n");
+  await reader.refresh();
+  expect(reader.rows.map(({ input }) => input)).toEqual([3, 2]);
+});
+
+test("new answers with tied timestamps still resume after another answer expires", async () => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  write(" ".repeat(1024) + pi("a", now - 90 * day, 1) + pi("b", now, 2));
+  await reader.refresh();
+  clock.mockReturnValue(now + 2 * day);
+  await reader.refresh();
+  restart();
+  clearAccess();
+  appendFileSync(path, pi("c", now, 3) + pi("d", now, 4));
+  await reader.refresh();
+  expect(reader.rows.map(({ input }) => input)).toEqual([2, 3, 4]);
+  expect(access.reads).toHaveLength(1);
+  expect(access.reads[0]!.start).toBeGreaterThan(0);
+});
+
+test("answers tied at a new time keep their original positions when a previous copy ages out", async () => {
   const clock = vi.spyOn(Date, "now").mockReturnValue(now);
   write(pi("moved", now - 90 * day, 1) + pi("first", now, 2) + pi("next", now, 3));
   await reader.refresh();
   restart();
   appendFileSync(path, pi("moved", now, 4).trimEnd());
   await reader.refresh();
-  expect(reader.rows.map(({ input }) => input)).toEqual([2, 3, 4]);
-  appendFileSync(path, "\n" + pi("first", now, 5));
-  await reader.refresh();
-  expect(reader.rows.map(({ input }) => input)).toEqual([5, 3, 4]);
+  expect(reader.rows.map(({ input }) => input)).toEqual([4, 2, 3]);
   clock.mockReturnValue(now + 2 * day);
   restart();
   await reader.refresh();
-  expect(reader.rows.map(({ input }) => input)).toEqual([5, 3, 4]);
+  expect(reader.rows.map(({ input }) => input)).toEqual([4, 2, 3]);
+  appendFileSync(path, "\n" + pi("first", now, 5));
+  await reader.refresh();
+  expect(reader.rows.map(({ input }) => input)).toEqual([4, 5, 3]);
+  restart();
+  await reader.refresh();
+  expect(reader.rows.map(({ input }) => input)).toEqual([4, 5, 3]);
   appendFileSync(path, pi("next", now + 1, 6) + pi("next", now, 7));
   await reader.refresh();
-  expect(reader.rows.map(({ input }) => input)).toEqual([5, 4, 7]);
+  expect(reader.rows.map(({ input }) => input)).toEqual([4, 5, 7]);
   const fresh = new NativeHistory(home, {}, undefined, (agent) => answers[agent]);
   try {
     await fresh.refresh();

@@ -240,7 +240,6 @@ export class NativeHistory {
             since,
             signal,
             data.files.get(path),
-            data.has,
           );
           if (signal.aborted) return;
           data.put(path, file, continued, since);
@@ -257,6 +256,7 @@ export class NativeHistory {
       await data.finish(files, signal);
     }
     if (reading.persist) await this.#save(reading);
+    else await this.#cache?.expire(agent, data.changes, since, signal);
   }
 
   async #save({ agent, data, refused }: Reading) {

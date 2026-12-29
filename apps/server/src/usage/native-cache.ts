@@ -8,7 +8,7 @@ import { checkDatabaseFiles, createDatabaseFile, databaseFiles } from "../databa
 import { inTransaction } from "../session-store.ts";
 import type { NativeUsage } from "./native-log.ts";
 import type { FilePosition } from "./native-reader.ts";
-import { RowBlock, type CacheChange, type SavedFile } from "./native-rows.ts";
+import { AgentRows, RowBlock, type CacheChange, type SavedFile } from "./native-rows.ts";
 
 export interface CacheLocation {
   dataDir: string;
@@ -16,10 +16,11 @@ export interface CacheLocation {
 }
 
 export const usageCacheName = "usage-cache.db";
-const layout = 1;
+const layout = 2;
 
 type Header = Pick<FilePosition, "stamp" | "cursor"> & {
   since: number;
+  oldest: number | null;
   tail?: [string, NativeUsage | null][];
   parts: number;
   count: number;
@@ -198,7 +199,11 @@ export class NativeCache {
     }
   }
 
-  async load(agent: string, signal: AbortSignal) {
+  async load(
+    agent: string,
+    signal: AbortSignal,
+    include?: (path: string, oldest: number) => boolean,
+  ) {
     const files = new Map<string, SavedFile>();
     const db = this.#db;
     if (!db || signal.aborted || !this.#allowed(agent)) return files;
@@ -209,7 +214,10 @@ export class NativeCache {
         .all(agent);
       let start = performance.now();
       for (const item of headers) {
-        const { stamp, cursor, tail, parts, count, since } = JSON.parse(checked(item)) as Header;
+        const { stamp, cursor, tail, parts, count, since, oldest } = JSON.parse(
+          checked(item),
+        ) as Header;
+        if (include && !include(String(item.path), oldest ?? Infinity)) continue;
         if (
           !stamp ||
           !Number.isSafeInteger(since) ||
@@ -244,6 +252,28 @@ export class NativeCache {
     return files;
   }
 
+  async expire(
+    agent: string,
+    changes: Map<string, CacheChange | undefined>,
+    since: number,
+    signal: AbortSignal,
+  ) {
+    if (!changes.size || !this.#db) return;
+    const expired = new AgentRows();
+    const saved = await this.load(agent, signal, (path, oldest) => {
+      if (!changes.has(path)) return false;
+      if (changes.get(path)) return oldest < since;
+      expired.drop(path);
+      return false;
+    });
+    for (const [path, file] of saved) {
+      expired.trim(path, file, since);
+      const pending = changes.get(path);
+      if (pending) pending.parts = undefined;
+    }
+    await this.save(agent, expired.changes, signal, true);
+  }
+
   *#write(db: DatabaseSync, agent: string, changes: Map<string, CacheChange | undefined>) {
     const remove = db.prepare("DELETE FROM files WHERE id = ?");
     const trim = db.prepare(`DELETE FROM blocks WHERE file = ? AND part IN (
@@ -270,13 +300,21 @@ export class NativeCache {
           put.run(id, part, data, crc32(data));
           yield;
         }
+        let oldest = Infinity,
+          count = 0;
+        for (const block of file.blocks) {
+          oldest = Math.min(oldest, block.oldest);
+          count += block.rows.length;
+        }
+        for (const row of file.tail?.values() ?? []) if (row) oldest = Math.min(oldest, row.at);
         const header: Header = {
           stamp: file.stamp,
           cursor: file.cursor,
           since: file.since,
+          oldest: oldest === Infinity ? null : oldest,
           tail: file.tail && [...file.tail],
           parts: file.blocks.length,
-          count: file.blocks.reduce((total, block) => total + block.rows.length, 0),
+          count,
         };
         const data = JSON.stringify(header);
         update.run(data, crc32(data), id);
@@ -285,7 +323,12 @@ export class NativeCache {
     }
   }
 
-  async save(agent: string, changes: Map<string, CacheChange | undefined>, signal: AbortSignal) {
+  async save(
+    agent: string,
+    changes: Map<string, CacheChange | undefined>,
+    signal: AbortSignal,
+    clearJournal = false,
+  ) {
     if (!changes.size || signal.aborted || !this.#allowed(agent)) return;
     const db = this.#open(true);
     if (!db) return;
@@ -303,7 +346,10 @@ export class NativeCache {
           } while (performance.now() - start < 2);
           return false;
         });
-        if (done) break;
+        if (done) {
+          if (clearJournal) db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+          return;
+        }
         await setImmediate();
       }
     } catch {

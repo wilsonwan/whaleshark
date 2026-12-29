@@ -4,7 +4,8 @@ import { basename, dirname } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { createZstdDecompress } from "node:zlib";
 import { readDatabase } from "./native-db.ts";
-import { UsageLog, type LogState, type NativeUsage, type UsageRows } from "./native-log.ts";
+import { UsageLog, type LogState, type UsageRows } from "./native-log.ts";
+import { needsOriginalOrder, type SavedFile } from "./native-rows.ts";
 
 export const markers: Record<string, RegExp> = {
   codex: /"(?:session_meta|turn_context|token_count)"/,
@@ -24,21 +25,22 @@ interface Cursor {
   offset: number;
   fingerprint: string;
   skipping: boolean;
+  expiredMask: number;
   state: LogState;
 }
 
 export interface FilePosition {
   stamp: Stamp;
   cursor?: Cursor;
-  tail?: Map<string, NativeUsage | null>;
+  tail?: UsageRows;
 }
 
 export interface FileUsage extends FilePosition {
   rows: UsageRows;
-  retimed?: Set<string>;
 }
 
 const fingerprintBytes = 256;
+const chunkBytes = 256 * 1024;
 const maxLine = 16 * 1024 * 1024;
 
 function lastBytes(before: Buffer, chunk: Buffer) {
@@ -66,7 +68,7 @@ async function readLog(
   const source = createReadStream(path, {
     start: position,
     end: Math.max(0, stamp.size - 1),
-    highWaterMark: 256 * 1024,
+    highWaterMark: chunkBytes,
     signal,
   });
   const input = compressed ? source.pipe(createZstdDecompress()) : source;
@@ -75,21 +77,27 @@ async function readLog(
   try {
     for await (const chunk of input as AsyncIterable<Buffer>) {
       if (probe && hash("sha256", chunk.subarray(0, probe)) !== cursor?.fingerprint) return;
-      const text = decoder.write(chunk.subarray(probe));
-      probe = 0;
-      let start = 0,
-        end;
-      while ((end = text.indexOf("\n", start)) !== -1) {
-        if (!skipping && pending.length + end - start <= maxLine) {
-          const line = pending + text.slice(start, end);
-          if (marker.test(line)) log.parse(line);
+      for (let byte = probe; byte < chunk.length;) {
+        const boundary = compressed
+          ? chunk.length
+          : byte + chunkBytes - ((position + byte) % chunkBytes);
+        const text = decoder.write(chunk.subarray(byte, boundary));
+        byte = Math.min(boundary, chunk.length);
+        let start = 0,
+          end;
+        while ((end = text.indexOf("\n", start)) !== -1) {
+          if (!skipping) {
+            const line = pending + text.slice(start, end);
+            if (marker.test(line)) log.parse(line);
+          }
+          pending = "";
+          skipping = false;
+          start = end + 1;
         }
-        pending = "";
-        skipping = false;
-        start = end + 1;
+        if (byte === boundary && pending.length + text.length - start > maxLine) skipping = true;
+        pending = skipping ? "" : pending + text.slice(start);
       }
-      if (pending.length + text.length - start > maxLine) skipping = true;
-      pending = skipping ? "" : pending + text.slice(start);
+      probe = 0;
       if (!compressed) {
         const boundary = skipping ? chunk.length : chunk.lastIndexOf(10) + 1;
         if (boundary) {
@@ -102,11 +110,17 @@ async function readLog(
     }
     if (position !== stamp.size && !compressed) throw new Error("Incomplete usage log");
     pending += decoder.end();
-    const file: FileUsage = { stamp, rows: log.rows, retimed: log.retimed };
+    const file: FileUsage = { stamp, rows: log.rows };
     if (!compressed) {
-      file.cursor = { offset, fingerprint: hash("sha256", endBytes), skipping, state: log.state };
+      file.cursor = {
+        offset,
+        fingerprint: hash("sha256", endBytes),
+        skipping,
+        state: log.state,
+        expiredMask: cursor?.expiredMask ?? 0,
+      };
     }
-    if (!skipping && marker.test(pending)) {
+    if (!skipping && pending.length <= maxLine && marker.test(pending)) {
       if (compressed) log.parse(pending);
       else {
         const last = new UsageLog(log.agent, log.session, 0, log.state);
@@ -126,23 +140,16 @@ export async function readFileUsage(
   stamp: Stamp,
   since: number,
   signal: AbortSignal,
-  saved: FilePosition | undefined,
-  known: (key: string) => boolean,
+  saved: SavedFile | undefined,
 ): Promise<{ file: FileUsage; continued: boolean }> {
   const session =
     agent === "copilot"
       ? basename(dirname(path))
       : basename(path).replace(/\.(?:db|jsonl(?:\.zst)?)$/, "");
   if (saved?.cursor && stamp.identity === saved.stamp.identity && stamp.size > saved.stamp.size) {
-    const next = new UsageLog(
-      agent,
-      session,
-      since,
-      saved.cursor.state,
-      (key) => known(key) || saved.tail?.has(key) === true,
-    );
+    const next = new UsageLog(agent, session, since, saved.cursor.state);
     const file = await readLog(path, stamp, next, signal, saved.cursor);
-    if (file) return { file, continued: true };
+    if (file && !needsOriginalOrder(saved, file)) return { file, continued: true };
     signal.throwIfAborted();
   }
   const log = new UsageLog(agent, session, since);
