@@ -1,6 +1,9 @@
 package io.github.wilsonwan.whaleshark
 
 import android.view.KeyEvent
+import android.view.KeyboardShortcutGroup
+import android.view.Menu
+import android.view.Window
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -56,6 +59,27 @@ internal class PlaceKeys {
         held = false
         taken.clear()
     }
+}
+
+/**
+ * Offers each key of a window to [take] before [below], the activity, gets it. An activity of
+ * AndroidX may not take keys first itself, because its own function for that is not public.
+ */
+internal class KeysFirst(
+    private val below: Window.Callback,
+    private val take: (KeyEvent) -> Boolean,
+) : Window.Callback by below {
+    override fun dispatchKeyEvent(event: KeyEvent) = take(event) || below.dispatchKeyEvent(event)
+
+    // Kotlin does not hand over functions that have a body in the Java interface.
+    override fun onProvideKeyboardShortcuts(
+        data: MutableList<KeyboardShortcutGroup>?,
+        menu: Menu?,
+        deviceId: Int,
+    ) = below.onProvideKeyboardShortcuts(data, menu, deviceId)
+
+    override fun onPointerCaptureChanged(hasCapture: Boolean) =
+        below.onPointerCaptureChanged(hasCapture)
 }
 
 private fun placeOf(code: Int) =

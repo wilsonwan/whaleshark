@@ -1269,7 +1269,9 @@ class ShellTest : ShellFixture() {
         val isCtrlUp = code == KeyEvent.KEYCODE_CTRL_LEFT && !down
         val meta = if (isCtrlUp) 0 else KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
         compose.runOnIdle {
-            compose.activity.dispatchKeyEvent(KeyEvent(0, 0, action, code, repeat, meta))
+            compose.activity.window.callback.dispatchKeyEvent(
+                KeyEvent(0, 0, action, code, repeat, meta)
+            )
         }
         compose.waitForIdle()
     }
