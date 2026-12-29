@@ -61,6 +61,7 @@ function entry(item: TimelineItem, secrets: GivenSecrets) {
     case "proof":
     case "session-move":
     case "thinking":
+    case "threads":
     case "unknown":
       return;
     case "user":

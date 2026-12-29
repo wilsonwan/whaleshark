@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
-import { encodeMessage, preamble, type Attachment } from "@whaleshark/protocol";
+import { encodeMessage, maxNoticeLength, preamble, type Attachment } from "@whaleshark/protocol";
 import { setupConnection, setupHandlers } from "../test-connection.ts";
 import { clientHello } from "../test-support.ts";
 import { audioFeature, carriesNewerKinds, forFeatures } from "./older-clients.ts";
@@ -51,6 +51,7 @@ describe("recordings for a client without the feature", () => {
   test("only replies and events that hold messages are walked", () => {
     for (const name of [
       "timeline.fetch",
+      "timeline.subscribe",
       "timeline.changed",
       "sessions.queue",
       "attachments.upload",
@@ -87,6 +88,73 @@ test("a proof is a notice for a client that does not know it, and itself for ano
     },
     page.items[1],
   ]);
+});
+
+describe("lines about threads for a client that does not know them", () => {
+  const thread = (title: string) => ({ id: "Qa2Ws3Ed4Rf5Tg6Yh7Uj8K", session: null, title });
+  const line = (act: string, ...titles: string[]) => ({
+    id: "l1",
+    seq: 4,
+    rev: 5,
+    time: 6,
+    kind: "threads",
+    act,
+    threads: titles.map(thread),
+  });
+  const known = [audioFeature, "mcp-apps", "proofs"];
+  const text = (item: object) => (forFeatures(item, known) as { text: string }).text;
+
+  test.each([
+    ["started", ["Basket"], "Started a thread: Basket"],
+    ["started", ["Basket", "Till"], "Started 2 threads: Basket, Till"],
+    ["sent", ["Basket"], "Wrote to a thread: Basket"],
+    ["sent", ["Basket", "Till"], "Wrote to 2 threads: Basket, Till"],
+    ["put-aside", ["Basket"], "Thread: Basket"],
+    ["constructor", ["Basket", "Till"], "Threads: Basket, Till"],
+  ])("%s with %j is a notice with the same words", (act, titles, words) => {
+    const item = line(act, ...titles);
+    const notice = { id: "l1", seq: 4, rev: 5, time: 6, kind: "notice", text: words };
+    for (const wrap of [
+      (value: object) => ({ items: [value], older: false }),
+      (value: object) => ({ epoch: "e", seq: 5, reset: true, items: [value], older: false }),
+      (value: object) => ({ session: "s", epoch: "e", previous: 4, seq: 5, items: [value] }),
+    ])
+      expect(forFeatures(wrap(item), known)).toEqual(wrap(notice));
+    expect(forFeatures(item, [...known, "mission-thread-items"])).toBe(item);
+  });
+
+  test("news keeps its threads", () => {
+    const item = { kind: "user", text: "", news: { reported: 1, threads: [thread("Basket")] } };
+    expect(forFeatures(item, known)).toBe(item);
+  });
+
+  test("a title is not read as Markdown", () => {
+    for (const [title, shown] of [
+      ["*a* __b__ `c` ~~d~~", "\\*a\\* \\_\\_b\\_\\_ \\`c\\` \\~\\~d\\~\\~"],
+      ["snake_case in src/till.ts (again)", "snake_case in src/till.ts (again)"],
+      ["[a](b) ![c](d.png)", "[a] (b) ![c] (d.png)"],
+      [
+        "https://a.example www.a.example a@a.example",
+        "https\\://a.example www\\.a.example a\\@a.example",
+      ],
+      ["<b>1 < 2</b> &amp; & $x$", "\\<b>1 < 2\\</b> \\&amp; & \\$x\\$"],
+      ["C:\\new \\* \\", "C:\\new \\\\\\* \\\\"],
+      ["one\n\n# two", "one # two"],
+    ] as const)
+      expect(text(line("started", title))).toBe(`Started a thread: ${shown}`);
+  });
+
+  test("20 titles of the greatest length fit in a notice", () => {
+    for (const letter of ["a", "*", "𝄞"]) {
+      const words = text(line("started", ...Array.from({ length: 20 }, () => letter.repeat(200))));
+      const { length } = Array.from(words);
+      expect(length).toBeLessThanOrEqual(maxNoticeLength);
+      expect(length).toBeGreaterThan(maxNoticeLength - 50);
+      expect(words.split(", ")).toHaveLength(20);
+      expect(new Set(words.split(", ").slice(1)).size).toBe(1);
+      expect(words.endsWith("…")).toBe(true);
+    }
+  });
 });
 
 describe("a connection", () => {

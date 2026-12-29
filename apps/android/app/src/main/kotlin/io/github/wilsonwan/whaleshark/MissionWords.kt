@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.protocol.MISSION_INDEX
 import io.github.wilsonwan.whaleshark.protocol.MissionNews
 
@@ -50,6 +51,19 @@ internal fun MissionNews.words() =
             decided.takeIf { it > 0 }?.let { counted(it, "decision") },
         )
         .ifEmpty { "Update for the coordinator" }
+
+/** Such as "Started a thread: Pair a phone". */
+internal fun ItemContent.Threads.words(): String {
+    val one = threads.size == 1
+    val count = if (one) "a thread" else counted(threads.size.toLong(), "thread")
+    val what =
+        when (act) {
+            "started" -> "Started $count"
+            "sent" -> "Wrote to $count"
+            else -> if (one) "Thread" else "Threads"
+        }
+    return "$what: ${threads.joinToString { it.title }}"
+}
 
 /** Such as "Earlier days · 12 messages", without a count while older ones may be missing. */
 internal fun earlierWords(latest: Long, today: Long, messages: Int, older: Boolean): String {

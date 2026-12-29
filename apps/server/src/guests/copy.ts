@@ -44,6 +44,7 @@ export const decisions: { readonly [K in ItemKind]: Decision<K> } = {
   page: "left-out",
   build: "left-out",
   proof: "left-out",
+  threads: "left-out",
   "agent-switch": "left-out",
   "session-move": "left-out",
   compaction: "left-out",

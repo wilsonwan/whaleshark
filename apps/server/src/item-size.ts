@@ -185,6 +185,7 @@ function cutStrings(content: ItemContent): ItemContent {
     case "build":
     case "page":
     case "proof":
+    case "threads":
     case "user":
     case "thinking":
       return content;

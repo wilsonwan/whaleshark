@@ -16,6 +16,7 @@ const val MISSIONS = "missions"
 const val MISSION_EDITS = "mission-edits"
 const val MISSION_THREADS = "mission-threads"
 const val MISSION_USAGE = "mission-usage"
+const val MISSION_THREAD_ITEMS = "mission-thread-items"
 
 /** Every length is in Unicode code points. */
 object MissionLimits {
@@ -44,6 +45,7 @@ object MissionLimits {
     const val THREADS = 100
     const val USAGE_THREADS = 200
     const val USAGE_MODELS = 8
+    const val THREAD_MENTIONS = 20
     const val ABOUT = 500
 }
 
@@ -61,10 +63,27 @@ const val DEFAULT_MISSION_RULES =
 /** The mission of a session and the part it works on, which is null for the coordinator. */
 data class SessionMission(val id: String, val part: String? = null)
 
-/** What happened since the coordinator was woken up last. */
-data class MissionNews(val reported: Long, val merged: Long, val decided: Long) {
+/**
+ * A thread as it was called when the item was written. Its [id] is that of its part, and [session]
+ * is the one that worked on it then.
+ */
+data class ThreadMention(val id: String, val session: String?, val title: String)
+
+/** What happened since the coordinator was woken up last, and the [threads] that it is about. */
+data class MissionNews(
+    val reported: Long,
+    val merged: Long,
+    val decided: Long,
+    val threads: List<ThreadMention> = emptyList(),
+) {
+    /** Each thread has its first place and is called what it was called last. */
     operator fun plus(other: MissionNews) =
-        MissionNews(reported + other.reported, merged + other.merged, decided + other.decided)
+        MissionNews(
+            reported + other.reported,
+            merged + other.merged,
+            decided + other.decided,
+            (threads + other.threads).associateBy { it.id }.values.toList(),
+        )
 }
 
 /** A null [model] or [thinkingLevel] is the default. */
@@ -223,8 +242,22 @@ internal fun readSessionMission(value: JsonElement, path: String): SessionMissio
 
 internal fun readMissionNews(value: JsonElement, path: String): MissionNews {
     val f = Fields(readObject(value, path), path)
-    return MissionNews(f.count("reported"), f.count("merged"), f.count("decided"))
+    return MissionNews(
+        f.count("reported"),
+        f.count("merged"),
+        f.count("decided"),
+        f.optional("threads") { _, _ -> f.threadMentions() }.orEmpty(),
+    )
 }
+
+internal fun Fields.threadMentions() =
+    list("threads", min = 1, max = MissionLimits.THREAD_MENTIONS) {
+        ThreadMention(
+            it.id(),
+            it.nullable("session", ::entity),
+            it.text("title", MissionLimits.PART_TITLE),
+        )
+    }
 
 internal fun readMissionData(f: Fields) =
     EntityData.Mission(

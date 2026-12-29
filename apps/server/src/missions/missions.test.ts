@@ -15,9 +15,11 @@ import { GitHub } from "../forge-github.ts";
 import { activeWatches, saveWatch } from "../watch-state.ts";
 import { goOnAfterMs } from "../cut-off.ts";
 import { readServerId } from "../machine.ts";
+import { MethodError } from "../method-error.ts";
 import { migrations } from "../migrations.ts";
 import { PatientDatabase, refuseWhenFull } from "../full-disk.ts";
 import { stepIntervalMs } from "../session-line.ts";
+import { writtenText } from "../search/conversations.ts";
 import { SessionStore } from "../session-store.ts";
 import { SideChatStore } from "../side-chats/store.ts";
 import { memoryDatabase } from "../test-connection.ts";
@@ -2634,4 +2636,271 @@ test("the usage of a project is found by its sessions, not by reading every row"
   expect(uses("session_children (parent_id=?)")).toBe(true);
   expect(plan.filter((step) => /^SCAN (usage|s|sessions)\b/.test(step))).toEqual([]);
   expect(plan.at(-1)).toContain("usage_turn");
+});
+
+const threadLines = (h: Harness, session: string) =>
+  h.sessions.fetch({ session }).items.flatMap((item) => (item.kind === "threads" ? [item] : []));
+
+const partSession = async (h: Harness, chief: string, title: string) => {
+  const [part] = await addParts(h, chief, title);
+  return { part: part!, session: await launchPart(h, chief, part!) };
+};
+
+test("the chat has one line for each session that the coordinator starts for a part", async () => {
+  const h = setup();
+  const { chief } = await begin(h);
+  h.say(chief, "I start with the basket.");
+  const { part, session } = await partSession(h, chief, "Basket");
+  const line = { kind: "threads", act: "started" };
+  expect(threadLines(h, chief)).toMatchObject([
+    { ...line, threads: [{ id: part, session, title: "Basket" }] },
+  ]);
+  const said = h.sessions.fetch({ session: chief }).items;
+  expect(said.slice(-2).map(({ kind }) => kind)).toEqual(["agent", "threads"]);
+  expect(threadLines(h, session)).toEqual([]);
+
+  await h.end(session);
+  const next = await launchPart(h, chief, part);
+  expect(next).not.toBe(session);
+  expect(threadLines(h, chief).slice(1)).toMatchObject([
+    { ...line, threads: [{ id: part, session: next, title: "Basket" }] },
+  ]);
+});
+
+test("a start or message that was refused leaves no line in the chat", async () => {
+  const h = setup();
+  const { chief } = await begin(h, { maxSessions: 1 });
+  const [one, two] = await addParts(h, chief, "One", "Two");
+  const start = (part: string | undefined) =>
+    h.call("mission_start_session", { part, text: "Go" }, chief);
+  const send = vi.spyOn(h.sessions, "send").mockImplementationOnce(() => {
+    throw new MethodError("unsupported", "Not now");
+  });
+  expect(await start(one)).toMatchObject({ text: expect.stringContaining('"sent":false') });
+  send.mockRestore();
+  expect(await start(newId())).toMatchObject({ error: expect.stringMatching(/^not_found/) });
+  const session = await launchPart(h, chief, one!);
+  expect(threadLines(h, chief)).toHaveLength(1);
+  expect(await start(two)).toMatchObject({ error: expect.stringMatching(/^limit_reached/) });
+  await h.end(session);
+  await launchPart(h, chief, two!);
+  expect(threadLines(h, chief)).toHaveLength(2);
+  expect(await h.call("session_send", { session, text: "More" }, chief)).toMatchObject({
+    error: expect.stringMatching(/^limit_reached/),
+  });
+  expect(threadLines(h, chief)).toHaveLength(2);
+});
+
+test("the chat has a line for each message that a session of a part takes", async () => {
+  const h = setup();
+  const { chief } = await begin(h);
+  const { part, session } = await partSession(h, chief, "Basket");
+  await h.end(session);
+  const line = { kind: "threads", act: "sent", threads: [{ id: part, session, title: "Basket" }] };
+  for (const [sent, delivery] of [
+    ["started", "queue"],
+    ["queued", "queue"],
+    ["steered", "steer"],
+  ]) {
+    const { length } = threadLines(h, chief);
+    expect(
+      await h.result("session_send", { session, text: "More", delivery }, chief),
+    ).toMatchObject({ delivery: sent });
+    expect(threadLines(h, chief).slice(length)).toMatchObject([line]);
+  }
+
+  const { entries } = h.sessions.queue({ session });
+  h.sessions.unqueue({ session, entry: entries[0]!.id });
+  expect(h.sessions.queue({ session }).entries).toHaveLength(entries.length - 1);
+  expect(threadLines(h, chief)).toHaveLength(4);
+});
+
+test("only what the coordinator itself writes to its own threads leaves a line", async () => {
+  const h = setup();
+  const { chief } = await begin(h, { maxSessions: 4 });
+  const { session } = await partSession(h, chief, "Basket");
+  const other = await begin(h, { title: "The old shop" });
+  const { session: foreign } = await partSession(h, other.chief, "Till");
+  const helper = async (caller: string) => {
+    const started = await h.result<{ session: { id: string } }>(
+      "subagent_start",
+      { text: "Look" },
+      caller,
+    );
+    await settle();
+    return started.session.id;
+  };
+  const child = await helper(chief);
+  const nested = await helper(session);
+  const lines = () => [chief, other.chief].map((id) => threadLines(h, id).length);
+  expect(lines()).toEqual([1, 1]);
+
+  await h.result("session_send", { session, text: "From a subagent" }, child);
+  await h.result("session_send", { session: chief, text: "From a thread" }, session);
+  await h.result("session_send", { session: h.caller, text: "To no project" }, chief);
+  await h.result("session_send", { session: foreign, text: "To another project" }, chief);
+  await h.result("subagent_send", { session: child, text: "To my subagent" }, chief);
+  await h.call("session_send", { session: nested, text: "To its subagent" }, chief);
+  await h.ask("sessions.send", { session, text: "From the person", delivery: "queue" });
+  h.report(session, { type: "request", key: "q", details: question });
+  await settle();
+  await h.result(
+    "session_answer",
+    { session, request: h.data(session).request!.id, answers: [{ chosen: [], written: "Blue" }] },
+    chief,
+  );
+  expect(lines()).toEqual([1, 1]);
+  expect(h.failed).toEqual([]);
+});
+
+test("a line about a thread changes nothing else and wakes nobody", async () => {
+  const h = setup();
+  const { id, chief } = await begin(h);
+  const { session } = await partSession(h, chief, "Basket");
+  h.report(session, { type: "turn-ended", outcome: "done" });
+  h.say(chief, "The basket is on its way.");
+  await h.end(chief);
+  await h.wake();
+  await h.end(chief);
+  h.sessions.read({ sessions: [chief] });
+  const before = { data: h.data(chief), mission: (await h.ask("missions.get", { id })).mission };
+  const told = listen(h);
+  h.clock.advance(1000);
+  h.sessions.addThreads(chief, "sent", [{ id: newId(), session, title: "Basket" }]);
+  await settle();
+  expect(threadLines(h, chief)).toHaveLength(2);
+  expect(h.data(chief)).toEqual(before.data);
+  expect((await h.ask("missions.get", { id })).mission).toEqual(before.mission);
+  expect(told()).toEqual([]);
+  const turns = h.agentOf(chief).turns.length;
+  await h.wake(longestQuietMs * 2);
+  expect(h.agentOf(chief).turns).toHaveLength(turns);
+  expect(h.data(chief)).toEqual(before.data);
+});
+
+test("a line keeps the title that its thread had", async () => {
+  const h = setup();
+  const { chief } = await begin(h);
+  const { part, session } = await partSession(h, chief, "Basket");
+  await h.result("mission_part", { parts: [{ part, title: "Basket and till" }] }, chief);
+  await h.result("session_send", { session, text: "More" }, chief);
+  expect(threadLines(h, chief).map(({ threads }) => threads[0]!.title)).toEqual([
+    "Basket",
+    "Basket and till",
+  ]);
+});
+
+test("a turn that was cut off after such a line goes on after a restart", async () => {
+  const h = setup();
+  const { chief } = await begin(h);
+  h.report(chief, { type: "reference", reference: "chief" });
+  await partSession(h, chief, "Basket");
+  const after = setup({ db: h.db });
+  await after.wake(goOnAfterMs);
+  expect(after.data(chief).state).toBe("working");
+  expect(after.agentOf(chief).turns).toHaveLength(1);
+  expect(threadLines(after, chief)).toHaveLength(1);
+});
+
+test("agents and the search are not told of the lines about threads", async () => {
+  const h = setup();
+  const { chief } = await begin(h);
+  h.say(chief, "Done.");
+  const read = () => h.result<{ skipped: number }>("session_read", { session: chief });
+  const before = await read();
+  const { session } = await partSession(h, chief, "Marzipan");
+  const read1 = await read();
+  expect(JSON.stringify(read1)).not.toContain("Marzipan");
+  expect(read1.skipped).toBe(before.skipped + 1);
+  expect(threadLines(h, chief).map(writtenText)).toEqual([null]);
+  h.report(chief, { type: "context", used: fullContext * 1000, limit: 1000 });
+  await h.end(chief);
+  await h.end(session);
+  await h.wake(longestQuietMs);
+  const brief = h.agentOf(chief).turns.at(-1)!;
+  expect(brief).toContain("You: Done.");
+  expect(brief).not.toContain("Started");
+});
+
+test("news names the threads that it is about once each, with the session of the latest", async () => {
+  const h = setup();
+  const { chief } = await begin(h);
+  const one = await partSession(h, chief, "Basket");
+  const two = await partSession(h, chief, "Till");
+  await h.end(chief);
+  await h.result("mission_tell", { text: "First" }, one.session);
+  await h.result("mission_tell", { text: "Second" }, two.session);
+  await h.end(one.session);
+  const later = await launchPart(h, chief, one.part);
+  await h.result("mission_tell", { text: "Third" }, later);
+  await h.wake();
+  const named = [
+    { id: one.part, session: later, title: "Basket" },
+    { id: two.part, session: two.session, title: "Till" },
+  ];
+  expect(h.chat(chief).at(-1)?.news).toEqual({
+    reported: 3,
+    merged: 0,
+    decided: 0,
+    threads: named,
+  });
+
+  await h.result("mission_part", { parts: [{ part: one.part, title: "Cart" }] }, chief);
+  await h.end(chief);
+  await h.result("mission_tell", { text: "Fourth" }, later);
+  const after = setup({ db: h.db });
+  await after.wake(longestQuietMs);
+  expect(after.chat(chief).at(-1)?.news?.threads).toEqual([{ ...named[0], title: "Cart" }]);
+});
+
+test("news about no thread names none", async () => {
+  const h = setup();
+  const { id, chief } = await begin(h);
+  const { part, session } = await partSession(h, chief, "Basket");
+  await h.end(chief);
+  await h.ask("missions.update", { id, rules: "Use blue." });
+  await h.wake();
+  expect(h.chat(chief).at(-1)?.news).toEqual({ reported: 0, merged: 0, decided: 0 });
+  await h.result("mission_tell", { text: "The last word" }, session);
+  await h.end(session);
+  await h.result("mission_part", { parts: [{ part, state: "dropped" }] }, chief);
+  await h.end(chief);
+  await h.wake();
+  expect(h.agentOf(chief).turns.at(-1)).toContain("The last word");
+  expect(h.chat(chief).at(-1)?.news).toEqual({ reported: 1, merged: 0, decided: 0 });
+});
+
+test("news names the first 20 threads, and only those of what it tells", async () => {
+  const h = setup();
+  const { id, chief } = await begin(h, { maxSessions: missionLimits.sessions });
+  const sessions: string[] = [];
+  const titles = Array.from({ length: 22 }, (_, index) => `Part ${index}`);
+  const parts = [
+    ...(await addParts(h, chief, ...titles.slice(0, 11))),
+    ...(await addParts(h, chief, ...titles.slice(11))),
+  ];
+  for (const part of parts) {
+    const session = await launchPart(h, chief, part);
+    h.report(session, { type: "turn-ended", outcome: "done" });
+    await settle();
+    sessions.push(session);
+  }
+  await h.end(chief);
+  await h.wake(longestQuietMs);
+  const { news } = h.chat(chief).at(-1)!;
+  expect(news?.reported).toBe(22);
+  expect(news?.threads?.map((thread) => thread.id)).toEqual(parts.slice(0, 20));
+  await h.end(chief);
+
+  const store = new MissionStore(h.db);
+  for (const [index, session] of sessions.entries())
+    store.addNews(id, { kind: "done", session, text: "a".repeat(2000), at: index });
+  await h.ask("missions.update", { id, rules: "Use blue." });
+  await h.wake(longestQuietMs);
+  const first = h.chat(chief).at(-1)!.news!;
+  expect(first.reported).toBeLessThan(20);
+  expect(first.threads?.map((thread) => thread.id)).toEqual(parts.slice(0, first.reported));
+  await h.end(chief);
+  await h.wake(longestQuietMs);
+  expect(h.chat(chief).at(-1)!.news!.threads?.[0]?.id).toBe(parts[first.reported]);
 });

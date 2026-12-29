@@ -1,5 +1,8 @@
 import {
+  maxNoticeLength,
   mcpAppsFeature,
+  missionThreadItemsFeature,
+  maxThreadTitleLength,
   proofsFeature,
   type EventName,
   type MethodName,
@@ -71,15 +74,54 @@ function proofAsNotice(fields: Fields): Fields | undefined {
   return { id, seq, rev, time, kind: "notice", text };
 }
 
+const actWords: Partial<
+  Record<string, readonly [one: string, several: (count: number) => string]>
+> = {
+  started: ["Started a thread", (count) => `Started ${count} threads`],
+  sent: ["Wrote to a thread", (count) => `Wrote to ${count} threads`],
+};
+
+/** What can begin Markdown inside a line, or an address that an app would link. */
+const markdownMarks =
+  /[*`~$@]|\\(?=[!-/:-@[-`{-~]|$)|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])|<(?=[\p{L}/!?])|&(?=#?\w+;)|:(?=\/\/)|(?<=www)\./giu;
+
+/**
+ * The first `length` characters of the title as Markdown that draws them as they are. A space keeps
+ * a link apart from its brackets, because `\[` and `\(` begin a formula in the apps.
+ */
+function plainTitle(title: string, length: number): string {
+  const characters = Array.from(title.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " "));
+  const shown = characters.length > length ? [...characters.slice(0, length - 1), "…"] : characters;
+  return shown.join("").replace(markdownMarks, "\\$&").replaceAll("](", "] (");
+}
+
+function threadsAsNotice(fields: Fields): Fields | undefined {
+  if (fields.kind !== "threads" || !Array.isArray(fields.threads)) return;
+  const { id, seq, rev, time, act } = fields;
+  const titles = fields.threads.map(({ title }: { title: string }) => title);
+  const [one, several] = (Object.hasOwn(actWords, String(act)) && actWords[String(act)]) || [
+    "Thread",
+    () => "Threads",
+  ];
+  const words = titles.length === 1 ? one : several(titles.length);
+  const textWith = (length: number) =>
+    `${words}: ${titles.map((title) => plainTitle(title, length)).join(", ")}`;
+  let length = maxThreadTitleLength;
+  while (Array.from(textWith(length)).length > maxNoticeLength) length--;
+  return { id, seq, rev, time, kind: "notice", text: textWith(length) };
+}
+
 /**
  * The value as a client with these features understands it: each recording is a `file` for one that
- * does not know the kind `audio`, and each proof a notice for one that does not know proofs.
+ * does not know the kind `audio`, and each proof or line about threads a notice for one that does
+ * not know those.
  */
 export function forFeatures<T>(value: T, features: readonly string[]): T {
   const ways = [
     ...(features.includes(mcpAppsFeature) ? [] : [withoutApp]),
     ...(features.includes(audioFeature) ? [] : [recordingAsFile]),
     ...(features.includes(proofsFeature) ? [] : [proofAsNotice]),
+    ...(features.includes(missionThreadItemsFeature) ? [] : [threadsAsNotice]),
   ];
   if (!ways.length) return value;
   return replaced(value, (fields) => {

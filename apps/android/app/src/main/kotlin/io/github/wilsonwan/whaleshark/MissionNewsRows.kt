@@ -8,6 +8,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.protocol.MissionNews
@@ -75,6 +77,19 @@ internal fun NewsText(text: String) =
         inlineContent = marks,
         style = quietText,
     )
+
+/** Which threads the coordinator started or wrote to. */
+@Composable
+internal fun ThreadsLine(threads: ItemContent.Threads) {
+    val words = remember(threads) { revealHidden(threads.words()) }
+    Text(
+        words,
+        Modifier.padding(vertical = 4.dp).semantics { contentDescription = words.text },
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        inlineContent = marks,
+        style = quietText,
+    )
+}
 
 internal const val FOLDED_DAYS = "earlier"
 

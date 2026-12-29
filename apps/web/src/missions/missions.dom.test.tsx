@@ -6,6 +6,7 @@ import { currentView, getHistory, renderApp, showView } from "../test/app";
 import { approvalRequest, questionRequest } from "../test/requests";
 import {
   createMockSource,
+  type ItemDraft,
   needing,
   openItem,
   project,
@@ -937,6 +938,26 @@ test("a new line of one session draws one of 200 rows again", async () => {
   act(() => source.put({ sessions: [{ ...many[7]!.session, line }] }));
   expect(screen.getByText("Reading the shop")).toBeTruthy();
   expect(signs).toHaveBeenCalledTimes(1);
+});
+
+test("the chat says in plain lines which threads were started and written to", async () => {
+  const { sample, mission } = friends();
+  const { chat } = sample.timelines;
+  const thread = { id: "hidden".padEnd(22, "_"), session: null, title: "One\u202eTwo" };
+  const odd = {
+    id: "odd",
+    kind: "threads",
+    act: "put-aside",
+    threads: [thread],
+    time: Date.now(),
+  } satisfies ItemDraft;
+  const timelines = { ...sample.timelines, chat: [...chat, odd] };
+  await open({ source: createMockSource({ ...sample, timelines }, { missions: [mission] }) });
+  const started = await screen.findByText("Started a thread: Invite a friend by link");
+  expect(screen.getByText("Wrote to a thread: Laptop between two networks")).toBeTruthy();
+  expect(started.closest("button, a")).toBeNull();
+  const mark = document.querySelector("[data-hidden-character='U+202E']");
+  expect(mark?.parentElement?.textContent).toBe("Thread: One\u202eTwo");
 });
 
 test("a project without threads says where they will be", async () => {

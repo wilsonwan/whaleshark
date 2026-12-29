@@ -4058,6 +4058,19 @@ const buildItem = {
   state: "ready",
 };
 
+const pairingThread = {
+  id: resolvedThreadId,
+  session: "4c1f0e7a-93d2-4b68-a5c7-2e8f6d1b0a94",
+  title: "Pair a phone",
+};
+const windowsThread = { id: suggestedThreadId, session: null, title: "Check it on Windows" };
+const threadItems = [
+  { ...envelope(790), kind: "threads", act: "started", threads: [pairingThread] },
+  { ...envelope(791), kind: "threads", act: "sent", threads: [pairingThread] },
+  { ...envelope(792), kind: "threads", act: "started", threads: [pairingThread, windowsThread] },
+  { ...envelope(793), kind: "threads", act: "put-aside", threads: [windowsThread] },
+];
+
 const proofItems = [
   {
     ...envelope(786),
@@ -4615,6 +4628,7 @@ export const itemExamples: readonly unknown[] = [
   pageItem,
   buildItem,
   ...proofItems,
+  ...threadItems,
   {
     ...envelope(78),
     kind: "turn-end",
@@ -4919,6 +4933,20 @@ const timelineChanged = [
         kind: "user",
         text: "News from Whaleshark about the sessions of your project.",
         news: { reported: 3, merged: 2, decided: 1 },
+      },
+    ],
+  },
+  {
+    session: otherSessionId,
+    epoch,
+    previous: 3,
+    seq: 4,
+    items: [
+      {
+        ...envelope(4),
+        kind: "user",
+        text: "News from Whaleshark about the sessions of your project.",
+        news: { reported: 2, merged: 0, decided: 0, threads: [windowsThread, pairingThread] },
       },
     ],
   },

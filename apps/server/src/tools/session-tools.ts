@@ -675,6 +675,8 @@ export async function startSession(
             });
           activeSender(from);
           sending(id);
+          if (place)
+            from[sender].accepted = () => server.missions.noteThread(caller, id, "started");
           await server.send({
             session: id,
             text,
@@ -759,6 +761,7 @@ async function sendMessage(
         }
         server.checkMessage(caller, { session }, from[sender].ceiling);
       },
+      accepted: () => server.missions.noteThread(caller, session, "sent"),
     },
   };
   return withFiles(

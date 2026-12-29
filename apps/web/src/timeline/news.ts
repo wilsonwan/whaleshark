@@ -1,6 +1,6 @@
-import type { MissionNews } from "@whaleshark/protocol";
+import type { MissionNews, ThreadMention } from "@whaleshark/protocol";
 import { counted } from "../links";
-import type { TimelineItem, UserMessage } from "./model";
+import type { ThreadsItem, TimelineItem, UserMessage } from "./model";
 import type { TimelineRow } from "./work";
 
 type EntryRow = Extract<TimelineRow, { kind: "entry" }>;
@@ -19,11 +19,17 @@ const isNews = (row: TimelineRow): row is NewsEntry =>
 const isQuiet = (row: TimelineRow) =>
   row.kind === "work" || row.kind === "files" || row.kind === "changes" || isNews(row);
 
-const add = (a: MissionNews, b: MissionNews): MissionNews => ({
-  reported: a.reported + b.reported,
-  merged: a.merged + b.merged,
-  decided: a.decided + b.decided,
-});
+/** Each thread has its first place and is called what it was called last. */
+function add(a: MissionNews, b: MissionNews): MissionNews {
+  const threads = new Map<string, ThreadMention>();
+  for (const thread of [...(a.threads ?? []), ...(b.threads ?? [])]) threads.set(thread.id, thread);
+  return {
+    reported: a.reported + b.reported,
+    merged: a.merged + b.merged,
+    decided: a.decided + b.decided,
+    ...(threads.size && { threads: [...threads.values()] }),
+  };
+}
 
 /** Puts each run of news, and the work between them, in one row. */
 export function groupNews(rows: readonly TimelineRow[]): readonly TimelineRow[] {
@@ -51,6 +57,20 @@ export function newsWords({ reported, merged, decided }: MissionNews): string {
     decided && counted(decided, "decision"),
   ].filter(Boolean);
   return words.join(" · ") || "Update for the coordinator";
+}
+
+export function threadsWords({ act, threads }: Pick<ThreadsItem, "act" | "threads">): string {
+  const one = threads.length === 1;
+  const several = counted(threads.length, "thread");
+  const what =
+    act === "started"
+      ? `Started ${one ? "a thread" : several}`
+      : act === "sent"
+        ? `Wrote to ${one ? "a thread" : several}`
+        : one
+          ? "Thread"
+          : "Threads";
+  return `${what}: ${threads.map(({ title }) => title).join(", ")}`;
 }
 
 export interface Fold {
