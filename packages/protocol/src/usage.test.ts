@@ -3,9 +3,12 @@ import {
   encodeMessage,
   maxFrameLength,
   maxSettingsBytes,
+  methodExamples,
+  missionMethods,
   settingsUpdateParamsSchema,
   usageReportParamsSchema,
   usageReportResultSchema,
+  type Result,
 } from "./index.ts";
 
 test("report ranges and offsets include their limits", () => {
@@ -93,4 +96,30 @@ test("the largest override list fits alongside the other settings", () => {
     priceOverrides,
   });
   expect(new TextEncoder().encode(JSON.stringify(data)).length).toBeLessThan(maxSettingsBytes);
+});
+
+test("the usage of a mission takes a range that is longer than zero, and drops fields it does not know", () => {
+  const { params, result } = missionMethods["missions.usage"];
+  const id = "m".repeat(22);
+  for (const range of [{}, { since: 1 }, { until: 0 }, { since: 1, until: 2 }, { thread: id }])
+    expect(params.parse({ id, ...range, later: 1 })).toEqual({ id, ...range });
+  for (const invalid of [
+    { since: 2, until: 1 },
+    { since: 1, until: 1 },
+    { since: -1 },
+    { thread: "shop" },
+    { id: "shop" },
+  ])
+    expect(params.safeParse({ id, ...invalid }).success).toBe(false);
+  for (const example of methodExamples["missions.usage"].result as Result<"missions.usage">[]) {
+    expect(result.parse(example)).toEqual(example);
+    const [thread] = example.threads;
+    const later = {
+      ...example,
+      later: 1,
+      coordinator: { ...example.coordinator, later: 1 },
+      threads: [{ ...thread, later: 1 }, ...example.threads.slice(1)],
+    };
+    expect(result.parse(later)).toEqual(example);
+  }
 });

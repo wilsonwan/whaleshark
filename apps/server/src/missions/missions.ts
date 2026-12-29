@@ -12,6 +12,7 @@ import {
   type MissionNews,
   type ParsedParams,
   permissionModes,
+  type PriceRow,
   timelineItemSchema,
   type PermissionMode,
   type Result,
@@ -27,6 +28,7 @@ import { MethodError } from "../method-error.ts";
 import { inTransaction, type SessionStore } from "../session-store.ts";
 import { ActionError, SessionLimitError, sender, type SentBy, type Sessions } from "../sessions.ts";
 import type { SessionClock } from "../timeline.ts";
+import { missionUsageReport } from "../usage/mission-report.ts";
 import { activeWatches, saveWatch } from "../watch-state.ts";
 import { startMode } from "../tools/session-tools.ts";
 import { canAct, standing, Threads } from "./threads.ts";
@@ -1303,6 +1305,21 @@ export class Missions {
 
   threads(params: ParsedParams<"missions.threads">): Result<"missions.threads"> {
     return this.#threads.page(params);
+  }
+
+  async usage(
+    { id, ...question }: ParsedParams<"missions.usage">,
+    overrides?: PriceRow[],
+  ): Promise<Result<"missions.usage">> {
+    this.#store.get(id);
+    const threads = this.#parts(id).map(({ id, title, session }) => ({ id, title, session }));
+    if (question.thread !== undefined && !threads.some((one) => one.id === question.thread))
+      throw new MethodError(errorCode.notFound, "There is no such thread in this project.");
+    return missionUsageReport(
+      this.#options.sessions.usage,
+      { ...question, sessions: this.#store.sessionsWithSubagents(id), threads },
+      overrides,
+    );
   }
 
   async archive({ id, archived }: ParsedParams<"missions.archive">) {

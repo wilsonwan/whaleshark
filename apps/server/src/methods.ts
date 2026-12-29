@@ -2222,6 +2222,7 @@ function serverHandlers(
     "missions.update": (params) => missions.update(params),
     "missions.get": (params) => missions.get(params),
     "missions.threads": (params) => missions.threads(params),
+    "missions.usage": (params) => missions.usage(params, settings.values.priceOverrides),
     "missions.archive": (params) => missions.archive(params),
     "missions.answer": (params) => missions.answer(params),
     "missions.keepDecision": (params) => missions.keepDecision(params),

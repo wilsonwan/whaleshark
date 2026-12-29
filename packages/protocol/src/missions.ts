@@ -11,6 +11,7 @@ import {
 import { boundedText, safeCount } from "./messages.ts";
 import { permissionModeSchema } from "./permissions.ts";
 import { itemIdSchema } from "./timeline.ts";
+import { usageFiguresSchema } from "./usage.ts";
 
 /**
  * A mission is what the apps call a project: a stream of work that a coordinator splits into parts
@@ -19,6 +20,7 @@ import { itemIdSchema } from "./timeline.ts";
 export const missionsFeature = "missions";
 export const missionEditsFeature = "mission-edits";
 export const missionThreadsFeature = "mission-threads";
+export const missionUsageFeature = "mission-usage";
 
 export const missionLimits = {
   title: 100,
@@ -30,6 +32,9 @@ export const missionLimits = {
   parts: 200,
   /** The most threads of one page. */
   threads: 100,
+  /** The most threads and models of a report about usage. */
+  usageThreads: 200,
+  usageModels: 8,
   partTitle: 200,
   detail: 4000,
   note: 100,
@@ -175,6 +180,12 @@ export const missionFileSchema = z.object({
 
 const one = z.object({ id: missionIdSchema });
 const result = z.object({ mission: missionSchema });
+const missionUsageFigures = usageFiguresSchema.extend({
+  /** The models that did it, the one with the most tokens first. */
+  models: z
+    .array(z.object({ agent: agentIdSchema, model: modelIdSchema.nullable() }))
+    .max(missionLimits.usageModels),
+});
 const edits = definition.omit({ coordinator: true }).partial();
 
 export const missionMethods = {
@@ -231,6 +242,41 @@ export const missionMethods = {
         .max(missionLimits.threads),
       /** Null on the last page. */
       next: safeCount().nullable(),
+    }),
+  },
+  /**
+   * What the coordinator and each thread used, with their subagents. The tokens, turns, unpriced
+   * tokens and reported costs of `coordinator`, `threads` and `others` add up to those of `totals`.
+   */
+  "missions.usage": {
+    params: one
+      .extend({
+        /** Turns that ended at this time or later. Everything that is kept when it is left out. */
+        since: safeCount().optional(),
+        /** Turns that ended before this time. */
+        until: safeCount().optional(),
+        /** Only the row of this thread. */
+        thread: missionIdSchema.optional(),
+      })
+      .refine(({ since, until }) => since === undefined || until === undefined || since < until),
+    result: z.object({
+      totals: usageFiguresSchema,
+      /** With zeros when it used nothing. */
+      coordinator: missionUsageFigures,
+      /** The largest first. A thread that used nothing has no row, unless it was asked for. */
+      threads: z
+        .array(
+          missionUsageFigures.extend({
+            id: missionIdSchema,
+            title: oneLine(missionLimits.partTitle),
+            session: entityIdSchema.nullable(),
+          }),
+        )
+        .max(missionLimits.usageThreads),
+      /** What belongs to the project and is in no row above. Null when there is nothing. */
+      others: usageFiguresSchema.nullable(),
+      pricesAsOf: z.iso.date().nullable(),
+      overridden: safeCount().max(200),
     }),
   },
   /** Stops its sessions and puts it away with them, or brings it back. Nothing is deleted. */
