@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import android.Manifest
 import android.app.Application
+import android.content.Context
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.os.Build
@@ -163,6 +164,8 @@ open class WhalesharkApp : Application() {
     internal lateinit var others: OtherComputers
     internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+    internal val closing = ClosingReports(this, scope)
+
     private val helps = mutableMapOf<MachineEntry, ConnectionHelp>()
 
     /** The connection help of [entry], kept with its result while the app runs. */
@@ -272,8 +275,14 @@ open class WhalesharkApp : Application() {
                 sessions.movedSpeech = { voice.movedSpeech(it, sessions.name) }
             }
 
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
+        closing.watch()
+    }
+
     override fun onCreate() {
         super.onCreate()
+        scope.launch { closing.load() }
         captures = scope.async(Dispatchers.IO) { captureFolder(cacheDir) }
         val videos = scope.async(Dispatchers.IO) { emptyFolder(cacheDir, "proof-videos") }
         proofVideos = ProofVideos { videos.await() }
@@ -379,6 +388,7 @@ open class WhalesharkApp : Application() {
     }
 
     override fun onTerminate() {
+        closing.close()
         scope.cancel()
         machines.close()
         super.onTerminate()

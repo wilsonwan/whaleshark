@@ -29,7 +29,9 @@ your own computers.
 - The private half of the phone's key stays on the phone. The desktop app's own key stays in its data folder.
 - **Usage** always counts your sessions in Whaleshark. It [asks first](#what-usage-reads-from-your-agents)
   before it reads what your agents did outside Whaleshark, and the numbers go only to your own apps.
-- Whaleshark collects no usage statistics and sends no crash reports.
+- Whaleshark collects no usage statistics and sends no crash reports. When the phone app closes by itself,
+  the phone keeps [the reason](when-something-does-not-work.md#when-the-phone-app-closed-by-itself) for
+  seven days, for you alone. Only the last one is kept.
 - Each computer keeps [a record of what happened](#the-record-of-what-happened) for itself.
 - Dictation with **A model on a computer** turns speech into text on the computer you choose. The
   sound goes no further.

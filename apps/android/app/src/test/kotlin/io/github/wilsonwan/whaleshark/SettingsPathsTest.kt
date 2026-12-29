@@ -108,4 +108,27 @@ class SettingsPathsTest : ComputersFixture() {
         systemBack()
         awaitTag("about")
     }
+
+    @Test
+    fun whyTheAppClosedIsFoundAndReturnsToDiagnostics() {
+        closedByItself(app)
+        tap("side-sheet-open")
+        tap("settings-open")
+        tap("settings-search-open")
+        for (word in listOf("crash", "closed")) {
+            tag("settings-search").performTextReplacement(word)
+            tag("settings-diagnostics").assertExists()
+        }
+        tap("settings-diagnostics")
+        tag("diagnostics-closing").performScrollTo().performClick()
+        awaitTag("closing")
+        tag("closing-problem").performScrollTo().performClick()
+        awaitTag("report")
+        systemBack()
+        awaitTag("closing")
+        systemBack()
+        awaitTag("diagnostics")
+        systemBack()
+        awaitTag("settings-search")
+    }
 }
