@@ -1,15 +1,27 @@
 import { callFailure } from "./test-support.ts";
 import { bestEffort } from "./best-effort.ts";
 import { spawnSync } from "node:child_process";
-import { closeSync, constants, mkdirSync, openSync, statSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  mkdirSync,
+  openSync,
+  renameSync,
+  statSync,
+  symlinkSync,
+} from "node:fs";
 import { join } from "node:path";
 import { errorCode } from "@whaleshark/protocol";
 import { beforeAll, describe, expect, test, vi } from "vite-plus/test";
+import { databaseFileName } from "./database.ts";
+import { privateFileServer } from "./files-private-test-support.ts";
 import { commitAll, initRepository, testGitEnvironment, write } from "./git-test-support.ts";
+import { privateRoot } from "./private-folders.ts";
 import {
   pingDuringReads,
   addProject,
   connect,
+  dataDir,
   folder,
   home,
   refusal,
@@ -38,6 +50,100 @@ const read = (client: ProtocolClient, target: Target, path: string, offset?: num
 
 const projectAt = async (client: ProtocolClient, path: string) =>
   (await client.client.call("projects.add", { path })).project.id;
+
+describe("files.list and files.read in private folders", () => {
+  useSessionServers();
+
+  const outside = (request: Promise<unknown>) =>
+    expect(request).rejects.toMatchObject({ code: errorCode.outsideFolder });
+
+  test("lists and reads a nested file before and after loading the stored project", async () => {
+    const server = await privateFileServer();
+    const { project, session, path } = await server.start();
+    write(path, "docs/plan.md", "Friday");
+    const check = async () => {
+      for (const target of [{ project }, { session }]) {
+        expect(await server.call("files.list", { target })).toMatchObject({
+          path: "",
+          entries: [{ name: "docs", kind: "folder" }],
+        });
+        expect(await server.call("files.list", { target, path: "docs" })).toMatchObject({
+          path: "docs",
+          entries: [{ name: "plan.md", kind: "file", size: 6 }],
+        });
+        expect(await server.call("files.read", { target, path: "docs/plan.md" })).toMatchObject({
+          content: { kind: "text", text: "Friday" },
+        });
+      }
+    };
+    await check();
+    await server.restart();
+    await check();
+  });
+
+  test("refuses links to a neighbour, server data and ordinary outside files", async () => {
+    const server = await privateFileServer();
+    const { project, session, path } = await server.start();
+    const other = await server.start();
+    write(other.path, "other.txt", "Next door");
+    write(dataDir, "secrets/key", "Example");
+    write(folder, "outside.txt", "Outside");
+    symlinkSync(other.path, join(path, "next"));
+    symlinkSync(dataDir, join(path, "data"));
+    symlinkSync(join(dataDir, databaseFileName), join(path, "database"));
+    symlinkSync(folder, join(path, "away"));
+    for (const target of [{ project }, { session }]) {
+      for (const path of ["next", "data", "away"])
+        await outside(server.call("files.list", { target, path }));
+      for (const path of ["next/other.txt", "database", "data/secrets/key", "away/outside.txt"])
+        await outside(server.call("files.read", { target, path }));
+    }
+  });
+
+  test.each(["private", "ordinary"])(
+    "refuses a private root replaced by a link to another %s folder",
+    async (kind) => {
+      const server = await privateFileServer();
+      const { project, session, path } = await server.start();
+      const destination = kind === "private" ? (await server.start()).path : folder;
+      write(destination, "plan.md", "Outside");
+      renameSync(path, path + "-saved");
+      symlinkSync(destination, path);
+      for (const target of [{ project }, { session }]) {
+        await outside(server.call("files.list", { target }));
+        await outside(server.call("files.read", { target, path: "plan.md" }));
+      }
+    },
+  );
+
+  test("even the exact private path gives no access to an ordinary project", async () => {
+    const server = await privateFileServer();
+    const { project } = await server.call("projects.add", { path: folder });
+    const { session } = await server.call("sessions.start", { project: project.id, agent: "test" });
+    const path = join(privateRoot(dataDir), project.id);
+    write(path, "plan.md", "No owner");
+    renameSync(folder, folder + "-saved");
+    symlinkSync(path, folder);
+    for (const target of [{ project: project.id }, { session: session.id }]) {
+      await outside(server.call("files.list", { target }));
+      await outside(server.call("files.read", { target, path: "plan.md" }));
+    }
+  });
+
+  test("an enclosing project still omits the data folder and its private files", async () => {
+    const server = await privateFileServer();
+    const { path } = await server.start();
+    write(path, "plan.md", "Private");
+    write(root, "plan.md", "Public");
+    const { project } = await server.call("projects.add", { path: root });
+    const target = { project: project.id };
+    const { entries } = await server.call("files.list", { target });
+    expect(entries.map((entry) => entry.name)).not.toContain("data");
+    const found = await server.call("files.find", { target, query: "plan" });
+    expect(found.paths).toEqual(["plan.md"]);
+    await outside(server.call("files.list", { target, path: "data" }));
+  });
+});
 
 describe("files.list and files.read on the server", () => {
   useSessionServers("all");

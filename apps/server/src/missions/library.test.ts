@@ -25,11 +25,20 @@ import {
 import { describe, expect, onTestFinished, test } from "vite-plus/test";
 import { refuseWhenFull, roomFrom } from "../full-disk.ts";
 import { MethodError } from "../method-error.ts";
+import { privateRoot } from "../private-folders.ts";
 import { memoryDatabase, setupConnection } from "../test-connection.ts";
 import { announceMs, describeFile, libraryLimits, type LibraryOptions } from "./library.ts";
 import { LibraryStore } from "./library-store.ts";
 import { newId } from "./store.ts";
-import { addParts, begin, launchPart, settle, setup, type Harness } from "./test-missions.ts";
+import {
+  addParts,
+  agent,
+  begin,
+  launchPart,
+  settle,
+  setup,
+  type Harness,
+} from "./test-missions.ts";
 
 const png = Buffer.concat([
   Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
@@ -883,6 +892,37 @@ describe("the tool of the agents", () => {
     files: { path: string; by: string; type: string | null; pinned?: boolean; added: string }[];
     next: number | null;
   }
+
+  test("copies a file from a name-only project and refuses a link outside it", async () => {
+    const l = openLibrary();
+    const { h, dataDir } = l;
+    const { mission } = await h.ask("missions.create", {
+      title: "The garden",
+      icon: "",
+      coordinator: agent,
+      worker: agent,
+    });
+    const session = mission.session!;
+    const folder = join(privateRoot(dataDir), mission.folders[0]!);
+    mkdirSync(join(folder, "docs"));
+    const from = "docs/plan.md";
+    writeFileSync(join(folder, from), "Plant peas");
+    expect(await use(h, { action: "add", from }, session)).toEqual({
+      path: "plan.md",
+      replaced: false,
+    });
+    writeFileSync(join(folder, from), "Plant beans");
+    const [copy] = await l.list(mission.id);
+    expect(await l.read(mission.id, copy!.id)).toBe("Plant peas");
+
+    l.write("outside.md", "Outside");
+    symlinkSync(join(l.folder, "outside.md"), join(folder, "outside.md"));
+    const result = await h.call("mission_file", { action: "add", from: "outside.md" }, session);
+    expect(result).toMatchObject({
+      error: expect.stringMatching(/^outside_folder: .*into your folder first/),
+    });
+    expect(await l.paths(mission.id)).toEqual(["plan.md"]);
+  });
 
   test("works for the coordinator, a thread and its subagent, and nowhere else", async () => {
     const l = await withThread();
