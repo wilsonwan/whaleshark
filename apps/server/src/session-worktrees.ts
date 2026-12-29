@@ -49,6 +49,33 @@ interface AskedName {
 type StartParams = ParsedParams<"sessions.start">;
 type WantedWorktree = NonNullable<StartParams["worktree"]>;
 
+/** The fingerprints given with the latest 100 checks, each for one session and for 10 minutes. */
+export class KeptFingerprints {
+  #clock: SessionClock;
+  #kept: { fingerprint: string; session: string; at: number }[] = [];
+
+  constructor(clock: SessionClock) {
+    this.#clock = clock;
+  }
+
+  keep(fingerprint: string, session: string): void {
+    this.#kept.push({ fingerprint, session, at: this.#clock.now() });
+    if (this.#kept.length > maxKeptFingerprints) this.#kept.shift();
+  }
+
+  /** Fails with `invalid_params` for a fingerprint that is not kept for the session. */
+  require(fingerprint: string, session: string): void {
+    const now = this.#clock.now();
+    const found = this.#kept.some(
+      (kept) =>
+        kept.fingerprint === fingerprint &&
+        kept.session === session &&
+        now - kept.at <= fingerprintKeptMs,
+    );
+    if (!found) throw new MethodError(errorCode.invalidParams, uncheckedRemovalMessage);
+  }
+}
+
 /**
  * At most 4 starts with a worktree run at once, waiting for their repository's turn included. A
  * removal takes a fingerprint that `worktrees.check` gave for the same session within the last 10
@@ -59,11 +86,12 @@ export class SessionWorktrees {
   #store: SessionStore;
   #starting = new Set<string>();
   #rolledBack: Promise<unknown> = Promise.resolve();
-  #fingerprints: { fingerprint: string; session: string; at: number }[] = [];
+  #fingerprints: KeptFingerprints;
 
   constructor(options: SessionWorktreesOptions) {
     this.#options = options;
     this.#store = new SessionStore(options.db);
+    this.#fingerprints = new KeptFingerprints(options.clock);
   }
 
   /**
@@ -157,27 +185,20 @@ export class SessionWorktrees {
   async check(params: ParsedParams<"worktrees.check">): Promise<Result<"worktrees.check">> {
     const { project, worktree } = this.#options.sessions.worktreeOf(params.session, "refused");
     const check = await this.#options.worktrees.check(project, worktree);
-    this.#keep(check.fingerprint, params.session);
+    this.#fingerprints.keep(check.fingerprint, params.session);
     return check;
   }
 
   async remove(params: ParsedParams<"worktrees.remove">): Promise<Result<"worktrees.remove">> {
     const { session, fingerprint } = params;
     const { worktree } = this.#options.sessions.worktreeOf(session, "refused");
-    const now = this.#options.clock.now();
-    const checked = this.#fingerprints.some(
-      (kept) =>
-        kept.fingerprint === fingerprint &&
-        kept.session === session &&
-        now - kept.at <= fingerprintKeptMs,
-    );
-    if (!checked) throw new MethodError(errorCode.invalidParams, uncheckedRemovalMessage);
+    this.#fingerprints.require(fingerprint, session);
     const result = await this.removeChecked(session, worktree.id, {
       fingerprint,
       deleteUnpushed: params.deleteUnpushedBranch ?? false,
     });
     if (!result.removed) {
-      this.#keep(result.check.fingerprint, session);
+      this.#fingerprints.keep(result.check.fingerprint, session);
       return { removed: false, check: result.check };
     }
     return { removed: true, ...(result.folderLeft && { folderLeft: true }) };
@@ -328,10 +349,5 @@ export class SessionWorktrees {
       this.#options.fail(error);
       return false;
     }
-  }
-
-  #keep(fingerprint: string, session: string): void {
-    this.#fingerprints.push({ fingerprint, session, at: this.#options.clock.now() });
-    if (this.#fingerprints.length > maxKeptFingerprints) this.#fingerprints.shift();
   }
 }

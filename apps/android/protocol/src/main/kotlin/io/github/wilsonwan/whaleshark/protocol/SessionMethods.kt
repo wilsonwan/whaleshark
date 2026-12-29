@@ -292,20 +292,28 @@ object SessionMethods {
     val keep = SessionMethod("sessions.keep") { Unit }
     val privateFiles =
         SessionMethod("sessions.privateFiles") {
-            if ("folder" !in it.json) null
-            else
-                with(it.fields("folder")) {
-                    PrivateFiles(
-                        text("path", Limits.MAX_PATH_LENGTH),
-                        if ("bytes" in json) count("bytes") else null,
-                        boolean("shared"),
-                    )
-                }
+            DeletionCheck(
+                if ("folder" !in it.json) null
+                else
+                    with(it.fields("folder")) {
+                        PrivateFiles(
+                            text("path", Limits.MAX_PATH_LENGTH),
+                            if ("bytes" in json) count("bytes") else null,
+                            boolean("shared"),
+                        )
+                    },
+                if ("worktree" in it.json) readDeletedWorktree(it.fields("worktree")) else null,
+            )
         }
     val delete =
         SessionMethod("sessions.delete") {
             DeleteResult(
-                if ("keptPath" in it.json) it.text("keptPath", Limits.MAX_PATH_LENGTH) else null
+                if ("keptPath" in it.json) it.text("keptPath", Limits.MAX_PATH_LENGTH) else null,
+                if ("keptWorktree" !in it.json) null
+                else
+                    with(it.fields("keptWorktree")) {
+                        LeftWorktree(text("folder", Limits.MAX_PATH_LENGTH), keptReason())
+                    },
             )
         }
     val archive = SessionMethod("sessions.archive") { Unit }

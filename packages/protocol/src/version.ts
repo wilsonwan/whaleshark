@@ -75,6 +75,7 @@ import { sharedProjectsFeature, folderPinsFeature } from "./shared-projects.ts";
 import {
   deleteSessionFeature,
   privateFilesFeature,
+  deleteSessionWorktreeFeature,
   keepRunsFeature,
   startAnewFeature,
   checkedSessionActionsFeature,
@@ -282,6 +283,7 @@ export const supportedFeatures: readonly string[] = [
   suggestNameFeature,
   deleteSessionFeature,
   privateFilesFeature,
+  deleteSessionWorktreeFeature,
   sessionMoveFeature,
   moveHistoryFeature,
   moveSettingsFeature,
@@ -462,6 +464,8 @@ export const androidAppName = "whaleshark-android";
  * `session-move-history`: it can compare Git histories for a manually selected project.
  * `session-move`: it can send and receive sessions over a computer link.
  * `delete-session-files`: apps can check the size of a private folder and ask to delete its files.
+ * `delete-session-worktree`: apps can ask what becomes of a session's worktree when the session is
+ * deleted, and have it removed too.
  * `delete-session`: `sessions.delete` removes one archived session for good.
  * `keep-runs`: `sessions.keep` puts a session that a run started among the sessions of the person.
  * `missions`: it keeps streams of work with a coordinator, with the `missions.*` methods and the
@@ -647,6 +651,7 @@ export const serverFeatures: readonly string[] = [
   moveSettingsFeature,
   deleteSessionFeature,
   privateFilesFeature,
+  deleteSessionWorktreeFeature,
   missionsFeature,
   missionEditsFeature,
   missionLooksFeature,

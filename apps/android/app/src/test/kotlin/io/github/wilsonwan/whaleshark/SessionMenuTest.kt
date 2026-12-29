@@ -229,6 +229,206 @@ class SessionMenuTest : ShellFixture() {
         text("No archived sessions.").assertExists()
     }
 
+    private val tree = "/work/worktrees/api/fix-login"
+    private val print = "a".repeat(64)
+
+    private fun worktree(state: String, more: JsonObjectBuilder.() -> Unit = {}) = buildJsonObject {
+        put("folder", tree)
+        put("branch", "ws/fix-login")
+        put("state", state)
+        more()
+    }
+
+    private fun removable(commits: Int = 0) =
+        worktree("removable") {
+            put("commits", commits)
+            put("fingerprint", print)
+        }
+
+    private suspend fun TestScope.askToDelete(
+        worktree: JsonObject?,
+        features: List<String> =
+            listOf("delete-session", "delete-session-files", "delete-session-worktree"),
+    ): FakeMachine {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.features = features
+        fake.deletedWorktree = worktree
+        if (worktree == null) fake.answers("sessions.privateFiles") { JsonObject(emptyMap()) }
+        openList(fake)
+        more("s1")
+        choose("Archive")
+        tap("side-sheet-open")
+        tag("manage-archives").performScrollTo().performClick()
+        flush()
+        more("s1")
+        choose("Delete")
+        flush()
+        return fake
+    }
+
+    private fun saysWhatBecomesOf(worktree: JsonObject, words: String) = runTest {
+        val fake = askToDelete(worktree)
+        text("Worktree on the branch ws/fix-login").assertExists()
+        text(tree).assertExists()
+        text(words).assertExists()
+        compose.onNodeWithText("Files in the folder stay", substring = true).assertDoesNotExist()
+        if (worktree["fingerprint"] == null) tag("remove-worktree").assertDoesNotExist()
+        else tag("remove-worktree").assertIsOff()
+        tag("confirm-delete").performScrollTo().performClick()
+        flush()
+        assertEquals(
+            listOf(buildJsonObject { put("session", "s1") }),
+            fake.params("sessions.delete"),
+        )
+        text("No archived sessions.").assertExists()
+        tag("dismiss-kept").assertDoesNotExist()
+    }
+
+    @Test
+    fun untouchedWorktree() =
+        saysWhatBecomesOf(
+            removable(),
+            "The worktree stays unless you remove it too. Nothing in it is changed, and its commits are also elsewhere.",
+        )
+
+    @Test
+    fun worktreeWithACommit() =
+        saysWhatBecomesOf(
+            removable(1),
+            "The worktree stays unless you remove it too. Nothing in it is changed. 1 commit is only on this branch, so the branch stays.",
+        )
+
+    @Test
+    fun worktreeWithTheMostCommits() =
+        saysWhatBecomesOf(
+            removable(1000),
+            "The worktree stays unless you remove it too. Nothing in it is changed. 1,000 or more commits are only on this branch, so the branch stays.",
+        )
+
+    @Test
+    fun worktreeWithAChange() =
+        saysWhatBecomesOf(
+            worktree("changes") {
+                put("files", 1)
+                put("commits", 0)
+            },
+            "1 file in the worktree has changes that are nowhere else, so the worktree stays.",
+        )
+
+    @Test
+    fun worktreeWithChangesAndCommits() =
+        saysWhatBecomesOf(
+            worktree("changes") {
+                put("files", 1200)
+                put("commits", 2)
+            },
+            "1,200 files in the worktree have changes that are nowhere else, so the worktree stays. 2 commits are also only there.",
+        )
+
+    @Test
+    fun sharedWorktree() =
+        saysWhatBecomesOf(
+            worktree("shared"),
+            "Another session uses this worktree, so it stays.",
+        )
+
+    @Test
+    fun missingWorktree() =
+        saysWhatBecomesOf(
+            worktree("missing"),
+            "The worktree’s folder is already gone. Nothing is removed from the disk.",
+        )
+
+    @Test
+    fun keptWorktree() =
+        saysWhatBecomesOf(
+            worktree("kept") { put("message", "Git has the worktree locked.") },
+            "The worktree stays. Git has the worktree locked.",
+        )
+
+    @Test
+    fun worktreeInAnUnknownState() =
+        saysWhatBecomesOf(
+            worktree("asleep") { put("message", "Something new.") },
+            "The worktree stays.",
+        )
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp", fontScale = 2f)
+    fun removesTheWorktreeOnlyWhenTicked() = runTest {
+        val fake = askToDelete(removable())
+        fake.keptWorktree = buildJsonObject {
+            put("folder", tree)
+            put("message", "The worktree has uncommitted changes.")
+        }
+        val row = tag("remove-worktree").performScrollTo()
+        row.assertIsOff()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
+            .assertHeightIsAtLeast(48.dp)
+            .assertTextContains("such as installed packages", substring = true)
+            .performClick()
+            .assertIsOn()
+        tag("cancel-delete").performScrollTo().performClick()
+        choose("Delete")
+        flush()
+        tag("remove-worktree").performScrollTo().assertIsOff().performClick()
+        val held = fake.hold("sessions.delete")
+        tag("confirm-delete").performScrollTo().assertIsDisplayed().performClick()
+        flush()
+        text("No archived sessions.").assertExists()
+        tag("dismiss-kept").assertDoesNotExist()
+        held.complete(Unit)
+        flush()
+        assertEquals(
+            listOf(
+                buildJsonObject {
+                    put("session", "s1")
+                    put("removeWorktree", print)
+                }
+            ),
+            fake.params("sessions.delete"),
+        )
+        text(
+                "The session was deleted, but its worktree is still at $tree. The worktree has uncommitted changes."
+            )
+            .assertExists()
+    }
+
+    @Test
+    fun anOldCheckOfTheWorktreeIsMadeAgain() = runTest {
+        val fake = askToDelete(removable())
+        tap("remove-worktree")
+        fake.failNext(
+            "sessions.delete",
+            "invalid_params",
+            "Check the worktree again before removing it",
+        )
+        tap("confirm-delete")
+        flush()
+        compose
+            .onNodeWithText("Check the worktree again before removing it", substring = true)
+            .assertExists()
+        assertEquals(1, fake.params("sessions.delete").size)
+        more("s1")
+        choose("Delete")
+        flush()
+        tag("remove-worktree").assertIsOff()
+        assertEquals(2, fake.params("sessions.privateFiles").size)
+    }
+
+    @Test fun withoutAWorktree() = asksAsBefore(listOf("delete-session-worktree"))
+
+    @Test fun onAnOlderServer() = asksAsBefore(emptyList())
+
+    private fun asksAsBefore(newer: List<String>) = runTest {
+        askToDelete(null, listOf("delete-session", "delete-session-files") + newer)
+        compose
+            .onNodeWithText("This cannot be undone. Files in the folder stay.", substring = true)
+            .assertExists()
+        tag("remove-worktree").assertDoesNotExist()
+    }
+
     @Test
     fun bothEntrancesPinReadSnoozeWakeAndNeedsYou() = runTest {
         val fake = openList()

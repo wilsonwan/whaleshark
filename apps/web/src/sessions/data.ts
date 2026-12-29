@@ -597,7 +597,12 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   stopMove: (session: string) => Promise<Outcome<void>>;
   reclaimMove: (session: string) => Promise<Outcome<void>>;
   privateFiles: (id: string) => Promise<Outcome<Result<"sessions.privateFiles">>>;
-  deleteSession: (id: string, deleteFiles?: true) => Promise<Outcome<Result<"sessions.delete">>>;
+  /** `removeWorktree` is the fingerprint that `privateFiles` gave for the session's worktree. */
+  deleteSession: (
+    id: string,
+    deleteFiles?: true,
+    removeWorktree?: string,
+  ) => Promise<Outcome<Result<"sessions.delete">>>;
   unarchive: (id: string) => Promise<Outcome<void>>;
   /** With an expected revision, clears only that mark on servers with checked-reads. */
   markRead: (id: string, expected?: number) => Promise<Outcome<void>>;

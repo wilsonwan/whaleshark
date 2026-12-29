@@ -25,6 +25,7 @@ import {
   suggestNameFeature,
   deleteSessionFeature,
   privateFilesFeature,
+  deleteSessionWorktreeFeature,
   sayInsteadFeature,
   usageChoiceFeature,
 } from "@whaleshark/protocol";
@@ -95,6 +96,7 @@ function sampleConnection(id: string, name: string): MachineState {
       suggestNameFeature,
       deleteSessionFeature,
       privateFilesFeature,
+      deleteSessionWorktreeFeature,
       sessionMoveFeature,
       moveHistoryFeature,
       moveSettingsFeature,

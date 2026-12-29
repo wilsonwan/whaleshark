@@ -153,6 +153,7 @@ describe("compatibility", () => {
       "session-move-settings",
       "delete-session",
       "delete-session-files",
+      "delete-session-worktree",
       "missions",
       "mission-edits",
       "mission-looks",
