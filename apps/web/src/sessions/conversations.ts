@@ -1,5 +1,6 @@
 import { createContext, useLayoutEffect } from "react";
 import { currentView, getHistory, samePage, subscribeHistory, workingView } from "../history";
+import { isTaken } from "./one-place";
 
 interface Conversation {
   session: string;
@@ -17,7 +18,7 @@ const listeners = new Set<() => void>();
 function currentInProject() {
   const visible = [...drawn].filter((conversation) => conversation.visible);
   const latest = used.findLast((id) => visible.some(({ session }) => session === id));
-  return latest ?? visible.find(({ coordinates }) => coordinates)?.session;
+  return latest ?? visible.find((one) => one.coordinates || isTaken(one.session))?.session;
 }
 
 /** The session of the conversation that a command acts on, also while the source does not list it. */

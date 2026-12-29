@@ -2,7 +2,7 @@ import type { MissionLibraryEntry } from "@whaleshark/protocol";
 import { FileText, MessageSquare, PanelRightClose, PanelRightOpen } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
-import { cancelRecordingInFront } from "../composer";
+import { cancelRecordingIn } from "../composer";
 import { type MissionPlace, subscribeHistory } from "../history";
 import { subscribeWayToProject, useFullScreenDialog, useLayout } from "../layout";
 import {
@@ -104,7 +104,7 @@ const seenRowOrToggle = (row: HTMLElement | null) =>
 
 function closeOnlyWhatIsInFront(event: KeyboardEvent) {
   if (event.key !== "Escape") return;
-  if (!event.defaultPrevented && !cancelRecordingInFront()) return;
+  if (!event.defaultPrevented && !cancelRecordingIn(event.currentTarget)) return;
   event.preventDefault();
   event.stopPropagation();
 }

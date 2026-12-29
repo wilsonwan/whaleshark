@@ -1,6 +1,8 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
-import { showOpenThread, type MockFile, type Session } from "../sessions";
+import { commandById, runCommand } from "../commands";
+import { sessionDraft } from "../composer";
+import { currentConversationId, showOpenThread, type MockFile, type Session } from "../sessions";
 import type { Microphone } from "../dictation";
 import { isSessionVisible } from "../notifications";
 import { ownRequestCard } from "../requests";
@@ -16,6 +18,7 @@ import {
 import { useFastClock } from "../test/fast-clock";
 import { friends, missionId, ruleChangeId } from "../test/missions";
 import { createMockSource } from "../test/sessions";
+import { agentItem } from "../test/timeline";
 
 beforeEach(useFastClock);
 
@@ -117,6 +120,21 @@ const focused = () => document.activeElement;
 const visible = (id: string) => isSessionVisible(`local/${id}`);
 const sessionOf = (element: Element) =>
   element.closest<HTMLElement>("[data-conversation]")?.dataset.conversation;
+
+const listening = { name: /^Listening with / };
+async function openDictating() {
+  const stopped = vi.fn(async () => {});
+  const start = vi.fn<Microphone["start"]>(async () => stopped);
+  const dictation = createMockDictationSource({
+    ticker: () => () => {},
+    microphone: { start, inputs: async () => [], watchInputs: () => () => {} },
+  });
+  const app = await open({ dictation });
+  await app.user.click(await chatOnPage());
+  await app.user.keyboard("{Control>}{Shift>}d{/Shift}{/Control}");
+  await screen.findByRole("img", listening);
+  return { ...app, stopped };
+}
 
 async function look(user: User, name: string) {
   await user.click(row(name));
@@ -276,19 +294,10 @@ describe("one conversation, one place", () => {
     await waitFor(() => expect(ownRequestCard("windows")).toBeNull());
   });
 
-  test("a dictation goes on in the box that shows", async () => {
-    const stopped = vi.fn(async () => {});
-    const start = vi.fn<Microphone["start"]>(async () => stopped);
-    const dictation = createMockDictationSource({
-      ticker: () => () => {},
-      microphone: { start, inputs: async () => [], watchInputs: () => () => {} },
-    });
-    const { user } = await open({ dictation });
-    await user.click(await chatOnPage());
-    await user.keyboard("{Control>}{Shift>}d{/Shift}{/Control}");
-    await screen.findByRole("img", { name: /^Listening with / });
+  test("a dictation goes on in the box that shows, where Escape cancels it first", async () => {
+    const { user, stopped } = await openDictating();
     await look(user, "mine.txt");
-    const listens = await within(conversation()).findByRole("img", { name: /^Listening with / });
+    const listens = await within(conversation()).findByRole("img", listening);
     expect(sessionOf(listens)).toBe("chat");
     expect(stopped).not.toHaveBeenCalled();
     await user.keyboard("{Escape}");
@@ -296,6 +305,55 @@ describe("one conversation, one place", () => {
     expect(dialog()).toBeTruthy();
     await user.keyboard("{Escape}");
     await isClosed();
+  });
+
+  test.each([
+    ["the thread beside the file", false],
+    ["the chat hidden", true],
+  ])("with %s, Escape leaves a dictation behind the window alone", async (_, hidesChat) => {
+    localStorage.setItem(keptUnder, JSON.stringify({ hidesChat }));
+    const { user, stopped } = await openDictating();
+    await look(user, "cups.html");
+    if (!hidesChat) await box();
+    await user.keyboard("{Escape}");
+    await isClosed();
+    expect(sessionOf(screen.getByRole("img", listening))).toBe("chat");
+    expect(stopped).not.toHaveBeenCalled();
+  });
+
+  test("commands act on the one in the window before the person uses it", async () => {
+    const { user } = await open();
+    await look(user, "cups.html");
+    await box();
+    expect(currentConversationId()).toBe("pairing");
+    const model = commandById("composer.model");
+    expect(model.available()).toBe(true);
+    await act(async () => void runCommand(model));
+    const opener = () => document.querySelector('[aria-haspopup="dialog"][aria-expanded="true"]');
+    await waitFor(() => expect(sessionOf(opener()!)).toBe("pairing"));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(opener()).toBeNull());
+    await press(user, "Hide the chat");
+    expect(currentConversationId()).toBeNull();
+    await user.keyboard("{Escape}");
+    await isClosed();
+    await waitFor(() => expect(currentConversationId()).toBe("chat"));
+  });
+
+  test("files that are dropped on it are attached there", async () => {
+    const { user, source } = await open();
+    await look(user, "cups.html");
+    await box();
+    const files = [new File(["hello"], "notes.txt", { type: "text/plain" })];
+    fireEvent.drop(within(conversation()).getByLabelText("Conversation"), {
+      dataTransfer: { types: ["Files"], files },
+    });
+    const names = (id: string) =>
+      sessionDraft(source, id)
+        .read()
+        .chips.map((chip) => chip.file.name);
+    await waitFor(() => expect(names("pairing")).toEqual(["notes.txt"]));
+    expect(names("chat")).toEqual([]);
   });
 
   test("counts as visible in the window, and not behind it", async () => {
@@ -464,6 +522,22 @@ describe("keys and leaving", () => {
     expect(currentView(getHistory())).toEqual({ ...list, thread: idOf("invite") });
     await waitFor(() => expect(focused()).toBe(screen.getByLabelText("Reply in the thread")));
     expect(sessionOf(focused()!)).toBe("invite");
+  });
+
+  test("a link to another project in the conversation closes it and opens that one", async () => {
+    const other = idOf("other");
+    const { sample, mission } = friends();
+    sample.timelines!.chat = [agentItem(1, `See whaleshark://project/${other}.`)];
+    const second = { mission: { ...mission.mission, id: other, title: "Second", session: null } };
+    const source = createMockSource(sample, {
+      missions: [{ ...mission, library: files }, second],
+    });
+    const { user } = await open({ source });
+    await look(user, "mine.txt");
+    await box("Message");
+    await user.click(await within(conversation()).findByRole("button", { name: "Second" }));
+    await isClosed();
+    expect(currentView(getHistory())).toEqual({ ...list, id: other });
   });
 
   test("the thread that is open already behind Context closes it too", async () => {
