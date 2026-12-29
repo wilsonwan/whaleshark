@@ -179,6 +179,7 @@ import { filesLine, requestFiles } from "./files-together.ts";
 import { askWords, ownApproval, startApproval, type RequestContext } from "./request-words.ts";
 import { placedBefore, RemovedEntries } from "./removed-entries.ts";
 import { LineFeed, RestingLines } from "./session-line.ts";
+import { pathShortener } from "./short-paths.ts";
 import {
   holdText,
   requestText,
@@ -832,6 +833,7 @@ export class Sessions implements ToolSessions {
 
   #options: SessionsOptions;
   #store: SessionStore;
+  #shortenPaths: (text: string) => string;
   #restingLines: RestingLines;
   #titles: TitleQueue;
   readonly #writers: TextWriters;
@@ -894,7 +896,8 @@ export class Sessions implements ToolSessions {
     this.#points = new PointStore(options.db);
     this.#cutOff = new CutOffStore(options.db);
     this.#starterTurns = new StarterTurns(options.db);
-    this.#restingLines = new RestingLines(options.db);
+    this.#shortenPaths = pathShortener(options.pages.dataDir);
+    this.#restingLines = new RestingLines(options.db, this.#shortenPaths);
     this.#clock = options.clock ?? systemSessionClock;
     this.#continues = new ContinueTimer(
       options.db,
@@ -6197,6 +6200,7 @@ export class Sessions implements ToolSessions {
           return this.#drop(live, "a subagent from an agent that reports none");
         if (!turn && !(subagent && event.type === "item-changed"))
           return this.#drop(live, "an item event while no turn runs");
+        if (event.type === "item-added" && event.noAnswer && turn?.beganWithNews) return;
         const { timeline } = live;
         let reason: string | undefined;
         if (typeof event.key !== "string") reason = "an item event with no key";
@@ -7695,6 +7699,7 @@ export class Sessions implements ToolSessions {
       preparing: input.kind !== "own",
       compact: input.kind === "compact",
       own: input.kind === "own",
+      beganWithNews: input.kind === "message" && input.automatic === "mission" && !input.begins,
       firstChildTurn: !!starting,
       requests: new Map(),
       requestKeys: new Set(),
@@ -7719,7 +7724,7 @@ export class Sessions implements ToolSessions {
         cause: causeOf(input),
       }),
       step: new StepText(input.kind === "compact" ? compactingText : startedText, (text, options) =>
-        live.secrets.scrub(text, options),
+        this.#shortenPaths(live.secrets.scrub(text, options)),
       ),
     };
     if (input.kind === "message") {
@@ -8646,7 +8651,10 @@ export class Sessions implements ToolSessions {
     }
     live.restingLine = undefined;
     if (oldest) return filesLine(open) ?? { kind: "request", text: oldest.line };
-    return { kind: "step", text: turn?.step.text ?? holdText(hold?.reason) };
+    return {
+      kind: "step",
+      text: turn?.step.text ?? holdText(this.#shortenPaths(hold?.reason ?? "")),
+    };
   }
 
   #showLine(live: Live): void {

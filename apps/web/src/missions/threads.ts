@@ -246,6 +246,11 @@ function requestLine(session: Session) {
 export const reasonOf = (part: MissionPart | undefined) =>
   part?.note || firstLine(part?.detail ?? "");
 
+const restingStates: ReadonlySet<ThreadState> = new Set(["review", "landing", "idle"]);
+
+const isStopped = (state: ThreadState, session: Session | undefined) =>
+  session?.state === "stopped" && restingStates.has(state);
+
 function lineOf(state: ThreadState, facts: Facts, about = "") {
   const { part, session, members, asked, isCutOff } = facts;
   if (state === "resolved" || state === "archived") return "";
@@ -257,6 +262,7 @@ function lineOf(state: ThreadState, facts: Facts, about = "") {
   return (
     asked[0]?.text ||
     (isCutOff && !(session && failed(session)) && "Stopped by the pause") ||
+    (isStopped(state, session) && "Stopped") ||
     (session && wordsOf(session)?.text) ||
     part?.note ||
     (pull && `Pull request #${pull.number}`) ||
@@ -289,8 +295,6 @@ function sinceOf(state: ThreadState, facts: Facts, active: number): number | nul
       return active;
   }
 }
-
-const restingStates: ReadonlySet<ThreadState> = new Set(["review", "landing", "idle"]);
 
 const knownState = (state: string): ThreadState =>
   threadStates.find((known) => known === state) ?? "idle";
@@ -365,7 +369,7 @@ export function threadsOf(given: GivenThreads, before: readonly Thread[] = []): 
       session: opens,
       line: lineOf(state, facts, own?.about),
       failed: state !== "archived" && session !== undefined && failed(session),
-      stopped: session?.state === "stopped" && restingStates.has(state),
+      stopped: isStopped(state, session),
       looks: state === "review" && !openPull(part),
       unread: session?.unread ?? false,
       pinned: state !== "archived" && session !== undefined && session.pinnedAt !== null,

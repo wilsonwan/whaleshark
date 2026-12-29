@@ -313,12 +313,53 @@ test("a row says that the pause cut its session off, after a question or a failu
   const stopped = own({ state: "stopped", ...said });
   expect(line({ parts, sessions: [stopped] })).toBe("Stopped by the pause");
   expect(line({ parts, sessions: [own(said)] })).toBe("Stopped by the pause");
-  expect(line({ parts, sessions: [stopped], cutOff: ["chat"] })).toBe("Half of it");
+  expect(line({ parts, sessions: [stopped], cutOff: ["chat"] })).toBe("Stopped");
   expect(line({ sessions: [stopped], asks: [ask()] })).toBe("Which colour?");
   expect(line({ sessions: [needing("s", "approval", 1, inPart())] })).toBe("Approval");
   const failure = own({ state: "error", line: { kind: "answer", text: "No room left" } });
   expect(line({ sessions: [failure] })).toBe("No room left");
   expect(line({ parts: { state: "done" }, sessions: [stopped] })).toBe("");
+});
+
+test("a row says that the person stopped its session before anything else that it said", () => {
+  const line = (one: Case) => threadIn(one).line;
+  const said = { line: { kind: "answer", text: "Half of it" } } as const;
+  const stopped = own({ state: "stopped", ...said });
+  const parts = { note: "Testing", ...pull("open") };
+  expect(line({ sessions: [stopped] })).toBe("Stopped");
+  expect(line({ parts, sessions: [stopped] })).toBe("Stopped");
+  expect(line({ sessions: [own({ state: "stopped", ...said, ...landing() })] })).toBe("Stopped");
+  expect(line({ parts, sessions: [stopped], asks: [ask()] })).toBe("Which colour?");
+  expect(line({ sessions: [stopped, needing("child", "approval", 1, inPart())] })).toBe("Approval");
+  expect(line({ parts, sessions: [stopped], cutOff: ["s"] })).toBe("Stopped by the pause");
+  expect(line({ sessions: [stopped, child({ state: "working" })] })).toBe("Half of it");
+  expect(line({ parts: { state: "done" }, sessions: [stopped] })).toBe("");
+  const goesOn = own({ state: "working", line: { kind: "step", text: "Getting started" } });
+  expect(line({ parts, sessions: [goesOn] })).toBe("Getting started");
+});
+
+test("a thread that works before it has a session shows the note of its part", () => {
+  const named = new Map<string, NamedThread>([
+    [
+      "basket",
+      {
+        mission: "shop",
+        title: "Basket",
+        state: "working",
+        since: T0 - minute,
+        session: null,
+        about: "",
+        createdAt: T0 - minute,
+      },
+    ],
+  ]);
+  const parts = { session: null, note: "Getting started" };
+  expect(threadIn({ named, parts, sessions: [] })).toMatchObject({
+    state: "working",
+    session: null,
+    line: "Getting started",
+    since: T0 - minute,
+  });
 });
 
 test("the secret that a subagent asks for stays hidden", () => {

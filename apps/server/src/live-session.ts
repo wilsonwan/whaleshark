@@ -38,6 +38,7 @@ export type GivenInput =
       kind: "message";
       automatic?: "limit-reset" | "schedule" | "job-ended" | "watch" | "restart" | "mission";
       news?: NewsDelivery["news"];
+      begins?: NewsDelivery["begins"];
       watch?: WatchDelivery;
       automaticId?: string;
       accepted?: () => void;
@@ -137,6 +138,8 @@ export interface Turn {
   untaken?: GivenInput;
   /** The agent began it by itself. */
   own: boolean;
+  /** It began with news for a coordinator, which may well have nothing to say to it. */
+  beganWithNews: boolean;
   suggestion?: string;
   /** The last step that the agent's own check refused, until the agent goes on in another way. */
   refused?: ItemContent;

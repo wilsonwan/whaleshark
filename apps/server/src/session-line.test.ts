@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { ItemContent, SessionEntity, SessionLine } from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
@@ -183,6 +184,25 @@ describe("a session's line", () => {
       limit: { resetsAt: null },
     });
     expect(line(id)).toEqual({ kind: "answer", text: "Reached the usage limit" });
+  });
+
+  test("shows a path of the data folder by its last name, and whole in what is asked", async () => {
+    const { sessions, running, report, line, clock } = setup();
+    const id = await running();
+    const path = join(testPages.dataDir, "worktrees", "shop", "total.txt");
+    clock.advance(stepIntervalMs);
+    report(command("a", `cat ${path}`));
+    expect(line(id)).toEqual({ kind: "step", text: "Running cat total.txt" });
+    report(asks(`git add ${path}`));
+    expect(line(id)).toEqual({ kind: "request", text: `Run this command? git add ${path}` });
+    report({ type: "request-withdrawn", key: `git add ${path}` });
+    sessions.setHold(id, { reason: `Building ${path}`, until: clock.now() + 60_000 });
+    report(says("b", `Counted in \`${path}\`.`));
+    report(done);
+    clock.advance(stepIntervalMs);
+    expect(line(id)).toEqual({ kind: "step", text: "Building total.txt" });
+    sessions.setHold(id, undefined);
+    expect(line(id)).toEqual({ kind: "answer", text: "Counted in total.txt." });
   });
 
   test("a step changes at most every 2 seconds, and ends with the latest", async () => {

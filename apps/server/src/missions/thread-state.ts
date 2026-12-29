@@ -28,6 +28,8 @@ export interface ThreadFacts {
   dismissedAt: number | null;
   /** When it was started and there was no room. */
   waitsSince: number | null;
+  /** When its start began, until its session runs or did not come about. */
+  startedAt: number | null;
   /** Null before it has started. */
   session: ThreadSession | null;
   /** What the coordinator asked the person about it. */
@@ -44,29 +46,27 @@ export interface Standing {
 }
 
 export function threadState(facts: ThreadFacts): Standing {
-  const { session, waitsSince, isPartDone, resolvedAt, createdAt } = facts;
+  const { session, waitsSince, startedAt, isPartDone, resolvedAt, createdAt } = facts;
   const isLive = !facts.isPutAway;
-  if (session && session.archivedAt !== null)
+  const isStarting = isLive && startedAt !== null;
+  if (session && session.archivedAt !== null && !isStarting)
     return { state: "archived", since: session.archivedAt };
-  if (isPartDone && !(isLive && session && runs(session)))
+  if (isPartDone && !isStarting && !(isLive && session && runs(session)))
     return { state: "resolved", since: resolvedAt };
   if (!session && facts.dismissedAt !== null)
     return { state: "archived", since: facts.dismissedAt };
-  if (!session)
-    return isLive && waitsSince !== null
-      ? { state: "queued", since: waitsSince }
-      : { state: "suggested", since: createdAt };
-  const { lastActivity, workingSince = lastActivity } = session;
+  if (!session && isLive && waitsSince !== null) return { state: "queued", since: waitsSince };
+  if (!session && !isStarting) return { state: "suggested", since: createdAt };
+  const since = session?.lastActivity ?? createdAt;
   if (isLive) {
-    const waiting = waitingSince(facts, session);
+    const waiting = waitingSince(facts);
     if (waiting.length) return { state: "waiting", since: Math.min(...waiting) };
-    if (runs(session)) return { state: "working", since: workingSince };
-    if (facts.hasOpenPullRequest && !facts.hasPullToMerge)
-      return { state: "landing", since: lastActivity };
-    if (facts.hasOpenPullRequest || facts.asks.some(isLook))
-      return { state: "review", since: lastActivity };
+    if (isStarting || (session && runs(session)))
+      return { state: "working", since: session?.workingSince ?? startedAt ?? since };
+    if (facts.hasOpenPullRequest && !facts.hasPullToMerge) return { state: "landing", since };
+    if (facts.hasOpenPullRequest || facts.asks.some(isLook)) return { state: "review", since };
   }
-  return { state: "idle", since: lastActivity };
+  return { state: "idle", since };
 }
 
 const isLook = ({ kind }: { kind: string }) => kind === "look";
@@ -81,18 +81,19 @@ export function runs({ state, ...session }: ThreadSession): boolean {
   );
 }
 
-export const hasFailed = ({ state, waitsForLimit }: ThreadSession) =>
-  state === "error" && !waitsForLimit;
+/** Whether its session failed and nothing starts it again. */
+export const hasFailed = ({ session, startedAt }: ThreadFacts): boolean =>
+  startedAt === null && session?.state === "error" && !session.waitsForLimit;
 
-/** Whether its session failed and the coordinator does not deal with that, or not any more. */
-export const isFailureLeft = ({ session, canCoordinatorAct }: ThreadFacts): boolean =>
-  !!session && hasFailed(session) && !(session.hasFailureNews && canCoordinatorAct);
+/** Whether it failed and the coordinator does not deal with that, or not any more. */
+export const isFailureLeft = (facts: ThreadFacts): boolean =>
+  hasFailed(facts) && !(facts.session?.hasFailureNews && facts.canCoordinatorAct);
 
-function waitingSince(facts: ThreadFacts, session: ThreadSession): number[] {
-  const { requestedAt, lastActivity } = session;
+function waitingSince(facts: ThreadFacts): number[] {
+  const { session, asks } = facts;
   return [
-    ...(requestedAt === undefined ? [] : [requestedAt]),
-    ...facts.asks.filter((ask) => !isLook(ask)).map(({ at }) => at),
-    ...(hasFailed(session) ? [lastActivity] : []),
+    ...(session?.requestedAt === undefined ? [] : [session.requestedAt]),
+    ...asks.filter((ask) => !isLook(ask)).map(({ at }) => at),
+    ...(session && hasFailed(facts) ? [session.lastActivity] : []),
   ];
 }

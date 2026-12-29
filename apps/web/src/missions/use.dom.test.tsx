@@ -1,8 +1,9 @@
 import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { expect, test, vi } from "vite-plus/test";
+import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { SourceProvider } from "../sessions";
 import { friendsSource, missionId } from "../test/missions";
+import { threadBoard } from "./thread-board";
 import { useMission, useMissions } from "./use";
 
 test("a thread that changes draws neither the projects nor a project again", async () => {
@@ -31,4 +32,29 @@ test("a thread that changes draws neither the projects nor a project again", asy
     await store.call("missions.archive", { id: missionId, archived: true });
   });
   expect(drawn).toHaveBeenCalled();
+});
+
+test("a thread is at work from its start until its session begins", async () => {
+  const source = friendsSource();
+  const store = source.missions!;
+  onTestFinished(store.follow(missionId));
+  await vi.waitFor(() => expect(store.known(missionId)).toBeDefined());
+  const machine = source.getState()!.projects[0]!.machine;
+  const board = threadBoard(source, machine, missionId);
+  const { id, title } = board.threads().find((thread) => thread.state === "suggested")!;
+  const { session } = board.threads().find((thread) => thread.state === "idle")!;
+  const heard = vi.fn();
+  onTestFinished(board.subscribe(heard));
+  let seq = 1000;
+  const says = (state: string, session: string | null) => {
+    const data = { mission: missionId, title, state, session, since: 1, about: "", createdAt: 1 };
+    store.apply([{ kind: "mission-thread", id, seq: ++seq, data } as never]);
+  };
+  says("working", null);
+  expect(heard).toHaveBeenCalledOnce();
+  expect(board.thread(id)).toMatchObject({ state: "working", session: null });
+  says("working", session);
+  expect(board.thread(id)).toMatchObject({ state: "working", session });
+  says("suggested", null);
+  expect(board.thread(id)).toMatchObject({ state: "suggested", session: null });
 });

@@ -3582,7 +3582,14 @@ The first of these states that fits is the one it has:
 | `idle`      | Anything else.                                                                                                                                                         | `lastActivity` of its session.                             |
 
 A failed thread waits from the moment of the failure, whatever the coordinator
-does about it. In an archived mission nothing runs and nothing waits.
+does about it, until it is started again. In an archived mission nothing runs and
+nothing waits.
+
+A thread that the coordinator or an automation starts is `working` from that
+moment, also before its session is made, unless it waits for something else than
+an earlier failure. `since` is then the moment of the start. A new one is not in
+`missions.threads` before its session is made, and `missions.get` shows it with
+`session` `null` and a note. It is removed when the start does not come about.
 
 The directory holds the threads of missions that are not archived. When a
 mission is put there, those are all that are neither `resolved` nor `archived`,

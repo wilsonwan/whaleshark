@@ -40,6 +40,7 @@ export const acpTexts = {
   maxTokens: (name: string) => `${name} stopped: the reply reached the model's output limit.`,
   maxTurnRequests: (name: string) =>
     `${name} stopped: the turn reached its limit of model requests.`,
+  noAnswer: (name: string) => `${name} gave no answer. Send your message again.`,
   refusal: (name: string) => `${name} refused to continue.`,
   unknownStopReason: (name: string) => `${name} stopped for a reason Whaleshark does not know.`,
   missing: (name: string) =>

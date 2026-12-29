@@ -4,6 +4,7 @@ import { copilotLimits, copilotQuery, copilotSignedIn, copilotUsage } from "./co
 import { readId } from "./acp-answers.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
 import { isObject } from "./acp-updates.ts";
+import { toolSearchTitle } from "./tool-words.ts";
 
 const prefix = "https://agentclientprotocol.com/protocol/session-modes#";
 export const agentMode = prefix + "agent";
@@ -43,6 +44,26 @@ export function copilotPolicy(options: readonly unknown[]): boolean {
     if (!values.has("off")) return false;
   }
   return copilotPermission(options) !== "unknown";
+}
+
+/** Whether a text is one absolute path. A name with a space counts when it ends in an extension. */
+function isOnePath(text: string): boolean {
+  if (!/^(?:\/|[a-z]:[\\/]|\\\\)/iu.test(text) || /[\r\n]/u.test(text)) return false;
+  const folders = text.split(/[\\/]/u);
+  const name = folders.pop()!;
+  return (
+    folders.every((folder) => folder === folder.trim()) &&
+    (!/\s/u.test(name) || /^\S[^.]*\.[^\s.]+$/u.test(name))
+  );
+}
+
+/** The CLI sends these as if the model had written them, each as one whole chunk. */
+function programSays(chunk: string) {
+  if (chunk === "Error: No response was returned. Send your message again to retry.")
+    return "no-answer";
+  const info = /^Info: (.+)$/su.exec(chunk)?.[1];
+  if (info === undefined) return undefined;
+  return info === "Operation cancelled by user" || isOnePath(info) ? "aside" : undefined;
 }
 
 export const copilot: AcpHooks = {
@@ -142,4 +163,16 @@ export const copilot: AcpHooks = {
   permissionOption: { id: "allow_all", values: { ask: "off", auto: "auto", "full-access": "on" } },
   modeAllowed: (_, options) => copilotPolicy(options),
   referenceOnPrompt: true,
+  programSays,
+  tool: ({ title, input, output, text }, mapped) =>
+    title === toolSearchTitle && mapped.kind === "search"
+      ? {
+          kind: "other",
+          name: title,
+          summary: null,
+          input: input.json,
+          output: text ?? output.json,
+          outputTruncated: mapped.outputTruncated,
+        }
+      : undefined,
 };

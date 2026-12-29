@@ -6,6 +6,7 @@ import {
 } from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
 import { GivenSecrets } from "./given-secrets.ts";
+import { pathShortener } from "./short-paths.ts";
 import { answerText, failureText, holdText, requestText, StepText } from "./session-line-text.ts";
 
 const secrets = new GivenSecrets();
@@ -189,10 +190,6 @@ describe("a step", () => {
     ],
     [tool({ kind: "fetch", url: "https://a.test/x?key=1", ...output }), "Reading a.test"],
     [tool({ kind: "fetch", url: "nowhere", ...output }), "Reading a web page"],
-    [
-      tool({ kind: "other", name: "TodoRead", summary: null, input: null, ...output }),
-      "Using TodoRead",
-    ],
     [thinking, "Thinking"],
     [{ kind: "agent", author: "a", model: null, text: "Hi", streaming: true }, "Writing an answer"],
   ])("%j reads %j", (content, text) => {
@@ -200,6 +197,94 @@ describe("a step", () => {
     expect(step.text).toBe("Getting started");
     step.item("k", content, true);
     expect(step.text).toBe(text);
+  });
+
+  const steps = (used: Tool, clean: typeof scrub) => {
+    const step = new StepText("Getting started", clean);
+    step.item("k", tool(used), true);
+    return step.text;
+  };
+
+  test.each([
+    ["mcp__whaleshark__mission_close", "Finishing up"],
+    ["whaleshark.find_tools", "Getting ready"],
+    ["whaleshark__mission_part", "Planning"],
+    ["whaleshark_mission_ask", "Asking you something"],
+    ["whalesharkb0ff39dc47de5a914493-show_page", "Making a visual"],
+    ["mcp__whaleshark__device_install_tools", "Installing the Android tools"],
+    ["mcp__whaleshark-notes__show_page", "Using whaleshark-notes"],
+    ["mcp__tracker__create_issue", "Using tracker"],
+    ["Create to-do list", "Create to-do list"],
+    ["  Read \n the\u202e list ", "Read the list"],
+    ["TodoRead", "Using a tool"],
+    ["whaleshark-notes-show_page", "Using a tool"],
+    [" ", "Using a tool"],
+  ])("the tool %j reads %j", (name, text) =>
+    expect(steps({ kind: "other", name, summary: null, input: null, ...output }, scrub)).toBe(text),
+  );
+
+  describe("in the data folder", () => {
+    const unix = pathShortener("/home/sam/.whaleshark", "/home/sam");
+    const short = (...args: Parameters<typeof scrub>) => unix(scrub(...args));
+
+    test.each([
+      ["cat /home/sam/.whaleshark/worktrees/shop/basket/total.txt", "cat total.txt"],
+      ["cat ~/.whaleshark/worktrees/shop/basket/total.txt", "cat total.txt"],
+      [`cat "/home/sam/.whaleshark/a/b.txt"&&ls '~/.whaleshark/c/'`, `cat "b.txt"&&ls 'c'`],
+      ["cp /home/sam/.whaleshark/a/b.txt>/srv/shop/b.txt", "cp b.txt>/srv/shop/b.txt"],
+      ["gcc -I/home/sam/.whaleshark/a/include", "gcc -Iinclude"],
+      ["ls /home/sam/.whaleshark", "ls .whaleshark"],
+      ["ls /home/sam/.whaleshark/ -a", "ls .whaleshark -a"],
+      ["ls /home/sam/.whaleshark-copy/a", "ls /home/sam/.whaleshark-copy/a"],
+      ["ls /backup/home/sam/.whaleshark/a/b", "ls /backup/home/sam/.whaleshark/a/b"],
+      ["ls /home/sam/shop/total.txt", "ls /home/sam/shop/total.txt"],
+    ])("%j is shown as %j", (text, shown) =>
+      expect(steps(command(text), short)).toBe(`Running ${shown}`),
+    );
+
+    test("a Windows path is known with both kinds of slash", () => {
+      const windows = pathShortener("C:\\Users\\Sam\\.whaleshark", "C:\\Users\\Sam");
+      const shown = (text: string) => steps(command(text), (text) => windows(text));
+      expect(shown("type C:\\Users\\Sam\\.whaleshark\\a\\b.txt")).toBe("Running type b.txt");
+      expect(shown("cat c:/users/sam/.whaleshark/a/b.txt")).toBe("Running cat b.txt");
+      expect(shown("cat ~/.whaleshark/a/b.txt ~\\.whaleshark\\c")).toBe("Running cat b.txt c");
+      expect(shown("type C:\\Users\\Sam\\a\\b.txt")).toBe("Running type C:\\Users\\Sam\\a\\b.txt");
+    });
+
+    test("a data folder outside the home folder has no short form", () => {
+      const shorten = pathShortener("/srv/data", "/home/sam");
+      expect(shorten("ls /srv/data/a/b ~/data/c")).toBe("ls b ~/data/c");
+    });
+
+    test("other steps and an answer show it by its last name too", () => {
+      const query = "/home/sam/.whaleshark/worktrees/shop";
+      expect(steps({ kind: "search", query, path: null, results: null, ...output }, short)).toBe(
+        "Searching for shop",
+      );
+      const name = "Look at /home/sam/.whaleshark/files/plan.md";
+      expect(steps({ kind: "other", name, summary: null, input: null, ...output }, short)).toBe(
+        "Look at plan.md",
+      );
+      expect(
+        answerText("I wrote [it](/home/sam/.whaleshark/a/it.md) to `~/.whaleshark/a`. Bye.", short),
+      ).toBe("I wrote it to a.");
+      expect(failureText("No room in /home/sam/.whaleshark. Try again.", short)).toBe(
+        "No room in .whaleshark.",
+      );
+    });
+
+    test("a path is shortened before the line is cut, and after secrets are replaced", () => {
+      const deep = `/home/sam/.whaleshark/${"worktrees/".repeat(30)}total.txt`;
+      expect(steps(command(`cat ${deep} && pnpm test`), short)).toBe(
+        "Running cat total.txt && pnpm test",
+      );
+      secrets.add(1, "hunter2/is");
+      const given = "/home/sam/.whaleshark/a/hunter2/is";
+      expect(steps(command(`cat ${given}/b.txt ${given}`), short)).toBe(
+        "Running cat b.txt [secret]",
+      );
+      secrets.forget(1);
+    });
   });
 
   test("files read one after another are counted, until something else happens", () => {

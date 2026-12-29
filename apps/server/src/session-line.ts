@@ -66,8 +66,10 @@ export const lastAnswerQuery = `
 export class RestingLines {
   #answer: StatementSync;
   #failure: StatementSync;
+  #shortenPaths: (text: string) => string;
 
-  constructor(db: DatabaseSync) {
+  constructor(db: DatabaseSync, shortenPaths = (text: string) => text) {
+    this.#shortenPaths = shortenPaths;
     this.#answer = db.prepare(lastAnswerQuery);
     this.#failure = db.prepare(
       `SELECT substr(coalesce(json_extract(body, '$.why'), json_extract(body, '$.error')), 1, 4000) AS text FROM timeline_items
@@ -78,8 +80,9 @@ export class RestingLines {
 
   read(
     { id, state, limit }: Pick<SessionRecord, "id" | "state" | "limit">,
-    scrub: Scrub = (text) => text,
+    hide: Scrub = (text) => text,
   ): SessionLine | null {
+    const scrub: Scrub = (text, options) => this.#shortenPaths(hide(text, options));
     if (state === "error") {
       const error = limit ? "Reached the usage limit" : this.#text(this.#failure, id);
       return { kind: "answer", text: failureText(error, scrub) };

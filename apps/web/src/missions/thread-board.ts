@@ -25,8 +25,11 @@ const none: readonly Thread[] = [];
 type Named = ReadonlyMap<string, NamedThread>;
 type Entities = ReturnType<Missions["snapshot"]>["threads"];
 
-/** What the server says of the threads that have not started, the same map while that is the same. */
-function unstarted(
+/**
+ * What the server says of the threads that have not started or are at work, the same map while that
+ * is the same. A thread is at work before its session is made, and before that session begins.
+ */
+function namedByServer(
   threads: Entities,
   { mission, parts }: MissionDetail,
   before: Named | undefined,
@@ -36,9 +39,8 @@ function unstarted(
     [...threads].filter(
       ([id, { mission: of, session, state }]) =>
         of === mission.id &&
-        session === null &&
-        (state === "suggested" || state === "queued") &&
-        !started.has(id),
+        (state === "working" ||
+          (session === null && (state === "suggested" || state === "queued") && !started.has(id))),
     ),
   );
   const isSame =
@@ -73,7 +75,7 @@ function createBoard(source: SessionSource, machine: string, mission: string): T
     const named =
       detail === from.detail && entities === from.entities
         ? from.named
-        : entities && detail && unstarted(entities, detail, from.named);
+        : entities && detail && namedByServer(entities, detail, from.named);
     if (
       detail === from.detail &&
       sessions === from.sessions &&
