@@ -346,15 +346,20 @@ export class MissionStore {
   }
 
   /** Makes the row of a thread that has none, with the age that it showed without one. */
-  keepThread(mission: string, part: Pick<StoredPart, "id" | "updatedAt">, now: number): void {
+  keepThread(
+    mission: string,
+    part: Pick<StoredPart, "id" | "updatedAt">,
+    now: number,
+    origin: "coordinator" | "schedule" = "coordinator",
+  ): void {
     this.#db
       .prepare(
         `INSERT INTO mission_threads (mission,part,origin,created,updated)
-        VALUES (?1,?2,'coordinator',coalesce((SELECT min(s.created) FROM mission_sessions m
+        VALUES (?1,?2,?5,coalesce((SELECT min(s.created) FROM mission_sessions m
           JOIN sessions s ON s.id=m.session WHERE m.mission=?1 AND m.part=?2),?3),?4)
         ON CONFLICT(mission,part) DO NOTHING`,
       )
-      .run(mission, part.id, part.updatedAt, now);
+      .run(mission, part.id, part.updatedAt, now, origin);
   }
 
   resolveThread(mission: string, part: string, by: string, at: number, now: number): void {

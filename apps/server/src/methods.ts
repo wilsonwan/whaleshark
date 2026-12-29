@@ -1407,6 +1407,7 @@ function serverHandlers(
     environment: () => environments.get(),
     folder: (target) => gitTargets.workingFolder(target),
     refusePaused: (session) => missions.pauseHook.refuse(session),
+    threads: missions.scheduled,
     scope: () => {
       const systemdRun = unitStarter({
         serviceManager: options.serviceManager ?? false,
@@ -1417,6 +1418,7 @@ function serverHandlers(
     start,
     send,
   });
+  missions.onRoom = () => schedules.roomChanged();
   settings.load();
   record.describe({ "whaleshark.server.id": readServerId(parts.db) });
   const receiver = new RecordReceiver({ record, dataDir: parts.dataDir, log: parts.log });

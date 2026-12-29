@@ -76,6 +76,7 @@ import {
   type NewsDelivery,
 } from "./link.ts";
 import { isSuggested } from "./suggestion-store.ts";
+import { ScheduledThreads, TooManyThreads } from "./scheduled.ts";
 import { Suggestions } from "./suggestions.ts";
 import { Library, type LibraryOptions } from "./library.ts";
 import { fileList, fileNews, type ToldFiles } from "./library-words.ts";
@@ -208,6 +209,9 @@ const chosen = ({ agent, model, thinkingLevel }: Mission["coordinator"]) => ({
 export class Missions {
   readonly library: Library;
   readonly suggestions: Suggestions;
+  readonly scheduled: ScheduledThreads;
+  /** Called when room may have come free in a project, or it was paused or archived. */
+  onRoom?: () => void;
   #options: Options;
   #store: MissionStore;
   #threads: Threads;
@@ -275,7 +279,7 @@ export class Missions {
       coordinator: (id) => this.#coordinator(id)?.session,
       parts: (id) => this.#parts(id),
       isStarting: (id, part) => !!this.#starting.get(id)?.has(part),
-      freePlaces: (id) => this.#store.get(id).maxSessions - this.#running(id),
+      freePlaces: (id) => this.#freePlaces(id),
       hold: (id, part) => {
         const place = this.#hold(id, part);
         this.#refreshThreads(id, new Set([part]));
@@ -300,6 +304,23 @@ export class Missions {
       background: (work) => this.#background(work),
     });
     this.#rules = new RuleChanges({ ...options, store: this.#store });
+    this.scheduled = new ScheduledThreads({
+      ...options,
+      store: this.#store,
+      untold: this.#untold,
+      coordinates: (session) => {
+        const member = this.#members.get(session);
+        return member?.part === null ? member.mission : undefined;
+      },
+      isArchiving: (id) => this.#archiving.has(id),
+      room: (id) => this.#freePlaces(id) - this.suggestions.waiting(id),
+      folder: (mission, folder) => this.#folder(mission, folder),
+      folders: (mission) => this.#folders(mission),
+      newPart: (mission, title) => this.#newPart(mission, title),
+      hold: (id, part, joined) => this.#hold(id, part.id, part, joined),
+      worker: (mission) => this.#worker(mission, {}),
+      noteStarted: (coordinator, session) => this.noteThread(coordinator, session, "started"),
+    });
     this.#threads = new Threads({
       suggestions: this.suggestions,
       startsSoon: (id) => [...this.suggestions.line(id), ...(this.#starting.get(id)?.keys() ?? [])],
@@ -921,6 +942,10 @@ export class Missions {
     return running.length + (this.#starting.get(mission)?.size ?? 0);
   }
 
+  #freePlaces(mission: string): number {
+    return this.#store.get(mission).maxSessions - this.#running(mission);
+  }
+
   #openMission(id: string): StoredMission {
     const mission = this.#store.get(id);
     if (mission.archivedAt !== null || this.#archiving.has(id))
@@ -1131,17 +1156,19 @@ export class Missions {
     this.#tell(member, "told", text);
   }
 
+  #checkPartCount(id: string): void {
+    if (this.#store.parts(id).length >= missionLimits.parts) throw new TooManyThreads();
+  }
+
+  #newPart(mission: StoredMission, title: string): SavedPart {
+    this.#checkPartCount(mission.id);
+    const updatedAt = this.#options.clock.now();
+    return { id: newId(), title, detail: "", state: "next", note: "", updatedAt };
+  }
+
   /** The part that a new session is for, which a title makes. Refused before anything is made. */
   #partToStart(mission: StoredMission, { part: id, title }: Wanted) {
-    if (title !== undefined) {
-      if (this.#store.parts(mission.id).length >= missionLimits.parts)
-        throw new ActionError(
-          errorCode.limitReached,
-          `A project has at most ${missionLimits.parts} threads. Drop parts that are no longer needed with mission_part`,
-        );
-      const updatedAt = this.#options.clock.now();
-      return { id: newId(), title, detail: "", state: "next", note: "", updatedAt };
-    }
+    if (title !== undefined) return this.#newPart(mission, title);
     const part = this.#store.parts(mission.id).find((one) => one.id === id);
     if (!part) throw new ActionError(errorCode.notFound, "The project has no part with that id");
     if (this.#store.dismissed(mission.id).has(part.id))
@@ -1210,15 +1237,22 @@ export class Missions {
     };
   }
 
-  /** Takes a place under the limit for a part. `added` is one that is not in the plan yet. */
-  #hold(mission: string, part: string, added?: SavedPart) {
+  /**
+   * Takes a place under the limit for a part. `added` is one that is not in the plan yet, and
+   * `joined` runs in the transaction that makes its session.
+   */
+  #hold(mission: string, part: string, added?: SavedPart, joined?: () => void) {
     const places = this.#starting.get(mission) ?? new Map<string, string | undefined>();
     this.#starting.set(mission, places.set(part, undefined));
     return {
       link: {
         created: (id: string) => {
-          if (added) this.#savePart(mission, undefined, added, "coordinator");
+          if (added) {
+            this.#checkPartCount(mission);
+            this.#savePart(mission, undefined, added, "coordinator");
+          }
           this.#join(id, mission, part);
+          joined?.();
           places.set(part, id);
         },
       },
@@ -1236,7 +1270,7 @@ export class Missions {
           });
         else if (isThere) this.#touch(mission);
         if (isThere) this.#refreshThreads(mission, new Set([part]), new Set([part]));
-        this.suggestions.next(mission);
+        this.#fill(mission);
       },
     };
   }
@@ -2146,9 +2180,15 @@ export class Missions {
     if (!isDeepStrictEqual({ cutOff, newsWaiting }, this.#waiting(mission))) this.#publish(id);
   }
 
+  /** Starts what waits for room, first what the person started. */
+  #fill(id: string): void {
+    this.suggestions.next(id);
+    if (!this.#closed) this.onRoom?.();
+  }
+
   #arm(id: string): void {
     const { clock } = this.#options;
-    this.suggestions.next(id);
+    this.#fill(id);
     clock.clearTimeout(this.#timers.get(id));
     this.#timers.delete(id);
     if (this.#closed || this.#busy.has(id) || this.#archiving.has(id)) return;

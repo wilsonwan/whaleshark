@@ -1,5 +1,13 @@
+import { maxEntityIdLength } from "@whaleshark/protocol";
 import { sender } from "../sessions.ts";
 import { MethodError } from "../method-error.ts";
+import {
+  addParts,
+  begin as beginProject,
+  launchPart,
+  settle,
+  setup as projectSetup,
+} from "../missions/test-missions.ts";
 import { Worktrees } from "../worktrees.ts";
 import { expect, test, vi, onTestFinished } from "vite-plus/test";
 import { SessionStore } from "../session-store.ts";
@@ -97,6 +105,8 @@ test("strict nested shapes, bounded choices, Unicode lengths and offset dates", 
     { check: "\u001b[8mhidden" },
     { check: "\ud800" },
     { check: repeat(16385) },
+    { target: { new: { folder: "" } } },
+    { target: { new: { folder: "f".repeat(maxEntityIdLength + 1) } } },
   ])
     expect(create(change)).toBe(false);
   for (const key of [
@@ -1152,4 +1162,85 @@ test("a one-off time before the epoch logs the same allowed range", async () => 
     await h.call("schedule_create", { ...task, when: { at: "1969-12-31T23:59:59Z" } }),
   ).toEqual(refusal("invalid_input"));
   expect(h.logs.at(-1)).toMatch(/invalid_params.*60 seconds.*366 days/);
+});
+
+const threadOf = "a new thread of this project, with Known Agent";
+
+test("the coordinator of a project makes an automation whose runs are threads", async () => {
+  const h = projectSetup();
+  Object.assign(h.agent.adapter, { name: "Known Agent" });
+  const { chief } = await beginProject(h, { mode: "ask" });
+  const asked = async (args: object) => {
+    const pending = h.result<Created>("schedule_create", { ...fresh, ...args }, chief);
+    await settle();
+    const { request, text } = openQuestion(h, chief)!;
+    h.sessions.answer({ session: chief, request, answer: { kind: "approval", choice: "allow" } });
+    return { text, id: (await pending).id };
+  };
+  const plain = await asked({});
+  expect(plain.text).toContain(`Where: ${threadOf}\n`);
+  const branch = await asked({ target: { new: { worktree: true } } });
+  expect(branch.text).toContain(`Where: ${threadOf}, in a new worktree\n`);
+  expect(plain.text + branch.text).not.toMatch(/\bparts?\b|mission/);
+  const notices = h.sessions
+    .fetch({ session: chief })
+    .items.flatMap((item) => (item.kind === "notice" ? [item.text] : []));
+  expect(notices).toContain(
+    `Set the automation "Review": every 15 minutes, ${threadOf}, in a new worktree.`,
+  );
+  const { schedules } = await h.result<{ schedules: { target: string }[] }>(
+    "schedule_list",
+    {},
+    chief,
+  );
+  expect(schedules.map(({ target }) => target).toSorted()).toEqual([
+    threadOf,
+    `${threadOf}, in a new worktree`,
+  ]);
+  const outside = await h.result<{ schedules: { target: string }[] }>("schedule_list", {});
+  expect(outside.schedules[0]!.target).toMatch(/^a new thread of another project/);
+  expect(h.sessions.schedules!.get(plain.id).schedule).toMatchObject({
+    target: { kind: "new", project, agent: "test" },
+    createdBy: { kind: "agent", session: chief },
+    modeCap: "ask",
+  });
+});
+
+test("the coordinator reaches its automations in every folder of the project", async () => {
+  const h = projectSetup();
+  Object.assign(h.agent.adapter, { name: "Known Agent" });
+  const { chief } = await beginProject(h, { folders: [project, "other"] });
+  const { id } = await h.result<Created>(
+    "schedule_create",
+    { ...task, target: { new: { folder: "other" } } },
+    chief,
+  );
+  expect(h.sessions.schedules!.get(id).schedule.target).toMatchObject({ project: "other" });
+  expect(await h.result("schedule_list", {}, chief)).toMatchObject({
+    schedules: [{ id, madeByThisSession: true, target: `${threadOf}, in the folder Another` }],
+  });
+  await h.result("schedule_update", { id, name: "Look again" }, chief);
+  expect(h.sessions.schedules!.get(id).schedule.name).toBe("Look again");
+  await h.result("schedule_run_now", { id }, chief);
+  await settle();
+  const [run] = h.sessions.schedules!.runs({ id }).runs;
+  expect(h.data(run!.session!)).toMatchObject({ project: "other", title: "Look again" });
+  await h.result("schedule_delete", { id }, chief);
+  expect(h.sessions.schedules!.visible("other")).toEqual([]);
+});
+
+test("a folder is refused outside the project and for sessions that coordinate none", async () => {
+  const h = projectSetup();
+  const { chief } = await beginProject(h);
+  const [part] = await addParts(h, chief, "Shop");
+  const thread = await launchPart(h, chief, part!);
+  const inOther = { ...task, target: { new: { folder: "other" } } };
+  const inOwn = { ...task, target: { new: { folder: project } } };
+  expect(await h.call("schedule_create", inOther, chief)).toEqual(refusal("invalid_input"));
+  for (const args of [inOther, inOwn])
+    expect(await h.call("schedule_create", args)).toEqual(refusal("invalid_input"));
+  for (const args of [task, fresh, inOwn])
+    expect(await h.call("schedule_create", args, thread)).toEqual(refusal("not_allowed"));
+  expect(h.sessions.schedules!.visible(project)).toEqual([]);
+  expect(await h.result("schedule_create", inOwn, chief)).toBeDefined();
 });

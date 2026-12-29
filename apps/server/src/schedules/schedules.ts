@@ -23,6 +23,7 @@ import {
   type SentBy,
   type Sessions,
 } from "../sessions.ts";
+import type { ScheduledThreads, ThreadPlace } from "../missions/scheduled.ts";
 import type { SessionClock } from "../timeline.ts";
 import {
   checkDepth,
@@ -53,6 +54,8 @@ interface Options extends DeliverySessions {
   folder: GitTargets["workingFolder"];
   /** Throws while the project that a session belongs to is paused. */
   refusePaused?: (session: string) => void;
+  /** The automations whose runs are threads of a project. */
+  threads?: ScheduledThreads;
   /** What gives a check script a scope of its own. Without it the script runs as a plain child. */
   scope?: () => ScopeStarter | undefined;
   db: DatabaseSync;
@@ -87,6 +90,7 @@ const tooLate = "it did not run, its time was more than 12 hours ago";
 const pausedReason = "the project is paused";
 const passedInPause = "its time passed while the project was paused";
 const passedInArchive = "its time passed while its session was archived";
+const stillWaits = "the run before it still waits for a place in the project";
 const noNextTime = "its next time cannot be worked out on this computer. Choose its times again";
 
 const changedMeanwhile = () =>
@@ -102,7 +106,10 @@ function checkSession({ target, createdBy }: Schedule) {
 }
 
 interface Job {
+  /** It waits for the move of a worktree, or for room in its project. */
   held?: boolean;
+  /** It has a place in its project, which counts there. */
+  placed?: boolean;
   counted?: boolean;
   report?: HeldReport;
   schedule: Schedule;
@@ -118,6 +125,7 @@ export class Schedules {
   #active = new Map<Job, Promise<void>>();
   #stop = new AbortController();
   #rearm!: () => void;
+  #looksForRoom = false;
 
   constructor(options: Options) {
     this.#options = options;
@@ -264,7 +272,10 @@ export class Schedules {
       if (record.parent)
         throw new MethodError(errorCode.notAllowed, "A subagent cannot make an automation");
       if (target.kind === "new") checkDepth(sessions.conversation(), creator.session);
-      if (
+      const mission = this.#missionOf({ target, createdBy: creator });
+      if (mission !== undefined && target.kind === "new")
+        this.#options.threads!.checkFolder(mission, target);
+      else if (
         target.kind === "self"
           ? target.session !== creator.session
           : target.project !== record.project
@@ -399,15 +410,17 @@ export class Schedules {
     return this.#store.find(id)?.name;
   }
 
-  visible(project: string, only?: string) {
+  /** Those of a folder, and with `maker` also those that this session made for another one. */
+  visible(project: string, only?: string, maker?: string) {
     const ids = only === undefined ? this.#store.ids().sort() : [only];
     return ids.flatMap((id) => {
       const schedule = this.#store.find(id);
       if (!schedule) return [];
-      const { target } = schedule;
+      const { target, createdBy } = schedule;
       const owner =
         target.kind === "new" ? target.project : this.#store.sessionProject(target.session);
-      return owner === project ? [{ schedule, lastRun: this.#store.latest(id) }] : [];
+      const isOwn = createdBy.kind === "agent" && createdBy.session === maker;
+      return owner === project || isOwn ? [{ schedule, lastRun: this.#store.latest(id) }] : [];
     });
   }
 
@@ -469,11 +482,95 @@ export class Schedules {
   resumeMoves(recovered = false) {
     if (recovered) this.#recovering = false;
     if (this.#recovering || this.#stop.signal.aborted) return;
+    this.#endClosed();
+    this.#sort();
+    const before: Job[] = [];
     for (const job of this.#waiting) {
-      if (job.held && !this.#options.sessions.moveBlocksDelivery(job.schedule.target))
-        job.held = false;
+      if (job.held && !this.#isHeld(job.schedule, before)) job.held = false;
+      before.push(job);
     }
     this.#pump();
+  }
+
+  /** Room may have come free in a project, or it was paused or archived. */
+  roomChanged() {
+    if (this.#looksForRoom || !this.#waiting.length) return;
+    this.#looksForRoom = true;
+    void Promise.resolve()
+      .then(() => {
+        this.#looksForRoom = false;
+        this.resumeMoves();
+      })
+      .catch(this.#options.fail);
+  }
+
+  #missionOf(schedule: Pick<Schedule, "target" | "createdBy">) {
+    return this.#options.threads?.missionOf(schedule);
+  }
+
+  /** How many places of a project are for runs that go before and have none yet. */
+  #claimed(mission: string, before: readonly Job[]) {
+    const running = [...this.#active.keys()].filter(({ placed }) => !placed);
+    return [...running, ...before].filter(
+      ({ schedule }) =>
+        this.#missionOf(schedule) === mission &&
+        !this.#options.sessions.moveBlocksDelivery(schedule.target),
+    ).length;
+  }
+
+  #isHeld(schedule: Schedule, before: readonly Job[]) {
+    if (this.#options.sessions.moveBlocksDelivery(schedule.target)) return true;
+    const threads = this.#options.threads;
+    const mission = threads?.missionOf(schedule);
+    if (!threads || mission === undefined || threads.isClosed(mission)) return false;
+    return !threads.hasRoom(mission, this.#claimed(mission, before));
+  }
+
+  /** Ends the runs that waited in a project when it was paused or archived. */
+  #endClosed() {
+    const { threads, fail } = this.#options;
+    const isOver = ({ schedule }: Job) => {
+      const mission = this.#missionOf(schedule);
+      return mission !== undefined && threads!.isClosed(mission);
+    };
+    const over = this.#waiting.filter(isOver);
+    if (!over.length) return;
+    this.#waiting = this.#waiting.filter((job) => !over.includes(job));
+    for (const job of over) this.#run(job).catch(fail);
+  }
+
+  /** The run of an automation that waits for room, unless it has waited too long and ends here. */
+  #waitsForRoom(schedule: Schedule, now: number): Job | undefined {
+    const job = this.#waiting.find(
+      (job) =>
+        job.held &&
+        job.schedule.id === schedule.id &&
+        this.#missionOf(job.schedule) !== undefined &&
+        !this.#options.sessions.moveBlocksDelivery(job.schedule.target),
+    );
+    if (!job || !this.#isTooLate(job, now)) return job;
+    this.#waiting = this.#waiting.filter((other) => other !== job);
+    this.#miss(job, now);
+    return undefined;
+  }
+
+  #isTooLate({ schedule, run, report }: Job, now: number) {
+    if (run.session) return false;
+    const mayWaitForRoom = this.#missionOf(schedule) !== undefined;
+    if (!mayWaitForRoom && (run.manual || report)) return false;
+    return run.manual ? now - run.dueAt > latestStart : pastDeadline(schedule, run.dueAt, now);
+  }
+
+  #miss({ schedule, run }: Job, now: number) {
+    run.endedAt = now;
+    run.outcome = "missed";
+    run.reason = "more than 12 hours late";
+    inTransaction(this.#options.db, () => {
+      this.#store.finish(run);
+      if (this.#store.has(schedule.id)) this.#recoverOnce(schedule.id);
+    });
+    this.#log(run);
+    this.#publish(schedule.id);
   }
 
   earliest() {
@@ -525,19 +622,27 @@ export class Schedules {
     const manual = source !== "timed";
     const isPaused = !manual && this.#isPaused(schedule);
     const missed = !manual && !isPaused && pastDeadline(schedule, dueAt, now);
-    const isOver = missed || isPaused;
+    const isBehind = !manual && !!this.#waitsForRoom(schedule, now) && !isPaused && !missed;
+    const isOver = missed || isPaused || isBehind;
     const run: ScheduleRun = {
       id: newId(),
       schedule: schedule.id,
       dueAt,
       startedAt: now,
       endedAt: isOver ? now : null,
-      outcome: missed ? "missed" : isPaused ? "skipped" : "starting",
+      outcome: missed ? "missed" : isOver ? "skipped" : "starting",
       session: null,
-      reason: missed ? "more than 12 hours late" : isPaused ? pausedReason : null,
+      reason: missed
+        ? "more than 12 hours late"
+        : isPaused
+          ? pausedReason
+          : isBehind
+            ? stillWaits
+            : null,
       manual,
     };
-    const held = !isOver && this.#options.sessions.moveBlocksDelivery(schedule.target);
+    const before = this.#waiting.filter((job) => job.run.dueAt <= dueAt);
+    const held = !isOver && this.#isHeld(schedule, before);
     const inserted = inTransaction(this.#options.db, () => {
       requireDurableWrite(this.#options.db);
       if (source === "tool" && this.#store.recentManual(schedule.id, now))
@@ -545,7 +650,7 @@ export class Schedules {
       if (!manual) this.#store.advance(schedule.id, nextTime(schedule.trigger.time, now, dueAt));
       if (!this.#store.insert(run)) return false;
       if (isOver && schedule.trigger.time.kind === "once")
-        this.#turnOff(schedule, isPaused ? passedInPause : tooLate);
+        this.#turnOff(schedule, isPaused ? passedInPause : isBehind ? stillWaits : tooLate);
       if (held) this.#store.holdForMove(run.id, schedule);
       return true;
     });
@@ -557,9 +662,13 @@ export class Schedules {
     return run;
   }
 
+  #sort() {
+    this.#waiting.sort((a, b) => a.run.dueAt - b.run.dueAt);
+  }
+
   #pump() {
     if (this.#stop.signal.aborted) return;
-    this.#waiting.sort((a, b) => a.run.dueAt - b.run.dueAt);
+    this.#sort();
     while (this.#active.size < runPlaces && this.#waiting.length) {
       const next = this.#waiting.findIndex((job) => !job.held);
       if (next < 0) break;
@@ -569,10 +678,11 @@ export class Schedules {
           this.#active.delete(job);
           if (blocked && !this.#stop.signal.aborted && this.#store.find(job.schedule.id)) {
             this.#store.holdForMove(job.run.id, job.schedule, job.report);
-            job.held = this.#options.sessions.moveBlocksDelivery(job.schedule.target);
+            job.held = true;
             this.#waiting.push(job);
           }
           this.#rearm();
+          this.resumeMoves();
           this.#pump();
         })
         .catch(this.#options.fail);
@@ -666,23 +776,25 @@ export class Schedules {
   async #run(job: Job) {
     const { schedule, run } = job;
     const now = this.#clock.now();
-    if (!run.manual && !job.report && !run.session && pastDeadline(schedule, run.dueAt, now)) {
-      run.endedAt = now;
-      run.outcome = "missed";
-      run.reason = "more than 12 hours late";
-      inTransaction(this.#options.db, () => {
-        this.#store.finish(run);
-        if (this.#store.has(schedule.id)) this.#recoverOnce(schedule.id);
-      });
-      this.#log(run);
-      this.#publish(schedule.id);
+    if (this.#isTooLate(job, now)) {
+      this.#miss(job, now);
       return;
     }
     const { target, createdBy, modeCap } = schedule;
+    const { threads } = this.#options;
+    const mission = this.#missionOf(schedule);
+    let place: ThreadPlace | undefined;
     const signal = this.#stop.signal;
     const from =
       createdBy.kind === "agent"
-        ? { [sender]: { session: createdBy.session, signal, ceiling: modeCap! } }
+        ? {
+            [sender]: {
+              session: createdBy.session,
+              signal,
+              ceiling: modeCap!,
+              ...(mission !== undefined && { isPersonsWish: true as const }),
+            },
+          }
         : {};
     const way = target.kind === "self" ? target.delivery : undefined;
     const delivery: Scheduled = {
@@ -705,6 +817,10 @@ export class Schedules {
     let retainOutput: ((scrub: (value: string) => string) => string) | undefined;
     try {
       this.#refusePaused(schedule);
+      if (mission !== undefined) {
+        this.#guard(schedule);
+        threads!.checkRoom(mission, this.#claimed(mission, []));
+      }
       if (schedule.check) {
         if (this.#options.sessions.moveBlocksDelivery(target)) return true;
         const result = job.report ?? (await this.#check(schedule, run, schedule.check.script));
@@ -736,7 +852,10 @@ export class Schedules {
       if (target.kind === "new") {
         if (createdBy.kind === "agent") {
           const server = this.#options.sessions.conversation();
-          if (!job.counted) {
+          if (mission !== undefined) {
+            place = threads!.reserve(mission, schedule);
+            job.placed = true;
+          } else if (!job.counted) {
             countStart(server, createdBy.session);
             job.counted = true;
           }
@@ -744,12 +863,17 @@ export class Schedules {
           delivery.guard = () => {
             this.#guard(schedule);
             if (!run.session)
-              server.checkMessage(createdBy.session, { mode: delivery.mode!() }, modeCap!);
+              server.checkMessage(
+                createdBy.session,
+                { mode: delivery.mode!() },
+                modeCap!,
+                mission !== undefined,
+              );
           };
         }
         const { worktree } = target;
         await deliverPrompt(
-          this.#options,
+          place?.through(this.#options) ?? this.#options,
           source,
           {
             ...target,
@@ -782,6 +906,8 @@ export class Schedules {
           job.report = { kind: "work", checkMs: run.checkMs!, output, outputCut: run.outputCut! };
         return true;
       }
+      if (mission !== undefined && run.session && !this.#store.hasSession(run.session))
+        run.session = null;
       const isPaused = error.code === errorCode.projectPaused;
       const skipped = isPaused || error.code === errorCode.sessionArchived;
       const gone =
@@ -790,7 +916,11 @@ export class Schedules {
         !this.#store.hasSession(target.session);
       run.endedAt = this.#clock.now();
       run.outcome = skipped ? "skipped" : "failed";
-      run.reason = gone ? "its session no longer exists" : failureReason(error);
+      run.reason = gone
+        ? "its session no longer exists"
+        : mission === undefined
+          ? failureReason(error)
+          : threads!.problem(error);
       if (schedule.check && run.output === undefined && !skipped) run.stage = "check";
       if (
         schedule.check &&
@@ -807,6 +937,9 @@ export class Schedules {
           this.#turnOff(current, run.reason);
         if (isLost && current?.nextDueAt === null) this.#turnOff(current, passedInPause);
       });
+    } finally {
+      job.placed = false;
+      place?.release(run.outcome === "started");
     }
     this.#log(run, detail);
     this.#publish(schedule.id);

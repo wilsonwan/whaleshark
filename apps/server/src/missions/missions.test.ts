@@ -332,15 +332,15 @@ test("the server holds the limit, whichever way the coordinator starts a session
   for (const [tool, args] of [
     ["session_start", { text: "Go" }],
     ["session_start", { text: "Go", computer: "Another" }],
-    [
-      "schedule_create",
-      { name: "a", prompt: "b", when: { everyMinutes: 15 }, target: { new: {} } },
-    ],
   ] as const)
     for (const session of [chief, first])
       expect(await h.call(tool, args, session)).toMatchObject({
         error: expect.stringMatching(/^not_allowed/),
       });
+  const automation = { name: "a", prompt: "b", when: { everyMinutes: 15 }, target: { new: {} } };
+  expect(await h.call("schedule_create", automation, first)).toMatchObject({
+    error: expect.stringMatching(/^not_allowed/),
+  });
   await h.end(first);
   const second = await launchPart(h, chief, two!);
   expect(await h.call("session_send", { session: first, text: "More" }, chief)).toMatchObject(

@@ -457,6 +457,8 @@ test("the coordinator starts no session before the person has written", async ()
   const part = await h.addPart(chief);
   const refusal = { error: expect.stringMatching(/^not_allowed.*Suggest the work/) };
   expect(await h.startPart(chief, part)).toMatchObject(refusal);
+  const automation = { name: "a", prompt: "b", when: { everyMinutes: 15 }, target: { new: {} } };
+  expect(await h.call("schedule_create", automation, chief)).toMatchObject(refusal);
   expect((await h.ask("missions.get", { id })).parts).toMatchObject([
     { state: "next", session: null },
   ]);
