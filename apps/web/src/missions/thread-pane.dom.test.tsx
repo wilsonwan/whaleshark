@@ -349,6 +349,24 @@ describe("before there is something to read", () => {
     expect(view()).toEqual(list);
   });
 
+  test("a computer that is away says so, and a held conversation stays", async () => {
+    const source = sourceOf((mission) => {
+      partIn(mission, "laptop").session = "unknown";
+    });
+    await open({ source, at: threadPlace("laptop") });
+    const away = {
+      source: "server",
+      state: { state: "connecting", machine: "local", socket: "demo" },
+      machine: null,
+      live: false,
+      tooOld: false,
+    } as const;
+    act(() => source.missions!.sync(away));
+    expect(await thread().findByText("Disconnected.")).toBeTruthy();
+    act(() => showSession(source, "invite"));
+    expect(await reply()).toBeTruthy();
+  });
+
   test("a session that works without a message gets ready, and an idle one has none yet", async () => {
     const { user } = await open();
     await user.click(row("laptop"));

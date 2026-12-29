@@ -310,7 +310,13 @@ async function startView(
       .map(([call]) => call)
       .findLast((call) => call.action === "bindings") as {
       action: string;
-      bindings: { key: string; ctrl: boolean; release: boolean; commandF?: boolean }[];
+      bindings: {
+        key: string;
+        ctrl: boolean;
+        alt: boolean;
+        release: boolean;
+        commandF?: boolean;
+      }[];
     };
     return registration.bindings;
   }
