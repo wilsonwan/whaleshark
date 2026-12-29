@@ -379,10 +379,11 @@ function CardBody({ card, isNamed, ...facts }: CardProps) {
       data-card-state={state}
       inert={state === "leaving"}
       {...focus}
-      onClick={() => {
+      onClick={({ currentTarget, target }) => {
+        if (!isOpen || !currentTarget.contains(target as Node)) return;
         // Some browsers give a button that is pressed no focus.
-        if (isOpen && !root.current?.contains(document.activeElement))
-          root.current?.focus({ preventScroll: true });
+        const active = document.activeElement;
+        if (!active || active === document.body) currentTarget.focus({ preventScroll: true });
       }}
       onKeyDown={(event) => {
         if (state !== "open" || !event.currentTarget.contains(event.target as Node)) return;

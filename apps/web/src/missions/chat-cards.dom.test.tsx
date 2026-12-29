@@ -2,9 +2,10 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { errorCode } from "@whaleshark/protocol";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import type { Desktop, DesktopNotifications } from "../desktop";
+import { resetReviews } from "../proofs";
 import { type Request, requestCard, settleTime } from "../requests";
 import { writeSavedSetting } from "../saved-settings";
-import { failed, type Session } from "../sessions";
+import { failed, ok, type Session } from "../sessions";
 import { createAgentSource, deferred, done, failure } from "../test/agents";
 import { createMockSource, currentView, getHistory, renderApp, showView } from "../test/app";
 import { chatCard, findChatCard, inChatCard, letCardsSettle, queryChatCard } from "../test/cards";
@@ -349,6 +350,42 @@ describe("the keyboard", () => {
     await findChatCard(colours);
     expect(pressed(colours, "Colour i").textContent).toBe("9Colour i");
     expect(pressed(colours, "Colour j").textContent).toBe("Colour j");
+  });
+});
+
+describe("a press leaves the focus", () => {
+  test("in the review that Look opens, where a number is text and answers nothing", async () => {
+    resetReviews();
+    onTestFinished(resetReviews);
+    const { user, source } = await open();
+    const call = vi.spyOn(source.missions!, "call");
+    vi.spyOn(source, "readPicture").mockResolvedValue(ok("data:image/png,"));
+    await findChatCard(coordinator);
+    await user.click(await inChatCard(coordinator).findByRole("button", { name: "Look" }));
+    const review = within(await screen.findByRole("dialog", { name: "Pairing a phone" }));
+    await user.click(await review.findByRole("button", { name: "Mark a place" }));
+    const field = await review.findByRole("textbox", { name: "What should be different here?" });
+    await user.click(field);
+    expect(document.activeElement).toBe(field);
+    await user.keyboard("1{Enter}");
+    expect(field).toHaveProperty("value", expect.stringContaining("1"));
+    expect(call).not.toHaveBeenCalledWith("missions.answer", expect.anything());
+  });
+
+  test("in the menu of how far a yes reaches", async () => {
+    const { user, answer } = await open();
+    await findChatCard(windows);
+    const line = await inChatCard(windows).findByRole("combobox", {
+      name: "How far this reaches",
+    });
+    await user.pointer({ target: line, keys: "[MouseLeft>]" });
+    const menu = await screen.findByRole("listbox");
+    await waitFor(() => expect(menu.contains(document.activeElement)).toBe(true));
+    await user.pointer({ target: line, keys: "[/MouseLeft]" });
+    expect(menu.contains(document.activeElement)).toBe(true);
+    await user.keyboard("{ArrowDown}{Enter}");
+    await waitFor(() => expect(line.textContent).toBe("For the rest of this session"));
+    expect(answer).not.toHaveBeenCalled();
   });
 });
 
