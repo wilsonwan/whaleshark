@@ -24,7 +24,7 @@ import { Checkbox } from "../ui/Checkbox";
 import { cx } from "../ui/classes";
 import { ScrollRootContext, useScrollRoot } from "../ui/keep-in-place";
 import { Revealed } from "../ui/Revealed";
-import { keepNext, SteadyPlace } from "../ui/SteadyPlace";
+import { keepReading, SteadyPlace } from "../ui/SteadyPlace";
 import { useNear } from "../ui/use-near";
 import { useRead } from "./reads";
 import type { Reply, Request } from "./source";
@@ -447,15 +447,14 @@ function FileDiff({
     </>
   );
   return (
-    <SteadyPlace change={file} find={nextFile}>
+    <SteadyPlace change={file} find={readFile}>
       <div ref={place}>{body}</div>
     </SteadyPlace>
   );
 }
 
-function nextFile(box: HTMLElement) {
-  const item = box.closest("li");
-  return keepNext(item, item && scrollerOf(item));
+function readFile(box: HTMLElement, earlier: unknown) {
+  return keepReading(box, box.closest("li")!, scrollerOf(box), earlier === undefined);
 }
 
 function InView({ children }: { children: ReactNode }) {

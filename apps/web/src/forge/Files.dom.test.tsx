@@ -9,6 +9,7 @@ import { createMockSource, renderApp } from "../test/app";
 import { useFastClock } from "../test/fast-clock";
 import { actionButton, forgeColumn, showEverythingInForge } from "../test/forge";
 import { project, session } from "../test/sessions";
+import { headerHeight, lineHeight, stackLayout } from "../test/stacked-layout";
 import { filesReadAtOnce } from "./Files";
 import { createMockForgeSource } from "./mock-source";
 import type { Reply } from "./source";
@@ -19,21 +20,31 @@ beforeEach(useFastClock);
 beforeEach(showEverythingInForge);
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const pathOf = (index: number) => `src/part${String(index).padStart(3, "0")}.ts`;
 
-const diffOf = (path: string): Diff =>
+const diffOf = (path: string, lines = 1): Diff =>
   ok({
     shown: true,
-    added: 1,
+    added: lines,
     removed: 0,
     diff: {
       path,
       change: "modified",
       binary: false,
       linesOmitted: 0,
-      hunks: [{ oldStart: 1, newStart: 1, lines: [{ kind: "added", text: `in ${path}` }] }],
+      hunks: [
+        {
+          oldStart: 1,
+          newStart: 1,
+          lines: Array.from({ length: lines }, (_, line) => ({
+            kind: "added" as const,
+            text: line ? `${line} in ${path}` : `in ${path}`,
+          })),
+        },
+      ],
     },
   });
 
@@ -70,7 +81,7 @@ function stubView() {
     });
 }
 
-async function openFiles(count: number, start?: SavedSettingValue<"changes.start">) {
+async function openFiles(count: number, start?: SavedSettingValue<"changes.start">, additions = 1) {
   if (start) writeSavedSetting("changes.start", start);
   const source = createMockSource({ projects: [project("p1")], sessions: [session("s")] });
   const forge = createMockForgeSource("p1", "s");
@@ -80,7 +91,7 @@ async function openFiles(count: number, start?: SavedSettingValue<"changes.start
       items: Array.from({ length: count }, (_, index) => ({
         path: pathOf(index),
         change: "modified" as const,
-        additions: 1,
+        additions,
         deletions: 0,
         binary: false,
       })),
@@ -200,4 +211,38 @@ test("a file opened by hand is read at once, wherever it is", async () => {
   const { asked, header } = await openFiles(3);
   await press(header(2));
   expect(asked()).toEqual([pathOf(2)]);
+});
+
+test("while open files are read, a file keeps its start or stays above, and what is read does not move", async () => {
+  stubView();
+  const view = 900;
+  const room = 60 * 16;
+  const { held, header } = await openFiles(4, "open", 300);
+  expect(held).toHaveLength(0);
+  const list = header(0).closest("ul")!;
+  const scroller = list.parentElement!;
+  scroller.style.overflowY = "auto";
+  stackLayout(scroller, view);
+  const startOf = (index: number) => header(index).closest("li")!.getBoundingClientRect().top;
+  const read = async (index: number) => {
+    await press(header(index));
+    await press(header(index));
+    const place = held.find(({ path }) => path === pathOf(index))!;
+    await place.answer(diffOf(pathOf(index), 300));
+  };
+  scroller.scrollTop = 250;
+  await read(0);
+  expect(scroller.scrollTop).toBe(250);
+  expect(startOf(0)).toBe(-250);
+
+  const drawn = headerHeight + 300 * lineHeight;
+  scroller.scrollTop = drawn + headerHeight + room - 100;
+  expect(startOf(2)).toBe(100);
+  await read(1);
+  expect(startOf(2)).toBe(100);
+
+  scroller.scrollTop = 2 * drawn + headerHeight + room + 500;
+  expect(startOf(3)).toBe(-500);
+  await read(2);
+  expect(startOf(3)).toBe(-500);
 });

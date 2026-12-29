@@ -61,7 +61,7 @@ import { count } from "../ui/count";
 import { IconButton } from "../ui/IconButton";
 import { ScrollRootContext } from "../ui/keep-in-place";
 import { Select } from "../ui/Select";
-import { keepNext, SteadyPlace } from "../ui/SteadyPlace";
+import { keepReading, SteadyPlace } from "../ui/SteadyPlace";
 import { CommentBar } from "./CommentBar";
 import { commentsOf, type Section, type SessionComments } from "./comments";
 import { useEarlierEdits, withEarlier } from "./earlier-edits";
@@ -743,13 +743,14 @@ function DiffSection({
       ),
   };
   return (
-    <SteadyPlace change={result} find={nextSection}>
+    <SteadyPlace change={result} find={readSection}>
       <FileSection file={file} look={look} element={element} />
     </SteadyPlace>
   );
 }
 
-const nextSection = (box: HTMLElement) => keepNext(box, box.parentElement);
+const readSection = (box: HTMLElement, earlier: unknown) =>
+  keepReading(box, box, box.parentElement, earlier === undefined);
 
 function useFolderStatus(session: Session, branch: string | undefined) {
   const source = useGitSource();

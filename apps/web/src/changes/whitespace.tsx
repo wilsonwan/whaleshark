@@ -5,7 +5,7 @@ import { hasFeature, useConnection } from "../sessions";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { count } from "../ui/count";
-import { SteadyPlace } from "../ui/SteadyPlace";
+import { keepElement, SteadyPlace } from "../ui/SteadyPlace";
 
 /** What Changes does with the files that have only whitespace changes. */
 export interface WhitespaceChoice {
@@ -206,5 +206,5 @@ function filesInView(line: HTMLElement) {
   const keep = [...scroller.querySelectorAll("section[data-path]")].filter(
     (section) => section.getBoundingClientRect().bottom > top,
   );
-  return { scroller, keep };
+  return { scroller, keep: keep.map(keepElement) };
 }
