@@ -63,10 +63,10 @@ const accounts = new Set(every("accounts"));
 const names = new Set(every("names"));
 const links = every("links");
 
-const coAuthor = /^\s*co-authored-by:.*?<?([^\s<>]+@[^\s<>]+)>?\s*$/iu;
+const coAuthor = /^\s*co-authored-by:(.*)\r?$/iu;
 const gitHubAddress = /^(?:\d+\+)?(.+)@users\.noreply\.github\.com$/u;
 const generated =
-  /^[^\p{L}\p{N}]*(?:(?:this|the) (?:commit|change|pull request|pr|description|message|text) (?:was|is) )?(?:co-)?(?:generated|made|created|written) (?:with|by|using) (.+?)[\s.!*_]*$/iu;
+  /^[^\p{L}\p{N}]*(?:(?:this|the) (?:commit|change|pull request|pr|description|message|text) (?:was|is) )?(?:co-)?(?:generated|made|created|written) (?:with|by|using) (.*[^\s.!*_])[\s.!*_]*$/iu;
 const link = /^\[([^\]]+)\]\(([^()\s]+)\)$/u;
 const named = /^(.+?)(?: \(([^()\s]+)\)|: (https?:\/\/\S+))?$/u;
 
@@ -83,7 +83,10 @@ function isAgentLink(url: string) {
 }
 
 function creditsAgent(line: string) {
-  const address = coAuthor.exec(line)?.[1];
+  const address = coAuthor
+    .exec(line)?.[1]
+    ?.split(/[\s<>]/u)
+    .findLast(Boolean);
   if (address !== undefined) return isAgentAddress(lower(address));
   const maker = generated.exec(line)?.[1];
   if (maker === undefined) return false;

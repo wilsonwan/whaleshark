@@ -55,3 +55,13 @@ test("all else stays letter for letter, and only empty lines left at the end go"
   expect(withoutAgentCredit(`One\n\n${made}\n\n${credit}\n${ada}`)).toBe(`One\n\n\n${ada}`);
   expect(withoutAgentCredit(`${made}\n\n${credit}\n`)).toBe("");
 });
+
+test("a long line is read at once, and stays", () => {
+  for (const line of [
+    `Co-authored-by: ${"@".repeat(3_000)} x`,
+    `Co-authored-by: ${"a@".repeat(2_000)} x`,
+    `Co-authored-by: ${"1".repeat(100_000)}`,
+    `Generated with a${" ".repeat(100_000)}x`,
+  ])
+    expect(withoutAgentCredit(`Count again\n\n${line}`)).toBeUndefined();
+});
