@@ -2,13 +2,13 @@ import type { PriceRow } from "@whaleshark/protocol";
 import { useEffect, useId, useMemo, useState, useSyncExternalStore } from "react";
 import { plainText } from "../git/paths";
 import { useAgentList } from "../new-session/agents";
-import type { SessionSource, SourceState } from "../sessions";
+import type { SessionSource } from "../sessions";
 import { Button } from "../ui/Button";
 import { Select } from "../ui/SearchSelect";
 import { Input } from "../ui/Input";
 import { blank, changedPrices, draft, mergeDraft, validate, type Draft } from "./prices";
 import { machineSave } from "../settings/machine-save";
-import { connectionId } from "./usage";
+import { connectionId, machineSettings } from "./usage";
 import { counts } from "./report";
 
 const labels = {
@@ -23,14 +23,7 @@ const labels = {
 const saves = machineSave();
 const typed = new WeakMap<SessionSource, { saved: Draft[]; rows: Draft[] }>();
 
-export function machineSettings(state: SourceState | null | undefined, machine: string) {
-  if (!state) return null;
-  return state.filter === undefined
-    ? state.settings
-    : (state.machines.find((row) => row.id === machine)?.settings ?? null);
-}
-
-export function PriceOverrides({
+export default function PriceOverrides({
   source,
   machine,
   connection,

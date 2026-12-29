@@ -1,25 +1,18 @@
-import type { ReactNode } from "react";
+import { memo, useMemo, type ReactNode } from "react";
 import { AgentMark } from "../agent-line/AgentMark";
-import { useSourceState } from "../sessions";
+import { sameEntries, useFromSource, type Project } from "../sessions";
 import { cx } from "../ui/classes";
 import { count } from "../ui/count";
 import { Select } from "../ui/SearchSelect";
 import { agentShares, idleAgents, trends } from "./dashboard";
 import { useAgentNames } from "./looks";
-import { Bar } from "./Bar";
-import { breakdown } from "./breakdown";
-import {
-  combine,
-  dollars,
-  projectLabel,
-  tokens,
-  type Query,
-  type Report,
-  type Figures,
-} from "./report";
+import { BreakdownRows } from "./BreakdownRows";
+import { ranked } from "./breakdown";
+import { combine, dollars, tokens, type Query, type Report, type Figures } from "./report";
 import { LineMark, UsageGraph } from "./UsageGraph";
 
 const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 2 });
+const small = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 4 });
 const columns =
   "grid grid-cols-1 gap-x-12 gap-y-8 @3xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)] @3xl:grid-rows-[auto_auto_1fr]";
 const mainColumn = "min-w-0 @3xl:row-span-3";
@@ -34,10 +27,7 @@ function value(f: Figures, showTokens: boolean) {
       : dollars(BigInt(f.reportedCostMicros) + BigInt(f.estimatedCostMicros));
 }
 function axis(n: number, showTokens: boolean) {
-  return showTokens
-    ? compact.format(n)
-    : "$" +
-        n.toLocaleString(undefined, { maximumFractionDigits: n < 1 ? 4 : 2, notation: "compact" });
+  return showTokens ? compact.format(n) : "$" + (n < 1 ? small : compact).format(n);
 }
 const counted = (n: number, thing: string) => count(n) + " " + thing + (n === 1 ? "" : "s");
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
@@ -54,7 +44,7 @@ const mix = [
 ] as const;
 const ringGap = 0.8;
 
-function TokenMix({ total }: { total: Figures }) {
+const TokenMix = memo(function TokenMix({ total }: { total: Figures }) {
   const size = tokens(total);
   const parts = mix.map(({ key }) =>
     size ? Number((BigInt(total[key]) * 10000n) / size) / 100 : 0,
@@ -110,7 +100,7 @@ function TokenMix({ total }: { total: Figures }) {
       </div>
     </article>
   );
-}
+});
 
 function Figure({ label, title, children }: { label: string; title: string; children: string }) {
   return (
@@ -120,16 +110,16 @@ function Figure({ label, title, children }: { label: string; title: string; chil
     </div>
   );
 }
-function Totals({ total }: { total: Figures }) {
+const Totals = memo(function Totals({ total, partial }: { total: Figures; partial: boolean }) {
   const savings = total.cacheSavingsMicros;
   const figures = [
     { label: "Output", size: BigInt(total.output) },
     { label: "Uncached input", size: BigInt(total.input) + BigInt(total.cacheWrite) },
     { label: "Cached input", size: BigInt(total.cacheRead) },
-    { label: "Total tokens processed", size: tokens(total) },
+    { label: partial ? "Tokens processed so far" : "Total tokens processed", size: tokens(total) },
   ];
   return (
-    <article className={totalsLook} aria-label="Totals">
+    <article className={totalsLook} aria-label={partial ? "Totals so far" : "Totals"}>
       <Figure
         label="Cache savings"
         title="What cache reads would have cost at the input price, less what they cost. Counts models with a known price."
@@ -143,95 +133,101 @@ function Totals({ total }: { total: Figures }) {
       ))}
     </article>
   );
-}
+});
 
-function Breakdown({
-  reports,
-  showTokens,
-  by,
-  group,
-}: {
-  reports: Report[];
-  showTokens: boolean;
+const noProjects: readonly Project[] = [];
+
+interface Grouping {
   by: Query["by"];
   group: (by: Query["by"]) => void;
-}) {
-  const shares = agentShares(reports);
-  const projects = useSourceState()?.projects ?? [];
-  const amount = (f: Figures) =>
-    showTokens ? Number(tokens(f)) : Number(f.reportedCostMicros) + Number(f.estimatedCostMicros);
-  const rows = breakdown(reports, projects).sort((a, b) => amount(b) - amount(a));
-  const max = Math.max(1, ...rows.map(amount));
-  return (
-    <article className="min-w-0">
-      <div className="flex items-center justify-between gap-2">
-        <Heading>Breakdown</Heading>
-        <div className="max-w-48 min-w-0">
-          <Select
-            aria-label="Breakdown"
-            value={by}
-            onValueChange={group}
-            items={[
-              { value: "model", label: "Model" },
-              { value: "project", label: "Folder" },
-              { value: "session", label: "Session" },
-            ]}
-          />
-        </div>
-      </div>
-      <div className="mt-2 grid max-h-80 grid-cols-1 gap-4 overflow-auto">
-        {rows.map((row, i) => {
-          const name =
-            "model" in row
-              ? (row.model ?? "Default")
-              : "project" in row
-                ? projectLabel(row)
-                : row.title || "Untitled session";
-          return (
-            <div key={JSON.stringify([name, i])}>
-              <div className="flex items-center gap-2.5">
-                {"agent" in row && <AgentMark agent={row.agent} />}
-                <span className="min-w-0 flex-1 truncate" title={name}>
-                  {name}
-                </span>
-                <span className="font-medium">{value(row, showTokens)}</span>
-              </div>
-              <Bar
-                share={amount(row) / max}
-                agent={"agent" in row ? row.agent : shares.length === 1 ? shares[0]!.id : undefined}
-              />
-            </div>
-          );
-        })}
-      </div>
-    </article>
-  );
 }
 
-export function UsageCharts({
+const BreakdownHeading = memo(function BreakdownHeading({ by, group }: Grouping) {
+  return (
+    <div className="flex items-center justify-between gap-2">
+      <Heading>Breakdown</Heading>
+      <div className="max-w-48 min-w-0">
+        <Select
+          aria-label="Breakdown"
+          value={by}
+          onValueChange={group}
+          items={[
+            { value: "model", label: "Model" },
+            { value: "project", label: "Folder" },
+            { value: "session", label: "Session" },
+          ]}
+        />
+      </div>
+    </div>
+  );
+});
+
+const Breakdown = memo(function Breakdown({
+  reports,
+  showTokens,
+  waiting,
+  by,
+  group,
+}: Grouping & {
+  reports: Report[];
+  showTokens: boolean;
+  waiting: boolean;
+}) {
+  const shares = useMemo(() => agentShares(reports), [reports]);
+  const nameOf = useAgentNames();
+  const projects = useFromSource(
+    (state) => (by === "project" ? (state?.projects ?? noProjects) : noProjects),
+    sameEntries,
+  );
+  const rows = useMemo(() => ranked(reports, projects), [reports, projects]);
+  return (
+    <article className="min-w-0">
+      <BreakdownHeading by={by} group={group} />
+      <BreakdownRows
+        key={by}
+        rows={showTokens ? rows.tokens : rows.cost}
+        showTokens={showTokens}
+        waiting={waiting}
+        value={value}
+        nameOf={nameOf}
+        agent={shares.length === 1 ? shares[0]!.id : undefined}
+      />
+    </article>
+  );
+});
+
+export const UsageCharts = memo(function UsageCharts({
+  partial = false,
+  waiting = false,
+  breakdownKey,
   reports,
   dates,
   showTokens,
   by,
   group,
-}: {
+}: Grouping & {
+  partial?: boolean;
+  waiting?: boolean;
+  breakdownKey?: string;
   reports: Report[];
   dates: number[];
   showTokens: boolean;
-  by: Query["by"];
-  group: (by: Query["by"]) => void;
 }) {
   const nameOf = useAgentNames();
-  const total = combine(reports.map((r) => r.totals));
+  const total = useMemo(() => combine(reports.map((r) => r.totals)), [reports]);
   const sessions = reports.every((r) => r.sessions !== undefined)
     ? reports.reduce((n, r) => n + (r.sessions ?? 0), 0)
     : undefined;
-  const idle = idleAgents(reports);
-  const lines = trends(reports, dates.length, showTokens).filter(
-    ([id, v]) =>
-      !idle.has(id) && (showTokens || v.some((n) => n > 0) || total.priced === "reported"),
+  const idle = useMemo(() => idleAgents(reports), [reports]);
+  const lines = useMemo(
+    () =>
+      trends(reports, dates.length, showTokens).filter(
+        ([id, v]) =>
+          !idle.has(id) && (showTokens || v.some((n) => n > 0) || total.priced === "reported"),
+      ),
+    [reports, dates.length, showTokens, idle, total.priced],
   );
-  const amount = (n: number) => axis(n, showTokens);
+  const amount = useMemo(() => (n: number) => axis(n, showTokens), [showTokens]);
   return (
     <div className={columns}>
       <article className={mainColumn}>
@@ -282,12 +278,19 @@ export function UsageCharts({
           <p className="mt-3 text-small text-muted">Some connections did not report history.</p>
         )}
       </article>
-      <Totals total={total} />
+      <Totals total={total} partial={partial} />
       <TokenMix total={total} />
-      <Breakdown reports={reports} showTokens={showTokens} by={by} group={group} />
+      <Breakdown
+        key={breakdownKey}
+        reports={reports}
+        showTokens={showTokens}
+        waiting={waiting}
+        by={by}
+        group={group}
+      />
     </div>
   );
-}
+});
 
 function Blank({ className }: { className: string }) {
   return <div className={cx("rounded-row bg-fill", className)} />;
