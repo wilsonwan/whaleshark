@@ -1,7 +1,7 @@
 import { Button } from "@base-ui/react/button";
 import { ChevronRight, Plus, Waypoints } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
-import { commandById, runCommand } from "../commands/registry";
+import { commandById, runCommand } from "../commands";
 import { showView, type View } from "../history";
 import { useSavedSetting } from "../saved-settings";
 import { families, forwarding, ownerOf, useSourceState } from "../sessions";

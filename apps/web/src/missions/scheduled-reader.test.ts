@@ -2,7 +2,7 @@ import type { Schedule } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
 import { connectedState, fakeServer, flush, result, sessionEntity, sourceOf } from "../test/server";
 import { automation, automationRow, continues, madeBy } from "../test/schedules";
-import type { ProjectSessions } from "./scheduled";
+import type { ProjectSessions } from "./project-schedules";
 import { createScheduledReader } from "./scheduled-reader";
 
 const connected = (connection: number) => connectedState(connection, "1", ["schedule-checks"]);

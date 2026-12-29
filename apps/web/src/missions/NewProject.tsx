@@ -1,8 +1,8 @@
 import { Activity, useLayoutEffect, useState } from "react";
-import { seenView, useHistory } from "../history/history";
+import { seenView, useHistory } from "../history";
 import { newMachine } from "../new-session";
+import { closeNewProject, setCanStartProject, useNewProjectOpen } from "../shell";
 import { NewMission } from "./NewMission";
-import { closeNewProject, setCanStartProject, useNewProjectOpen } from "./new-project";
 import { useMissions } from "./use";
 
 /** The form for a new project, wherever it was asked for. One that is not finished waits behind Settings. */

@@ -102,6 +102,7 @@ describe("command palette", () => {
       "Report a problem",
       "Add folder",
       "Add repository from GitHub",
+      "New project",
       "Open projects",
       "Open webhooks",
       "Open automations",

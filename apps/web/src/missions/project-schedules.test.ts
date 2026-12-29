@@ -8,7 +8,7 @@ import {
   sameSessions,
   sessionsOfProject,
   type ScheduledItem,
-} from "./scheduled";
+} from "./project-schedules";
 
 const machine = "local";
 const garden = "garden".padEnd(22, "_");
