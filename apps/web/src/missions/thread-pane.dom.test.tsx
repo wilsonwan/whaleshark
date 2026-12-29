@@ -8,6 +8,7 @@ import {
   openPlaceKey,
   openSessionAt,
   showSession,
+  threadSession,
   wantedThreadFocus,
 } from "../sessions";
 import {
@@ -179,6 +180,16 @@ describe("the tabs", () => {
     await user.click(tab(/^Threads/));
     expect(view()).toEqual(list);
     expect(row("laptop")).toBeTruthy();
+  });
+
+  test("a second press on another tab leaves the thread open behind it", async () => {
+    const { user } = await open();
+    await user.click(row("laptop"));
+    await user.dblClick(tab(/^Rules/));
+    expect(tab(/^Rules/).getAttribute("aria-selected")).toBe("true");
+    expect(view()).toEqual(threadPlace("laptop"));
+    await user.click(tab(/^Threads/));
+    expect(await reply()).toBeTruthy();
   });
 
   test("the thread that is opened again shows from behind another tab and a closed pane", async () => {
@@ -396,6 +407,43 @@ describe("before there is something to read", () => {
     await waitFor(() => expect(conversation("second")).toBeTruthy());
     expect((await reply()).value).toBe("");
     expect(view()).toEqual(threadPlace("laptop"));
+  });
+
+  test("an earlier session that works again stays the thread while the project is read again", async () => {
+    const source = sourceOf(({ mission }, { sessions }) => {
+      const created = mission.updatedAt - 1;
+      const later = { id: missionId, part: idOf("laptop") };
+      sessions.push(session("second", { state: "done", created, mission: later }));
+    });
+    const { user } = await open({ source });
+    await user.click(row("laptop"));
+    const box = await reply();
+    await user.type(box, "Half a");
+    const drawn = conversation("laptop");
+    await act(async () => {
+      const change = source.missions!.call("missions.update", { id: missionId, title: "Another" });
+      expect(source.missions!.isOutdated(missionId)).toBe(true);
+      expect(threadSession(source, threadPlace("laptop"))).toBe("laptop");
+      showSession(source, "laptop");
+      await change;
+    });
+    await waitFor(() => expect(source.missions!.isOutdated(missionId)).toBe(false));
+    expect(view()).toEqual(threadPlace("laptop"));
+    expect(conversation("laptop")).toBe(drawn);
+    expect(focused()).toBe(box);
+  });
+
+  test("a session that began after the project was read shows before it is read again", async () => {
+    const { source } = await open({ at: threadPlace("laptop") });
+    const created = source.missions!.known(missionId)!.mission.updatedAt + 1;
+    const next = { id: missionId, part: idOf("laptop") };
+    act(() => source.put({ sessions: [session("second", { created, mission: next })] }));
+    expect(threadSession(source, threadPlace("laptop"))).toBe("laptop");
+    await act(async () => {
+      const change = source.missions!.call("missions.update", { id: missionId, title: "Another" });
+      expect(threadSession(source, threadPlace("laptop"))).toBe("second");
+      await change;
+    });
   });
 
   test("a thread of an archived project is read, and brings the project back", async () => {

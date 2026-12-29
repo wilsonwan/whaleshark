@@ -286,7 +286,9 @@ export const ProjectPane = memo(function ProjectPane({
         tabs={items}
         value={selected.value}
         onValueChange={choose}
-        onChosenPress={leaveThread}
+        onChosenPress={(pressed) => {
+          if (pressed === "threads") leaveThread();
+        }}
         className="min-h-0 flex-1 gap-0! [&>[role=tabpanel]]:flex [&>[role=tabpanel]]:min-h-0 [&>[role=tabpanel]]:flex-1 [&>[role=tabpanel]]:flex-col"
         bar={{
           drags: desktop,

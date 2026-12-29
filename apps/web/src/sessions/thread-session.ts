@@ -13,8 +13,8 @@ const missionsOf = (source: SessionSource, machine: string) =>
   (source.forMachine?.(machine) ?? source).missions;
 
 /**
- * The id of the session that a thread has. The project says it. While that was not read since it
- * changed, the newest session of the part counts.
+ * The id of the session that a thread has. The project says it. While the project was not read, or
+ * changed since, the newest session of the part counts that the project could not say yet.
  */
 export function threadSession(
   source: SessionSource,
@@ -23,16 +23,17 @@ export function threadSession(
   if (thread === undefined) return undefined;
   const store = missionsOf(source, machine);
   const detail = store?.known(id);
-  if (detail && !store!.isOutdated(id)) {
-    const session = detail.parts.find((part) => part.id === thread)?.session;
-    return session ? wholeId(source, machine, session) : undefined;
-  }
+  const session = detail?.parts.find((part) => part.id === thread)?.session;
+  const named = session ? wholeId(source, machine, session) : undefined;
+  if (detail && !store!.isOutdated(id)) return named;
+  const namedAt = named === undefined ? -Infinity : detail!.mission.updatedAt;
   let newest: Session | undefined;
   for (const row of source.getState()?.sessions ?? []) {
     if (row.machine !== machine || row.mission?.id !== id || row.mission.part !== thread) continue;
-    if (row.parent == null && (!newest || row.created >= newest.created)) newest = row;
+    if (row.parent != null || row.created <= namedAt) continue;
+    if (!newest || row.created >= newest.created) newest = row;
   }
-  return newest?.id;
+  return newest?.id ?? named;
 }
 
 /** The id of the session of the chat of a project. */
