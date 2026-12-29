@@ -110,6 +110,9 @@ function tabKey(t: Target, agent = false) {
 function key(t: Target, agent = false) {
   return JSON.stringify([t.machine, t.route, t.session, agent]);
 }
+function pagePort(url: URL) {
+  return Number(url.port || (url.protocol === "https:" ? 443 : 80));
+}
 function bounds(value: unknown): value is Rectangle | null {
   if (value === null) return true;
   if (!value || typeof value !== "object" || Object.keys(value).length !== 4) return false;
@@ -478,6 +481,11 @@ export function browsers(
   function sync() {
     for (const row of live.values()) if (!current(row)) end(row, "offline");
   }
+  function usesLocalPort(port: number) {
+    return [...live.values()].some(
+      (row) => row.target.machine === "local" && pagePort(row.choice.url) === port,
+    );
+  }
   function stopFind(row: View) {
     if (!row.search) return;
     row.search.finish();
@@ -530,17 +538,27 @@ export function browsers(
       else report(row, "blocked");
     });
   }
+  function retryConnection(row: View, code: unknown) {
+    if (row.state !== "loading" || !row.retryIPv6) return;
+    const result = row.choice.streamResult?.();
+    if (result) return result === "connect_failed" && row.retryIPv6();
+    if (code === -102 || code === "ERR_CONNECTION_REFUSED") return row.retryIPv6();
+    if (!row.choice.serverOrigin) return;
+    switch (code) {
+      case -100:
+      case -101:
+      case -324:
+      case "ERR_CONNECTION_CLOSED":
+      case "ERR_CONNECTION_RESET":
+      case "ERR_EMPTY_RESPONSE":
+        return row.retryIPv6();
+    }
+  }
   function loadAddress(row: View, wc: WebContents, url: string) {
     const load = row.load;
     void wc.loadURL(url).catch((error: unknown) => {
       if (!current(row) || row.load !== load || row.state !== "loading") return;
-      if (
-        error instanceof Error &&
-        "code" in error &&
-        error.code === "ERR_CONNECTION_REFUSED" &&
-        row.retryIPv6?.()
-      )
-        return;
+      if (error instanceof Error && "code" in error && retryConnection(row, error.code)) return;
       end(row, "failed");
     });
   }
@@ -697,7 +715,7 @@ export function browsers(
       setImmediate(() => {
         if (load !== row.load || !current(row) || wc.getURL() !== url) return;
         if (!refused && row.pending !== url) return;
-        if (code === -102 && row.state === "loading" && row.retryIPv6?.()) return;
+        if (retryConnection(row, code)) return;
         if (refused && row.address && allowed(row, row.address)) {
           navigate(row, row.address);
           report(row, "blocked");
@@ -738,13 +756,22 @@ export function browsers(
     target: Target,
     connection: number,
     agent: string,
-    { session, generation, url, page: id }: BrowserOpenParams,
+    params: BrowserOpenParams,
     signal: AbortSignal,
-  ) {
+  ): Promise<BrowserOpenResult> {
+    const { session, generation, url, page: id } = params;
     if (target.session !== session || !browserOpenInput.safeParse({ url }).success)
       throw new BrowserReadError("not_allowed");
     if (closed || signal.aborted) throw new BrowserReadError();
-    const choice = await forwards.selectAgent(target, connection, url, signal);
+    const address = new URL(url);
+    const old = live.get(key(target, true));
+    if (
+      address.hostname === "localhost" &&
+      old?.agentPage?.generation === generation &&
+      old.choice.serverOrigin
+    )
+      address.hostname = new URL(old.choice.serverOrigin).hostname;
+    const choice = await forwards.selectAgent(target, connection, address.href, signal);
     if (!choice) throw new BrowserReadError();
     const page: AgentPage = { id, agent, generation };
     const cancel = () => {
@@ -757,7 +784,17 @@ export function browsers(
       signal.addEventListener("abort", cancel, { once: true });
       return await new Promise<BrowserOpenResult>((loaded, failed) => {
         page.opening = { loaded, failed };
-        if (!loadPage(target, choice, url, page)) throw new BrowserReadError();
+        const row = loadPage(target, choice, url, page);
+        if (!row) throw new BrowserReadError();
+        if (choice.serverOrigin && address.hostname === "localhost")
+          row.retryIPv6 = () => {
+            if (!page.opening || row.sharing !== "shared") return;
+            page.opening = undefined;
+            end(row, "empty", "retry");
+            address.hostname = "[::1]";
+            loaded(openAgent(target, connection, agent, { ...params, url: address.href }, signal));
+            return true;
+          };
       });
     } catch (error) {
       cancel();
@@ -769,7 +806,7 @@ export function browsers(
     }
   }
   function loadPage(target: Target, choice: Choice, text: string, page?: AgentPage) {
-    const port = Number(choice.url.port || (choice.url.protocol === "https:" ? 443 : 80));
+    const port = pagePort(choice.url);
     if (port === devPort || port === reservedPort) return;
     const id = key(target, !!page);
     const old = live.get(id);
@@ -1104,5 +1141,5 @@ export function browsers(
   win.on("show", reveal);
   win.on("restore", reveal);
   win.on("closed", close);
-  return { open, openAgent, sync, request, close };
+  return { open, openAgent, sync, usesLocalPort, request, close };
 }

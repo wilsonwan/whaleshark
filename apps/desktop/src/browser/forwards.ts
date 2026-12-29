@@ -20,6 +20,7 @@ export interface Target {
 }
 export type Choice = NonNullable<ReturnType<Forwards["select"]>> & {
   serverOrigin?: string;
+  streamResult?: () => StreamStatus | undefined;
   release?: () => void;
 };
 type Action = Target &
@@ -36,7 +37,7 @@ type State =
   | { state: "waiting" }
   | { state: "failed"; reason: Failure }
   | { state: "starting"; bind: Binding }
-  | { state: "open"; bind: Binding; reason: StreamStatus | null };
+  | { state: "open"; bind: Binding; result?: StreamStatus };
 interface Forward extends Target {
   id: number;
   remote: number;
@@ -51,6 +52,7 @@ interface Options {
   commands: SshLinks["commands"];
   platform: Platform;
   open(target: Target, connection: number, text: string): void;
+  usesLocalPort?(port: number): boolean;
   log(line: string): void;
   changed(revision: number): void;
   server?: (options: ServerOpts) => Server;
@@ -99,6 +101,12 @@ function valid(input: unknown): input is Action {
 
 function same(a: Target, b: Target) {
   return a.machine === b.machine && a.route === b.route && a.session === b.session;
+}
+
+function failure(status: State) {
+  if (status.state === "failed") return status.reason;
+  if (status.state === "open" && status.result && status.result !== "ok") return status.result;
+  return null;
 }
 
 export class Forwards {
@@ -264,15 +272,14 @@ export class Forwards {
     if (this.#direct(scope)) return this.select(scope, connection, text, true);
     const address = new URL(text);
     const remote = Number(address.port || (address.protocol === "https:" ? 443 : 80));
-    const family =
-      address.hostname === "[::1]" ? 6 : address.hostname === "127.0.0.1" ? 4 : undefined;
+    if (address.hostname === "localhost") address.hostname = "127.0.0.1";
     const id = await this.request(
       {
         ...scope,
         action: "create",
         connection,
         remote,
-        ...(family && { family }),
+        family: address.hostname === "[::1]" ? 6 : 4,
       },
       true,
     );
@@ -304,12 +311,12 @@ export class Forwards {
       record.status.state === "open" &&
       record.local
     ) {
-      if (address.hostname === "localhost") address.hostname = "127.0.0.1";
       const serverOrigin = address.origin;
       address.hostname = "127.0.0.1";
       address.port = String(record.local);
       const choice = this.select(scope, connection, address.href, true);
-      if (choice) return { ...choice, serverOrigin, release };
+      const status = record.status;
+      if (choice) return { ...choice, serverOrigin, streamResult: () => status.result, release };
     }
     release();
   }
@@ -340,7 +347,7 @@ export class Forwards {
           remote,
           local,
           state: status.state,
-          reason: "reason" in status ? status.reason : null,
+          reason: failure(status),
           generation: status.state === "open" ? status.bind.generation : null,
         })),
       };
@@ -353,10 +360,16 @@ export class Forwards {
         return;
       if (!connection.directory.watching) connection.directory.watch();
       const { family } = input;
-      const existing = rows.find((r) => r.remote === input.remote && r.family === family);
+      const existing = rows.find(
+        (r) =>
+          r.remote === input.remote &&
+          (r.family === family ||
+            (forAgent && family === 4 && !r.family && !this.#byServer(connection))),
+      );
       if (existing) {
         if (!forAgent) existing.agentUses = undefined;
-        if (existing.status.state === "failed") this.#start(existing, input.connection);
+        if (existing.status.state === "failed")
+          this.#start(existing, input.connection, undefined, forAgent);
         return existing.id;
       }
       if (this.#limit(scope)) return;
@@ -456,7 +469,10 @@ export class Forwards {
     record: Forward,
     connection: number,
     port = record.local ?? (record.remote >= 1024 ? record.remote : 0),
+    forAgent = record.agentUses !== undefined,
   ) {
+    const occupied = (value: number) => forAgent && this.#options.usesLocalPort?.(value);
+    if (port && occupied(port)) port = 0;
     const owner = this.#target(record)?.connection;
     const server = (this.#options.server ?? createServer)({
       pauseOnConnect: true,
@@ -470,7 +486,7 @@ export class Forwards {
       if (!this.#live(record, bind)) return;
       if (port && record.status.state === "starting") {
         const next = record.remote >= 1024 && port !== record.remote ? record.remote : 0;
-        this.#start(record, connection, next);
+        this.#start(record, connection, next, forAgent);
       } else this.#fail(record, "bind");
     };
     server.on("error", failed);
@@ -483,11 +499,12 @@ export class Forwards {
         typeof address === "string" ||
         address.address !== "127.0.0.1" ||
         !validPort(address.port) ||
-        address.port < 1024
+        address.port < 1024 ||
+        occupied(address.port)
       )
         return this.#fail(record, "bind");
       record.local = address.port;
-      record.status = { state: "open", bind, reason: null };
+      record.status = { state: "open", bind };
       this.#changed();
     });
     this.#changed();
@@ -509,11 +526,9 @@ export class Forwards {
     } else if (result === "session_archived" || result === "not_found") {
       for (const other of this.#records) if (same(record, other)) this.#remove(other);
     } else {
-      const reason = result === "ok" ? null : result;
-      if (reason !== record.status.reason) {
-        record.status.reason = reason;
-        this.#changed();
-      }
+      const previous = failure(record.status);
+      record.status.result = result;
+      if (failure(record.status) !== previous) this.#changed();
     }
   }
 

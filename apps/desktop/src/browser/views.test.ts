@@ -7,7 +7,7 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 import { browsers } from "./views";
 import { address } from "./address";
 import { Forwards, type Target } from "./forwards";
-import type { Server } from "node:net";
+import { Socket, type Server } from "node:net";
 import { platformFor } from "../platform";
 import type { ServerConnection } from "../server-connection";
 import type { BrowserShares, FilmedLine, Filmer } from "./shares";
@@ -820,7 +820,7 @@ test("a forwarded agent page uses the server port for results and same-origin na
   expect(release).toHaveBeenCalledOnce();
 });
 
-function sessionBrowser(local = false) {
+function sessionBrowser(local = false, ssh = false) {
   const scope = local ? target : { ...target, machine: "aaaaaaaaaaaa" };
   const directory = {
     watching: true,
@@ -829,17 +829,25 @@ function sessionBrowser(local = false) {
     allowPortForwardStreams: true,
   };
   const shared = sharing();
+  const openPortForward =
+    vi.fn<NonNullable<ServerConnection["forwardClient"]>["openPortForward"]>();
   const connection = {
     machine: scope.machine,
     liveConnection: 1,
     directory,
-    forwardClient: {},
+    forwardClient: { features: ["portForwardFamily"], openPortForward },
     browser: shared.browser,
   };
+  const direct = { ...connection, machine: target.machine };
   const signal = new AbortController().signal;
   let changed!: () => void;
   const registry = {
-    target: () => ({ active: true, route: 1, signal, connection }),
+    target: (machine: string) => ({
+      active: true,
+      route: 1,
+      signal,
+      connection: machine === target.machine ? direct : connection,
+    }),
     machines: {
       onChange: (fn: () => void) => {
         changed = fn;
@@ -854,14 +862,23 @@ function sessionBrowser(local = false) {
       address: () => ({ address: "127.0.0.1", port }),
       close: vi.fn(),
     });
-  let server: ReturnType<typeof makeServer>;
+  let server: ReturnType<typeof makeServer> | undefined;
+  const listeners: ReturnType<typeof makeServer>[] = [];
+  function bind() {
+    if (server) return server;
+    const listener = makeServer(listeners.length ? 5050 : 6060);
+    listeners.push(listener);
+    queueMicrotask(() => listener.emit("listening"));
+    return listener;
+  }
   const win = fakeWindow();
   const forwards = new Forwards({
     registry: registry as unknown as MachineRegistry,
     commands: new WeakMap(),
-    platform: platformFor(local ? "linux" : "win32"),
-    server: () => server as unknown as Server,
+    platform: platformFor(local || ssh ? "linux" : "win32"),
+    server: () => bind() as unknown as Server,
     log: vi.fn(),
+    usesLocalPort: (port) => manager.usesLocalPort(port),
     changed: () => manager.sync(),
     open: (...args) => manager.open(...args),
   });
@@ -870,19 +887,120 @@ function sessionBrowser(local = false) {
     manager.close();
     forwards.close();
   });
+  const preview = (url = "http://localhost:5050/preview") =>
+    manager.openAgent(scope, 1, "fixture", { ...opened, url }, signal);
+  const list = () => forwards.request({ ...scope, action: "list" });
   async function open(remote: number, local: number) {
     server = makeServer(local);
     const id = await manager.request({ ...scope, action: "create", remote, connection: 1 });
     server.emit("listening");
-    const snapshot = await forwards.request({ ...scope, action: "list" });
+    const snapshot = await list();
     if (!snapshot || typeof snapshot === "number") throw Error("Expected an open forward");
     const generation = snapshot.rows.find((row) => row.id === id)!.generation;
     await manager.request({ ...scope, action: "open", id, generation });
     await tick();
     return server;
   }
-  return { scope, manager, win, directory, shared, changed, open };
+  async function stream(result: "ok" | "connect_failed") {
+    openPortForward.mockImplementationOnce((_session, _port, endpoint) => {
+      queueMicrotask(() => endpoint.destroy());
+      return { result: Promise.resolve(result), reset: vi.fn() };
+    });
+    listeners.at(-1)!.emit("connection", new Socket());
+    await tick();
+    return openPortForward.mock.calls.at(-1)![3];
+  }
+  return {
+    scope,
+    manager,
+    win,
+    directory,
+    shared,
+    changed,
+    open,
+    listeners,
+    list,
+    stream,
+    preview,
+  };
 }
+
+test("a remote agent preview leaves an unshared local page on the same port intact", async () => {
+  const { manager, preview, listeners } = sessionBrowser(false, true);
+  await manager.request(load);
+  await tick();
+  const personal = contents[0]!;
+  personal.finish();
+  const pending = preview(opened.url);
+  await tick();
+  contents[1]!.finish();
+  await expect(pending).resolves.toMatchObject({ url: opened.url });
+  expect(personal.dead).toBe(false);
+  expect(fromPartition.mock.results[0]!.value.clearStorageData).not.toHaveBeenCalled();
+  expect(listeners[0]!.listen).toHaveBeenCalledWith(expect.objectContaining({ port: 0 }));
+});
+
+test("a remote agent preview reopened by its returned address keeps its view and storage", async () => {
+  const { preview, listeners } = sessionBrowser();
+  const first = preview();
+  await tick();
+  const page = contents[0]!;
+  page.finish();
+  const next = (await first).url + "/next";
+  const second = preview(next);
+  await tick();
+  contents.at(-1)!.finish();
+  await expect(second).resolves.toMatchObject({ url: next });
+  expect(listeners).toHaveLength(1);
+  expect(contents).toEqual([page]);
+  expect(page.url).toBe("http://127.0.0.1:6060/preview/next");
+  expect(fromPartition.mock.results[0]!.value.clearStorageData).not.toHaveBeenCalled();
+});
+
+test.each([false, true])(
+  "a remote agent preview retries IPv6 and keeps the successful family (multiplexed SSH %s)",
+  async (ssh) => {
+    const { preview, list, listeners, stream } = sessionBrowser(false, ssh);
+    const first = preview();
+    await tick();
+    expect(await list()).toMatchObject({ rows: [{ remote: 5050, family: 4 }] });
+    if (!ssh) expect(await stream("connect_failed")).toBe(4);
+    const failed = contents[0]!;
+    failed.emit("did-fail-load", {}, -324, "ERR_EMPTY_RESPONSE", failed.url, true);
+    await Promise.all([
+      expect(first).resolves.toMatchObject({ url: "http://[::1]:5050/preview" }),
+      vi
+        .waitFor(() => expect(contents).toHaveLength(2))
+        .then(async () => {
+          if (!ssh) expect(await stream("ok")).toBe(6);
+          contents[1]!.finish();
+        }),
+    ]);
+    expect(await list()).toMatchObject({ rows: [{ remote: 5050, family: 6 }] });
+    for (const address of [(await first).url, "http://localhost:5050/preview"]) {
+      const again = preview(address);
+      await tick();
+      contents.at(-1)!.finish();
+      await expect(again).resolves.toMatchObject({ url: "http://[::1]:5050/preview" });
+    }
+    expect(listeners).toHaveLength(2);
+    expect(contents).toHaveLength(2);
+    expect(fromPartition.mock.results[0]!.value.clearStorageData).toHaveBeenCalledOnce();
+  },
+);
+
+test("a remote agent preview stays on IPv4 when the service connects but returns no data", async () => {
+  const { preview, listeners, stream } = sessionBrowser();
+  const first = preview();
+  await tick();
+  expect(await stream("ok")).toBe(4);
+  const failed = contents[0]!;
+  failed.emit("did-fail-load", {}, -324, "ERR_EMPTY_RESPONSE", failed.url, true);
+  await Promise.all([
+    expect(first).rejects.toMatchObject({ code: "browser_unavailable" }),
+    tick().then(() => expect(listeners).toHaveLength(1)),
+  ]);
+});
 
 test("a localhost page gets the only connection accepted by an IPv4 server", async () => {
   const server = createServer((_req, res) => res.end("First connection"));

@@ -268,6 +268,72 @@ test.each([false, true])(
   },
 );
 
+test("an older desktop's paused share counts toward its limit until the session is archived", async () => {
+  const h = await running();
+  const older = { ...desktop(), features: ["clientRequests"] };
+  const share = (session: string) =>
+    h.browser.announce({ session, generation: "a".repeat(32), shared: true }, older);
+  share(h.session);
+  await h.result(name, input);
+  for (let i = 0; i < 3; i++) share(h.start());
+  const fifth = h.start();
+  expect(() => share(fifth)).toThrow(expect.objectContaining({ code: "limit_reached" }));
+  h.agent.report({ type: "turn-ended", outcome: "done" });
+  await tick();
+  await h.sessions.archive({ session: h.session, archived: true });
+  share(fifth);
+  await h.sessions.archive({ session: h.session, archived: false });
+  h.browser.personWrote(h.session);
+  await expect(
+    h.browser.read(h.session, { part: "text", from: 0 }, new AbortController().signal),
+  ).rejects.toMatchObject({ code: "browser_not_shared" });
+  expect(older.read).not.toHaveBeenCalled();
+});
+
+test.each(["keep", "unshare", "disconnect"] as const)(
+  "a share on an older desktop stays separate from the agent page (%s)",
+  async (outcome) => {
+    const h = await running();
+    const older = { ...desktop(), features: ["clientRequests", "browserActions"] };
+    h.browser.apps.connect(older, "whaleshark-desktop");
+    const share = { session: h.session, generation: "a".repeat(32) };
+    h.browser.announce({ ...share, shared: true, actions: true }, older);
+    expect(await h.result("browser_read", {})).toEqual(page);
+    expect(await h.result(name, input)).toEqual(result);
+    expect(h.notices().map((item) => item.text)).toEqual([
+      "Shared the browser with the agent for read and control.",
+      expect.stringMatching(/The agent opened .*still shared/),
+    ]);
+    expect(older.release).not.toHaveBeenCalled();
+    if (outcome === "unshare") h.browser.announce({ ...share, shared: false }, older);
+    if (outcome === "disconnect") h.browser.disconnect(older);
+    if (outcome !== "keep")
+      expect(h.notices().at(-1)?.text).toBe(
+        "Stopped sharing your other browser page with the agent.",
+      );
+    expect(await h.result("browser_read", {})).toEqual(page);
+    expect(h.desktop.read).toHaveBeenCalledOnce();
+    h.stopPage();
+    expect(await h.call("browser_read", {})).toMatchObject({
+      error: expect.stringMatching(/^browser_not_shared/),
+    });
+    expect(older.read).toHaveBeenCalledOnce();
+    h.sessions.send({ session: h.session, text: "Continue", delivery: "queue" });
+    if (outcome === "keep") {
+      expect(await h.call("browser_act", action)).toMatchObject({
+        error: expect.stringMatching(/^not_found/),
+      });
+      expect(await h.result("browser_read", {})).toEqual(page);
+      expect(older.read).toHaveBeenCalledTimes(2);
+    } else {
+      expect(await h.call("browser_read", {})).toMatchObject({
+        error: expect.stringMatching(/^browser_not_shared/),
+      });
+      expect(older.read).toHaveBeenCalledOnce();
+    }
+  },
+);
+
 test("unusable addresses and unknown fields are refused before a question or dispatch", async () => {
   const h = await running("ask");
   for (const args of [

@@ -410,6 +410,7 @@ const forwards = new Forwards({
   commands: links.commands,
   log,
   open: (target, connection, text) => panes?.open(target, connection, text),
+  usesLocalPort: (port) => panes?.usesLocalPort(port) ?? false,
   changed: (revision) => {
     panes?.sync();
     browserChanged?.(revision);
