@@ -18,6 +18,8 @@ export interface NewsRow {
   notes: readonly ThreadNote[];
   /** Whether it stands as the line above the sentence that comes next. */
   leads?: boolean;
+  /** The model and the effort, when they changed with it and it is one message. */
+  divider?: string;
   mark?: RowMark;
 }
 
@@ -52,7 +54,11 @@ export function groupNews(rows: readonly TimelineRow[], joins = true): readonly 
       if (open && joins) {
         open.news = add(open.news, row.item.news);
         open.notes = oncePerThread([...open.notes, ...notes]);
-      } else grouped.push((open = { kind: "news", news: row.item.news, rows: [], notes }));
+      } else {
+        open = { kind: "news", news: row.item.news, rows: [], notes };
+        if (!joins && row.divider) open.divider = row.divider;
+        grouped.push(open);
+      }
     } else if (!open || !joins || !isQuiet(row)) {
       open = undefined;
       grouped.push(row);

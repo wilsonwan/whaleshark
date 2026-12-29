@@ -16,6 +16,14 @@ export interface RowLook {
   now: number;
 }
 
+export function TurnDivider({ words }: { words: string }) {
+  return (
+    <p className="truncate text-center text-meta text-muted">
+      <Revealed text={words} />
+    </p>
+  );
+}
+
 /** One item or one group of file calls. A change of `mode` or `reasoning` starts it anew. */
 export const StepView = memo(function StepView({
   row,
@@ -56,11 +64,7 @@ export const StepView = memo(function StepView({
   const { item, divider, closing, above, below } = row;
   return (
     <>
-      {divider && (
-        <p className="truncate text-center text-meta text-muted">
-          <Revealed text={divider} />
-        </p>
-      )}
+      {divider && <TurnDivider words={divider} />}
       <TimelineEntry
         key={item.kind === "thinking" ? String(reasoning) : item.kind === "tool" ? mode : item.id}
         item={item}

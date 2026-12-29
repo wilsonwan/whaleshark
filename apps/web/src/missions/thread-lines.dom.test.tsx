@@ -106,6 +106,12 @@ const lines = () =>
   [...document.querySelectorAll('[data-conversation="chat"] [data-thread-line]')].map((element) =>
     element.getAttribute("aria-label"),
   );
+const scrollTo = (top: number) => {
+  const region = chatPane().getByRole("region", { name: "Conversation" });
+  Object.defineProperty(region, "clientHeight", { configurable: true, get: () => 500 });
+  region.scrollTop = top;
+  fireEvent.scroll(region);
+};
 /** What stands in the chat, in the order of the page. */
 const order = (...texts: readonly string[]) => {
   const said = document.querySelector('[data-conversation="chat"] [data-column]')!.textContent!;
@@ -234,12 +240,6 @@ describe("the state in a line", () => {
 
 describe("a sentence that is not on the page", () => {
   const alone = () => document.querySelectorAll("[data-loose] [data-thread-line]").length;
-  const scrollTo = (top: number) => {
-    const region = chatPane().getByRole("region", { name: "Conversation" });
-    Object.defineProperty(region, "clientHeight", { configurable: true, get: () => 500 });
-    region.scrollTop = top;
-    fireEvent.scroll(region);
-  };
 
   test("gets its line when the days before are shown", async () => {
     const yesterday = { time: Date.now() - 24 * 60 * minute };
@@ -530,6 +530,26 @@ describe("news", () => {
     expect(line(/^News from the thread/)).toBeTruthy();
     expect(line("What was reported")).toBeTruthy();
   });
+
+  test.each(["Full", "Minimal"] as const)(
+    "says above its row in %s when the model changed with it",
+    async (mode) => {
+      act(() => writeSavedSetting("reader.mode", mode));
+      onTestFinished(() => act(() => writeSavedSetting("reader.mode", "Balanced")));
+      const withModel = (model: string) => ({ turn: { model, effort: null } });
+      await open(
+        sourceWith([
+          asks("Go", withModel("model-one")),
+          says("Started."),
+          { ...news(report, [mention("laptop")]), ...withModel("model-two") },
+          says("It works."),
+          asks("Thanks", withModel("model-two")),
+        ]),
+      );
+      order("Started.", "model-two", "Laptop between two networks", "It works.", "Thanks");
+      expect(chatPane().getAllByText(/model-two/)).toHaveLength(1);
+    },
+  );
 });
 
 describe("a link to a thread", () => {
@@ -767,6 +787,44 @@ describe("coming back", () => {
     act(() => void source.write("chat", asks("My answer")));
     await chatPane().findByText("My answer");
     expect(newLine()).toBeNull();
+  });
+
+  const many = (count: number) =>
+    Array.from({ length: count }, (_, index) => says(`Text ${index}`));
+
+  test("the line stays when an older page brings the last message of the person", async () => {
+    focus(true);
+    localStorage.setItem(key, JSON.stringify({ "local/chat": pageSize }));
+    const { source } = await open(sourceWith([asks("Go"), ...many(pageSize + 10)], isUnread));
+    await waitFor(() => expect(newLine()).toBeTruthy());
+    expect(chatPane().queryByText("Go")).toBeNull();
+    scrollTo(0);
+    await chatPane().findByText("Go");
+    order("Go", `Text ${pageSize - 2}`, "New", `Text ${pageSize - 1}`);
+    act(() => void source.write("chat", asks("My answer")));
+    await chatPane().findByText("My answer");
+    expect(newLine()).toBeNull();
+  });
+
+  test("the line stays when the part after a gap brings the last message of the person", async () => {
+    focus(true);
+    localStorage.setItem(key, JSON.stringify({ "local/chat": 1 }));
+    const { source } = await open(
+      sourceWith(
+        [says("First"), ...many(pageSize), asks("Go"), ...many(pageSize), says("Last")],
+        isUnread,
+      ),
+    );
+    const chat = source.getState()!.sessions.find(({ id }) => id === "chat")!;
+    act(() => openSessionAt(source, chat, 2));
+    await chatPane().findByText("First");
+    order("First", "New");
+    expect(chatPane().queryByText("Go")).toBeNull();
+    for (let page = 0; page < 3 && !chatPane().queryByText("Last"); page++) {
+      scrollTo(0);
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay * 2));
+    }
+    order("First", "New", "Go", "Last");
   });
 
   test("the line goes when the person leaves the chat", async () => {
