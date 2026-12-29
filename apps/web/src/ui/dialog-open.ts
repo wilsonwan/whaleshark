@@ -6,10 +6,13 @@ export function layerVisible(layer: HTMLElement) {
   return true;
 }
 
-export function dialogOpen() {
-  return [
-    ...document.querySelectorAll<HTMLElement>(
-      ':is([role="dialog"],[role="alertdialog"]):not([data-ending-style])',
-    ),
-  ].some(layerVisible);
-}
+const anyVisible = (layers: string) =>
+  [...document.querySelectorAll<HTMLElement>(layers)].some(layerVisible);
+
+export const dialogOpen = () =>
+  anyVisible(':is([role="dialog"],[role="alertdialog"]):not([data-ending-style])');
+
+export const menuOpen = () =>
+  anyVisible(
+    '[role="menu"]:not([data-ending-style]),.floating-layer:not([data-ending-style]):is([role="listbox"],:has([role="listbox"]))',
+  );

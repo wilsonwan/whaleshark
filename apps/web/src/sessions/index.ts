@@ -120,6 +120,30 @@ export {
   TitleText,
   wordsOf,
 } from "./look";
+export { StateMark } from "./StateMark";
+export {
+  chooseVisit,
+  lastVisit,
+  leaveVisits,
+  markVisit,
+  noteVisits,
+  openVisit,
+  useVisitChoice,
+  visitableSessions,
+  type VisitChoice,
+  visitKeyDown,
+  visitKeyUp,
+} from "./last-visited";
+export {
+  hasListedRows,
+  holdOrder,
+  letOrderGo,
+  openListed,
+  placedRows,
+  rowAt,
+  rowBeside,
+} from "./listed-rows";
+export { arePlaceCapsShown, showPlaceCaps } from "./place-caps";
 export { useMinuteClock } from "./minute-clock";
 export {
   watchVisible,
@@ -174,7 +198,7 @@ export {
   titlesOnly,
 } from "./search";
 export { timelineItem } from "./server-items";
-export { arrangeList } from "./arrangement";
+export { arrangeList, waitingBelow } from "./arrangement";
 export {
   treeLines,
   families,

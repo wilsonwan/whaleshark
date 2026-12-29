@@ -5,7 +5,7 @@ export function useCommandShortcut(id: string) {
   useSavedSetting("keyboard.shortcuts");
   return commandById(id).shortcut;
 }
-export { acceptsNative, browserKeys, recordedKeys, refusal, overlap } from "./choices";
+export { acceptsNative, browserKeys, recordedKeys, refusal, overlap, isPlace } from "./choices";
 export { shortcutGroups, type Shortcut } from "./groups";
 export {
   freePlace,
@@ -29,3 +29,4 @@ export {
 } from "./registry";
 export { eventKey, matchesShortcut } from "./shortcuts";
 export { handleShortcut } from "./keyboard";
+export { setInDesktopApp } from "./in-desktop";

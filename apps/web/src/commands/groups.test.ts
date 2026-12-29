@@ -66,6 +66,18 @@ test("a command that no group knows is under Other with its title", () => {
   expect(last.shortcuts.at(-1)).toMatchObject({ name: "Water the plants", command: added });
 });
 
+test("the ways to a session are together in the group Session, also those without a key", () => {
+  const session = shortcutGroups(commands, "", "all").find(({ name }) => name === "Session")!;
+  expect(session.shortcuts.slice(0, 12).map(({ name }) => name)).toEqual([
+    ...Array.from({ length: 9 }, (_, index) => `Go to session ${index + 1}`),
+    "Next session",
+    "Previous session",
+    "Last visited session",
+  ]);
+  expect(names("ctrl+3")).toEqual(["Go to session 3"]);
+  expect(names("ctrl+tab")).toEqual([]);
+});
+
 test("the search finds a command by its words and by any of its keys, as written and as on the caps", () => {
   expect(names("ctrl+k")).toEqual(["Search sessions and commands"]);
   expect(names("CTRL+P")).toEqual(["Go to a file"]);

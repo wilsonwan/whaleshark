@@ -4,6 +4,7 @@ import type { SourceMachine } from "./data";
 import { cx } from "../ui/classes";
 import type { waitingBelow } from "./arrangement";
 import type { Section, Session } from "./model";
+import { usePlaceCap } from "./place-caps";
 import type { SessionFacts } from "./session-facts";
 import type { SelectKey } from "./selection";
 import { SessionActions } from "./SessionActions";
@@ -27,7 +28,7 @@ export interface RowHandlers {
   pin: (session: Session) => void;
   snooze: (session: Session, section: Section, until: SnoozeUntil) => void;
   archive: (session: Session, section: Section) => void;
-  open: (session: Session) => void;
+  open: (session: Session, onShown?: () => void) => void;
   canDrop: (session: Session, items: DataTransferItemList) => boolean | Promise<boolean>;
   drop: (session: Session, files: File[]) => void;
   select: (session: Session, how: SelectKey) => void;
@@ -107,6 +108,7 @@ export const ListedRow = memo(function ListedRow({
 }: ListedRowProps) {
   const [dragging, setDragging] = useState(false);
   const checking = useRef<Promise<boolean> | null>(null);
+  const place = usePlaceCap(list === "sessions" && depth === 0 ? session.id : null);
   const toggle = (next: boolean) => handlers.toggle(session, open, next);
   const common = {
     machine,
@@ -114,6 +116,7 @@ export const ListedRow = memo(function ListedRow({
     showComputer,
     showFolder,
     compact: depth > 0,
+    place,
     session,
     project,
     section,

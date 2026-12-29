@@ -10,7 +10,7 @@ import { setupUser, useFastClock } from "../test/fast-clock";
 import { commandById, runCommand } from "../commands/registry";
 import { SetupProvider } from "../connection";
 import { readDesktop } from "../desktop/desktop";
-import { showView } from "../history/history";
+import { currentView, getHistory, showView } from "../history/history";
 import { MachinesProvider } from "../machines";
 import { createWorkspace, type Workspace } from "../machines/workspace";
 import { ok, SourceProvider, useSourceState } from "../sessions";
@@ -47,9 +47,9 @@ const snapshot: Snapshot = {
 const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
 const forward = () => button("Forward a port");
 const input = () => screen.getByRole("textbox", { name: "Remote port" });
-async function start(browser?: unknown, session = target.session) {
+async function start(browser?: unknown, session = target.session, platform?: "linux") {
   const workspace = createWorkspace({});
-  const app = renderApp({ desktop: readDesktop({ browser }), workspace });
+  const app = renderApp({ desktop: readDesktop({ browser, platform }), workspace });
   const command = commandById("browser.show");
   expect(command.shortcut).toBeUndefined();
   expect(command.available()).toBe(false);
@@ -61,6 +61,8 @@ async function start(browser?: unknown, session = target.session) {
   await screen.findByRole("tab", { name: "Browser", selected: true });
   return { ...app, workspace };
 }
+
+const startInApp = (browser?: unknown, session?: string) => start(browser, session, "linux");
 
 function PaneOf({ id }: { id: string }) {
   const state = useSourceState();
@@ -314,6 +316,7 @@ async function startView(
         key: string;
         ctrl: boolean;
         alt: boolean;
+        shift: boolean;
         release: boolean;
         commandF?: boolean;
       }[];
@@ -756,6 +759,33 @@ test("a browser gets further keys and those of commands without a usual one, and
   expect(request).not.toHaveBeenCalledWith(cmd("reload"));
   emit({ ...shown, shortcut: at("alt+j") });
   expect(await screen.findByRole("tab", { name: /^Changes/, selected: true })).toBeTruthy();
+});
+
+test("a web page of the desktop app gives up the keys that go to a session, and the last visit opens without a list", async () => {
+  const { emit, bindings } = await startView(startInApp);
+  emit(shown);
+  const at = (keys: string) =>
+    bindings().findIndex(
+      (k) =>
+        [k.ctrl && "ctrl", k.shift && "shift", k.key].filter(Boolean).join("+") === keys && !k.alt,
+    );
+  for (const keys of ["ctrl+1", "ctrl+9", "ctrl+tab", "ctrl+shift+tab", "ctrl+e"])
+    expect(at(keys), keys).toBeGreaterThanOrEqual(0);
+  const open = () => {
+    const view = currentView(getHistory());
+    return view.kind === "session" ? view.id : view.kind;
+  };
+  const other = target.machine + "/s06";
+  const own = open();
+  act(() => showView({ kind: "session", id: other }));
+  act(() => showView({ kind: "session", id: own }));
+  emit({ ...shown, shortcut: at("ctrl+e") });
+  expect(open()).toBe(other);
+  await act(() => vi.advanceTimersByTimeAsync(500));
+  expect(screen.queryByRole("listbox", { name: "Last visited" })).toBeNull();
+  act(() => showView({ kind: "session", id: own }));
+  emit({ ...shown, shortcut: at("ctrl+tab") });
+  expect(open()).not.toBe(own);
 });
 
 const findField = () => screen.queryByRole<HTMLInputElement>("textbox", { name: "Find on page" });

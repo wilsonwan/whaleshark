@@ -416,6 +416,22 @@ internal fun ShellScreen(shell: Shell) {
         show("projects", connection = connection)
     }
     fun machineOf(connection: String) = machines?.find { it.entry.id == connection }
+    val lock = LocalAppLock.current
+    fun answersPlaceKeys() =
+        activity?.covers == 0 && lock?.locked != true && homeView.search == null
+    fun goToPlace(place: Int) {
+        val at = homeView.places.getOrNull(place - 1)?.takeIf { answersPlaceKeys() } ?: return
+        val machine = machineOf(at.connection) ?: return
+        val sessions = machine.sessions ?: return
+        val listed = sessions.shownDirectory().session(at.session)?.data as? EntityData.Session
+        if (listed == null || listed.archivedAt != null) return
+        if (selected == at.connection && session == at.session && bare()) return
+        sessions.place = null
+        openSession(machine, at.session)
+    }
+    DisposableEffect(activity) { onDispose { activity?.placeKeys?.go = {} } }
+    SideEffect { activity?.placeKeys?.go = ::goToPlace }
+    val numbered = numbersShown(answersPlaceKeys() && activity?.placeKeys?.held == true)
     LaunchedEffect(machines, subject, pages) {
         val saved = machines?.map { it.entry.id } ?: return@LaunchedEffect
         if (subject !in saved) pages = pages.takeWhile { it !in connectionPages }
@@ -1079,6 +1095,7 @@ internal fun ShellScreen(shell: Shell) {
                                     },
                                 ),
                                 opening = pending != null,
+                                numbered = numbered,
                                 notice = {
                                     closingLine()
                                     MeetingNotices(all)

@@ -573,6 +573,22 @@ describe("Keyboard shortcuts page", () => {
   });
 });
 
+test("the next and the previous session have a key in the desktop app and none in a browser", async () => {
+  const keysOf = async (name: string) =>
+    (await screen.findByRole("button", { name: `Change shortcut for ${name}` })).textContent;
+  const { unmount } = renderApp({ desktop: { platform: "linux" } });
+  act(() => openSettings("shortcuts"));
+  expect(await keysOf("Next session")).toBe("CtrlTab");
+  expect(await keysOf("Previous session")).toBe("CtrlShiftTab");
+  unmount();
+  renderApp();
+  act(() => openSettings("shortcuts"));
+  expect(await keysOf("Next session")).toBe("None");
+  expect(await keysOf("Previous session")).toBe("None");
+  expect(await keysOf("Go to session 4")).toBe("Ctrl4");
+  expect(await keysOf("Last visited session")).toBe("CtrlE");
+});
+
 test("the search of Settings leaves out commands without a key, and a row it opens is shown although the page is searched", async () => {
   expect(findShortcuts("worktree")).toEqual([]);
   expect(findShortcuts("about")).toEqual([]);

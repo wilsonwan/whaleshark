@@ -1,4 +1,5 @@
 import { capsOf } from "../ui/key-caps";
+import { placeIds } from "./choices";
 import type { AppCommand } from "./registry";
 
 const groups: readonly { name: string; names: Readonly<Record<string, string>> }[] = [
@@ -60,6 +61,10 @@ const groups: readonly { name: string; names: Readonly<Record<string, string>> }
   {
     name: "Session",
     names: {
+      ...Object.fromEntries(placeIds.map((id, index) => [id, `Go to session ${index + 1}`])),
+      "session.next": "Next session",
+      "session.previous": "Previous session",
+      "session.recent": "Last visited session",
       "session.archive": "Archive the session",
       "session.stop": "Stop the agent",
       "session.switchAgent": "Switch agent",

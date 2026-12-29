@@ -59,7 +59,6 @@ import {
   type SessionSource,
   projectName,
   type SourceState,
-  byLastActivity,
   sinceText,
   openSession,
   matchingSessions,
@@ -69,13 +68,12 @@ import {
   type SessionMatch,
   joinProjects,
   families,
-  ownSessions,
   ownerBadge,
   displayTitle,
   queryWords,
 } from "../sessions";
 import { openedSession } from "../sessions/current";
-import { newSessionTitle, TitleText } from "../sessions";
+import { newSessionTitle, TitleText, visitableSessions } from "../sessions";
 import { closePalette, focusAfterClose, openSettings, useOverlays } from "../shell/overlays";
 import { Badge } from "../ui/Badge";
 import { cx } from "../ui/classes";
@@ -494,7 +492,7 @@ export function CommandPalette() {
     ),
     stepCommand("snooze", palette && canActOnOpenSession("snooze")),
   ].filter((command) => command.available());
-  const known = commands.filter((command) => palette && command.available());
+  const known = commands.filter((command) => palette && !command.unlisted && command.available());
   const folderCommands = useFolderCommands();
   const saved: Command[] = (useCanCreate() ? folderCommands : []).map(({ id, command }) => ({
     id,
@@ -598,11 +596,7 @@ export function CommandPalette() {
         items: missions.map((one) => ({ kind: "mission", ...one })),
       });
   } else if (!text && !commandsOnly) {
-    const listed = byLastActivity(
-      ownSessions(state?.sessions).filter(
-        ({ archivedAt, parent }) => archivedAt === null && !parent,
-      ),
-    );
+    const listed = visitableSessions(state?.sessions);
     const recent = recentSessions(listed, openedSessions(), current);
     if (recent.length)
       groups.push({

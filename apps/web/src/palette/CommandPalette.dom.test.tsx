@@ -312,6 +312,22 @@ describe("the palette before anything is typed", () => {
 });
 
 describe("the palette while typing", () => {
+  test("has the ways to the session beside and to the last one, and not those to a place in the list", async () => {
+    const { user } = start([session("a"), session("b")]);
+    const dialog = await openPalette(user);
+    await user.paste(">go to session");
+    expect(within(dialog).queryAllByRole("option")).toEqual([]);
+    await user.clear(within(dialog).getByRole("combobox"));
+    await user.paste(">switch session");
+    await waitFor(() =>
+      expect(options(dialog, "Commands")).toEqual([
+        "Next session",
+        "Previous session",
+        "Last visited session",
+      ]),
+    );
+  });
+
   test("sessions match every word in the title or the project's name ignoring case, > limits it to commands, and Enter opens the highlighted session, marks it read and closes the palette", async () => {
     const { user } = start([
       session("a", { title: "Settings copy" }),

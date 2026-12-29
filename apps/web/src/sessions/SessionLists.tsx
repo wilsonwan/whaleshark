@@ -66,7 +66,7 @@ import {
   type ListEntry,
 } from "./arrangement";
 import { useMinuteClock } from "./minute-clock";
-import { rowTime } from "./SessionRow";
+import { rowTime } from "./StateMark";
 import { SessionCard } from "./SessionCard";
 import { useSessionFacts } from "./session-facts";
 import { ownerOf, ownSessions } from "./owner";
@@ -85,6 +85,7 @@ import { forwarding } from "./forwarding";
 import { indentOf, ListedRow, type RowHandlers, type RowList } from "./ListedRow";
 import { asksFirst } from "../settings/confirmations";
 import { type GiveTitle, provideGiveTitle } from "./header-rename";
+import { provideListedRows } from "./listed-rows";
 import { provideOpenSessionActions, showingFailure } from "./open-actions";
 import { useSavedSetting } from "../saved-settings";
 import { directorySummary } from "../connection";
@@ -640,8 +641,8 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
         : visible[0];
 
   const root = useRef<HTMLDivElement>(null);
-  const latest = useRef({ visible, sessions, now, tabbable });
-  latest.current = { visible, sessions, now, tabbable };
+  const latest = useRef({ visible, sessions, now, tabbable, places: lists.sessions });
+  latest.current = { visible, sessions, now, tabbable, places: lists.sessions };
 
   const loadArchived = useCallback(() => source.loadArchived(), [source]);
   const archivedList = useRef<HTMLUListElement>(null);
@@ -671,6 +672,14 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     if (openId) rowElement(openId)?.scrollIntoView?.({ block: "nearest" });
   }, [openId, rowElement]);
 
+  const openedByKey = useRef<string | null>(null);
+  const isOpenUnread = openId !== null && !!sessions.get(openId)?.unread;
+  useLayoutEffect(() => {
+    if (openId === null || openedByKey.current !== openId || isOpenUnread) return;
+    openedByKey.current = null;
+    rowElement(openId)?.scrollIntoView?.({ block: "nearest" });
+  }, [openId, isOpenUnread, rowElement]);
+
   const rowHandlers = useRef<RowHandlers | null>(null);
   const giveTitle = useRef<GiveTitle>(() => Promise.resolve(true));
   const handlers = useMemo(() => forwarding(rowHandlers), []);
@@ -699,6 +708,24 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   );
 
   useEffect(() => provideGiveTitle((...args) => giveTitle.current(...args)), []);
+
+  useEffect(
+    () =>
+      provideListedRows({
+        ids: () =>
+          latest.current.places.flatMap((entry) =>
+            entry.kind === "row" && entry.line.depth === 0 && entry.line.row
+              ? [entry.line.row.id]
+              : [],
+          ),
+        open: (session, onShown) =>
+          handlers.open(session, () => {
+            openedByKey.current = session.id;
+            onShown();
+          }),
+      }),
+    [handlers],
+  );
 
   const focusTarget = useCallback(
     (id: string, index: number): HTMLElement | null => {
@@ -1121,9 +1148,9 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       handlers.open(session);
       void dropFiles(source.forMachine?.(session.machine) ?? source, session, files);
     },
-    open: (session) => {
+    open: (session, onShown) => {
       clearSelection();
-      openSession(source, session);
+      openSession(source, session, onShown);
     },
     select: (session, how) =>
       how === "toggle" ? toggleSelected(session.id) : selectTo(openId ?? session.id, session.id),
