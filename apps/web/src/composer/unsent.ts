@@ -7,6 +7,8 @@ import {
   quotePlacesFeature,
   sideChatKeysFeature,
 } from "@whaleshark/protocol";
+import { followUpDelivery } from "../delivery";
+import { knownAgent } from "../new-session";
 import { ownKept } from "../saved-settings";
 import { useSyncExternalStore } from "react";
 import {
@@ -79,6 +81,9 @@ export function restoreIndex(rows: readonly Shown[], { before, after }: Removed)
 
 /** Whether no server is being asked to take it. */
 export const canChange = ({ state }: Shown) => state === "waiting" || state === "unsure";
+
+/** `behind` is a message that stood only behind one on its way, `held` one that could not go. */
+type Wait = "behind" | "held";
 type Settled = (outcome: Outcome<void> | null, message: UnsentMessage) => void;
 
 interface Written {
@@ -141,7 +146,7 @@ class Unsent {
   #editing = new Set<string>();
   #returning = new Set<string>();
   /** The keys of what could not go out as soon as it was written. */
-  #waited: Set<string>;
+  #waited: Map<string, Wait>;
 
   constructor(place: Place) {
     this.place = place;
@@ -150,7 +155,7 @@ class Unsent {
     this.#messages = messages;
     this.#reported = this.waiting;
     this.#shown = messages;
-    this.#waited = new Set(messages.map(({ key }) => key));
+    this.#waited = new Map(messages.map(({ key }) => [key, "held"]));
   }
 
   get waiting() {
@@ -191,7 +196,17 @@ class Unsent {
       this.#settled.delete(key);
       this.#settled.set(next, pending);
     }
-    if (this.#waited.delete(key)) this.#waited.add(next);
+    const wait = this.#waited.get(key);
+    if (wait) this.#waited.set(next, wait);
+    this.#waited.delete(key);
+  }
+
+  #hold() {
+    for (const { key } of this.#messages) this.#waited.set(key, "held");
+  }
+
+  #onItsWay({ key, state }: UnsentMessage) {
+    return state !== "unsure" && !this.#editing.has(key) && this.#waited.get(key) !== "held";
   }
 
   /** Takes over what another window changed. This window keeps the keys in what it wrote. */
@@ -245,7 +260,10 @@ class Unsent {
     if (!result.saved && message.state === "waiting") return false;
     if (taking) this.#taking = message.key;
     if (settled) this.#settled.set(message.key, { settled, accepted });
-    if (this.#messages.length || this.removals.length) this.#waited.add(message.key);
+    const tried = message.state === "tried";
+    if (tried || this.removals.length || !this.#messages.every((row) => this.#onItsWay(row)))
+      this.#waited.set(message.key, "held");
+    else if (this.#messages.length) this.#waited.set(message.key, "behind");
     this.#messages = messages;
     this.#raw = result.raw;
     this.#notify();
@@ -398,14 +416,17 @@ class Unsent {
   async #sendNext(source: SessionSource): Promise<boolean> {
     const state = ready(source.getConnection()) ? source.getState() : null;
     if (!state) {
-      for (const { key } of this.#messages) this.#waited.add(key);
+      this.#hold();
       for (const pending of this.#settled.values()) pending.accepted = undefined;
       return false;
     }
     const message = this.#messages.find(
       ({ state, key }) => state !== "unsure" || this.#editing.has(key),
     );
-    if (!message || this.#held(message)) return false;
+    if (!message || this.#held(message)) {
+      this.#hold();
+      return false;
+    }
     const session = state.sessions.find(({ id }) => id === this.place.session);
     const switched = (row: UnsentMessage) =>
       session && row.agent !== undefined && row.agent !== session.agent;
@@ -482,9 +503,12 @@ class Unsent {
       return false;
     }
     const tried = { ...message, attempt };
-    const late = this.#waited.has(key) || Date.now() - message.at > retryMs;
-    const result = await handOver(tried, session, source, late);
+    const old = Date.now() - message.at > retryMs;
+    const late = old || this.#waited.has(key);
+    const starts = !old && this.#waited.get(key) !== "held" && message.delivery === "start";
+    const result = await handOver(tried, session, source, late, starts);
     if (!result) {
+      this.#hold();
       this.#update(key, { state: message.state, attempt: message.attempt });
       if (ready(source.getConnection())) await pause(retryMs);
       return true;
@@ -492,11 +516,14 @@ class Unsent {
     const { outcome, delivery } = result;
     if (outcome.ok || !mayHaveArrived(outcome.failure)) {
       const away = !outcome.ok && outcome.failure.message === appFailures.not_connected;
-      if (away) this.#update(key, { state: message.state, attempt: message.attempt });
-      else this.#settle({ ...tried, delivery }, outcome);
+      if (away) {
+        this.#hold();
+        this.#update(key, { state: message.state, attempt: message.attempt });
+      } else this.#settle({ ...tried, delivery }, outcome);
       if (outcome.ok) accepted?.();
       return !away;
     }
+    this.#hold();
     if (outcome.failure.message !== appFailures.connection_lost) await pause(retryMs);
     return true;
   }
@@ -539,11 +566,18 @@ function deliveryNow(chosen: UnsentMessage["delivery"], running: boolean) {
   return chosen === "steer" ? "start" : chosen;
 }
 
+function followUpWay({ agent }: Session, source: SessionSource) {
+  const steer = knownAgent(source, agent)?.capabilities.steer ?? true;
+  return followUpDelivery(source.getConnection(), steer);
+}
+
+/** With `starts`, the message was sent as the start of a turn and did not wait. */
 async function handOver(
   message: UnsentMessage,
   session: Session,
   source: SessionSource,
   late: boolean,
+  starts: boolean,
 ) {
   const text = fullText(message);
   const files = message.files.map(({ id }) => id);
@@ -596,12 +630,15 @@ async function handOver(
       before = page.hasOlder ? page.items[0]?.seq : undefined;
     } while (before !== undefined && before > through);
   }
-  const adapts = late && !message.replaces;
-  const others = adapts ? [deliveryNow(chosen, true), "queue" as const] : [];
-  let delivery = adapts ? deliveryNow(chosen, agentRunning(session)) : chosen;
+  const adapts = (late || starts) && !message.replaces;
+  const whileRunning = starts ? followUpWay(session, source) : deliveryNow(chosen, true);
+  const others = adapts ? [whileRunning, "queue" as const] : [];
+  const running = agentRunning(session);
+  let delivery = !adapts ? chosen : running ? whileRunning : deliveryNow(chosen, false);
   let outcome = await send(delivery);
   for (const other of others) {
     if (outcome.ok || !canGoOtherwise(outcome.failure)) break;
+    if (starts && delivery === "start" && outcome.failure.code !== errorCode.sessionBusy) break;
     if (other === delivery) continue;
     delivery = other;
     outcome = await send(delivery);
