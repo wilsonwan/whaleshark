@@ -235,6 +235,22 @@ describe("an approval", () => {
     expect(answer).not.toHaveBeenCalled();
   });
 
+  test("the title of a message makes room for the way to the next request", async () => {
+    const { source } = start([asking(messageRequest("It is live."))]);
+    source.write("a", openItem(messageRequest("Orders are open.", undefined, "r2")));
+    await open();
+    const region = queryCard()!;
+    const next = within(region).getByRole("button", { name: "1 of 2 · Next request" });
+    const title = next.previousElementSibling!;
+    expect(title.textContent).toContain("Allow messages between this project");
+    const kept = [...region.classList].flatMap((name) => {
+      const inside = /^\[&(.+)\]:shrink-0$/.exec(name)?.[1];
+      return inside ? [...region.querySelectorAll(`:scope${inside}`)] : [];
+    });
+    expect(kept).toContain(title.parentElement);
+    expect(kept).not.toContain(title);
+  });
+
   test("shows file changes as diffs, every line of each file", async () => {
     const lines = Array.from({ length: 40 }, (_, index) => ({
       kind: "added" as const,

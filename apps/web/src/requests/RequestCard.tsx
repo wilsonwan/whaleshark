@@ -1632,7 +1632,7 @@ export function RequestCard({
       className={cx(
         "outline-offset-2",
         reveal !== undefined
-          ? "min-h-0 w-full overflow-y-auto overscroll-contain select-text [&>:first-child]:shrink-0 [&>div]:min-h-0 [&>div>:not([data-card-body])]:shrink-0"
+          ? "min-h-0 w-full overflow-y-auto overscroll-contain select-text [&>:first-child]:shrink-0 [&>:last-child]:min-h-0 [&>:last-child>:not([data-card-body])]:shrink-0"
           : wide
             ? "w-full max-w-160"
             : details?.kind === "approval"

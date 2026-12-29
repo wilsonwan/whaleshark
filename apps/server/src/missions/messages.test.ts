@@ -1,7 +1,7 @@
 import { expect, test } from "vite-plus/test";
 import { errorCode } from "@whaleshark/protocol";
 import { goOnAfterMs } from "../cut-off.ts";
-import { newId } from "./store.ts";
+import { MissionStore, newId } from "./store.ts";
 import { begin, type Harness, launchPart, addParts, settle, setup } from "./test-missions.ts";
 import { newsBatch } from "./words.ts";
 
@@ -169,6 +169,17 @@ test("always allows both directions, and both chats show the words", async () =>
   const third = await make(h, "Books");
   await write(h, shop, third.id);
   expect(openCard(h, shop)).toBeDefined();
+});
+
+test("a coordinator at work with the instructions from before messages learns of them", async () => {
+  const lastWithoutMessages = 6;
+  const h = setup();
+  const { shop } = await two(h);
+  await h.end(shop.chief);
+  const store = new MissionStore(h.db);
+  store.save({ ...store.get(shop.id), taught: lastWithoutMessages });
+  await personWrites(h, shop);
+  expect(turns(h, shop).at(-1)).toContain("Write to another project with mission_message");
 });
 
 test("a project is found by its name", async () => {
