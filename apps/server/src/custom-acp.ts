@@ -24,6 +24,7 @@ import { inspectLevels, isolatedAcp } from "./acp-listing.ts";
 import { advertised } from "./acp-opening.ts";
 import { modelOptions } from "./acp-models.ts";
 import { registry, savedRegistry } from "./acp-registry.ts";
+import { customAcpUsage } from "./acp-tokens.ts";
 import { isObject } from "./acp-updates.ts";
 import { acpAdapter, initializeParams, validateInitialize } from "./acp.ts";
 import type { AgentAdapter, CheckOptions } from "./adapter.ts";
@@ -32,7 +33,6 @@ import { findProgram, pathFolders } from "./agent-program.ts";
 import { bestEffort } from "./best-effort.ts";
 import { compareVersions, parseVersion } from "./agent-versions.ts";
 import { maxJsonFileBytes, readJsonFile, writeJsonFile } from "./dictation/json-file.ts";
-import { copilotUsage } from "./copilot-usage.ts";
 import { MethodError } from "./method-error.ts";
 import { inTransaction } from "./session-store.ts";
 import { systemSessionClock } from "./timeline.ts";
@@ -86,21 +86,7 @@ function hooks(row: Definition): AcpHooks {
     images: row.images,
     contextUsage: true,
     reportsCost: true,
-    promptUsage(result, model) {
-      if (!isObject(result) || !isObject(result.usage)) return;
-      const { thoughtTokens, cachedReadTokens, cachedWriteTokens } = result.usage;
-      return copilotUsage(
-        {
-          usage: {
-            ...result.usage,
-            thoughtTokens: thoughtTokens ?? 0,
-            cachedReadTokens: cachedReadTokens ?? 0,
-            cachedWriteTokens: cachedWriteTokens ?? 0,
-          },
-        },
-        model,
-      );
-    },
+    promptUsage: customAcpUsage,
   };
 }
 function adapter(row: Definition, save: (row: Definition, copy: Definition) => void): AgentAdapter {

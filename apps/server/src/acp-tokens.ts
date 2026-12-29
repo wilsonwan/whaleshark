@@ -2,7 +2,7 @@ import { hash } from "node:crypto";
 import { modelIdSchema } from "@whaleshark/protocol";
 import { z } from "zod";
 import type { Usage } from "./adapter.ts";
-import { isObject } from "./acp-updates.ts";
+import { isObject, type Fields } from "./acp-updates.ts";
 
 export type Counts = Omit<Usage<number>, "cost">;
 type TotalOnly = { total: number };
@@ -11,12 +11,12 @@ export type TokenCalls = {
   calls: TokenRow[];
   unsplit?: TotalOnly & { model: string | null };
 };
-export type Cumulative = {
-  counts: Counts;
-  models: TokenRow[];
+type CacheFields = {
   readReported: boolean;
   writeReported: boolean;
 };
+export type Cumulative = CacheFields & { counts: Counts; models: TokenRow[] };
+export type PromptUsage = TokenRow & Partial<CacheFields>;
 
 const count = z.int().nonnegative();
 const usage = z.object({
@@ -124,13 +124,26 @@ export function accountCalls(calls: TokenRow[], byModel: Map<string, Counts>, pr
   return counted;
 }
 
-export function readCumulative(value: unknown): Cumulative | TotalOnly | undefined {
-  if (!isObject(value)) return;
-  let current = counts(value);
-  const cache = {
+function cacheFields(value: Fields): CacheFields {
+  return {
     readReported: value.cachedReadTokens != null,
     writeReported: value.cachedWriteTokens != null,
   };
+}
+
+export function customAcpUsage(result: unknown, model: string | null): PromptUsage | undefined {
+  if (!isObject(result) || !isObject(result.usage)) return;
+  const value = result.usage;
+  if (value.inputTokens == null || value.outputTokens == null) return;
+  const row = counts(value);
+  if (!row || "total" in row) return;
+  return { ...row, model: modelId(model), ...cacheFields(value) };
+}
+
+export function readCumulative(value: unknown): Cumulative | TotalOnly | undefined {
+  if (!isObject(value)) return;
+  let current = counts(value);
+  const cache = cacheFields(value);
   const result =
     current && ("total" in current ? current : { counts: current, models: [], ...cache });
   if (!Array.isArray(value.models) || !value.models.length || value.models.length > 32)
@@ -214,6 +227,22 @@ export function withCallDetails(
   };
 }
 
+export function withPromptDetails(current: Cumulative, reply: Cumulative): Cumulative {
+  const counts = withCallDetails(reply, [], current.counts);
+  const extra = cumulativeDifference(counts, current.counts);
+  if (!extra) return current;
+  if (!total(extra))
+    return {
+      ...current,
+      counts: withCallDetails(current, [], reply.counts),
+      readReported: current.readReported || reply.readReported,
+      writeReported: current.writeReported || reply.writeReported,
+    };
+  const { models } = current;
+  if (models.length) addTokens(models, null, extra);
+  return { ...reply, counts, models };
+}
+
 function matchingRows(
   delta: Counts,
   models: TokenRow[],
@@ -263,16 +292,20 @@ export function splitDelta(
 }
 
 export function recordCall(turn: TokenCalls, model: unknown, value: unknown): boolean {
-  const { calls: rows, unsplit } = turn;
+  const { calls, unsplit } = turn;
   const call = counts(value);
   if (!call) return false;
-  let id = modelId(model);
+  const id = modelId(model);
   if ("total" in call) {
     const total = (unsplit?.total ?? 0) + call.total;
     if (!Number.isSafeInteger(total)) return false;
     turn.unsplit = { model: unsplit && unsplit.model !== id ? null : id, total };
     return true;
   }
+  return addTokens(calls, id, call);
+}
+
+function addTokens(rows: TokenRow[], id: string | null, call: Counts) {
   let row = rows.find((entry) => entry.model === id);
   if (!row && rows.length === 32) {
     id = null;

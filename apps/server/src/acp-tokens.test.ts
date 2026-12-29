@@ -1,6 +1,7 @@
 import { expect, test, vi } from "vite-plus/test";
 import type { UsageEvent, UsageSoFar } from "./adapter.ts";
 import { initializeParams } from "./acp.ts";
+import { customAcpUsage } from "./acp-tokens.ts";
 import { AcpUsage } from "./acp-usage.ts";
 import { copilot } from "./copilot.ts";
 import { copilotUsage } from "./copilot-usage.ts";
@@ -12,7 +13,12 @@ const full = { ...one, cachedReadTokens: 3, cachedWriteTokens: 1, thoughtTokens:
 const legacy = { usage: { ...two, cachedReadTokens: 0, cachedWriteTokens: 0, thoughtTokens: 0 } };
 const usd = { amount: 1, currency: "USD" };
 
-function track(usageSoFar?: UsageSoFar, reportsCost = false, reference?: string) {
+function track(
+  usageSoFar?: UsageSoFar,
+  reportsCost = false,
+  reference?: string,
+  promptUsage = copilotUsage,
+) {
   const events: UsageEvent[] = [];
   const drop = vi.fn();
   const usage = new AcpUsage(
@@ -25,7 +31,7 @@ function track(usageSoFar?: UsageSoFar, reportsCost = false, reference?: string)
         if (event.type === "usage") events.push(event);
       },
     },
-    copilotUsage,
+    promptUsage,
     reportsCost,
   );
   usage.start("selected");
@@ -112,6 +118,62 @@ test("an older prompt reply cannot move the running total backwards", () => {
   expect(finish({ usage: full })).toMatchObject([{ totalsOnly: true }]);
   usage.cumulative({ totalTokens: 40, outputTokens: 10 });
   expect(finish()).toMatchObject([{ input: 8, output: 2 }]);
+});
+
+test("a larger reply keeps the reported models and leaves only the extra tokens unnamed", () => {
+  const { usage, finish } = track();
+  const models = [
+    { model: "selected", usage: one },
+    { model: "second", usage: { totalTokens: 10, outputTokens: 2 } },
+  ];
+  usage.cumulative({ ...two, models });
+  const reply = { ...legacy.usage, totalTokens: 40, inputTokens: 30, outputTokens: 10 };
+  const rows = finish({ usage: reply });
+  expect(rows).toMatchObject([
+    { model: "selected", input: 14, output: 6 },
+    { model: "second", input: 8, output: 2 },
+    { model: null, input: 8, output: 2 },
+  ]);
+  const next = track(rows.at(-1)!.totals!);
+  next.usage.cumulative({
+    totalTokens: 50,
+    outputTokens: 12,
+    models: [models[0], { model: "second", usage: { totalTokens: 20, outputTokens: 4 } }],
+  });
+  expect(next.finish().at(-1)).toMatchObject({ model: "second", input: 8, output: 2 });
+});
+
+test("a custom reply without cache counts cannot charge earlier cache reads again", () => {
+  const run = track(undefined, true, undefined, customAcpUsage);
+  const cached = { cachedReadTokens: 3, cachedWriteTokens: 1 };
+  run.usage.cumulative({ totalTokens: 20, inputTokens: 20, ...cached });
+  expect(run.finish()).toMatchObject([{ input: 16, cacheRead: 3, cacheWrite: 1 }]);
+  const rows = run.finish({ usage: { totalTokens: 30, inputTokens: 30, outputTokens: 0 } });
+  expect(rows).toMatchObject([{ input: 10, cacheRead: 0, cacheWrite: 0 }]);
+  const next = track(rows[0]!.totals!, true, undefined, customAcpUsage);
+  next.usage.cumulative({ totalTokens: 40, inputTokens: 40, ...cached });
+  expect(next.finish().at(-1)).toMatchObject({ input: 10, cacheRead: 0, cacheWrite: 0 });
+});
+
+test("a matching reply fills in omitted cache and reasoning counts", () => {
+  const { usage, finish } = track();
+  usage.cumulative(two);
+  const reply = { ...full, ...two };
+  expect(finish({ usage: reply })).toMatchObject([
+    { input: 18, output: 8, cacheRead: 3, cacheWrite: 1, reasoning: 2 },
+  ]);
+  usage.cumulative({ ...reply, totalTokens: 40, inputTokens: 30, outputTokens: 10 });
+  expect(finish()).toMatchObject([
+    { input: 8, output: 2, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
+  ]);
+});
+
+test("a matching reply leaves an explicit zero and a reported model intact", () => {
+  const { usage, finish } = track();
+  usage.cumulative({ ...two, cachedReadTokens: 0, models: [{ model: "actual", usage: two }] });
+  expect(finish({ usage: { ...full, ...two } })).toMatchObject([
+    { model: "actual", input: 21, cacheRead: 0, cacheWrite: 1, reasoning: 2 },
+  ]);
 });
 
 test("the next total excludes calls already counted between readings, even after resume", () => {

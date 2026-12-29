@@ -14,6 +14,7 @@ import {
   validCounts,
   withCallDetails,
   withModelDetails,
+  withPromptDetails,
   type Counts,
   type Cumulative,
   type TokenCalls,
@@ -240,17 +241,21 @@ export class AcpUsage {
       if (this.#tokenBaseline) this.#snapshot ??= { ...zero, reasoning: 0 };
     }
     let next = this.#promptUsage?.(turn.result, model);
-    const latest = cumulative?.counts ?? (this.#byModel && this.#snapshot);
-    if (next && latest && (total(next) <= total(latest) || !cumulativeDifference(next, latest)))
-      next = undefined;
+    if (next && !cumulative && this.#byModel && this.#snapshot) {
+      const change = cumulativeDifference(next, this.#snapshot);
+      if (!change || !total(change)) next = undefined;
+    }
     if (cumulative && !next)
       return this.#emit(rows, this.#cumulativeDelta(cumulative, model, turn));
     if (next) {
-      const { model, ...snapshot } = next;
+      const { model, readReported = true, writeReported = true, ...counts } = next;
+      const reply = { counts, models: [], readReported, writeReported };
       if (this.#byModel) {
-        const reading = { counts: snapshot, models: [], readReported: true, writeReported: true };
+        const reading = cumulative ? withPromptDetails(cumulative, reply) : reply;
         return this.#emit(rows, this.#cumulativeDelta(reading, model, turn));
       }
+      const snapshot = withCallDetails(reply, [], this.#snapshot);
+      snapshot.reasoning ??= 0;
       const delta = difference(snapshot, this.#snapshot);
       const count = this.#tokenBaseline && (!this.#snapshot || (delta && total(delta) > 0));
       this.#tokenBaseline = !!delta || this.#reportsCost;
