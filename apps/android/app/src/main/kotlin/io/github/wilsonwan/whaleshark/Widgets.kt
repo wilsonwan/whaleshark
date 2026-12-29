@@ -389,8 +389,7 @@ internal class WidgetFeed(
                 .toMap()
         val readings = answers.values.flatten()
         val waiting = readings.any { it.entry.state == LimitState.WAITING }
-        val open =
-            readings.filter { it.entry.choice == LimitChoice.OPEN }.map { it.entry.agent }.toSet()
+        val open = connected.flatMap { it.asked(answers[it.entry.id].orEmpty()) }.toSet()
         val limits =
             accounts(readings).flatMap { plan ->
                 plan.limits.windows.map {
@@ -434,6 +433,18 @@ internal class WidgetFeed(
             state.copy(limits = merged.knownLimits().copy(open = open))
         }
         return waiting
+    }
+
+    /** The agents that Usage asks about for their limits, and not those it does not list. */
+    private suspend fun Machine.asked(readings: List<Reading>): List<String> {
+        val open = readings.map { it.entry }.filter { it.choice == LimitChoice.OPEN }
+        val sessions = sessions
+        val connection = sessions?.connection
+        if (open.isEmpty() || connection == null) return emptyList()
+        val listed = sessions.actions.usageSources(connection)
+        if (listed !is SessionResult.Success) return emptyList()
+        val limited = listed.value.filter { it.limits }.map { it.agent }
+        return open.map { it.agent }.filter { it in limited }
     }
 
     private fun List<Machine>.fresh(): Flow<Map<String, DirectorySnapshot>> {

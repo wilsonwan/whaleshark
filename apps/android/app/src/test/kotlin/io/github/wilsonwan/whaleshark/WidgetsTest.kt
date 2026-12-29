@@ -767,17 +767,19 @@ class WidgetFeedTest : ShellFixture() {
         )
     }
 
-    private fun FakeMachine.unread(choice: String) {
+    private fun FakeMachine.unread(vararg choices: Pair<String, String>) {
         usage.limits = buildJsonObject {
             putJsonArray("agents") {
-                add(
-                    usage.agentLimits("claudecode", null).changed {
-                        put("state", "missing")
-                        put("limits", JsonNull)
-                        put("readAt", JsonNull)
-                        put("choice", choice)
-                    }
-                )
+                for ((agent, choice) in choices) {
+                    add(
+                        usage.agentLimits(agent, null).changed {
+                            put("state", "missing")
+                            put("limits", JsonNull)
+                            put("readAt", JsonNull)
+                            put("choice", choice)
+                        }
+                    )
+                }
             }
         }
     }
@@ -796,19 +798,51 @@ class WidgetFeedTest : ShellFixture() {
                 ),
             )
         fake.features += USAGE_CHOICE
+        fake.usage.outside = listOf(fake.usage.outside("claudecode", "Claude Code"))
         openList(fake)
         awaitLimits { it.items.isNotEmpty() }
-        fake.unread("open")
+        fake.unread("claudecode" to "open")
         app.widgets.wanted()
         awaitLimits { it.items.isEmpty() }
         assertEquals(Known<WidgetLimit>(open = setOf("claudecode")), store.read().limits)
 
-        fake.unread("no")
+        fake.unread("claudecode" to "no")
         fake.change(
             FakeMachine.settings("usageSources" to buildJsonObject { put("claudecode", false) })
         )
         awaitLimits { it.open.isEmpty() }
         assertEquals(Known<WidgetLimit>(), store.read().limits)
+    }
+
+    @Test
+    fun anAgentThatUsageDoesNotAskAboutIsNotOpen() = runTest {
+        shadowOf(AppWidgetManager.getInstance(app))
+            .createWidget(LimitsWidget::class.java, R.layout.widget_limits)
+        val refused = buildJsonObject { put("claudecode", false) }
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(
+                    FakeMachine.project(),
+                    FakeMachine.session("s1"),
+                    FakeMachine.settings("usageSources" to refused),
+                ),
+            )
+        fake.features += USAGE_CHOICE
+        val claude = fake.usage.outside("claudecode", "Claude Code")
+        val folder = fake.usage.outside("copilot", "Copilot", limits = false)
+        fake.usage.outside = listOf(claude, folder)
+        openList(fake)
+        awaitLimits { it.items.isNotEmpty() }
+        fake.unread("claudecode" to "no", "codex" to "open", "copilot" to "open")
+        app.widgets.wanted()
+        awaitLimits { it.items.isEmpty() }
+        assertEquals(Known<WidgetLimit>(), store.read().limits)
+
+        fake.usage.outside = listOf(claude, folder, fake.usage.outside("codex", "Codex"))
+        app.widgets.wanted()
+        awaitLimits { it.open.isNotEmpty() }
+        assertEquals(setOf("codex"), store.read().limits.open)
     }
 
     @Test
