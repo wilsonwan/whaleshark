@@ -139,7 +139,14 @@ export { newKey, ReviewReply } from "./message-key";
 export { sessionOn, connectionTo, type Reached } from "./across";
 export { ownerOf, ownSessions } from "./owner";
 export { openRuns, runOf, runState, type RunState } from "./runs";
-export { matchingSessions, ownerBadge, type SessionMatch } from "./search";
+export {
+  matchingSessions,
+  ownerBadge,
+  queryWords,
+  type SessionMatch,
+  type SessionPlaces,
+  titlesOnly,
+} from "./search";
 export { timelineItem } from "./server-items";
 export { arrangeList } from "./arrangement";
 export {
@@ -159,6 +166,7 @@ export {
   MissionError,
   type MissionMethod,
   type MissionRow,
+  type MissionThreadRow,
   type Missions,
 } from "./mission-store";
 export { useTitleApiState, type ApiStatus } from "./title-api-state";

@@ -22,7 +22,14 @@ function useStores() {
   const stores = useMachineStores((source) => source.missions);
   const [, changed] = useReducer((count: number) => count + 1, 0);
   useEffect(() => {
-    const stops = stores.map(({ store }) => store.subscribe(changed));
+    const stops = stores.map(({ store }) => {
+      let shown = store.missions();
+      return store.subscribe(() => {
+        if (store.missions() === shown) return;
+        shown = store.missions();
+        changed();
+      });
+    });
     changed();
     return () => {
       for (const stop of stops) stop();
@@ -36,26 +43,31 @@ export type WaitingSession = Session & { state: "needs-you" };
 export const waits = (session: Session): session is WaitingSession =>
   session.state === "needs-you" && session.archivedAt === null;
 
-const keyOf = (machine: string, id: string) => `${machine}/${id}`;
+/** Tells the projects of every computer apart. */
+export const keyOf = (machine: string, id: string) => `${machine}/${id}`;
 
 /**
  * The sessions that wait for the person and that a session of a mission started on another
  * computer, by the computer and the id of the mission. The server of the mission does not count them.
  */
-function useWaitingAway(): ReadonlyMap<string, readonly WaitingSession[]> {
+export function waitingAway(
+  sessions: readonly Session[] = [],
+): ReadonlyMap<string, readonly WaitingSession[]> {
+  const tree = families(sessions);
+  const found = new Map<string, WaitingSession[]>();
+  for (const session of sessions) {
+    if (session.mission || !waits(session)) continue;
+    const owner = ownerOf(session, tree);
+    if (owner?.kind !== "mission") continue;
+    const key = keyOf(owner.session.machine, owner.id);
+    found.set(key, [...(found.get(key) ?? []), session]);
+  }
+  return found;
+}
+
+function useWaitingAway() {
   const sessions = useSourceState()?.sessions;
-  return useMemo(() => {
-    const tree = families(sessions);
-    const found = new Map<string, WaitingSession[]>();
-    for (const session of sessions ?? []) {
-      if (session.mission || !waits(session)) continue;
-      const owner = ownerOf(session, tree);
-      if (owner?.kind !== "mission") continue;
-      const key = keyOf(owner.session.machine, owner.id);
-      found.set(key, [...(found.get(key) ?? []), session]);
-    }
-    return found;
-  }, [sessions]);
+  return useMemo(() => waitingAway(sessions), [sessions]);
 }
 
 const none: readonly WaitingSession[] = [];
@@ -100,8 +112,8 @@ export function useMission(id: string): ShownMission | undefined {
   const store = useSource().missions;
   const snapshot = useSyncExternalStore(
     store?.subscribe ?? nothing,
-    () => store?.snapshot(),
-    () => store?.snapshot(),
+    () => store?.missions(),
+    () => store?.missions(),
   );
   useEffect(() => store?.follow(id), [store, id]);
   const row = snapshot?.rows.get(id);

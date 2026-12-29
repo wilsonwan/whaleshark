@@ -1,4 +1,8 @@
 export { openById } from "./act";
+export { MissionIcon } from "./Icon";
+export { MissionFound, ThreadFound } from "./SearchRows";
+export { findMissions, type KnownMission, type KnownThread } from "./search";
+export { useMissionSearch } from "./use-search";
 export { MissionMenu } from "./MissionMenu";
 export { MissionOf } from "./MissionOf";
 export { MissionTitle } from "./MissionTitle";

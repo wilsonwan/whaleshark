@@ -17,6 +17,13 @@ import { useFileMatches, openFile, viewerTarget } from "../files";
 import { plainText, splitPath } from "../git/paths";
 import { PathText } from "../git/PathText";
 import { useKeptHighlight } from "./kept-highlight";
+import {
+  type MissionItem,
+  missionItemKey,
+  missionItemText,
+  openFoundMission,
+  openFoundThread,
+} from "./missions";
 import { ArrowLeft, Check, ChevronDown, ChevronRight, FileText, Search } from "lucide-react";
 import {
   useCallback,
@@ -58,6 +65,8 @@ import {
   families,
   ownSessions,
   ownerBadge,
+  displayTitle,
+  queryWords,
 } from "../sessions";
 import { openedSession } from "../sessions/current";
 import { newSessionTitle, TitleText } from "../sessions";
@@ -73,6 +82,15 @@ import { ProjectIcon } from "../projects";
 import { currentView, useHistory } from "../history";
 import { canActOnOpenSession } from "../sessions/open-actions";
 import { findSettings } from "../settings/search";
+import {
+  findMissions,
+  type KnownMission,
+  MissionFound,
+  MissionIcon,
+  ThreadFound,
+  useMissionSearch,
+} from "../missions";
+import { FoundName } from "../ui/FoundName";
 import { commandIcon } from "./icons";
 import { FoundLine, insideNotes, useInside, useSettled } from "./inside";
 import { byUse, noteCommand, openedSessions, recentSessions } from "./recent";
@@ -96,7 +114,16 @@ type PaletteItem =
   | { kind: "file"; path: string }
   | { kind: "command"; command: Command }
   | ({ kind: "session" } & SessionMatch)
-  | { kind: "inside"; place: FoundInside; project: string }
+  | {
+      kind: "inside";
+      place: FoundInside;
+      project: string;
+      title: string;
+      badge: string | undefined;
+      /** The project whose chat this is. */
+      chat: KnownMission | undefined;
+    }
+  | MissionItem
   | { kind: "choice"; choice: Choice }
   | { kind: "more"; group: string; count: number }
   | { kind: "all-commands" };
@@ -122,6 +149,8 @@ function itemKey(item: PaletteItem) {
       return "more:" + item.group;
     case "all-commands":
       return item.kind;
+    default:
+      return missionItemKey(item);
   }
 }
 
@@ -134,18 +163,21 @@ function itemText(item: PaletteItem) {
     case "session":
       return item.session.title || newSessionTitle;
     case "inside":
-      return item.place.session.title || newSessionTitle;
+      return item.title || newSessionTitle;
     case "choice":
       return item.choice.title;
     case "more":
       return `Show all ${item.count}`;
     case "all-commands":
       return allCommands;
+    default:
+      return missionItemText(item);
   }
 }
 
 const allCommands = "Show all commands";
 const insideGroup = "In conversations";
+const projectsGroup = "Projects";
 
 const iconClass = "size-4 shrink-0 text-muted";
 
@@ -153,8 +185,31 @@ function Detail({ children }: { children: ReactNode }) {
   return <span className="max-w-[45%] shrink-0 truncate text-meta text-subtle">{children}</span>;
 }
 
-function ItemContent({ item, several }: { item: PaletteItem; several: boolean }) {
-  const state = useSourceState();
+/** Where a row is: the name of its computer among several, and its state while it is away. */
+function Computer({ id, several }: { id: string; several: boolean }) {
+  const machine = useSourceState()?.machines.find((one) => one.id === id);
+  if (!machine) return null;
+  const { text, tone } = directorySummary(machine);
+  const isAway = tone !== "connected";
+  if (!several && !isAway) return null;
+  return (
+    <Detail>
+      {isAway ? `${machine.name}, ${text}` : machine.name}
+      <span className="sr-only">, {machineDescription(machine)}</span>
+    </Detail>
+  );
+}
+
+function ItemContent({
+  item,
+  several,
+  words,
+}: {
+  item: PaletteItem;
+  several: boolean;
+  /** What is searched for, to show it in the names. */
+  words: readonly string[];
+}) {
   if (item.kind === "file") {
     const { name, folder } = splitPath(item.path);
     return (
@@ -199,21 +254,35 @@ function ItemContent({ item, several }: { item: PaletteItem; several: boolean })
       </>
     );
   }
+  if (item.kind === "mission")
+    return (
+      <MissionFound
+        mission={item.mission}
+        words={words}
+        reason={item.reason}
+        now={Date.now()}
+        computer={<Computer id={item.mission.machine} several={several} />}
+      />
+    );
+  if (item.kind === "thread")
+    return <ThreadFound thread={item.thread} words={words} reason={item.reason} now={Date.now()} />;
   const { session } = item.kind === "inside" ? item.place : item;
-  const badge =
-    item.kind === "session" ? item.badge : ownerBadge(session, families(state?.sessions));
-  const known = state?.machines.find((m) => m.id === session.machine);
-  const summary = known && directorySummary(known);
-  const machine = known && (several || summary?.tone !== "connected") ? known : undefined;
+  const title = item.kind === "inside" ? item.title : session.title;
   const time = item.kind === "inside" ? item.place.time : session.lastActivity;
-  const place =
-    machine && summary?.tone !== "connected" ? machine.name + ", " + summary?.text : machine?.name;
   return (
     <>
-      <ProjectIcon project={session.project} name={item.project} />
+      {item.kind === "inside" && item.chat ? (
+        <MissionIcon icon={item.chat.icon} color={item.chat.color} />
+      ) : (
+        <ProjectIcon project={session.project} name={item.project} />
+      )}
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className={cx("truncate", !session.title && "text-muted")}>
-          <TitleText title={session.title} />
+        <span className={cx("truncate", !title && "text-muted")}>
+          {item.kind === "session" ? (
+            <FoundName raw text={displayTitle(title)} words={words} />
+          ) : (
+            <TitleText title={title} />
+          )}
         </span>
         {item.kind === "inside" ? (
           <FoundLine line={item.place.line} />
@@ -221,13 +290,8 @@ function ItemContent({ item, several }: { item: PaletteItem; several: boolean })
           <FoundLine line={[{ text: item.reason, found: false }]} />
         ) : null}
       </span>
-      {badge ? <Badge>{badge}</Badge> : null}
-      {machine && (
-        <Detail>
-          {place}
-          <span className="sr-only">, {machineDescription(machine)}</span>
-        </Detail>
-      )}
+      {item.badge ? <Badge className="max-w-[40%] shrink-0">{item.badge}</Badge> : null}
+      <Computer id={session.machine} several={several} />
       <AgentMark agent={session.agent} size="size-3.5" />
       <span className="w-12 shrink-0 text-right text-meta text-muted">
         {time > 0 && sinceText(time, Date.now())}
@@ -273,6 +337,13 @@ function choiceMatches(choice: Choice, query: string) {
   return holdsWords(choice.title, query);
 }
 
+const limited = (found: readonly PaletteGroup[], shown: ReadonlySet<string>): PaletteGroup[] =>
+  limitGroups<PaletteItem, PaletteItem>(found, shown, (group, count) => ({
+    kind: "more",
+    group,
+    count,
+  }));
+
 function unreachable(state: SourceState | undefined) {
   if (!state || state.machines.length < 2) return [];
   return state.machines
@@ -307,6 +378,7 @@ export function CommandPalette() {
     state?.archived.searchRevision,
   );
   const inside = useInside(source, settled, state?.archived.searchRevision);
+  const { index } = useMissionSearch(state, palette, searching && text !== "");
   const automations = useAutomationNames(
     palette && !fileMode && (step === "automation" || (searching && text !== "")),
   );
@@ -364,6 +436,25 @@ export function CommandPalette() {
   const view = currentView(useHistory()).kind;
   const expandedGroups =
     expanded.key === `${step ?? ""}\n${query}` ? expanded.groups : new Set<string>();
+  const insideItems = (): PaletteItem[] => {
+    const tree = families(state?.sessions);
+    return inside.places.map((found): PaletteItem => {
+      const { session } = found;
+      const chat = index?.chatOf(session);
+      const owner = chat
+        ? ownerBadge(session, tree)
+        : (index?.missionOf(session) ?? ownerBadge(session, tree));
+      return {
+        kind: "inside",
+        place: found,
+        project: projectName(state, session.project),
+        title: chat?.name ?? index?.threadOf(session)?.name ?? session.title,
+        badge: owner,
+        chat,
+      };
+    });
+  };
+  const words = useMemo(() => queryWords(text), [text]);
   const groups: PaletteGroup[] = [];
   if (fileMode) {
     if (files?.paths?.length)
@@ -427,6 +518,10 @@ export function CommandPalette() {
           text,
         )
       : byUse(every);
+    const { missions, threads } =
+      index && !commandsOnly
+        ? findMissions(index, text, state?.filter)
+        : { missions: [], threads: [] };
     const found: PaletteGroup[] = [];
     if (matched.length)
       found.push({
@@ -434,17 +529,19 @@ export function CommandPalette() {
         items: matched.map((command) => ({ kind: "command", command })),
       });
     if (!commandsOnly) {
-      const sessions = matchingSessions(state, text, Date.now());
-      if (sessions.length) found.push({ value: "Sessions", items: sessionItems(sessions) });
-      if (inside.places.length)
+      if (missions.length)
         found.push({
-          value: insideGroup,
-          items: inside.places.map((place) => ({
-            kind: "inside",
-            place,
-            project: projectName(state, place.session.project),
-          })),
+          value: projectsGroup,
+          items: missions.map((one) => ({ kind: "mission", ...one })),
         });
+      if (threads.length)
+        found.push({
+          value: "Threads",
+          items: threads.map((one) => ({ kind: "thread", ...one })),
+        });
+      const sessions = matchingSessions(state, text, Date.now(), index);
+      if (sessions.length) found.push({ value: "Sessions", items: sessionItems(sessions) });
+      if (inside.places.length) found.push({ value: insideGroup, items: insideItems() });
       const projects = joinProjects(state?.projects ?? [])
         .filter(({ name }) => holdsWords(name, text))
         .map((entry) => projectChoice(state, entry));
@@ -459,13 +556,7 @@ export function CommandPalette() {
       if (settings.length) found.push({ value: "Settings", items: choiceItems(settings) });
     }
     const allShown = commandsOnly && !text ? new Set(["Commands"]) : expandedGroups;
-    groups.push(
-      ...limitGroups<PaletteItem, PaletteItem>(found, allShown, (group, count) => ({
-        kind: "more",
-        group,
-        count,
-      })),
-    );
+    groups.push(...limited(found, allShown));
   }
   const notes = insideNotes(inside);
   const stillSearching = searching && (settled !== text || searchingArchive || inside.waiting);
@@ -517,6 +608,14 @@ export function CommandPalette() {
             }
           : command,
       );
+      return;
+    }
+    if (item.kind === "mission") {
+      openFoundMission(item.mission);
+      return;
+    }
+    if (item.kind === "thread") {
+      openFoundThread(source, item.thread);
       return;
     }
     const { session } = item.kind === "inside" ? item.place : item;
@@ -633,11 +732,9 @@ export function CommandPalette() {
                       value={item}
                       onClick={() => choose(item)}
                       className="flex min-h-8 cursor-default items-center gap-2.5 rounded-row px-2.5 text-ui outline-none select-none data-highlighted:bg-hover data-[detail=true]:py-1"
-                      data-detail={
-                        item.kind === "inside" || (item.kind === "session" && !!item.reason)
-                      }
+                      data-detail={item.kind === "inside" || ("reason" in item && !!item.reason)}
                     >
-                      <ItemContent item={item} several={several} />
+                      <ItemContent item={item} several={several} words={words} />
                     </Autocomplete.Item>
                   )}
                 </Autocomplete.Collection>
