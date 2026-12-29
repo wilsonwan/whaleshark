@@ -45,7 +45,7 @@ interface Pin {
 
 function rowAtOrAfter(column: Element | null, seq: number) {
   for (const row of rowsOf(column)) {
-    const at = row.getAttribute("data-seq");
+    const at = row.getAttribute("data-seq") ?? row.getAttribute("data-pulls-at");
     if (at !== null && Number(at) >= seq) return row;
   }
 }

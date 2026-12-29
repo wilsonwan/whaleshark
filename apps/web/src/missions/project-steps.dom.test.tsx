@@ -23,10 +23,10 @@ const draft = (fields: object) =>
 const asks = (text: string) => draft({ kind: "user", text, turn });
 const says = (text: string) =>
   draft({ kind: "agent", author: "Sample agent", model: null, text, streaming: false });
-const runs = (command: string, status = "done", id?: string) =>
+const runs = (command: string, status = "done", id?: string, output = "") =>
   draft({
     kind: "tool",
-    tool: { kind: "command", command, output: "", outputTruncated: false, exitCode: null },
+    tool: { kind: "command", command, output, outputTruncated: false, exitCode: null },
     status,
     duration: status === "running" ? null : 1,
     ...(id && { id }),
@@ -429,6 +429,32 @@ describe("a long chat", () => {
     await choose();
     expect(chat().queryByText("Still looking.")).toBeNull();
     expect(topOf(chat().getByText("Answer 1"))).toBe(0);
+  });
+
+  test("in Minimal a linked pull request takes the place of the steps before it", async () => {
+    writeSavedSetting("reader.mode", "Minimal");
+    localStorage.setItem(storageKey, JSON.stringify({ steps: true }));
+    const url = "https://github.com/sample/garden/pull/7";
+    const items = long();
+    items.splice(5, 0, says("Opening it."), runs("gh pr create", "done", "open", url));
+    const source = sourceWith(items);
+    source.setLinks("chat", { pulls: [], issues: [], stacks: [] });
+    await source.links("links.add", { session: "chat", url });
+    const { choose } = await open(source);
+    const card = () => chat().getByRole("list", { name: "Pull request opened" });
+    await waitFor(card);
+    const scrollTo = layOut();
+    const step = chat().getAllByRole("button", { name: /Ran a command/ })[1]!;
+    scrollTo(region().scrollTop + topOf(step));
+    expect(topOf(step)).toBe(0);
+    expect(topOf(chat().getByText("Opening it."))).toBe(rowHeight);
+    expect(topOf(card())).toBe(3 * rowHeight);
+    await choose();
+    expect(chat().queryByText("Opening it.")).toBeNull();
+    expect(topOf(card())).toBe(0);
+    expect(topOf(chat().getByText("Answer 1"))).toBe(rowHeight);
+    await choose();
+    expect(topOf(card())).toBe(0);
   });
 
   test("stays at the end", async () => {
