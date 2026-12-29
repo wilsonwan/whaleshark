@@ -15,6 +15,7 @@ import {
 } from "./acp-mapping.ts";
 import { acpTexts } from "./acp-texts.ts";
 import { antigravity } from "./antigravity.ts";
+import { copilot } from "./copilot.ts";
 import { maxContentBytes, maxOtherStringLength } from "./item-size.ts";
 import { acpTest } from "./test-acp-hooks.ts";
 
@@ -36,7 +37,10 @@ afterEach(() => {
   for (const run of finishedRuns) expect(run.violations).toEqual([]);
 });
 
-function start(hooks: Pick<AcpHooks, "name" | "tool">, options: { turn?: boolean } = {}): Run {
+function start(
+  hooks: Pick<AcpHooks, "name" | "tool">,
+  options: { turn?: boolean } = {},
+): Run {
   const events: AdapterEvent[] = [];
   const drops: string[] = [];
   const logs: string[] = [];
@@ -169,6 +173,35 @@ test("Antigravity waits for a kind before interpreting CommandLine", () => {
   );
   expect(toolOf(run.events[0])?.kind).toBe("other");
   expect(toolOf(run.events.at(-1))).toMatchObject({ kind: "command", command: "ls" });
+});
+
+describe("the search of GitHub Copilot CLI for tools", () => {
+  const rawInput = { pattern: "mission_(close|file)$|show_proof", limit: 5 };
+  const search = (title: string) =>
+    toolCall("t", { title, kind: "search", rawInput, content: [output("Found 3 tools")] });
+
+  test("is a tool with its own name", () => {
+    const run = start(copilot);
+    run.feed(search("tool_search_tool"), toolUpdate("t", { status: "completed" }));
+    const tool = other({
+      name: "tool_search_tool",
+      input: JSON.stringify(rawInput),
+      output: "Found 3 tools",
+    });
+    expect(run.events).toEqual([
+      added("1/tool/t", toolItem(tool)),
+      changed("1/tool/t", toolItem(tool, "done")),
+    ]);
+  });
+
+  test("is known by its title, and not by what it looks for", () => {
+    const run = start(copilot);
+    run.feed(search("Search for mission_"));
+    expect(toolOf(run.events[0])).toMatchObject({ kind: "search", query: rawInput.pattern });
+    const another = start(acpTest);
+    another.feed(search("tool_search_tool"));
+    expect(toolOf(another.events[0])?.kind).toBe("search");
+  });
 });
 
 describe("the mapping", () => {

@@ -179,6 +179,7 @@ import { filesLine, requestFiles } from "./files-together.ts";
 import { askWords, ownApproval, startApproval, type RequestContext } from "./request-words.ts";
 import { placedBefore, RemovedEntries } from "./removed-entries.ts";
 import { LineFeed, RestingLines } from "./session-line.ts";
+import { pathShortener } from "./short-paths.ts";
 import {
   holdText,
   requestText,
@@ -832,6 +833,7 @@ export class Sessions implements ToolSessions {
 
   #options: SessionsOptions;
   #store: SessionStore;
+  #shortenPaths: (text: string) => string;
   #restingLines: RestingLines;
   #titles: TitleQueue;
   readonly #writers: TextWriters;
@@ -894,7 +896,8 @@ export class Sessions implements ToolSessions {
     this.#points = new PointStore(options.db);
     this.#cutOff = new CutOffStore(options.db);
     this.#starterTurns = new StarterTurns(options.db);
-    this.#restingLines = new RestingLines(options.db);
+    this.#shortenPaths = pathShortener(options.pages.dataDir);
+    this.#restingLines = new RestingLines(options.db, this.#shortenPaths);
     this.#clock = options.clock ?? systemSessionClock;
     this.#continues = new ContinueTimer(
       options.db,
@@ -7719,7 +7722,7 @@ export class Sessions implements ToolSessions {
         cause: causeOf(input),
       }),
       step: new StepText(input.kind === "compact" ? compactingText : startedText, (text, options) =>
-        live.secrets.scrub(text, options),
+        this.#shortenPaths(live.secrets.scrub(text, options)),
       ),
     };
     if (input.kind === "message") {
@@ -8646,7 +8649,10 @@ export class Sessions implements ToolSessions {
     }
     live.restingLine = undefined;
     if (oldest) return filesLine(open) ?? { kind: "request", text: oldest.line };
-    return { kind: "step", text: turn?.step.text ?? holdText(hold?.reason) };
+    return {
+      kind: "step",
+      text: turn?.step.text ?? holdText(this.#shortenPaths(hold?.reason ?? "")),
+    };
   }
 
   #showLine(live: Live): void {

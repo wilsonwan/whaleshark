@@ -4,6 +4,7 @@ import { copilotLimits, copilotQuery, copilotSignedIn, copilotUsage } from "./co
 import { readId } from "./acp-answers.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
 import { isObject } from "./acp-updates.ts";
+import { toolSearchTitle } from "./tool-words.ts";
 
 const prefix = "https://agentclientprotocol.com/protocol/session-modes#";
 export const agentMode = prefix + "agent";
@@ -142,4 +143,15 @@ export const copilot: AcpHooks = {
   permissionOption: { id: "allow_all", values: { ask: "off", auto: "auto", "full-access": "on" } },
   modeAllowed: (_, options) => copilotPolicy(options),
   referenceOnPrompt: true,
+  tool: ({ title, input, output, text }, mapped) =>
+    title === toolSearchTitle && mapped.kind === "search"
+      ? {
+          kind: "other",
+          name: title,
+          summary: null,
+          input: input.json,
+          output: text ?? output.json,
+          outputTruncated: mapped.outputTruncated,
+        }
+      : undefined,
 };

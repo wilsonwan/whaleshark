@@ -1,5 +1,4 @@
 import {
-  installDeviceToolsName,
   maxSessionLineLength,
   plainCommandWords,
   type Approval,
@@ -13,6 +12,7 @@ import type { GivenSecrets } from "./given-secrets.ts";
 import { askWords } from "./request-words.ts";
 import { prefix } from "./session-title.ts";
 import { isOpen } from "./timeline.ts";
+import { toolWords } from "./tool-words.ts";
 
 export type Scrub = GivenSecrets["scrub"];
 
@@ -191,10 +191,13 @@ function changesText(
   return count === 1 ? fileText(verb, only, scrub) : filesText(verb, count);
 }
 
-function toolText(verb: string, name: string, scrub: Scrub): string {
-  const [, server, tool] = /^mcp__(.+?)__(.+)$/su.exec(name) ?? [];
-  if (name.endsWith(installDeviceToolsName)) return "Installing the Android tools";
-  return named(verb, server && tool ? `${tool} from ${server}` : name, `${verb} a tool`, scrub);
+function toolText(name: string, scrub: Scrub): string {
+  const own = toolWords(name);
+  if (own !== undefined) return own;
+  const server = /^mcp__(.+?)__./su.exec(name)?.[1];
+  if (server !== undefined) return named("Using", server, "Using a tool", scrub);
+  const title = scrub(tidy(openingOf(name, scrub).text));
+  return title.includes(" ") ? fit(title) : "Using a tool";
 }
 
 function approvalText({ subject, title, asks }: Approval, scrub: Scrub): string {
@@ -240,7 +243,7 @@ function runningText(tool: Exclude<Tool, { kind: "read" }>, scrub: Scrub): strin
       return named("Reading", host, "Reading a web page", scrub);
     }
     case "other":
-      return toolText("Using", tool.name, scrub);
+      return toolText(tool.name, scrub);
   }
 }
 
