@@ -1,9 +1,7 @@
-import { useAgentLooks } from "../../agent-line";
-import { chosenModel, findModel } from "../../agent-line/choices";
-import { knownAgent, useAgentList } from "../../new-session/agents";
-import { useModelLists, useRefreshModelLists } from "../../new-session/models";
+import { chosenModel, findModel, useAgentLooks } from "../../agent-line";
+import { knownAgent, useAgentList, useModelLists, useRefreshModelLists } from "../../new-session";
 import { useSource } from "../../sessions";
-import { agentName } from "../../usage/dashboard";
+import { agentName } from "../../usage";
 import type { ProjectUsage, UsedModel } from "./figures";
 
 const modelsOf = ({ coordinator, threads }: ProjectUsage) =>

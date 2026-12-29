@@ -1,6 +1,6 @@
 import { missionLimits } from "@whaleshark/protocol";
 import { plainText } from "../../git";
-import { tokens } from "../../usage/report";
+import { tokens } from "../../usage";
 import { fileCount } from "../library-words";
 import { type Kinds, kinds, type UsedModel, type UsedRow } from "./figures";
 

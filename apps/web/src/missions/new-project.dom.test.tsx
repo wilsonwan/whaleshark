@@ -8,8 +8,7 @@ import {
 } from "@whaleshark/protocol";
 import { createMachinesStore } from "../machines";
 import { getMemory, selectTarget } from "../new-session";
-import { MissionError } from "../sessions";
-import { mergedSource } from "../sessions/merged-source";
+import { loadMergedSource, MissionError } from "../sessions";
 import {
   currentView,
   file,
@@ -896,6 +895,7 @@ describe("sessions", () => {
     ]);
     const store = createMachinesStore(machines.part);
     const [here, there] = [withSessions(), withSessions()];
+    const { mergedSource } = await loadMergedSource();
     const source = mergedSource(store, (row) => (row.id === forgeId ? there : here));
     const stop = store.start();
     onTestFinished(() => {

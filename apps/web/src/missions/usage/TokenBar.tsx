@@ -1,6 +1,5 @@
 import { cx } from "../../ui/classes";
-import { compact, mix } from "../../usage/mix";
-import { tokens } from "../../usage/report";
+import { compact, mix, tokens } from "../../usage";
 import { type Kinds, kinds } from "./figures";
 
 const looks = kinds.map((kind) => mix.find(({ key }) => key === kind)!);

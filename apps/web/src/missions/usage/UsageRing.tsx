@@ -1,13 +1,12 @@
 import { useRef, useState } from "react";
-import { contextPercent } from "../../agent-line/context";
-import { useKnownAgent } from "../../new-session/agents";
+import { contextPercent } from "../../agent-line";
+import { useKnownAgent } from "../../new-session";
 import { openThread, useMinuteClock, useSource, type Session } from "../../sessions";
 import { Button } from "../../ui/Button";
 import { count } from "../../ui/count";
 import { IconButton } from "../../ui/IconButton";
 import { Popover } from "../../ui/Popover";
-import { ChooseLimits, showLimits } from "../../usage/LimitMeter";
-import { useSessionLimits } from "../../usage/tightest";
+import { ChooseLimits, showLimits, useSessionLimits } from "../../usage";
 import { openProjectSettings } from "../settings/open";
 import {
   isArchivedProject,

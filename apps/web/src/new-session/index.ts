@@ -27,6 +27,6 @@ export { StartsMark } from "./StartsMark";
 export { askForAutomation, automationRequest, chooseTarget } from "./start";
 export { proposalBlocked, proposeMessage, replacesMessage } from "./propose";
 export { ReplaceMessageDialog } from "./ReplaceMessageDialog";
-export { listModels, useModelList } from "./models";
+export { listModels, useModelList, useModelLists, useRefreshModelLists } from "./models";
 export { capabilitiesOf, knownAgent } from "./agents";
 export { currentAgent, ensureAgents } from "./agents";

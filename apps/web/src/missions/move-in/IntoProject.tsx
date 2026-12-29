@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
+import { useIsSending } from "../../session-move";
 import {
   missionsOf,
   moving,
@@ -21,7 +22,6 @@ import {
   useSource,
   useSourceState,
 } from "../../sessions";
-import { useIsSending } from "../../session-move/Moves";
 import { MenuItem } from "../../ui/Menu";
 import { AnchoredPopover } from "../../ui/Popover";
 import { isMovable } from "./movable";

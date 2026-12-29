@@ -1,7 +1,7 @@
 import type { Result } from "@whaleshark/protocol";
 import { plainText } from "../../git";
 import type { MissionDetail } from "../../sessions";
-import { tokens } from "../../usage/report";
+import { tokens } from "../../usage";
 import type { Library } from "../library-store";
 import { fileCount } from "../library-words";
 

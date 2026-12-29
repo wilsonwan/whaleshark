@@ -2,9 +2,15 @@ import { useAgentLooks } from "../../agent-line";
 import type { Session } from "../../sessions";
 import { Button } from "../../ui/Button";
 import { Revealed } from "../../ui/Revealed";
-import { agentName, planName, windowName } from "../../usage/dashboard";
-import { resetTime } from "../../usage/LimitStop";
-import { currentLeft, isLow, type TightestLimit } from "../../usage/tightest";
+import {
+  agentName,
+  currentLeft,
+  isLow,
+  planName,
+  resetTime,
+  type TightestLimit,
+  windowName,
+} from "../../usage";
 import { percentUsed } from "./ring-fill";
 
 export function UsedLimits({

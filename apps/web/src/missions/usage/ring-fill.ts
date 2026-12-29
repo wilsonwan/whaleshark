@@ -1,9 +1,7 @@
-import { contextLevel, contextPercent, ringShare } from "../../agent-line/context";
+import { contextLevel, contextPercent, ringShare } from "../../agent-line";
 import { plainText } from "../../git";
 import type { ContextFigure } from "../../sessions";
-import { windowName } from "../../usage/dashboard";
-import { usable } from "../../usage/LimitStop";
-import { isLow, type TightestLimit } from "../../usage/tightest";
+import { isLow, type TightestLimit, usable, windowName } from "../../usage";
 
 function resets(time: number | null, now: number) {
   if (!usable(time)) return "";

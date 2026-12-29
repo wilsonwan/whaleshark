@@ -10,9 +10,8 @@ import {
 } from "@whaleshark/protocol";
 import { sessionDraft } from "../composer";
 import { createMachinesStore } from "../machines";
-import { MissionError, showSession, type Session } from "../sessions";
-import { mergedSource } from "../sessions/merged-source";
-import { goBack, renderApp } from "../test/app";
+import { loadMergedSource, MissionError, showSession, type Session } from "../sessions";
+import { goBack, renderApp, sampleAgents } from "../test/app";
 import { machinesConnected } from "../test/connections";
 import { fakeTurn } from "../test/fake-turn";
 import { useFastClock } from "../test/fast-clock";
@@ -36,7 +35,6 @@ import {
   sourceOf,
   view,
 } from "../test/project-threads";
-import { sampleAgents } from "../sessions/mock";
 import { createMockSource, needing, session } from "../test/sessions";
 import { questionRequest } from "../test/requests";
 
@@ -137,6 +135,7 @@ describe("moving a session into a project", () => {
       mission.mission.title = "Garden plans";
       sample.sessions.find(({ id }) => id === "mine")!.title = "Choose the plants";
     });
+    const { mergedSource } = await loadMergedSource();
     const source = mergedSource(store, (row) => (row.id === forgeId ? there : here));
     const stop = store.start();
     onTestFinished(() => {

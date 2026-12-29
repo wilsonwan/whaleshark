@@ -2,7 +2,7 @@ import { useEffect, useId, useState, useSyncExternalStore, type ReactNode } from
 import { TooOld } from "../../connection";
 import { openThread } from "../../sessions";
 import { Button } from "../../ui/Button";
-import { tokens } from "../../usage/report";
+import { tokens } from "../../usage";
 import { useLibrary } from "../library-store";
 import { CopyReport } from "../usage/CopyReport";
 import { hasUsedThread, madeBy, type ProjectUsage, usedRows } from "../usage/figures";

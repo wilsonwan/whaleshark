@@ -1,7 +1,7 @@
 import { Button } from "../../ui/Button";
 import { cx } from "../../ui/classes";
 import { Revealed } from "../../ui/Revealed";
-import { tokens } from "../../usage/report";
+import { tokens } from "../../usage";
 import { isAway, type ThreadDesk, useOnStore, useThreadOf } from "../thread-desk";
 import { ThreadSign } from "../ThreadSign";
 import { type ProjectUsage, shareOf } from "./figures";
