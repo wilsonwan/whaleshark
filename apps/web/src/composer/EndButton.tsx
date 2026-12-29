@@ -5,7 +5,7 @@ import { cx } from "../ui/classes";
 import { KeyHint } from "../ui/KeyHint";
 import { Tooltip } from "../ui/Tooltip";
 
-export type SendLabel = "Send" | "Send now" | "Send when done";
+export type SendLabel = "Answer" | "Send" | "Send now" | "Send when done";
 
 export type EndAction =
   | { kind: "voice" }
@@ -29,10 +29,11 @@ export const sendHints = {
   recording: "Ends the recording and sends it",
 };
 
-/** What Send waits for once it was pressed while the microphone was on. */
+/** What Send waits for once it was pressed: for the microphone, or for an answer to be taken. */
 export const sendWaits = {
   words: "Finishing dictation…",
   recording: "Sending the recording…",
+  answer: "Sending the answer…",
 };
 
 const voiceLabel = "Voice conversation";
@@ -89,14 +90,17 @@ export function EndButton({
   action: latest,
   sendKey = "Enter",
   onPress,
+  onAnswer,
 }: {
   action: EndAction;
   sendKey?: string;
   onPress: (kind: EndAction["kind"]) => void;
+  /** Takes a press on "Answer", in place of `onPress`. */
+  onAnswer?: () => void;
 }) {
   const [held, setHeld] = useState<EndAction>();
-  const pressed = useRef<EndAction["kind"]>(undefined);
-  const clicked = useRef<EndAction["kind"]>(undefined);
+  const pressed = useRef<EndAction>(undefined);
+  const clicked = useRef<EndAction>(undefined);
   const action = held ?? latest;
   useEffect(() => {
     if (!held) return;
@@ -114,10 +118,11 @@ export function EndButton({
   }, [held]);
   const click = ({ detail }: MouseEvent) => {
     const shown = detail > 1 ? clicked.current : detail === 1 ? pressed.current : undefined;
-    const kind = shown ?? action.kind;
-    clicked.current = kind;
+    const meant = shown ?? action;
+    clicked.current = meant;
     setHeld(undefined);
-    onPress(kind);
+    if (onAnswer && meant.kind === "send" && meant.label === "Answer") onAnswer();
+    else onPress(meant.kind);
   };
   const send = action.kind === "send" ? action : undefined;
   const label =
@@ -133,7 +138,7 @@ export function EndButton({
         focusableWhenDisabled={!!send?.reason}
         onPointerDown={({ button }) => {
           if (button !== 0) return;
-          pressed.current = action.kind;
+          pressed.current = action;
           setHeld(action);
         }}
         onClick={click}

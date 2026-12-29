@@ -3,7 +3,6 @@ import {
   errorCode,
   maxSecretBytes,
   minSecretLength,
-  answerAttachmentsFeature,
   sayInsteadFeature,
 } from "@whaleshark/protocol";
 import {
@@ -44,7 +43,6 @@ import {
   machineOf,
   type Draft,
 } from "../composer";
-import { useCapabilities } from "../new-session";
 import { AgentToolsTerms } from "../devices";
 import { DiffView, lineCounts, type FileChange } from "../diff";
 import { RunsOnHub } from "../hub";
@@ -82,7 +80,10 @@ import {
 } from "./together";
 import { ChoiceRows, WriteRow } from "./ChoiceRows";
 import { answeredAt } from "./answered";
-import { answeringOf, type Answering } from "./answering";
+import { useAnswerCapabilities } from "./answer-files";
+import { useOfferToBox } from "./box-answer";
+import { settleTime } from "./settle";
+import { answeringOf, type Answering, showAnswering } from "./answering";
 import {
   agentWords,
   arrivalWords,
@@ -841,14 +842,7 @@ function QuestionAsk({
   isInChat: boolean;
 }) {
   const { chosen } = answering.read();
-  const status = useConnection();
-  const agent = useCapabilities(useSource(), session.agent);
-  const capabilities =
-    status.source === "server" &&
-    status.state.state === "connected" &&
-    status.state.features.includes(answerAttachmentsFeature)
-      ? agent
-      : undefined;
+  const capabilities = useAnswerCapabilities(session.agent);
   const blocked = () =>
     fields.some((field) => {
       const { chips } = field.read();
@@ -1266,9 +1260,6 @@ async function answerEach(
   return { taken, failure: failure as Failure | null, wordsTaken: wordsTaken && !failure };
 }
 
-/** How long something has to be in sight before a press may answer it, in milliseconds. */
-export const settleTime = 600;
-
 /** Brings a row that joins an open card into sight, and says when no row is that new any more. */
 function useArrivals(
   answering: Answering,
@@ -1317,10 +1308,13 @@ export function RequestCard({
   row,
   reveal,
   nextRequest,
+  isAlone = false,
 }: {
   /** Draws it for the chat of a project, without its name, and one press answers it. */
   chat?: InChat;
   nextRequest?: ReactNode;
+  /** Whether it stands above the message box and nothing else waits there. */
+  isAlone?: boolean;
   reveal?: { id: string } | null;
   session: Session;
   request: RequestSummary;
@@ -1342,6 +1336,8 @@ export function RequestCard({
     [source, place, session.id, id, seq],
   );
   const state = useSyncExternalStore(answering.subscribe, answering.read);
+  useLayoutEffect(() => showAnswering(source, place, answering), [source, place, answering]);
+  useOfferToBox(place, answering, details, isAlone);
   const root = focus.ref;
   const shown = useRef<typeof reveal>(null);
   useLayoutEffect(() => {
