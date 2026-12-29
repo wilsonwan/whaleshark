@@ -498,15 +498,36 @@ internal class MachineProjects(private val machine: MachineSessions) {
             }
         }
 
-    /** Makes a folder called [name] and adds it. */
-    fun create(connection: Connected, name: String) {
+    /** Makes a folder called [typed], or with the next free name that the page shows for it. */
+    fun create(connection: Connected, typed: String) {
         val finder = adder?.finder ?: return
+        val text = finder.typed
+        val place = finder.usual
+        val name = finder.freeName(typed) ?: typed
         make(connection, createProject(name)) {
-            finder.refused(
-                if (it.code == ErrorCodes.ALREADY_EXISTS)
-                    "There is already something named $name in ${finder.usual}. Choose another name."
-                else it.projectMessage()
-            )
+            finder.forgetFreeName()
+            if (it.code != ErrorCodes.ALREADY_EXISTS)
+                return@make finder.refused(it.projectMessage(), text)
+            if (NEW_FOLDER_COMMIT in connection.features) finder.askFreeName(connection, typed)
+            val free = finder.freeName(typed)
+            val next = if (free == null) "Choose another name." else "Press again to make $free."
+            finder.refused("There is already something named $name in $place. $next", text)
+        }
+    }
+
+    /** Goes on to a new folder that has no first commit. */
+    fun goOn(connection: Connected) {
+        val view = adder ?: return
+        val made = view.withoutCommit ?: return
+        if (adding) return
+        adding = true
+        machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                arrive(connection, made.project.id)
+                view.withoutCommit = null
+            } finally {
+                adding = false
+            }
         }
     }
 
@@ -532,10 +553,10 @@ internal class MachineProjects(private val machine: MachineSessions) {
 
     private fun make(
         connection: Connected,
-        call: SessionCall<Project>,
+        call: SessionCall<AddedProject>,
         others: List<String> = emptyList(),
         eligible: () -> Boolean = { true },
-        refused: (SessionResult.Failure) -> Unit,
+        refused: suspend (SessionResult.Failure) -> Unit,
     ) {
         val view = adder ?: return
         val epoch = directory.cursor?.epoch ?: return
@@ -551,12 +572,14 @@ internal class MachineProjects(private val machine: MachineSessions) {
             try {
                 when (val result = machine.actions.changeProject(connection, call, ::current)) {
                     is SessionResult.Success -> {
-                        val id = result.value.id
+                        val id = result.value.project.id
                         if (view.opensSession || machine.newSession.draft.empty)
                             machine.newSession.startIn(id)
                         alsoOn[id] = others
                         bringAdded()
-                        if (view === adder) arrive(connection, id)
+                        if (view !== adder) return@launch
+                        if (result.value.noCommit == null) arrive(connection, id)
+                        else view.withoutCommit = result.value
                     }
                     is SessionResult.Failure -> if (view === adder) refused(result)
                     null -> Unit

@@ -85,8 +85,28 @@ internal class ProjectFinder(private val machine: MachineSessions) {
     /** Why what was asked for with [typed] did not work. */
     fun problem(typed: String) = problem?.takeIf { it.first == typed }?.second
 
-    fun refused(message: String) {
-        problem = typed to message
+    fun refused(message: String, text: String = typed) {
+        problem = text to message
+    }
+
+    private data class FreeName(val typed: String, val place: String, val name: String?)
+
+    private var freeName by mutableStateOf<FreeName?>(null)
+
+    /** Whether the computer has answered which name is free for [name] in the usual place. */
+    fun askedFor(name: String) = freeName?.let { it.typed == name && it.place == usual } == true
+
+    /** The name that nothing has there yet, or null while the computer has given none. */
+    fun freeName(name: String) = freeName?.takeIf { askedFor(name) }?.name
+
+    suspend fun askFreeName(connection: Connected, name: String) {
+        val place = usual
+        val reply = machine.actions.clones(connection, freeFolderName(name))
+        freeName = FreeName(name, place, (reply as? SessionResult.Success)?.value)
+    }
+
+    fun forgetFreeName() {
+        freeName = null
     }
 
     fun follow(clone: String?) {

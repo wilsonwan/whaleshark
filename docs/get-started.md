@@ -97,8 +97,9 @@ Agents work in a folder on the computer with the server. Here you add the first 
   in your Windows folders, such as `Documents`, `Desktop` and `source\repos`. Agents and Git are
   slower in those.
 - **Make a new folder** is for something that you start from nothing. Type a name and press **Make
-  folder**. The empty folder goes into `projects` in your home folder, or press **Change…** and
-  choose another place. If the computer has Git, the new folder uses it from the start.
+  folder**. The folder goes into `projects` in your home folder, or press **Change…** and choose
+  another place. If the computer has Git, the new folder starts with Git, a README and a first
+  commit, so a new worktree works at once.
 - **Another folder or repository** opens **Add folder**. See [Add a folder](#add-a-folder).
 
 The agent can change the files in this folder. Use Git, or keep a copy, so that you can go back.
@@ -114,7 +115,9 @@ opens when it is added.
 - Before you type, it shows the folders where agents worked before, then what is in the place for
   new folders.
 - Type a part of a name to find a folder or one of your repositories on GitHub. If there is no such
-  folder, **Make a new folder** makes it.
+  folder, **Make a new folder** makes it, with Git, a README and a first commit, so a new worktree
+  works at once. If the name is taken, it gets a number, and you see that before. If Git does not
+  know your name and email address yet, Whaleshark shows the two commands that set them.
 - Type a path, such as `~/work/notes`, for a folder anywhere on the computer, or press **Look
   elsewhere** and go there. On Windows, **Choose a Windows folder…** there takes one that you see in
   File Explorer. Agents and Git are much slower there than in a folder in Linux, so a clone is the

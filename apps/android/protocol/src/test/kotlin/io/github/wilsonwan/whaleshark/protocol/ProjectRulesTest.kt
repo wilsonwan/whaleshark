@@ -72,8 +72,13 @@ class ProjectRulesTest {
 
     @Test
     fun projectFields() {
-        for (method in listOf(SessionMethods.addProject, SessionMethods.renameProject)) {
-            fun read(row: JsonObject) = method.result(buildJsonObject { put("project", row) })
+        val readers =
+            listOf<(JsonObject) -> Project>(
+                { SessionMethods.addProject.result(it).project },
+                { SessionMethods.renameProject.result(it) },
+            )
+        for (reader in readers) {
+            fun read(row: JsonObject) = reader(buildJsonObject { put("project", row) })
             assertNull(read(project).data.trust)
             for ((key, max) in
                 mapOf("id" to id, "name" to name, "path" to path, "trust" to "🐋".repeat(64))) {
@@ -96,7 +101,7 @@ class ProjectRulesTest {
     @Test
     fun variableNamesAndSecrets() {
         fun read(row: JsonObject) =
-            SessionMethods.addProject.result(buildJsonObject { put("project", row) }).data
+            SessionMethods.addProject.result(buildJsonObject { put("project", row) }).project.data
         fun env(vararg rows: JsonObject) = project.with("env", JsonArray(rows.toList()))
         fun plain(name: String) = buildJsonObject {
             put("name", name)

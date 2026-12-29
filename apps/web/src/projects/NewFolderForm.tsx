@@ -10,22 +10,11 @@ import {
 import { entryPath } from "@whaleshark/protocol";
 import { PathText } from "../git";
 import { useMachineName } from "../machines";
-import {
-  checkFolderName,
-  ready,
-  useConnection,
-  useSource,
-  type Failure,
-  type Project,
-} from "../sessions";
+import { checkFolderName, ready, useConnection, type MadeProject } from "../sessions";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
-
-export function folderReason(failure: Failure, name: string, place: string) {
-  return failure.code === "already_exists"
-    ? `There is already something named ${name} in ${place}. Choose another name.`
-    : failure.message;
-}
+import { useMakesFolder } from "./make-folder";
+import { useOffersFirstCommit } from "./new-folder";
 
 /** Makes a folder for a new project from a name alone. */
 export function NewFolderForm({
@@ -36,7 +25,7 @@ export function NewFolderForm({
 }: {
   /** The folder it goes into, unless the person chooses another. */
   usual: string;
-  onMade: (project: Project) => void;
+  onMade: (made: MadeProject) => void;
   onBack: () => void;
   browser: (
     parent: string | undefined,
@@ -44,7 +33,6 @@ export function NewFolderForm({
     focus: RefObject<HTMLButtonElement | null>,
   ) => ReactNode;
 }) {
-  const source = useSource();
   const live = ready(useConnection());
   const machine = useMachineName() ?? "this connection";
   const id = useId();
@@ -58,6 +46,9 @@ export function NewFolderForm({
   const [failure, setFailure] = useState<string | null>(null);
   const place = parent ?? usual;
   const checked = checkFolderName(text);
+  const offersCommit = useOffersFirstCommit();
+  const folder = useMakesFolder(checked.name, { shown: place, parent });
+  const isTaken = folder.name !== checked.name;
   const problem = failure ?? (text.trim() === "" ? null : checked.problem);
 
   useLayoutEffect(() => {
@@ -69,15 +60,14 @@ export function NewFolderForm({
   }, []);
 
   async function make() {
-    const { name } = checked;
-    if (name === null || !live || making) return;
+    if (checked.name === null || !live || making) return;
     setMaking(true);
     setFailure(null);
-    const outcome = await source.createProject({ name, parent });
+    const outcome = await folder.make();
     if (isGone.current) return;
     setMaking(false);
     if (outcome.ok) onMade(outcome.value);
-    else setFailure(folderReason(outcome.failure, name, place));
+    else setFailure(outcome.failure.message);
   }
 
   function submitOnEnter(event: KeyboardEvent<HTMLInputElement>) {
@@ -112,12 +102,20 @@ export function NewFolderForm({
         </p>
       </div>
       <div className="flex items-center gap-3">
-        <p id={`${id}-place`} className="min-w-0 flex-1 text-small text-muted">
-          Makes an empty folder on <PathText text={machine} />:{" "}
-          <span className="font-code whitespace-pre-wrap">
-            <PathText text={checked.name === null ? place : entryPath(place, checked.name)} />
-          </span>
-        </p>
+        <div id={`${id}-place`} className="min-w-0 flex-1 text-small text-muted">
+          <p>
+            {offersCommit ? "Makes a folder with Git and a README" : "Makes an empty folder"} on{" "}
+            <PathText text={machine} />:{" "}
+            <span className="font-code whitespace-pre-wrap">
+              <PathText text={folder.name === null ? place : entryPath(place, folder.name)} />
+            </span>
+          </p>
+          {isTaken && failure === null && (
+            <p>
+              <PathText text={`${checked.name} is taken, so this one is called ${folder.name}.`} />
+            </p>
+          )}
+        </div>
         <Button
           ref={change}
           aria-label="Change where the folder goes"

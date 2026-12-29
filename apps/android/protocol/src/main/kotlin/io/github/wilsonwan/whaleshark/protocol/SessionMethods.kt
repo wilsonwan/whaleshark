@@ -174,8 +174,9 @@ object SessionMethods {
     val runSchedule = SessionMethod("schedules.runNow") { readScheduleRun(it.fields("run")) }
     val scheduleRuns = SessionMethod("schedules.runs", ::readScheduleRuns)
     val folders = SessionMethod("folders.list", ::readFolders)
-    val addProject = SessionMethod("projects.add", ::readProjectResult)
-    val createProject = SessionMethod("projects.create", ::readProjectResult)
+    val addProject = SessionMethod("projects.add", ::readAddedProject)
+    val createProject = SessionMethod("projects.create", ::readAddedProject)
+    val freeFolderName = SessionMethod("projects.freeName", ::readFreeName)
     val cloneProject = SessionMethod("projects.clone") { it.runId("clone") }
     val bringProject = SessionMethod("projects.bring", ::readBrought)
     val setProjectApart = SessionMethod("projects.setApart") { Unit }
@@ -469,6 +470,7 @@ object SessionMethods {
                 folders,
                 addProject,
                 createProject,
+                freeFolderName,
                 cloneProject,
                 bringProject,
                 setProjectApart,

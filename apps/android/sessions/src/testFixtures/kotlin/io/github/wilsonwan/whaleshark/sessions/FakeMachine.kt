@@ -499,6 +499,9 @@ class FakeMachine(
 
     val folders = mutableMapOf<String?, JsonObject>()
     var publishProjects = true
+
+    /** Why the folders that it makes have no first commit. */
+    var noCommit: JsonObject? = null
     var cancelledListings = 0
         private set
 
@@ -1314,6 +1317,9 @@ class FakeMachine(
                                 put("id", entity.string("id"))
                             },
                         )
+                        noCommit
+                            ?.takeIf { call.method == "projects.create" }
+                            ?.let { put("noCommit", it) }
                     }
                 )
             }

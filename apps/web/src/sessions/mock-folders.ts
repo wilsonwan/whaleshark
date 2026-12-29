@@ -173,6 +173,8 @@ export interface MockFolders {
     project.
   */
   repositories(now: number, place?: "windows"): Outcome<GitFolders>;
+  /** The first of a name, and the same with `-2` to `-99`, that nothing has in the folder. */
+  freeName(name: string, parent: string | undefined, usual?: string): Outcome<string>;
   /** The same for a folder that gets a new project: without a path `projects` at home, which it makes. */
   checkParent(path?: string): Outcome<string>;
   /** The folders below home with an agent's folder in them count as worked in before. */
@@ -335,6 +337,22 @@ export function mockFolders(
         inUsual: inUsual.map((path) => ({ path, used: null })),
         complete: true,
       });
+    },
+
+    freeName(name, parent, usual = "~/projects") {
+      const place = expandHome(parent ?? usual, home);
+      const found = lookup(root, place, true);
+      if ("error" in found) return parent === undefined ? ok(name) : refusal(found.error, place);
+      const { node } = found;
+      if (node.kind !== "folder") return failed(`${place} is not a folder`, errorCode.notAFolder);
+      const numbered = Array.from({ length: 98 }, (_, index) => `${name}-${index + 2}`);
+      const free = [name, ...numbered].find((candidate) => !own(node.entries, candidate));
+      return free === undefined
+        ? failed(
+            `A file or folder named ${name} is already in that folder.`,
+            errorCode.alreadyExists,
+          )
+        : ok(free);
     },
 
     checkParent(path) {

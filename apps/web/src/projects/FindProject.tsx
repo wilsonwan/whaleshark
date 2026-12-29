@@ -35,6 +35,7 @@ import { CloneNotice } from "./Clones";
 import type { FoundFolder } from "./git-folder-search";
 import { GitHubMark } from "../ui/GitHubMark";
 import { inWindowsNote, inWindowsTitle } from "./GitFolderRows";
+import { useMakesFolder, type MakesFolder } from "./make-folder";
 import { useOffersRepositories } from "./new-folder";
 import { matchingByName, type useProjectPlaces } from "./project-places";
 import { readingOf, repositoryLabel, useProjectOf, useRepositories } from "./repositories";
@@ -218,7 +219,7 @@ export function FindProject({
   onElsewhere: () => void;
   /** Absent where the server cannot make folders. */
   onNewFolder?: () => void;
-  onMake?: (name: string) => void;
+  onMake?: (make: MakesFolder["make"]) => void;
 }) {
   const source = useSource();
   const machine = useMachineName() ?? "this connection";
@@ -259,10 +260,9 @@ export function FindProject({
     (one) => repositoryLabel(one).toLowerCase() !== offered?.label.toLowerCase(),
   );
   const { name: folderName } = checkFolderName(offered ? "" : words);
+  const folder = useMakesFolder(onMake ? folderName : null, { shown: places.usual });
   const makes =
-    onMake && folderName !== null && !matches.some(({ name }) => name === folderName)
-      ? folderName
-      : null;
+    folder.isKnown || !matches.some(({ name }) => name === folderName) ? folder.name : null;
   const wrong =
     problem ?? (address && "error" in address ? address.error : undefined) ?? typedFolders?.problem;
   const found =
@@ -499,7 +499,7 @@ export function FindProject({
               }
               detail={<PathText text={entryPath(places.usual, makes)} />}
               disabled={disabled}
-              onClick={() => onMake!(makes)}
+              onClick={() => onMake!(folder.make)}
             />
           </Rows>
         )}

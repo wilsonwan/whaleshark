@@ -99,6 +99,7 @@ internal val announcedFeatures =
         "forge-issue-version",
         "github-revert",
         "new-folder",
+        "first-commit",
         "review-requests",
         "pull-chains",
         "forge-check-run",

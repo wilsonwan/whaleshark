@@ -637,6 +637,8 @@ class SessionExamplesTest {
                     p["parent"]?.jsonPrimitive?.content,
                     p["session"]?.jsonPrimitive?.content,
                 )
+            "projects.freeName" ->
+                freeFolderName(p.str("name"), p["parent"]?.jsonPrimitive?.content)
             "projects.clone" ->
                 cloneRepository(
                     CloneRequest(
@@ -1229,6 +1231,7 @@ class SessionExamplesTest {
                 "folders.list",
                 "projects.add",
                 "projects.create",
+                "projects.freeName",
                 "projects.clone",
                 "clones.subscribe",
                 "projects.repositories",
@@ -1684,6 +1687,7 @@ class SessionExamplesTest {
                             raw.str(
                                 when (name) {
                                     "projects.clone" -> "clone"
+                                    "projects.freeName" -> "name"
                                     "sessions.worktree" -> "sessionFolder"
                                     "sessions.copy",
                                     "sessions.continueCli" -> "session"
@@ -1719,10 +1723,15 @@ class SessionExamplesTest {
                             result.runs.map { it.id },
                         )
                     is KeptWorktrees -> compareFields(raw["kept"], result)
-                    is Project -> {
-                        val project = raw.obj("project")
-                        assertEquals(project.str("id"), result.id)
-                        compareFields(project, result.data)
+                    is Project -> compareProject(raw, result)
+                    is AddedProject -> {
+                        compareProject(raw, result.project)
+                        val noCommit = raw["noCommit"]?.jsonObject
+                        assertEquals(noCommit?.str("reason"), result.noCommit?.reason)
+                        assertEquals(
+                            noCommit?.get("message")?.jsonPrimitive?.content,
+                            result.noCommit?.message,
+                        )
                     }
                     is StartedSession -> {
                         val session = raw.obj("session")
@@ -1942,6 +1951,12 @@ class SessionExamplesTest {
         }
     }
 
+    private fun compareProject(raw: JsonObject, result: Project) {
+        val project = raw.obj("project")
+        assertEquals(project.str("id"), result.id)
+        compareFields(project, result.data)
+    }
+
     @Test
     fun badResultsFailOnlyTheirCallAndBadEventsAreLeftOut() = runTest {
         val other = FakeServer().apply { accept() }
@@ -1959,6 +1974,7 @@ class SessionExamplesTest {
                 "folders.list",
                 "projects.add",
                 "projects.create",
+                "projects.freeName",
                 "projects.clone",
                 "clones.subscribe",
                 "projects.repositories",

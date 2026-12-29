@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import {
   entryPath,
   maxPathLength,
+  maxNewFolderNameBytes,
   controlCharacter,
   errorCode,
   newProjectsFolder,
@@ -15,6 +16,7 @@ import { isStagingFolder } from "./clone-staging.ts";
 import { systemClock, type Clock } from "./connection.ts";
 import { findGitFolders } from "./git-folders.ts";
 import { MethodError } from "./method-error.ts";
+import { suffixed } from "./worktree-names.ts";
 
 /** The most entries of every type the server reads from one folder. */
 export const maxEntriesRead = 20_000;
@@ -343,6 +345,29 @@ export class Folders {
         await rmdir(folder).catch(() => {});
         throw error;
       }
+    });
+  }
+
+  /**
+   * The first of a name, and the same with `-2` to `-99`, that nothing has where `make` would make
+   * the folder. It makes nothing.
+   */
+  freeName(name: string, parentPath?: string): Promise<string> {
+    return this.#limited("Looking for a free name", async (abandon) => {
+      const place = parentPath ?? this.#projectsFolder();
+      const folder = expandHome(place, this.#home);
+      if (parentPath === undefined && !(await call(abandon, () => this.#reader.exists(folder))))
+        return name;
+      for (const candidate of suffixed(name, maxNewFolderNameBytes)) {
+        try {
+          const { parent } = await this.#checkParent(place, candidate, [], abandon);
+          if (this.#projectAt(entryPath(parent, candidate)) === undefined) return candidate;
+        } catch (error) {
+          if (!(error instanceof MethodError) || error.code !== errorCode.alreadyExists)
+            throw error;
+        }
+      }
+      throw folderExists(name);
     });
   }
 

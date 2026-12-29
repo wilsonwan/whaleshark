@@ -1756,27 +1756,25 @@ function serverHandlers(
     },
     ...notifications.handlers,
     ...handlers,
-    "projects.create": async (params) => ({
-      project: clientProject(
-        await (
-          params.session
-            ? movePrivateFolder(params.session, params, projects, sessions, folders).then(
-                (project) => {
-                  missions.folderChanged(project.id);
-                  return project;
-                },
-              )
-            : createProject(params, {
-                home: parts.home,
-                folders,
-                projectsFolder,
-                projects,
-                runGit,
-                clock: sessionClock,
-                log: parts.log,
-              })
-        ).then((project) => shared.joined(project)),
-      ),
+    "projects.create": async (params) => {
+      if (params.session) {
+        const moved = await movePrivateFolder(params.session, params, projects, sessions, folders);
+        missions.folderChanged(moved.id);
+        return { project: clientProject(await shared.joined(moved)) };
+      }
+      const { project, ...made } = await createProject(params, {
+        home: parts.home,
+        folders,
+        projectsFolder,
+        projects,
+        runGit,
+        clock: sessionClock,
+        log: parts.log,
+      });
+      return { project: clientProject(await shared.joined(project)), ...made };
+    },
+    "projects.freeName": async ({ name, parent }) => ({
+      name: await folders.freeName(name, parent),
     }),
     "projects.add": async (params) => {
       const project = projects.add(await folders.checkProjectFolder(params.path));

@@ -65,12 +65,15 @@ internal fun FindProject(
     val text = finder.typed
     val typed = remember(text) { Typed(text) }
     val words = typed.words
+    val features = connection?.features.orEmpty()
+    val newFolder = folderName(words).takeIf { typed.offered == null && NEW_FOLDER in features }
     if (connection != null) Asking(machine, finder, connection, directory, typed)
+    if (connection != null && newFolder != null && NEW_FOLDER_COMMIT in features)
+        AskingFreeName(finder, connection, newFolder, !machine.projects.adding)
     val list = finder.list
     val projects = machine.projects
     val enabled = connection != null && !projects.adding
     val alsoOn = others.alsoOn(machine.bringing.list)
-    val features = connection?.features.orEmpty()
     val lists = connection?.lists == true
     val places = finder.places
     val usual = finder.usual
@@ -104,10 +107,9 @@ internal fun FindProject(
     val offered = typed.offered
     val shown = if (words.isEmpty()) null else list.matching(words)
     val own = shown?.repositories.orEmpty().filter { it.repository.key != offered?.gitHub?.key }
-    val folder =
-        folderName(words)?.takeIf { name ->
-            offered == null && NEW_FOLDER in features && matches.none { it.name == name }
-        }
+    val folder = newFolder?.let { name ->
+        finder.freeName(name) ?: name.takeIf { matches.none { it.name == name } }
+    }
     val running =
         machine.clones.open.mapNotNull {
             (repositoryAddress(it.url) as? RepositoryAddress.Found)?.label?.takeIf { _ ->
@@ -227,7 +229,9 @@ internal fun FindProject(
                     SheetRow(
                         "Make a new folder ${folder.marked()}",
                         "make-folder",
-                        opens(enabled) { connection?.let { projects.create(it, folder) } },
+                        opens(enabled) {
+                            connection?.let { projects.create(it, checkNotNull(newFolder)) }
+                        },
                         plain = true,
                         detail = entryPath(usual, folder),
                         icon = { RowIcon(LineIcons.folderPlus) },
@@ -299,6 +303,22 @@ private fun Asking(
         if (!offersPlaces || repository == null || !unknown) return@LaunchedEffect
         delay(LOOKUP_DELAY_MS)
         finder.look(connection, repository)
+    }
+}
+
+/** Asks which name is free for a folder [typed] once the typing has paused, and while [asks]. */
+@Composable
+private fun AskingFreeName(
+    finder: ProjectFinder,
+    connection: Connected,
+    typed: String,
+    asks: Boolean,
+) {
+    val unknown = asks && !finder.askedFor(typed)
+    LaunchedEffect(connection, typed, finder.usual, unknown) {
+        if (!unknown) return@LaunchedEffect
+        delay(LOOKUP_DELAY_MS)
+        finder.askFreeName(connection, typed)
     }
 }
 

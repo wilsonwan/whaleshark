@@ -165,7 +165,10 @@ field takes a folder or a repository, and a new session in it opens when it is a
 - Before you type, it shows the folders where agents worked before, then what is in the place for
   new folders.
 - Type a part of a name to find a folder or one of your repositories on GitHub. If there is no such
-  folder, **Make a new folder** makes it.
+  folder, **Make a new folder** makes it, with Git, a README and a first commit, so a new worktree
+  works at once. If the name is taken, it gets a number, and you see that before. If Git on the
+  computer does not know your name and email address yet, the app shows the two commands that set
+  them.
 - Type a path, such as `~/work/notes`, for a folder anywhere on the computer, or press **Look
   elsewhere** and go there.
 - Type `owner/name`, or paste an address, for any repository on GitHub. You see what it is, and

@@ -23,7 +23,6 @@ import io.github.wilsonwan.whaleshark.protocol.ModelsRefresh
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_REMOVAL_COUNT
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.protocol.Phones
-import io.github.wilsonwan.whaleshark.protocol.Project
 import io.github.wilsonwan.whaleshark.protocol.ProjectTrust
 import io.github.wilsonwan.whaleshark.protocol.QUEUE_ACTION_REVISIONS
 import io.github.wilsonwan.whaleshark.protocol.QUICK_REPLIES
@@ -556,6 +555,7 @@ class SessionActions(
                             "projects.repositories",
                             "projects.bring",
                             "projects.places",
+                            "projects.freeName",
                             "projects.toTrust",
                             "projects.missing",
                             "projects.relocate",
@@ -564,9 +564,9 @@ class SessionActions(
             client.call(call, writeOn = connection)
         }
 
-    suspend fun changeProject(
+    suspend fun <T> changeProject(
         connection: Connected,
-        call: SessionCall<Project>,
+        call: SessionCall<T>,
         eligible: () -> Boolean,
     ) =
         withContext(dispatcher) {

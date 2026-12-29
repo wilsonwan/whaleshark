@@ -2339,15 +2339,17 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
           trust: original.trust,
         };
         publish({ projects: [project] });
-        return Promise.resolve(ok(project));
+        return Promise.resolve(ok({ project }));
       }
       return this.addProject(entryPath(checked.value, name)).then((added) => {
         if (!added.ok) return added;
         const project: Project = { ...added.value, trust: "trusted" };
         publish({ projects: [project] });
-        return ok(project);
+        return ok({ project });
       });
     },
+    freeName: async ({ name, parent }) =>
+      folders.freeName(name, parent, state.settings?.projectsFolder ?? undefined),
     async bringProject({ address, folder }) {
       const here = state.projects.find((project) =>
         address === undefined
