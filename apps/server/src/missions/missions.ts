@@ -2653,6 +2653,7 @@ export class Missions {
     const done = parts.filter((part) => part.state === "done" || this.#conversationGone(id, part));
     const earlier = this.#store.old.count(id).done;
     const decisions = this.#store.decisions(id);
+    const asks = this.#store.openAsks(id);
     this.#options.directory.put({
       kind: "mission",
       id,
@@ -2664,6 +2665,7 @@ export class Missions {
         session: this.#coordinator(id)?.session ?? null,
         done: done.length + earlier,
         total: parts.length + earlier,
+        ...(asks.length > 0 && { hasAsks: true as const }),
         newDecisions: decisions.filter(({ differs, at }) => differs && at > seenAt).length,
         notify: noticeLevel(notify),
         createdAt,
@@ -2674,7 +2676,7 @@ export class Missions {
         ...this.#waiting(mission),
       },
     });
-    this.#followAsks(id, this.#store.openAsks(id));
+    this.#followAsks(id, asks);
   }
 
   /** What stands still in a project until the person says or does something. */

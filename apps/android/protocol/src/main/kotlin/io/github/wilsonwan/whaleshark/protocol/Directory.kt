@@ -259,7 +259,7 @@ sealed interface EntityData {
         val session: String?,
         val done: Long,
         val total: Long,
-        /** How many asks of the coordinator and requests of its sessions wait for the person. */
+        /** The waiting count excludes open asks about deleted conversations. */
         val needsYou: Long,
         val newDecisions: Long,
         val createdAt: Long,
@@ -290,6 +290,8 @@ sealed interface EntityData {
          * every other case, also from an older server. A change of it leaves [updatedAt] as it is.
          */
         val silentSince: Long? = null,
+        /** Whether [Missions.get] has open asks. Older servers leave this out. */
+        val hasAsks: Boolean = false,
     ) : EntityData {
         override val kind: String
             get() = "mission"

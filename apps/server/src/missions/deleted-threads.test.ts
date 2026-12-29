@@ -149,7 +149,7 @@ test("questions and reviews about a deleted conversation leave the waiting count
   await h.end(session);
   await h.result("mission_ask", { part: thread, text: "Which currency?" }, chief);
   await h.result("mission_ask", { kind: "look", session, text: "Check the prices" }, chief);
-  await h.result("mission_ask", { text: "Open the shop?" }, chief);
+  const { ask } = await h.result<{ ask: string }>("mission_ask", { text: "Open the shop?" }, chief);
   const sent = await watchThreads(h);
   const summary = () => sent.missions().findLast((one) => one.id === id)?.data;
   await h.ask("sessions.archive", { session, archived: true });
@@ -158,6 +158,14 @@ test("questions and reviews about a deleted conversation leave the waiting count
   await settle();
   expect(summary()).toMatchObject({ needsYou: 1 });
   expect((await h.ask("missions.get", { id })).asks).toHaveLength(3);
+  await h.result("mission_ask", { close: ask }, chief);
+  expect(summary()).toMatchObject({ needsYou: 0, hasAsks: true });
+  const { asks } = await h.ask("missions.get", { id });
+  expect(asks).toMatchObject([{ text: "Which currency?" }, { text: "Check the prices" }]);
+  await h.ask("missions.answer", { id, ask: asks[0]!.id, text: "Pounds" });
+  expect(summary()).toMatchObject({ needsYou: 0, hasAsks: true });
+  await h.result("mission_ask", { close: asks[1]!.id }, chief);
+  expect(summary()).not.toHaveProperty("hasAsks");
 });
 
 test("a folder deletion stays with a thread beyond the plan and the directory after restart", async () => {

@@ -873,10 +873,12 @@ export const entityKinds = {
       done: safeCount(),
       total: safeCount(),
       /**
-       * How many things wait for the person: what the coordinator asks, requests of sessions, and
+       * Counts session requests, coordinator asks except those about deleted conversations, and
        * failed threads that none of these is about.
        */
       needsYou: safeCount(),
+      /** `missions.get` has open asks, even when none count towards `needsYou`. Absent on older servers. */
+      hasAsks: z.literal(true).optional(),
       /** How many decisions that the person may see differently were not seen yet. */
       newDecisions: safeCount(),
       /** Absent from a server without `mission-notices`. */

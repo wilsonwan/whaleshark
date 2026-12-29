@@ -3499,10 +3499,13 @@ automatic turn.
 
 The entity `mission` says in short how it stands. `total` counts the `parts` of
 `missions.get` and those that were done when they left the plan, so not what was
-turned down. `done` counts those of them that are done. `needsYou` counts the
-`asks` of `missions.get`, the open requests of all its sessions, and each thread
-that is `waiting` because its session failed, unless one of those asks or requests
-is about it. It is 0 in an archived mission. A new `updatedAt` says that
+turned down. `done` counts those of them that are done. `needsYou` counts open
+asks, open session requests and each thread waiting because its session failed,
+unless one of those asks or requests is about it. An open ask about a thread
+whose conversation was deleted stays answerable but contributes nothing to
+`needsYou`. The count is 0 in an archived mission. The entity includes
+`hasAsks` set to `true` whenever `missions.get` has any open asks, even at a
+count of 0. Older servers omit this field. A new `updatedAt` says that
 `missions.get` returns something else, so a failure alone changes `needsYou` and
 leaves `updatedAt` as it is.
 

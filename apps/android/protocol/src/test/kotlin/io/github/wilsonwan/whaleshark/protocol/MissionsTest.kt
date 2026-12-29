@@ -199,6 +199,9 @@ class MissionsTest {
             short.run { listOf(done, total, needsYou, newDecisions) },
         )
         assertTrue((entity("mission", data.with("state", "reached")) as EntityData.Mission).reached)
+        assertFalse(short.hasAsks)
+        val uncounted = data.with("needsYou", JsonPrimitive(0)).with("hasAsks", JsonPrimitive(true))
+        assertEquals(short.copy(needsYou = 0, hasAsks = true), entity("mission", uncounted))
 
         val session = directory.first { it.str("kind") == "session" && "mission" in it.obj("data") }
         val own = (entity("session", session.obj("data")) as EntityData.Session).mission

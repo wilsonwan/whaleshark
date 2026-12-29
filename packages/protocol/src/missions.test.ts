@@ -181,6 +181,8 @@ test("results and the directory may have a word of a later server, or none", () 
   const { notify: _, ...older } = mission;
   expect(missionSchema.parse(older)).toEqual(older);
   expect(entityKinds.mission.data.parse(row)).toEqual(row);
+  const uncounted = { ...row, hasAsks: true };
+  expect(entityKinds.mission.data.parse(uncounted)).toEqual(uncounted);
   for (const [notify, isRead] of [
     ["at-night", true],
     ["At night", false],

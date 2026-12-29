@@ -477,6 +477,7 @@ internal fun readMissionData(f: Fields) =
         f.optional("newsWaiting", ::readCount) ?: 0,
         f.libraryState(),
         f.nullable("silentSince", ::readCount),
+        f.optional("hasAsks", ::readBoolean) ?: false,
     )
 
 internal fun readMissionThread(f: Fields) =
