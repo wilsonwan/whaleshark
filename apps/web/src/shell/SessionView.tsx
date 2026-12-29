@@ -14,6 +14,7 @@ import { useReadAloud, PlayerBar } from "../read-aloud";
 import { useConversationSession } from "../conversation";
 import { useListAgentsWhenShown } from "../new-session/agents";
 import { visitedProject } from "../new-session/memory";
+import { VisualsInProject } from "../pages";
 import { arrivalWords, NextPill } from "../requests";
 import {
   ConversationProject,
@@ -68,6 +69,14 @@ export const SessionView = memo(function SessionView({
   useDrawnConversation({ session: id, visible, coordinates: as === "chat" });
   const use = () => noteConversationUsed(id);
   const devicesSession = useMemo(() => ({ machine, id }), [machine, id]);
+  const conversation = (
+    <Conversation
+      session={session}
+      as={as}
+      visible={visible}
+      inPlaceOfComposer={inPlaceOfComposer}
+    />
+  );
   return (
     <ConversationProject.Provider value={session.project}>
       <DevicesSession.Provider value={devicesSession}>
@@ -84,12 +93,13 @@ export const SessionView = memo(function SessionView({
                     onFocusCapture={use}
                     onPointerDownCapture={use}
                   >
-                    <Conversation
-                      session={session}
-                      as={as}
-                      visible={visible}
-                      inPlaceOfComposer={inPlaceOfComposer}
-                    />
+                    {as === "page" ? (
+                      conversation
+                    ) : (
+                      <VisualsInProject session={session} visible={visible}>
+                        {conversation}
+                      </VisualsInProject>
+                    )}
                   </ConversationDrop>
                 </SessionPauseLock>
               </ToolsPaneBeside.Provider>
