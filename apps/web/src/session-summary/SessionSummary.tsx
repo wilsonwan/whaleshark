@@ -36,7 +36,7 @@ import {
   useSource,
   useFromSource,
 } from "../sessions";
-import { PageHeader, showToolsTab, type ToolTab } from "../shell";
+import { PageHeader, showToolsTab, type ToolTab, useShortHeader } from "../shell";
 import {
   subagentEntries,
   type SubagentEntry,
@@ -48,7 +48,7 @@ import { messageTime } from "../timeline";
 import { Button } from "../ui/Button";
 import { count } from "../ui/count";
 import { IconButton } from "../ui/IconButton";
-import { Popover } from "../ui/Popover";
+import { AnchoredPopover, Popover } from "../ui/Popover";
 import { Revealed } from "../ui/Revealed";
 import { SectionHeading } from "../ui/SectionHeading";
 import { ChooseLimits, isLow, LimitMeter, usable, useSessionLimits } from "../usage";
@@ -389,6 +389,7 @@ export function SessionSummary({
     facts.limit?.tightest && isLow(facts.limit.tightest.left) && "a limit is nearly used up",
   ].filter(Boolean);
   const warns = low.length > 0 && !shown;
+  const menuButton = useShortHeader();
   const button = {
     label: name,
     icon: (
@@ -411,11 +412,24 @@ export function SessionSummary({
       <Content session={session} facts={facts} close={() => setOver(false)} />
     </SelectionArea>
   );
+  const layer = <div className="-m-2 max-h-[70dvh] overflow-y-auto">{content}</div>;
   return (
     <>
       <PageHeader>
         {beside ? (
           <IconButton {...button} pressed={wanted} onPressedChange={setWanted} />
+        ) : menuButton && !warns ? (
+          over && (
+            <AnchoredPopover
+              label={name}
+              anchor={menuButton}
+              align="end"
+              finalFocus={() => menuButton() ?? true}
+              onClose={() => setOver(false)}
+            >
+              {layer}
+            </AnchoredPopover>
+          )
         ) : (
           <Popover
             label={name}
@@ -424,7 +438,7 @@ export function SessionSummary({
             onOpenChange={setOver}
             trigger={<IconButton {...button} />}
           >
-            <div className="-m-2 max-h-[70dvh] overflow-y-auto">{content}</div>
+            {layer}
           </Popover>
         )}
       </PageHeader>

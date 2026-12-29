@@ -1,9 +1,10 @@
-import { AppWindow, ArrowLeft, Ellipsis } from "lucide-react";
+import { AppWindow, ArrowLeft, Ellipsis, ListTree, PanelBottom } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from "react";
+import { commandById, runCommand } from "../commands";
 import { composerOf } from "../composer";
 import { plainText } from "../git";
 import { currentView, dropThread, type MissionPlace, useHistory } from "../history";
-import { projectOverlay, useLayout } from "../layout";
+import { projectOverlay, threadBarIsShort, useLayout } from "../layout";
 import { ownRequestCard } from "../requests";
 import {
   conversationOf,
@@ -14,6 +15,7 @@ import {
   projectKey,
   type Session,
   sessionTitle,
+  showDetails,
   threadSession,
   useSessionReference,
   useSource,
@@ -22,13 +24,13 @@ import {
   wantedThreadFocus,
   wantThreadFocus,
 } from "../sessions";
-import { useHeaderPlaces } from "../shell";
+import { useHeaderPlaces, useShortHeader } from "../shell";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { focusOnceShown } from "../ui/focus-once-shown";
 import { IconButton } from "../ui/IconButton";
 import { Marked } from "../ui/Mark";
-import { Menu, MenuSeparator } from "../ui/Menu";
+import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
 import { Revealed } from "../ui/Revealed";
 import { ArchivedBar } from "./ArchivedBar";
 import { openPage } from "./thread-acts";
@@ -74,6 +76,34 @@ function useThreadFocus(
   }, [wanted, isMeant, isWaiting, id, asks, arrow]);
 }
 
+/** What a bar that is too short for it leaves to the menu. */
+function BarItems({ place, onLeave }: { place: MissionPlace; onLeave: () => void }) {
+  const drawn = threadSession(useSource(), place);
+  const bottomPane = commandById("layout.bottom");
+  return (
+    <>
+      <MenuItem
+        icon={<PanelBottom />}
+        hint={bottomPane.shortcut}
+        onClick={() => runCommand(bottomPane)}
+      >
+        Bottom pane
+      </MenuItem>
+      <MenuItem
+        icon={<ListTree />}
+        disabled={drawn === undefined}
+        onClick={() => {
+          onLeave();
+          showDetails(drawn ?? null);
+        }}
+      >
+        Session summary
+      </MenuItem>
+      <MenuSeparator />
+    </>
+  );
+}
+
 /** The menu of the open thread. `children` are the items of its conversation. */
 function ThreadMenu({ children }: { children?: ReactNode }) {
   const isNarrow = projectOverlay(useLayout().window);
@@ -82,9 +112,10 @@ function ThreadMenu({ children }: { children?: ReactNode }) {
   const desk = useThreadDesk(place?.machine ?? "", place?.id);
   const button = useRef<HTMLButtonElement>(null);
   const isLeft = useRef(false);
+  const isShort = useShortHeader() !== undefined;
   const id = place?.thread;
   const session = useThreadOf(desk, id).thread?.session;
-  if (!desk || id === undefined) return null;
+  if (!place || !desk || id === undefined) return null;
   return (
     <>
       {!isNarrow && (
@@ -104,9 +135,16 @@ function ThreadMenu({ children }: { children?: ReactNode }) {
         }}
         finalFocus={() => (isLeft.current ? false : (button.current ?? true))}
         trigger={
-          <IconButton ref={button} label="Thread menu" icon={<Ellipsis />} className="order-3" />
+          <IconButton
+            ref={button}
+            data-thread-menu=""
+            label="Thread menu"
+            icon={<Ellipsis />}
+            className="order-3"
+          />
         }
       >
+        {isShort && <BarItems place={place} onLeave={() => (isLeft.current = true)} />}
         <ThreadItems
           desk={desk}
           id={id}
@@ -169,17 +207,24 @@ export function ThreadPane({
   visible: boolean;
   conversation: DrawThread;
   /** What the only bar of the pane holds besides, where there is room for one. */
-  bar: { start: ReactNode; end: ReactNode; drags: boolean } | null;
+  bar: {
+    start: ReactNode;
+    /** Draws the controls of the window. A menu may hold the buttons of the panes. */
+    end: ((inMenu: boolean) => ReactNode) | null;
+    drags: boolean;
+  } | null;
 }) {
   const source = useSource();
   const state = useSourceState();
   const shown = useMission(view.id);
-  const header = useHeaderPlaces(ThreadMenu);
   const arrow = useRef<HTMLButtonElement>(null);
   const desk = useThreadDesk(view.machine, view.id);
   const id = threadSession(source, view);
   useSessionReference(id);
   const session = id === undefined ? undefined : state?.sessions.find((row) => row.id === id);
+  const { window } = useLayout();
+  const isShort = bar !== null && session !== undefined && threadBarIsShort(window, bar.drags);
+  const header = useHeaderPlaces(ThreadMenu, isShort);
 
   const { store, detail, failure, offline = false } = shown ?? {};
   const part = detail?.parts.find((one) => one.id === view.thread);
@@ -217,7 +262,7 @@ export function ThreadPane({
         <Arrow view={view} session={id} isOnlyBar={bar !== null} button={arrow} />
         <ThreadTitle desk={desk} id={view.thread!} title={title} />
         <div ref={header.setButtons} className="flex shrink-0 items-center gap-1 empty:hidden" />
-        {bar?.end}
+        {bar?.end?.(isShort)}
       </div>
       <header.Provider value={header.places}>
         {session ? (

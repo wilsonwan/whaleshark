@@ -663,7 +663,10 @@ function useFocusRescue(
       [...root.current!.querySelectorAll<HTMLElement>(selector)].find(
         (element) => !element.closest("[inert]"),
       );
-    const toggle = seen(`[data-toggle="${region}"]`) ?? seen("[data-session-menu]");
+    const toggle =
+      seen(`[data-toggle="${region}"]`) ??
+      seen("[data-session-menu]") ??
+      (region === "bottom" ? seen("[data-thread-menu]") : undefined);
     if (!toggle || toggle === active) return;
     noteReturnedFocus(toggle);
     toggle.focus();
@@ -824,16 +827,19 @@ export function Shell({
   const column =
     window.width >= 1920 &&
     (header.layout === "empty-automations" ? "basis-280 px-2.5" : headerColumns[view.kind]);
-  const cluster = (
+  const clusterWith = (inMenu: boolean) => (
     <ControlCluster
       tools={tools}
       toolsFit={toolsFit}
       small={small}
-      inMenu={(!!shown || inProject) && !tools && !projectShown && panesInMenu(window)}
+      inMenu={inMenu}
       bottom={state.bottom}
       desktopWindow={desktopWindow}
       project={inProject && mission ? { view: mission, shown: projectShown, narrow } : null}
     />
+  );
+  const cluster = clusterWith(
+    (!!shown || inProject) && !tools && !projectShown && panesInMenu(window),
   );
   const keptPage = client ? (
     loaded && <FirstConnection />
@@ -1134,7 +1140,7 @@ export function Shell({
                     visible={projectShown && pageVisible}
                     conversation={drawThread}
                     start={covers && !beside ? <HiddenSidebarToggle view={view} /> : null}
-                    controls={projectShown || projectMoves ? cluster : null}
+                    controls={projectShown || projectMoves ? clusterWith : null}
                   />
                 </Activity>
               </Region>

@@ -16,18 +16,20 @@ interface HeaderPlaces {
   belongsTo: HTMLElement | null;
   buttons: HTMLElement | null;
   Menu: ComponentType<{ children?: ReactNode }>;
+  /** Whether the menu holds what else would be a button. */
+  isShort: boolean;
 }
 
 const Places = createContext<HeaderPlaces | null>(null);
 
 /** Gives the places in the header that a page may fill, and the provider the page lies in. */
-export function useHeaderPlaces(Menu: HeaderPlaces["Menu"]) {
+export function useHeaderPlaces(Menu: HeaderPlaces["Menu"], isShort = false) {
   const [belongsTo, setBelongsTo] = useState<HTMLElement | null>(null);
   const [buttons, setButtons] = useState<HTMLElement | null>(null);
   const [layout, setLayout] = useState<HeaderLayout>();
   const places = useMemo(
-    () => ({ belongsTo, buttons, Menu, setLayout }),
-    [belongsTo, buttons, Menu],
+    () => ({ belongsTo, buttons, Menu, setLayout, isShort }),
+    [belongsTo, buttons, Menu, isShort],
   );
   return { layout, places, setBelongsTo, setButtons, Provider: Places };
 }
@@ -38,6 +40,13 @@ export function useHeaderLayout(layout: HeaderLayout) {
     setLayout?.(layout);
     return () => setLayout?.(undefined);
   }, [layout, setLayout]);
+}
+
+/** Finds the button of the menu in a header that is short. Without one, a page has its buttons. */
+export function useShortHeader() {
+  const places = useContext(Places);
+  if (!places?.isShort) return undefined;
+  return () => places.buttons?.querySelector<HTMLElement>("[aria-haspopup=menu]") ?? null;
 }
 
 /** Puts what a page belongs to, its few buttons and the items of its menu in the header above it. */

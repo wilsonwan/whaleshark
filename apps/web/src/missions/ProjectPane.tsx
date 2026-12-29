@@ -154,8 +154,8 @@ export interface ProjectPaneProps {
   conversation: DrawThread;
   /** Shown in front of the tabs. */
   start: ReactNode;
-  /** The window's own controls, at the end of the bar. */
-  controls: ReactNode;
+  /** The window's own controls, at the end of the bar. A menu may hold the buttons of the panes. */
+  controls: ((inMenu: boolean) => ReactNode) | null;
 }
 
 /** What stands beside the chat of a project: its threads or one of them, its files, its rules and its decisions. */
@@ -312,7 +312,7 @@ export const ProjectPane = memo(function ProjectPane({
                   onClick={() => (covers ? uncoverChat() : coverChat(project))}
                 />
               )}
-              {hasOneBar ? null : controls}
+              {hasOneBar ? null : controls?.(false)}
             </div>
           ),
         }}
