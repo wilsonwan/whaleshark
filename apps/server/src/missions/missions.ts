@@ -8,6 +8,7 @@ import {
   maxThreadTitleLength,
   missionIndexFile,
   missionLimits,
+  noFolderFeature,
   type LinkedPullRequest,
   type Mission,
   type MissionAsk,
@@ -46,6 +47,14 @@ import { startMode } from "../tools/session-tools.ts";
 import { canAct, resolver, standing, Threads } from "./threads.ts";
 import { Untold, type ThreadAct } from "./untold.ts";
 import {
+  beforeTheFirstMessage,
+  beginning,
+  changed,
+  firstTurn,
+  givenGoal,
+  goalFrom,
+} from "./opening.ts";
+import {
   missionAnswer,
   missionLink,
   missionNews,
@@ -66,6 +75,7 @@ import {
 import {
   beginText,
   coordinatorBrief,
+  foldersOf,
   maxReportLength,
   newsBatch,
   partBrief,
@@ -95,6 +105,14 @@ const higher = (mode: PermissionMode, ceiling: PermissionMode) =>
 /** How many pages of a chat are read to find what was said last. */
 const maxPages = 10;
 
+const noNews: MissionNews = { reported: 0, merged: 0, decided: 0 };
+
+interface Told extends Pick<StoredMission, "rules" | "endless"> {
+  goal: string | undefined;
+  folders: string | undefined;
+  library: ToldFiles;
+}
+
 interface Options {
   db: DatabaseSync;
   directory: Directory;
@@ -103,7 +121,9 @@ interface Options {
   clock: SessionClock;
   log: (line: string) => void;
   fail: (error: unknown) => void;
-  project: (id: string) => { id: string; name: string; path: string } | undefined;
+  project: (
+    id: string,
+  ) => { id: string; name: string; path: string; withoutFolder?: true } | undefined;
   check: (params: ParsedParams<"sessions.start">) => Promise<void>;
   start: (
     params: ParsedParams<"sessions.start"> & { [missionLink]: MissionLink },
@@ -158,10 +178,7 @@ export class Missions {
   #threads: Threads;
   #untold: Untold;
   #members = new Map<string, Member>();
-  #briefs = new WeakMap<
-    Member,
-    Pick<StoredMission, "goal" | "rules" | "endless"> & { library: ToldFiles }
-  >();
+  #briefs = new WeakMap<Member, Told>();
   #timers = new Map<string, unknown>();
   #archiving = new Set<string>();
   #busy = new Set<string>();
@@ -871,7 +888,10 @@ export class Missions {
     const places = this.#starting.get(mission.id) ?? new Map<string, string | undefined>();
     this.#checkPart(mission.id, part.id);
     const folders = this.#folders(mission);
-    const at = folder === undefined ? folders[0] : folders.find(({ id }) => id === folder);
+    const at =
+      folder === undefined
+        ? (folders.find(({ withoutFolder }) => !withoutFolder) ?? folders[0])
+        : folders.find(({ id }) => id === folder);
     if (!at) throw new ActionError(errorCode.notFound, "The project has no folder with that id");
     this.#checkRoom(mission.id);
     this.#starting.set(mission.id, places.set(part.id, undefined));
@@ -900,6 +920,17 @@ export class Missions {
         else this.#touch(mission.id);
       },
     };
+  }
+
+  /** Refuses a session of a new project that the person has not asked for in any way yet. */
+  checkMayStart(session: string): void {
+    const { id, opening } = this.coordinated(session);
+    if (
+      opening !== undefined &&
+      this.#membersOf(id).every(({ part }) => part === null) &&
+      !this.#store.hasPersonWritten(session)
+    )
+      throw new ActionError(errorCode.notAllowed, beforeTheFirstMessage);
   }
 
   #join(session: string, mission: string, part: string | null): void {
@@ -1269,13 +1300,14 @@ export class Missions {
 
   reach(id: string, how: string, next: string[], checked: readonly string[] = []): void {
     const mission = this.#store.get(id);
-    if (mission.endless)
+    const goal = givenGoal(mission);
+    if (mission.endless || goal === undefined)
       throw new ActionError(
         errorCode.notAllowed,
         "This project has no end, so it is never reached",
       );
     const coordinator = this.#coordinator(id);
-    if (!coordinator || this.#briefs.get(coordinator)?.goal !== mission.goal)
+    if (!coordinator || this.#briefs.get(coordinator)?.goal !== goal)
       throw new ActionError(
         errorCode.notAllowed,
         "The goal changed. Check the new goal on your next turn.",
@@ -1332,11 +1364,15 @@ export class Missions {
     const mission = member && this.#store.find(member.mission);
     if (!mission) return undefined;
     const previous = this.#briefs.get(member);
-    const { goal, rules, endless } = mission;
+    const { rules, endless } = mission;
+    const goal = givenGoal(mission);
     const coordinator = member.part === null;
+    const folders =
+      coordinator && mission.opening !== undefined ? foldersOf(this.#folders(mission)) : undefined;
     const isSame =
-      previous?.goal === goal &&
-      previous.rules === rules &&
+      previous?.rules === rules &&
+      previous.goal === goal &&
+      previous.folders === folders &&
       (!coordinator || previous.endless === endless);
     const news = coordinator ? this.#threadNews(mission.id) : undefined;
     const files = this.library.files(mission.id);
@@ -1349,12 +1385,14 @@ export class Missions {
     const texts = isNew
       ? [this.#firstBrief(member, mission, news, fileList(files))]
       : [
-          ...(isSame ? [] : [projectUpdate(goal, rules, coordinator ? endless : undefined)]),
+          ...(isSame
+            ? []
+            : [projectUpdate(goal, rules, coordinator ? endless : undefined, folders)]),
           ...(news === undefined ? [] : [news]),
           ...(newFiles === undefined ? [] : [newFiles]),
         ];
     const library = new Map(files.map(({ id, path, by }) => [path, { id, path, by }]));
-    this.#briefs.set(member, { goal, rules, endless, library });
+    this.#briefs.set(member, { goal, rules, endless, folders, library });
     return texts.length ? this.#options.sessions.hideGiven(texts.join("\n\n")) : undefined;
   }
 
@@ -1406,6 +1444,12 @@ export class Missions {
       asks: this.#store.asks(mission.id),
       items: this.#newest(session),
       news,
+      ...(mission.opening !== undefined &&
+        !this.#store.hasAgentWritten(session) && {
+          beginning: beginning(
+            mission.opening === "begins" && this.#store.hasPersonWritten(session),
+          ),
+        }),
     });
   }
 
@@ -1555,6 +1599,7 @@ export class Missions {
     if (!coordinator) return this.#folders(mission).length ? Math.max(quietMs, again) : undefined;
     const data = this.#data(coordinator.session);
     if (!data || data.archivedAt != null || runs(data.state)) return undefined;
+    if (this.#isFirstTurnDue(mission)) return Math.max(mission.createdAt + quietMs - now, again);
     const news = this.#store.news(mission.id);
     if (data.state === "stopped") {
       if (!news.some(({ kind }) => kind === "reopened")) return undefined;
@@ -1566,6 +1611,29 @@ export class Missions {
     const failures = this.#failures.get(mission.id) ?? 1;
     const retry = data.lastActivity + Math.min(longestRetryMs, retryMs * 2 ** (failures - 1));
     return Math.max(quiet, again, Math.max(retry, data.limitWait?.resetsAt ?? 0) - now);
+  }
+
+  /**
+   * Whether the first project of this computer still waits for the turn that it gets by itself. A
+   * session that took the place of its first coordinator gets none.
+   */
+  #isFirstTurnDue({ id, opening, createdAt, archivedAt }: StoredMission): boolean {
+    if (opening !== "begins" || archivedAt !== null || this.#archiving.has(id)) return false;
+    const coordinator = this.#coordinator(id);
+    const chat = coordinator && this.#options.items.session(coordinator.session);
+    return chat?.seq === 0 && chat.created === createdAt;
+  }
+
+  async #sendFirstTurn(id: string, session: string): Promise<void> {
+    const isDue = () => this.#isFirstTurnDue(this.#store.get(id));
+    try {
+      await this.#send(session, firstTurn, noNews, () => {
+        if (!isDue()) throw new MethodError(errorCode.conflict, "The person wrote first.");
+      });
+      this.#options.log(`Began the first turn of the coordinator ${session}`);
+    } catch (error) {
+      if (!(error instanceof MethodError) || isDue()) throw error;
+    }
   }
 
   #isFull({ context }: Session): boolean {
@@ -1596,6 +1664,8 @@ export class Missions {
     const data = this.#data(session);
     if (data && this.#isFull(data) && (await sessions.startAfresh(session)))
       log(`Gave the coordinator ${session} a fresh conversation`);
+    if (!this.#closed && this.#isFirstTurnDue(this.#store.get(id)))
+      return this.#sendFirstTurn(id, session);
     const news = this.#store.news(id);
     const wait = news.length ? this.#wait(this.#store.get(id)) : undefined;
     if (this.#closed || wait === undefined || wait > 0) return;
@@ -1642,18 +1712,25 @@ export class Missions {
     });
   }
 
-  async #startCoordinator(mission: StoredMission, created = () => {}): Promise<string> {
-    const [folder] = this.#folders(mission);
-    if (!folder) throw new MethodError(errorCode.notFound, "The project has no folder.");
+  /** Without any folder the session gets a private one, as it does for a person. */
+  async #startCoordinator(
+    mission: StoredMission,
+    created: (session: string) => void = () => {},
+  ): Promise<string> {
+    const project = mission.folders.length ? this.#folders(mission)[0]?.id : noFolderFeature;
+    if (!project) throw new MethodError(errorCode.notFound, "The project has no folder.");
     const { session } = await this.#options.start({
-      project: folder.id,
+      project,
       ...chosen(mission.coordinator),
       ...(mission.mode && { mode: mission.mode }),
       [missionLink]: {
         created: (id: string) => {
           requireDurableWrite(this.#options.db);
-          created();
-          if (this.#folders(this.#store.get(mission.id))[0]?.id !== folder.id)
+          created(id);
+          if (
+            this.#folders(this.#store.get(mission.id))[0]?.id !==
+            this.#options.sessions.scheduleTarget(id).project
+          )
             throw new MethodError(
               errorCode.conflict,
               "The first folder changed while the coordinator was starting.",
@@ -1680,28 +1757,39 @@ export class Missions {
     await this.#options.check({ project, ...chosen(worker), mode });
   }
 
-  async create({
-    mode,
-    endless = false,
-    maxSessions = defaultMissionSessions,
-    rules = defaultMissionRules,
-    ...params
-  }: ParsedParams<"missions.create">) {
+  /**
+   * Makes a project. The coordinator of one from an app without `mission-names` begins at once, as
+   * the form of that app says.
+   */
+  async create(
+    {
+      mode,
+      goal,
+      folders: named = [],
+      endless = goal === undefined,
+      maxSessions = defaultMissionSessions,
+      rules = defaultMissionRules,
+      ...params
+    }: ParsedParams<"missions.create">,
+    hasGreeting = false,
+  ) {
     if (this.#store.all().filter(({ archivedAt }) => archivedAt === null).length >= maxMissions)
       throw new MethodError(
         errorCode.limitReached,
         `This computer already has ${maxMissions} projects. Archive one first.`,
       );
-    const folders = this.#checkFolders(params.folders);
-    const coordinator = this.#options.sessions.checkStart({
-      project: folders[0]!,
-      ...chosen(params.coordinator),
-      ...(mode && { mode }),
-    });
-    await this.#checkWorker(folders[0]!, params.worker, coordinator.mode);
+    const beginsAtOnce = !hasGreeting && goal !== undefined && named.length > 0;
+    const folders = this.#checkFolders(named);
+    const [project = noFolderFeature] = folders;
+    const coordinator = this.#options.sessions.checkStart(
+      { project, ...chosen(params.coordinator), ...(mode && { mode }) },
+      !folders.length,
+    );
+    await this.#checkWorker(project, params.worker, coordinator.mode);
     const now = this.#options.clock.now();
     const mission: StoredMission = {
       ...params,
+      ...(goal === undefined ? goalFrom(params.title) : { goal }),
       endless,
       maxSessions,
       rules,
@@ -1716,22 +1804,41 @@ export class Missions {
       updatedAt: now,
       archivedAt: null,
     };
-    const session = await this.#startCoordinator(mission, () => this.#store.save(mission));
-    const started = this.#options.sessions.scheduleTarget(session).mode;
-    this.#durable(() => this.#store.save({ ...this.#store.get(mission.id), mode: started }));
-    await this.#send(session, beginText, { reported: 0, merged: 0, decided: 0 });
+    const session = await this.#startCoordinator(mission, (made) => {
+      const { project, mode, created } = this.#options.sessions.scheduleTarget(made);
+      const begins = this.#store.isEmpty() && (goal !== undefined || folders.length > 0);
+      this.#store.save({
+        ...mission,
+        ...(!beginsAtOnce && { opening: begins ? "begins" : "waits" }),
+        folders: folders.length ? folders : [project],
+        mode,
+        seenAt: created,
+        toldAt: created,
+        createdAt: created,
+        updatedAt: created,
+      });
+    });
+    if (beginsAtOnce) await this.#send(session, beginText, noNews);
+    else this.#arm(mission.id);
     return { mission: this.#read(mission.id) };
   }
 
   #read(id: string): Mission {
-    const { mode: _, toldAt: __, ...mission } = this.#store.get(id);
+    const stored = this.#store.get(id);
+    const { mode: _, toldAt: __, standIn: ___, ...mission } = stored;
     const session = this.#coordinator(id)?.session ?? null;
     const [entity] = session ? this.#options.sessions.read({ sessions: [session] }).sessions : [];
     const data = entity?.data;
+    const folders = this.#folders(mission);
+    const standIn = [
+      ...(givenGoal(stored) === undefined ? ["goal"] : []),
+      ...(folders[0]?.withoutFolder ? ["folder"] : []),
+    ];
     return {
       ...mission,
       notify: noticeLevel(mission.notify),
-      folders: this.#folders(mission).map((folder) => folder.id),
+      ...(standIn.length && { standIn }),
+      folders: folders.map((folder) => folder.id),
       session,
       ...(data && {
         coordinator: {
@@ -1743,9 +1850,32 @@ export class Missions {
     };
   }
 
+  /** The private folder of a project goes with every list of folders, also when an app hides it. */
+  #withPrivateFolder(mission: StoredMission, folders: string[]): string[] {
+    const [first] = this.#folders(mission);
+    if (!first?.withoutFolder || folders.includes(first.id)) return folders;
+    if (folders.length >= missionLimits.folders)
+      throw new MethodError(
+        errorCode.limitReached,
+        `A project has at most ${missionLimits.folders - 1} folders beside its own.`,
+      );
+    return [first.id, ...folders];
+  }
+
+  /** The folder is no longer where it was, or no longer a private one. */
+  folderChanged(folder: string): void {
+    for (const { id } of this.#store.naming(folder)) this.#touch(id);
+  }
+
   async update({ id, ifUnchanged, ...changes }: ParsedParams<"missions.update">) {
     const mission = this.#store.get(id);
-    if (changes.folders) changes.folders = this.#checkFolders(changes.folders);
+    if (changes.folders)
+      changes.folders = this.#withPrivateFolder(mission, this.#checkFolders(changes.folders));
+    if (ifUnchanged?.folders)
+      ifUnchanged = {
+        ...ifUnchanged,
+        folders: this.#withPrivateFolder(mission, ifUnchanged.folders),
+      };
     const worker = changes.worker;
     const [folder] = this.#folders({ ...mission, ...changes });
     if (worker && folder) {
@@ -1783,8 +1913,8 @@ export class Missions {
       )
     )
       delete changes.folders;
-    const next = { ...current, ...changes };
-    if (next.endless || next.goal !== current.goal)
+    const next = changed(current, changes);
+    if (next.endless || givenGoal(next) !== givenGoal(current))
       Object.assign(next, { state: "working", reached: null });
     this.#durable(() => {
       this.#store.save(next);

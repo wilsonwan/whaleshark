@@ -2,6 +2,7 @@ import {
   missionIdSchema,
   missionEditsFeature,
   missionLooksFeature,
+  missionNamesFeature,
   missionsFeature,
   missionThreadEditsFeature,
   missionThreadsFeature,
@@ -49,6 +50,8 @@ type Edits = NonNullable<Params<"missions.update">["ifUnchanged"]>;
 const comparable = (values: { [Key in keyof Edits]: unknown }, key: keyof Edits) =>
   JSON.stringify(key === "color" ? (values.color ?? "") : values[key]);
 
+const isIncomplete = ({ goal, folders }: Params<"missions.create">) => !goal || !folders;
+
 /** The missions of one computer. The rows come with the directory, and the rest is read when shown. */
 export function createMissions(request: Request) {
   let rows: ReadonlyMap<string, MissionRow> = new Map();
@@ -60,6 +63,7 @@ export function createMissions(request: Request) {
   let hasUsage = false;
   let hasLooks = false;
   let changesThreads = false;
+  let takesOnlyNames = false;
   let generation = 0;
   const details = new Map<string, MissionDetail>();
   const failures = new Map<string, string>();
@@ -84,6 +88,7 @@ export function createMissions(request: Request) {
     checksEdits = hasFeature(status, missionEditsFeature);
     hasThreads = hasFeature(status, missionThreadsFeature);
     hasUsage = hasFeature(status, missionUsageFeature);
+    takesOnlyNames = hasFeature(status, missionNamesFeature);
     const looks = hasFeature(status, missionLooksFeature);
     changesThreads = hasFeature(status, missionThreadEditsFeature);
     const next =
@@ -153,7 +158,10 @@ export function createMissions(request: Request) {
       !supported ||
       (method === "missions.threads" && !hasThreads) ||
       (method === "missions.usage" && !hasUsage) ||
-      (method === "missions.changeThread" && !changesThreads)
+      (method === "missions.changeThread" && !changesThreads) ||
+      (method === "missions.create" &&
+        !takesOnlyNames &&
+        isIncomplete(params as Params<"missions.create">))
     )
       throw new MissionError(tooOld, "unknown_method");
     if (method === "missions.update") {

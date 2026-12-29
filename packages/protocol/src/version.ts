@@ -22,6 +22,7 @@ import {
   missionEditsFeature,
   missionLibraryFeature,
   missionLooksFeature,
+  missionNamesFeature,
   missionNoticesFeature,
   missionsFeature,
   missionThreadEditsFeature,
@@ -467,6 +468,9 @@ export const androidAppName = "whaleshark-android";
  * `mission-library`: a mission keeps files for all its sessions, with the methods
  * `missions.library*`, the field `library` of the entity `mission`, the source of a mission's file in
  * `media.read`, and `asFile` in `attachments.upload`. No client has to announce it.
+ * `mission-names`: `missions.create` needs only a name. In a mission of a client that announces it, or
+ * of one with only a name, the coordinator is silent until the person writes, except in the first one
+ * of the computer.
  * `browserPreview`: the desktop can share a page at a chosen size and colour scheme.
  * `browserFilm`: with `browserActions` also in use, it may ask the client to film the browser that is
  * shared for use, with the client method `browser.film`.
@@ -630,6 +634,7 @@ export const serverFeatures: readonly string[] = [
   missionThreadItemsFeature,
   missionNoticesFeature,
   missionLibraryFeature,
+  missionNamesFeature,
   mcpAppsFeature,
   mcpEditsFeature,
   startAnewFeature,

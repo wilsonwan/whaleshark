@@ -138,6 +138,22 @@ function usedBy(
   };
 }
 
+/** The name stands in for a goal until there is one, and a private folder stays the first. */
+function withStandIns(
+  { standIn, folders: [first] }: Mission,
+  { goal, folders, ...fields }: Partial<Mission>,
+): Partial<Mission> {
+  const name = standIn?.includes("goal") ? fields.title : undefined;
+  const left = goal === undefined ? standIn : standIn?.filter((word) => word !== "goal");
+  const own = standIn?.includes("folder") && first !== undefined ? [first] : [];
+  return {
+    ...fields,
+    ...((goal ?? name) !== undefined && { goal: goal ?? name }),
+    ...(folders && { folders: [...new Set([...own, ...folders])] }),
+    standIn: left?.length ? left : undefined,
+  };
+}
+
 /** Missions that are kept in the page, for the app without a server. */
 export function mockMissions(given: readonly MockMission[] = []) {
   const held = new Map(given.map((one) => [one.mission.id, { ...one }]));
@@ -232,12 +248,17 @@ export function mockMissions(given: readonly MockMission[] = []) {
 
   function answer(method: MissionMethod, params: Params<MissionMethod>): object | undefined {
     if (method === "missions.create") {
-      const { mode: _, ...fields } = params as Params<"missions.create">;
+      const { mode: _, goal, folders, ...fields } = params as Params<"missions.create">;
+      const standIn = [...(goal ? [] : ["goal"]), ...(folders ? [] : ["folder"])];
+      const begins = held.size === 0 && standIn.length < 2;
       const mission: Mission = {
-        endless: false,
+        endless: !goal,
         maxSessions: 4,
         rules: "",
         ...fields,
+        goal: goal ?? fields.title,
+        folders: folders ?? ["without-folder"],
+        ...(standIn.length && { standIn, opening: begins ? "begins" : "waits" }),
         id: String(++sequence).padStart(22, "0"),
         notify: defaultMissionNotices,
         state: "working",
@@ -274,7 +295,7 @@ export function mockMissions(given: readonly MockMission[] = []) {
         return usedBy(one, params as Params<"missions.usage">);
       case "missions.update": {
         const { id: _, ifUnchanged: __, ...fields } = params as Params<"missions.update">;
-        return change(one, fields);
+        return change(one, withStandIns(one.mission, fields));
       }
       case "missions.archive": {
         const { archived } = params as Params<"missions.archive">;
