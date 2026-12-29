@@ -448,9 +448,36 @@ test("says why it could not go back, and offers only what the server can do", as
 
 test("says before going back that the files change too", async () => {
   const app = await start();
+  const goBack = vi.spyOn(app.source, "goBack");
   await app.user.click((await screen.findAllByRole("button", { name: "More" }))[1]!);
   const menu = await screen.findByRole("menu");
   expect(within(menu).getByText("Also undoes the changes to files")).toBeTruthy();
+  await app.user.click(within(menu).getByText("Go back to here"));
+  expect(goBack).toHaveBeenCalledWith("a", "two", undefined);
+});
+
+test.each([
+  ["no-repository", ": this folder is not in a Git repository"],
+  ["too-old", ": copies are kept for the last 30 days and 50 turns"],
+  ["not-kept", ": there is no copy of them from before this message"],
+  ["other-folder", ": the session worked in another folder then"],
+  ["trust-changed", ": the trust in this folder has changed since"],
+  ["on-the-moon", ""],
+  [undefined, ""],
+])("says why the files stay (%s), and then keeps them", async (filesStay, reason) => {
+  const app = await start((source) => {
+    vi.spyOn(source, "sessionPoints").mockResolvedValue(
+      ok([{ item: "two", edit: true, goBack: "conversation", filesStay, copy: true }]),
+    );
+  });
+  const goBack = vi.spyOn(app.source, "goBack");
+  await app.user.click(await screen.findByRole("button", { name: "More" }));
+  const entry = await screen.findByRole("menuitem", { name: /^Go back to here/ });
+  expect(entry.textContent).toBe(`Go back to hereThe files stay as they are${reason}`);
+  expect(entry.hasAttribute("data-disabled")).toBe(false);
+  await app.user.click(entry);
+  expect(goBack).toHaveBeenCalledWith("a", "two", { keepFiles: true });
+  expect(await screen.findByText("Went back")).toBeTruthy();
 });
 
 test("starting the same agent anew removes the earlier message actions immediately", async () => {

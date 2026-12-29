@@ -4000,7 +4000,13 @@ const goingBackExamples = {
       {
         points: [
           { item: "item-3", edit: true, goBack: "files", copy: true },
-          { item: "item-9", edit: true, goBack: "conversation", copy: false },
+          {
+            item: "item-9",
+            edit: true,
+            goBack: "conversation",
+            filesStay: "too-old",
+            copy: false,
+          },
           { item: "item-12", edit: true, copy: false },
         ],
       },

@@ -73,7 +73,13 @@ export function useMessageActions(
               editSent(draft, message.id, message);
               focusComposer(id, "end");
             },
-            goBack: (message) => void goBack(source, id, message, [...points.keys()]),
+            goBack(message) {
+              const files =
+                points.get(message.id)?.goBack === "files"
+                  ? undefined
+                  : ({ keepFiles: true } as const);
+              void goBack(source, id, message, [...points.keys()], files);
+            },
             copy: (item) => void copyFrom(source, id, item),
           },
     [points, archived, connection, source, id],

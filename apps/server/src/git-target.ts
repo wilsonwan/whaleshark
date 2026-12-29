@@ -99,8 +99,8 @@ export class GitTargets {
       overflow: "fail",
     });
     if (output.code !== 0) {
-      if (output.stderr.includes("must be run in a work tree")) return "git-directory";
-      if (output.stderr.includes("not a git repository")) return null;
+      const outside = outsideWorkingTree(output.stderr);
+      if (outside !== undefined) return outside;
       throw new MethodError(
         errorCode.gitFailed,
         gitMessage(output.stderr, [], hiddenFolders(folder)),
@@ -115,6 +115,12 @@ export class GitTargets {
     }
     return { root: await realpath(top), gitDir };
   }
+}
+
+/** What Git says of a folder in no working tree. Undefined when Git failed for another reason. */
+export function outsideWorkingTree(stderr: string): "git-directory" | null | undefined {
+  if (stderr.includes("must be run in a work tree")) return "git-directory";
+  return stderr.includes("not a git repository") ? null : undefined;
 }
 
 export interface Hidden {

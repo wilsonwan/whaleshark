@@ -102,6 +102,7 @@ export const goBack = (
   session: string,
   message: Message,
   items: readonly string[],
+  files?: FilesGoingBack,
 ) => {
   const index = items.indexOf(message.id);
   let previous = index > 0 ? items[index - 1] : undefined;
@@ -128,6 +129,7 @@ export const goBack = (
       putBack(draft, message, message.id, { previous: listed?.at(-1) ?? previous });
       focusComposer(session, "end");
     },
+    files,
   );
 };
 

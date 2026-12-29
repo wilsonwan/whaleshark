@@ -7,6 +7,7 @@ import type { PointStore, TurnPoint, WentBack } from "./store.ts";
 
 export const keepFilesMs = 30 * 24 * 60 * 60_000;
 export const maxKeptTurns = 50;
+const copyWaitMs = 5_000;
 const restMs = 60 * 60_000;
 const pruneMs = 24 * 60 * 60_000;
 
@@ -30,12 +31,21 @@ export interface FolderFilesOptions {
   points: FilePoints;
   store: PointStore;
   clock: SessionClock;
-  /** The working tree a session works in, or undefined when it is not in one. */
-  folder: (session: string) => Promise<Folder | undefined>;
+  /** The working tree a session works in, null when in none, undefined when it is not known. */
+  folder: (session: string) => Promise<Folder | null | undefined>;
   log: (line: string) => void;
 }
 
 export type Trees = Omit<NonNullable<WentBack["files"]>, "turn">;
+
+/** Why the files of a turn cannot come back. */
+type FilesStay = "no-repository" | "too-old" | "not-kept" | "other-folder" | "trust-changed";
+
+/** The files a turn began with, or why they stay when that is known. */
+interface Before {
+  target?: { folder: Folder; tree: string };
+  stay?: FilesStay;
+}
 
 /** What going back would do to the files, and which changes cannot be attributed to the agent. */
 export interface Plan {
@@ -50,6 +60,8 @@ export class FolderFiles {
   #options: FolderFilesOptions;
   #running = new Map<string, Running>();
   #work = new Map<string, Promise<void>>();
+  /** The turns whose first files are being copied, as `turnKey` names them. */
+  #copying = new Set<string>();
   /** The folders left alone for a while, because keeping their files failed. */
   #resting = new Map<string, number>();
   #timer: unknown;
@@ -98,10 +110,16 @@ export class FolderFiles {
   #track(session: string, running: Running, turn?: RunningTurn): void {
     if (turn) running.turn = turn;
     this.#running.set(session, running);
+    const key = turn?.kept ? turnKey(session, turn.number) : undefined;
+    if (key) this.#copying.add(key);
     this.#queue(session, async () => {
-      const folder = await this.#folder(session, running);
-      if (folder && turn?.kept)
-        await this.#keep(session, turn.number, "before", folder, () => !turn.late);
+      try {
+        const folder = await this.#folder(session, running);
+        if (folder && turn?.kept)
+          await this.#keep(session, turn.number, "before", folder, () => !turn.late);
+      } finally {
+        if (key) this.#copying.delete(key);
+      }
     });
   }
 
@@ -144,12 +162,40 @@ export class FolderFiles {
     while (this.#work.has(session)) await this.#work.get(session);
   }
 
-  /** The files a turn began with, when they can come back into the folder the session has now. */
-  async before(session: string, turn: TurnPoint) {
-    if (!turn.before || turn.at < this.#options.clock.now() - keepFilesMs) return undefined;
-    const folder = await this.#options.folder(session);
-    if (!folder || !sameFolder(turn.folder, folder)) return undefined;
-    return { folder, tree: turn.before };
+  /** Resolves as `settled` does, but after 5 seconds at the latest. */
+  async settledSoon(session: string): Promise<void> {
+    if (!this.#work.has(session)) return;
+    const { clock } = this.#options;
+    let timer: unknown;
+    const late = new Promise<void>((resolve) => {
+      timer = clock.setTimeout(resolve, copyWaitMs);
+    });
+    await Promise.race([this.settled(session), late]);
+    clock.clearTimeout(timer);
+  }
+
+  /**
+   * Tells of each turn whether the files it began with can come back into the folder the session
+   * has now. It looks for that folder once, and only when it is asked about a turn. To be called
+   * at the moment the turns are read.
+   */
+  before(session: string): (turn: TurnPoint) => Promise<Before> {
+    const { clock, store } = this.#options;
+    const oldest = clock.now() - keepFilesMs;
+    const oldestTurn = store.oldestKept(session, maxKeptTurns);
+    const copying = new Set(this.#copying);
+    let looked: Promise<Folder | null | undefined> | undefined;
+    return async (turn) => {
+      const { at, turn: number, folder: kept, before: tree } = turn;
+      const folder = await (looked ??= this.#options.folder(session));
+      if (folder === undefined || (!tree && copying.has(turnKey(session, number)))) return {};
+      if (folder === null) return { stay: "no-repository" };
+      if (at < oldest || (!tree && number < oldestTurn)) return { stay: "too-old" };
+      if (!tree) return { stay: "not-kept" };
+      if (!sameTree(kept, folder)) return { stay: "other-folder" };
+      if (!sameFolder(kept, folder)) return { stay: "trust-changed" };
+      return { target: { folder, tree } };
+    };
   }
 
   async planBack(
@@ -401,5 +447,10 @@ function lostFiles(paths: readonly string[], now: string): LostFiles {
   };
 }
 
+const turnKey = (session: string, turn: number) => `${session}:${turn}`;
+
+const sameTree = (one: Folder | undefined, other: Folder) =>
+  one?.gitDir === other.gitDir && one.root === other.root;
+
 const sameFolder = (one: Folder | undefined, other: Folder) =>
-  one?.gitDir === other.gitDir && one.root === other.root && one.trusted === other.trusted;
+  sameTree(one, other) && one?.trusted === other.trusted;
