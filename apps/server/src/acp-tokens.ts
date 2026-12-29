@@ -5,7 +5,12 @@ import type { Usage } from "./adapter.ts";
 import { isObject } from "./acp-updates.ts";
 
 export type Counts = Omit<Usage<number>, "cost">;
+type TotalOnly = { total: number };
 export type TokenRow = Counts & { model: string | null };
+export type TokenCalls = {
+  calls: TokenRow[];
+  unsplit?: TotalOnly & { model: string | null };
+};
 export type Cumulative = {
   counts: Counts;
   models: TokenRow[];
@@ -37,16 +42,19 @@ export function validCounts(value: Counts) {
   );
 }
 
-function counts(value: unknown): Counts | undefined {
+function counts(value: unknown): Counts | TotalOnly | undefined {
   const data = usage.safeParse(value).data;
   if (!data) return;
   const { totalTokens, inputTokens, outputTokens } = data;
-  if (inputTokens == null && outputTokens == null && totalTokens !== 0) return;
-  const output = outputTokens ?? totalTokens - (inputTokens ?? 0);
   const cacheRead = data.cachedReadTokens ?? 0;
   const cacheWrite = data.cachedWriteTokens ?? 0;
-  const input = (inputTokens ?? totalTokens - output) - cacheRead - cacheWrite;
   const reasoning = data.thoughtTokens ?? null;
+  if (inputTokens == null && outputTokens == null && totalTokens !== 0) {
+    if (cacheRead + cacheWrite + (reasoning ?? 0) > totalTokens) return;
+    return { total: totalTokens };
+  }
+  const output = outputTokens ?? totalTokens - (inputTokens ?? 0);
+  const input = (inputTokens ?? totalTokens - output) - cacheRead - cacheWrite;
   const result = { input, output, cacheRead, cacheWrite, reasoning };
   if (input < 0 || output < (reasoning ?? 0) || total(result) !== totalTokens) return;
   return result;
@@ -116,14 +124,15 @@ export function accountCalls(calls: TokenRow[], byModel: Map<string, Counts>, pr
   return counted;
 }
 
-export function readCumulative(value: unknown): Cumulative | undefined {
+export function readCumulative(value: unknown): Cumulative | TotalOnly | undefined {
   if (!isObject(value)) return;
   let current = counts(value);
   const cache = {
     readReported: value.cachedReadTokens != null,
     writeReported: value.cachedWriteTokens != null,
   };
-  const result: Cumulative | undefined = current && { counts: current, models: [], ...cache };
+  const result =
+    current && ("total" in current ? current : { counts: current, models: [], ...cache });
   if (!Array.isArray(value.models) || !value.models.length || value.models.length > 32)
     return result;
   const models: TokenRow[] = [];
@@ -132,7 +141,8 @@ export function readCumulative(value: unknown): Cumulative | undefined {
     if (!isObject(entry)) return result;
     const model = modelId(entry.model);
     const part = counts(entry.usage);
-    if (!model || !part || models.some((row) => row.model === model)) return result;
+    if (!model || !part || "total" in part || models.some((row) => row.model === model))
+      return result;
     if (!combine(sum, part)) return result;
     models.push({ model, ...part });
   }
@@ -146,7 +156,7 @@ export function readCumulative(value: unknown): Cumulative | undefined {
       thoughtTokens: value.thoughtTokens ?? sum.reasoning,
     });
   }
-  if (!current) return result;
+  if (!current || "total" in current) return result;
   const remaining = cumulativeDifference(current, sum);
   if (!remaining) return result;
   if (total(remaining) > 0) {
@@ -188,9 +198,11 @@ export function withCallDetails(
   if (counted && !combine(sum, counted)) return counts;
   for (const call of calls) if (!combine(sum, call)) return counts;
   // The session total includes child sessions. Per-call updates cover only the caller.
-  if (total(sum) !== total(counts) || sum.output !== counts.output) return counts;
-  const cacheRead = readReported || counts.cacheRead ? counts.cacheRead : sum.cacheRead;
-  const cacheWrite = writeReported || counts.cacheWrite ? counts.cacheWrite : sum.cacheWrite;
+  const remaining = cumulativeDifference(counts, sum);
+  const cache = remaining ? sum : prior;
+  if (!cache) return counts;
+  const cacheRead = readReported || counts.cacheRead ? counts.cacheRead : cache.cacheRead;
+  const cacheWrite = writeReported || counts.cacheWrite ? counts.cacheWrite : cache.cacheWrite;
   const input = total(counts) - counts.output - cacheRead - cacheWrite;
   if (input < 0) return counts;
   return {
@@ -198,7 +210,7 @@ export function withCallDetails(
     output: counts.output,
     cacheRead,
     cacheWrite,
-    reasoning: counts.reasoning ?? sum.reasoning,
+    reasoning: counts.reasoning ?? (remaining && !total(remaining) ? sum.reasoning : null),
   };
 }
 
@@ -250,10 +262,17 @@ export function splitDelta(
   return split ?? direct;
 }
 
-export function recordCall(rows: TokenRow[], model: unknown, value: unknown): boolean {
+export function recordCall(turn: TokenCalls, model: unknown, value: unknown): boolean {
+  const { calls: rows, unsplit } = turn;
   const call = counts(value);
   if (!call) return false;
   let id = modelId(model);
+  if ("total" in call) {
+    const total = (unsplit?.total ?? 0) + call.total;
+    if (!Number.isSafeInteger(total)) return false;
+    turn.unsplit = { model: unsplit && unsplit.model !== id ? null : id, total };
+    return true;
+  }
   let row = rows.find((entry) => entry.model === id);
   if (!row && rows.length === 32) {
     id = null;

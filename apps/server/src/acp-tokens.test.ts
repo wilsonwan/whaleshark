@@ -90,6 +90,30 @@ test("the last total replaces earlier reports and covers calls on child sessions
   expect(finish()).toMatchObject([{ model: "actual", input: 2, output: 0 }]);
 });
 
+test("a final prompt reply can advance the last running total without repeating it", () => {
+  const { usage, finish } = track();
+  usage.cumulative(two);
+  const latest = { ...legacy.usage, totalTokens: 40, inputTokens: 30, outputTokens: 10 };
+  const rows = finish({ usage: latest });
+  expect(rows).toMatchObject([{ input: 30, output: 10 }]);
+  const next = track(rows[0]!.totals!);
+  next.usage.cumulative(two);
+  expect(next.finish({ usage: latest }).at(-1)).toMatchObject({ totalsOnly: true });
+  next.usage.cumulative(latest);
+  expect(next.finish().at(-1)).toMatchObject({ totalsOnly: true });
+  next.usage.cumulative({ totalTokens: 45, outputTokens: 11 });
+  expect(next.finish()).toMatchObject([{ input: 4, output: 1 }]);
+});
+
+test("an older prompt reply cannot move the running total backwards", () => {
+  const { usage, finish } = track();
+  usage.cumulative(two);
+  finish();
+  expect(finish({ usage: full })).toMatchObject([{ totalsOnly: true }]);
+  usage.cumulative({ totalTokens: 40, outputTokens: 10 });
+  expect(finish()).toMatchObject([{ input: 8, output: 2 }]);
+});
+
 test("the next total excludes calls already counted between readings, even after resume", () => {
   const run = track();
   run.usage.cumulative({ ...one, models: [{ model: "actual", usage: one }] });
@@ -280,6 +304,30 @@ test("a reset is still a reset if the next reading has caught up by the end of t
   usage.cumulative({ totalTokens: 0 });
   usage.cumulative(two);
   expect(finish()).toMatchObject([{ input: 22, output: 8 }]);
+});
+
+test("a total without a split records a reset before the next detailed reading", () => {
+  const run = track();
+  run.usage.cumulative({ totalTokens: 100, outputTokens: 20 });
+  run.finish();
+  run.usage.cumulative({ totalTokens: 5 });
+  const reset = run.finish();
+  expect(reset).toMatchObject([{ totalsOnly: true }]);
+  for (const next of [run, track(reset[0]!.totals!)]) {
+    next.usage.cumulative({ totalTokens: 110, outputTokens: 22, thoughtTokens: 7 });
+    expect(next.finish().at(-1)).toMatchObject({ input: 88, output: 22, reasoning: 7 });
+  }
+  expect(run.drop).not.toHaveBeenCalled();
+});
+
+test("an increasing total without a split can reveal a later reset after resume", () => {
+  const { usage, finish } = track();
+  usage.cumulative(one);
+  finish();
+  usage.cumulative({ totalTokens: 40 });
+  const next = track(finish().at(-1)!.totals!);
+  next.usage.cumulative(two);
+  expect(next.finish().at(-1)).toMatchObject({ input: 22, output: 8 });
 });
 
 test("a complete model split can supply the counts and label for a reported cost", () => {
@@ -518,6 +566,30 @@ test("missing optional counters keep the input and output differences intact", (
   expect(drop).not.toHaveBeenCalled();
 });
 
+test("a larger reading that omits cache counts keeps them across resume", () => {
+  const run = track();
+  const cached = { cachedReadTokens: 3, cachedWriteTokens: 1 };
+  run.usage.cumulative({ totalTokens: 20, inputTokens: 20, ...cached });
+  expect(run.finish()).toMatchObject([{ input: 16, cacheRead: 3, cacheWrite: 1 }]);
+  run.usage.cumulative({ totalTokens: 30, inputTokens: 30, cachedWriteTokens: null });
+  const middle = run.finish();
+  expect(middle).toMatchObject([{ input: 10, cacheRead: 0, cacheWrite: 0 }]);
+  for (const next of [run, track(middle[0]!.totals!)]) {
+    next.usage.cumulative({ totalTokens: 40, inputTokens: 40, ...cached, cachedWriteTokens: 2 });
+    expect(next.finish().at(-1)).toMatchObject({ input: 9, cacheRead: 0, cacheWrite: 1 });
+  }
+});
+
+test("a larger total cannot charge earlier cache reads from a delayed call twice", () => {
+  const { usage, finish } = track();
+  usage.modelCall("actual", full);
+  finish();
+  usage.cumulative(two);
+  expect(finish()).toMatchObject([{ input: 8, output: 2 }]);
+  usage.cumulative({ ...full, totalTokens: 40, inputTokens: 30, outputTokens: 10 });
+  expect(finish()).toMatchObject([{ input: 8, output: 2, cacheRead: 0, cacheWrite: 0 }]);
+});
+
 test("a malformed optional update leaves a valid reading intact", () => {
   const { usage, finish, drop } = track();
   usage.cumulative(one);
@@ -562,6 +634,17 @@ test("calls on a resumed turn can count even without a known session total", () 
   expect(finish()).toMatchObject([{ totalsOnly: true }]);
 });
 
+test("a total-only call can identify a matching session reading", () => {
+  const { usage, finish, drop } = track();
+  usage.modelCall("actual", { totalTokens: 20 });
+  usage.cumulative(one);
+  expect(finish()).toMatchObject([{ model: "actual", input: 14, output: 6 }]);
+  usage.modelCall("actual", { totalTokens: 5 });
+  usage.cumulative(two);
+  expect(finish()).toMatchObject([{ model: null, input: 8, output: 2 }]);
+  expect(drop).not.toHaveBeenCalled();
+});
+
 test("unsafe counts and impossible splits never turn into charges", () => {
   const { usage, finish, drop } = track();
   for (const value of [
@@ -570,7 +653,7 @@ test("unsafe counts and impossible splits never turn into charges", () => {
     { ...one, cachedReadTokens: 15 },
     { ...one, thoughtTokens: 7 },
     { totalTokens: Number.MAX_SAFE_INTEGER + 1, outputTokens: 1 },
-    { totalTokens: 9 },
+    { totalTokens: 9, thoughtTokens: 6, cachedReadTokens: 4 },
   ])
     usage.modelCall("one", value);
   expect(drop).toHaveBeenCalledTimes(6);

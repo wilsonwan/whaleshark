@@ -4396,7 +4396,6 @@ export class Sessions implements ToolSessions {
       switching: new Set(),
       stoppingSubagents: new Map(),
       closeAfterTurn: undefined,
-      takesOnlyItems: false,
       queue: [],
       secrets,
       pageCalls: new Map(),
@@ -6353,8 +6352,15 @@ export class Sessions implements ToolSessions {
   }
 
   #report(live: Live, generation: number, event: AdapterEvent): void {
+    const closing = generation === live.closingGeneration;
+    if (closing && event.type === "exited") {
+      const { notice } = event;
+      if (notice && !this.#closed && this.#sessions.get(live.record.id) === live)
+        this.#guard(() => this.#notice(live, live.secrets.scrub(notice)));
+      return;
+    }
     if (generation !== live.generation) return;
-    if (live.takesOnlyItems ? !itemEvents.has(event.type) : this.#closed) return;
+    if (closing ? !itemEvents.has(event.type) : this.#closed) return;
     this.#guard(() => this.#apply(live, event));
   }
 
@@ -6431,7 +6437,7 @@ export class Sessions implements ToolSessions {
         });
       }
       case "reference":
-        return this.#storeReference(live, event.reference);
+        return this.#storeReference(live, event.reference, event.replaces);
       case "point":
         if (turn) {
           turn.point = event.point;
@@ -7034,8 +7040,8 @@ export class Sessions implements ToolSessions {
     this.#settle(live, turn.stop ? { kind: "stopped" } : { kind: "failed", error });
   }
 
-  #storeReference(live: Live, reference: unknown): void {
-    if (live.referenceReported)
+  #storeReference(live: Live, reference: unknown, replaces?: string): void {
+    if (replaces === undefined ? live.referenceReported : replaces !== live.record.reference)
       return this.#drop(live, "a second reference from one agent session");
     if (
       typeof reference !== "string" ||
@@ -7257,11 +7263,12 @@ export class Sessions implements ToolSessions {
       this.#forgetAdapter(live);
       return this.#closing.get(id);
     }
-    live.takesOnlyItems = true;
+    live.closingGeneration = live.generation;
     try {
-      return this.#trackClose(id, adapter.close());
+      return this.#trackClose(id, adapter.close()).finally(() => {
+        live.closingGeneration = undefined;
+      });
     } finally {
-      live.takesOnlyItems = false;
       this.#forgetAdapter(live);
     }
   }

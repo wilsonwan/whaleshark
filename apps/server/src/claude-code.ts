@@ -23,6 +23,7 @@ import {
   type SpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { Answer, PermissionMode } from "@whaleshark/protocol";
+import { z } from "zod";
 import type {
   AdapterAttachment,
   AdapterEvent,
@@ -1106,9 +1107,9 @@ class ClaudeCodeSession implements AdapterSession {
     this.#limits.close();
     this.#endPending();
     this.#input.end();
-    this.#query.close();
     await this.#agent?.close();
     await this.#finished;
+    this.#query.close();
     this.#output.flush();
   }
 
@@ -1180,6 +1181,7 @@ class ClaudeCodeSession implements AdapterSession {
           this.#exitNotice = saveWarning(message);
           continue;
         }
+        if (this.#closed) continue;
         if (message.type === "system" && message.subtype === "init")
           this.#servers?.check(message.mcp_servers);
         if (checkTools && message.type === "system" && message.subtype === "init") {
@@ -1211,6 +1213,17 @@ class ClaudeCodeSession implements AdapterSession {
 
   /** By its first main-thread stream event or reply, Claude Code has written the user's message to its transcript. */
   #reportTranscript(message: SDKMessage): void {
+    if (message.type === "conversation_reset") {
+      const next = message.new_conversation_id;
+      if (next === this.#conversation || !z.uuid().safeParse(next).success) return;
+      const replaces = this.#referenceReported ? this.#conversation : this.#open.reference;
+      this.#conversation = next;
+      this.#point = undefined;
+      this.#missingOnStderr = false;
+      this.#referenceReported = true;
+      this.#report({ type: "reference", reference: next, replaces });
+      return;
+    }
     if (message.session_id !== this.#conversation) return;
     if (message.type === "system" && message.subtype === "compact_boundary") {
       if (!this.#open.copyOf || message.compact_metadata?.trigger !== "manual") return;

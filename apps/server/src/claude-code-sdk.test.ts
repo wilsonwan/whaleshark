@@ -35,6 +35,7 @@ function fakeProcess(initialization: Initialization = "ready") {
     ended = true;
     launch.onExit({ code, signal: null });
   }
+  const close = vi.fn(async () => exit(0));
   vi.spyOn(versions, "readProgramVersion").mockResolvedValue([2, 1, 345]);
   vi.spyOn(processes, "spawnAgentProcess").mockImplementation((options) => {
     launch = options;
@@ -89,10 +90,10 @@ function fakeProcess(initialization: Initialization = "ready") {
       started: Promise.resolve(),
       pauseOutput: vi.fn(),
       resumeOutput: vi.fn(),
-      close: async () => exit(0),
+      close,
     } as unknown as processes.AgentProcess;
   });
-  return { sent, send, exit, launch: () => launch };
+  return { sent, send, exit, launch: () => launch, close };
 }
 
 async function open(
@@ -100,7 +101,7 @@ async function open(
   initialization: Initialization = "ready",
 ) {
   const events: AdapterEvent[] = [];
-  const { sent, send, exit, launch } = fakeProcess(initialization);
+  const { sent, send, exit, launch, close } = fakeProcess(initialization);
   const adapter = claudeCodeAdapter({ locate: () => ({ command: "test-agent", args: [] }) });
   session = await adapter.open({
     clean: plainText,
@@ -122,7 +123,7 @@ async function open(
   await session.startTurn("Hello", []);
   const expected = initialization === "pending" ? "control_request" : "user";
   await vi.waitFor(() => expect(sent.some((message) => message.type === expected)).toBe(true));
-  return { events, launch: launch(), send, sent, session, exit };
+  return { events, launch: launch(), send, sent, session, exit, close };
 }
 
 test("the plan reading prefers precise percentages unless the limit is reached", async () => {
@@ -319,6 +320,64 @@ test("an older CLI can still take the prompt when it omits the server flag", asy
       content: { kind: "notice", text: expect.stringContaining("servers not applied") },
     }),
   );
+});
+
+test("a clear switches the reference and points to the new conversation", async () => {
+  const { events, send, session } = await open({ reference: sessionId });
+  const next = "00000000-0000-4000-8000-000000000010";
+  const assistant = (id: string, uuid: string) => ({
+    type: "assistant",
+    session_id: id,
+    uuid,
+    parent_tool_use_id: null,
+    message: { id: uuid, model: "small", content: [] },
+  });
+  const done = { type: "result", subtype: "success", is_error: false, result: "Done" };
+  send(assistant(sessionId, "old"));
+  send({
+    type: "conversation_reset",
+    trigger: "clear",
+    session_id: sessionId,
+    new_conversation_id: next,
+  });
+  send(done);
+  await vi.waitFor(() => expect(events.some((event) => event.type === "turn-ended")).toBe(true));
+  await session.startTurn("After clear", []);
+  send(assistant(next, "fresh"));
+  send(assistant(sessionId, "late"));
+  send(done);
+  await vi.waitFor(() =>
+    expect(events.filter((event) => event.type === "turn-ended")).toHaveLength(2),
+  );
+  expect(events.filter((event) => event.type === "reference" || event.type === "point")).toEqual([
+    { type: "reference", reference: sessionId },
+    { type: "reference", replaces: sessionId, reference: next },
+    { type: "point", point: { after: "fresh" } },
+  ]);
+});
+
+test("the last warning can arrive while the host closes an idle agent", async () => {
+  const { events, send, session, close, exit } = await open();
+  send({ type: "result", subtype: "success", is_error: false, result: "All done" });
+  await vi.waitFor(() => expect(events.some((event) => event.type === "turn-ended")).toBe(true));
+  close.mockImplementationOnce(async () => {
+    send({
+      type: "system",
+      subtype: "session_writes_lost",
+      error_code: "ENOSPC",
+      lost: ["transcript"],
+    });
+    exit(0);
+  });
+  await session.close();
+  expect(events.filter((event) => event.type === "exited")).toEqual([
+    {
+      type: "exited",
+      code: 0,
+      signal: null,
+      notice: "Claude Code could not save part of the conversation. The disk was full.",
+    },
+  ]);
 });
 
 test("a save warning after a result reaches the exit without changing the turn", async () => {
