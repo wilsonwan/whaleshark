@@ -151,8 +151,10 @@ export function forgePullWrites(
       number,
       ...input
     }: ParsedParams<"forge.setAutoMerge">) => {
-      const { forge, repo, request } = await resolve({ target, repository, login });
-      return { autoMerge: await forge.setAutoMerge(repo, number, input, request) };
+      const { forge, repo, request, sessions } = await item({ target, repository, login, number });
+      const autoMerge = await forge.setAutoMerge(repo, number, input, request);
+      if (!request.signal.aborted) sessions(true);
+      return { autoMerge };
     },
     "forge.setPullRequestState": async (params: ParsedParams<"forge.setPullRequestState">) => {
       const { forge, repo, request, summary } = await item(params);

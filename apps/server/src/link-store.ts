@@ -132,6 +132,7 @@ export function pullSummaries(row: Record<string, unknown>): PullSummaries {
       ? pullRequestSummarySchema.parse({
           ...main.summary,
           ...(main.held && { held: main.held }),
+          ...(main.state === "open" && main.details.landing && { landing: true }),
           watch: main.watch,
         })
       : null,

@@ -157,6 +157,22 @@ test("an initial failure wakes with the verified job tail and preserves link and
   expect(await watch(false)).toEqual({ watch: null });
   expect((await items()).filter((i) => i.kind === "user")).toHaveLength(1);
 });
+test("a watch puts landing in the directory and takes it out again without another request", async () => {
+  const { gh, responses, watch, session, directory, db, clock, refresh } = await linked();
+  const summary = () => directory.get("session", session)?.data.pullRequest;
+  const items = gh.items().length;
+  const off = { autoMergeRequest: null, isInMergeQueue: false };
+  gh.answer(none, { ...responses, Watch: state([], { ...off, isInMergeQueue: true }) });
+  await watch();
+  expect(summary()).toMatchObject({ state: "open", landing: true });
+  await refresh();
+  gh.answer(none, { ...responses, Watch: state([], off) });
+  clock.advance((watchIn(db, session)!.offset || 60) * 1000);
+  await vi.waitFor(() => expect(summary()).not.toHaveProperty("landing"), { timeout: 10000 });
+  expect(summary()).toMatchObject({ number: 42, state: "open", watch: { state: "on" } });
+  expect(gh.api().filter((c) => c.input.includes("query Watch("))).toHaveLength(2);
+  expect(gh.items()).toHaveLength(items);
+});
 test("a working session queues a single wake which only its own turn releases", async () => {
   const { gh, responses, watch, handlers, session, agent, call, db, items } = await linked();
   await handlers["projects.setTrust"](
