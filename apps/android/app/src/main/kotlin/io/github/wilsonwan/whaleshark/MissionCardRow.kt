@@ -182,7 +182,7 @@ private fun Head(cards: ChatCards, face: CardFace, named: Boolean) {
             tag = "card-thread",
         )
     if (face.subagent && session != null)
-        AskedBy(face.title.orEmpty(), session, { cards.open(session) }, Modifier)
+        AskedBy(face.title.orEmpty(), session, { cards.open(session) })
 }
 
 @Composable

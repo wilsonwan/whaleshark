@@ -293,7 +293,13 @@ private fun SessionAsks(view: MissionView, item: ThreadItem.Request) {
             waiting(asking.at, view.now),
             view.opens(asking.id),
         )
-    else if (asking.id != item.thread.own) AskedBy(title, asking.id, view.opens(asking.id))
+    else if (asking.id != item.thread.own)
+        AskedBy(
+            title,
+            asking.id,
+            view.opens(asking.id),
+            missionSide.padding(start = signSize + signGap),
+        )
     if (epoch == null || summary == null || row == null) return
     val controls = remember(sessions, asking.id, epoch) { sessions.composerFor(asking.id, epoch) }
     DisposableEffect(controls) { onDispose(controls.showBeside()) }
@@ -333,7 +339,7 @@ internal fun AskedBy(
     title: String,
     session: String,
     open: (() -> Unit)?,
-    side: Modifier = missionSide.padding(start = signSize + signGap),
+    modifier: Modifier = Modifier,
 ) =
     Row(
         Modifier.fillMaxWidth()
@@ -343,7 +349,7 @@ internal fun AskedBy(
             )
             .testTag("asked-by-$session")
             .heightIn(min = touchTarget)
-            .then(side),
+            .then(modifier),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         OneLine(

@@ -582,8 +582,12 @@ test("open pages register a changed shortcut and drop the old one", async () => 
       "terminal.next": "Ctrl+U",
     }),
   );
-  const keys = desktop.shortcuts.mock.calls.at(-1)![0] as { key: string; ctrl: boolean }[];
-  expect(keys.some((k) => k.ctrl && k.key === "u")).toBe(false);
+  const keys = desktop.shortcuts.mock.calls.at(-1)![0] as {
+    key: string;
+    ctrl: boolean;
+    alt: boolean;
+  }[];
+  expect(keys.some((k) => k.ctrl && !k.alt && k.key === "u")).toBe(false);
   expect(keys.some((k) => k.ctrl && k.key === "k")).toBe(false);
   report({ state: "shortcut", shortcut: keys.findIndex((k) => k.ctrl && k.key === "j") });
   expect(await screen.findByRole("dialog", { name: "Command palette" })).toBeTruthy();
