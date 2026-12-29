@@ -54,14 +54,15 @@ export interface NamedThread {
   createdAt: number;
 }
 
-/** Older servers identify a provisional start only by its state and note in the plan. */
+/** On older servers the start note is a fallback when the directory has no suggestion. */
 export const partIsStarting = (
   part: Pick<MissionPart, "state" | "session" | "starting" | "note" | "deletedWithFolder">,
+  named?: Pick<NamedThread, "state">,
 ) =>
   part.session === null &&
   part.state === "working" &&
   !part.deletedWithFolder &&
-  (part.starting ?? part.note === "Getting started");
+  (part.starting ?? (named?.state !== "suggested" && part.note === "Getting started"));
 
 /** Older servers can call a thread a suggestion after its conversation disappears. */
 export function namedInPlan(named: NamedThread, part: MissionPart | undefined): NamedThread {
@@ -70,7 +71,7 @@ export function namedInPlan(named: NamedThread, part: MissionPart | undefined): 
   return {
     mission: named.mission,
     title: part.title,
-    state: partIsStarting(part) ? "working" : "resolved",
+    state: partIsStarting(part, named) ? "working" : "resolved",
     session: null,
     since: part.updatedAt,
     about: part.note,

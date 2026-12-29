@@ -504,6 +504,10 @@ test("the plan distinguishes a start from a deleted thread with the same note", 
   expect(read({ deletedWithFolder: true })).toBe("resolved");
   expect(read({ state: "checking" })).toBe("resolved");
   expect(read({}, { archived: true })).toBe("resolved");
+  const suggested = named({ state: "suggested", session: null });
+  const listed = { named: new Map([["basket", suggested]]) };
+  expect(read({}, listed)).toBe("resolved");
+  expect(read({ starting: true }, listed)).toBe("working");
 });
 
 test("the secret that a subagent asks for stays hidden", () => {

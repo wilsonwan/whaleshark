@@ -11,7 +11,7 @@ import {
   useFromSource,
   useSource,
 } from "../sessions";
-import { threadBoard, type ThreadBoard } from "./thread-board";
+import { threadBoard, type ThreadBoard, useBoardThread } from "./thread-board";
 import { listOfThreads } from "./thread-groups";
 import { readThreadView, threadFolds } from "./thread-view";
 import { liveSessions, type Thread } from "./threads";
@@ -210,8 +210,7 @@ export function useOnDesk<Value>(
 
 /** A thread and the session it shows, drawn again only when one of the two changes. */
 export function useThreadOf(desk: ThreadDesk | undefined, id: string | undefined) {
-  const read = () => (id === undefined ? undefined : desk?.board.thread(id));
-  const thread = useSyncExternalStore(desk?.board.subscribe ?? nothing, read, read);
+  const thread = useBoardThread(desk?.board, id);
   const find = () => desk && id !== undefined && sessionOf(desk, id);
   return { thread, session: useFromSource(find) || undefined };
 }

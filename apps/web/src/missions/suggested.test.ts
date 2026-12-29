@@ -79,6 +79,16 @@ const cases: [string, Omit<Known, "isStarting"> & { isStarting?: true }, Standin
     { part: { ...part("working"), note: "Getting started" } },
     "starting",
   ],
+  [
+    "a saved start note with an older server's explicit suggestion",
+    { part: { ...part("working"), note: "Getting started" }, named: named("suggested") },
+    "resolved",
+  ],
+  [
+    "a confirmed start before the directory catches up",
+    { part: { ...part("working"), starting: true }, named: named("suggested") },
+    "starting",
+  ],
   ["the same as the plan has it", { part: part("done") }, "resolved"],
   ["a deleted conversation in the plan", { part: part("checking") }, "resolved"],
   [

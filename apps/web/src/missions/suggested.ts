@@ -70,7 +70,7 @@ export function standingOf(thread: string, known: Known, page: CardPage): Standi
   if (named?.state === "queued") return named.suggestion?.starting ? "starting" : "waiting";
   if (named?.state === "archived") return "put-away";
   if (named?.state === "resolved") return "resolved";
-  if (part && partIsStarting(part)) return "starting";
+  if (part && partIsStarting(part, named)) return "starting";
   if (named && named.state !== "suggested") return "unknown";
   if (part && partHasRun(part.state)) return "resolved";
   if (named) return named.suggestion?.failed ? "failed" : "open";

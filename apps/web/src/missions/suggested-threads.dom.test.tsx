@@ -155,6 +155,21 @@ const connect = (source: Source, features: string[] | null) =>
   );
 
 describe("a press on a row", () => {
+  test("an older server's suggestion with a saved start note opens the deleted conversation notice", async () => {
+    const source = sourceWith(["a"], [card("s1", "a")], ({ mission }) => {
+      const part = mission.parts!.find(({ id }) => id === idOf("a"))!;
+      part.state = "working";
+      part.note = "Getting started";
+    });
+    const { user, callsOf } = await open(source);
+    expect(standing("a")).toBe("resolved");
+    expect(row("a").querySelector('[data-sign="resolved"]')).toBeTruthy();
+    expect(row("a").textContent).toContain("Getting started");
+    await user.click(press("a"));
+    expect(await screen.findByText("This thread’s conversation was deleted.")).toBeTruthy();
+    expect(callsOf("missions.startThreads")).toEqual([]);
+  });
+
   test("an old suggestion with a deleted conversation opens by part and cannot start again", async () => {
     const source = sourceWith(["a", "b"], [card("s1", "a", "b")], ({ mission }) => {
       const part = mission.parts!.find(({ id }) => id === idOf("a"))!;

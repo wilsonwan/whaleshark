@@ -231,7 +231,8 @@ export function ThreadPane({
   const part = detail?.parts.find((one) => one.id === view.thread);
   const withoutSession = id === undefined && thread?.session === null;
   const deleted = withoutSession && thread.state === "resolved";
-  const isGone = !!detail && !part && !deleted && !store!.isOutdated(view.id);
+  const isGone =
+    !!detail && !part && thread !== undefined && !deleted && !store!.isOutdated(view.id);
   useEffect(() => {
     if (isGone) dropThread(view);
   }, [isGone, view]);

@@ -1,4 +1,7 @@
+import { missionLimits, type Result } from "@whaleshark/protocol";
+import { useCallback, useSyncExternalStore } from "react";
 import {
+  MissionError,
   missionsOf,
   projectKey,
   type MissionDetail,
@@ -16,7 +19,8 @@ export interface ThreadBoard {
   thread: (id: string) => Thread | null | undefined;
   /** Whether the project was read since it changed. */
   isRead: () => boolean;
-  subscribe: (listener: () => void) => () => void;
+  /** With an id, look for the thread in older pages if the plan and directory lack it. */
+  subscribe: (listener: () => void, id?: string) => () => void;
 }
 
 const boards = new WeakMap<SessionSource, Map<string, ThreadBoard>>();
@@ -32,6 +36,7 @@ type Entities = ReturnType<Missions["snapshot"]>["threads"];
 function namedByServer(
   threads: Entities,
   { mission, parts }: MissionDetail,
+  history: Named,
   before: Named | undefined,
 ): Named {
   const sessions = new Map(parts.map(({ id, session }) => [id, session]));
@@ -44,6 +49,8 @@ function namedByServer(
     const waiting = linked === null && state === "waiting";
     if (state === "working" || (session === null && (listed || waiting))) named.set(id, thread);
   }
+  for (const [id, thread] of history)
+    if (!sessions.has(id) && !threads.has(id)) named.set(id, thread);
   const isSame =
     before?.size === named.size && [...named].every(([id, thread]) => before.get(id) === thread);
   return isSame ? before : named;
@@ -52,7 +59,7 @@ function namedByServer(
 function createBoard(source: SessionSource, machine: string, mission: string): ThreadBoard {
   const store = missionsOf(source, machine);
   const whole = (id: string) => (source.forMachine ? `${machine}/${id}` : id);
-  const listeners = new Set<() => void>();
+  const listeners = new Map<() => void, string | undefined>();
   let stops: (() => void)[] = [];
   let from: {
     detail?: MissionDetail;
@@ -63,6 +70,8 @@ function createBoard(source: SessionSource, machine: string, mission: string): T
   } = {};
   let byId: ReadonlyMap<string, Thread> = new Map();
   let threads = none;
+  let history: Named = new Map();
+  let checked: number | undefined;
 
   function read() {
     const detail = store?.known(mission);
@@ -76,7 +85,7 @@ function createBoard(source: SessionSource, machine: string, mission: string): T
     const named =
       detail === from.detail && entities === from.entities
         ? from.named
-        : entities && detail && namedByServer(entities, detail, from.named);
+        : entities && detail && namedByServer(entities, detail, history, from.named);
     if (
       detail === from.detail &&
       sessions === from.sessions &&
@@ -113,38 +122,103 @@ function createBoard(source: SessionSource, machine: string, mission: string): T
   }
 
   const isRead = () => !!store?.known(mission) && !store.isOutdated(mission);
+  let pending: { connection: number } | undefined;
+  let shown = none;
+  let ready = false;
 
-  function start() {
-    let shown = read();
-    let wasRead = isRead();
-    const look = () => {
-      const next = read();
-      if (next === shown && isRead() === wasRead) return;
-      shown = next;
-      wasRead = isRead();
-      for (const listener of listeners) listener();
-    };
-    stops = [source.subscribe(look), ...(store ? [store.subscribe(look)] : [])];
+  async function readHistory(connection: number) {
+    const request = { connection };
+    pending = request;
+    const earlier = new Map<string, NamedThread>();
+    let before: number | undefined;
+    try {
+      for (;;) {
+        const page: Result<"missions.threads"> = await store!.call("missions.threads", {
+          id: mission,
+          ...(before !== undefined && { before }),
+        });
+        if (pending !== request) return;
+        for (const thread of page.threads)
+          if (thread.mission === mission && thread.state === "resolved" && thread.session === null)
+            earlier.set(thread.id, thread);
+        if (page.next === null || (before !== undefined && page.next >= before)) break;
+        before = page.next;
+      }
+      history = earlier;
+      from = {};
+    } catch (problem) {
+      if (!(problem instanceof MissionError)) throw problem;
+    }
+    if (pending !== request) return;
+    pending = undefined;
+    checked = connection;
+    look();
+  }
+
+  function checkHistory() {
+    if (!store) return;
+    const { connection, rows } = store.missions();
+    if (pending?.connection !== connection) pending = undefined;
+    if (connection === undefined) {
+      checked = undefined;
+      return;
+    }
+    if (pending || checked === connection || !isRead()) return;
+    const size = store.known(mission)!.parts.length;
+    if (
+      size >= missionLimits.threads ||
+      size < (rows.get(mission)?.data.total ?? 0) ||
+      [...listeners.values()].some((id) => id && !byId.has(id))
+    )
+      void readHistory(connection);
+  }
+
+  function look() {
+    const next = read();
+    checkHistory();
+    const complete = isRead() && !pending;
+    if (next === shown && complete === ready) return;
+    shown = next;
+    ready = complete;
+    for (const listener of listeners.keys()) listener();
   }
 
   return {
     threads: read,
     thread(id) {
       read();
-      return byId.get(id) ?? (isRead() ? null : undefined);
+      return (
+        byId.get(id) ?? (isRead() && checked === store?.snapshot().connection ? null : undefined)
+      );
     },
     isRead,
-    subscribe(listener) {
-      if (!listeners.size) start();
-      listeners.add(listener);
+    subscribe(listener, id) {
+      if (!listeners.size) {
+        shown = read();
+        stops = [source.subscribe(look), ...(store ? [store.subscribe(look)] : [])];
+      }
+      listeners.set(listener, id);
+      if (listeners.size === 1 || (id && !byId.has(id))) checkHistory();
+      ready = isRead() && !pending;
       return () => {
         listeners.delete(listener);
         if (listeners.size) return;
+        pending = undefined;
         for (const stop of stops) stop();
         stops = [];
       };
     },
   };
+}
+
+/** A named thread, including those that have left both the plan and the directory. */
+export function useBoardThread(board: ThreadBoard | undefined, id: string | undefined) {
+  const subscribe = useCallback(
+    (listener: () => void) => board?.subscribe(listener, id) ?? (() => {}),
+    [board, id],
+  );
+  const read = () => (id === undefined ? undefined : board?.thread(id));
+  return useSyncExternalStore(subscribe, read, read);
 }
 
 /** The threads of a project of the computer, the same object for everyone who asks. */
