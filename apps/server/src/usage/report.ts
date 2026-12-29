@@ -34,7 +34,7 @@ class Tokens {
   }
 }
 
-class Figures extends Tokens {
+export class Figures extends Tokens {
   turns = 0;
   reported = 0n;
   unpriced = 0n;
@@ -57,15 +57,36 @@ class Figures extends Tokens {
     const kind = cost !== null ? "reported" : rates ? "estimated" : "unpriced";
     this.priced = this.priced && this.priced !== kind ? "mixed" : kind;
     if (cost !== null) this.reported += cost;
-    else if (rates) {
-      this.estimates ??= new Map();
-      let estimate = this.estimates.get(key);
-      if (!estimate) {
-        estimate = { tokens: new Tokens(), rates };
-        this.estimates.set(key, estimate);
-      }
-      estimate.tokens.add(input, output, read, write);
-    } else this.unpriced += input + output + read + write;
+    else if (rates) this.#estimate(key, rates).add(input, output, read, write);
+    else this.unpriced += input + output + read + write;
+  }
+
+  /** Counts what the other counted too, as if every row had been recorded here. */
+  include(other: Figures) {
+    this.add(other.input, other.output, other.cacheRead, other.cacheWrite);
+    this.turns += other.turns;
+    this.reported += other.reported;
+    this.unpriced += other.unpriced;
+    this.savedPerMillion += other.savedPerMillion;
+    if (other.priced)
+      this.priced = this.priced && this.priced !== other.priced ? "mixed" : other.priced;
+    for (const [key, { tokens, rates }] of other.estimates ?? [])
+      this.#estimate(key, rates).add(
+        tokens.input,
+        tokens.output,
+        tokens.cacheRead,
+        tokens.cacheWrite,
+      );
+  }
+
+  #estimate(key: string, rates: Rates): Tokens {
+    this.estimates ??= new Map();
+    let estimate = this.estimates.get(key);
+    if (!estimate) {
+      estimate = { tokens: new Tokens(), rates };
+      this.estimates.set(key, estimate);
+    }
+    return estimate.tokens;
   }
 
   result(): Report["totals"] {
@@ -128,7 +149,11 @@ function page(db: DatabaseSync, by: Params["by"], groups: Group[]): Report["rows
   });
 }
 
-type UsageRow = [
+export const usageFields =
+  "at,id,session_id,turn_seq,project_id,agent,model,input,output,cache_read,cache_write,cost_micros";
+
+/** The values of `usageFields`, read as arrays with big integers. */
+export type UsageRow = [
   bigint,
   bigint,
   string,
@@ -142,6 +167,25 @@ type UsageRow = [
   bigint | string,
   bigint | string | null,
 ];
+
+export const modelKeyOf = (agent: string, model: string | null) => agent + ":" + (model ?? "");
+
+/** Adds the tokens and the cost of a row, but not its turn. */
+export function recordRow(row: UsageRow, price: ReturnType<typeof prices>, targets: Figures[]) {
+  const [, , , , , agent, model, input, output, read, write, cost] = row;
+  const rates = model !== null ? price(agent, model) : undefined;
+  for (const figures of targets) {
+    figures.record(
+      modelKeyOf(agent, model),
+      BigInt(input),
+      BigInt(output),
+      BigInt(read),
+      BigInt(write),
+      cost === null ? null : BigInt(cost),
+      rates,
+    );
+  }
+}
 
 export async function usageReport(
   history: UsageHistory,
@@ -173,10 +217,8 @@ export async function usageReport(
   const series = new Map<string, Figures[]>();
   const buckets = offset === 0 ? params.buckets : undefined;
   let bucket = 0;
-  const fields =
-    "at,id,session_id,turn_seq,project_id,agent,model,input,output,cache_read,cache_write,cost_micros";
-  const query = db.prepare(`SELECT ${fields} FROM usage WHERE at = ? AND id > ?
-    UNION ALL SELECT ${fields} FROM usage WHERE at > ? AND at < ?
+  const query = db.prepare(`SELECT ${usageFields} FROM usage WHERE at = ? AND id > ?
+    UNION ALL SELECT ${usageFields} FROM usage WHERE at > ? AND at < ?
     ORDER BY at,id LIMIT ?`);
   query.setReturnArrays(true);
   query.setReadBigInts(true);
@@ -186,9 +228,9 @@ export async function usageReport(
   function record(row: UsageRow, label?: string) {
     if (row[0] !== at) turnsAtTime.clear();
     [at, id] = row;
-    const [, , session, seq, projectId, agentId, model, input, output, read, write, cost] = row;
+    const [, , session, seq, projectId, agentId, model] = row;
     if ((agent && agent !== agentId) || (project && project !== projectId)) return;
-    const modelKey = agentId + ":" + (model ?? "");
+    const modelKey = modelKeyOf(agentId, model);
     sessions.add(session);
     const key = by === "session" ? session : by === "project" ? projectId : modelKey;
     const groupId = by === "session" ? agentId + ":" + session : key;
@@ -204,7 +246,6 @@ export async function usageReport(
       totals.turns++;
     }
     if (first || by === "model") group.figures.turns++;
-    const rates = model !== null ? price(agentId, model) : undefined;
     const targets = [totals, group.figures];
     if (buckets) {
       while (bucket + 1 < buckets.length && at >= BigInt(buckets[bucket + 1]!)) bucket++;
@@ -215,17 +256,7 @@ export async function usageReport(
       }
       if (line) targets.push(line[bucket]!);
     }
-    for (const figures of targets) {
-      figures.record(
-        modelKey,
-        BigInt(input),
-        BigInt(output),
-        BigInt(read),
-        BigInt(write),
-        cost === null ? null : BigInt(cost),
-        rates,
-      );
-    }
+    recordRow(row, price, targets);
   }
   for (;;) {
     const rows = query.all(at, id, at, until, step) as unknown as UsageRow[];

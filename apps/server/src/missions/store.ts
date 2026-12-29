@@ -316,6 +316,23 @@ export class MissionStore {
       }));
   }
 
+  /**
+   * The sessions of the mission and the subagents below them at any depth, each with the part of
+   * the nearest member. The coordinator has none.
+   */
+  sessionsWithSubagents(mission: string): Pick<Member, "session" | "part">[] {
+    return this.#db
+      .prepare(
+        `SELECT session, part FROM (WITH RECURSIVE own (session, part) AS (
+          SELECT session, part FROM mission_sessions WHERE mission=?1
+          UNION SELECT s.id, own.part FROM own JOIN sessions s ON s.parent_id=own.session
+            WHERE NOT EXISTS (SELECT 1 FROM mission_sessions m WHERE m.session=s.id AND m.mission=?1))
+          SELECT session, part FROM own)`,
+      )
+      .all(mission)
+      .map((row) => ({ session: String(row.session), part: text(row.part) }));
+  }
+
   members(): Member[] {
     return this.#db
       .prepare("SELECT * FROM mission_sessions ORDER BY rowid")

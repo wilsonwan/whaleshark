@@ -3271,6 +3271,7 @@ of projects; the coordinator works in the first), an agent and model for the
 - `missions.get` returns the mission with its `parts`, `decisions`, `asks` and
   the names of the `files` of its memory.
 - `missions.threads` returns every thread of the mission, see below.
+- `missions.usage` returns what each thread used, see below.
 - `missions.archive` stops its sessions and archives them with it, or brings
   them back. Nothing is deleted.
 - `missions.answer` closes an ask. With a `text`, the coordinator gets the ask
@@ -3334,6 +3335,50 @@ which is also the default). It returns `threads`, each with its `id` and the
 data above, the one made last first, and `next`: pass it as `before` for the
 page after it. It is `null` on the last page. The method also gives threads
 that the directory does not hold, and those of an archived mission.
+
+A server that announces `mission-usage` also answers `missions.usage`. It takes
+`id`, and optionally `since`, `until` and `thread`. It counts turns that ended
+at or after `since` and before `until`, and everything that the server keeps
+where they are left out. The figures and prices are those of
+[`usage.report`](#usage-reports), and the result has:
+
+- `totals`: everything that the mission used in that time.
+- `coordinator`: always there, with zeros when it used nothing.
+- `threads`: the largest first, by the sum of `input`, `output`, `cacheRead` and
+  `cacheWrite`, and at most 200. Each has its `id`, the `title` of its part and
+  the `session` that `missions.threads` gives. A thread that used nothing has no
+  row.
+- `others`: the sessions whose part was dropped from the plan, and the threads
+  after the first 200. `null` when there is nothing.
+- `pricesAsOf` and `overridden`, as in `usage.report`.
+
+The coordinator and each thread also have `models`: up to eight pairs of `agent`
+and `model`, the one with the most tokens first. The tokens, turns, unpriced
+tokens and reported costs of `coordinator`, `threads` and `others` add up to
+those of `totals`. Estimated costs are rounded once for each group, so they may
+differ from the total by a few millionths of a dollar. A client works out a
+share itself, from the sum of the four kinds of tokens.
+
+With `thread`, `threads` has the row of that thread only, with zeros when it
+used nothing, and the other threads count in `others`. The method fails with
+`not_found` when there is no such mission or when the thread is not in its plan
+now, and with `timed_out` after five seconds. It also answers for an archived
+mission.
+
+What counts for whom:
+
+- A thread has the usage of every session of its part, also of earlier and
+  archived ones, with all agents that worked in them, and also from the time
+  before a session joined the mission.
+- A subagent, at any depth, counts for the session it belongs to. So do side
+  chats and suggested replies.
+- A session that a thread only started is not part of the mission and does not
+  count.
+- A turn that has not ended does not count yet. Tell people so where the figures
+  are shown while a thread works.
+- A session that was deleted, or whose project was removed, no longer says which
+  mission it was in. Its usage is only in `usage.report`. So is what agents wrote
+  into their own files outside of Whaleshark.
 
 A session of a mission has `mission` in its data, with the `id` and, for all but
 the coordinator, the `part`; a subagent has that of its parent. A client shows

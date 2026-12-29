@@ -40,6 +40,9 @@ data class UsageFigures(
         get() = reportedCostMicros + estimatedCostMicros
 }
 
+/** [model] is null for the agent's default model. */
+data class UsedModel(val agent: String, val model: String?)
+
 sealed interface UsageRow {
     val figures: UsageFigures
 
@@ -164,7 +167,7 @@ private fun Fields.agent(key: String) =
             invalid(at(key), "invalid agent id")
     }
 
-private fun readFigures(f: Fields) =
+internal fun readFigures(f: Fields) =
     UsageFigures(
         f.amount("input"),
         f.amount("output"),
@@ -178,6 +181,9 @@ private fun readFigures(f: Fields) =
         f.orNull("cacheHitRate") { v, p -> readShare(v, p, 1.0) },
         f.enum("priced"),
     )
+
+internal fun readUsedModel(f: Fields) =
+    UsedModel(f.agent("agent"), f.orNull("model", ::readModelId))
 
 private fun readRow(f: Fields): UsageRow {
     val figures = readFigures(f)

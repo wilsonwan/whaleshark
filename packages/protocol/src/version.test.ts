@@ -154,6 +154,7 @@ describe("compatibility", () => {
       "missions",
       "mission-edits",
       "mission-threads",
+      "mission-usage",
       "mcp-apps",
       "mcp-edits",
       "start-anew",

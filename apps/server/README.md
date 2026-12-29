@@ -28,6 +28,10 @@ to past token counts. Models with no matching price are unpriced. Estimates use
 standard rates and may differ from a bill, especially for long contexts, cache
 lifetimes and discounts.
 
+`missions.usage` gives the same figures for one project by thread. It reads only
+the sessions of that project, with their subagents, and counts them once each for
+the coordinator, a thread or the rest.
+
 Set `priceOverrides` through `settings.update` to replace prices. Each entry gives
 an agent id (or `null` for any agent), a model id and four rates in US dollars per
 million tokens, as in the table. Model ids match without regard to case. An

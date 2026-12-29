@@ -1,9 +1,10 @@
 import { expect, test, vi } from "vite-plus/test";
-import { missionsFeature, type Entity } from "@whaleshark/protocol";
+import { missionMethods, missionsFeature, type Entity } from "@whaleshark/protocol";
 import type { RequestOutcome } from "../desktop";
 import { flush, connectedState } from "../test/server";
 import { friends, missionId } from "../test/missions";
 import { createMissions, type MissionDetail, type MissionMethod } from "./mission-store";
+import { mockMissions } from "./mock-missions";
 
 const live = (connection: number, features: string[] = [missionsFeature]) =>
   ({
@@ -132,4 +133,45 @@ test("only a server that announces threads is asked for them", async () => {
   const page = { threads: [], next: null };
   replies.shift()!({ outcome: "result", connection: 2, result: page } as never);
   expect(await reading).toEqual(page);
+});
+
+test("only a server that announces usage by thread is asked for it", async () => {
+  const { store, request } = setup();
+  store.sync(live(1, [missionsFeature, "mission-threads"]));
+  const params = { id: missionId, thread: missionId };
+  await expect(store.call("missions.usage", params)).rejects.toThrow("too old");
+  expect(request).not.toHaveBeenCalled();
+  store.sync(live(2, [missionsFeature, "mission-usage"]));
+  void store.call("missions.usage", params);
+  expect(request).toHaveBeenCalledWith("missions.usage", params);
+});
+
+test("a sample project says what its threads used, and the sums agree", async () => {
+  const { mission } = friends(1000);
+  const worker = { agent: "fake", model: null, thinkingLevel: null };
+  const agents = { coordinator: { ...worker, model: "large" }, worker };
+  const store = mockMissions([{ ...mission, mission: { ...mission.mission, ...agents } }]);
+  const read = async (thread?: string) => {
+    const report = await store.call("missions.usage", { id: missionId, thread });
+    expect(missionMethods["missions.usage"].result.parse(report)).toEqual(report);
+    const { totals, coordinator, threads, others } = report;
+    for (const field of ["input", "output", "cacheRead", "cacheWrite", "turns"] as const)
+      expect(
+        [coordinator, ...threads, ...(others ? [others] : [])].reduce(
+          (sum, figures) => sum + Number(figures[field]),
+          0,
+        ),
+      ).toBe(totals[field]);
+    return report;
+  };
+  const whole = await read();
+  const started = mission.parts!.filter(({ session }) => session !== null);
+  expect(whole.threads.map(({ id }) => id)).toEqual(started.map(({ id }) => id).reverse());
+  expect(whole.others).toBeNull();
+  const one = await read(started[0]!.id);
+  expect(one.threads).toEqual([whole.threads.at(-1)]);
+  expect(one.totals).toEqual(whole.totals);
+  const planned = mission.parts!.find(({ session }) => session === null)!;
+  expect((await read(planned.id)).threads).toMatchObject([{ id: planned.id, turns: 0 }]);
+  await expect(read("x".repeat(22))).rejects.toThrow("No such project");
 });
