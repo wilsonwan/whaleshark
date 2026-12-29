@@ -77,13 +77,19 @@ internal fun FoldedHeading(
 }
 
 @Composable
-private fun homeProjects(sources: List<HomeSource>): List<JoinedProject> {
+private fun homeProjects(sources: List<HomeSource>, connection: String?): List<JoinedProject> {
     val directories = sources.map { it.id to it.directory }
-    return remember(directories) { joinProjects(directories) }
+    return remember(directories, connection) {
+        if (connection == null) joinProjects(directories)
+        else
+            joinProjects(directories.sortedBy { it.first != connection }).filter {
+                it.on(connection) != null
+            }
+    }
 }
 
 @Composable
-internal fun ProjectFilter.resolve(sources: List<HomeSource>): ProjectFilter? {
+internal fun ProjectFilter.resolve(sources: List<HomeSource>, connection: String?): ProjectFilter? {
     val (pending, live) = sources.partition { it.directory.cursor == null }
     val kept =
         pending
@@ -91,16 +97,14 @@ internal fun ProjectFilter.resolve(sources: List<HomeSource>): ProjectFilter? {
                 places[source.id]?.let { source.id to it }
             }
             .toMap()
-    val projects = homeProjects(live)
-    val current =
-        projects.find { it.id == id }
-            ?: projects.find { group ->
-                group.places.any { places[it.machine] == it.project.id }
-            }
+    val here = connection?.takeIf { id -> live.any { it.id == id } }
+    val projects = homeProjects(live, here)
+    val current = projects.find { it.id == id } ?: projects.find(this::holds)
     if (current != null) {
         val updated = ProjectFilter(current)
         return updated.copy(places = kept + updated.places)
     }
+    if (here != null) return null
     if (kept.isNotEmpty() || pending.isNotEmpty() && id.startsWith("shared:"))
         return copy(places = kept)
     return null
@@ -126,29 +130,55 @@ internal fun SearchChips(
                 change(HomeFilter(source.id))
             }
         }
-    val about = sources.filter { filter.connection == null || filter.connection == it.id }
-    val projects = homeProjects(about)
+    for (project in folderChoices(sources, filter)) key(project.id) {
+        val first = project.places.first()
+        val chosen = filter.project?.holds(project) == true
+        HeaderChip(
+            project.name,
+            "project-${first.project.id}",
+            chosen,
+            label =
+                if (several) "${project.name}, on ${project.computers(sources)}" else project.name,
+        ) {
+            if (!chosen) change(filter.copy(project = ProjectFilter(project)))
+        }
+    }
+}
+
+/** The folders on the chosen computer, or on all of them. Pinned ones come first. */
+@Composable
+internal fun folderChoices(sources: List<HomeSource>, filter: HomeFilter): List<JoinedProject> {
+    val connection = filter.connection
+    val about = sources.filter { connection == null || connection == it.id }
     val enabled =
         about
             .filter { it.connected?.features?.contains(FOLDER_PINS) == true }
             .mapTo(mutableSetOf()) { it.id }
-    for (project in projects.pinsFirst(LocalReading.current.pinnedFolders, enabled)) key(
-        project.id
-    ) {
-        val first = project.places.first()
-        val own = ProjectFilter(project)
-        val computers = about.filter { it.id in own.places }.joinToString { it.name }
-        HeaderChip(
-            project.name,
-            "project-${first.project.id}",
-            filter.project?.id == project.id,
-            label = if (several) "${project.name}, on $computers" else project.name,
-        ) {
-            if (filter.project?.places?.get(first.machine) != first.project.id)
-                change(filter.copy(project = own))
+    return homeProjects(sources, connection)
+        .joinKeptPlaces(filter.project)
+        .pinsFirst(LocalReading.current.pinnedFolders, enabled)
+}
+
+internal fun ProjectFilter.holds(folder: JoinedProject) =
+    folder.id == id || folder.places.any { places[it.machine] == it.project.id }
+
+private fun List<JoinedProject>.joinKeptPlaces(chosen: ProjectFilter?): List<JoinedProject> {
+    if (chosen == null || chosen.places.size < 2) return this
+    val copies = filter(chosen::holds)
+    if (copies.size < 2) return this
+    val first = copies.find { it.id == chosen.id } ?: copies.first()
+    val places = first.places + (copies - first).flatMap { it.places }
+    return mapNotNull {
+        when (it) {
+            first -> JoinedProject(chosen.id, places)
+            in copies -> null
+            else -> it
         }
     }
 }
+
+internal fun JoinedProject.computers(sources: List<HomeSource>) =
+    sources.filter { on(it.id) != null }.joinToString { it.name }
 
 /** Shows and changes which connection a page is about. Absent while there is only one. */
 @Composable

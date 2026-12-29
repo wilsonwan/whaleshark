@@ -209,6 +209,7 @@ open class WhalesharkApp : Application() {
     private val seen = KeptSeen(scope, this)
     private val places = KeptPlaces(scope, this)
     private val folds = KeptFolds(scope, this)
+    internal val shownOnly = KeptShownOnly(scope, this)
     private val chatCards = KeptCards(scope, this)
     private val overviews = KeptOverviews(scope, this)
     private val adding = KeptAdding(scope, this)
@@ -331,6 +332,7 @@ open class WhalesharkApp : Application() {
                     seen.forget(machine)
                     places.forget(machine)
                     folds.forget(machine)
+                    shownOnly.forget(machine)
                     chatCards.forget(machine)
                     overviews.forget(machine)
                     adding.forget(machine)
@@ -372,6 +374,7 @@ open class WhalesharkApp : Application() {
             launch { drafts.automations.keep() }
             forgeForms.load(drafts.forge)
             launch { forgeForms.keep(drafts.forge) }
+            shownOnly.load()
             shell.load()
             start.load { !shell.machines.value.isNullOrEmpty() }
         }

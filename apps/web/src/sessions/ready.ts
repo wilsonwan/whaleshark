@@ -9,6 +9,10 @@ export function ready(status: ConnectionStatus) {
 
 export const connected = (machine: SourceMachine) => ready(machine.connection);
 
+/** Whether its list has come since the app started, also when the connection is lost again. */
+export const hasSentList = (status: ConnectionStatus) =>
+  status.source === "sample" || status.machine !== null;
+
 /** Whether the connected server has a feature. */
 export function hasFeature(status: ConnectionStatus, feature: string): boolean {
   if (status.source === "sample") return true;

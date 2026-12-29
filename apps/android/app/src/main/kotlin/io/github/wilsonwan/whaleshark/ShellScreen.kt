@@ -187,8 +187,9 @@ internal fun ShellScreen(shell: Shell) {
     var over by rememberSaveable { mutableStateOf<String?>(null) }
     var pages by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var subject by rememberSaveable { mutableStateOf<String?>(null) }
-    var only by rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedFolder by rememberSaveable { mutableStateOf<ProjectFilter?>(null) }
+    val shownOnly =
+        (activity?.application as? WhalesharkApp)?.shownOnly ?: retain { KeptShownOnly() }
+    val only = shownOnly.filter.connection
     var composing by rememberSaveable { mutableStateOf(false) }
     var composingOn by rememberSaveable { mutableStateOf<String?>(null) }
     var refusal by rememberSaveable { mutableStateOf<Refusal?>(null) }
@@ -887,13 +888,16 @@ internal fun ShellScreen(shell: Shell) {
                         )
                     val sources = all.map { key(it.entry.id) { it.source() } }
                     val connection = only?.takeIf { id -> sources.any { it.id == id } }
-                    val folder =
-                        selectedFolder?.resolve(sources.filter { only == null || it.id == only })
+                    val folder = shownOnly.filter.project?.resolve(sources, connection)
                     val homeFilter = HomeFilter(connection, folder)
                     SideEffect {
-                        selectedFolder = folder
-                        for (choice in all) choice.project.value =
-                            folder?.places?.get(choice.entry.id)
+                        if (sources.isNotEmpty()) shownOnly.follow(homeFilter)
+                        for (choice in all) {
+                            val id = choice.entry.id
+                            choice.project.value =
+                                if (connection == null || id == connection) folder?.places?.get(id)
+                                else null
+                        }
                     }
                     MovedDrafts(sources)
                     if (opened != null && sessions != null && bare() && pending == null)
@@ -1186,10 +1190,7 @@ internal fun ShellScreen(shell: Shell) {
                                         }
                                     },
                                     menu = sessionsMenu,
-                                    filter = { next ->
-                                        only = next.connection
-                                        selectedFolder = next.project
-                                    },
+                                    filter = shownOnly::choose,
                                     addProject = { show("projects", connection = it) },
                                     openConnection = { show("connection", connection = it) },
                                     start = starter.takeUnless { wide },

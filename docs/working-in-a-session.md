@@ -949,6 +949,12 @@ others in **Settings**, then **Keyboard shortcuts**.
 On your phone, tap a computer below the search box to search only that computer. Tap **All**
 to search every computer again.
 
+To limit the list of sessions, for example to the folder you work in this week, press **Sort and
+filter** above it on the desktop and choose under **Show only**. On your phone, tap **Filters** at
+the top of **Sessions**, then a computer or a folder. The limit stays after you close the app, until
+you end it, and is for this device only. A line above the list, or on the phone a chip, says what it
+is limited to. To show everything again, press **Show all** there, or tap each chip.
+
 In conversations, `"connection lost" timeout` finds messages with those two words together in that
 order and `timeout` anywhere in the message. Open a result to go straight to the message. Scroll up
 or down to read what came before or after it. If a match takes you to a question that ended without

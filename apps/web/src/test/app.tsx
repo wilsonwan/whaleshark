@@ -21,6 +21,7 @@ import type { SessionSource } from "../sessions";
 import { createMockSource } from "../sessions/mock";
 import { chooseScope } from "../settings/scope";
 import { resetOverlays } from "../shell/overlays";
+import { initShowOnly } from "../sidebar-filter";
 import { initAppearance } from "../theme";
 import { resetKeptPlaces } from "../timeline";
 import { setupUser } from "./fast-clock";
@@ -130,6 +131,7 @@ export function renderApp({
   if (!fresh) finishGettingStarted();
   initAppearance();
   initLayout();
+  initShowOnly();
   const user = setupUser();
   const result = render(
     <DictationProvider source={dictation}>

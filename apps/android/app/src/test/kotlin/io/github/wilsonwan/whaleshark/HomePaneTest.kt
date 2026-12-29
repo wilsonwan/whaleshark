@@ -693,6 +693,165 @@ class HomePaneTest : ShellFixture() {
         assertEquals(listOf("session-b", "session-c", "session-a"), shown())
     }
 
+    private fun folder(name: String, path: String = "/$name", shared: String? = null) =
+        EntityData.Project(name, path, null, sharedKey = shared)
+
+    private fun openFilters() {
+        tap("session-filters")
+        compose
+            .onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Show only"))
+            .assertExists()
+    }
+
+    @Test
+    fun theFiltersButtonIsThereWithAChoiceAndWhileAFilterIsOn() {
+        val row = "s" to session(SessionState.DONE, 10)
+        show(source("studio", project, row))
+        tag("session-filters").assertDoesNotExist()
+        sources.value = listOf(source("studio", project, "site" to folder("site"), row))
+        tag("session-filters").assertContentDescriptionEquals("Filters")
+        sources.value = listOf(source("studio", project, row), source("attic", project))
+        tag("session-filters").assertContentDescriptionEquals("Filters")
+        assertControls()
+        filter.value = HomeFilter(project = ProjectFilter("p", "app", mapOf("studio" to "project")))
+        sources.value = listOf(source("studio", project, row))
+        tag("session-filters").assertContentDescriptionEquals("Filters on")
+        tap("search")
+        tag("session-filters").assertDoesNotExist()
+    }
+
+    @Test
+    fun theSheetLimitsTheListAndSharesItsFilterWithTheChips() {
+        show(
+            source(
+                "studio",
+                project,
+                "site" to folder("site", shared = "k"),
+                "a" to session(SessionState.DONE, 30),
+                "b" to session(SessionState.DONE, 20).copy(project = "site"),
+            ),
+            source(
+                "attic",
+                "web" to folder("site", shared = "k"),
+                "c" to session(SessionState.DONE, 10).copy(project = "web"),
+            ),
+        )
+        openFilters()
+        assertEquals(listOf("start false"), events)
+        for (title in listOf("Computer", "Folder")) compose
+            .onNode(hasText(title) and isHeading())
+            .assertExists()
+        assertControls()
+        tag("show-all-computers").assertIsSelected()
+        tag("show-all-folders").assertIsSelected()
+        tag("show-folder-shared:k").assertTextEquals("site", "studio, attic").performClick()
+        compose.onNode(openSheet).assertDoesNotExist()
+        assertEquals(listOf("session-b", "session-c"), shown())
+        tag("chip-project").assertContentDescriptionEquals("Remove filter: site")
+        tag("session-filters").assertContentDescriptionEquals("Filters on")
+        openFilters()
+        tag("show-folder-shared:k").assertIsSelected()
+        tag("show-all-folders").assertIsNotSelected()
+        tap("show-computer-attic")
+        assertEquals(listOf("session-c"), shown())
+        tag("chip-connection").assertContentDescriptionEquals("Remove filter: attic")
+        tag("chip-project").assertExists()
+        openFilters()
+        tag("show-folder-studio/project").assertDoesNotExist()
+        tag("show-computer-attic").assertIsSelected().performClick()
+        assertEquals(listOf("session-c"), shown())
+        tap("search")
+        tag("filter-attic").assertIsSelected()
+        tag("project-web").assertIsSelected()
+        tap("session-search-close")
+        openFilters()
+        tap("show-all-computers")
+        assertEquals(listOf("session-b", "session-c"), shown())
+        openFilters()
+        tap("show-all-folders")
+        assertEquals(HomeFilter(), filter.value)
+        assertEquals(listOf("session-a", "session-b", "session-c"), shown())
+    }
+
+    @Test
+    fun anotherComputerTakesAFolderAwayThatItDoesNotHave() {
+        show(source("studio", project, "site" to folder("site")), source("attic", project))
+        filter.value =
+            HomeFilter("studio", ProjectFilter("studio/site", "site", mapOf("studio" to "site")))
+        openFilters()
+        tap("show-computer-attic")
+        assertEquals(HomeFilter("attic"), filter.value)
+    }
+
+    @Test
+    fun aFolderTheComputersDoNotNameYetIsInTheSheetAndCanBeTakenAway() {
+        val silent = source("studio").copy(directory = DirectorySnapshot(null, emptyMap()))
+        show(silent)
+        filter.value =
+            HomeFilter(project = ProjectFilter("shared:k", "site", mapOf("studio" to "site")))
+        openFilters()
+        tag("show-all-computers").assertDoesNotExist()
+        tag("show-folder-shared:k").assertTextEquals("site").assertIsSelected().performClick()
+        assertTrue(filter.value.active)
+        openFilters()
+        tap("show-all-folders")
+        assertEquals(HomeFilter(), filter.value)
+    }
+
+    @Test
+    fun foldersWithOneNameShowTheirPaths() {
+        val notes =
+            arrayOf(
+                "work" to folder("notes", "/home/sam/work/notes"),
+                "old" to folder("notes", "/home/sam/old/notes"),
+            )
+        val laptop = source("laptop", "a" to folder("atlas", shared = "k"), *notes)
+        show(laptop, source("office", "b" to folder("atlas", shared = "k")))
+        openFilters()
+        tag("show-folder-shared:k").assertTextEquals("atlas", "laptop, office")
+        tag("show-folder-laptop/work").assertTextEquals("notes", "laptop · /home/sam/work/notes")
+        tag("show-folder-laptop/old").assertTextEquals("notes", "laptop · /home/sam/old/notes")
+        sources.value = listOf(laptop)
+        tag("show-folder-shared:k").assertTextEquals("atlas")
+        tag("show-folder-laptop/work").assertTextEquals("notes", "/home/sam/work/notes")
+        compose.onNodeWithText("Computer").assertDoesNotExist()
+    }
+
+    @Test
+    fun foldersInAnOlderListWithoutPathsStillHaveDifferentLabels() {
+        val old = source("laptop", "a" to folder("notes", ""), "b" to folder("notes", ""))
+        show(old.copy(directory = old.directory.copy(cursor = null)))
+        openFilters()
+        tag("show-folder-laptop/a").assertTextEquals("notes", "Folder ID a")
+        tag("show-folder-laptop/b").assertTextEquals("notes", "Folder ID b")
+    }
+
+    @Test
+    fun aChoiceInTheSheetTakesTheListToItsTop() {
+        val rows = (1..40).map { "s$it" to session(SessionState.DONE, it.toLong()) }
+        show(source("studio", project, *rows.toTypedArray()), source("attic", project))
+        tag("sessions").performScrollToKey("studio/s5")
+        tag("session-s40").assertDoesNotExist()
+        openFilters()
+        tap("show-computer-studio")
+        tag("session-s40").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h480dp", fontScale = 2f)
+    fun theSheetScrollsOnASmallPhoneWithLargeText() {
+        val folders = (1..12).map { "f$it" to folder("folder $it") }
+        show(source("studio", *folders.toTypedArray()), source("attic", project))
+        openFilters()
+        assertControls()
+        val last = hasTestTag("show-folder-studio/f9")
+        compose
+            .onNode(hasScrollToNodeAction() and hasAnyAncestor(openSheet))
+            .performScrollToNode(last)
+        compose.onNode(last).assertIsDisplayed().performClick()
+        assertEquals("folder 9", filter.value.project?.name)
+    }
+
     @Test
     fun theListFollowsTimeAndTheDirectory() {
         show(source("saved"))
