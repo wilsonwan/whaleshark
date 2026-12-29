@@ -260,6 +260,8 @@ sealed interface EntityData {
          * leaves [updatedAt] as it is.
          */
         val newsWaiting: Long = 0,
+        /** Null from a server without [MISSION_LIBRARY]. */
+        val library: MissionLibraryState? = null,
     ) : EntityData {
         override val kind: String
             get() = "mission"

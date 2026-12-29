@@ -7,6 +7,8 @@ class ScriptedMissions {
     private val details = linkedMapOf<String, JsonObject>()
     private val counts = mutableMapOf<String, JsonObject>()
     private val texts = mutableMapOf<Pair<String, String>, String>()
+    private val libraries = mutableMapOf<String, ScriptedLibrary>()
+    internal val uploaded = mutableMapOf<String, ByteArray>()
     private var clock = 10L
     private var made = 0
 
@@ -175,6 +177,17 @@ class ScriptedMissions {
 
     fun detail(name: String) = details[id(name)]
 
+    /** Gives a mission files and returns its entity as it is now. */
+    fun keeps(name: String, library: ScriptedLibrary): JsonObject {
+        libraries[id(name)] = library
+        return entity(id(name))
+    }
+
+    internal fun media(params: JsonObject): JsonObject? {
+        val mission = params["source"]?.jsonObject?.get("mission")?.jsonPrimitive?.content
+        return libraries[mission]?.media(params)
+    }
+
     private fun entity(id: String) = buildJsonObject {
         val detail = details.getValue(id)
         val mission = detail.getValue("mission").jsonObject
@@ -198,6 +211,7 @@ class ScriptedMissions {
             put("done", parts.count { it["state"] == JsonPrimitive("done") })
             put("total", parts.size)
             counts.getValue(id).forEach(::put)
+            libraries[id]?.let { put("library", it.state()) }
         }
     }
 
@@ -240,6 +254,12 @@ class ScriptedMissions {
         }
         val id = params.getValue("id").jsonPrimitive.content
         val detail = details[id] ?: return null
+        if (method.startsWith("missions.library")) {
+            val library = libraries[id] ?: return null
+            val before = library.changedAt
+            val result = library.answer(method, params, uploaded::getValue)
+            return result to entity(id).takeIf { library.changedAt != before }
+        }
         val nothing = JsonObject(emptyMap())
         val file = params["name"]?.jsonPrimitive?.content.orEmpty()
         return when (method) {

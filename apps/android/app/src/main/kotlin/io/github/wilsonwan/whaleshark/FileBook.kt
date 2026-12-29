@@ -2,8 +2,9 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.compose.runtime.*
 import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.SessionResult
 
-private const val HELD_BYTES = 4 * 1024 * 1024
+internal const val HELD_BYTES = 4 * 1024 * 1024
 private const val DRAWN_CHARACTERS = 5000
 
 internal fun String.prefixPoints(max: Int): String =
@@ -40,6 +41,18 @@ internal fun fileNotice(kind: ContentKind, path: String): String {
                 "svg",
             )
     return if (image) "Binary file. Images are not shown in this version." else "Binary file"
+}
+
+/** Where the text of an open file comes from, for what shows it. */
+internal interface FileReading {
+    val machine: MachineSessions
+    val loading: Boolean
+    val failure: SessionResult.Failure?
+    val visible: Boolean
+
+    fun nextPage()
+
+    fun reload()
 }
 
 internal class FileBook(val path: String, val target: Long? = null, val mark: Boolean = false) {

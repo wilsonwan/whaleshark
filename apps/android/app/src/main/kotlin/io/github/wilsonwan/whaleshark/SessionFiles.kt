@@ -97,11 +97,11 @@ private sealed interface Destination {
  * goes on [from] where it was left.
  */
 internal class SessionFiles(
-    val machine: MachineSessions,
+    override val machine: MachineSessions,
     val session: String,
     first: FilePlace? = null,
     from: FolderPlace = FolderPlace(),
-) {
+) : FileReading {
     private val epoch = machine.link.directory.cursor?.epoch
     private val actions = machine.actions
     val pictures = machine.pictures
@@ -137,10 +137,10 @@ internal class SessionFiles(
     val searching
         get() = query.isNotEmpty()
 
-    var failure by mutableStateOf<Failure?>(null)
+    override var failure by mutableStateOf<Failure?>(null)
         private set
 
-    var loading by mutableStateOf(false)
+    override var loading by mutableStateOf(false)
         private set
 
     /** The file the page was opened for, until the person opens another. */
@@ -168,7 +168,7 @@ internal class SessionFiles(
     val opensFirst
         get() = first != null && book == null
 
-    var visible by mutableStateOf(false)
+    override var visible by mutableStateOf(false)
         private set
 
     private var source: Connected? = null
@@ -378,13 +378,13 @@ internal class SessionFiles(
         read(false, FileBook(file, line, line != null))
     }
 
-    fun reload() {
+    override fun reload() {
         val current = book ?: return
         readCall.cancel()
         read(false, FileBook(current.path, line()).also { it.raw = current.raw })
     }
 
-    fun nextPage() {
+    override fun nextPage() {
         if (!loading && failure == null && book?.next != null) read(false)
     }
 

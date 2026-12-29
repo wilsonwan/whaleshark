@@ -101,7 +101,7 @@ internal fun readTable(text: CharSequence, separator: Char): FileTable {
 }
 
 @Composable
-internal fun ShownText(files: SessionFiles, book: FileBook, view: FileView) {
+internal fun ShownText(files: FileReading, book: FileBook, view: FileView) {
     val table =
         remember(book.revision) {
             if (view == FileView.Markdown) null

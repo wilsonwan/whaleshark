@@ -57,6 +57,7 @@ internal const val NOT_STARTED = "The coordinator has not started yet."
 
 internal enum class MissionTab(val label: String) {
     THREADS("Threads"),
+    FILES("Files"),
     SCHEDULED("Scheduled"),
     DECISIONS("Decisions"),
     RULES("Rules"),
@@ -103,6 +104,7 @@ internal class MissionView(
     val threads: ThreadsPlace,
     val doors: MissionDoors,
     val now: Long,
+    val files: LibraryHost? = null,
 ) {
     val id
         get() = desk.id
@@ -128,8 +130,12 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
         rememberSaveable(stateSaver = nameSaver(MissionTab.THREADS)) {
             mutableStateOf(MissionTab.THREADS)
         }
-    val tab = desk?.wantedTab ?: chosen
+    val wanted = desk?.wantedTab ?: chosen
     var choosing by rememberSaveable { mutableStateOf(false) }
+    val files = rememberLibraryTab(source, id, row, doors, now)
+    val tab = if (files == null && wanted == MissionTab.FILES) MissionTab.THREADS else wanted
+    val inFiles = tab == MissionTab.FILES
+    KeepLibrary(sessions, id, files != null && (inFiles || (row?.library?.files ?: 0) > 0))
     if (sessions != null) DisposableEffect(sessions, id) { onDispose(sessions.missions.open(id)) }
     val own = row?.let { ownChoices(source, id, it) }
     LaunchedEffect(desk, desk?.wantedTab) {
@@ -139,7 +145,7 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
     LaunchedEffect(tab, detail) { if (tab == MissionTab.DECISIONS) desk?.seen() }
     Page(
         row?.name ?: OF_PROJECT,
-        doors.back,
+        if (files == null) doors.back else files.back(inFiles, doors.back),
         Modifier.testTag("overview"),
         menu =
             if (row == null || desk == null || own == null) emptyList()
@@ -147,15 +153,20 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
                 missionMenu(row, desk, source.connected != null && !desk.busy, doors, own) {
                     choosing = true
                 },
+        actions = files?.actions(inFiles).orEmpty(),
+        search = files?.search(inFiles),
     ) {
         if (row == null || desk == null || detail == null) {
             Unread(source, desk)
             return@Page
         }
         val threads = remember(desk) { desk.threads }
-        val view = MissionView(source, sessions, desk, detail, row, threads, doors, now)
+        val view =
+            MissionView(source, sessions, desk, detail, row, threads, doors, now, files?.host)
         val archived = row.archivedAt != null
-        val list = if (tab == MissionTab.THREADS) threads.list else rememberLazyListState()
+        val ownList = if (inFiles) files?.trail?.list else threads.list
+        val list =
+            ownList.takeIf { inFiles || tab == MissionTab.THREADS } ?: rememberLazyListState()
         val sections =
             remember(detail, source.directory) {
                 missionThreads(detail, source.directory).sections()
@@ -178,18 +189,26 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
             changes.failure?.let { item("failed") { Problem(it.text, changes::dismissFailure) } }
             if (row.session == null && !archived)
                 item("not-started") { Box(missionSide) { QuietWords(NOT_STARTED) } }
-            item("tabs") { Tabs(row, tab) { chosen = it } }
+            item("tabs") {
+                Tabs(row, tab) {
+                    if (it != tab) files?.trail?.closeSearch()
+                    chosen = it
+                }
+            }
             when (tab) {
                 MissionTab.THREADS -> {
                     detail.mission.reached?.let { item("reached") { Reached(view, it) } }
                     threads(view, shown)
                 }
+                MissionTab.FILES -> files?.let { library(it) }
                 MissionTab.SCHEDULED -> scheduled?.let { scheduled(view, it) }
                 MissionTab.DECISIONS -> decisions(view)
                 MissionTab.RULES -> rules(view)
             }
         }
+        if (inFiles && files != null) LibraryPlus(files, doors.change)
     }
+    if (files != null) LibrarySheets(files.host)
     if (choosing && row != null && desk != null)
         NoticesSheet(
             row.notify,
@@ -326,7 +345,7 @@ internal fun Goal(view: MissionView) {
 }
 
 @Composable
-private fun ProgressBar(share: Float) {
+internal fun ProgressBar(share: Float) {
     val done = LocalWhalesharkColors.current[ColorTokens.statusDone]
     Box(
         Modifier.fillMaxWidth()
@@ -352,6 +371,7 @@ private fun Tabs(row: EntityData.Mission, current: MissionTab, choose: (MissionT
             .padding(horizontal = 12.dp)
     ) {
         for (tab in MissionTab.entries) {
+            if (tab == MissionTab.FILES && row.library == null) continue
             val (count, color) =
                 when (tab) {
                     MissionTab.THREADS -> row.needsYou to colors[ColorTokens.statusApprBadgeFg]

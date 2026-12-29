@@ -208,6 +208,7 @@ open class WhalesharkApp : Application() {
     private val places = KeptPlaces(scope, this)
     private val folds = KeptFolds(scope, this)
     private val chatCards = KeptCards(scope, this)
+    private val adding = KeptAdding(scope, this)
     private val proofSound = ProofSound(scope, this)
     internal lateinit var proofVideos: ProofVideos
         private set
@@ -246,6 +247,7 @@ open class WhalesharkApp : Application() {
             )
             .also { sessions ->
                 sessions.browsers = browsers
+                sessions.library.kept = adding
                 sessions.costly = getSystemService(ConnectivityManager::class.java).costly()
                 sessions.gitHub.keepOpen = { signInHold.keep(connection) }
                 sessions.setups.keepOpen = { signInHold.keep(connection) }
@@ -296,6 +298,7 @@ open class WhalesharkApp : Application() {
         scope.launch { places.load() }
         scope.launch { folds.load() }
         scope.launch { chatCards.load() }
+        scope.launch { adding.load() }
         scope.launch { proofSound.load() }
         reading = ReadingSettings(scope, this, shared = shared)
         voice = VoiceSettings(scope, this, shared = shared)
@@ -323,6 +326,7 @@ open class WhalesharkApp : Application() {
                     places.forget(machine)
                     folds.forget(machine)
                     chatCards.forget(machine)
+                    adding.forget(machine)
                 },
                 voice::rename,
                 added,

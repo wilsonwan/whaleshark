@@ -662,12 +662,13 @@ class FakeMachine(
         uploads.run(connection) {
             upload.progress(0)
             val number = ++transfer
-            val request = uploadAttachment(upload.name, upload.size, number)
+            val request = uploadAttachment(upload.name, upload.size, number, asFile = upload.asFile)
             var file = ByteArray(0)
             upload.withSource { source ->
                 upload.stream(source, number) { frame, _ -> file += frame.drop(FRAME_HEAD_BYTES) }
             }
             uploaded += file
+            missions.uploaded["upload-$number"] = file
             callOn(connection, request.method.name, request.params)
         }
 
@@ -1108,10 +1109,18 @@ class FakeMachine(
         }
         if (call.method.startsWith("missions.")) {
             val (result, changed) =
-                missions.respond(call.method, params) ?: return refused("not_found")
+                try {
+                    missions.respond(call.method, params) ?: return refused("not_found")
+                } catch (e: ScriptedLibrary.Refused) {
+                    return Reply.Failure(call.id, ReplyError(e.code, e.message.orEmpty()))
+                }
             if (changed != null) change(changed)
             return ok(result)
         }
+        if (call.method == "media.read")
+            missions.media(params)?.let {
+                return ok(it)
+            }
         when (call.method) {
             "ping" -> return ok()
             "dictation.subscribe" -> return ok(dictation.state)

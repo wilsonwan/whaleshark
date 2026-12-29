@@ -243,12 +243,13 @@ class SessionActions(
         name: String,
         size: Long,
         open: () -> InputStream,
+        asFile: Boolean = false,
         progress: (Long) -> Unit,
     ): SessionResult<Attachment> =
         withContext(dispatcher) {
             if (client.online !== connection) return@withContext client.disconnected()
             try {
-                client.upload(connection, Upload(name, size, open, progress))
+                client.upload(connection, Upload(name, size, open, asFile, progress))
             } catch (e: UploadRefused) {
                 e.failure
             } catch (e: CancellationException) {

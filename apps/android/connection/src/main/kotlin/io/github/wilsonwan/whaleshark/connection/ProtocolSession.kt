@@ -500,7 +500,13 @@ internal class ProtocolSession(
         val transfer = transfers.incrementAndGet()
         if (transfer > ProtocolLimits.MAX_UPLOAD_TRANSFER)
             throw CallException(CallFailure.TooManyWaiting)
-        val call = uploadAttachment(upload.name, upload.size, transfer.toInt())
+        val call =
+            uploadAttachment(
+                upload.name,
+                upload.size,
+                transfer.toInt(),
+                asFile = upload.asFile,
+            )
         coroutineScope {
             val ended =
                 launch(start = CoroutineStart.UNDISPATCHED) {
