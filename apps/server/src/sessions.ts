@@ -94,6 +94,7 @@ import type {
   AgentAdapter,
   BackgroundWork,
   ModelSwitch,
+  RestartContext,
 } from "./adapter.ts";
 import {
   backgroundLimitMs,
@@ -4638,14 +4639,20 @@ export class Sessions implements ToolSessions {
     return this.#lastTurn(id, (message) => this.#options.aside?.(id, message));
   }
 
-  #restartContext(id: string, prompt: string, message: CutMessage): number {
+  #restartContext(
+    id: string,
+    prompt: string,
+    message: CutMessage,
+    history?: string,
+  ): RestartContext {
     const seqs = message.combined ? this.#cutOff.missed(id) : [];
     if (!seqs.length && message.seq !== undefined) seqs.push(message.seq);
     const sent = this.#store.messagesAt(id, seqs);
     const words = sent.length
       ? sent.reduce((total, item) => total + characters(item.text), 0)
       : characters(message.text);
-    return characters(prompt) - words;
+    const handover = history ? characters(history) : 0;
+    return { handover, notes: characters(prompt) - words - handover };
   }
 
   #lastTurn(id: string, asideOf?: (message: SentWords) => string | undefined) {
@@ -6255,8 +6262,9 @@ export class Sessions implements ToolSessions {
         if (person && aside !== undefined) prompt = aside + "\n\n" + prompt;
         if (turn.missed) prompt = turn.missed.text + "\n\n" + prompt;
         const { pendingHandover, id, agent } = live.record;
+        let handover: string | undefined;
         if (pendingHandover !== undefined) {
-          const handover = this.#store.handover(id, pendingHandover, agent);
+          handover = this.#store.handover(id, pendingHandover, agent);
           if (!handover) throw new Error("Whaleshark could not read the handover for this agent.");
           prompt = handover + "\n\n" + prompt;
           turn.handover = pendingHandover;
@@ -6281,7 +6289,7 @@ export class Sessions implements ToolSessions {
         const files = this.#handed([...attachments, ...joined.flatMap((one) => one.attachments)]);
         const replay = input.left?.byPerson ? input.left.message : undefined;
         const messageStart = prompt.length - (replay?.text ?? message).length;
-        const context = replay && this.#restartContext(id, prompt, replay);
+        const context = replay && this.#restartContext(id, prompt, replay, handover);
         const taker = opened;
         await turn.record.step("send_message", async () =>
           taker.startTurn(togetherText(prompt, joined), files, messageStart, context),
@@ -6409,7 +6417,7 @@ export class Sessions implements ToolSessions {
           return this.#settle(
             live,
             { kind: "failed", error, limit },
-            event.unavailableSkill ? turn.queuedMessage : undefined,
+            event.unavailableSkill && !turn.begun ? turn.queuedMessage : undefined,
           );
         }
         return this.#settle(live, {

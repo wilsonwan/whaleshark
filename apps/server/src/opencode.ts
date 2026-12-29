@@ -37,6 +37,7 @@ import type {
   AgentAdapter,
   ModeSwitch,
   ModelSwitch,
+  RestartContext,
 } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import { checkFolder, type ProcessExit } from "./agent-process.ts";
@@ -755,7 +756,7 @@ export class OpenCodeSession {
   async startTurn(
     text: string | undefined,
     attachments: readonly AdapterAttachment[] = [],
-    restartContext = 0,
+    restartContext?: RestartContext,
   ): Promise<void> {
     if (this.#closed) throw new Error(lostTouch);
     this.#late = 0;
@@ -1447,7 +1448,7 @@ class OpenCodeAdapterSession implements AdapterSession {
     text: string,
     attachments: readonly AdapterAttachment[],
     _messageStart = 0,
-    restartContext = 0,
+    restartContext?: RestartContext,
   ) {
     return this.#start(text, attachments, restartContext);
   }
@@ -1457,7 +1458,7 @@ class OpenCodeAdapterSession implements AdapterSession {
   async #start(
     text: string | undefined,
     attachments: readonly AdapterAttachment[],
-    restartContext = 0,
+    restartContext?: RestartContext,
   ): Promise<void> {
     if (this.#closing) throw new Error(lostTouch);
     if (!this.#connection) {

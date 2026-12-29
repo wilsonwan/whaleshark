@@ -111,7 +111,7 @@ test.each(["single", "combined"])("a full %s message fits on restart", async (ki
   const join = kind === "combined" ? `\n\n${togetherNote}\n\nA\n\n` : "A";
   const words = "🐋".repeat(maxMessageLength - 4) + join + "End";
   const text = cutOffPrompt(cut, words);
-  const context = text.length - words.length + join.length - 1;
+  const context = { handover: 0, notes: text.length - words.length + join.length - 1 };
   const pi = (prompt: string) => piInput("id", "prompt", prompt, [], false, context);
   const open = (prompt: string) => openCodeInput("id", prompt, [], undefined, false, context);
   const acp = (prompt: string) =>
@@ -124,7 +124,12 @@ test.each(["single", "combined"])("a full %s message fits on restart", async (ki
   await expect(acp(text + "!")).rejects.toThrow();
   expect(() => piInput("id", "prompt", text, [], false)).toThrow();
   expect(() => piInput("id", "steer", text, [], false, context)).toThrow();
-  expect(() => openCodeInput("id", text, [], undefined, false, maxHandoverLength + 1)).toThrow();
+  const tooLong = maxHandoverLength + 1;
+  for (const extra of [
+    { handover: 0, notes: tooLong },
+    { handover: tooLong, notes: 0 },
+  ])
+    expect(() => openCodeInput("id", text, [], undefined, false, extra)).toThrow();
 });
 
 test("a long message is cut so that the next one still fits beside it", () => {

@@ -19,6 +19,7 @@ import type {
   CheckOptions,
   ModeSwitch,
   ModelSwitch,
+  RestartContext,
 } from "./adapter.ts";
 import { noFacts, readId, readInitialize, readSessionId, type AgentFacts } from "./acp-answers.ts";
 import { acpLimits, headlessCommand, quotaStop } from "./acp-limits.ts";
@@ -485,7 +486,7 @@ class AcpSession implements AdapterSession {
     text: string,
     attachments: readonly AdapterAttachment[] = [],
     _messageStart = 0,
-    restartContext = 0,
+    restartContext?: RestartContext,
   ) {
     return this.#start(text, attachments, false, restartContext);
   }
@@ -499,7 +500,7 @@ class AcpSession implements AdapterSession {
     text: string,
     attachments: readonly AdapterAttachment[],
     manual: boolean,
-    restartContext = 0,
+    restartContext?: RestartContext,
   ) {
     const opening = this.#phase.type === "idle";
     if (opening) {

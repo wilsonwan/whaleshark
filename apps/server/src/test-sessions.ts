@@ -15,6 +15,7 @@ import type {
   ModeSwitch,
   SubagentStop,
   ReportedModel,
+  RestartContext,
 } from "./adapter.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import { Attachments, type AttachmentsOptions } from "./attachments/attachments.ts";
@@ -144,7 +145,7 @@ export interface Opened {
   options: AdapterOpenOptions;
   turns: string[];
   messageStarts: number[];
-  restartContext?: number;
+  restartContext?: RestartContext;
   turnAttachments: (readonly AdapterAttachment[])[];
   interrupts: number;
   answers: { key: string; answer: Answer }[];

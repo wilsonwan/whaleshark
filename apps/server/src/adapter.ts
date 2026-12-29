@@ -363,6 +363,12 @@ export function letsThrough(mode: PermissionMode): boolean {
   return mode === "ask" || mode === "accept-edits";
 }
 
+/** Code points added by the server on replay. Notes include the brief and separators between messages. */
+export interface RestartContext {
+  handover: number;
+  notes: number;
+}
+
 export interface AdapterSession {
   readonly canResume?: boolean;
   /** A session shutting down that must be replaced before another turn. */
@@ -376,14 +382,13 @@ export interface AdapterSession {
    * server calls it only when it runs no turn, though the agent may have begun one of its own at
    * that moment, which the adapter then makes part of this turn. It calls it with attachments only of the kinds the adapter's
    * capabilities have. For both startTurn and steer, messageStart is the string index after any
-   * context prepended by the server. It defaults to zero. On replay, restartContext counts the
-   * code points added by the server, including notes between messages sent together.
+   * context prepended by the server. It defaults to zero.
    */
   startTurn(
     text: string,
     attachments: readonly AdapterAttachment[],
     messageStart?: number,
-    restartContext?: number,
+    restartContext?: RestartContext,
   ): void | Promise<void>;
   /**
    * For adapters that return from startTurn before the agent confirms it. Calls started once on

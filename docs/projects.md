@@ -694,19 +694,21 @@ suggestion that you changed** if you changed its task. Press the line to read th
 
 ### When the coordinator does not answer
 
-When the coordinator works and has given no sign for five minutes, a line stands above the message box
-of its chat: "No sign of the coordinator since 14:05." While it runs a command or uses another tool,
-which can take long, the line comes after 30 minutes. It does not come while the coordinator waits for
-you. It goes away by itself with the next sign.
+After five minutes of work without a sign, the chat says "No sign of the coordinator since 14:05."
+The line sits above the message box and shows the last time the coordinator reported activity.
+While it runs a command, uses another tool or compacts the conversation, the wait is 30 minutes.
+Time spent waiting for you does not count. The next sign clears the line.
 
 Press **Restart** in that line to start the coordinator again. It is back in a few seconds and still
 knows the whole conversation.
 
-- **Cut off** is what it does at that moment, such as an answer or a command. The chat says "Cut off by
-  the restart", and the coordinator then goes on with it. Your last message is answered, and you need
-  not write it again. If the coordinator was at rest, it stays at rest.
-- **Threads** work on. A restart does not touch them.
-- **A question** that the coordinator has open closes. It asks again if it still needs the answer.
+- The chat marks the interrupted turn **Cut off by the restart**. The coordinator's commands and
+  subagents stop. It gets a reminder to check what it has already done before it goes on. You do
+  not have to write your message again. An interrupted compaction stays stopped.
+- If there is no turn to resume, the coordinator takes the next queued message or reads waiting
+  reports from threads. If neither is waiting, it stays at rest.
+- **Threads** keep working. Their questions and the project's requests stay open. A question from
+  the interrupted turn closes, and the coordinator can ask again if it still needs the answer.
 
 If the restart fails, the line says why, and **Try again** stands in it.
 

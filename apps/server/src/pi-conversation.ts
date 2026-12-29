@@ -6,6 +6,7 @@ import type {
   AdapterOpenOptions,
   ModelSwitch,
   ReportedTurnEnd,
+  RestartContext,
 } from "./adapter.ts";
 import { PiDialogs } from "./pi-dialogs.ts";
 import { thinkingLevelIdSchema, type Answer } from "@whaleshark/protocol";
@@ -159,7 +160,11 @@ export class PiConversation {
     this.#start(undefined, []);
   }
 
-  start(text: string, attachments: readonly AdapterAttachment[] = [], restartContext = 0) {
+  start(
+    text: string,
+    attachments: readonly AdapterAttachment[] = [],
+    restartContext?: RestartContext,
+  ) {
     this.#start(text, attachments, restartContext);
   }
 
@@ -170,7 +175,11 @@ export class PiConversation {
     else active.onStarted = started;
   }
 
-  #start(text: string | undefined, attachments: readonly AdapterAttachment[], restartContext = 0) {
+  #start(
+    text: string | undefined,
+    attachments: readonly AdapterAttachment[],
+    restartContext?: RestartContext,
+  ) {
     if (this.#closed) throw new Error(unanswered);
     this.#logLate();
     const active: Active = {

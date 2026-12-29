@@ -1,9 +1,14 @@
 import { expect, test, vi } from "vite-plus/test";
-import { maxMessageLength, runningBackground } from "@whaleshark/protocol";
+import { maxHandoverLength, maxMessageLength, runningBackground } from "@whaleshark/protocol";
+import { acpInput } from "../acp-input.ts";
 import type { AdapterEvent } from "../adapter.ts";
 import { goOnAfterMs, restartedNotice } from "../cut-off.ts";
 import { refuseWhenFull } from "../full-disk.ts";
+import { openCodeInput } from "../opencode-input.ts";
+import { piInput } from "../pi-input.ts";
 import { stopTimeoutMs } from "../sessions.ts";
+import { conversationHooks } from "../test-acp-hooks.ts";
+import { characters } from "../tools/catalogue.ts";
 import { silentAfterMs } from "./silence.ts";
 import { MissionStore, newId } from "./store.ts";
 import { togetherNote } from "./together.ts";
@@ -179,7 +184,10 @@ test("a restart without a reference keeps the last word of the longest message",
   expect(prompt).toContain(cutWords);
   expect(prompt.endsWith(text)).toBe(true);
   expect(h.agentOf(chief).messageStarts[0]).toBe(prompt.length - text.length);
-  expect(h.agentOf(chief).restartContext).toBe(prompt.length - maxMessageLength);
+  expect(h.agentOf(chief).restartContext).toEqual({
+    handover: 0,
+    notes: prompt.length - maxMessageLength,
+  });
 });
 
 test("the restart explanation leaves room for every joined message at the limit", async () => {
@@ -190,8 +198,57 @@ test("the restart explanation leaves room for every joined message at the limit"
   expect(prompt).toContain(cutWords);
   expect(prompt.endsWith(both)).toBe(true);
   expect(h.agentOf(chief).messageStarts[0]).toBe(prompt.length - both.length);
-  expect(h.agentOf(chief).restartContext).toBe(prompt.length - maxMessageLength);
+  expect(h.agentOf(chief).restartContext).toEqual({
+    handover: 0,
+    notes: prompt.length - maxMessageLength,
+  });
 });
+
+test.each(["short", "full-length"])(
+  "a long handover leaves room for the brief and a %s unanswered message",
+  async (size) => {
+    const h = await setup();
+    const { id, chief } = await h.begin([]);
+    for (let i = 0; i < 15; i++) h.say(chief, "🐋".repeat(3900));
+    await h.end(chief);
+    await h.ask("sessions.switchAgent", { session: chief, agent: "limited" });
+    const handover = h.itemsOf(chief).findLast((item) => item.kind === "agent-switch")!.handover;
+    const text =
+      size === "short" ? "How many are left?" : "🐋".repeat(maxMessageLength - 3) + "End";
+    await h.ask("sessions.send", { session: chief, text });
+    const reply = await beginRestart(h, id);
+    h.limited.opened.at(-1)!.options.report({ type: "turn-ended", outcome: "interrupted" });
+    expect((await reply()).result).toEqual({});
+
+    const { turns, restartContext } = h.limited.opened.at(-1)!;
+    const prompt = turns[0]!;
+    const added = characters(prompt) - characters(text);
+    expect(added).toBeGreaterThan(maxHandoverLength);
+    expect(restartContext).toEqual({
+      handover: characters(handover),
+      notes: added - characters(handover),
+    });
+    expect(prompt).toContain("People can order in the new shop.");
+    expect(prompt).toContain(handover);
+    expect(prompt).toContain(cutWords);
+    expect(prompt.endsWith(text)).toBe(true);
+    expect(piInput("id", "prompt", prompt, [], false, restartContext).message).toBe(prompt);
+    expect(openCodeInput("id", prompt, [], undefined, false, restartContext).text).toBe(prompt);
+    const acp = await acpInput(
+      conversationHooks,
+      { image: false },
+      "id",
+      () => 1,
+      prompt,
+      [],
+      undefined,
+      restartContext,
+    );
+    expect(acp.prompt).toEqual([{ type: "text", text: prompt }]);
+    if (size === "full-length")
+      expect(() => piInput("id", "prompt", prompt + "!", [], false, restartContext)).toThrow();
+  },
+);
 
 test("a turn that news had begun does not go on, and the news is told once more", async () => {
   const { h, id, chief, threads } = await atWork(["Basket", "Payment"]);
@@ -620,17 +677,63 @@ test.each(["starts", "fails", "hangs"])("restart waits while a turn %s", async (
   expect(lastTurn(h, chief)).toContain("Look at the basket");
 });
 
-test("a queued message is not lost when the agent does not start again", async () => {
+async function stoppedWithQueue(text: string) {
   const { h, id, chief } = await atWork();
-  await h.ask("sessions.send", { session: chief, text: "Then the total", delivery: "queue" });
+  await h.ask("sessions.send", { session: chief, text, delivery: "queue" });
   const stopping = await h.send("sessions.stop", { session: chief });
   await h.interrupted(chief);
   await stopping();
+  return { h, id, chief };
+}
+
+test("a queued message is not lost when the agent does not start again", async () => {
+  const { h, id, chief } = await stoppedWithQueue("Then the total");
   h.agent.failures.open = new Error("The program is gone");
   expect(await h.refused("missions.restartCoordinator", { id })).toBe("agent_unavailable");
   h.agent.failures.open = undefined;
   await h.ask("missions.restartCoordinator", { id });
   expect(lastTurn(h, chief)).toContain("Then the total");
+});
+
+async function queuedSkill() {
+  const text = "/count baskets";
+  const { h, id, chief } = await stoppedWithQueue(text);
+  const agent = { ...h.agent.adapter, id: "codex" };
+  vi.spyOn(h.sessions, "adapter").mockReturnValue(agent);
+  const refuse = () =>
+    h.report(chief, {
+      type: "turn-ended",
+      outcome: "failed",
+      error: "The skill /count is unavailable.",
+      unavailableSkill: true,
+    });
+  const queue = () => h.sessions.queue({ session: chief }).entries;
+  return { h, id, chief, agent, text, refuse, queue };
+}
+
+test("retrying a queued skill refused during restart leaves no second copy in the queue", async () => {
+  const { h, id, chief, agent, text, refuse, queue } = await queuedSkill();
+  vi.spyOn(agent, "open").mockImplementationOnce(async (options) => ({
+    ...(await h.agent.adapter.open(options)),
+    whenTurnStarts: () => {},
+  }));
+  const reply = await beginRestart(h, id);
+  expect(lastTurn(h, chief)).toContain(text);
+  refuse();
+  expect((await reply()).error?.code).toBe("agent_unavailable");
+  expect(h.data(chief).state).toBe("stopped");
+  await h.ask("missions.restartCoordinator", { id });
+  expect(lastTurn(h, chief).split(text)).toHaveLength(2);
+  expect(h.messages(chief).filter((message) => message === text)).toHaveLength(1);
+  expect(queue()).toEqual([]);
+});
+
+test("outside restart a refused queued skill stays held for editing", async () => {
+  const { h, chief, text, refuse, queue } = await queuedSkill();
+  await h.ask("sessions.sendQueued", { session: chief, entry: queue()[0]!.id });
+  refuse();
+  await settle();
+  expect(queue()).toMatchObject([{ text, held: true }]);
 });
 
 test.each([
