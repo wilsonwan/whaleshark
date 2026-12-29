@@ -1,6 +1,5 @@
 package io.github.wilsonwan.whaleshark
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
@@ -11,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -19,6 +19,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -40,23 +41,22 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import io.github.wilsonwan.whaleshark.protocol.LimitState
-import io.github.wilsonwan.whaleshark.protocol.UsageFigures
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.wilsonwan.whaleshark.protocol.UsageGroup
-import io.github.wilsonwan.whaleshark.protocol.UsagePriced
-import io.github.wilsonwan.whaleshark.protocol.UsageReport
-import io.github.wilsonwan.whaleshark.protocol.UsageRow
 import io.github.wilsonwan.whaleshark.theme.ColorToken
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 import io.github.wilsonwan.whaleshark.theme.pageTitle
-import java.math.BigInteger
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import kotlin.math.roundToLong
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 internal val agentColors =
     mapOf(
@@ -85,42 +85,65 @@ private fun usageNames(): (String) -> String {
 private class MixPart(
     val label: String,
     val color: ColorToken,
-    val pick: (UsageFigures) -> BigInteger,
 )
 
 private val mix =
     listOf(
-        MixPart("Input", ColorTokens.usageInput) { it.input },
-        MixPart("Output", ColorTokens.usageOutput) { it.output },
-        MixPart("Cache read", ColorTokens.usageCacheRead) { it.cacheRead },
-        MixPart("Cache write", ColorTokens.usageCacheWrite) { it.cacheWrite },
+        MixPart("Input", ColorTokens.usageInput),
+        MixPart("Output", ColorTokens.usageOutput),
+        MixPart("Cache read", ColorTokens.usageCacheRead),
+        MixPart("Cache write", ColorTokens.usageCacheWrite),
     )
 
 @Composable
 internal fun UsageScreen(frame: Frame, state: UsageState, sources: List<UsageSource>) {
     val links = sources.map { key(it.id) { it.sessions.link.state.collectAsState().value } }
+    val outsideAnswers = sources.associate { source ->
+        source.sessions to key(source.sessions) { source.sessions.outsideAnswers() }
+    }
+    val time = rememberTimeWords()
+    val custom = LocalAgentDetails.current
+    val labels =
+        remember(custom, time) {
+            UsageLabels(
+                custom
+                    .mapNotNull { (id, detail) -> detail.name?.let { id to it.marked() } }
+                    .toMap(),
+                time.zone,
+                time.hours24,
+            )
+        }
+    val catalogues = sources.map { it.sessions.agents.cached }
+    val filterAgents by
+        produceState(usageAgents.toList(), catalogues, labels) {
+            val worker = sources.firstOrNull()?.sessions?.worker ?: Dispatchers.Default
+            value =
+                withContext(worker) {
+                    val known = catalogues.flatMap { agents -> agents.map { it.id } }
+                    (usageAgents + known).sortedBy(labels::name)
+                }
+        }
     LifecycleResumeEffect(state) { onPauseOrDispose { state.leave() } }
     LifecycleResumeEffect(
+        state,
         sources,
         links,
-        state.metric,
-        state.days,
-        state.agent,
-        state.by,
+        state.range,
         state.machine,
+        outsideAnswers,
+        state.revision,
+        labels,
     ) {
-        state.observe(sources)
+        state.observe(sources, labels = labels)
         onPauseOrDispose {}
     }
     val shown = state.shown(sources)
+    val page = state.page(shown)
+    val limits = state.metric == UsageMetric.LIMITS
+    val progress = UsageProgress(shown, page, limits, state.agent)
     val chosen = sources.filter { state.machine == null || it.id == state.machine }
-    val outside = outsideComputers(state, chosen)
-    val asking = outside.waiting()
-    val outsideAnswers = sources.map { key(it.id) { it.sessions.outsideAnswers() } }
-    LifecycleResumeEffect(state, outsideAnswers) {
-        state.observe(sources)
-        onPauseOrDispose {}
-    }
+    val outside = outsideComputers(state, chosen, outsideAnswers)
+    val asking = remember(outside) { outside.waiting() }
     var off by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var said by remember { mutableStateOf("") }
     val figures = remember { FocusRequester() }
@@ -148,11 +171,14 @@ internal fun UsageScreen(frame: Frame, state: UsageState, sources: List<UsageSou
                 }
             }
     }
-    val words = if (asking.isEmpty()) outside.countedWords(state.agent, usageNames()) else null
+    val words =
+        remember(outside, state.agent, labels) {
+            if (asking.isEmpty()) outside.countedWords(state.agent, labels::name) else null
+        }
     val counted: LazyListScope.() -> Unit = {
         if (words != null) item("usage-outside") { OutsideLine(words) { choosing = true } }
     }
-    val refresh = { state.observe(sources, refresh = true) }
+    val refresh = { state.observe(sources, refresh = true, labels = labels) }
     var pulled by remember { mutableStateOf(false) }
     LaunchedEffect(pulled, state.loading) { if (!state.loading) pulled = false }
     TabPage(
@@ -191,22 +217,33 @@ internal fun UsageScreen(frame: Frame, state: UsageState, sources: List<UsageSou
     ) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val split = maxWidth >= 600.dp
-            if (state.metric == UsageMetric.LIMITS)
-                Limits(state, shown, split, asking.isNotEmpty(), question, counted)
+            if (limits)
+                Limits(
+                    state,
+                    shown,
+                    page?.limits?.forAgent(state.agent),
+                    progress,
+                    split,
+                    asking.isNotEmpty(),
+                    question,
+                    counted,
+                )
             else if (split)
                 Row(Modifier.fillMaxSize()) {
-                    UsageList(Modifier.weight(1f), "usage-main") {
+                    UsageList(state, Modifier.weight(1f), "usage-main") {
                         question()
-                        overview(state, shown, asking.isNotEmpty())
+                        overview(state, shown, page?.summary, progress, asking.isNotEmpty())
                         counted()
                     }
-                    UsageList(Modifier.weight(1f), "usage-details") { details(state, shown, true) }
+                    UsageList(state, Modifier.weight(1f), "usage-details") {
+                        details(state, page?.summary, progress.partial, true)
+                    }
                 }
             else
-                UsageList(Modifier.fillMaxSize(), "usage-main") {
+                UsageList(state, Modifier.fillMaxSize(), "usage-main") {
                     question()
-                    overview(state, shown, asking.isNotEmpty())
-                    details(state, shown, false)
+                    overview(state, shown, page?.summary, progress, asking.isNotEmpty())
+                    details(state, page?.summary, progress.partial, false)
                     counted()
                 }
             Box(
@@ -215,7 +252,7 @@ internal fun UsageScreen(frame: Frame, state: UsageState, sources: List<UsageSou
                     contentDescription = said
                 }
             )
-            if (state.loading && !pulled)
+            if (state.loading && !pulled && progress.message == null)
                 LinearProgressIndicator(
                     Modifier.align(Alignment.TopCenter)
                         .fillMaxWidth()
@@ -225,17 +262,45 @@ internal fun UsageScreen(frame: Frame, state: UsageState, sources: List<UsageSou
                 )
         }
     }
-    if (state.filtering) UsageFilter(state, sources)
+    if (state.filtering) UsageFilter(state, sources, filterAgents)
     if (choosing && words != null) OutsideSheet(outside, chosen.size > 1) { choosing = false }
 }
 
+internal data class UsagePlace(
+    val range: UsageRange?,
+    val machine: String?,
+    val agent: String?,
+    val column: String,
+)
+
 @Composable
-private fun UsageList(modifier: Modifier, tag: String, content: LazyListScope.() -> Unit) =
-    LazyColumn(
-        modifier.testTag(tag),
-        contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp),
-        content = content,
-    )
+private fun UsageList(
+    state: UsageState,
+    modifier: Modifier,
+    tag: String,
+    content: LazyListScope.() -> Unit,
+) {
+    val place = UsagePlace(state.range, state.machine, state.agent, tag)
+    key(place) {
+        val position = remember { state.position(place) }
+        val scroll = rememberLazyListState(position?.first ?: 0, position?.second ?: 0)
+        DisposableEffect(scroll) {
+            onDispose {
+                state.rememberPosition(
+                    place,
+                    scroll.firstVisibleItemIndex,
+                    scroll.firstVisibleItemScrollOffset,
+                )
+            }
+        }
+        LazyColumn(
+            modifier.testTag(tag),
+            state = scroll,
+            contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp),
+            content = content,
+        )
+    }
+}
 
 private val sectionSide = 22.dp
 
@@ -306,41 +371,98 @@ private fun UsageShown.trouble(now: Long, time: TimeWords): String {
     return (listOf(source.name) + words).joinToString(" · ")
 }
 
+internal class UsageProgress(
+    shown: List<UsageShown>,
+    page: UsagePage?,
+    limits: Boolean,
+    agent: String?,
+) {
+    val message: String?
+    val partial: Boolean
+
+    init {
+        val several = shown.size > 1
+        val waiting = mutableListOf<String>()
+        val scanning = mutableListOf<String>()
+        val rows = mutableListOf<String>()
+        for (one in shown) {
+            if (one.connection == null || one.failure != null) continue
+            val part = page?.members?.get(one.source)
+            val name = one.source.name.marked()
+            when {
+                one.scanning || part?.scanning == true -> scanning += name
+                part == null || part.pending.any { agent == null || it == agent } -> waiting += name
+                part.moreRows -> rows += name
+                several && one.refreshing -> waiting += name
+                several && part.pending.isEmpty() && part.revision !== one.answer?.revision ->
+                    waiting += name
+            }
+        }
+        partial =
+            waiting.isNotEmpty() ||
+                scanning.isNotEmpty() ||
+                rows.isNotEmpty() ||
+                shown.any { it.troubled || it.connection == null }
+        val words = buildList {
+            if (waiting.isNotEmpty())
+                add(
+                    when {
+                        several -> "Waiting for " + waiting.joined()
+                        limits -> "Reading plan limits"
+                        else -> "Reading usage"
+                    }
+                )
+            if (scanning.isNotEmpty())
+                add(if (several) "Reading history on " + scanning.joined() else "Reading history")
+            if (rows.isNotEmpty())
+                add(if (several) "Reading breakdown on " + rows.joined() else "Reading breakdown")
+        }
+        message = if (words.isEmpty()) null else words.joinToString(" · ") + "…"
+    }
+}
+
+@Composable
+private fun ProgressLine(words: String) {
+    Small(
+        words,
+        Modifier.testTag("usage-status").semantics { liveRegion = LiveRegionMode.Polite },
+    )
+}
+
 private fun LazyListScope.status(
     state: UsageState,
     shown: List<UsageShown>,
+    progress: UsageProgress,
     empty: Boolean,
-    reading: String,
     none: String?,
+    plans: Boolean = false,
 ) {
     for (one in shown) {
         if (one.troubled) note { MessageLine(one.trouble(state.now(), rememberTimeWords())) }
         if (one.old) note { UpdateHere(one.source.sessions) }
-        if ((one.answer as? UsageAnswer.Report)?.cut == true)
+        val report = one.answer as? UsageAnswer.Report
+        if (report?.cut == true || one.failure != null && report?.report?.next != null)
             note { MessageLine("${one.source.name} · Breakdown truncated") }
-        if (!empty && one.connection == null && one.answer == null)
+        if (one.connection == null && one.answer == null && (!empty || shown.size > 1))
             note { Small("${one.source.name} · Not connected") }
-        if (!empty && one.waiting && one.scanning)
-            note { Small("${one.source.name} · Reading history…") }
     }
     val words =
         when {
+            !empty && !plans -> null
+            progress.message != null -> progress.message
             !empty -> null
-            shown.any { it.waiting && it.scanning } -> "Reading history…"
-            shown.any { it.waiting } -> reading
-            shown.any { it.answer != null } -> none
-            shown.none { it.connection != null } -> "Not connected"
+            shown.size <= 1 && shown.none { it.connection != null } -> "Not connected"
+            !progress.partial && shown.any { it.answer != null } -> none
             else -> null
         }
-    if (words != null) note { Small(words, Modifier.testTag("usage-status")) }
+    if (words != null) note { ProgressLine(words) }
 }
-
-private val List<UsageShown>.reports
-    get() = mapNotNull { it.answer as? UsageAnswer.Report }
 
 private fun LazyListScope.overview(
     state: UsageState,
     shown: List<UsageShown>,
+    summary: UsageSummary?,
+    progress: UsageProgress,
     asking: Boolean,
 ) {
     item {
@@ -353,71 +475,71 @@ private fun LazyListScope.overview(
             state.chooseDays(usageRanges[it])
         }
     }
-    val reports = shown.reports
-    val used = reports.any { it.report.totals.turns > 0 }
-    status(state, shown, !used, "Reading usage…", "No usage in this period".takeUnless { asking })
-    if (used) item { Headline(state, reports) }
+    status(state, shown, progress, summary == null, "No usage in this period".takeUnless { asking })
+    if (summary != null)
+        item("usage-headline") {
+            Headline(state, summary, progress.partial, progress.message)
+        }
 }
 
-private fun LazyListScope.details(state: UsageState, shown: List<UsageShown>, first: Boolean) {
-    val reports = shown.reports.map { it.report }
-    if (reports.none { it.totals.turns > 0 }) return
-    val total = combine(reports.map { it.totals }) ?: return
-    item { Totals(total, first) }
-    item { TokenMix(total) }
-    breakdown(state, reports)
+private fun LazyListScope.details(
+    state: UsageState,
+    summary: UsageSummary?,
+    partial: Boolean,
+    first: Boolean,
+) {
+    if (summary == null) return
+    item("usage-totals") { Totals(summary, partial, first) }
+    item("usage-mix") { TokenMix(summary) }
+    val amounts = if (state.metric == UsageMetric.TOKENS) summary.tokens else summary.cost
+    item("usage-breakdown") { Breakdown(state, summary.more) }
+    itemsIndexed(
+        amounts.rows,
+        key = { _, row -> row.key },
+        contentType = { _, _ -> "usage-row" },
+    ) { index, row ->
+        BreakdownItem(row, index)
+    }
+    item("usage-end") { Spacer(Modifier.height(16.dp)) }
 }
-
-private fun cost(value: Double) = dollars(BigInteger.valueOf((value * 1e6).roundToLong()))
-
-private fun format(value: Double, tokens: Boolean) = if (tokens) compact(value) else cost(value)
-
-private fun TimeWords.day(at: Long, hourly: Boolean): String =
-    if (hourly) clock(at)
-    else Instant.ofEpochMilli(at).atZone(zone).format(DateTimeFormatter.ofPattern("d MMM"))
 
 @Composable
-private fun Headline(state: UsageState, answers: List<UsageAnswer.Report>) {
-    val reports = answers.map { it.report }
+private fun Headline(
+    state: UsageState,
+    summary: UsageSummary,
+    partial: Boolean,
+    progress: String?,
+) {
     val tokens = state.metric == UsageMetric.TOKENS
-    val total = combine(reports.map { it.totals }) ?: return
-    val buckets = answers.maxBy { it.at }.buckets
-    val lines =
-        trends(answers, buckets, tokens).filter { (_, values) ->
-            tokens || values.any { it > 0 } || total.priced == UsagePriced.REPORTED
-        }
-    val day = state.day?.takeIf { lines.isNotEmpty() }?.let(buckets::nearest)
-    val hourly = state.days == 1
-    val time = rememberTimeWords()
-    val sessions =
-        reports.takeIf { all -> all.all { it.sessions != null } }?.sumOf { it.sessions!! }
+    val amounts = if (tokens) summary.tokens else summary.cost
+    val buckets = summary.buckets
+    val day = state.day?.takeIf { amounts.days.isNotEmpty() }?.let(buckets::nearest)
+    val selected = if (day == null) amounts.whole else amounts.days[day]
     Section(Modifier.testTag("usage-headline"), first = true) {
-        Muted(
-            headline(total, tokens) + if (day == null) "" else ", " + time.day(buckets[day], hourly)
-        )
+        val title = amounts.title + if (partial) " so far" else ""
+        Muted(title + if (day == null) "" else ", " + summary.dates[day])
         Text(
-            if (day == null) amount(total, tokens)
-            else format(lines.sumOf { it.second[day] }, tokens),
+            selected.amount,
             Modifier.testTag("usage-total"),
             style = pageTitle.copy(fontSize = 36.sp, lineHeight = 42.sp),
         )
-        if (day == null && sessions != null)
-            Muted("%,d".format(sessions) + if (sessions == 1L) " session" else " sessions")
-        if (lines.isNotEmpty()) {
-            Chart(lines, buckets, tokens, day, hourly) {
+        if (day == null && summary.sessions != null || progress != null) {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (day == null && summary.sessions != null) Muted(summary.sessions)
+                if (progress != null) ProgressLine(progress)
+            }
+        }
+        if (amounts.lines.isNotEmpty()) {
+            Chart(amounts, summary.dates, tokens, day) {
                 state.day = if (it == day) null else buckets[it]
             }
-            for ((agent, value) in agentAmounts(lines, day, tokens, usageNames())) AgentAmount(
-                agent,
-                format(value, tokens),
-            )
+            for (entry in selected.agents) key(entry.agent) { AgentAmount(entry.agent, entry.text) }
             if (day != null)
                 TextButton({ state.day = null }, Modifier.testTag("usage-whole-range")) {
                     Text("Show the whole range")
                 }
         }
-        if (reports.any { it.trend == null && it.totals.turns > 0 })
-            Small("Some connections did not report history.")
+        if (summary.missingHistory) Small("Some connections did not report history.")
     }
 }
 
@@ -444,21 +566,13 @@ private fun AgentAmount(agent: String, value: String) {
 
 @Composable
 private fun Chart(
-    lines: List<Pair<String, List<Double>>>,
-    buckets: List<Long>,
+    amounts: UsageAmounts,
+    dates: List<String>,
     tokens: Boolean,
     day: Int?,
-    hourly: Boolean,
     toggle: (Int) -> Unit,
 ) {
-    val time = rememberTimeWords()
-    val colors = lines.map { agentColor(it.first) }
-    val name = usageNames()
-    val guide = MaterialTheme.colorScheme.outlineVariant
-    val marker = MaterialTheme.colorScheme.onSurfaceVariant
-    val high = lines.maxOf { (_, values) -> values.maxOrNull() ?: 0.0 }
-    val ceiling = chartCeiling(high)
-    val size = buckets.size
+    val count = dates.size
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().height(160.dp)) {
             Column(
@@ -466,7 +580,7 @@ private fun Chart(
                 Arrangement.SpaceBetween,
                 Alignment.End,
             ) {
-                for (i in 4 downTo 0) Small(axis(ceiling * i / 4, tokens))
+                for (label in amounts.axis) Small(label)
             }
             Box(
                 Modifier.weight(1f)
@@ -476,44 +590,9 @@ private fun Chart(
                         contentDescription = if (tokens) "Tokens by agent" else "Cost by agent"
                     }
             ) {
-                Canvas(Modifier.matchParentSize().clearAndSetSemantics {}) {
-                    val step = this.size.width / size
-                    for (i in 0..4) {
-                        val y = this.size.height * i / 4
-                        drawLine(guide, Offset(0f, y), Offset(this.size.width, y), 1f)
-                    }
-                    fun x(i: Int) = (i + 0.5f) * step
-                    fun y(v: Double) = (this.size.height * (1 - v / ceiling)).toFloat()
-                    lines.forEachIndexed { n, (_, values) ->
-                        val path = Path()
-                        values.forEachIndexed { i, v ->
-                            if (i == 0) path.moveTo(x(i), y(v)) else path.lineTo(x(i), y(v))
-                        }
-                        val area =
-                            Path().apply {
-                                addPath(path)
-                                lineTo(x(values.lastIndex), this@Canvas.size.height)
-                                lineTo(x(0), this@Canvas.size.height)
-                                close()
-                            }
-                        drawPath(area, colors[n].copy(alpha = 0.08f))
-                        drawPath(path, colors[n], style = Stroke(2.dp.toPx()))
-                    }
-                    if (day != null) {
-                        drawLine(marker, Offset(x(day), 0f), Offset(x(day), this.size.height), 1.5f)
-                        lines.forEachIndexed { n, (_, values) ->
-                            drawCircle(colors[n], 4.dp.toPx(), Offset(x(day), y(values[day])))
-                        }
-                    }
-                }
+                ChartLines(Modifier.matchParentSize(), amounts, rememberUpdatedState(day))
                 Row(Modifier.matchParentSize()) {
-                    for (i in 0 until size) {
-                        val spoken =
-                            time.day(buckets[i], hourly) +
-                                ": " +
-                                lines.joinToString(", ") { (agent, values) ->
-                                    name(agent) + " " + format(values[i], tokens)
-                                }
+                    for (i in 0 until count) {
                         Box(
                             Modifier.weight(1f)
                                 .fillMaxHeight()
@@ -526,7 +605,7 @@ private fun Chart(
                                     toggle(i)
                                 }
                                 .semantics {
-                                    contentDescription = spoken
+                                    contentDescription = amounts.days[i].spoken
                                     selected = day == i
                                     role = Role.Button
                                 }
@@ -539,30 +618,81 @@ private fun Chart(
             Modifier.fillMaxWidth().padding(top = 4.dp).clearAndSetSemantics {},
             Arrangement.SpaceBetween,
         ) {
-            for (f in listOf(0.0, 0.5, 1.0)) Small(
-                time.day(buckets[((size - 1) * f).toInt()], hourly)
-            )
+            Small(dates.first())
+            Small(dates[(count - 1) / 2])
+            Small(dates.last())
         }
     }
 }
 
 @Composable
-private fun Totals(total: UsageFigures, first: Boolean) {
-    val savings = total.cacheSavingsMicros
-    val figures =
-        listOf(
-            "Cache savings" to (savings?.let(::dollars) ?: "Not reported"),
-            "Output" to compact(total.output),
-            "Uncached input" to compact(total.input + total.cacheWrite),
-            "Cached input" to compact(total.cacheRead),
-            "Total tokens processed" to compact(total.tokens),
-        )
-    Section(Modifier.testTag("usage-totals").semantics { contentDescription = "Totals" }, first) {
-        for (pair in figures.chunked(2)) Row(Modifier.fillMaxWidth()) {
+private fun ChartLines(modifier: Modifier, amounts: UsageAmounts, selection: State<Int?>) {
+    val lines = amounts.lines
+    val colors = lines.map { agentColor(it.agent) }
+    val guide = MaterialTheme.colorScheme.outlineVariant
+    val marker = MaterialTheme.colorScheme.onSurfaceVariant
+    Spacer(
+        modifier
+            .clearAndSetSemantics {}
+            .drawWithCache {
+                val step = size.width / amounts.days.size
+                val stroke = Stroke(2.dp.toPx())
+                val radius = 4.dp.toPx()
+                val fills = colors.map { it.copy(alpha = 0.08f) }
+                val x = FloatArray(amounts.days.size) { (it + 0.5f) * step }
+                val y = lines.map { line -> FloatArray(x.size) { size.height * line.heights[it] } }
+                val paths = y.map { heights ->
+                    Path().apply {
+                        moveTo(x[0], heights[0])
+                        for (i in 1 until x.size) lineTo(x[i], heights[i])
+                    }
+                }
+                val bottom = size.height
+                val areas = paths.map { path ->
+                    Path().apply {
+                        addPath(path)
+                        lineTo(x.last(), bottom)
+                        lineTo(x[0], bottom)
+                        close()
+                    }
+                }
+                onDrawBehind {
+                    for (i in 0..4) {
+                        val height = size.height * i / 4
+                        drawLine(guide, Offset(0f, height), Offset(size.width, height), 1f)
+                    }
+                    for (i in paths.indices) {
+                        drawPath(areas[i], fills[i])
+                        drawPath(paths[i], colors[i], style = stroke)
+                    }
+                    val day = selection.value
+                    if (day != null) {
+                        drawLine(marker, Offset(x[day], 0f), Offset(x[day], bottom), 1.5f)
+                        for (i in paths.indices) {
+                            drawCircle(colors[i], radius, Offset(x[day], y[i][day]))
+                        }
+                    }
+                }
+            }
+    )
+}
+
+@Composable
+private fun Totals(summary: UsageSummary, partial: Boolean, first: Boolean) {
+    Section(
+        Modifier.testTag("usage-totals").semantics {
+            contentDescription = if (partial) "Totals so far" else "Totals"
+        },
+        first,
+    ) {
+        for (pair in summary.totals) Row(Modifier.fillMaxWidth()) {
             for ((label, value) in pair) Column(
                 Modifier.weight(1f).padding(vertical = 4.dp).semantics(mergeDescendants = true) {}
             ) {
-                Muted(label)
+                Muted(
+                    if (partial && label == "Total tokens processed") "Tokens processed so far"
+                    else label
+                )
                 Text(
                     value,
                     fontWeight = FontWeight.SemiBold,
@@ -575,13 +705,9 @@ private fun Totals(total: UsageFigures, first: Boolean) {
 }
 
 @Composable
-private fun TokenMix(total: UsageFigures) {
+private fun TokenMix(summary: UsageSummary) {
     val palette = LocalWhalesharkColors.current
-    val size = total.tokens
-    val parts = mix.map {
-        if (size.signum() == 0) 0.0
-        else (it.pick(total) * BigInteger.valueOf(10_000) / size).toDouble() / 100
-    }
+    val parts = summary.mix
     val track = MaterialTheme.colorScheme.surfaceContainerHighest
     Section(Modifier.testTag("usage-mix")) {
         CardTitle("Token mix")
@@ -590,39 +716,36 @@ private fun TokenMix(total: UsageFigures) {
                 Modifier.size(104.dp).clearAndSetSemantics {},
                 contentAlignment = Alignment.Center,
             ) {
-                Canvas(Modifier.matchParentSize()) {
-                    val stroke = 14.dp.toPx()
-                    val inset = stroke / 2
-                    val arc =
-                        androidx.compose.ui.geometry.Size(
-                            this.size.width - stroke,
-                            this.size.height - stroke,
-                        )
-                    drawArc(
-                        track,
-                        0f,
-                        360f,
-                        false,
-                        Offset(inset, inset),
-                        arc,
-                        style = Stroke(stroke),
-                    )
-                    var start = -90f
-                    parts.forEachIndexed { i, part ->
-                        val sweep = (part * 3.6).toFloat()
-                        drawArc(
-                            palette[mix[i].color],
-                            start,
-                            sweep,
-                            false,
-                            Offset(inset, inset),
-                            arc,
-                            style = Stroke(stroke),
-                        )
-                        start += sweep
+                Spacer(
+                    Modifier.matchParentSize().drawWithCache {
+                        val width = 14.dp.toPx()
+                        val stroke = Stroke(width)
+                        val inset = Offset(width / 2, width / 2)
+                        val arc =
+                            androidx.compose.ui.geometry.Size(
+                                size.width - width,
+                                size.height - width,
+                            )
+                        onDrawBehind {
+                            drawArc(track, 0f, 360f, false, inset, arc, style = stroke)
+                            var start = -90f
+                            for (i in parts.indices) {
+                                val sweep = parts[i].sweep
+                                drawArc(
+                                    palette[mix[i].color],
+                                    start,
+                                    sweep,
+                                    false,
+                                    inset,
+                                    arc,
+                                    style = stroke,
+                                )
+                                start += sweep
+                            }
+                        }
                     }
-                }
-                Text(compact(size), fontWeight = FontWeight.SemiBold)
+                )
+                Text(summary.tokenCount, fontWeight = FontWeight.SemiBold)
             }
             Column(Modifier.weight(1f), Arrangement.spacedBy(6.dp)) {
                 mix.forEachIndexed { i, part ->
@@ -633,7 +756,7 @@ private fun TokenMix(total: UsageFigures) {
                     ) {
                         Box(Modifier.size(10.dp).background(palette[part.color], swatch))
                         Text(part.label, Modifier.weight(1f))
-                        Text("%.1f%%".format(parts[i]), fontWeight = FontWeight.Medium)
+                        Text(parts[i].label, fontWeight = FontWeight.Medium)
                     }
                 }
             }
@@ -641,56 +764,8 @@ private fun TokenMix(total: UsageFigures) {
     }
 }
 
-internal fun UsageRow.label() =
-    when (this) {
-        is UsageRow.Model -> model ?: "Default"
-        is UsageRow.Project -> if (removed) "$name (removed)" else name
-        is UsageRow.Session -> title.ifEmpty { "Untitled session" }
-    }
-
-private fun UsageRow.agent() =
-    when (this) {
-        is UsageRow.Model -> agent
-        is UsageRow.Session -> agent
-        is UsageRow.Project -> null
-    }
-
-private const val SHOWN_ROWS = 100
-
-private fun LazyListScope.breakdown(state: UsageState, reports: List<UsageReport>) {
-    item { Breakdown(state, reports) }
-}
-
 @Composable
-private fun Breakdown(state: UsageState, reports: List<UsageReport>) {
-    val tokens = state.metric == UsageMetric.TOKENS
-    fun size(row: UsageRow) = if (tokens) row.figures.tokens else row.figures.costMicros
-    val rows =
-        remember(reports, tokens) {
-            reports
-                .flatMap { it.rows }
-                .groupBy { row ->
-                    when (row) {
-                        is UsageRow.Model -> row.agent to row.model
-                        is UsageRow.Project -> null to row.project
-                        is UsageRow.Session -> row.agent to row.session
-                    }
-                }
-                .values
-                .map { group ->
-                    val first = group.first()
-                    if (group.size == 1) return@map first
-                    val figures = checkNotNull(combine(group.map { it.figures }))
-                    when (first) {
-                        is UsageRow.Model -> first.copy(figures = figures)
-                        is UsageRow.Project -> first.copy(figures = figures)
-                        is UsageRow.Session -> first.copy(figures = figures)
-                    }
-                }
-                .sortedByDescending(::size)
-        }
-    val most = rows.firstOrNull()?.let(::size)?.toDouble()?.coerceAtLeast(1.0) ?: 1.0
-    val agents = reports.flatMap { report -> report.trend.orEmpty().map { it.agent } }.distinct()
+private fun Breakdown(state: UsageState, more: String?) {
     var choosing by remember { mutableStateOf(false) }
     val groups = listOf("Model", "Folder", "Session")
     Section(Modifier.testTag("usage-breakdown")) {
@@ -716,36 +791,35 @@ private fun Breakdown(state: UsageState, reports: List<UsageReport>) {
                 }
             }
         }
-        rows.take(SHOWN_ROWS).forEachIndexed { index, row ->
-            val agent = row.agent() ?: agents.singleOrNull()
-            val color = agent?.let { agentColor(it) } ?: MaterialTheme.colorScheme.primary
-            val share = (size(row).toDouble() / most).toFloat().coerceIn(0f, 1f)
-            Column(
-                Modifier.fillMaxWidth()
-                    .padding(vertical = 4.dp)
-                    .testTag("usage-row-$index")
-                    .semantics(mergeDescendants = true) {},
-                Arrangement.spacedBy(6.dp),
-            ) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    Arrangement.spacedBy(8.dp),
-                    Alignment.CenterVertically,
-                ) {
-                    row.agent()?.let { AgentIcon(it, size = 18.dp) }
-                    Text(
-                        row.label(),
-                        Modifier.weight(1f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(amount(row.figures, tokens), fontWeight = FontWeight.Medium)
-                }
-                Track(share, color)
-            }
+        if (more != null) Small(more)
+    }
+}
+
+@Composable
+private fun BreakdownItem(row: BreakdownRow, index: Int) {
+    val color = row.color?.let { agentColor(it) } ?: MaterialTheme.colorScheme.primary
+    Column(
+        Modifier.fillMaxWidth()
+            .padding(horizontal = sectionSide, vertical = 8.dp)
+            .testTag("usage-row-$index")
+            .semantics(mergeDescendants = true) {},
+        Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            Arrangement.spacedBy(8.dp),
+            Alignment.CenterVertically,
+        ) {
+            row.icon?.let { AgentIcon(it, size = 18.dp) }
+            Text(
+                row.label,
+                Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(row.amount, fontWeight = FontWeight.Medium)
         }
-        if (rows.size > SHOWN_ROWS)
-            Small("Showing the first $SHOWN_ROWS of ${"%,d".format(rows.size)}")
+        Track(row.share, color)
     }
 }
 
@@ -753,64 +827,58 @@ private fun Breakdown(state: UsageState, reports: List<UsageReport>) {
 private fun Limits(
     state: UsageState,
     shown: List<UsageShown>,
+    plans: UsagePlans?,
+    progress: UsageProgress,
     split: Boolean,
     asking: Boolean,
     question: LazyListScope.() -> Unit,
     counted: LazyListScope.() -> Unit,
 ) {
-    var now = clock(if (state.account == null) 60_000 else 1000)
-    val all = shown.flatMap { one ->
-        val entries = (one.answer as? UsageAnswer.Limits)?.entries.orEmpty()
+    var now = clock(60_000)
+    for (one in shown) {
+        val windows = (one.answer as? UsageAnswer.Limits)?.windows.orEmpty()
         key(one.source.sessions) {
-            val reset = limitReset(entries.flatMap { it.limits?.windows.orEmpty() })
+            val reset = limitReset(windows)
             if (reset != null) {
                 now = maxOf(now, reset)
                 LaunchedEffect(reset) { state.refreshLimits(one.source, reset) }
             }
         }
-        entries.map {
-            Reading(one.source.id, one.source.name, it, one.current && one.failure == null)
-        }
     }
-    val readings = all.filter { state.agent == null || it.entry.agent == state.agent }
     val name = usageNames()
-    val plans = accounts(readings, name)
-    val failures = readings.filter { it.entry.state == LimitState.FAILED }
+    fun source(plan: UsagePlan) = shown.first { it.source.id == plan.plan.reading.machine }.source
     plans
-        .find { it.key == state.account }
+        ?.plans
+        ?.find { it.plan.key == state.account }
         ?.let { plan ->
-            val source = shown.first { it.source.id == plan.reading.machine }.source
-            AccountSheet(plan, now, state, source)
+            AccountSheet(plan, now, state, source(plan))
         }
-    val reading = "Reading plan limits…"
-    val unread = readings.any { it.entry.state == LimitState.WAITING }
-    UsageList(Modifier.fillMaxSize(), "usage-plans") {
+    val failures = plans?.failures.orEmpty()
+    val rows = (if (split) plans?.wide else plans?.narrow).orEmpty()
+    UsageList(state, Modifier.fillMaxSize(), "usage-plans") {
         question()
         status(
             state,
             shown,
-            plans.isEmpty(),
-            reading,
-            when {
-                unread -> reading
-                failures.isNotEmpty() || asking -> null
-                else -> "No plan limits reported"
-            },
+            progress,
+            rows.isEmpty(),
+            "No plan limits reported".takeUnless { failures.isNotEmpty() || asking },
+            plans = true,
         )
         for (failure in failures) {
             val entry = failure.entry
             val message = entry.message?.takeIf { it.isNotBlank() } ?: "Could not read plan limits."
             note { MessageLine("${failure.name} · ${name(entry.agent)} · $message") }
         }
-        val rows = if (split) plans.chunked(2) else plans.map { listOf(it) }
-        itemsIndexed(rows, { _, row -> row.joinToString { it.key } }) { index, row ->
+        itemsIndexed(rows, { _, row -> row.first().plan.key }) { index, row ->
             if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 8.dp))
             Row(Modifier.fillMaxWidth()) {
-                for (plan in row) PlanPart(
-                    plan,
+                for (part in row) PlanPart(
+                    part,
                     now,
+                    source(part),
                     Modifier.weight(1f).clickable(role = Role.Button) {
-                        state.account = plan.key
+                        state.account = part.plan.key
                     },
                 )
                 if (row.size == 1 && split) Spacer(Modifier.weight(1f))
@@ -821,7 +889,23 @@ private fun Limits(
 }
 
 @Composable
-private fun PlanPart(plan: Plan, now: Long, modifier: Modifier) {
+private fun UsagePlan.available(now: Long, source: UsageSource): List<ResetCredit> {
+    var reading by remember(this) { mutableStateOf(this) }
+    val expiry = reading.expires ?: return reading.balance
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(this, expiry, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            delay(expiry - System.currentTimeMillis())
+            val at = maxOf(expiry, System.currentTimeMillis())
+            reading = withContext(source.sessions.worker) { UsagePlan(plan, at) }
+        }
+    }
+    return if (expiry > now) reading.balance else emptyList()
+}
+
+@Composable
+private fun PlanPart(part: UsagePlan, now: Long, source: UsageSource, modifier: Modifier) {
+    val plan = part.plan
     Section(modifier.testTag("usage-plan-${plan.agent}"), first = true) {
         Row(
             Modifier.padding(bottom = 6.dp).semantics(mergeDescendants = true) {},
@@ -830,30 +914,32 @@ private fun PlanPart(plan: Plan, now: Long, modifier: Modifier) {
         ) {
             AgentIcon(plan.agent)
             Text(usageNames()(plan.agent), style = MaterialTheme.typography.titleMedium)
-            planName(plan.agent, plan.limits.plan)?.let { Muted(it) }
+            part.name?.let { Muted(it) }
             Spacer(Modifier.weight(1f))
             RowEnd()
         }
         for (window in plan.limits.windows) LimitPart(plan.agent, window, now)
-        val resets = credits(plan, now).map { it.label }
+        val resets = part.available(now, source)
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
-            Muted(plan.names.joinToString(", "), Modifier.weight(1f))
+            Muted(part.computers, Modifier.weight(1f))
             when {
                 !plan.current -> Muted("Previous reading")
-                resets.isNotEmpty() -> Muted(resets.joinToString(" · "))
+                resets.isNotEmpty() -> Muted(resets.joinToString(" · ") { it.label })
             }
         }
     }
 }
 
 @Composable
-private fun AccountSheet(plan: Plan, now: Long, state: UsageState, source: UsageSource) {
+private fun AccountSheet(part: UsagePlan, reset: Long, state: UsageState, source: UsageSource) {
+    val plan = part.plan
+    val now = maxOf(reset, remember(part) { System.currentTimeMillis() })
     val time = rememberTimeWords()
     val account =
         plan.limits.accountLabel ?: plan.limits.accountKey?.let { "account ${it.take(10)}" }
     val agent = usageNames()(plan.agent)
     val unavailable = state.unavailable(plan, source)
-    val available = credits(plan, now)
+    val available = part.available(now, source)
     var choice by
         remember(plan.reading.entry, source.sessions, unavailable) {
             mutableStateOf<ResetCredit?>(null)
@@ -863,7 +949,7 @@ private fun AccountSheet(plan: Plan, now: Long, state: UsageState, source: Usage
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
             Arrangement.spacedBy(12.dp),
         ) {
-            Text(listOfNotNull(account, plan.names.joinToString()).joinToString(" · "))
+            Text(listOfNotNull(account, part.computers).joinToString(" · "))
             for (window in plan.limits.windows) LimitPart(plan.agent, window, now, detail = time)
             HorizontalDivider()
             CardTitle("Reset credits")
@@ -914,10 +1000,8 @@ private fun AccountSheet(plan: Plan, now: Long, state: UsageState, source: Usage
 }
 
 @Composable
-private fun UsageFilter(state: UsageState, sources: List<UsageSource>) {
+private fun UsageFilter(state: UsageState, sources: List<UsageSource>, agents: List<String>) {
     val name = usageNames()
-    val names = sources.flatMap { s -> s.sessions.agents.cached.map { it.id } }
-    val agents = (usageAgents + names).distinct().sortedBy(name)
     Sheet("Show usage for", { state.filtering = false }) {
         Column(
             Modifier.weight(1f, fill = false)

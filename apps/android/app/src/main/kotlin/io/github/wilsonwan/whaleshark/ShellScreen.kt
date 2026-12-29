@@ -419,7 +419,7 @@ internal fun ShellScreen(shell: Shell) {
         fromSearch = null
         place = Place.SESSIONS
     }
-    val usage = retain { UsageState() }
+    val usage = shell.usage
     fun openLimits() {
         usage.machine = null
         usage.choose(UsageMetric.LIMITS)
@@ -680,11 +680,6 @@ internal fun ShellScreen(shell: Shell) {
         }
     }
     val dialogs = retain { ServerDialogs() }
-    LaunchedEffect(machines) {
-        machines?.let { all ->
-            usage.keepOnly(all.mapNotNull { m -> m.sessions?.let { m.entry.id to it } }.toMap())
-        }
-    }
     var identified by rememberSaveable { mutableStateOf<String?>(null) }
     val all = machines
     val app = activity?.application as? WhalesharkApp

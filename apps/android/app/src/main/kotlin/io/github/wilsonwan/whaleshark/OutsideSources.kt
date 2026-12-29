@@ -1,6 +1,10 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.runtime.*
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.OutsideUsage
 import io.github.wilsonwan.whaleshark.protocol.SettingsChange
@@ -60,8 +64,24 @@ internal class OutsideSources(private val machine: MachineSessions) {
         reading =
             machine.scope.launch {
                 val result = machine.actions.usageSources(connection)
-                if (result is SessionResult.Success) kept = result.value
+                if (result is SessionResult.Success && machine.connection === connection)
+                    kept = result.value
             }
+    }
+
+    fun stopReading() {
+        if (reading?.isActive != true) return
+        reading?.cancel()
+        reading = null
+        asked = null
+    }
+
+    fun forgetServer() {
+        stopReading()
+        kept = null
+        asked = null
+        about = null
+        given = null
     }
 
     /** Waits a moment for the answer of [connection], if it is on its way. */
@@ -104,15 +124,19 @@ internal fun ReadOutside(sessions: MachineSessions, connection: Connected?) {
     if (connection == null || USAGE_CHOICE !in connection.features) return
     val agents = sessions.agents.listed(connection)
     val off = sessions.agentPreferences.current.orEmpty().filterValues { it.off }.keys
-    LaunchedEffect(sessions, connection, agents, off) {
+    LifecycleResumeEffect(sessions, connection, agents, off) {
         val about = agents?.let { all ->
             all.map { Triple(it.id, it.displayName, it.state) } to off
         }
         sessions.outside.read(connection, about)
+        onPauseOrDispose {}
     }
-    LaunchedEffect(sessions, connection) {
-        sessions.link.events
-            .filter { it.name == "agents.setupChanged" && !readSetupChange(it.data).running }
-            .collect { sessions.outside.read(connection, fresh = true) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(sessions, connection, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            sessions.link.events
+                .filter { it.name == "agents.setupChanged" && !readSetupChange(it.data).running }
+                .collect { sessions.outside.read(connection, fresh = true) }
+        }
     }
 }

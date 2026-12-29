@@ -300,6 +300,34 @@ class UsageChoiceTest : ShellFixture() {
     }
 
     @Test
+    fun aSavedNoTakesTheVisibleAmountAwayBeforeAnyNewAnswer() = runTest {
+        val fake = computer(answers("claudecode" to true, "codex" to true, "pi" to true))
+        show("office" to fake)
+        tag("usage-total").assertTextEquals("$2.50")
+        val old = fake.hold("usage.report")
+        tap("usage-refresh")
+        settle()
+        tag("usage-total").assertTextEquals("$2.50")
+        val reduced = fake.hold("usage.report")
+        val report = fake.usage.report
+        fake.usage.report = { params ->
+            report(params).changed { put("totals", fake.usage.figures(cost = 1_000_000)) }
+        }
+        launch { fake.change(answers("claudecode" to false, "codex" to true, "pi" to true)) }
+        settle()
+        tag("usage-total").assertDoesNotExist()
+        tag("usage-status").assertTextEquals("Reading usage…")
+        old.complete(Unit)
+        settle()
+        tag("usage-total").assertDoesNotExist()
+        reduced.complete(Unit)
+        settle()
+        tag("usage-total").assertTextEquals("$1.00")
+        reach("usage-outside").assertTextContains("Not read: Claude Code.", true)
+        assertTrue(fake.saved().isEmpty())
+    }
+
+    @Test
     fun anOlderServerIsAskedNothing() = runTest {
         val fake = computer(FakeMachine.settings(), asks = false).unused()
         show("office" to fake)
@@ -312,7 +340,7 @@ class UsageChoiceTest : ShellFixture() {
     @Test
     fun theFirstNumbersWaitAMomentForTheCard() = runTest {
         val fake = computer()
-        fake.hold("usage.sources")
+        val sources = fake.hold("usage.sources")
         show("office" to fake)
         assertEquals(1, fake.params("usage.report").size)
         tag("usage-total").assertDoesNotExist()
@@ -320,6 +348,14 @@ class UsageChoiceTest : ShellFixture() {
         settle()
         tag("usage-total").assertExists()
         tag("usage-question").assertDoesNotExist()
+        sources.complete(Unit)
+        settle()
+        text("Which agents may Usage read?").assertIsDisplayed()
+        tag("usage-ask-pi").assertIsDisplayed()
+        tap("usage-ask-pi")
+        settle()
+        tag("usage-ask-pi").assertIsOff()
+        assertTrue(fake.saved().isEmpty())
     }
 
     @Config(qualifiers = "w320dp-h640dp-mdpi", fontScale = 2f)
