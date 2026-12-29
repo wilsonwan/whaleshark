@@ -396,6 +396,9 @@ Drag the line between the chat and the pane to change their widths. Double-click
 equally wide. **Make wide** gives the pane the place of the chat until you press **Show the chat** or
 Escape.
 
+When there is no room for all tabs, the others are behind **>>**, with a dot when something waits
+there.
+
 A narrow window shows either the chat or the pane. The same button changes between them.
 
 The pane is equally wide in every project. Each project keeps for itself whether its pane is open,
