@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { useAgentLooks } from "../agent-line/looks";
+import { useAgentLooks } from "../agent-line";
 import { capabilitiesOf, useCapabilities } from "../new-session/agents";
 import { useConnection, useSource, type SessionSource, type Session } from "../sessions";
 import { commandFailed, openFeed, type Feed, type FeedView } from "./feed";
