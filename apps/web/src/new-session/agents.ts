@@ -4,7 +4,7 @@ import { newSessionKey } from "./memory";
 import {
   noCapabilities,
   useConnection,
-  useSourceState,
+  useFromSource,
   type Agent,
   type AgentCapabilities,
   type SessionSource,
@@ -120,7 +120,7 @@ export function useAgentList(source: SessionSource): { list: AgentList; reload: 
 /** The agent list without the agents turned off on the source's connection, though `keep` stays. */
 export function useOfferedAgents(source: SessionSource, keep?: string) {
   const { list, reload } = useAgentList(source);
-  const preferences = useSourceState()?.settings?.agentPreferences;
+  const preferences = useFromSource((state) => state?.settings?.agentPreferences);
   const offered = useMemo(() => offeredAgents(list, preferences, keep), [list, preferences, keep]);
   return { list: offered, reload };
 }

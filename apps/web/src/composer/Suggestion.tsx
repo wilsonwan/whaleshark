@@ -2,7 +2,7 @@ import { X } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { dictationMessage } from "../dictation/display";
 import { useDictationSource } from "../dictation/source";
-import { useSource, useSourceState } from "../sessions";
+import { useSource, useFromSource } from "../sessions";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { Revealed } from "../ui/Revealed";
@@ -35,8 +35,11 @@ function Question({ offer, added }: { offer: Offer; added: (list: string) => voi
   const { heard, fixed, preferProject, pending, failure } = offer;
   const voice = useDictationSource();
   const source = useSource();
-  const project = useSourceState()?.projects.find(
-    (item) => item.id === (source.forMachine ? offer.machine + "/" + offer.project : offer.project),
+  const project = useFromSource((state) =>
+    state?.projects.find(
+      (item) =>
+        item.id === (source.forMachine ? offer.machine + "/" + offer.project : offer.project),
+    ),
   );
   const selected = preferProject ? project : undefined;
   const caseOnly =

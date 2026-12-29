@@ -1,7 +1,15 @@
 import { sessionMoveFeature } from "@whaleshark/protocol";
 import { IconButton } from "../ui/IconButton";
 import { MonitorUp, X } from "lucide-react";
-import { createContext, useContext, useEffect, useState, useRef, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  useRef,
+  type ReactNode,
+} from "react";
 import {
   draftFor,
   moveDraft,
@@ -127,14 +135,17 @@ export function MoveDialogs({ children, source }: { children: ReactNode; source:
   const [attempts, setAttempts] = useState(new Map<string, string>());
   const [choices, setChoices] = useState(new Map<string, MoveChoices>());
   const [hidden, setHidden] = useState(new Map<string, Session["move"]>());
-  function dismiss({ id, move }: Session) {
-    setAttempts((old) => {
-      const next = new Map(old);
-      next.delete(id);
-      return next;
-    });
-    if (move?.step === "failed") setHidden((old) => new Map(old).set(id, move));
-  }
+  const moves = useMemo(() => {
+    function dismiss({ id, move }: Session) {
+      setAttempts((old) => {
+        const next = new Map(old);
+        next.delete(id);
+        return next;
+      });
+      if (move?.step === "failed") setHidden((old) => new Map(old).set(id, move));
+    }
+    return { open, attempts, choices, hidden, dismiss };
+  }, [attempts, choices, hidden]);
   const starting = useRef(new Set<string>());
   useEffect(() => followMoves(source, starting.current), [source]);
   const row = target && state?.sessions.find((s) => s.id === target.id);
@@ -160,7 +171,7 @@ export function MoveDialogs({ children, source }: { children: ReactNode; source:
     });
   }
   return (
-    <Moves.Provider value={{ open, attempts, choices, hidden, dismiss }}>
+    <Moves.Provider value={moves}>
       {children}
       {target && row && state && !moving(row) && (
         <MoveDialog

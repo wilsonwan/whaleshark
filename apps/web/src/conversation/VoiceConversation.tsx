@@ -23,7 +23,8 @@ import {
   type VoiceRequest,
 } from "../read-aloud";
 import { currentView, getHistory } from "../history";
-import { agentRunning, openedSession } from "../sessions/current";
+import { isConversationDrawn } from "../sessions/conversations";
+import { agentRunning } from "../sessions/current";
 import { useSource, type SessionSource, type Session, splitId } from "../sessions";
 import { startsTurn } from "../turns";
 import { openFirstTalk, openSettings } from "../shell/overlays";
@@ -160,7 +161,7 @@ export function dictationReady(target: SpeechTarget): Ready {
 const inView = (session: string) =>
   session === beforeSession
     ? currentView(getHistory()).kind === "new"
-    : openedSession()?.session.id === session;
+    : isConversationDrawn(session);
 
 /**
   Starts a voice conversation in the session, or on the New session page for `beforeSession`, or leads to what is missing. Null when this app has no

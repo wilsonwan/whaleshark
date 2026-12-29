@@ -42,7 +42,7 @@ export function NextRequest({
     };
   }, []);
   useLayoutEffect(() => {
-    if (view.kind === "session" && opened.current === view.id) requestCard()?.focus();
+    if (view.kind === "session" && opened.current === view.id) requestCard(view.id)?.focus();
     else if (!waiting && focused.current && document.activeElement === document.body) onEmpty?.();
     if (!waiting) focused.current = false;
     opened.current = undefined;

@@ -41,7 +41,7 @@ export function watchNotifications(
   machines:
     | (Pick<MachinesStore, "get" | "subscribe"> & Partial<Pick<MachinesStore, "desktop">>)
     | null,
-  openKey: () => string | undefined,
+  isVisible: (key: string) => boolean,
   missing: () => void,
   /** Shows the guests that a notice about one or about all of them is of. */
   openGuests: (guest: string) => void = () => {},
@@ -158,9 +158,8 @@ export function watchNotifications(
   }
 
   function closeOld() {
-    const visible = focused && openKey();
     for (const [key, { request }] of shown) {
-      if (key === visible || !stillOpen(resolve(key).session, request)) {
+      if ((focused && isVisible(key)) || !stillOpen(resolve(key).session, request)) {
         forgetShown(key);
         desktop.close(key);
       }
@@ -275,7 +274,7 @@ export function watchNotifications(
     if (item.guest !== undefined) return receiveGuest(machine, item, first);
     if (item.schedule !== undefined) return receiveAutomation(machine, item.schedule, item, first);
     const key = machine + "/" + item.session;
-    const choose = () => display(item, !!focused, openKey() === key, first, notificationChoices());
+    const choose = () => display(item, !!focused, isVisible(key), first, notificationChoices());
     const choice = choose();
     if (!choice) return;
     const { source, session } = resolve(key);

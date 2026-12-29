@@ -49,6 +49,7 @@ import {
   createElement,
   useContext,
   useEffect,
+  useRef,
   useState,
   useSyncExternalStore,
   type ReactNode,
@@ -921,6 +922,35 @@ export function useSource(): SessionSource {
 export function useSourceState(): SourceState | undefined {
   const source = useSource();
   return useSyncExternalStore(source.subscribe, source.getState, source.getState);
+}
+
+/**
+ * What `select` finds in the source's state. The component draws again only when that is `same` no
+ * more, so that a change to another session leaves it alone.
+ */
+export function useFromSource<T>(
+  select: (state: SourceState | undefined) => T,
+  same: (before: T, now: T) => boolean = Object.is,
+): T {
+  const source = useSource();
+  const last = useRef<{ value: T } | null>(null);
+  const read = () => {
+    const value = select(source.getState());
+    if (!last.current || !same(last.current.value, value)) last.current = { value };
+    return last.current.value;
+  };
+  return useSyncExternalStore(source.subscribe, read, read);
+}
+
+/** Whether two lists hold the very same entries in the same order. */
+export const sameEntries = <T>(before: readonly T[], now: readonly T[]) =>
+  before.length === now.length && before.every((entry, at) => entry === now[at]);
+
+const noMachines: readonly SourceMachine[] = [];
+
+/** The rows of the computers. The list stays the same one until something in one of them changes. */
+export function useMachineRows(): readonly SourceMachine[] {
+  return useFromSource((state) => state?.machines ?? noMachines, sameEntries);
 }
 
 export function useMachineStores<T>(select: (source: SessionSource) => T | undefined) {

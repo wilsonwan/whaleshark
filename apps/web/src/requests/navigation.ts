@@ -1,6 +1,7 @@
 import { readSavedSetting } from "../saved-settings";
 import { folderOrder } from "../folder-pins";
 import { currentView, getHistory } from "../history/history";
+import { isCoordinatorChat } from "../sessions/conversations";
 import { commandSource } from "../sessions/current";
 import {
   arrangeList,
@@ -82,14 +83,24 @@ export function openNextRequest() {
   if (view.kind === "session" && view.id === target.session.id) return view.id;
 }
 
-export function requestCard() {
-  return document.querySelector<HTMLElement>("[data-request-card]");
+/** The card of what a session asks. The one in its own conversation comes before the others. */
+export function requestCard(session: string): HTMLElement | null {
+  const cards = [...document.querySelectorAll<HTMLElement>("[data-request-card]")].filter(
+    (card) => card.dataset.requestCard === session,
+  );
+  const own = cards.find(
+    (card) => card.closest<HTMLElement>("[data-conversation]")?.dataset.conversation === session,
+  );
+  return own ?? cards[0] ?? null;
 }
 
 export function focusRequestAfterPalette() {
   // Base UI redirects a non-tabbable return target to its first tabbable child.
   // Focus the card ourselves after the dialog releases it so Enter can't approve.
-  queueMicrotask(() => requestCard()?.focus());
+  queueMicrotask(() => {
+    const view = currentView(getHistory());
+    if (view.kind === "session") requestCard(view.id)?.focus();
+  });
   return null;
 }
 
@@ -102,7 +113,7 @@ export function openAfterSend({ id, mission, machine }: Session) {
     (view.kind === "mission" &&
       view.machine === machine &&
       view.id === mission?.id &&
-      !mission.part);
+      isCoordinatorChat(id));
   if (!source || !state || !here) return;
   const now = Date.now();
   const connection = source.getConnection();
@@ -135,7 +146,7 @@ export function openAfterSend({ id, mission, machine }: Session) {
       const target = liveTarget(source, row);
       if (target) {
         openSession(target.owner, target.session);
-        queueMicrotask(() => requestCard()?.focus());
+        queueMicrotask(() => requestCard(target.session.id)?.focus());
         return;
       }
     } else if (!unread && row.state === "done" && row.unread) {

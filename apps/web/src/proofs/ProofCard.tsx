@@ -2,7 +2,7 @@ import type { ProofPicture, ProofShows } from "@whaleshark/protocol";
 import { MousePointerClick, Play } from "lucide-react";
 import { useContext, useState } from "react";
 import { PicturesSession, useNear, usePicture } from "../pictures";
-import { useSourceState } from "../sessions";
+import { useFromSource } from "../sessions";
 import type { ProofItem } from "../timeline";
 import { Revealed } from "../ui/Revealed";
 import { momentText } from "../ui/TimeLine";
@@ -53,7 +53,7 @@ function Preview({
 /** What the agent built and recommends. A press opens it large. */
 export function ProofCard({ item }: { item: ProofItem }) {
   const id = useContext(PicturesSession);
-  const session = useSourceState()?.sessions.find((each) => each.id === id);
+  const session = useFromSource((state) => state?.sessions.find((each) => each.id === id));
   const [isOpen, setOpen] = useState(false);
   const { title, advice, shows, state } = item;
   if (state === "gone" || !session)

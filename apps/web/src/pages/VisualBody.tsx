@@ -3,7 +3,7 @@ import { TriangleAlert } from "lucide-react";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { plainText } from "../git/paths";
 import { inSentence, useNoticeMachine } from "../machines/name";
-import { useConnection, useSourceState, type Session } from "../sessions";
+import { useConnection, useFromSource, type Session } from "../sessions";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import type { Place, Visual, Visuals } from "./visuals";
@@ -135,7 +135,7 @@ function Room({
   place: Place;
   close?: (() => void) | undefined;
 }) {
-  const session = useSourceState()?.sessions.find((s) => s.id === visuals.session);
+  const session = useFromSource((state) => state?.sessions.find((s) => s.id === visuals.session));
   const room = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (room.current) return visuals.enter(visual, place, room.current);

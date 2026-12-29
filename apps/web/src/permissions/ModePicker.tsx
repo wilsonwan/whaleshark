@@ -5,7 +5,7 @@ import {
   type Families,
   actionState,
   useSource,
-  useSourceState,
+  useFromSource,
   type Session,
 } from "../sessions";
 import { useState } from "react";
@@ -50,7 +50,7 @@ export function useSessionMode(session: Session) {
   const [next, setNext] = useState<{ session: string; mode: PermissionMode }>();
   const offered = useKnownAgent(source, session.agent)?.modes ?? null;
 
-  const limit = ceiling(families(useSourceState()?.sessions), session.id);
+  const limit = useFromSource((state) => ceiling(families(state?.sessions), session.id));
   const mode = session.mode;
   const refusal = (next: PermissionMode) => {
     if (permissionModes.indexOf(next) <= limit) return undefined;

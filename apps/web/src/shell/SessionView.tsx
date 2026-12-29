@@ -2,7 +2,7 @@ import { useVisibleSession } from "../notifications";
 import { QuickReplies } from "../sessions";
 import { MoveStatus } from "../session-move";
 import { ConversationSchedules } from "../schedules";
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { WorktreeNotice } from "../worktrees/SessionWorktree";
 import { CopyNotice } from "../worktrees/CopyNotice";
 import { Composer, composerColumn } from "../composer";
@@ -13,6 +13,11 @@ import { useListAgentsWhenShown } from "../new-session/agents";
 import { visitedProject } from "../new-session/memory";
 import { arrivalWords, NextPill } from "../requests";
 import { useSource, ConversationProject, type Session } from "../sessions";
+import {
+  ConversationSession,
+  noteConversationUsed,
+  useDrawnConversation,
+} from "../sessions/conversations";
 import { Timeline, type TimelineHandle } from "../timeline/Timeline";
 import { SummaryPage } from "../session-summary";
 
@@ -33,8 +38,11 @@ function useRequestArrivals(session: Session) {
   return said;
 }
 
-/** `coordinates` says that it is the chat with the coordinator of a project. */
-export function SessionView({
+/**
+ * The conversation of a session. Several may be on one page, each of another session.
+ * `coordinates` says that it is the chat with the coordinator of a project.
+ */
+export const SessionView = memo(function SessionView({
   session,
   visible,
   coordinates = false,
@@ -47,6 +55,8 @@ export function SessionView({
   const { machine, id } = session;
   const key = source.forMachine ? id : machine + "/" + id;
   useVisibleSession(visible ? key : undefined);
+  useDrawnConversation({ session: id, visible, coordinates });
+  const use = () => noteConversationUsed(id);
   const devicesSession = useMemo(() => ({ machine, id }), [machine, id]);
   return (
     <ConversationProject.Provider value={session.project}>
@@ -55,13 +65,22 @@ export function SessionView({
           value={{ machine: session.machine, store: source.schedules }}
         >
           <QuickReplies key={id} session={id}>
-            <Conversation session={session} coordinates={coordinates} visible={visible} />
+            <ConversationSession.Provider value={id}>
+              <div
+                data-conversation={id}
+                className="contents"
+                onFocusCapture={use}
+                onPointerDownCapture={use}
+              >
+                <Conversation session={session} coordinates={coordinates} visible={visible} />
+              </div>
+            </ConversationSession.Provider>
           </QuickReplies>
         </ConversationSchedules.Provider>
       </DevicesSession.Provider>
     </ConversationProject.Provider>
   );
-}
+});
 
 function ChatPage({ children }: { session: Session; children: ReactNode }) {
   return (

@@ -187,13 +187,17 @@ export function WorktreeItems({ session, invoker }: { session: Session; invoker:
 }
 
 export function WorktreeNotice({ session }: { session: Session }) {
+  if (!session.worktree || session.worktree.state === "ready") return null;
+  return <LostWorktree session={session} state={session.worktree.state} />;
+}
+
+function LostWorktree({ session, state }: { session: Session; state: "missing" | "removed" }) {
   const source = useSource();
   const { disabled, reason, open } = useActions(session);
   const button = useRef<HTMLButtonElement>(null);
-  if (!session.worktree || session.worktree.state === "ready") return null;
   return (
     <div aria-live="polite" className="box-row flex flex-wrap items-center gap-2">
-      {session.worktree.state === "missing" ? (
+      {state === "missing" ? (
         <>
           <p>This session's worktree is gone.</p>
           <Button

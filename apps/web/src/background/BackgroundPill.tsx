@@ -2,17 +2,15 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { SessionPort } from "@whaleshark/protocol";
 import { useOpenAddress } from "../browser";
 import {
-  families,
   openSession,
   ready,
   sessionOn,
   useConnection,
   useSource,
-  useSourceState,
   type Outcome,
   type Session,
 } from "../sessions";
-import { openTask, showTask } from "../subagents";
+import { openTask, showTask, useDescendants } from "../subagents";
 import {
   StopSubagent,
   type SubagentItem,
@@ -217,8 +215,6 @@ function BackgroundList({
   );
 }
 
-const noChildren: readonly Session[] = [];
-
 export function useBackground(
   session: Session,
   items: readonly TimelineItem[],
@@ -226,9 +222,8 @@ export function useBackground(
   open: boolean,
   onLeave: () => void,
 ) {
-  const state = useSourceState();
   const [kept, setKept] = useState<readonly BackgroundRow[]>([]);
-  const children = families(state?.sessions).descendants.get(session.id) ?? noChildren;
+  const children = useDescendants(session);
   const tasks = useMemo(
     () => items.filter((item): item is SubagentItem => item.kind === "subagent"),
     [items],

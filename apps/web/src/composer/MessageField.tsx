@@ -26,7 +26,7 @@ import {
   ready,
   useConnection,
   useSource,
-  useSourceState,
+  useFromSource,
   type AgentCapabilities,
 } from "../sessions";
 import { IconButton } from "../ui/IconButton";
@@ -141,9 +141,10 @@ export function MessageField({
     writes.current = true;
     suggestions.start(sign);
   };
-  const sessions = useSourceState()?.sessions;
-  const project =
-    target?.project ?? sessions?.find((session) => session.id === target?.session)?.project;
+  const project = useFromSource(
+    (state) =>
+      target?.project ?? state?.sessions.find((session) => session.id === target?.session)?.project,
+  );
   const [pastedKey, setPastedKey] = useState<
     (PastedKey & { text: string; start: number; end: number }) | null
   >(null);

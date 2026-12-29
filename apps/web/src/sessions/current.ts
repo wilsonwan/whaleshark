@@ -4,6 +4,7 @@ import type { CleanupTarget } from "../worktrees/cleanup";
 import type { SessionSource } from "./data";
 import { defaultMachine } from "./default-machine";
 import type { Session } from "./model";
+import { currentConversationId } from "./conversations";
 import { agentRunning } from "./running";
 import { openRuns } from "./runs";
 
@@ -41,9 +42,26 @@ export function cleanupTarget(): CleanupTarget | null {
   return connectedForCleanup(connection) ? { source: target, connection } : null;
 }
 
-export function openedSession(): { source: SessionSource; session: Session } | null {
+interface SourcedSession {
+  source: SessionSource;
+  session: Session;
+}
+
+export function listedSession(id: string): SourcedSession | null {
+  const session = source?.getState()?.sessions.find((candidate) => candidate.id === id);
+  return source && session
+    ? { source: source.forMachine?.(session.machine) ?? source, session }
+    : null;
+}
+
+/** The session whose own page is open. */
+export function openedSession(): SourcedSession | null {
   const view = currentView(getHistory());
-  if (!source || view.kind !== "session") return null;
-  const session = source.getState()?.sessions.find((candidate) => candidate.id === view.id);
-  return session ? { source: source.forMachine?.(session.machine) ?? source, session } : null;
+  return view.kind === "session" ? listedSession(view.id) : null;
+}
+
+/** The session whose conversation a command acts on: on a project's page, the one used last. */
+export function currentConversation(): SourcedSession | null {
+  const id = currentConversationId();
+  return id === null ? null : listedSession(id);
 }

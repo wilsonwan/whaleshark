@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import {
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -77,6 +78,7 @@ import {
   type PlacedApproval,
 } from "./together";
 import { answeredAt } from "./answered";
+import { ConversationSession } from "../sessions/conversations";
 import { answeringOf, type Answering } from "./answering";
 import {
   agentWords,
@@ -1086,8 +1088,12 @@ function LoadingLine({ failure, onRetry }: { failure: string | null; onRetry: ()
   );
 }
 
-/** Moves the focus to the message box when what held it in the card goes away. */
-function useFocusAfter(session: string) {
+/**
+ * Moves the focus to the message box when what held it in the card goes away: to that of the
+ * conversation around the card, else to that of the session that asked.
+ */
+function useFocusAfter(asking: string) {
+  const session = useContext(ConversationSession) ?? asking;
   const root = useRef<HTMLElement>(null);
   const hadFocus = useRef(false);
   const shown = useRef(session);
@@ -1327,7 +1333,7 @@ export function RequestCard({
       {...focus}
       row={row}
       tabIndex={-1}
-      data-request-card=""
+      data-request-card={session.id}
       besideTitle={nextRequest}
       onKeyDown={(event) => {
         if (
