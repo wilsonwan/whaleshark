@@ -18,7 +18,7 @@ import {
 import { cx } from "../ui/classes";
 import { Input } from "../ui/Input";
 import { groupNames, groupThreads, namedLike, type ThreadGroup } from "./thread-groups";
-import { useThreadView } from "./thread-view";
+import { useThreadFolds, useThreadView } from "./thread-view";
 import { rowAttribute, ThreadRow } from "./ThreadRow";
 import { ThreadViewMenu } from "./ThreadViewMenu";
 import type { Thread } from "./threads";
@@ -28,15 +28,19 @@ const rowOf = (element: EventTarget) =>
 
 /** The threads of a project in their groups, with a field to find one and the menu of the view. */
 export function ThreadList({
+  project,
   threads,
   onOpen,
 }: {
+  /** The key under which the choices for the project are kept. */
+  project: string;
   threads: readonly Thread[];
   /** Opens the session of a thread, by its id on the computer of the project. */
   onOpen: (session: string) => void;
 }) {
   const now = useMinuteClock();
-  const { view, change, isOpen, fold } = useThreadView();
+  const { view, change } = useThreadView();
+  const { isOpen, toggle } = useThreadFolds(project);
   const [query, setQuery] = useState("");
   const searched = useDeferredValue(query);
   const isSearching = searched.trim() !== "";
@@ -172,7 +176,7 @@ export function ThreadList({
                     aria-expanded={isShown}
                     disabled={isSearching}
                     className="-mx-2 flex min-h-7 items-center gap-1.5 rounded-row px-2 text-left text-small text-muted transition-colors not-disabled:hover:bg-hover focus-visible:bg-hover"
-                    onClick={() => fold(key)}
+                    onClick={() => toggle(key)}
                   >
                     {groupNames[key]} · {group.threads.length}
                     <ChevronRight

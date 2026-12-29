@@ -392,6 +392,11 @@ export class Hub {
     this.#member.answered(session, request);
   }
 
+  /** Ends the notices about the sessions of a mission. */
+  quieted(mission: string): void {
+    this.#member.quieted(mission);
+  }
+
   #chosen(): string | null {
     return serverIdSchema.safeParse(this.#options.saved.value(setting)).data ?? null;
   }

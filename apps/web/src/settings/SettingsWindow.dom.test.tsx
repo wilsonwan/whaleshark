@@ -548,6 +548,7 @@ describe("Notifications page", () => {
       sound,
       sound,
     ]);
+    expect(screen.getByText("Also when the coordinator of a project writes")).toBeTruthy();
     expect(badge().getAttribute("aria-checked")).toBe("true");
     expect(Object.keys(localStorage).filter((key) => key.includes("notify"))).toEqual([]);
     const changed = ["Without sound", away, sound, "Off", "Off"];

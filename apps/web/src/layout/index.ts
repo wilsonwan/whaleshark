@@ -16,8 +16,11 @@ export {
   projectPaneOf,
   resetProjectPanes,
   showThreads,
+  toggleFolded,
+  toggleOpened,
   toggleProjectPane,
   uncoverChat,
+  useProjectFolds,
   useProjectPane,
   type ProjectPaneChoice,
 } from "./project-panes";

@@ -78,6 +78,7 @@ at the end of an entry does the same as pressing it.
   saves it.
 - **Icon and colour** is described below.
 - **Change the project** (S) opens the title, the goal, the folders and the limits.
+- **Notifications** is described in [Choose how much it notifies](#choose-how-much-it-notifies).
 - **Archive the project** (A) puts it away, see [When it is done](#when-it-is-done).
 
 ### Icon and colour
@@ -135,10 +136,12 @@ part with the session that works on it. The threads stand in groups, by what eac
 - **Suggested**: parts of the plan that nobody has started. The coordinator starts them.
 - **Resolved** and **Archived**: finished work, and work that was put away. Both are folded at first.
 
-Press a thread to open its session, and the name of a group to fold or open it. **Go back** from a
-session leads to where you opened it: the overview or the chat. The goal and the progress stand at the
-top of **Rules**. Once the goal is reached, **Threads** begins with how that was checked and what could
-come next.
+Press a thread to open its session, and the name of a group to fold or open it. A group that you fold
+stays folded in that project, on this phone. **Resolved** and **Archived** are folded again each time
+the app starts. **Go back** from a session leads to where you opened it: the overview or the chat.
+
+The goal and the progress stand at the top of **Rules**. Once the goal is reached, **Threads** begins
+with how that was checked and what could come next.
 
 The sessions of a project stand only inside it, not among your own sessions. Search finds them.
 
@@ -175,8 +178,9 @@ are, in this order:
 - **Resolved**: the coordinator finished it.
 - **Archived**: its session is archived.
 
-Groups without a thread are left out. Press a heading to fold or unfold a group. **Resolved** and
-**Archived** are folded at first.
+Groups without a thread are left out. Press a heading to fold or unfold a group. A group that you fold
+stays folded in that project, on this device. **Resolved** and **Archived** are folded at first, and
+again each time the app starts.
 
 The coordinator resolves a thread when nothing is left to do in it, and the thread then says "The
 coordinator resolved this thread." Its session, branch and pull request stay as they are. If the
@@ -200,19 +204,44 @@ thread open behind it.
 
 Type in **Search threads** to find one by its name. With the button beside it you can group the
 threads by date or not at all, sort them by their last activity, and leave out the resolved or
-archived ones. Your choices stay on this device and count for all projects.
+archived ones. How you group and sort the threads and what you leave out stays on this device and
+counts for all projects. Which groups are folded is kept for each project.
 
 ## When it needs you
 
-A project that needs you has an amber number in the sidebar. You get a notice when work needs your
-help or the project reaches its goal. If a subagent asks a question only you can answer, you get
-a notice right away. The coordinator can keep working on other parts while you decide.
+A project that needs you has an amber number in the sidebar. The coordinator can keep working on other
+parts while you decide.
+
+You get a notification when the coordinator writes to you, when something waits for you, and when the
+project reaches its goal. It names the project, and the thread if it is about one:
+
+- When a session asks for a permission, or a subagent asks a question that only you can answer, it
+  comes right away.
+- Other questions of a thread go to the coordinator first. You are told when it leaves one to you, or
+  when it cannot answer because it stopped or failed.
+- A thread that failed is also told once the coordinator leaves it to you.
 
 The coordinator can remove a part from the plan only after its sessions stop. You can still read
 those sessions, but you cannot restart them. Their pull request watches stop too.
 
 The coordinator cannot answer a permission for you, change your rules, or start more sessions at once
 than you allowed.
+
+### Choose how much it notifies
+
+Open the menu of the project and choose **Notifications**. On your phone the menu is in the
+**Overview**. The choice is saved at once and counts on all your devices.
+
+- **Everything**: also each time a thread ends a turn.
+- **Coordinator and what needs you**: the messages of the coordinator, and whatever waits for you.
+  Every project starts with this.
+- **Coordinator only**: its messages, and what it needs from you. Nothing about a thread.
+- **Only what needs you**: questions, permissions, failures and a reached goal, but not the messages.
+- **Nothing**: no notifications about this project.
+
+With **Coordinator only** and **Nothing**, a thread can wait for a permission or an answer without
+anyone telling you. The marks in the app still show it. A device where notifications are off in its
+settings stays quiet, whatever you choose here.
 
 ## When it is done
 

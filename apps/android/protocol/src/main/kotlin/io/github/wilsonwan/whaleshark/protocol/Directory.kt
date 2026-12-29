@@ -237,6 +237,11 @@ sealed interface EntityData {
         val createdAt: Long,
         val updatedAt: Long,
         val archivedAt: Long?,
+        /**
+         * One of [MissionNotices], or a word of a later server. Null from a server without
+         * [MISSION_NOTICES].
+         */
+        val notify: String? = null,
     ) : EntityData {
         override val kind: String
             get() = "mission"

@@ -18,6 +18,20 @@ const val MISSION_THREADS = "mission-threads"
 const val MISSION_USAGE = "mission-usage"
 const val MISSION_THREAD_EDITS = "mission-thread-edits"
 const val MISSION_THREAD_ITEMS = "mission-thread-items"
+const val MISSION_NOTICES = "mission-notices"
+
+/** How much a mission notifies. */
+enum class MissionNotices(val wire: String) {
+    ALL("all"),
+    COORDINATOR_AND_NEEDS_YOU("coordinator-and-needs-you"),
+    COORDINATOR("coordinator"),
+    NEEDS_YOU("needs-you"),
+    NOTHING("nothing"),
+}
+
+private val noticesWord = Regex("[a-z-]{1,32}")
+
+private fun Fields.notices() = optional("notify") { _, _ -> match("notify", noticesWord) }
 
 /** Every length is in Unicode code points. */
 object MissionLimits {
@@ -124,6 +138,8 @@ data class Mission(
     val createdAt: Long,
     val updatedAt: Long,
     val archivedAt: Long?,
+    /** See [EntityData.Mission.notify]. */
+    val notify: String? = null,
 )
 
 /** A state this version does not know is read as [NEXT]. */
@@ -273,6 +289,7 @@ internal fun readMissionData(f: Fields) =
         f.count("createdAt"),
         f.count("updatedAt"),
         f.nullable("archivedAt", ::readCount),
+        f.notices(),
     )
 
 internal fun readMissionThread(f: Fields): EntityData.MissionThread {
@@ -327,6 +344,7 @@ private fun readMission(f: Fields) =
         f.count("createdAt"),
         f.count("updatedAt"),
         f.nullable("archivedAt", ::readCount),
+        f.notices(),
     )
 
 private fun readPart(f: Fields): MissionPart {
@@ -479,6 +497,10 @@ object Missions {
                 plan.mode?.let { put("mode", it.wire) }
             },
         )
+
+    /** Only for a server with [MISSION_NOTICES]. */
+    fun notify(id: String, notices: MissionNotices) =
+        SessionCall(updating, call(id) { put("notify", notices.wire) })
 
     /** Sends what differs from [before], but not the coordinator, or null without a difference. */
     fun change(

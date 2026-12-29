@@ -254,12 +254,15 @@ test("a name is changed on its card", async () => {
   expect(page().queryByRole("textbox")).toBeNull();
 });
 
-test("an archived card can only come back, with the pin of before", async () => {
+test("an archived card can only be made quiet or come back, with the pin of before", async () => {
   const { user, source } = open();
   fireEvent.contextMenu(card("Old"));
   const entries = await screen.findAllByRole("menuitem");
-  expect(entries.map((entry) => entry.textContent)).toEqual(["Bring backA"]);
-  await user.click(entries[0]!);
+  expect(entries.map((entry) => entry.textContent)).toEqual([
+    "NotificationsCoordinator and what needs you",
+    "Bring backA",
+  ]);
+  await user.click(entries[1]!);
   act(() =>
     source.put({
       sessions: [session("Old", { mission: { id: "Old".padEnd(22, "_") }, pinnedAt: 1 })],
@@ -277,6 +280,28 @@ test("the dialog of a project opens from its card", async () => {
   expect((title as HTMLInputElement).value).toBe("Letters");
   await user.keyboard("{Escape}");
   await vi.waitFor(() => expect(document.activeElement).toBe(card("Letters")));
+});
+
+test("the level of notices is chosen from a card, and a failed choice closes the menu", async () => {
+  const { user, source } = open();
+  const row = () => screen.findByRole("menuitem", { name: /^Notifications/ });
+  const choose = async (name: string) => {
+    const level = await screen.findByRole("menuitemradio", { name });
+    act(() => level.focus());
+    await user.keyboard("{Enter}");
+  };
+  fireEvent.contextMenu(card("Letters"));
+  const entry = await row();
+  act(() => entry.focus());
+  await user.keyboard("{Enter}");
+  await choose("Nothing");
+  await waitFor(async () => expect((await row()).textContent).toBe("NotificationsNothing"));
+  vi.spyOn(source.missions!, "call").mockRejectedValueOnce(new Error("The disk is full."));
+  await choose("Everything");
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  expect(own("Letters").getByText("The disk is full.")).toBeTruthy();
+  fireEvent.contextMenu(card("Letters"));
+  expect((await row()).textContent).toBe("NotificationsNothing");
 });
 
 test("while a computer is away its projects can only be opened", async () => {

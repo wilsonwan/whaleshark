@@ -308,6 +308,13 @@ export class Member {
     if (this.#outbox.standing.get(subject)?.request?.id === request) this.#end(subject);
   }
 
+  quieted(mission: string): void {
+    const { directory } = this.#options;
+    for (const [subject, { session }] of this.#outbox.standing)
+      if (session && directory.get("session", session)?.data.mission?.id === mission)
+        this.#end(subject);
+  }
+
   #check(subject: string): void {
     const notice = this.#started && this.#outbox.standing.get(subject);
     if (!notice || stands(notice, this.#options.directory, this.#options.clock.now())) return;

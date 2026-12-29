@@ -1,4 +1,8 @@
-import type { MissionDecision, MissionPart } from "@whaleshark/protocol";
+import {
+  defaultMissionNotices,
+  type MissionDecision,
+  type MissionPart,
+} from "@whaleshark/protocol";
 import { createMockSource, type MockOptions } from "./app";
 import type { Session } from "../sessions";
 import { approvalRequest } from "./requests";
@@ -178,6 +182,7 @@ export function friends(now = Date.now()) {
       coordinator: { agent: "sample-ready", model: null, thinkingLevel: null },
       worker: { agent: "sample-ready", model: null, thinkingLevel: null },
       maxSessions: 4,
+      notify: defaultMissionNotices,
       rules: "- Decide by yourself and write the decision down.\n- Ask before a release.",
       state: "working",
       reached: null,

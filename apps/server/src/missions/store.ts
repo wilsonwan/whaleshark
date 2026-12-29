@@ -32,6 +32,8 @@ export interface Definition {
   rules: string;
   /** The permission mode of the coordinator, for the case that it needs a new session. */
   mode?: PermissionMode;
+  /** How much it notifies, as it was stored: absent, or a word of any version. */
+  notify?: string;
 }
 
 export interface StoredMission extends Definition {

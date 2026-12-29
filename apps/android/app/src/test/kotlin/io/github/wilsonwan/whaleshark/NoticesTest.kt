@@ -714,4 +714,150 @@ class NoticesTest {
         assertTrue(active.any { it.tag == NoticeDestination("m", "mine").tag })
         assertTrue(active.any { it.tag == NoticeDestination("computer", "s39").tag })
     }
+
+    private fun ofProject(
+        part: String?,
+        data: EntityData.Session,
+        known: Boolean = true,
+        thread: String? = "Fix the login",
+    ): DirectorySnapshot {
+        val session = snapshot("s", data.copy(mission = SessionMission("shop", part)))
+        val project = Entity("shop", 1, mission(title = "The new shop"))
+        val work = thread?.let {
+            Entity(
+                "login",
+                1,
+                EntityData.MissionThread(
+                    "shop",
+                    it,
+                    MissionThreadState.WAITING,
+                    1,
+                    "s",
+                    "",
+                    "coordinator",
+                    null,
+                    null,
+                    1,
+                ),
+            )
+        }
+        val more = listOfNotNull(project.takeIf { known }, work).associateBy { it.key }
+        return session.copy(entities = session.entities + more)
+    }
+
+    private fun tell(
+        directory: DirectorySnapshot,
+        cause: String,
+        id: String = cause,
+        to: Notices = notices,
+    ) {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val request = NoticeRequest("r", "approval").takeIf { cause == "needs-you" }
+        val notice = SessionNotice(id, "s", cause, request, 1)
+        to.show("m", null, directory, notice, NoticeDelivery.ALERT, null)
+        redacted(shown())
+    }
+
+    private fun ended(line: String?) =
+        row.copy(line = line?.let { SessionLine(SessionLineKind.ANSWER, it) })
+
+    private fun lines() =
+        active
+            .single { it.id == 3 }
+            .notification
+            .extras
+            .getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+            ?.map { it.toString() }
+
+    @Test
+    fun aNoticeOfAThreadNamesTheProjectAndTheThread() {
+        val asking = row.copy(line = SessionLine(SessionLineKind.REQUEST, "Which colour?"))
+        tell(ofProject("login", asking), "needs-you")
+        assertEquals("The new shop", title(shown()))
+        assertEquals("Fix the login: Which colour?", text())
+        assertEquals("Fix the login: Which colour?", text(Notification.EXTRA_BIG_TEXT))
+        assertEquals("private project", text(Notification.EXTRA_SUB_TEXT))
+        assertEquals(listOf("The new shop · Fix the login: Needs you: Approval"), lines())
+        val restored = Notices(app)
+        restored.reconcile("m", ofProject("login", asking))
+        assertEquals("Fix the login: Which colour?", text())
+        restored.hideTexts()
+        assertEquals("Fix the login: Needs you: Approval", text())
+
+        tell(ofProject("login", ended("No tests start")), "failed")
+        assertEquals("Fix the login: Failed: No tests start", text())
+        val again = Notices(app)
+        again.hideTexts()
+        assertEquals("Fix the login: Failed", text())
+        tell(ofProject("login", ended("It works")), "finished")
+        assertEquals("Fix the login: Finished: It works", text())
+        tell(ofProject("login", ended(null), thread = null), "failed", "2")
+        assertEquals("private title: Failed", text())
+        tell(ofProject("login", ended(null), thread = "x".repeat(100)), "failed", "3")
+        assertEquals("x".repeat(59) + "…: Failed", text())
+    }
+
+    @Test
+    fun aMessageOfTheCoordinatorIsItsFirstWords() {
+        val wrote = ofProject(null, ended("The login works."))
+        tell(wrote, "finished")
+        assertEquals("The new shop", title(shown()))
+        assertEquals("The login works.", text())
+        assertEquals(listOf("The new shop · New message"), lines())
+        Notices(app).hideTexts()
+        assertEquals("New message", text())
+        tell(ofProject(null, ended(null)), "finished", "2")
+        assertEquals("New message", text())
+        tell(wrote, "finished", "3", Notices(app, { false }))
+        assertEquals("New message", text())
+        tell(wrote, "failed", "4")
+        assertEquals("Failed: The login works.", text())
+        tell(ofProject(null, ended("The login works."), known = false), "finished", "5")
+        assertEquals("private title", title(shown()))
+        assertEquals("Finished: The login works.", text())
+    }
+
+    @Test
+    fun appLockKeepsTheProjectAndTheThreadOutOfTheNotice() {
+        val locked = Notices(app) { true }
+        for (part in listOf(null, "login")) {
+            val asking = row.copy(line = SessionLine(SessionLineKind.REQUEST, "Which colour?"))
+            tell(ofProject(part, asking), "needs-you", "1-${part?.length}", locked)
+            assertEquals("Session in private project", title(shown()))
+            assertEquals("Needs you: Approval", text())
+            tell(ofProject(part, ended("It works")), "finished", "2-${part?.length}", locked)
+            assertEquals("Session in private project", title(shown()))
+            assertEquals("Finished", text())
+            for (item in active) for (name in listOf("new shop", "login", "It works")) assertFalse(
+                item.notification.extras.toString().contains(name, true)
+            )
+        }
+    }
+
+    @Test
+    fun theHubSaysTheWordsOfAProjectAndKeepsTheFolderForTheLock() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        fun hub(to: Notices, id: String) =
+            to.showFromHub(
+                NoticeDestination("m", "s"),
+                "computer",
+                "kiln",
+                HubNotice.Standing(
+                    SessionNotice(id, "s", "needs-you", NoticeRequest("r", "approval"), 1),
+                    "The new shop",
+                    "website",
+                    "Fix the login: Which colour?",
+                ),
+                null,
+                silent = false,
+            )
+        hub(Notices(app) { true }, "1")
+        assertEquals("Session in website", title(shown()))
+        assertEquals("Needs you: Approval", text())
+        hub(notices, "needs-you")
+        assertEquals("The new shop", title(shown()))
+        assertEquals("Fix the login: Which colour?", text())
+        tell(ofProject("login", row), "needs-you")
+        assertEquals("Fix the login: Needs you: Approval", text())
+    }
 }

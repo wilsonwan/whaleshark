@@ -1,6 +1,13 @@
-import { untilWoken, type SessionEntity, type SessionState } from "@whaleshark/protocol";
+import {
+  defaultMissionNotices,
+  missionNoticeLevels,
+  untilWoken,
+  type MissionNoticeLevel,
+  type SessionEntity,
+  type SessionState,
+} from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
-import { notificationFor } from "./rules.ts";
+import { noticeLevel, notificationFor, tells, type MissionMoment } from "./rules.ts";
 
 const now = 500;
 const request = { id: "first", kind: "approval", at: 100, seq: 1 };
@@ -122,4 +129,121 @@ test("a subagent's question follows read and snooze rules", () => {
   expect(
     notificationFor(working, session("needs-you", { ...child.data, unread: false }), now),
   ).toBeUndefined();
+});
+
+const levels: [MissionMoment, Record<MissionNoticeLevel, boolean>][] = (
+  [
+    ["thread-asks", true, true, false, true, false],
+    ["thread-question", true, true, false, true, false],
+    ["thread-failed", true, true, false, true, false],
+    ["thread-ended", true, false, false, false, false],
+    ["coordinator-asks", true, true, true, true, false],
+    ["ask-blocks", true, true, true, true, false],
+    ["coordinator-failed", true, true, true, true, false],
+    ["goal-reached", true, true, true, true, false],
+    ["message", true, true, true, false, false],
+  ] as const
+).map(([moment, all, both, coordinator, needsYou, nothing]) => [
+  moment,
+  {
+    all,
+    "coordinator-and-needs-you": both,
+    coordinator,
+    "needs-you": needsYou,
+    nothing,
+  },
+]);
+
+test.each(levels)("%s is told at these levels", (moment, expected) => {
+  for (const level of missionNoticeLevels) expect(tells(level, moment)).toBe(expected[level]);
+  for (const stored of [undefined, "at-night"])
+    expect(tells(stored, moment)).toBe(expected[defaultMissionNotices]);
+});
+
+test("a level that is missing or not known works as the default", () => {
+  expect(noticeLevel(undefined)).toBe("coordinator-and-needs-you");
+  expect(noticeLevel("at-night")).toBe("coordinator-and-needs-you");
+  expect(noticeLevel("nothing")).toBe("nothing");
+});
+
+const thread = { id: "m", part: "p" };
+const coordinator = { id: "m" };
+const child = { parent: "parent" };
+const asksQuestion = { request: next };
+type Told = "always" | "threads" | "coordinator" | "ended" | "never";
+const levelsOf: Record<Told, readonly MissionNoticeLevel[]> = {
+  always: missionNoticeLevels,
+  threads: ["all", "coordinator-and-needs-you", "needs-you"],
+  coordinator: ["all", "coordinator-and-needs-you", "coordinator", "needs-you"],
+  ended: ["all"],
+  never: [],
+};
+
+test.each<[string, SessionState, Partial<Data>, Told, boolean?]>([
+  ["a session outside of missions asks", "needs-you", {}, "always"],
+  ["a session outside of missions ends", "done", {}, "always"],
+  ["a thread asks for a permission", "needs-you", { mission: thread }, "threads"],
+  ["a subagent of a thread asks", "needs-you", { mission: thread, ...child }, "threads"],
+  ["a thread asks a question", "needs-you", { mission: thread, ...asksQuestion }, "never"],
+  [
+    "a subagent asks the thread",
+    "needs-you",
+    { mission: thread, ...child, ...asksQuestion },
+    "never",
+  ],
+  [
+    "a subagent of a thread asks the person",
+    "needs-you",
+    { mission: thread, ...child, ...asksQuestion },
+    "threads",
+    true,
+  ],
+  ["a thread ends well", "done", { mission: thread }, "ended"],
+  ["a thread fails", "error", { mission: thread }, "ended"],
+  ["a thread is stopped", "stopped", { mission: thread }, "never"],
+  ["a subagent of a thread ends", "done", { mission: thread, ...child }, "never"],
+  ["a subagent of a thread fails", "error", { mission: thread, ...child }, "never"],
+  ["the coordinator asks", "needs-you", { mission: coordinator }, "coordinator"],
+  [
+    "the coordinator asks a question",
+    "needs-you",
+    { mission: coordinator, ...asksQuestion },
+    "coordinator",
+  ],
+  [
+    "a subagent of the coordinator asks",
+    "needs-you",
+    { mission: coordinator, ...child },
+    "coordinator",
+  ],
+  ["the coordinator fails", "error", { mission: coordinator }, "coordinator"],
+  [
+    "the coordinator waits for a limit",
+    "error",
+    { mission: coordinator, limitWait: { resetsAt: null } } as Partial<Data>,
+    "never",
+  ],
+  ["the coordinator ends well", "done", { mission: coordinator }, "never"],
+  ["a subagent of the coordinator fails", "error", { mission: coordinator, ...child }, "never"],
+])("%s", (_, state, changes, told, personOnly = false) => {
+  for (const level of missionNoticeLevels) {
+    const given = notificationFor(
+      working,
+      session(state, changes),
+      now,
+      undefined,
+      false,
+      () => personOnly,
+      level,
+    );
+    expect(!!given, level).toBe(levelsOf[told].includes(level));
+  }
+});
+
+test("a thread that works well again takes the notice of its failure away", () => {
+  const well = session("done", { mission: thread });
+  expect(notificationFor(working, well, now, failed, false, undefined, "needs-you")).toBe("end");
+  expect(notificationFor(working, well, now, needs, false, undefined, "needs-you")).toBe("end");
+  const goesOn = session("working", { mission: thread });
+  expect(notificationFor(session("error"), goesOn, now, failed)).toBeUndefined();
 });

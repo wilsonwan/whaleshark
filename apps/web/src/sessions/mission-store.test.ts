@@ -256,3 +256,18 @@ test("a sample project says what its threads used, and the sums agree", async ()
   expect((await read(planned.id)).threads).toMatchObject([{ id: planned.id, turns: 0 }]);
   await expect(read("x".repeat(22))).rejects.toThrow("No such project");
 });
+
+test("the titles of threads follow the directory", () => {
+  const { store } = setup();
+  store.sync(live(1));
+  const thread = (seq: number, data: object) =>
+    ({ kind: "mission-thread", id: "p", seq, data }) as Entity;
+  store.apply([thread(2, { title: "Login" })]);
+  store.apply([thread(1, { title: "Older" })]);
+  expect(store.threadTitle("p")).toBe("Login");
+  store.apply([thread(3, { removed: true })]);
+  expect(store.threadTitle("p")).toBeUndefined();
+  store.apply([thread(4, { title: "Back" })]);
+  store.apply([], true);
+  expect(store.threadTitle("p")).toBeUndefined();
+});

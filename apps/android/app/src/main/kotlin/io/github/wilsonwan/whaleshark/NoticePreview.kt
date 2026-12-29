@@ -99,8 +99,10 @@ private fun RequestDetails.Approval.wanted() =
         }
 
 /** How the session's last turn ended, or null from a server that does not say. */
-internal fun EntityData.Session.ending(words: String) =
-    line?.takeIf { it.kind == SessionLineKind.ANSWER }?.let { short("$words: ${it.text}") }
+internal fun EntityData.Session.ending(words: String?) =
+    line
+        ?.takeIf { it.kind == SessionLineKind.ANSWER }
+        ?.let { short(listOfNotNull(words, it.text).joinToString(": ")) }
 
 internal fun EntityData.Session.asked() =
     line?.takeIf { it.kind == SessionLineKind.REQUEST }?.let { short(it.text) }

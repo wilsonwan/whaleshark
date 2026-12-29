@@ -613,6 +613,128 @@ describe("an archived project", () => {
   });
 });
 
+describe("the folded groups of threads", () => {
+  const panesKey = "whaleshark.project-panes";
+  const threadsKey = "whaleshark.project-threads";
+  const garden = `local/${gardenId}`;
+  const heading = (name: RegExp) => inPane().findByRole("button", { name });
+  const isOpen = async (name: RegExp) =>
+    (await heading(name)).getAttribute("aria-expanded") === "true";
+  const idleAndResolved = async () => [await isOpen(/^Idle · /), await isOpen(/^Resolved · /)];
+  const stored = () =>
+    JSON.parse(localStorage.getItem(panesKey) ?? "{}") as Record<string, { folded?: string[] }>;
+
+  const seedsPart = "seeds".padEnd(22, "_");
+  const seeds = (state: "done" | "working") =>
+    session("seeds", { state, mission: { id: gardenId, part: seedsPart } });
+
+  /** Two projects that both have threads that are idle and resolved. */
+  function twoWithThreads() {
+    const { sample, mission } = friends();
+    const { mission: other } = friends();
+    const [done, , , idle] = mission.parts!;
+    other.parts = [
+      { ...done!, id: "bed".padEnd(22, "_"), title: "Dig a bed", session: null },
+      { ...idle!, id: seedsPart, title: "Buy seeds", session: "seeds" },
+    ];
+    Object.assign(other, { decisions: [], asks: [], files: {}, needsYou: 0 });
+    Object.assign(other.mission, { id: gardenId, title: "The garden", session: "garden" });
+    const inGarden = session("garden", { state: "done", mission: { id: gardenId } });
+    return createMockSource(
+      { ...sample, sessions: [...sample.sessions, inGarden, seeds("done")] },
+      { missions: [mission, other] },
+    );
+  }
+
+  test("count for their project, and after a restart Resolved is folded again", async () => {
+    const { user } = await open({ source: twoWithThreads() });
+    expect(await idleAndResolved()).toEqual([true, false]);
+    await user.click(await heading(/^Idle · /));
+    await user.click(await heading(/^Resolved · /));
+    expect(await idleAndResolved()).toEqual([false, true]);
+    go(gardenId);
+    expect(await idleAndResolved()).toEqual([true, false]);
+    toSession();
+    go();
+    expect(await idleAndResolved()).toEqual([false, true]);
+    expect(stored()).toEqual({ [`local/${missionId}`]: { folded: ["idle"] } });
+
+    reload();
+    await open({ source: twoWithThreads() });
+    expect(await idleAndResolved()).toEqual([false, false]);
+    go(gardenId);
+    expect(await idleAndResolved()).toEqual([true, false]);
+  });
+
+  test("a group that was folded and opened again is open after a restart", async () => {
+    const { user } = await open({ source: twoWithThreads() });
+    await user.click(await heading(/^Idle · /));
+    await user.click(await heading(/^Idle · /));
+    reload();
+    await open({ source: twoWithThreads() });
+    expect(await isOpen(/^Idle · /)).toBe(true);
+  });
+
+  test("Resolved can be folded again, and nothing is stored for it", async () => {
+    const { user } = await open({ source: twoWithThreads() });
+    await user.click(await heading(/^Resolved · /));
+    await user.click(await heading(/^Resolved · /));
+    expect(await isOpen(/^Resolved · /)).toBe(false);
+    expect(localStorage.getItem(panesKey)).toBeNull();
+  });
+
+  test("two presses before the list is drawn again both count", async () => {
+    await open({ source: twoWithThreads() });
+    const [idle, working] = [await heading(/^Idle · /), await heading(/^Working · /)];
+    act(() => {
+      idle.click();
+      working.click();
+    });
+    expect([await isOpen(/^Idle · /), await isOpen(/^Working · /)]).toEqual([false, false]);
+  });
+
+  test("a group by date stays folded in its project after a restart", async () => {
+    localStorage.setItem(threadsKey, JSON.stringify({ view: { group: "date" } }));
+    const { user } = await open({ source: twoWithThreads() });
+    const day = /^(Today|Yesterday|Last 7 days|Earlier) · /;
+    const name = (await heading(day)).textContent;
+    await user.click(await heading(day));
+    reload();
+    await open({ source: twoWithThreads() });
+    expect((await heading(day)).textContent).toBe(name);
+    expect(await isOpen(day)).toBe(false);
+    go(gardenId);
+    expect(await isOpen(day)).toBe(true);
+  });
+
+  test("a fold stays while its group is empty", async () => {
+    const { user, source } = await open({ source: twoWithThreads() });
+    go(gardenId);
+    await user.click(await heading(/^Idle · /));
+    act(() => source.put({ sessions: [seeds("working")] }));
+    expect(await isOpen(/^Working · /)).toBe(true);
+    expect(inPane().queryByRole("button", { name: /^Idle · / })).toBeNull();
+    act(() => source.put({ sessions: [seeds("done")] }));
+    expect(await isOpen(/^Idle · /)).toBe(false);
+    expect(stored()).toEqual({ [garden]: { folded: ["idle"] } });
+  });
+
+  test("what an earlier version stored for all projects folds nothing, and its view counts", async () => {
+    localStorage.setItem(
+      threadsKey,
+      JSON.stringify({ view: { sort: "active" }, open: { idle: false, resolved: true } }),
+    );
+    const { user } = await open({ source: twoWithThreads() });
+    expect(await idleAndResolved()).toEqual([true, false]);
+    go(gardenId);
+    expect(await idleAndResolved()).toEqual([true, false]);
+    await user.click(await heading(/^Idle · /));
+    await user.click(toggle("View of the threads"));
+    expect(await screen.findByRole("menuitem", { name: /^Sort by.*Last activity/ })).toBeTruthy();
+    expect(JSON.parse(localStorage.getItem(threadsKey)!)).toHaveProperty("view.sort", "active");
+  });
+});
+
 test("a new line of a thread does not draw the chat again", async () => {
   const { source } = await open();
   await screen.findByText(/^Joining works now/);

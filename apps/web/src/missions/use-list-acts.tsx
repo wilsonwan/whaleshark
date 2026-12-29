@@ -9,7 +9,7 @@ import {
 } from "react";
 import { forwarding, openMission } from "../sessions";
 import { AnchoredMenu } from "../ui/Menu";
-import { archive, markUnread, pin, rename } from "./acts";
+import { archive, chooseNotices, markUnread, pin, rename } from "./acts";
 import { ProjectItems } from "./ProjectItems";
 import { ProjectLayer, type LayerKind } from "./ProjectLayer";
 import type { ListedProject } from "./use";
@@ -120,10 +120,12 @@ export function useListActs({
   });
 
   const projectOf = (key: string | undefined) => projects.find((project) => project.key === key);
-  const run = (key: string, work: Promise<string>) => {
+  const run = (key: string, work: Promise<string>, onFailure?: () => void) => {
     setFailure(undefined);
     void work.then((text) => {
-      if (text) setFailure({ key, text });
+      if (!text) return;
+      setFailure({ key, text });
+      onFailure?.();
     });
   };
   const beginRename = (key: string) => {
@@ -185,6 +187,7 @@ export function useListActs({
   const layers = (
     <>
       <AnchoredMenu
+        wide
         open={!!shown}
         onClose={() => setMenu(undefined)}
         anchor={menu?.point ? at(menu.point) : ((menu && find(menu.key, menu.control)) ?? null)}
@@ -205,6 +208,10 @@ export function useListActs({
               rename: leaveTo(() => beginRename(shown.key)),
               look: begin("look"),
               move: begun && leaveTo(begun),
+              notices: (level) =>
+                run(shown.key, chooseNotices(shown, level), () =>
+                  setMenu((now) => (now?.key === shown.key ? undefined : now)),
+                ),
               change: begin("change"),
               archive: begin("archive"),
               bringBack: () => run(shown.key, archive(shown, false)),

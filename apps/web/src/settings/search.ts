@@ -57,7 +57,11 @@ export const settingsItems: readonly SettingsItem[] = [
   },
   { page: "notifications", name: "An agent asks for approval", terms: "alert sound trust secret" },
   { page: "notifications", name: "An agent has a question", terms: "alert sound" },
-  { page: "notifications", name: "An agent finishes", terms: "alert sound finished done" },
+  {
+    page: "notifications",
+    name: "An agent finishes",
+    terms: "alert sound finished done project coordinator",
+  },
   { page: "notifications", name: "An agent fails", terms: "alert sound failed error" },
   { page: "notifications", name: "An automation fails", terms: "alert sound failed error run" },
   {

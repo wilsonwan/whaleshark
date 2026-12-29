@@ -54,18 +54,18 @@ test("settings distinguish question from every other request and cannot unmute t
 });
 
 test("visible single-line text preserves literal markup and cuts by code point after expansion", () => {
-  expect(lines("", "Failed", "<b>&\n\u200b", "p\u2028\u2029\u202e")).toEqual({
+  expect(lines({ title: "" }, "Failed", "<b>&\n\u200b", "p\u2028\u2029\u202e")).toEqual({
     title: "New session",
     body: "Failed · <b>&\\n[U+200B] · p[U+2028][U+2029][U+202E]",
   });
   const plain = vi.spyOn(paths, "plainText");
   try {
     const long = "🐋".repeat(5000);
-    const value = lines("\t\u202e" + long, "Failed", "\u200b" + long, long);
+    const value = lines({ title: "\t\u202e" + long }, "Failed", "\u200b" + long, long);
     expect(value.title).toBe("\\t[U+202E]" + "🐋".repeat(89) + "…");
     expect(value.body).toBe("Failed · [U+200B]" + "🐋".repeat(182) + "…");
     expect(plain.mock.calls.map(([s]) => Array.from(s).length)).toEqual([101, 201, 201]);
-    expect(lines("🐋".repeat(100), "F", "m", "x".repeat(192))).toEqual({
+    expect(lines({ title: "🐋".repeat(100) }, "F", "m", "x".repeat(192))).toEqual({
       title: "🐋".repeat(100),
       body: "F · m · " + "x".repeat(192),
     });

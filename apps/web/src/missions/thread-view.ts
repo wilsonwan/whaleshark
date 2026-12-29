@@ -1,5 +1,6 @@
+import { toggleFolded, toggleOpened, useProjectFolds } from "../layout";
 import { isRecord, keptOnDevice, oneOf, yesNo } from "./kept";
-import { groupNames, type GroupKey } from "./thread-groups";
+import type { GroupKey } from "./thread-groups";
 
 export const groupings = [
   { value: "state", label: "State" },
@@ -29,21 +30,9 @@ export const defaultView: ThreadView = {
 export const isDefaultView = (view: ThreadView) =>
   (Object.keys(defaultView) as (keyof ThreadView)[]).every((key) => view[key] === defaultView[key]);
 
-type Folds = Partial<Record<GroupKey, boolean>>;
-interface Kept {
-  view: ThreadView;
-  /** The groups that the person folded or unfolded, with whether they are open. */
-  open: Folds;
-}
-
-const kept = keptOnDevice("whaleshark.project-threads", (stored): Kept => {
-  const { view, open } = isRecord(stored) ? stored : {};
+const kept = keptOnDevice("whaleshark.project-threads", (stored): { view: ThreadView } => {
+  const { view } = isRecord(stored) ? stored : {};
   const { group, sort, resolved, archived } = isRecord(view) ? view : {};
-  const folds: Folds = {};
-  for (const key of Object.keys(groupNames) as GroupKey[]) {
-    const isOpen = isRecord(open) ? open[key] : undefined;
-    if (typeof isOpen === "boolean") folds[key] = isOpen;
-  }
   return {
     view: {
       group: oneOf(groupings, group, defaultView.group),
@@ -51,21 +40,24 @@ const kept = keptOnDevice("whaleshark.project-threads", (stored): Kept => {
       resolved: yesNo(resolved, defaultView.resolved),
       archived: yesNo(archived, defaultView.archived),
     },
-    open: folds,
   };
 });
 
 const closedAtFirst: ReadonlySet<GroupKey> = new Set(["resolved", "archived"]);
 
 /** How the person looks at the threads of every project, kept on this device. */
-export function useThreadView() {
-  const { view, open } = kept.use();
-  const isOpen = (group: GroupKey) => open[group] ?? !closedAtFirst.has(group);
+export const useThreadView = () => ({
+  view: kept.use().view,
+  change: (next: Partial<ThreadView>) => kept.keep({ view: { ...kept.read().view, ...next } }),
+});
+
+/** Which groups of threads are open in one project, by its key. */
+export function useThreadFolds(project: string) {
+  const { folded, opened } = useProjectFolds(project);
   return {
-    view,
-    change: (next: Partial<ThreadView>) => kept.keep({ view: { ...kept.read().view, ...next } }),
-    isOpen,
-    fold: (group: GroupKey) =>
-      kept.keep({ open: { ...kept.read().open, [group]: !isOpen(group) } }),
+    isOpen: (group: GroupKey) =>
+      closedAtFirst.has(group) ? opened.includes(group) : !folded.includes(group),
+    toggle: (group: GroupKey) =>
+      (closedAtFirst.has(group) ? toggleOpened : toggleFolded)(project, group),
   };
 }
