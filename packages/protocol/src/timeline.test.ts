@@ -25,6 +25,26 @@ test("every example of an item parses to itself", () => {
   for (const item of itemExamples) expect(read(item)).toEqual(item);
 });
 
+describe("a notice about changed rules", () => {
+  const rules = { change: "Rb7Nd2Fg9Hk4Jm6Lp8Qs3T", added: "", removed: "- A", undone: false };
+  const notice = { kind: "notice", text: "The rules changed." };
+  const taken = (change: object) =>
+    itemContentSchema.safeParse({ ...notice, rules: { ...rules, ...change } }).success;
+
+  test("each side can be empty and has a limit", () => {
+    expect(itemContentSchema.parse({ ...notice, rules })).toEqual({ ...notice, rules });
+    expect(taken({ added: "😀".repeat(4000), removed: "" })).toBe(true);
+    expect(taken({ added: "a".repeat(4001) })).toBe(false);
+    expect(taken({ removed: undefined })).toBe(false);
+    expect(taken({ change: "last" })).toBe(false);
+    expect(taken({ undone: undefined })).toBe(false);
+  });
+
+  test("a reader takes a notice with a field that it does not know", () => {
+    expect(itemContentSchema.parse({ ...notice, later: rules })).toEqual(notice);
+  });
+});
+
 describe("unknown items", () => {
   test("each example is read as an unknown item, by its id, seq, rev and time", () => {
     expect(unknownItemExamples.length).toBeGreaterThan(0);

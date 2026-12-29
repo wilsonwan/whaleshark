@@ -26,6 +26,7 @@ import {
   missionNamesFeature,
   missionNoticesFeature,
   missionPauseFeature,
+  missionRuleChangesFeature,
   missionsFeature,
   missionThreadEditsFeature,
   missionThreadItemsFeature,
@@ -295,6 +296,7 @@ export const supportedFeatures: readonly string[] = [
   missionThreadsFeature,
   missionUsageFeature,
   missionThreadEditsFeature,
+  missionRuleChangesFeature,
   missionThreadItemsFeature,
   missionThreadNamesFeature,
   missionSuggestionsFeature,
@@ -483,6 +485,9 @@ export const androidAppName = "whaleshark-android";
  * `mission-usage`: it says what each thread of a mission used, with the method `missions.usage`.
  * `mission-thread-edits`: a person resolves a thread, opens it again or turns it down, with
  * `missions.changeThread`.
+ * `mission-rule-changes`: the coordinator changes the rules when the last message of the person asks
+ * for it. A `notice` with `rules` says so, and `missions.undoRules` takes the change back. No client
+ * has to announce it to get the notice.
  * `mission-thread-items`: the chat of a mission holds items of the kind `threads`. A client that does
  * not announce it gets a `notice` with the same words in place of each.
  * `mission-thread-names`: a name that a person gives to the session of a thread is also the title of
@@ -665,6 +670,7 @@ export const serverFeatures: readonly string[] = [
   missionThreadsFeature,
   missionUsageFeature,
   missionThreadEditsFeature,
+  missionRuleChangesFeature,
   missionThreadItemsFeature,
   missionThreadNamesFeature,
   missionSuggestionsFeature,

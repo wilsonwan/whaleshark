@@ -290,6 +290,11 @@ class ConversationTest {
                 await(hasText(move.moveWords()))
                 continue
             }
+            val rules = (item.content as? ItemContent.Notice)?.rules
+            if (rules != null) {
+                await(hasText(if (rules.undone) "Change of the rules undone" else "Rules changed"))
+                continue
+            }
             val id = item.seq.toInt()
             if (item.content is ItemContent.Agent) {
                 await(hasText(agents.getValue(id), substring = true))

@@ -115,7 +115,21 @@ class SessionExamplesTest {
             is ItemContent.Proof -> compareFields(raw, c)
             is ItemContent.Threads -> compareFields(raw, c)
             is ItemContent.Notice ->
-                assertEquals(ItemContent.Notice(raw.str("text"), "startsTurn" in raw), c)
+                assertEquals(
+                    ItemContent.Notice(
+                        raw.str("text"),
+                        "startsTurn" in raw,
+                        raw["rules"]?.jsonObject?.let {
+                            RulesChange(
+                                it.str("change"),
+                                it.str("added"),
+                                it.str("removed"),
+                                it.getValue("undone").jsonPrimitive.boolean,
+                            )
+                        },
+                    ),
+                    c,
+                )
             is ItemContent.User -> {
                 assertEquals("user", kind)
                 compareFields(raw["automatic"], c.automatic)

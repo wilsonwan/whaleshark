@@ -94,7 +94,7 @@ export const projectUpdate = (
   folders?: string,
 ) =>
   [
-    "Use this goal and these rules in place of the previous ones.",
+    "The goal and the rules of the project as they stand now, in place of the previous ones. They are in force already, so there is nothing to change.",
     ...(endless === undefined ? [] : [whenDone(endless)]),
     goalOf("goal", goal),
     fence("rules, written by the person", rules),

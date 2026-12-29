@@ -193,6 +193,7 @@ const bringing = [
   "missions.keepDecision",
   "missions.pause",
   "missions.tellNews",
+  "missions.undoRules",
   "missions.writeFile",
   "missions.libraryAdd",
   "missions.libraryFolder",

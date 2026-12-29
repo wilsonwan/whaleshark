@@ -220,6 +220,7 @@ describe("client connection", () => {
           "mission-threads",
           "mission-usage",
           "mission-thread-edits",
+          "mission-rule-changes",
           "mission-thread-items",
           "mission-thread-names",
           "mission-suggestions",

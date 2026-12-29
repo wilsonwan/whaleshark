@@ -21,7 +21,7 @@ import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlinx.coroutines.launch
 
 internal const val MISSIONS_UPDATE = "The server on this connection is too old for projects."
-private const val MISSION_LOST = "The connection was lost. Check before you try again."
+internal const val MISSION_LOST = "The connection was lost. Check before you try again."
 private const val TEXT_CONFLICT = "It was changed in the meantime. Close it to see the new text."
 
 internal fun SessionResult.Failure.missionMessage() =
@@ -49,6 +49,9 @@ internal class MissionDesk(private val machine: MachineSessions, val id: String)
 
     var threads = ThreadsPlace(machine, id)
         private set
+
+    /** The part that the overview is to show next, whichever was open there last. */
+    var wantedTab by mutableStateOf<MissionTab?>(null)
 
     /** The next overview of the project starts fresh. */
     fun leave() {

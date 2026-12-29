@@ -9,6 +9,7 @@ import {
   maxQuestionTextLength,
   maxRequestReasonLength,
   maxRequestTitleLength,
+  maxRulesShownLength,
   maxSecretLabelLength,
   maxSecretReasonLength,
   maxToolNameLength,
@@ -190,7 +191,17 @@ function cutStrings(content: ItemContent): ItemContent {
     case "thinking":
       return content;
     case "notice":
-      return { ...content, text: cutString(content.text, maxNoticeLength) };
+      return {
+        ...content,
+        text: cutString(content.text, maxNoticeLength),
+        ...(content.rules && {
+          rules: {
+            ...content.rules,
+            added: cutString(content.rules.added, maxRulesShownLength),
+            removed: cutString(content.rules.removed, maxRulesShownLength),
+          },
+        }),
+      };
     case "subagent": {
       const { progress } = content;
       const result = cutNullable(content.result, subagentLimits.result);

@@ -1589,12 +1589,12 @@ An item is never removed, and its `seq` never changes. A newer version of it has
 | `build`      | `build`: the id of a build that the agent offers. `name` and `about`: one line each for people. `platform`: `android` or `ios`. `app`: the name of the app in its system. `size` in bytes. `state`: `ready`, `replaced` or `gone`. See [Builds to try](#builds-to-try).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `proof`      | `proof`: the id of finished work that the agent shows. `title`: what it is, 1 to 80 characters. `advice`: what the agent recommends, 1 to 300 characters. Both are one line. `shows`: an object described in [Finished work](#finished-work). `state`: `ready` or `gone`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `threads`    | `act`: `started` when the coordinator of a mission started a session for them, `sent` when it wrote to one, `suggested` when it suggested them; an open word of 1 to 32 characters. `threads`: 1 to 20 threads, each with its `id`, its `session` or `null`, and its `title` at that moment. One that was suggested can have `about`, one line of 1 to 200 characters. See [Missions](#missions).                                                                                                                                                                                                                                                                                                                                                                            |
-| `notice`     | `text`: a message an agent shows the user, Markdown, 1 to 4,000 characters, counted as Unicode code points.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `notice`     | `text`: a message an agent shows the user, Markdown, 1 to 4,000 characters, counted as Unicode code points. `startsTurn`: `true`, present only when a turn that the agent began by itself starts here. `rules`: present on the line about a change that the coordinator made to the rules of its mission, see [Missions](#missions).                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `request`    | `request`: the request's id. `details`: the request, see [Requests](#requests). `outcome`: `open`, `answered`, `dismissed` or `cancelled`. `choice` and `answers`, below.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
 A turn that ends normally has no `turn-end` item.
 
-A `notice` is added once and never changed. It belongs to no tool line. The server adds one when an agent calls the tool that shows a message, and an adapter may report one through its item events for something about the session the user must see. Its `text` is kept as the agent sent it, as an `agent` message's is. A client that does not know the kind shows it as an unknown item.
+A `notice` is added once and never changed, except that one with `rules` changes when the change it tells of is undone. It belongs to no tool line. The server adds one when an agent calls the tool that shows a message, and an adapter may report one through its item events for something about the session the user must see. Its `text` is kept as the agent sent it, as an `agent` message's is. A client that does not know the kind shows it as an unknown item.
 
 `declined` is a final status, like `done`, `failed` and `cancelled`: the tool did not run, because a person or a rule refused it before it started. A `declined` tool gets its `duration` like the others, and the settling of a turn does not change it.
 
@@ -3331,7 +3331,8 @@ An older server answers `unknown_method`, and an older client drops the entity.
 A mission has a `title`, an `icon` (an emoji or empty), a `goal`, `folders` (ids
 of projects; the coordinator works in the first), an agent and model for the
 `coordinator` and for the sessions of the parts (`worker`), `maxSessions`,
-`rules` that only a person changes, and `endless` for one without an end.
+`rules` that change only when a person changes them or asks the coordinator to,
+and `endless` for one without an end.
 
 - `missions.create` makes the mission and its coordinator, which begins at
   once, except as [below](#missions-with-only-a-name). `maxSessions` is 4 and `rules` are `defaultMissionRules` when they are
@@ -3349,6 +3350,7 @@ of projects; the coordinator works in the first), an agent and model for the
 - `missions.changeThread` changes one thread, see below.
 - `missions.startThreads` and `missions.changeTask` are for threads that have not
   started, see [Suggestions](#suggestions).
+- `missions.undoRules` takes back a change of the rules, see below.
 - `missions.usage` returns what each thread used, see below.
 - `missions.archive` stops its sessions and archives them with it, or brings
   them back. Nothing is deleted.
@@ -3563,6 +3565,32 @@ new title. `updatedAt` of the part and `resolvedAt` stay as they are, and the
 coordinator is neither told nor woken. An earlier session of the part, a
 subagent and the session of the coordinator change no part, and neither does an
 agent that renames a session.
+
+When the last message of the person asks for it, the coordinator can change the
+`rules`. Its chat then gets a `notice` with `rules`, which has:
+
+- `change`: an id for `missions.undoRules`.
+- `added` and `removed`: the whole lines that came in and that went out, each up
+  to 4,000 characters, cut with `…`, and empty for nothing.
+- `undone`: whether the change was taken back.
+
+The `text` of the notice says the same for an app that does not know the field.
+
+With `mission-rule-changes`, `missions.undoRules` takes `id` and the `change`,
+and returns the `mission`. When the rules were not changed since, they become
+what they were before, to the letter. Otherwise only this change is taken out:
+the lines that it added have to stand in the rules exactly once, together and
+whole, and those that it took out come in their place. The notice then gets
+`undone: true` and another `text`. The threads and the coordinator hear of it as
+of any change by a person. A change that is undone already succeeds, and nothing
+is written or sent.
+
+| Refused                                                                    | Code               |
+| -------------------------------------------------------------------------- | ------------------ |
+| There is no such mission, or no such change of its rules                   | `not_found`        |
+| The mission is archived, or is being archived                              | `session_archived` |
+| The rules were changed again so that this change cannot be taken out alone | `conflict`         |
+| The disk is full                                                           | `storage_full`     |
 
 A server that announces `mission-usage` also answers `missions.usage`. It takes
 `id`, and optionally `since`, `until` and `thread`. It counts turns that ended

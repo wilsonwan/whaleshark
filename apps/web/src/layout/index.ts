@@ -17,6 +17,7 @@ export {
   projectOnPage,
   projectPaneOf,
   resetProjectPanes,
+  showRules,
   showThreads,
   subscribeProjectPanes,
   toggleFolded,

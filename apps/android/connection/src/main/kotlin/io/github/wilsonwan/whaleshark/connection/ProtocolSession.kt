@@ -85,6 +85,7 @@ import io.github.wilsonwan.whaleshark.protocol.MISSIONS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_EDITS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.MISSION_PAUSE
+import io.github.wilsonwan.whaleshark.protocol.MISSION_RULE_CHANGES
 import io.github.wilsonwan.whaleshark.protocol.MISSION_SUGGESTIONS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_THREADS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_EDITS
@@ -233,6 +234,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         MISSION_THREADS,
         MISSION_USAGE,
         MISSION_THREAD_EDITS,
+        MISSION_RULE_CHANGES,
         MISSION_THREAD_ITEMS,
         MISSION_NOTICES,
         MISSION_PAUSE,

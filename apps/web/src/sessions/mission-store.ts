@@ -6,6 +6,7 @@ import {
   missionLooksFeature,
   missionNamesFeature,
   missionPauseFeature,
+  missionRuleChangesFeature,
   missionsFeature,
   missionSuggestionsFeature,
   missionThreadEditsFeature,
@@ -80,6 +81,7 @@ export function createMissions(request: Request) {
   let namesThreads = false;
   let hasLibrary = false;
   let startsThreads = false;
+  let undoesRules = false;
   let takesOnlyNames = false;
   let hasPause = false;
   let hasLimits = false;
@@ -103,6 +105,8 @@ export function createMissions(request: Request) {
     editsThreads,
     namesThreads,
     hasLibrary,
+    /** Whether a change of the rules can be taken back here, kept in the same way. */
+    undoesRules,
   });
   let missions = read();
   let snapshot = { ...missions, threads };
@@ -140,6 +144,8 @@ export function createMissions(request: Request) {
       hasFeature(status, missionThreadEditsFeature) || (next === undefined && editsThreads);
     const threadNames =
       hasFeature(status, missionThreadNamesFeature) || (next === undefined && namesThreads);
+    const undoes =
+      hasFeature(status, missionRuleChangesFeature) || (next === undefined && undoesRules);
     const isSame =
       next === connection &&
       has === supported &&
@@ -147,7 +153,8 @@ export function createMissions(request: Request) {
       names === takesOnlyNames &&
       edits === editsThreads &&
       threadNames === namesThreads &&
-      keepsFiles === hasLibrary;
+      keepsFiles === hasLibrary &&
+      undoes === undoesRules;
     if (isSame) return;
     if (next !== connection) generation++;
     connection = next;
@@ -157,6 +164,7 @@ export function createMissions(request: Request) {
     editsThreads = edits;
     namesThreads = threadNames;
     hasLibrary = keepsFiles;
+    undoesRules = undoes;
     publish();
     if (next !== undefined) for (const id of wanted.keys()) void load(id);
   }
@@ -229,6 +237,7 @@ export function createMissions(request: Request) {
       (method.startsWith("missions.library") && !hasLibrary) ||
       ((method === "missions.startThreads" || method === "missions.changeTask") &&
         !startsThreads) ||
+      (method === "missions.undoRules" && !undoesRules) ||
       (method === "missions.create" &&
         !takesOnlyNames &&
         isIncomplete(params as Params<"missions.create">)) ||

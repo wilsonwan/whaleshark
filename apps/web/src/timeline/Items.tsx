@@ -36,7 +36,7 @@ import {
 import { PassedOn } from "./PassedOn";
 import { FailedEnd, LimitEnd } from "./FailedEnd";
 import { offerPrompt, sourceOf } from "../composer";
-import { FirstThreads, type ThreadNote } from "../missions";
+import { FirstThreads, RulesLine, type ThreadNote } from "../missions";
 import { MoveLine } from "../session-move";
 import { AgentSwitchLine } from "./AgentSwitchLine";
 import { AskContext, QuoteAction } from "./selection";
@@ -452,7 +452,9 @@ export const TimelineEntry = memo(function TimelineEntry({
       content = <AgentSwitchLine item={item} />;
       break;
     case "notice":
-      content = (
+      content = item.rules ? (
+        <RulesLine rules={item.rules} />
+      ) : (
         <div
           role="note"
           aria-label="Session notice"

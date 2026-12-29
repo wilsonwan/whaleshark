@@ -106,6 +106,15 @@ test("results and the directory may have a word of a later server, or none", () 
   }
 });
 
+test("undoing a change of the rules names the project and the change", () => {
+  const { params, result } = missionMethods["missions.undoRules"];
+  const change = "Rb7Nd2Fg9Hk4Jm6Lp8Qs3T";
+  expect(params.parse({ id, change })).toEqual({ id, change });
+  for (const bad of [{ id }, { change }, { id, change: "last" }, { id: "", change }])
+    expect(params.safeParse(bad).success).toBe(false);
+  expect(result.parse({ mission })).toEqual({ mission });
+});
+
 test("a link to a thread is reduced to its title, and other links stay", () => {
   const to = "(thread:766izfh9qBxFkaLASMFc1w)";
   for (const [text, words] of [

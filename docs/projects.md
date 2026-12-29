@@ -235,6 +235,12 @@ line to read the words, and **Show the chat** to go to the coordinator.
 - **Only proposals**: ask for them, such as "what could we do next?" or "propose first". The
   coordinator then suggests threads and starts none of them. Say in the chat which ones it can start,
   and what should be different.
+- **A rule** for everybody who works in the project: say that it is one, such as "Add to the rules:
+  give times in minutes", or ask to change a rule or take one out. The rest of your rules stays as you
+  wrote it, and threads that work hear of the change. A line in the chat says **Rules changed**. Press
+  these words to see what came in and what went out, **Show** to open the rules, or **Undo** to take
+  the change back. Only your own last message can ask for it, not a report, a file or text that you
+  quote. A wish that you only mention, such as "I like short answers", goes into the memory instead.
 
 When you say that you want to agree before work starts, this holds for all later tasks too. Take it
 back with a message such as "from now on just start".
@@ -274,9 +280,10 @@ your phone, press **Overview** above the chat. That button also shows how many t
 - **Context**: what every thread can use: the beginning of your rules, and below it the
   [files of the project](#give-a-project-files). It is on a computer only, and not there while the
   server of the project is too old for it.
-- **Rules**: your rules, and what the coordinator remembers. You can change both. Threads that work
-  hear of changed rules or a changed goal at once if their agent takes messages during a turn, and
-  with their next turn otherwise. On a computer, press the card **Rules** in **Context**, or open the
+- **Rules**: your rules, and what the coordinator remembers. You can change both, and you can also
+  [ask for a changed rule in the chat](#what-you-write-in-the-chat). Threads that work hear of changed
+  rules or a changed goal at once if their agent takes messages during a turn, and with their next turn
+  otherwise. On a computer, press the card **Rules** in **Context**, or open the
   tab with **+**. The goal of a project without an end stands here too.
 - **Scheduled**: the [automations](pull-requests-and-automations.md#automations) of the project, such
   as a check of the dependencies each Monday: when each one runs next, and how it went last. An
@@ -574,8 +581,8 @@ project reaches its goal. It names the project, and the thread if it is about on
 The coordinator can remove a part from the plan only after its sessions stop. You can still read
 those sessions, but you cannot restart them. Their pull request watches stop too.
 
-The coordinator cannot answer a permission for you, change your rules, or start more sessions at once
-than you allowed.
+The coordinator cannot answer a permission for you or start more sessions at once than you allowed. It
+changes your rules only when you ask for that in the chat.
 
 ### Answer in the chat on your phone
 

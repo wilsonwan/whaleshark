@@ -30,6 +30,7 @@ export const missionLooksFeature = "mission-looks";
 export const missionThreadsFeature = "mission-threads";
 export const missionUsageFeature = "mission-usage";
 export const missionThreadEditsFeature = "mission-thread-edits";
+export const missionRuleChangesFeature = "mission-rule-changes";
 export const missionThreadItemsFeature = "mission-thread-items";
 export const missionThreadNamesFeature = "mission-thread-names";
 export const missionSuggestionsFeature = "mission-suggestions";
@@ -164,7 +165,10 @@ const definition = z.object({
   worker: missionAgentSchema,
   /** The most sessions of parts that run at once. */
   maxSessions: z.int().min(1).max(missionLimits.sessions),
-  /** What the person wrote about how the coordinator works. Only a person changes it. */
+  /**
+   * What the person wrote about how the coordinator works. The coordinator changes it only when the
+   * last message of the person asks for that.
+   */
   rules: freeText(missionLimits.rules),
 });
 
@@ -495,6 +499,11 @@ export const missionMethods = {
     }),
     result: z.object({}),
   },
+  /**
+   * Takes back one change that the coordinator made to the rules. One already undone succeeds. Fails
+   * with `conflict` when the rules were changed again so that it cannot be taken out alone.
+   */
+  "missions.undoRules": { params: one.extend({ change: missionIdSchema }), result },
   /** Stops its sessions and puts it away with them, or brings it back. Nothing is deleted. */
   "missions.archive": { params: one.extend({ archived: z.boolean() }), result },
   /** Pauses a mission or lets it go on. What is already so succeeds and changes nothing else. */

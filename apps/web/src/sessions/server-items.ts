@@ -110,6 +110,7 @@ export function timelineItem(item: ServerItem): TimelineItem {
         kind: "notice",
         text: item.text,
         ...(item.startsTurn && { startsTurn: true }),
+        ...(item.rules && { rules: item.rules }),
       };
     case "build":
     case "proof":

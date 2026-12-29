@@ -65,6 +65,7 @@ object ProtocolLimits {
     const val MAX_GIT_DIFF_LINE_LENGTH = 10_000
     const val MAX_ITEM_ID_LENGTH = 100
     const val MAX_NOTICE_LENGTH = 4000
+    const val MAX_RULES_SHOWN_LENGTH = 4000
     const val MAX_TITLE_LENGTH = 100
     const val MAX_TITLE_INPUT_LENGTH = 1000
     const val MAX_ARCHIVED_PAGE_SESSIONS = 50

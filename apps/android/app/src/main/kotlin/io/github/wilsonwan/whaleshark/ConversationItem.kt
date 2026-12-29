@@ -87,6 +87,9 @@ internal fun ConversationItem(
             val threads = LocalChatThreads.current
             if (threads != null && row.threads != null)
                 return ThreadsAlone(row, threads) { open(row.key) }
+            (item.content as? ItemContent.Notice)?.rules?.let {
+                return RulesLine(item.id, it)
+            }
         }
     }
     Column(

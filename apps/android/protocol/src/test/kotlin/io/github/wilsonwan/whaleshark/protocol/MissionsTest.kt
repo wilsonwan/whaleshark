@@ -438,6 +438,31 @@ class MissionsTest {
     }
 
     @Test
+    fun aChangeOfTheRulesIsUndone() {
+        val sent = params("missions.undoRules").single()
+        val call = Missions.undoRules(id, sent.str("change"))
+        assertEquals(sent, call.params)
+        val answer = results("missions.undoRules").single()
+        assertEquals(id, call.method.result(answer).id)
+        assertThrows(IllegalArgumentException::class.java) { Missions.undoRules(id, "last") }
+    }
+
+    @Test
+    fun aNoticeTellsWhatChangedInTheRules() {
+        val notice = itemExamples.first { "rules" in it }
+        val rules = notice.obj("rules")
+        fun read(rules: JsonObject) = notice.with("rules", rules).item().content
+        fun changeOf(rules: JsonObject) = (read(rules) as ItemContent.Notice).rules!!
+        assertEquals("", changeOf(rules.with("added", "")).added)
+        assertEquals(4000, changeOf(rules.with("removed", "x".repeat(4000))).removed.length)
+        assertEquals(ItemContent.Unknown, read(rules.with("removed", "x".repeat(4001))))
+        assertEquals(ItemContent.Unknown, read(rules.with("change", "last")))
+        assertEquals(ItemContent.Unknown, read(JsonObject(rules - "undone")))
+        val older = JsonObject(notice - "rules").item().content
+        assertEquals(ItemContent.Notice(notice.str("text")), older)
+    }
+
+    @Test
     fun checkedEditsSendOnlyTheOriginalValuesThatChanged() {
         val plan = detail().mission.plan
         val next = plan.copy(goal = "New goal")

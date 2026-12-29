@@ -42,7 +42,10 @@ internal class ChatThreads(
     private val machine: MachineSessions,
     val mission: String,
     val open: (String) -> Unit,
+    openRules: () -> Unit,
 ) {
+    val rules = ChatRules(machine, mission, openRules)
+
     private val faces = mutableMapOf<ThreadMention, MutableState<ThreadFace>>()
     private val firsts = mutableMapOf<Long, MutableState<Boolean>>()
     private val shown = mutableListOf<String>()
@@ -84,6 +87,7 @@ internal class ChatThreads(
         val directory = directory
         val detail = detail
         still = machine.connection == null
+        rules.observe()
         val threads = lazy { detail?.let { missionThreads(it, directory).threads }.orEmpty() }
         for ((thread, face) in faces) face.value = directory.face(mission, thread, threads)
         for ((since, first) in firsts) first.value = directory.beganAfter(mission, since)
@@ -135,9 +139,15 @@ internal fun rememberChatThreads(
 ): ChatThreads? {
     if (mission == null) return null
     val open by rememberUpdatedState(openSession)
+    val openPage by rememberUpdatedState(LocalCardDesk.current?.openPage)
     val threads =
         remember(machine, mission) {
-            ChatThreads(machine, mission) { id -> open?.invoke(id) }
+            ChatThreads(machine, mission, { id -> open?.invoke(id) }) {
+                openPage?.let {
+                    machine.missions.desk(mission).wantedTab = MissionTab.RULES
+                    it(OVERVIEW)
+                }
+            }
         }
     LaunchedEffect(threads) {
         combine(

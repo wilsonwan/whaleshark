@@ -25,6 +25,7 @@ import {
   type SessionMoveItem,
   sessionMoveItemSchema,
   itemContentSchema,
+  timelineItemSchema,
   maxAgentTextLength,
   maxEarlierAgents,
   noHandover,
@@ -502,6 +503,8 @@ const deferredDenial = Symbol("deferred denial");
 interface TurnStart {
   pending?: Promise<Record<string, never>>;
 }
+
+type Notice = Extract<ItemContent, { kind: "notice" }>;
 
 type StoredClosing =
   | Exclude<Closing, { answers: unknown }>
@@ -8494,6 +8497,43 @@ export class Sessions implements ToolSessions {
     accepted?: () => void,
   ): boolean {
     return this.#addItem(this.#get(sessionId), { kind: "threads", act, threads }, accepted);
+  }
+
+  /** Adds a line under an id of the caller, in one transaction with `save`, which must not throw. */
+  addNoticeWith(sessionId: string, id: string, line: Notice, save: () => void): void {
+    const { timeline } = this.#get(sessionId);
+    this.#refuseClaim(sessionId);
+    const add = () => {
+      save();
+      timeline.addNow(id, line, this.#clock.now());
+    };
+    Timeline.commitAll([timeline], add, true);
+  }
+
+  /**
+   * Changes a line in one transaction with `save`, which must not throw. When the line is gone,
+   * `save` runs alone.
+   */
+  rewriteNoticeWith(
+    sessionId: string,
+    id: string,
+    change: (line: Notice) => Notice,
+    save?: () => void,
+  ): void {
+    const timeline = this.#lookup(sessionId)?.timeline;
+    const stored = this.#store.item(sessionId, id);
+    const item = stored && timelineItemSchema.parse(JSON.parse(stored.body));
+    const line = itemContentSchema.safeParse(item).data;
+    const next = line?.kind === "notice" ? change(line) : undefined;
+    if (!timeline || !item || !next || isDeepStrictEqual(next, line)) {
+      if (save) inDurableTransaction(this.#options.db, save);
+      return;
+    }
+    const rewrite = () => {
+      save?.();
+      timeline.rewrite(item, next, this.#clock.now());
+    };
+    Timeline.commitAll([timeline], rewrite, true);
   }
 
   #notice(live: Live, text: string, report?: string, accepted?: () => void) {

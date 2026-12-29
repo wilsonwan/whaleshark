@@ -29,6 +29,7 @@ export { type ChatThreads, ChatThreadsContext, useChatThreads } from "./chat-thr
 export { FirstThreads } from "./FirstThreads";
 export { ProjectGreeting, useGreeting } from "./ProjectGreeting";
 export { ThreadBar } from "./ThreadBar";
+export { RulesLine } from "./RulesLine";
 export { ThreadCard } from "./ThreadCard";
 export { ThreadPageItem } from "./ThreadPageItem";
 export { Bubble, type CurveTo, lineButton, LineRow, ThreadButton } from "./ThreadLine";

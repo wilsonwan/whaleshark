@@ -2342,6 +2342,7 @@ function serverHandlers(
     "missions.changeThread": (params) => missions.changeThread(params),
     "missions.startThreads": (params) => missions.startThreads(params),
     "missions.changeTask": (params) => missions.changeTask(params),
+    "missions.undoRules": (params) => missions.undoRules(params),
     "missions.archive": (params) => missions.archive(params),
     "missions.answer": (params) => missions.answer(params),
     "missions.keepDecision": (params) => missions.keepDecision(params),
