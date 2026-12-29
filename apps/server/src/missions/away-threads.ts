@@ -70,6 +70,7 @@ interface Host {
   /** Forgets that it ended, as it works again. */
   forgetEnd: (mission: string, session: string) => void;
   reopen: (mission: string, part: string, by: "coordinator" | "message") => void;
+  saveTask: (mission: string, part: Place["part"], task: string) => void;
   /** Its session exists now. */
   started: (mission: string, part: string) => void;
   noteThread: (coordinator: string, mission: string, part: string, act: "started" | "sent") => void;
@@ -125,8 +126,6 @@ export class AwayThreads implements AwayThreadsHook {
   readonly #sessions: AwayStore;
   /** The sessions that are being stopped now. */
   readonly #stopping = new Set<string>();
-  /** The sessions that the end of a link takes, of which the coordinator hears together. */
-  readonly #leaving = new Set<string>();
   #work: AwayWork | undefined;
 
   constructor(host: Host) {
@@ -342,7 +341,10 @@ export class AwayThreads implements AwayThreadsHook {
           ...(givenGoal(mission) === undefined && { standIn: { goal: clean(mission.goal) } }),
         },
         index: clean(store.file(id, missionIndexFile)?.text ?? ""),
-        part: { title: clean(part.title), detail: clean(part.detail) },
+        part: {
+          title: clean(part.title),
+          detail: part.detail === cutString(task, missionLimits.detail) ? "" : clean(part.detail),
+        },
         task: clean(task),
         max: maxForwardedMessageLength,
       });
@@ -361,8 +363,7 @@ export class AwayThreads implements AwayThreadsHook {
             startId = made;
             inTransaction(db, () => {
               this.#host.makeRoom(id, part.id, isNew);
-              if (isNew)
-                store.savePart(id, { ...part, detail: cutString(task, missionLimits.detail) });
+              if (isNew) this.#host.saveTask(id, part, task);
               db.prepare(
                 `INSERT INTO mission_away (mission,part,computer,name,start_id,told,created)
                 VALUES (?,?,?,?,?,?,?)`,
@@ -450,7 +451,7 @@ export class AwayThreads implements AwayThreadsHook {
         mission,
         "told",
         null,
-        `${why(threadLink(part))} It is in the plan again as part ${key}. To start it, use mission_start_session with that id as part, a computer and the task.`,
+        `${why(threadLink(part))} It is in the plan again as part ${key}. To retry, use mission_start_session with that id as part and a computer. Give text if the task was not kept with it.`,
       );
     changed(mission, [key], true);
   }
@@ -510,7 +511,7 @@ export class AwayThreads implements AwayThreadsHook {
     const { mission, part, cutAt } = thread;
     this.#set(thread, { asked_at: null, stops: 0 });
     this.#host.store.forgetStand(mission, row.id);
-    if (!this.#leaving.has(row.id) && cutAt === null && !this.#host.isPutAway(mission))
+    if (cutAt === null && !this.#host.isPutAway(mission))
       this.#host.tell(mission, "stopped", row.id, `It ${why}.`);
     this.#host.changed(mission, [part], true);
     return true;
@@ -529,7 +530,6 @@ export class AwayThreads implements AwayThreadsHook {
   unlinked(computer: string): void {
     const links = new Map<string, string[]>();
     let name = "";
-    this.#leaving.clear();
     for (const thread of this.#read("a.computer=?", computer)) {
       const { mission, part: key, id } = thread;
       ({ name } = thread);
@@ -541,10 +541,27 @@ export class AwayThreads implements AwayThreadsHook {
         );
         continue;
       }
-      this.#set(thread, { stops: 0, cut_at: null, cut_told_at: null });
+      this.#set(thread, { asked_at: null, stops: 0, cut_at: null, cut_told_at: null });
       const part = this.#host.store.part(mission, key);
-      if (id === null || !part || !this.#works(thread)) continue;
-      this.#leaving.add(id);
+      if (id === null || !part) continue;
+      const row = this.#sessions.get(id);
+      if (row)
+        this.#sessions.set(
+          id,
+          {
+            ...row.news,
+            state: "idle",
+            request: undefined,
+            pull: undefined,
+            starterTurn: undefined,
+          },
+          undefined,
+        );
+      if (row && isWorking(row.news)) {
+        this.#host.store.forgetStand(mission, id);
+        this.#host.forgetWake(mission, key);
+      }
+      this.#host.changed(mission, [key], true);
       if (part.state !== "done")
         links.set(mission, [...(links.get(mission) ?? []), threadLink(part)]);
     }
@@ -581,25 +598,20 @@ export class AwayThreads implements AwayThreadsHook {
     host.checkActive(id);
     const place = this.#works(thread) && !this.#isDone(thread) ? undefined : host.hold(id, part);
     let isSent = false;
-    if (wakeMe) host.wake(id, part);
     try {
       const mission = host.store.get(id);
       const known = knownOf(mission);
+      const message =
+        thread.told === known
+          ? text
+          : `${projectUpdate(givenGoal(mission), mission.rules)}\n\n${text}`;
       const question = before?.request?.kind === "question" ? before.request.id : undefined;
       const outcome =
         question === undefined
-          ? await this.#send(
-              caller,
-              thread.id,
-              thread.told === known
-                ? text
-                : `${projectUpdate(givenGoal(mission), mission.rules)}\n\n${text}`,
-              now ? "steer" : "queue",
-              signal,
-            )
+          ? await this.#send(caller, thread.id, message, now ? "steer" : "queue", signal)
           : await this.#ask(caller, thread.id, "session_answer", signal, {
               request: question,
-              answers: [{ chosen: [], written: text }],
+              answers: [{ chosen: [], written: message }],
             });
       if ("error" in outcome)
         throw refusal(
@@ -609,14 +621,14 @@ export class AwayThreads implements AwayThreadsHook {
             : `The thread waits with a question. Read it with session_read, and answer with session_answer: session ${thread.id}, request ${question}`,
         );
       isSent = true;
-      if (question === undefined && thread.told !== known) this.#set(thread, { told: known });
-      this.#set(thread, { cut_at: null, cut_told_at: null });
+      if (wakeMe) host.wake(id, part);
+      this.#set(thread, { told: known, cut_at: null, cut_told_at: null });
       host.reopen(id, part, "coordinator");
       host.noteThread(caller, id, part, "sent");
+      if (wakeMe && !place && !this.#works(thread)) host.changed(id, [part], false);
       const { delivery = "answered" } = JSON.parse(outcome.text) as { delivery?: string };
       return { thread: part, session: thread.id, computer: name, delivery };
     } finally {
-      if (!isSent && wakeMe) host.forgetWake(id, part);
       place?.release(isSent);
     }
   }

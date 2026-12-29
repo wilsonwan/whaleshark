@@ -8,6 +8,7 @@ import {
   maxAttachmentNameLength,
   maxQueueEntryIdLength,
   queueEntryIdSchema,
+  readAwaySession,
   requestIdSchema,
   maxRequestIdLength,
   maxOptions,
@@ -710,7 +711,7 @@ export async function startSession(
     input.title === undefined
       ? undefined
       : cutString(server.scrub(caller, input.title), maxTitleLength);
-  if (place) checkDepth(server, caller);
+  if (place || readAwaySession(caller)?.role === "from") checkDepth(server, caller);
   else if (!child) countStart(server, caller);
   if (!settings) throw new ActionError(errorCode.notFound, projectIdHint);
   server.adapter(agent);

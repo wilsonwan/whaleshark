@@ -351,6 +351,7 @@ export class Missions {
       tell: (mission, kind, session, text) => this.#tell({ mission, session }, kind, text),
       forgetEnd: (mission, session) => this.#forgetEnd(mission, session),
       reopen: (id, part, by) => this.#reopen(id, part, by),
+      saveTask: (id, part, task) => this.suggestions.saveTask(id, part, task),
       started: (id, part) => this.suggestions.started(id, part),
       noteThread: (coordinator, id, part, act) => this.#noteAway(coordinator, id, part, act),
       wake: (id, part) => this.#telling.wake(id, part),
@@ -1410,11 +1411,11 @@ export class Missions {
     return [...new Set(busy)].filter((part) => old.has(id, part));
   }
 
-  /** What was suggested for a part, for a start by the coordinator. Refused like that start. */
-  keptSuggestion(coordinator: string, part: string) {
+  /** What was kept for a start by the coordinator. Refused like that start. */
+  keptStart(coordinator: string, part: string, isAway: boolean) {
     const mission = this.coordinated(coordinator);
-    this.#partToStart(mission, { part, task: "" });
-    return this.suggestions.kept(mission.id, part);
+    this.#partToStart(mission, { part, task: "", isAway });
+    return this.suggestions.kept(mission.id, part, isAway);
   }
 
   /** The parts, with what the person did to them beside the chat. */
@@ -1646,8 +1647,7 @@ export class Missions {
       this.#checkRoom(mission.id, true);
     } catch (error) {
       if (!isNew || !wanted.isAway || !(error instanceof SessionLimitError)) throw error;
-      const detail = cutString(wanted.task, missionLimits.detail);
-      this.changeParts(mission.id, (parts) => parts.set(part.id, { ...part, detail }));
+      this.suggestions.plan(mission, part, wanted.task);
       throw new SessionLimitError(
         errorCode.limitReached,
         `${error.message}. The task is kept in the plan as part ${part.id}. When you are woken, start it with this id as part and the same computer, and not with a title`,

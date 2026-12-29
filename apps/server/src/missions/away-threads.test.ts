@@ -1,8 +1,9 @@
 import type { MissionThread } from "@whaleshark/protocol";
-import { expect, onTestFinished, test } from "vite-plus/test";
+import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { awayMs } from "../computer-links/away-work.ts";
 import { deskId, lampId, twoComputers } from "../computer-links/test-two-computers.ts";
 import { stopTimeoutMs } from "../sessions.ts";
+import { threadTools } from "../tools/thread-tools.ts";
 import { blue } from "./test-pauses.ts";
 import { awayBrief } from "./words.ts";
 import { longestNewsQuietMs } from "./hold.ts";
@@ -108,6 +109,22 @@ const cutOffIn = async (lamp: Harness) => {
   const { entities } = await lamp.ask("directory.subscribe", {});
   return (entities.find(({ kind }) => kind === "mission")!.data as { cutOff: string[] }).cutOff;
 };
+
+test("the start tool tells the coordinator which starts need a retry", () => {
+  const start = threadTools.find(({ name }) => name === "mission_start_session")!;
+  expect(start.description).toContain("computer");
+  expect(start.description).toMatch(/retry/i);
+  expect(start.description).toContain("in line");
+});
+
+test("the same coordinator can start eleven threads in an hour on Desk", async () => {
+  const h = await world({ maxSessions: 1 });
+  for (let i = 0; i < 11; i++) {
+    const { session } = await h.start(`Test ${i + 1}`);
+    await h.desk.end(session);
+  }
+  expect(h.visitors.all(lampId)).toHaveLength(11);
+});
 
 test("a thread on another computer stands in the list, and its brief names no tool of projects", async () => {
   const h = await world({ rules: "Never touch the prices" });
@@ -224,11 +241,21 @@ test("a question there waits for the person, and is told and answered once", asy
   const [told, ...others] = await h.news();
   expect(others).toEqual([]);
   expect(told).toContain("asks a question");
+  await h.lamp.ask("missions.update", {
+    id: h.id,
+    goal: "Sell kites",
+    rules: "Use bright colours",
+  });
   expect(
     await h.lamp.result("mission_follow_up", { thread: part, text: "Blue" }, h.chief),
   ).toMatchObject({ delivery: "answered" });
   await settle();
+  expect(h.desk.agentOf(session).answers[0]!.answer).toMatchObject({
+    answers: [{ written: expect.stringMatching(/Sell kites.*Use bright colours.*Blue$/su) }],
+  });
   expect(await h.thread(part)).toMatchObject({ state: "working" });
+  await h.lamp.result("mission_follow_up", { thread: part, text: "More" }, h.chief);
+  expect(h.link.asked.at(-1)?.input).toMatchObject({ text: "More" });
   asksOnDesk(h.desk, session, approval);
   await settle();
   expect((await h.news())[0]).toContain("a permission that only the person gives");
@@ -275,6 +302,37 @@ test("while its computer is away the thread says so and holds back no other news
   h.comesBack();
   await settle();
   expect(await h.news()).toEqual([]);
+});
+
+test("a refused follow-up leaves an earlier wake request in place", async () => {
+  const h = await world();
+  const { part, session } = await h.start("Tests", { wakeMe: true });
+  await launchPart(h.lamp, h.chief, undefined, { title: "Docs" });
+  h.breaks();
+  const input = { thread: part, text: "And the prices", wakeMe: true };
+  expect(await h.lamp.call("mission_follow_up", input, h.chief)).toEqual(
+    refusal("Desk cannot be reached now"),
+  );
+  await h.desk.end(session, "Tests passed");
+  h.comesBack();
+  await settle();
+  expect(await h.news()).toEqual([expect.stringContaining("Tests passed")]);
+});
+
+test("wakeMe works when the thread ends before Desk acknowledges the answer", async () => {
+  const h = await world();
+  const { part, session } = await h.start();
+  await launchPart(h.lamp, h.chief, undefined, { title: "Docs" });
+  asksOnDesk(h.desk, session, question);
+  await settle();
+  await h.news();
+  h.link.answer = async (text) => {
+    await h.desk.end(session, "Blue works");
+    return text;
+  };
+  const answer = { thread: part, text: "Blue", wakeMe: true };
+  await h.lamp.result("mission_follow_up", answer, h.chief);
+  expect(await h.news()).toEqual([expect.stringContaining("Blue works")]);
 });
 
 test("a resolved thread that works again there is open again", async () => {
@@ -365,6 +423,36 @@ test("it counts against the limit, and a refusal leaves nothing behind", async (
   expect(await h.lamp.call("mission_follow_up", { thread: part, text: "Again" }, h.chief)).toEqual(
     refusal("limit_reached"),
   );
+});
+
+test.each(["full", "lost"])("a %s start keeps the whole task for a retry by part", async (why) => {
+  let h = await world({ maxSessions: 1 });
+  const text = "a".repeat(16_000) + " Check the prices too.";
+  if (why === "full") {
+    const { session } = await h.start("Docs");
+    expect(await h.refused({ title: "Prices", text })).toEqual(refusal("kept in the plan"));
+    await h.desk.end(session);
+  } else {
+    h.link.isAnswerLost = true;
+    expect(await h.refused({ title: "Prices", text, agent: "missing" })).toEqual(
+      refusal("Nobody knows yet"),
+    );
+    h.breaks();
+    h.link.isAnswerLost = false;
+    h.comesBack();
+    await settle();
+  }
+  h = await restarted(h);
+  const [part, row] = Object.entries(await h.threads()).find(([, t]) => t.title === "Prices")!;
+  expect(row.state).toBe("suggested");
+  expect(row).not.toHaveProperty("suggestion");
+  const { session } = await h.lamp.result<Started>(
+    "mission_start_session",
+    { part, computer: "Desk" },
+    h.chief,
+  );
+  await settle();
+  expect(h.desk.chat(session.id)[0]?.text.endsWith(text)).toBe(true);
 });
 
 test("a computer that is too old is refused with the reason, before it gets anything", async () => {
@@ -532,6 +620,20 @@ test.each(["missions.pause", "missions.archive"] as const)(
   },
 );
 
+test("a stop refused as busy is tried again when Desk reconnects", async () => {
+  const h = await world();
+  const { session } = await h.start();
+  vi.spyOn(h.visitors, "run").mockResolvedValueOnce({ error: "busy: Too many calls" });
+  await h.lamp.ask("missions.pause", { id: h.id, paused: true });
+  await h.stopped();
+  expect(h.link.asked.at(-1)?.tool).toBe("session_stop");
+  expect(h.desk.data(session).state).toBe("working");
+  h.breaks();
+  h.comesBack();
+  await h.stopped();
+  expect(h.desk.data(session).state).toBe("stopped");
+});
+
 test("one that was resumed before its computer is back is not stopped", async () => {
   const h = await world();
   const { part, session } = await h.start();
@@ -567,6 +669,47 @@ test("the end of the link leaves the thread idle and is told once", async () => 
     refusal("The link to that computer was ended"),
   );
 });
+
+test("one unlink notice covers both threads and keeps the report that just arrived", async () => {
+  const h = await world();
+  const first = await h.start("Tests");
+  const second = await h.start("Docs");
+  await h.desk.end(first.session, "All tests passed");
+  h.link.isLinked = false;
+  h.away.unlinked(deskId);
+  const told = await h.news();
+  expect(told).toHaveLength(1);
+  expect(told[0]).toContain("All tests passed");
+  expect(told[0]?.match(/ended the link to Desk/g)).toHaveLength(1);
+  expect(told[0]).toContain(`[Tests](thread:${first.part})`);
+  expect(told[0]).toContain(`[Docs](thread:${second.part})`);
+});
+
+test.each(["failed", "review", "idle"])(
+  "unlinking a %s thread clears its state and sends one notice",
+  async (state) => {
+    const h = await world();
+    const { part, session } = await h.start();
+    if (state === "review") savePull(h.desk, session)("open");
+    if (state === "failed")
+      h.desk.report(session, { type: "turn-ended", outcome: "failed", error: "No connection" });
+    else await h.desk.end(session);
+    await settle();
+    await h.news();
+    const seen = await watchThreads(h.lamp);
+    h.breaks();
+    await h.lamp.wake(awayMs);
+    expect(seen.of(part)).toMatchObject({ on: { unreachable: true } });
+    h.link.isLinked = false;
+    h.away.unlinked(deskId);
+    await settle();
+    expect(await h.thread(part)).toMatchObject({ state: "idle", on: { name: "Desk" } });
+    expect(await h.needsYou()).toBe(0);
+    expect(seen.of(part)).not.toHaveProperty("on.unreachable");
+    expect(await h.news()).toEqual([expect.stringContaining("ended the link to Desk")]);
+    expect(await h.news()).toEqual([]);
+  },
+);
 
 test("only the memory is shortened to fit into one message", () => {
   const { goal, title } = definition;

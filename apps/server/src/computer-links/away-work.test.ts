@@ -765,6 +765,13 @@ test("the chain of starts and messages goes on across computers", async () => {
   ).toEqual(refusal("8 messages"));
 });
 
+test("ordinary starts on Desk still count against the session's hourly limit on Lamp", async () => {
+  const h = world();
+  for (let i = 0; i < 10; i++) await h.finish(await h.start("session_start"));
+  expect(await h.lamp.call("session_start", there)).toEqual(refusal("10 sessions in an hour"));
+  expect(h.link.asked.filter(({ tool }) => tool === "start")).toHaveLength(10);
+});
+
 test("a computer that names another session each time starts only so many", async () => {
   const h = world();
   const input = { key: "example.com/api", text: "go", agent: "test" };

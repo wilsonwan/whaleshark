@@ -4,6 +4,7 @@ import {
   isBranchName,
   maxThreadMentions,
   maxTitleLength,
+  missionLimits,
   partHasRun,
   type ParsedParams,
   type PermissionMode,
@@ -189,12 +190,38 @@ export class Suggestions {
     return this.line(mission).filter((part) => !this.#host.isStarting(mission, part)).length;
   }
 
-  /** What the coordinator suggested for a thread that has not started. */
-  kept(mission: string, key: string): { task: string; start: StoredStart } | undefined {
-    const row = this.#host.store.thread(mission, key);
+  /** A new part whose start elsewhere needs a retry, outside the local line. */
+  plan(mission: StoredMission, part: SavedPart, task: string): void {
+    const { id } = mission;
+    this.#host.durable(() => {
+      this.#host.room.make(id, { adds: 1, named: [part.id] });
+      this.saveTask(id, part, task);
+      this.#host.save(mission, true);
+    });
+    this.#host.changed(id, [part.id], [part.id]);
+  }
+
+  /** Keeps a full first message beside the shorter detail that fits in the plan. */
+  saveTask(id: string, part: SavedPart, task: string): void {
+    const { store } = this.#host;
+    store.savePart(id, { ...part, detail: cutString(task, missionLimits.detail) });
+    store.keepThread(id, part, part.updatedAt);
+    this.#store.setStart(id, part.id, { planned: true, message: { text: task } }, part.updatedAt);
+  }
+
+  /** A suggestion, or the task for a retry on another computer. */
+  kept(
+    mission: string,
+    key: string,
+    isAway: boolean,
+  ): { task: string; start: StoredStart } | undefined {
+    const start = readStart(this.#host.store.thread(mission, key)?.start);
     const [part] = this.#host.parts(mission, [key]);
-    if (!part || hasStarted(part) || partHasRun(part.state) || !isSuggested(row)) return undefined;
-    return { task: part.detail || part.title, start: readStart(row!.start)! };
+    if (!part || hasStarted(part) || partHasRun(part.state) || !start) return undefined;
+    if (!start.planned) return { task: part.detail || part.title, start };
+    if (isAway && !start.fromCoordinator && start.message)
+      return { task: start.message.text, start };
+    return undefined;
   }
 
   /** Runs once the thread has a session, in whatever way it got one. */

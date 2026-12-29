@@ -171,7 +171,7 @@ async function start(
   const project = server.missions.coordinated(caller).id;
   const choices = { ...chosen, folder: server.missions.folderNamed(project, chosen.folder, part) };
   const on = computer === undefined ? undefined : server.missions.away.computerFor(computer);
-  const kept = part === undefined ? undefined : server.missions.keptSuggestion(caller, part);
+  const kept = part === undefined ? undefined : server.missions.keptStart(caller, part, !!on);
   const { agent, model, thinkingLevel, folder, worktree, baseBranch, branch } = kept
     ? chooseAnew(kept.start, choices)
     : choices;
@@ -200,7 +200,7 @@ async function start(
     part,
     title:
       title && cutString(server.scrub(caller, withThreadTitles(title)), missionLimits.partTitle),
-    task: note === undefined ? message.text : `${note}\n\n${message.text}`,
+    task: awayTask ?? (note === undefined ? message.text : `${note}\n\n${message.text}`),
     isAway: !!on,
     folder,
     agent,
@@ -373,7 +373,7 @@ export const threadTools = [
   tool({
     name: "mission_start_session",
     title: "Start a thread",
-    description: `For the coordinator of a project: start a thread for a new subject with a title, or for work in the plan with its part. When the person's message has one subject, begin the thread with personsWords, also when it says things like “in a new thread”: it gets their latest message with its files, word for word, or with begins, its first words, an earlier one. text is then a note of what else it has to know: what “the first of them” means, how to commit, which files belong to others. Write the task yourself only when the message has several subjects or the work does not come from one. For a suggestion that the person said yes to, its id as part is enough. The thread gets the goal, rules and memory by itself, and at most your permissions. Give another agent or model only when the person wants it for this task. folder takes the name or id of a folder. ${wakeMeHelp} Without room it waits in line and starts by itself. You are woken when there is news.`,
+    description: `For the coordinator of a project. Start a thread with a title for a new subject or part for work in the plan. For one subject use personsWords, even for “in a new thread”. It sends the person's last message word for word with its files. Give its first words in begins to send an earlier one. Use text for anything else it needs to know, like how to commit. Write the task yourself only for several subjects or work without a message. For an accepted suggestion its id as part is enough. The thread gets the goal, rules and memory index, and at most your permissions. Give another agent or model only at the person's request. Give folder for a folder name or id and computer for a linked computer name or id. Linked starts cannot carry files. ${wakeMeHelp} Without room, local threads wait in line and start automatically. Retry a linked start with part and computer when there is room. News wakes you.`,
     input: startInput,
     choosesComputer: true,
     askFirst: true,
