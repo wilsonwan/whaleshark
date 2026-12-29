@@ -466,9 +466,9 @@ private class MarkdownReader(
 }
 
 private val escapedInTitle = Regex("""\\[\\\[\]]""")
-private val threadLink =
+internal val threadLink =
     Regex(
-        """\[((?:\\.|[^\[\]\\]|\[(?:\\.|[^\[\]\\])*\])+)\]\(thread:[^()\s]*\)""",
+        """\[((?:\\.|[^\[\]\\]|\[(?:\\.|[^\[\]\\])*\])+)\]\(thread:([^()\s]*)\)""",
         RegexOption.DOT_MATCHES_ALL,
     )
 
