@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import io.github.wilsonwan.whaleshark.protocol.RESET_ID
+import io.github.wilsonwan.whaleshark.protocol.USAGE_CHOICE
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedUsage
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -67,6 +68,54 @@ class UsageStateTest {
     private fun TestScope.ask(vararg sources: UsageSource, refresh: Boolean = false) {
         state.observe(sources.toList(), refresh)
         testScheduler.runCurrent()
+    }
+
+    private fun FakeMachine.answers(codex: Boolean) =
+        FakeMachine.settings("usageSources" to buildJsonObject { put("codex", codex) })
+
+    @Test
+    fun aNoForgetsWhatWasReadForOtherPeriods() = runTest {
+        val (fake, source) = source("office", 5, listOf(USAGE_CHOICE))
+        fake.change(fake.answers(true))
+        ask(source)
+        state.chooseDays(30)
+        ask(source)
+        assertEquals(5L, cost(source))
+
+        fake.usage.costs(2)
+        val held = fake.hold("usage.report")
+        fake.change(fake.answers(false))
+        testScheduler.runCurrent()
+        ask(source)
+        assertEquals(5L, cost(source))
+        state.chooseDays(7)
+        assertNull(cost(source))
+        val week = fake.hold("usage.report")
+        ask(source)
+        state.chooseDays(30)
+        assertNull(cost(source))
+        held.complete(Unit)
+        week.complete(Unit)
+        ask(source)
+        testScheduler.runCurrent()
+        assertEquals(2L, cost(source))
+        state.chooseDays(7)
+        ask(source)
+        assertEquals(2L, cost(source))
+    }
+
+    @Test
+    fun aFailedReadingAfterANoKeepsNoOldNumber() = runTest {
+        val (fake, source) = source("office", 5, listOf(USAGE_CHOICE))
+        fake.change(fake.answers(true))
+        ask(source)
+        fake.failNext("usage.report", "internal", "Busy")
+        fake.change(fake.answers(false))
+        testScheduler.runCurrent()
+        ask(source)
+        val shown = state.shown(listOf(source)).single()
+        assertNull(shown.answer)
+        assertEquals("Busy", shown.failure)
     }
 
     @Test

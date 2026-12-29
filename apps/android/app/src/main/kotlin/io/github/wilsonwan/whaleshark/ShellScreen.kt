@@ -370,6 +370,12 @@ internal fun ShellScreen(shell: Shell) {
         fromSearch = null
         place = Place.SESSIONS
     }
+    val usage = retain { UsageState() }
+    fun openLimits() {
+        usage.machine = null
+        usage.choose(UsageMetric.LIMITS)
+        go(Place.USAGE)
+    }
     fun show(vararg next: String, connection: String? = null) {
         pending = null
         if (connection != null) subject = connection
@@ -400,6 +406,12 @@ internal fun ShellScreen(shell: Shell) {
             val request = opening ?: return@LaunchedEffect
             val all = machines ?: return@LaunchedEffect
             if (!watch.opening.compareAndSet(request, null)) return@LaunchedEffect
+            if (request.limits) {
+                currentMachine?.sessions?.visuals?.closeFull()
+                sheet.open = false
+                openLimits()
+                return@LaunchedEffect
+            }
             val target = request.target
             val machine =
                 target?.machine?.let { id ->
@@ -562,7 +574,6 @@ internal fun ShellScreen(shell: Shell) {
         }
     }
     val dialogs = retain { ServerDialogs() }
-    val usage = retain { UsageState() }
     LaunchedEffect(machines) {
         machines?.let { all ->
             usage.keepOnly(all.mapNotNull { m -> m.sessions?.let { m.entry.id to it } }.toMap())
@@ -620,6 +631,11 @@ internal fun ShellScreen(shell: Shell) {
                 },
             ),
         LocalOpenAgent provides { machine, agent -> show("agents/$agent", connection = machine) },
+        LocalOpenLimits provides
+            { machine, agent ->
+                if (app?.reading?.places?.contains(Place.USAGE) != false) openLimits()
+                else show("agents/$agent", connection = machine)
+            },
     ) {
         prompts.Show()
         app?.hub?.let { hub ->

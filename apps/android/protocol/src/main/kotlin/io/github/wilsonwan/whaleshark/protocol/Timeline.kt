@@ -19,6 +19,11 @@ const val QUOTE_PLACES = "quote-places"
 
 data class QuoteLink(val item: String, val seq: Long, val start: Int, val end: Int)
 
+/** What the coordinator added in [note] to words of the person that it passed on. */
+data class Forwarded(val note: String?)
+
+private const val MAX_FORWARDED_NOTE = 20_000
+
 sealed interface ItemContent {
     data object Unknown : ItemContent
 
@@ -32,6 +37,8 @@ sealed interface ItemContent {
         /** Set when the server wrote it to wake the coordinator of a mission. */
         val news: MissionNews? = null,
         val quotes: List<QuoteLink> = emptyList(),
+        /** Set when the coordinator of a project passed on what the person wrote. */
+        val forwarded: Forwarded? = null,
         /** Whether a turn starts here. Without it the message went into a running turn. */
         val startsTurn: Boolean = false,
     ) : ItemContent
@@ -479,6 +486,14 @@ private fun readContent(kind: String, f: Fields): ItemContent =
                             it.count("end").toInt(),
                         )
                     },
+                f.optional("forwarded") { _, _ ->
+                    val forwarded = f.fields("forwarded")
+                    Forwarded(
+                        forwarded.optional("note") { _, _ ->
+                            forwarded.text("note", MAX_FORWARDED_NOTE)
+                        }
+                    )
+                },
                 "turn" in f.json,
             )
         "notice" ->

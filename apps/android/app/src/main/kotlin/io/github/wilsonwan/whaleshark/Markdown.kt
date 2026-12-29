@@ -414,7 +414,7 @@ private class MarkdownReader(
         val thread = if (image) null else threadIn(url)
         if (thread != null) {
             val start = length
-            caption()
+            threadTitle(title)
             if (length > start && node.endOffset <= arrived)
                 addStringAnnotation(THREAD, thread, start, length)
             return
@@ -437,12 +437,46 @@ private class MarkdownReader(
         } else address(url) { caption() }
     }
 
+    /** The words of a link to a thread, without the backslashes before its brackets. */
+    private fun AnnotatedString.Builder.threadTitle(title: ASTNode) {
+        var at = title.startOffset + 1
+        fun plain(until: Int) {
+            val escapes =
+                escapedInTitle.findAll(source.substring(at, until)).map { at + it.range.first }
+            for (escape in escapes.toList()) {
+                words(at, escape)
+                at = escape + 1
+            }
+            words(at, until)
+            at = until
+        }
+        for (part in title.children.filter { it.children.isNotEmpty() }) {
+            plain(part.startOffset)
+            draw(part)
+            at = part.endOffset
+        }
+        plain(title.endOffset - 1)
+    }
+
     private fun AnnotatedString.Builder.address(url: String, text: () -> Unit) {
         val start = length
         text()
         if (url.isWebAddress() && length > start) addStringAnnotation("address", url, start, length)
     }
 }
+
+private val escapedInTitle = Regex("""\\[\\\[\]]""")
+private val threadLink =
+    Regex(
+        """\[((?:\\.|[^\[\]\\]|\[(?:\\.|[^\[\]\\])*\])+)\]\(thread:[^()\s]*\)""",
+        RegexOption.DOT_MATCHES_ALL,
+    )
+
+/** A text for a place that shows no Markdown: each link to a thread is only its title. */
+internal fun String.withThreadTitles() =
+    replace(threadLink) { link ->
+        escapedInTitle.replace(link.groupValues[1]) { it.value.drop(1) }
+    }
 
 private val webScheme = Regex("^[hH][tT][tT][pP][sS]?://")
 

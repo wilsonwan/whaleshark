@@ -592,6 +592,17 @@ class ThreadLinesTest : ProjectChatFixture() {
     }
 
     @Test
+    fun wordsOfThePersonThatWerePassedOnToAThreadAreNoSuchLine() = runTest {
+        openThread(
+            ask(1, "Build the cart in blue", from = "chat") { putJsonObject("forwarded") {} },
+            say(2, "On it."),
+        )
+        compose.onNodeWithText("Build the cart in blue").assertExists()
+        compose.onNodeWithText("Passed on from the project chat").assertExists()
+        compose.onNodeWithText("Task from the coordinator").assertDoesNotExist()
+    }
+
+    @Test
     fun aJumpToWhatTheCoordinatorSaidOpensIt() = runTest {
         openThread(
             task(1, "Build the cart"),

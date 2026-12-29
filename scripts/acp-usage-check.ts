@@ -221,6 +221,7 @@ async function checkPlan(
     : loginShellReader;
   const adapter = acpAdapter(hooks);
   const limits = new PlanLimits({
+    answer: () => true,
     adapters: [adapter],
     clock: systemSessionClock,
     environment,

@@ -25,6 +25,8 @@ your own computers.
   can until you make a link. With **Anyone with the link** it goes through servers of Tailscale, which
   cannot read it.
 - The private half of the phone's key stays on the phone. The desktop app's own key stays in its data folder.
+- **Usage** always counts your sessions in Whaleshark. It [asks first](#what-usage-reads-from-your-agents)
+  before it reads what your agents did outside Whaleshark, and the numbers go only to your own apps.
 - Whaleshark collects no usage statistics and sends no crash reports.
 - Each computer keeps [a record of what happened](#the-record-of-what-happened) for itself.
 - Dictation with **A model on a computer** turns speech into text on the computer you choose. The
@@ -50,6 +52,28 @@ your own computers.
   of the phone not to learn from it.
 - **Read aloud** with the phone's own voice stays on the phone, unless you choose a voice marked
   **Online**.
+
+## What Usage reads from your agents
+
+Agents save their conversations on the computer where they run, also when you use them without
+Whaleshark. **Usage** can count that work too, and show how much is left of your plan. It asks before
+it does:
+
+- For each agent you choose whether Whaleshark may read its saved conversations and ask it for your
+  plan limits. Until you answer, and after a no, Whaleshark opens none of its conversations for Usage
+  and does not ask it for limits.
+- Your sessions in Whaleshark count in any case. So do limits that an agent reports by itself while it
+  works in one of them.
+- Each computer has its own answers. They are the same on every device that is connected to it.
+- From the saved conversations Whaleshark takes the numbers of tokens, the cost, the model, the time and
+  the folder. They stay on that computer and go only to your own apps.
+- To change an answer, press **Change** at the end of **Usage**, or open the
+  [page of the agent](agents.md#usage-outside-whaleshark). After a no, its work outside Whaleshark leaves
+  all numbers at once. Nothing is deleted.
+
+When you add a project, Whaleshark suggests folders where agents worked before. For that it also
+looks into the saved conversations of agents that you have not answered for. It leaves out an agent
+that you refused.
 
 ## The record of what happened
 
@@ -121,7 +145,8 @@ not what they are called. The receiver also sees the internet address the comput
 ## What goes to others
 
 - **The company behind the agent** gets what the agent sends it: your messages, and the code and
-  output that it reads. Its rules apply, not ours. Look them up before you use private code. Whaleshark can also ask it about your sign-in and your limits.
+  output that it reads. Its rules apply, not ours. Look them up before you use private code. Whaleshark can also ask it about your sign-in and,
+  if you [allow that](#what-usage-reads-from-your-agents), about your plan limits.
 - **Short texts**, such as the title of a session, are written by a model as well. The text goes to
   the company of the session's agent, or to the one you choose in **Settings**, then **Sessions**, as
   **Written by**. If you add or remove a key for **Model by API key**, the other apps connected

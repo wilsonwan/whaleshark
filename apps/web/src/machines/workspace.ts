@@ -26,6 +26,7 @@ import {
   deleteSessionFeature,
   privateFilesFeature,
   sayInsteadFeature,
+  usageChoiceFeature,
 } from "@whaleshark/protocol";
 import { sampleBrowser } from "../browser/mock";
 import type { Desktop } from "../desktop/desktop";
@@ -98,6 +99,7 @@ function sampleConnection(id: string, name: string): MachineState {
       moveHistoryFeature,
       moveSettingsFeature,
       sayInsteadFeature,
+      usageChoiceFeature,
       newFolderFeature,
       noFolderFeature,
       gitFoldersFeature,

@@ -2,7 +2,14 @@ import { chosenModel, defaultModel } from "../agent-line";
 import type { AgentLimits, LimitWindow } from "@whaleshark/protocol";
 import { useEffect, useState } from "react";
 import { useCapabilities, useModelList } from "../new-session";
-import { ready, useConnection, useSource, type Session, type SessionSource } from "../sessions";
+import {
+  ready,
+  useConnection,
+  useFromSource,
+  useSource,
+  type Session,
+  type SessionSource,
+} from "../sessions";
 import { limitRefreshDelay } from "./dashboard";
 
 const everyModel = "all models";
@@ -42,13 +49,26 @@ export function tightestWindow(windows: readonly LimitWindow[], model: string | 
 
 const readings = new WeakMap<SessionSource, readonly AgentLimits[]>();
 
-/** The agent’s windows and the tightest one with a known percentage, if any. */
-export function useTightestLimit(session: Session) {
+export interface TightestLimit {
+  tightest: ReturnType<typeof tightestWindow>;
+  windows: readonly LimitWindow[];
+  agent: string;
+}
+
+/**
+  The agent’s windows with the tightest one that has a known percentage, if any, and otherwise
+  whether nobody has said yet that the limits may be read.
+*/
+export function useSessionLimits(session: Session): {
+  limit: TightestLimit | null;
+  isUnanswered: boolean;
+} {
   const source = useSource();
   const connected = ready(useConnection());
   const { limits: hasLimits } = useCapabilities(source, session.agent);
   const { list } = useModelList(source, session.agent, false);
   const model = chosenModel(session.agent, session.model) ?? defaultModel(list)?.id ?? null;
+  const answer = useFromSource((state) => state?.settings?.usageSources?.[session.agent]);
   const [held, setHeld] = useState<{ source: SessionSource; agents: readonly AgentLimits[] }>();
   useEffect(() => {
     if (!hasLimits || !connected) return;
@@ -68,16 +88,17 @@ export function useTightestLimit(session: Session) {
       live = false;
       clearTimeout(timer);
     };
-  }, [source, hasLimits, connected]);
-  if (!hasLimits) return null;
+  }, [source, hasLimits, connected, answer]);
+  const none = { limit: null, isUnanswered: false };
+  if (!hasLimits) return none;
   const agents = held?.source === source ? held.agents : readings.get(source);
   const entry = agents?.find(({ agent }) => agent === session.agent);
-  if (!entry?.limits) return null;
-  const { windows } = entry.limits;
-  if (!windows.length) return null;
+  if (!entry) return none;
+  const windows = entry.limits?.windows ?? [];
+  if (!windows.length)
+    return { ...none, isUnanswered: entry.choice === "open" && answer === undefined };
   return {
-    tightest: tightestWindow(windows, model, Date.now()),
-    windows,
-    agent: entry.agent,
+    limit: { tightest: tightestWindow(windows, model, Date.now()), windows, agent: entry.agent },
+    isUnanswered: false,
   };
 }

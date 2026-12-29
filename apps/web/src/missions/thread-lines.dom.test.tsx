@@ -696,6 +696,22 @@ describe("what the coordinator tells a thread", () => {
     expect(view()).toEqual(threadPlace("invite"));
   });
 
+  test("is no such line when it passed on what the person wrote", async () => {
+    const invite = [
+      asks("Write a page.", { ...from, forwarded: {} }),
+      says("I start."),
+      asks("As in [the footer](thread:766izfh9qBxFkaLASMFc1w).", from),
+    ];
+    const { user } = await open(sourceWith([asks("Go"), says("Hello.")], () => {}, { invite }));
+    act(() => showView(threadPlace("invite")));
+    const thread = () => conversation("invite");
+    expect(await waitFor(() => thread().getByText("Write a page."))).toBeTruthy();
+    expect(thread().getByText("Passed on from the project chat")).toBeTruthy();
+    expect(thread().queryByRole("button", { name: "Task from the coordinator" })).toBeNull();
+    await user.click(thread().getByRole("button", { name: "From the coordinator" }));
+    expect(thread().getByText("As in the footer.")).toBeTruthy();
+  });
+
   test("leads from the page of the thread to the chat", async () => {
     const { user } = await open(source());
     act(() => showView({ kind: "session", id: "invite" }));

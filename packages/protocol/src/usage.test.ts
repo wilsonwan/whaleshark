@@ -1,9 +1,11 @@
 import { expect, test } from "vite-plus/test";
 import {
   encodeMessage,
+  entityListSchema,
   maxFrameLength,
   maxSettingsBytes,
   methodExamples,
+  methods,
   missionMethods,
   settingsUpdateParamsSchema,
   usageReportParamsSchema,
@@ -122,4 +124,42 @@ test("the usage of a mission takes a range that is longer than zero, and drops f
     };
     expect(result.parse(later)).toEqual(example);
   }
+});
+
+test("the answers about usage outside Whaleshark are kept by agent, and an older server has none", () => {
+  const usageSources = { claudecode: true, codex: false };
+  const update = { usageSources, changed: { usageSources: ["codex", "pi"] } };
+  expect(settingsUpdateParamsSchema.parse(update)).toEqual(update);
+  expect(settingsUpdateParamsSchema.parse({ usageSources: {} })).toEqual({ usageSources: {} });
+  const many = (count: number) =>
+    Object.fromEntries(Array.from({ length: count }, (_, i) => ["a" + i, true]));
+  expect(settingsUpdateParamsSchema.safeParse({ usageSources: many(64) }).success).toBe(true);
+  for (const invalid of [
+    { usageSources: many(65) },
+    { usageSources: { codex: "yes" } },
+    { usageSources: { "": true } },
+    { usageSources: null },
+    { changed: { usageSources: ["codex"] } },
+  ])
+    expect(settingsUpdateParamsSchema.safeParse(invalid).success).toBe(false);
+  const settings = (more: object) => ({
+    kind: "settings",
+    id: "machine",
+    seq: 1,
+    data: { defaultPermissionMode: "ask", defaultProjectTrust: "ask", ...more },
+  });
+  const [answered, older] = entityListSchema.parse([settings({ usageSources }), settings({})]);
+  expect(answered?.data).toMatchObject({ usageSources });
+  expect(older?.data).not.toHaveProperty("usageSources");
+});
+
+test("the agents that can be read are at most 64 and say what they have", () => {
+  const { params, result } = methods["usage.sources"];
+  expect(params.parse({ later: 1 })).toEqual({});
+  const agent = { agent: "codex", name: "Codex", history: true, limits: false };
+  expect(result.parse({ agents: [{ ...agent, later: 1 }] })).toEqual({ agents: [agent] });
+  expect(result.parse({ agents: [] })).toEqual({ agents: [] });
+  const { limits: _, ...incomplete } = agent;
+  for (const agents of [[incomplete], [{ ...agent, name: "" }], Array(65).fill(agent)])
+    expect(result.safeParse({ agents }).success).toBe(false);
 });

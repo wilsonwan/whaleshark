@@ -4,6 +4,7 @@ import {
   errorCode,
   itemContentSchema,
   type ApprovalSubject,
+  type Forwarded,
   type QuoteLink,
   type Attachment,
   type ItemContent,
@@ -62,6 +63,7 @@ export function userContent(
   attachments: readonly Attachment[],
   sender?: string,
   quotes?: QuoteLink[],
+  forwarded?: Forwarded,
 ): ItemContent {
   return {
     kind: "user",
@@ -69,6 +71,7 @@ export function userContent(
     text,
     ...(attachments.length > 0 && { attachments: [...attachments] }),
     ...(sender !== undefined && { from: { session: sender } }),
+    ...(forwarded && { forwarded }),
   };
 }
 
@@ -245,8 +248,9 @@ export class Timeline {
     turn?: Extract<ItemContent, { kind: "user" }>["turn"],
     id?: string,
     quotes?: QuoteLink[],
+    forwarded?: Forwarded,
   ): void {
-    const content = userContent(text, attachments, this.#sender, quotes);
+    const content = userContent(text, attachments, this.#sender, quotes, forwarded);
     if (turn && content.kind === "user") content.turn = turn;
     const entry = this.#entry(undefined, content, now);
     if (id !== undefined) entry.id = id;

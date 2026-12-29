@@ -23,6 +23,7 @@ import {
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import {
+  allowUsage,
   addProject,
   dataDir,
   entityData,
@@ -139,6 +140,7 @@ test("continue a terminal transcript once, keeping its messages and resume id", 
   appendFileSync(path, usage("terminal", 7));
   await start();
   const client = await connect();
+  await allowUsage(client, "claudecode");
   await client.client.call("settings.update", {
     agentPreferences: {
       claudecode: {
@@ -1012,6 +1014,7 @@ test("the selected conversation comes from the project store with project secret
   write(other, "Other folder", home, "other");
   await start("pi");
   const client = await connect();
+  await allowUsage(client, "pi");
   const project = await addProject(client);
   const stale = (await client.client.call("sessions.cli", {})).conversations[0]!;
   await client.client.call("projects.setVariables", {
@@ -1078,6 +1081,7 @@ test("the agent store stays visible with an unrelated missing secret", async () 
   );
   await start("pi");
   const client = await connect();
+  await allowUsage(client, "pi");
   const project = await addProject(client);
   await client.client.call("settings.update", {
     agentPreferences: { pi: { env: [{ name: "PI_CODING_AGENT_SESSION_DIR", value: dir }] } },

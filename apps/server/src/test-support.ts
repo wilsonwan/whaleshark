@@ -562,6 +562,7 @@ export async function connectProtocolClient(
   browserRead?: ClientOptions["browserRead"],
   browserAct?: ClientOptions["browserAct"],
   visualCheck?: ClientOptions["visualCheck"],
+  without?: string,
 ): Promise<ProtocolClient> {
   const server = servers.get(path);
   const socket = await connectClient(path);
@@ -590,6 +591,7 @@ export async function connectProtocolClient(
   socket.once("close", () => client.streamClosed());
   socket.on("drain", () => client.drained());
   client.hello.features.push(sessionMoveFeature);
+  if (without) client.hello.features = client.hello.features.filter((name) => name !== without);
   client.open();
   await client.ready.catch((error: unknown) => describeClosure(server, error));
   if (server) {

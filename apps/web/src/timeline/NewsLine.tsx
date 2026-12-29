@@ -1,4 +1,4 @@
-import type { MissionNews } from "@whaleshark/protocol";
+import { withThreadTitles, type MissionNews } from "@whaleshark/protocol";
 import { ChevronRight } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Bubble, lineButton, LineRow, ThreadButton, type ThreadNote } from "../missions";
@@ -100,7 +100,7 @@ export function NewsLine({
 export function NewsText({ text }: { text: string }) {
   return (
     <p className="border-l border-line pl-3 text-small whitespace-pre-wrap text-muted wrap-anywhere">
-      <Revealed text={text} controls />
+      <Revealed text={withThreadTitles(text)} controls />
     </p>
   );
 }

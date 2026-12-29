@@ -1,4 +1,4 @@
-import { NativeHistory } from "./native.ts";
+import type { NativeHistory } from "./native.ts";
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 import { maxModelIdLength, modelIdSchema } from "@whaleshark/protocol";
 import type { UsageEvent, Usage, UsageSoFar } from "../adapter.ts";

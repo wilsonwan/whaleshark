@@ -43,6 +43,13 @@ internal const val STARRED = "*"
 internal val LocalOpenAgent =
     staticCompositionLocalOf<((machine: String, agent: String) -> Unit)?> { null }
 
+/**
+ * Opens what can be read of the plan limits: Usage, or the page of an agent of a connection for a
+ * person who hides Usage. Null where there is neither.
+ */
+internal val LocalOpenLimits =
+    staticCompositionLocalOf<((machine: String, agent: String) -> Unit)?> { null }
+
 private val besideColumn =
     RowRoom(margin = PaddingValues(end = 8.dp), text = PaddingValues(start = 8.dp, end = 4.dp))
 

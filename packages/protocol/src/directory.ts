@@ -191,6 +191,11 @@ export const quickRepliesSchema = z
   .record(agentIdSchema, z.boolean())
   .refine((rows) => Object.keys(rows).length <= 64);
 
+/** Whether usage outside Whaleshark may be read, by agent. One that is not in it was not answered. */
+export const usageSourcesSchema = z
+  .record(agentIdSchema, z.boolean())
+  .refine((rows) => Object.keys(rows).length <= 64);
+
 export const addedModelSchema = z.strictObject({
   id: modelIdSchema,
   /** Absent shows the id. */
@@ -773,6 +778,8 @@ export const entityKinds = {
       agentSettingsAccess: agentSettingsAccessSchema.optional(),
       agentAnswerScope: agentAnswerScopeSchema.optional(),
       quickReplies: quickRepliesSchema.optional(),
+      /** Absent from older servers, which read the usage of every agent. */
+      usageSources: usageSourcesSchema.optional(),
       /** Whether agents that can are asked for a predicted next prompt. Absent from older servers. */
       promptSuggestions: z.boolean().optional(),
       /** Whether the server keeps its computer awake while an agent works. Absent from older servers. */

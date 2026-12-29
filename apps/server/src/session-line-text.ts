@@ -59,7 +59,7 @@ function withoutInlineMarkdown(text: string): string {
       codes.push(code.trim());
       return `\0${codes.length - 1}\0`;
     })
-    .replace(/!?\[((?:[^[\]]|\[[^[\]]*\])*)\]\((?:[^()]|\([^()]*\))*\)/gu, "$1")
+    .replace(/!?\[((?:\\.|[^[\]\\]|\[(?:\\.|[^[\]\\])*\])*)\]\((?:[^()]|\([^()]*\))*\)/gu, "$1")
     .replace(/<((?:https?|mailto):[^<>\s]*)>/giu, "$1")
     .replace(/<\/?[a-z][^<>]*>/giu, "");
   for (let depth = 0; depth < 3; depth++) {

@@ -149,11 +149,13 @@ data class SettingsChange(
     /** Replaces every agent's list. Only for a server that gives one. */
     val onlyModels: Map<String, List<String>>? = null,
     val quickReplies: Map<String, Boolean>? = null,
+    /** Only for a server that announces [USAGE_CHOICE]. */
+    val usageSources: Map<String, Boolean>? = null,
     val scope: SettingsScope? = null,
     /**
      * The entries that this changes or removes, by the setting whose list they are in. The server
-     * keeps its other entries. Requires [CHANGED_QUICK_REPLIES] for quick replies and
-     * [CHANGED_SETTINGS] for other lists.
+     * keeps its other entries. Requires [CHANGED_QUICK_REPLIES] for quick replies, [USAGE_CHOICE]
+     * for the sources of usage and [CHANGED_SETTINGS] for other lists.
      */
     val changed: Map<String, List<String>>? = null,
 ) {
@@ -208,9 +210,8 @@ data class SettingsChange(
         worktreeIdleDays?.let { put("worktreeIdleDays", it) }
         allowPortForwardStreams?.let { put("allowPortForwardStreams", it) }
         agentPreferences?.let { put("agentPreferences", agentPreferencesJson(it)) }
-        quickReplies?.let { replies ->
-            put("quickReplies", JsonObject(replies.mapValues { JsonPrimitive(it.value) }))
-        }
+        quickReplies?.let { put("quickReplies", switchesJson(it)) }
+        usageSources?.let { put("usageSources", switchesJson(it)) }
         onlyModels?.let { put("onlyModels", onlyModelsJson(it)) }
     }
 
@@ -231,6 +232,9 @@ fun changeSettings(change: SettingsChange): SessionCall<Unit> {
     change.newSessionAgent?.let { require(agentId.matches(it.agent)) }
     change.agentPreferences?.let(::checkAgentPreferences)
     change.onlyModels?.let(::checkOnlyModels)
+    change.usageSources?.let { sources ->
+        require(sources.size <= Limits.MAX_AGENTS && sources.keys.all(agentId::matches))
+    }
     val scope = change.scope?.let { mapOf("scope" to JsonPrimitive(it.wire)) }.orEmpty()
     val changed = change.changed?.let { mapOf("changed" to changedJson(it)) }.orEmpty()
     return SessionCall(SessionMethods.updateSettings, JsonObject(params + scope + changed))
@@ -259,6 +263,9 @@ internal fun readBranchNaming(value: JsonElement, path: String): BranchNaming? {
     val wire = readText(value, path, Limits.MAX_MODE_ID_LENGTH)
     return BranchNaming.entries.find { it.wire == wire }
 }
+
+private fun switchesJson(switches: Map<String, Boolean>) =
+    JsonObject(switches.mapValues { JsonPrimitive(it.value) })
 
 private fun changedJson(entries: Map<String, List<String>>) =
     JsonObject(entries.mapValues { (_, names) -> JsonArray(names.map(::JsonPrimitive)) })

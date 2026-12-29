@@ -120,10 +120,18 @@ private fun where(computers: List<String>) =
     if (computers.size > 3) "${computers[0]} and ${computers.size - 1} more"
     else computers.joinToString()
 
-internal class Opening(val target: NoticeDestination?)
+/** With [limits] it opens the plan limits in Usage. */
+internal class Opening(val target: NoticeDestination?, val limits: Boolean = false)
+
+/** Opens the plan limits in Usage. */
+internal fun openLimits(context: Context): Intent =
+    Intent().setClassName(context, TAP).putExtra(LIMITS, true)
+
+private const val LIMITS = "limits"
 
 internal fun Intent.opening(): Opening? {
     if (component?.className != TAP) return null
+    if (getBooleanExtra(LIMITS, false)) return Opening(null, limits = true)
     val machine = getStringExtra("machine") ?: return Opening(null)
     val subject = subject(::getStringExtra) ?: return null
     if (machine.length !in 1..128 || subject.id.codePointCount(0, subject.id.length) !in 1..200)

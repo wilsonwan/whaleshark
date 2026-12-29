@@ -9,7 +9,7 @@ import { sampleDirectory, mockMcp, mockDiscovery } from "../mcp/mock";
 import { sampleReport } from "../usage/sample-report";
 import { sampleDiagnostics } from "../diagnostics";
 import { families, runningBelow } from "./subagents";
-import { mockUsage } from "../usage/mock-usage";
+import { mockUsage, sampleUsageSources } from "../usage/mock-usage";
 import { canRun } from "../new-session/choose";
 import { noSwitchMode, switchBlock, switchMode } from "./agent-switch";
 import { mockClones } from "./mock-clones";
@@ -46,6 +46,7 @@ import {
   type ProjectRemoval,
   type Result,
   type SessionLinks,
+  type UsageSource,
   entryPath,
 } from "@whaleshark/protocol";
 import { agentRunning } from "./current";
@@ -237,6 +238,8 @@ export interface MockOptions {
   /** The agents a session can be started with. The sample agents unless a test gives its own. */
   agents?: readonly Agent[];
   models?: Readonly<Record<string, readonly Model[]>>;
+  /** What Usage can read outside Whaleshark. */
+  usageSources?: readonly UsageSource[];
   /** Absent, the source cannot sign in to GitHub. */
   forgeSignIn?: ForgeSignInSource;
   /** What GitHub answers about the repositories of the signed-in person. */
@@ -328,6 +331,7 @@ export const sampleSettings: MachineSettings = {
   agentPreferences: {},
   onlyModels: {},
   quickReplies: {},
+  usageSources: Object.fromEntries(sampleUsageSources.map(({ agent }) => [agent, true])),
   promptSuggestions: true,
   archiveAfterMerge: "off",
   keepAwake: true,
@@ -2382,7 +2386,10 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       return done;
     },
     setAgentSecret,
-    ...mockUsage(agents),
+    ...mockUsage(agents, {
+      sources: options.usageSources,
+      answers: () => state.settings?.usageSources,
+    }),
     computerUse: () =>
       Promise.resolve(ok({ lowDisk: false, lowMemory: false, sessions: [], other: {} })),
     diagnostics: ({ range }) =>

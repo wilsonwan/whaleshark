@@ -269,6 +269,65 @@ class AgentPageTest : ShellFixture() {
         tag("quick-replies").assertDoesNotExist()
     }
 
+    private suspend fun TestScope.asksForUsage(limits: Boolean = true): FakeMachine {
+        val settings = FakeMachine.settings("usageSources" to buildJsonObject { put("pi", false) })
+        return connected(settings, listOf("usage-choice")) {
+            usage.outside = listOf(usage.outside("fake", "Fixture", limits = limits))
+        }
+    }
+
+    @Test
+    fun usageOutsideWhalesharkIsOffUntilItIsAllowed() = runTest {
+        val fake = asksForUsage()
+        tag("usage-sources")
+            .assertIsOff()
+            .assertTextContains("Usage outside Whaleshark")
+            .assertTextContains(
+                "Reads the conversations that Fixture saved by itself, and asks it for the limits of your plan. Sessions in Whaleshark always count."
+            )
+            .performClick()
+        settle()
+        tag("usage-sources").assertIsOn().performClick()
+        settle()
+        tag("usage-sources").assertIsOff()
+        assertEquals(
+            listOf(true, false).map {
+                """{"usageSources":{"pi":false,"fake":$it},"changed":{"usageSources":["fake"]}}"""
+            },
+            fake.params("settings.update").map { it.toString() },
+        )
+    }
+
+    @Test
+    fun theUsageSwitchNamesOnlyWhatTheAgentHasAndSaysWhyItFailed() = runTest {
+        val fake = asksForUsage(limits = false)
+        fake.failNext("settings.update", "internal", "The disk is full")
+        tag("usage-sources")
+            .assertTextContains(
+                "Reads the conversations that Fixture saved by itself. Sessions in Whaleshark always count."
+            )
+            .performClick()
+        settle()
+        tag("usage-sources").assertIsOff()
+        compose.onNodeWithText("The disk is full").assertExists()
+    }
+
+    @Test
+    fun anAgentWithNothingToReadHasNoUsageSwitch() = runTest {
+        connected(
+            FakeMachine.settings("usageSources" to buildJsonObject {}),
+            listOf("usage-choice"),
+        )
+        tag("usage-sources").assertDoesNotExist()
+    }
+
+    @Test
+    fun anOlderServerHasNoUsageSwitch() = runTest {
+        val fake = connected(FakeMachine.settings())
+        tag("usage-sources").assertDoesNotExist()
+        assertTrue(fake.params("usage.sources").isEmpty())
+    }
+
     @Test
     fun aFreshModelSheetLeavesThePreviousFailureBehind() = runTest {
         val fake = connected(FakeMachine.settings("agentPreferences" to buildJsonObject {}))
@@ -326,6 +385,7 @@ class AgentPageTest : ShellFixture() {
         settings: JsonObject,
         features: List<String> = emptyList(),
         agent: JsonObject = capable("fake", "models"),
+        prepare: FakeMachine.() -> Unit = {},
     ): FakeMachine {
         val fake =
             FakeMachine(
@@ -333,6 +393,7 @@ class AgentPageTest : ShellFixture() {
                 listOf(FakeMachine.project(), FakeMachine.session("s"), settings),
             )
         fake.features += features
+        fake.prepare()
         fake.agents = catalogue(agent)
         fake.models["fake"] = listing(model("a", default = true), model("b"), model("c"))
         fake.connect()

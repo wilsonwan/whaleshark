@@ -238,7 +238,12 @@ internal fun AgentPage(
                     item { Box(Modifier.padding(horizontal = 20.dp)) { MessageLine(it) } }
                 }
             if (!several && computer == null)
-                item { QuickReplySetting(sessions, agent, connection) }
+                item {
+                    Column {
+                        QuickReplySetting(sessions, agent, connection)
+                        OutsideSetting(sessions, agent, connection)
+                    }
+                }
             when {
                 !agent.models && several -> Unit
                 !agent.models ->
@@ -381,6 +386,33 @@ private fun QuickReplySetting(
         settings.failure?.let { Box(Modifier.padding(horizontal = 20.dp)) { MessageLine(it) } }
 }
 
+/** Whether usage outside Whaleshark is read for this agent, on the computer of [sessions]. */
+@Composable
+private fun OutsideSetting(
+    sessions: MachineSessions,
+    agent: Agent,
+    connection: Connected,
+    computer: String? = null,
+) {
+    ReadOutside(sessions, connection)
+    val answers = sessions.outsideAnswers() ?: return
+    val listed = sessions.outside.listed?.find { it.agent == agent.id } ?: return
+    val settings = sessions.serverSettings
+    var changedHere by remember(settings, agent) { mutableStateOf(false) }
+    SwitchRow(
+        "Usage outside Whaleshark" + computer?.let { " on $it" }.orEmpty(),
+        "usage-sources",
+        answers[agent.id] == true,
+        listed.explained(),
+        enabled = !settings.saving,
+    ) { allowed ->
+        changedHere = true
+        sessions.outside.answer(mapOf(agent.id to allowed)) { changedHere = false }
+    }
+    if (changedHere && computer == null)
+        settings.failure?.let { Box(Modifier.padding(horizontal = 20.dp)) { MessageLine(it) } }
+}
+
 @Composable
 private fun ComputerAgent(copy: AgentCopy, update: (AcpEntry) -> Unit, edit: () -> Unit) {
     val sessions = copy.sessions
@@ -413,6 +445,7 @@ private fun ComputerAgent(copy: AgentCopy, update: (AcpEntry) -> Unit, edit: () 
             }
         }
         QuickReplySetting(sessions, agent, copy.connection, name)
+        OutsideSetting(sessions, agent, copy.connection, name)
         if (sessions.agentPreferences.current != null) SharedModels(sessions, name)
     }
 }
