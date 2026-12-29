@@ -46,8 +46,9 @@ private val movingKinds =
 
 /**
  * Keeps what is read in the [list] at its place when the first row on the page is gone or moves
- * away from it. The list itself only follows its first row. When the [steps] go or come and the
- * first row goes with them, the next one takes its place.
+ * away from it. The list itself only follows its first row, and loses it when about a hundred rows
+ * come or go above it. When the [steps] go or come and the first row goes with them, the next one
+ * takes its place.
  */
 @Composable
 internal fun KeepReadingPlace(
@@ -57,7 +58,7 @@ internal fun KeepReadingPlace(
     atEnd: () -> Boolean,
 ) {
     var stood by remember(list) { mutableStateOf(steps) }
-    SideEffect(list, rows) {
+    SideEffect(list, rows, steps) {
         Snapshot.withoutReadObservation {
             val changed = stood != steps
             stood = steps
@@ -69,9 +70,9 @@ internal fun KeepReadingPlace(
             rows.forEachIndexed { index, row -> places[row.key] = index }
             val staying = seen.filter { it.key in places }
             if (changed) {
-                val next = staying.firstOrNull()
-                if (next != null && next !== top)
-                    list.requestScrollToItem(places.getValue(next.key), -maxOf(top.offset, 0))
+                val next = staying.firstOrNull() ?: return@withoutReadObservation
+                val offset = if (next === top) top.offset else maxOf(top.offset, 0)
+                list.requestScrollToItem(places.getValue(next.key), -offset)
                 return@withoutReadObservation
             }
             val read =

@@ -214,8 +214,8 @@ class ProjectStepsTest : ProjectChatFixture() {
 
     private fun long(seq: Int) = say(seq, "Message $seq\n\nwith more\n\nto read")
 
-    private fun mixed() =
-        listOf(ask(1, "Begin")) + (1..20).flatMap { listOf(step(it * 2), long(it * 2 + 1)) }
+    private fun mixed(messages: Int = 20) =
+        listOf(ask(1, "Begin")) + (1..messages).flatMap { listOf(step(it * 2), long(it * 2 + 1)) }
 
     private fun placeOf(name: String) = tag(name).fetchSemanticsNode().positionInRoot.y
 
@@ -230,6 +230,25 @@ class ProjectStepsTest : ProjectChatFixture() {
         repeat(2) {
             switchSteps()
             assertEquals(place, placeOf("item-a11"), 1f)
+        }
+    }
+
+    @Test
+    fun manyStepsAboveTheTopDoNotMoveIt() = runTest {
+        open(mixed(messages = 200))
+        openChat()
+        repeat(12) {
+            tag("timeline").performScrollToIndex(0)
+            settle()
+        }
+        tag("item-u1").assertIsDisplayed()
+        tag("timeline").performScrollToIndex(181)
+        settle()
+        val place = placeOf("item-a361")
+        assertTrue(placeOf("item-a359") < place)
+        repeat(2) {
+            switchSteps()
+            assertEquals(place, placeOf("item-a361"), 1f)
         }
     }
 

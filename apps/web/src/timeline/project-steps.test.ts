@@ -1,8 +1,10 @@
+import type { MissionNews } from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
 import type { CardPlace } from "../missions";
 import { agentItem, compactionItem, toolItem, turnEndItem, userItem } from "../test/timeline";
 import { placeCards, type PlacedRow } from "./card-places";
 import { conversationRows, type ConversationParts } from "./conversation-rows";
+import { madeFiles } from "./made-files";
 import type { ThreadsItem, TimelineItem, Tool, ToolStatus } from "./model";
 import { openedPulls } from "./opened-pulls";
 import { withFailures } from "./project-steps";
@@ -49,15 +51,16 @@ const about =
       act,
       threads: ids.map(mention),
     }) as ThreadsItem;
-const news =
-  (...ids: string[]): Make =>
+const reports =
+  (ids: readonly string[], more: Partial<MissionNews> = {}): Make =>
   (seq) =>
     userItem(seq, "News", {
       turn,
       time: seq,
       automatic: "mission",
-      news: { reported: 1, merged: 0, decided: 0, threads: ids.map(mention) },
+      news: { reported: 1, merged: 0, decided: 0, threads: ids.map(mention), ...more },
     });
+const news = (...ids: string[]) => reports(ids);
 const listOf = (makes: readonly Make[]) => makes.map((make, index) => make(index + 1));
 
 const named = (notes: readonly { thread: { title: string } }[] = []) =>
@@ -336,6 +339,33 @@ describe("what failed for good", () => {
       "card",
       lost,
     ]);
+  });
+
+  test("stands below the files of its turn in every mode", () => {
+    const file = {
+      thread: "A",
+      session: "A",
+      path: "a.md",
+      change: "added",
+      size: 1,
+      mediaType: null,
+    } as const;
+    const turnWithFiles = [reports(["A"], { files: [file] }), starts("failed"), says("One.")];
+    const cards = [
+      { key: "x", about: "request", thread: "A", isOpen: true, at: 1.5 },
+    ] as CardPlace[];
+    const lost = "failed: A thread could not be started.";
+    for (const makes of [turnWithFiles, [...turnWithFiles, asks]]) {
+      const items = listOf(makes);
+      const made = madeFiles(items, Infinity);
+      for (const mode of modes)
+        expect(show(items, mode, { cards, made }).slice(1, 5), mode).toEqual([
+          "One.",
+          "made",
+          "card",
+          lost,
+        ]);
+    }
   });
 
   test("stands after the last of the turns whose news is one line", () => {

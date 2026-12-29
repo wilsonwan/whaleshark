@@ -4,6 +4,7 @@ import io.github.wilsonwan.whaleshark.protocol.ChangeKind
 import io.github.wilsonwan.whaleshark.protocol.FileChange
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.protocol.MissionNews
+import io.github.wilsonwan.whaleshark.protocol.NewsFile
 import io.github.wilsonwan.whaleshark.protocol.ThreadMention
 import io.github.wilsonwan.whaleshark.protocol.TimelineItem
 import io.github.wilsonwan.whaleshark.protocol.Tool
@@ -55,11 +56,18 @@ class ProjectFailuresTest {
 
     private fun about(act: String, id: String) = ItemContent.Threads(act, listOf(mention(id)))
 
-    private fun news(id: String) =
+    private fun news(id: String, vararg files: String) =
         ItemContent.User(
             "News",
             startsTurn = true,
-            news = MissionNews(1, 0, 0, listOf(mention(id))),
+            news =
+                MissionNews(
+                    1,
+                    0,
+                    0,
+                    listOf(mention(id)),
+                    files.map { NewsFile(id, id, it, ChangeKind.ADDED, 1, null) },
+                ),
         )
 
     private fun items(vararg contents: ItemContent, gap: Long = 1000, from: Int = 1) =
@@ -91,7 +99,9 @@ class ProjectFailuresTest {
                 boundary,
                 steps,
             )
-        val placed = all.asChat(view, emptySet()).withCards(cards, all, view, newer)
+        val made = items.madeFiles(boundary) { !active && !newer }
+        val placed =
+            all.asChat(view, emptySet()).withMade(made, opened).withCards(cards, all, view, newer)
         return if (steps) placed else placed.withFailures(items, boundary, active, newer)
     }
 
@@ -296,6 +306,18 @@ class ProjectFailuresTest {
         assertEquals(
             listOf("One.", "changes", "i6", "card", threadLost, "Ask", "Two."),
             shown.takeLast(7),
+        )
+    }
+
+    @Test
+    fun itStandsBelowTheFilesOfItsTurn() {
+        val turn = arrayOf(news("A", "a.md"), starts(ToolStatus.FAILED), says("One."))
+        val cards = listOf(CardPlace("A?", start + 1500, "A"))
+        val told = listOf("news", "One.", "made", "card", threadLost)
+        assertEquals(told, rows(items(*turn), cards = cards).shown().filterNot { it == "time" })
+        assertEquals(
+            told + "Ask",
+            rows(items(*turn, asks), cards = cards).shown().filterNot { it == "time" },
         )
     }
 
