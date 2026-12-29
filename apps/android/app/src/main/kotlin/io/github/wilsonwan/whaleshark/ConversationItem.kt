@@ -260,13 +260,11 @@ private const val WIDEST_MESSAGE = 0.86f
 
 @Composable
 internal fun QuickReplyLine(reply: QuickReply) {
+    val (line, content) = rememberQuickReply(reply)
     Text(
-        remember(reply.text) {
-            if (reply.text.isEmpty()) AnnotatedString("Quick reply unavailable")
-            else revealHidden("Quick reply · " + reply.text)
-        },
+        if (reply.text.isEmpty()) AnnotatedString("Quick reply unavailable") else line,
         Modifier.padding(top = 4.dp),
-        inlineContent = marks,
+        inlineContent = content,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         style = MaterialTheme.typography.bodySmall,
     )

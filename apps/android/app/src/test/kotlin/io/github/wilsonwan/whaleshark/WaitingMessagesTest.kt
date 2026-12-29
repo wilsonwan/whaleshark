@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
@@ -116,6 +117,19 @@ class WaitingMessagesTest : ConversationFixture() {
         await(hasAnyAncestor(hasTestTag("item-a")) and hasText("Quick reply unavailable"))
         compose.onNode(under and hasText("Quick reply · All clear")).assertExists()
         assertEquals(2, fake.params("sessions.sendQueued").size)
+    }
+
+    @Test
+    fun aQuickReplyBelowAWaitingMessageHasOnlyTheNamesOfThreads() = runTest {
+        val fake = openRunning(queued("a", "first"), quick = true)
+        tag("now-a").performClick()
+        settle()
+        fake.quickReply("s", "a", "[Price list](thread:${"p".repeat(22)}) is done", true)
+        settle()
+        val reply = hasText("Quick reply · Price list is done")
+        await(hasText("first") and reply)
+        val line = compose.onNode(reply).fetchSemanticsNode().config[SemanticsProperties.Text]
+        assertTrue(line.all { it.getLinkAnnotations(0, it.length).isEmpty() })
     }
 
     @Test
