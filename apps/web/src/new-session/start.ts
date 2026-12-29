@@ -1,5 +1,6 @@
 import type { Attachment } from "@whaleshark/protocol";
 import {
+  type Failure,
   linkIssue,
   mayHaveArrived,
   newKey,
@@ -10,6 +11,7 @@ import {
   whenListed,
 } from "../sessions";
 import {
+  type Chip,
   clearNewSessionAttachments,
   type Draft,
   draftFor,
@@ -38,9 +40,18 @@ export function askForAutomation(machine: string) {
   focusComposer(newSessionKey, "end");
 }
 
+const automationStart = "Make an automation: ";
+const emptyAutomation = "Make an automation.";
+
 /** What the agent is sent for what the person wants to run automatically. */
 export const automationRequest = (text: string) =>
-  text ? "Make an automation: " + text : "Make an automation.";
+  text ? automationStart + text : emptyAutomation;
+
+/** What the person wrote for what the agent is sent. */
+export function automationWords(request: string) {
+  if (request === emptyAutomation) return "";
+  return request.startsWith(automationStart) ? request.slice(automationStart.length) : request;
+}
 
 const pending = new WeakSet<object>();
 
@@ -62,7 +73,7 @@ export function abandonStart() {
   if (getMemory().starting) remember({ starting: false });
 }
 
-type KeepTried = (
+export type KeepTried = (
   place: { machine: string; session: string },
   message: {
     key: string;
@@ -75,6 +86,113 @@ type KeepTried = (
   },
   source: SessionSource,
 ) => boolean;
+
+type FirstMessage = Pick<ReturnType<Draft["read"]>, "issue" | "from" | "chips">;
+
+export interface StartAnswer {
+  key: string;
+  at: number;
+  machine: string;
+  outcome: StartOutcome;
+}
+
+/** Asks for a session under a new key, with the forge item that the message belongs to. */
+export async function requestStart(
+  source: SessionSource,
+  request: StartRequest,
+  { from }: Pick<FirstMessage, "from">,
+): Promise<StartAnswer> {
+  const key = newKey();
+  const at = Date.now();
+  const machine = machineOf(source.getConnection());
+  const outcome = await source.startSession(
+    from?.project === request.project
+      ? {
+          ...request,
+          key,
+          from: {
+            kind: from.kind,
+            number: from.number,
+            ...(from.source && { source: from.source }),
+          },
+        }
+      : { ...request, key },
+  );
+  return { key, at, machine, outcome };
+}
+
+/**
+  Sorts what became of the first message of a session that exists. `failure` says why it was
+  refused. One whose answer got lost goes to `keepTried`, and `saved` is false where that could not
+  keep it.
+*/
+export function sortStarted(
+  source: SessionSource,
+  request: StartRequest,
+  { issue, chips }: Pick<FirstMessage, "issue" | "chips">,
+  { key, at, machine }: StartAnswer,
+  outcome: Exclude<StartOutcome, { outcome: "not-started" }>,
+  keepTried: KeepTried,
+) {
+  const id = outcome.session;
+  const refused = outcome.outcome === "not-sent" ? outcome.failure : null;
+  const lost = refused !== null && mayHaveArrived(refused);
+  const saved =
+    !lost ||
+    keepTried(
+      { machine, session: id },
+      {
+        key,
+        at,
+        text: request.text,
+        files: readyFiles(chips),
+        project: request.project,
+        agent: request.agent,
+        attempt: "keyed" in outcome && outcome.keyed ? "keyed" : { seq: 0, queue: [] },
+      },
+      source,
+    );
+  if (!saved)
+    draftFor(id, machine).update({
+      failure:
+        "Could not save the retry. Your first message is still in New session. Check the conversation before sending again.",
+    });
+  if (issue?.project === request.project) linkIssue(request.project, id, issue.number);
+  if (outcome.copied && (outcome.copied.skippedCount > 0 || outcome.copied.limit !== null))
+    draftFor(id, machine).update({ copied: outcome.copied });
+  return { id, machine, lost, saved, failure: lost ? null : refused };
+}
+
+/** Puts a refused first message into the box of its session. False where that box is taken. */
+export function giveToSession(
+  { id, machine }: { id: string; machine: string },
+  text: string,
+  chips: readonly Chip[],
+  failure: Failure,
+) {
+  const destination = draftFor(id, machine);
+  if (destination.occupied) {
+    destination.update({
+      failure: failure.message + " Your first message is still in New session.",
+    });
+    return false;
+  }
+  destination.update({ text, chips, failure: failure.message });
+  return true;
+}
+
+/** The same request without fetching, where only that failed. */
+export function withoutFetching(
+  request: StartRequest,
+  { code }: Failure,
+): StartRequest | undefined {
+  const { worktree } = request;
+  return code === "fetch_failed" &&
+    worktree?.base.kind === "remote" &&
+    worktree.base.fetch !== false
+    ? { ...request, worktree: { ...worktree, base: { ...worktree.base, fetch: false } } }
+    : undefined;
+}
 
 /**
   Starts a session from the New session view. Null when a start is already on its way. The view
@@ -91,33 +209,18 @@ export async function startNewSession(
 ): Promise<StartOutcome | null> {
   if (getMemory().starting) return null;
   const connection = source.getConnection();
-  const machine = machineOf(connection);
-  const origin = writtenOn ?? machine;
+  const origin = writtenOn ?? machineOf(connection);
   const draft = draftFor(newSessionKey, origin);
   const original = draft.revision;
   if (pending.has(original)) return null;
   const mine = ++attempt;
-  const { issue, from, chips } = draft.read();
-  const files = readyFiles(chips);
-  const key = newKey();
-  const at = Date.now();
+  const written = draft.read();
+  const { chips } = written;
   pending.add(original);
   remember({ starting: true, creating: !!request.worktree });
-  let outcome: StartOutcome;
+  let answer: StartAnswer;
   try {
-    outcome = await source.startSession(
-      from?.project === request.project
-        ? {
-            ...request,
-            key,
-            from: {
-              kind: from.kind,
-              number: from.number,
-              ...(from.source && { source: from.source }),
-            },
-          }
-        : { ...request, key },
-    );
+    answer = await requestStart(source, request, written);
   } catch (error) {
     if (mine === attempt) remember({ starting: false });
     throw error;
@@ -125,6 +228,7 @@ export async function startNewSession(
     pending.delete(original);
     if (mine !== attempt && newMachine() === origin && draft.revision === original) remember({});
   }
+  const { outcome } = answer;
   if (mine === attempt && request.worktree && connection !== source.getConnection()) {
     remember({ starting: false });
     draft.update({
@@ -138,35 +242,8 @@ export async function startNewSession(
     draft.update({ failure: outcome.failure.message });
     return outcome;
   }
-  const refused = outcome.outcome === "not-sent" ? outcome.failure : null;
-  const lost = refused !== null && mayHaveArrived(refused);
-  const failure = lost ? null : refused;
-  let saved = true;
-  if (lost && outcome.outcome === "not-sent") {
-    const place = { machine, session: outcome.session };
-    saved = keepTried(
-      place,
-      {
-        key,
-        at,
-        text: request.text,
-        files,
-        project: request.project,
-        agent: request.agent,
-        attempt: outcome.keyed ? "keyed" : { seq: 0, queue: [] },
-      },
-      source,
-    );
-  }
-  const id = outcome.session;
-  if (!saved)
-    draftFor(id, machine).update({
-      failure:
-        "Could not save the retry. Your first message is still in New session. Check the conversation before sending again.",
-    });
-  if (issue?.project === request.project) linkIssue(request.project, id, issue.number);
-  if (outcome.copied && (outcome.copied.skippedCount > 0 || outcome.copied.limit !== null))
-    draftFor(id, machine).update({ copied: outcome.copied });
+  const started = sortStarted(source, request, written, answer, outcome, keepTried);
+  const { id, saved, failure } = started;
 
   let revision = original;
   const unchanged = () =>
@@ -177,7 +254,10 @@ export async function startNewSession(
     else if (draft.read().excerpts.length) draft.update({ excerpts: [] });
   };
   if (failure && unchanged()) {
-    draft.update({ failure: failure.message, chips: uploaded(files, failure, chips) });
+    draft.update({
+      failure: failure.message,
+      chips: uploaded(readyFiles(chips), failure, chips),
+    });
     revision = draft.revision;
   }
   if (mine !== attempt) {
@@ -189,20 +269,9 @@ export async function startNewSession(
     id,
     (session) => {
       stopWaiting = () => {};
-      if (failure !== null) {
-        const destination = draftFor(id, machine);
-        if (destination.occupied) {
-          remember({ starting: false });
-          destination.update({
-            failure: failure.message + " Your first message is still in New session.",
-          });
-          return;
-        }
-        destination.update({
-          text: request.text,
-          chips: draft.read().chips,
-          failure: failure.message,
-        });
+      if (failure && !giveToSession(started, request.text, draft.read().chips, failure)) {
+        remember({ starting: false });
+        return;
       }
       clearOriginal();
       if (saved && !source.forMachine) clearNewSessionAttachments();

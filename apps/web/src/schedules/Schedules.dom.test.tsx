@@ -202,7 +202,7 @@ test("Create with agent opens a page that asks what should run, and sends the wi
   expect(getMemory().draft).toBe("run the tests at 9");
   act(() => goBack());
   expect(startSession).not.toHaveBeenCalled();
-  await user.click(await screen.findByRole("button", { name: /^Send/ }));
+  await user.click(await screen.findByRole("button", { name: "Send" }));
   expect(startSession.mock.lastCall?.[0]).toMatchObject({
     project: "p2",
     text: "Make an automation: run the tests at 9",
@@ -222,7 +222,7 @@ test("an agent that cannot make automations is named, and one that can takes its
   await user.click(await screen.findByRole("button", { name: "Create with agent" }));
   expect(await screen.findByText("Pine cannot make automations.")).toBeTruthy();
   await user.type(screen.getByPlaceholderText("Say what to do, and when"), "tidy up");
-  const send = () => screen.getByRole("button", { name: /^Send/ });
+  const send = () => screen.getByRole("button", { name: "Send" });
   const disabled = () => send().matches("[disabled], [aria-disabled=true]");
   expect(disabled()).toBe(true);
   await user.click(button("Use Oak"));

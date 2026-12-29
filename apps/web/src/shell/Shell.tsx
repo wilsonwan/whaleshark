@@ -91,6 +91,7 @@ import {
 } from "../layout/layout";
 import { PageTitle, useHeaderPlaces } from "./PageHeader";
 import { NewSessionView } from "../new-session/NewSessionView";
+import { StartsMark, useUnseenStarts } from "../new-session";
 import { NextRequest } from "../requests/NextRequest";
 import {
   projectName,
@@ -441,6 +442,7 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
   const settings = commandById("settings.open");
   const addProject = commandById("project.add");
   const newSession = commandById("session.new");
+  const notStarted = useUnseenStarts();
   const view = seenView(useHistory());
   const usage = view.kind === "usage";
   const update = useWaitingUpdate();
@@ -480,9 +482,11 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
       </TopBar>
       <div className="mx-(--sidebar-inset) mb-0.5 flex shrink-0 flex-wrap items-center gap-1">
         <Button
-          aria-label={newSession.title}
+          aria-label={notStarted ? `${newSession.title}, ${notStarted}` : newSession.title}
           title={
-            newSession.shortcut ? `${newSession.title} (${newSession.shortcut})` : newSession.title
+            (newSession.shortcut
+              ? `${newSession.title} (${newSession.shortcut})`
+              : newSession.title) + (notStarted ? `, ${notStarted}` : "")
           }
           onClick={() => runCommand(newSession)}
           className={cx(
@@ -496,10 +500,14 @@ function Sidebar({ desktop, shown }: { desktop: boolean; shown: boolean }) {
             <span className="flex h-full shrink-0 items-center whitespace-nowrap">
               {newSession.title}
             </span>
-            {newSession.shortcut && (
-              <KeyHint className="ml-auto h-full bg-transparent px-0">
-                {newSession.shortcut}
-              </KeyHint>
+            {notStarted ? (
+              <StartsMark label={notStarted} />
+            ) : (
+              newSession.shortcut && (
+                <KeyHint className="ml-auto h-full bg-transparent px-0">
+                  {newSession.shortcut}
+                </KeyHint>
+              )
             )}
           </span>
         </Button>
