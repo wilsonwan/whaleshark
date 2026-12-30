@@ -189,6 +189,8 @@ test("permissions, trust, variables and what worktrees copy stay with their comp
       },
     ],
     ["projectIcons", "../../secret.png"],
+    ["projectIcons", { kind: "symbol", name: "not-an-icon", color: 0 }],
+    ["projectIcons", { kind: "emoji", value: "oops" }],
     ["projectGitText", { style: "own", rules: "" }],
     ["projectGitText", { style: "custom", rules: "a\u0000" }],
     ["projectTitleText", "a\u0000"],
@@ -249,6 +251,35 @@ test("a folder's title instructions travel separately from Git rules, including 
   await office.restart();
   expect(office.project(here).choices).toEqual({ gitText });
   expect(office.entity(here)).not.toHaveProperty("titleInstructions");
+});
+
+test("a mark follows a folder across computers, restarts and older icon writes", async () => {
+  const [office, laptop] = [computer(), computer()];
+  const here = await office.add("atlas");
+  const other = await office.add("apple");
+  const symbol = { kind: "symbol", name: "map-pin", color: 3 } as const;
+  const initials = { kind: "initials", value: "AP", color: 17 } as const;
+  await office.shared.setChoices({ project: here, icon: "", folderMark: symbol });
+  await office.shared.setChoices({ project: other, icon: "", folderMark: initials });
+  carry(office, laptop);
+  const there = await laptop.add("atlas");
+  expect(laptop.entity(there)).toMatchObject({ icon: "", folderMark: symbol });
+  await laptop.restart();
+  const emoji = { kind: "emoji", value: "🗺️" } as const;
+  await laptop.shared.setChoices({ project: there, icon: "", folderMark: emoji });
+  carry(laptop, office);
+  expect(office.entity(here)).toMatchObject({ icon: "", folderMark: emoji });
+  await office.restart();
+  expect(office.project(here).choices).toEqual({ icon: "", folderMark: emoji });
+  await office.shared.setChoices({ project: here, icon: "" });
+  carry(office, laptop);
+  expect(laptop.project(there).choices).toEqual({ icon: "" });
+  await laptop.shared.setChoices({ project: there, icon: "", folderMark: symbol });
+  carry(laptop, office);
+  await office.shared.setChoices({ project: here, icon: null, folderMark: null });
+  carry(office, laptop);
+  expect(laptop.project(there).choices).toEqual({});
+  expect(office.entity(other)).toMatchObject({ icon: "", folderMark: initials });
 });
 
 test("how a project's commits are written counts on every computer, and its rules stay with every style", async () => {

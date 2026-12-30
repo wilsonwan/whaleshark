@@ -110,7 +110,9 @@ function CardContent({
       )}
       {session.pinnedAt !== null && <HoverFact icon={<PinMark />}>Pinned</HoverFact>}
       <WatchedMark session={session.id} />
-      <HoverFact icon={<ProjectIcon project={session.project} name={project} size="size-3.5" />}>
+      <HoverFact
+        icon={<ProjectIcon own project={session.project} name={project} size="size-3.5" />}
+      >
         <Revealed text={project} />
       </HoverFact>
       {machine && (

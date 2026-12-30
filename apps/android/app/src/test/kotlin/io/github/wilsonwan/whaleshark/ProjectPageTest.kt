@@ -1,16 +1,24 @@
 package io.github.wilsonwan.whaleshark
 
 import android.graphics.Bitmap
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredHeight
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_ARCHIVE
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_PINS
+import io.github.wilsonwan.whaleshark.protocol.FolderMark
 import io.github.wilsonwan.whaleshark.protocol.GIT_TEXT_RULES
 import io.github.wilsonwan.whaleshark.protocol.LETTER_ICON
 import io.github.wilsonwan.whaleshark.protocol.MAX_FOLDER_COMMANDS
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_CHOICES
 import io.github.wilsonwan.whaleshark.protocol.SESSION_TITLE_INSTRUCTIONS
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import java.io.ByteArrayOutputStream
 import java.util.Base64
 import kotlinx.coroutines.test.TestScope
@@ -777,12 +785,265 @@ class ProjectPageTest : ComputersFixture() {
         }
         tag("icon-$LETTER_ICON").assertContentDescriptionEquals("The letter A")
         tag("icon-public/logo0.png").assertIsSelected()
+        tag("icon-symbols").assertDoesNotExist()
+        tag("save-icon").assertIsNotEnabled()
         tag("icon-$LETTER_ICON").performScrollTo().assertIsDisplayed()
         press("icon-$LETTER_ICON")
+        for (fake in all.values) assertTrue(fake.chosen().isEmpty())
+        tag("icon-preview").assertIsDisplayed()
+        tag("save-icon").assertIsDisplayed()
+        press("save-icon")
         for (fake in all.values) assertEquals(
             JsonPrimitive(LETTER_ICON),
             fake.chosen().single()["icon"],
         )
+    }
+
+    private fun FakeMachine.customIcons() {
+        offerCustomIcons()
+        answers("projects.icons") { buildJsonObject { putJsonArray("icons") {} } }
+    }
+
+    @Test
+    fun aSavedPictureStaysInThePreviewWhenOnlyItsDuplicateIsOffered() = runTest {
+        val picture = png(1)
+        val saved = atlas("a") { put("icon", "public/logo.png") }
+        shown("laptop" to listOf(saved)) {
+            customIcons()
+            projectIcons()
+            icons["a"] = Triple("v1", "image/png", picture)
+            answers("projects.icons") {
+                buildJsonObject {
+                    putJsonArray("icons") {
+                        addJsonObject {
+                            put("path", "logo.png")
+                            put("type", "image/png")
+                            put("data", picture)
+                        }
+                    }
+                }
+            }
+        }
+        fromMenu("Atlas", "change-icon")
+        tag("icon-logo.png").assertIsNotSelected()
+        tag("save-icon").assertIsNotEnabled()
+        val preview =
+            compose.onNode(
+                hasTestTag("project-image") and hasAnyAncestor(hasTestTag("icon-preview")),
+                useUnmergedTree = true,
+            )
+        preview.assertExists()
+        press("icon-$LETTER_ICON")
+        preview.assertDoesNotExist()
+        tag("save-icon").assertIsEnabled()
+    }
+
+    @Test
+    fun symbolSearchKeepsFocusWhenTheKeyboardShrinksTheCatalogue() =
+        typeAcrossResize(IconPart.SYMBOLS, "search-symbols", "roc", "ket")
+
+    @Test
+    fun emojiInputKeepsFocusWhenTheKeyboardShrinksTheCatalogue() =
+        typeAcrossResize(IconPart.EMOJI, "folder-emoji", "👍", "🏽")
+
+    private fun typeAcrossResize(part: IconPart, field: String, first: String, rest: String) {
+        val height = mutableStateOf(360.dp)
+        val draft = FolderIconDraft("Atlas", FolderIconChoice())
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                WhalesharkTheme {
+                    Box(Modifier.requiredHeight(height.value)) {
+                        FolderMarkPicker(draft, part, enabled = true, valid = true)
+                    }
+                }
+            }
+        }
+        tag(field).performClick().performTextInput(first)
+        tag(field).assertIsFocused()
+        compose.runOnIdle { height.value = 200.dp }
+        tag(field).assertIsFocused().performTextInput(rest)
+        tag(field).assertTextContains(first + rest)
+        compose.runOnIdle { height.value = 360.dp }
+        tag(field).assertIsFocused().assertTextContains(first + rest)
+    }
+
+    @Test
+    fun aMarkOpensOnItsSavedChoiceAndAnEditCanBeCancelled() = runTest {
+        val stored =
+            atlas("a") {
+                put("icon", LETTER_ICON)
+                putJsonObject("folderMark") {
+                    put("kind", "initials")
+                    put("color", 2)
+                    put("value", "A3")
+                }
+            }
+        val fake = shown("laptop" to listOf(stored)) { customIcons() }.getValue("laptop")
+        fromMenu("Atlas", "change-icon")
+        tag("icon-initials").assertIsSelected()
+        tag("folder-initials").assertTextContains("A3")
+        tag("icon-color-2").assertIsSelected().assertContentDescriptionEquals("Purple")
+        tag("folder-initials").performTextReplacement("bad")
+        tag("save-icon").assertIsNotEnabled()
+        tag("folder-initials").performTextReplacement("茶٣")
+        tag("save-icon").assertIsEnabled()
+        compose.onNodeWithText("茶٣ · Purple").assertExists()
+        press("icon-emoji")
+        tag("folder-emoji").performTextReplacement("ab")
+        tag("save-icon").assertIsNotEnabled()
+        tag("folder-emoji").performTextReplacement("🚀🚀")
+        tag("save-icon").assertIsNotEnabled()
+        tag("folder-emoji").performTextReplacement("👨🏾‍🚀")
+        tag("save-icon").assertIsEnabled()
+        tag("folder-emoji").performClick().performKeyInput { pressKey(Key.Escape) }
+        settle()
+        tag("save-icon").assertDoesNotExist()
+        assertTrue(fake.chosen().isEmpty())
+        fromMenu("Atlas", "change-icon")
+        tag("folder-initials").assertTextContains("A3")
+        press("cancel-icon")
+        assertTrue(fake.chosen().isEmpty())
+        fromMenu("Atlas", "automatic-icon")
+        tag("icon-preview").assertDoesNotExist()
+        val reset = fake.chosen().single()
+        assertEquals(JsonNull, reset["icon"])
+        assertEquals(JsonNull, reset["folderMark"])
+        press("menu-Atlas")
+        tag("automatic-icon").assertDoesNotExist()
+    }
+
+    @Test
+    fun aFailedResetCanBeRetriedAndLeavesTheOtherFolderBeginningWithAAlone() = runTest {
+        val amber =
+            FakeMachine.project("other", "Amber", "/amber").sessionData {
+                put("icon", LETTER_ICON)
+                putJsonObject("folderMark") {
+                    put("kind", "emoji")
+                    put("value", "🌱")
+                }
+            }
+        val fake = shown("laptop" to listOf(atlas("a"), amber)) { customIcons() }.getValue("laptop")
+        fromMenu("Atlas", "change-icon")
+        press("icon-initials")
+        tag("folder-initials").assertTextContains("AT")
+        tag("folder-initials").performTextReplacement("A7")
+        press("icon-color-1")
+        press("save-icon")
+        fun mark(id: String) = fake.directory.snapshot.value.project(id)?.folderMark
+        val atlas = FolderMark.Initials("A7", 1)
+        assertEquals(atlas, mark("a"))
+        assertEquals(FolderMark.Emoji("🌱"), mark("other"))
+        fake.failNext("projects.setChoices", "failed", "The disk is full.")
+        fromMenu("Atlas", "automatic-icon")
+        compose.onNodeWithText("The disk is full.").assertExists()
+        assertEquals(atlas, mark("a"))
+        press("retry-automatic-icon")
+        tag("retry-automatic-icon").assertDoesNotExist()
+        assertTrue(checkNotNull(fake.directory.snapshot.value.project("a")).iconChoice.automatic)
+        assertEquals(FolderMark.Emoji("🌱"), mark("other"))
+    }
+
+    @Test
+    fun aPictureFailureCanBeRetriedAndDoesNotStopSymbolSearchOrSave() = runTest {
+        val fake =
+            shown("laptop" to listOf(atlas("a"))) {
+                    customIcons()
+                    failNext("projects.icons", "busy", "Try later.")
+                }
+                .getValue("laptop")
+        fromMenu("Atlas", "change-icon")
+        compose.onNodeWithText("Try later.").assertExists()
+        tag("icon-$LETTER_ICON").assertIsEnabled()
+        press("retry-icons")
+        assertEquals(2, fake.params("projects.icons").size)
+        compose.onNodeWithText("There is no picture", substring = true).assertExists()
+        press("icon-symbols")
+        tag("search-symbols").performTextInput("launch")
+        tag("icon-color-6").assertContentDescriptionEquals("Red").performClick()
+        tag("mark-catalogue").performScrollToNode(hasTestTag("symbol-rocket"))
+        tag("symbol-rocket").assertContentDescriptionEquals("Rocket").performClick()
+        compose.onNodeWithText("Rocket · Red").assertExists()
+        assertTrue(fake.chosen().isEmpty())
+        val saving = fake.hold("projects.setChoices")
+        press("save-icon")
+        tag("save-icon").assertIsNotEnabled()
+        saving.complete(Unit)
+        settle()
+        tag("save-icon").assertDoesNotExist()
+        val sent = fake.chosen().single()
+        assertEquals(JsonPrimitive(LETTER_ICON), sent["icon"])
+        assertEquals(
+            buildJsonObject {
+                put("kind", "symbol")
+                put("name", "rocket")
+                put("color", 6)
+            },
+            sent["folderMark"],
+        )
+        fromMenu("Atlas", "change-icon")
+        tag("icon-symbols").assertIsSelected()
+        compose.onNodeWithText("Rocket · Red").assertExists()
+    }
+
+    @Test
+    fun anEmojiDraftSurvivesOneComputerRefusingAndCanBeRetried() = runTest {
+        val all =
+            shown("laptop" to listOf(atlas("a")), "office" to listOf(atlas("b"))) {
+                customIcons()
+            }
+        val office = all.getValue("office")
+        office.failNext("projects.setChoices", "failed", "The disk is full.")
+        fromMenu("Atlas", "change-icon")
+        press("icon-emoji")
+        tag("folder-emoji").performTextReplacement("🇳🇿")
+        press("save-icon")
+        compose.onNodeWithText("office did not change. The disk is full.").assertExists()
+        tag("folder-emoji").assertTextContains("🇳🇿")
+        tag("save-icon").assertIsEnabled()
+        press("save-icon")
+        tag("save-icon").assertDoesNotExist()
+        for (fake in all.values) {
+            val request = fake.chosen().last()
+            assertEquals(JsonPrimitive(LETTER_ICON), request["icon"])
+            assertEquals(JsonPrimitive("🇳🇿"), request.getValue("folderMark").jsonObject["value"])
+        }
+        assertEquals(2, office.chosen().size)
+    }
+
+    @Test
+    fun oneOlderComputerLeavesOnlyTheLetterAndPicturesAndTheBestPictureCanBeKept() = runTest {
+        val all =
+            shown("laptop" to listOf(atlas("a")), "office" to listOf(atlas("b"))) {
+                customIcons()
+                answers("projects.icons") {
+                    buildJsonObject {
+                        putJsonArray("icons") {
+                            addJsonObject {
+                                put("path", "public/logo.png")
+                                put("type", "image/png")
+                                put("data", png(1))
+                            }
+                        }
+                    }
+                }
+            }
+        val office = all.getValue("office")
+        office.drop()
+        office.offerCustomIcons(false)
+        office.connect()
+        settle()
+        fromMenu("Atlas", "change-icon")
+        tag("icon-symbols").assertDoesNotExist()
+        tag("icon-emoji").assertDoesNotExist()
+        tag("icon-initials").assertDoesNotExist()
+        tag("icon-public/logo.png").assertContentDescriptionEquals("public/logo.png")
+        press("icon-public/logo.png")
+        press("save-icon")
+        for (fake in all.values) {
+            val sent = fake.chosen().single()
+            assertEquals(setOf("project", "icon"), sent.keys)
+            assertEquals(JsonPrimitive("public/logo.png"), sent["icon"])
+        }
     }
 
     @Test

@@ -3,6 +3,8 @@ import { describe, expect, test, vi } from "vite-plus/test";
 import {
   agentsListResultSchema,
   changedSettingsFeature,
+  folderCustomIconsFeature,
+  projectChoicesFeature,
   usageChoiceFeature,
   gitTextRulesFeature,
   sessionTitleInstructionsFeature,
@@ -1544,6 +1546,38 @@ describe("answering and the other actions", () => {
         );
     },
   );
+
+  test("a mark needs the new feature but the letter and reset also work on older connections", async () => {
+    const mark = { kind: "symbol", name: "folder", color: 12 } as const;
+    for (const supports of [false, true]) {
+      const features = supports
+        ? [projectChoicesFeature, folderCustomIconsFeature]
+        : [projectChoicesFeature];
+      const { fake, source } = await liveSource({ state: connectedState(1, "0.0.0", features) });
+      const saved = { icon: "", folderMark: mark };
+      if (!supports) {
+        expect(await source.setProjectChoices("p1", saved)).toMatchObject({
+          ok: false,
+          failure: { code: "unsupported" },
+        });
+        expect(fake.waiting()).not.toContain("projects.setChoices");
+      }
+      for (const choice of [
+        ...(supports ? [saved] : []),
+        { icon: "logo.png" },
+        { icon: "" },
+        { icon: null, folderMark: null },
+      ]) {
+        const answer = source.setProjectChoices("p1", choice);
+        await flush();
+        expect(
+          fake.requests.find(({ method }) => method === "projects.setChoices")?.params,
+        ).toEqual({ project: "p1", ...choice });
+        fake.replyTo("projects.setChoices", resultOf({}));
+        expect(await answer).toEqual({ ok: true, value: undefined });
+      }
+    }
+  });
 
   test("how commits and pull requests are written is sent only to a server that has it", async () => {
     const gitText = { style: "custom", rules: "Start with TEA:" } as const;

@@ -215,14 +215,14 @@ function ProjectPicker({ view }: { view: ForgeView }) {
     ...listed.map((p) => ({
       value: p.id,
       label: projectLabel(p, listed, state?.machines),
-      icon: <ProjectIcon project={p.id} name={p.name} />,
+      icon: <ProjectIcon own project={p.id} name={p.name} />,
     })),
   ];
   if (!items.length) return null;
   return (
     <Select
       aria-label="Folder"
-      icon={!view.all && project && <ProjectIcon project={project.id} name={project.name} />}
+      icon={!view.all && project && <ProjectIcon own project={project.id} name={project.name} />}
       items={items}
       value={view.all ? allProjects : (project?.id ?? null)}
       placeholder="Choose a folder"

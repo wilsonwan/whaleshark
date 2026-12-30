@@ -1,7 +1,7 @@
 import { missionIconOf } from "@whaleshark/protocol";
 import { Waypoints } from "lucide-react";
 import { cx } from "../ui/classes";
-import { iconPictures } from "./icon-pictures";
+import { iconPictures } from "../ui/icon-pictures";
 import { inkOf } from "./looks";
 
 /** The picture the person gave a project, or the one of all projects in the colour of this one. */

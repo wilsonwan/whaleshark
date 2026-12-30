@@ -1,6 +1,7 @@
 import { displayTitle } from "./title";
 import type {
   AgentVariable,
+  FolderMark,
   SavedCommand,
   SessionSearch,
   LinksSummary,
@@ -56,6 +57,7 @@ export interface Project {
   titleInstructions?: string;
   /** The picture chosen as its icon, by its path, or empty for its letter. */
   icon?: string;
+  folderMark?: FolderMark;
 }
 
 export {

@@ -33,7 +33,7 @@ class RecentSessionsTest {
         val recent = recentSessions(listOf("office" to office, "laptop" to laptop), 2)
         assertEquals(
             listOf(
-                RecentSession("office", "c", "Working", "notes"),
+                RecentSession("office", "c", "Working", "notes", "p"),
                 RecentSession("laptop", "d", "New session", "Unknown folder"),
             ),
             recent,
@@ -41,9 +41,75 @@ class RecentSessionsTest {
     }
 
     @Test
+    fun aShortcutKeepsTheFolderChoiceEvenWhileItsSessionTitleIsHidden() {
+        val folder = EntityData.Project("Atlas", "/atlas", null)
+        val mark = FolderMark.Symbol("rocket", 5)
+        fun shortcut(data: EntityData.Project): RecentSession {
+            val directory =
+                snapshot(
+                    "p" to data,
+                    "a" to session(SessionState.IDLE, at = 10, title = "Build").copy(project = "p"),
+                )
+            return recentSessions(listOf("office" to directory), 1).single()
+        }
+        val saved = shortcut(folder.copy(icon = LETTER_ICON, folderMark = mark))
+        assertEquals(mark, saved.choice.mark)
+        assertEquals(mark, saved.masked().choice.mark)
+        assertEquals("Atlas", saved.masked().title)
+        assertEquals("logo.png", shortcut(folder.copy(icon = "logo.png")).choice.path)
+        assertTrue(shortcut(folder).choice.automatic)
+    }
+
+    @Test
     fun nothingIsShownWithoutSessions() {
         assertEquals(emptyList<RecentSession>(), recentSessions(emptyList(), 3))
         assertEquals(emptyList<RecentSession>(), recentSessions(listOf("m" to snapshot()), 0))
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = ScriptedApp::class)
+class ShortcutsTest {
+    @Test
+    fun resettingOneFolderIconKeepsTheOtherComputersShortcutAndMark() {
+        val app = RuntimeEnvironment.getApplication() as ScriptedApp
+        val shortcuts = Shortcuts(app)
+        val manager = app.getSystemService(ShortcutManager::class.java)
+        fun directory(name: String, mark: FolderMark?) =
+            snapshot(
+                "project" to
+                    EntityData.Project(
+                        name,
+                        "/$name",
+                        null,
+                        icon = mark?.let { LETTER_ICON },
+                        folderMark = mark,
+                    ),
+                "work" to session(SessionState.IDLE, title = "Build"),
+            )
+        val leaf = FolderMark.Emoji("🌿")
+        val office = "office" to directory("Ash", leaf)
+        fun publish(mark: FolderMark?): Map<String, FolderIconChoice> {
+            val laptop = "laptop" to directory("Atlas", mark)
+            val recent = recentSessions(listOf(office, laptop), 2).map { it.masked() }
+            shortcuts.publish(recent)
+            val shown = manager.dynamicShortcuts.filter { it.id.startsWith("session:") }
+            assertEquals(
+                mapOf(
+                    "Ash" to NoticeDestination("office", "work"),
+                    "Atlas" to NoticeDestination("laptop", "work"),
+                ),
+                shown.associate { it.shortLabel.toString() to it.intent?.opening()?.target },
+            )
+            return recent.associate { it.machine to it.choice }
+        }
+        val initials = FolderMark.Initials("AT", 5)
+        val chosen = publish(initials)
+        assertEquals(initials, chosen.getValue("laptop").mark)
+        assertEquals(leaf, chosen.getValue("office").mark)
+        val reset = publish(null)
+        assertTrue(reset.getValue("laptop").automatic)
+        assertEquals(chosen.getValue("office"), reset.getValue("office"))
     }
 }
 

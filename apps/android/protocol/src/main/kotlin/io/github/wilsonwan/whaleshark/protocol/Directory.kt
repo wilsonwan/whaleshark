@@ -63,6 +63,7 @@ sealed interface EntityData {
         val startAgent: NewSessionAgent? = null,
         val startMode: String? = null,
         val icon: String? = null,
+        val folderMark: FolderMark? = null,
         val commands: List<FolderCommand>? = null,
         val gitText: ProjectGitText? = null,
         val titleInstructions: String? = null,
@@ -601,6 +602,7 @@ internal fun readProject(data: Fields) =
                 readText(value, path, ProtocolLimits.MAX_MODE_ID_LENGTH)
             },
         icon = data.optional("icon") { value, path -> readBounded(value, path, MAX_ICON_PATH) },
+        folderMark = data.optional("folderMark", ::readFolderMark),
     )
 
 internal fun readSession(data: Fields): EntityData.Session {

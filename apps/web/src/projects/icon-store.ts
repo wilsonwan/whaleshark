@@ -1,4 +1,4 @@
-import { iconTypes, type Params } from "@whaleshark/protocol";
+import { iconTypes, letterIcon, type FolderMark, type Params } from "@whaleshark/protocol";
 import type { RequestOutcome } from "../desktop/server";
 import type { ConnectionStatus } from "../sessions";
 
@@ -14,19 +14,20 @@ export const maxHiddenIcons = 100;
 
 const knownTypes: readonly string[] = iconTypes;
 
+type Choice = FolderMark | string | undefined;
+
 interface Held {
+  choice: Choice;
   listeners: Set<() => void>;
   icon: { version: string; url: string } | null;
   asked: { connection: number; at: number } | undefined;
 }
 
 export interface ProjectIcons {
-  /** The icon as a `data:` URL, or null while there is none to show. */
-  read: (project: string) => string | null;
+  read: (project: string) => FolderMark | string | null;
   /** Keeps the project's icon current until the returned function is called. */
   watch: (project: string, listener: () => void) => () => void;
-  /** Asks for the project's icon anew, after another one was chosen. */
-  again(project: string): void;
+  changed(project: string): void;
   sync(status: ConnectionStatus): void;
   clear(): void;
   close(): void;
@@ -34,6 +35,7 @@ export interface ProjectIcons {
 
 export function createProjectIcons(
   ask: (params: Params<"projects.icon">) => Promise<RequestOutcome<"projects.icon">>,
+  choiceOf: (project: string) => Choice,
 ): ProjectIcons {
   const held = new Map<string, Held>();
   const queue = new Set<string>();
@@ -43,8 +45,8 @@ export function createProjectIcons(
 
   function refresh(olderThan: number) {
     if (connection === undefined) return;
-    for (const [project, { listeners, asked }] of held) {
-      if (!listeners.size) continue;
+    for (const [project, { listeners, asked, choice }] of held) {
+      if (!listeners.size || choice === letterIcon || typeof choice === "object") continue;
       if (asked?.connection !== connection || Date.now() - asked.at >= olderThan)
         queue.add(project);
     }
@@ -62,11 +64,17 @@ export function createProjectIcons(
 
   async function load(project: string, entry: Held, on: number) {
     running++;
-    entry.asked = { connection: on, at: Date.now() };
+    const request = { connection: on, at: Date.now() };
+    entry.asked = request;
     try {
       const version = entry.icon?.version;
       const outcome = await ask({ project, types: [...iconTypes], ...(version && { version }) });
-      if (outcome.outcome === "result" && connection === on && held.get(project) === entry)
+      if (
+        outcome.outcome === "result" &&
+        connection === on &&
+        held.get(project) === entry &&
+        entry.asked === request
+      )
         take(entry, outcome.result.icon);
     } finally {
       running--;
@@ -123,9 +131,15 @@ export function createProjectIcons(
   }
 
   return {
-    read: (project) => held.get(project)?.icon?.url ?? null,
+    read(project) {
+      const choice = choiceOf(project);
+      if (typeof choice === "object") return choice;
+      if (choice === letterIcon) return null;
+      return held.get(project)?.icon?.url ?? null;
+    },
     watch(project, listener) {
       const entry: Held = held.get(project) ?? {
+        choice: choiceOf(project),
         listeners: new Set(),
         icon: null,
         asked: undefined,
@@ -142,10 +156,16 @@ export function createProjectIcons(
         trim();
       };
     },
-    again(project) {
+    changed(project) {
       const entry = held.get(project);
       if (!entry) return;
+      const choice = choiceOf(project);
+      if (entry.choice === choice) return;
+      entry.choice = choice;
+      queue.delete(project);
+      entry.icon = null;
       entry.asked = undefined;
+      for (const listener of entry.listeners) listener();
       refresh(iconRefreshMs);
     },
     sync(status) {
@@ -165,8 +185,9 @@ export function createProjectIcons(
     },
     clear() {
       for (const entry of held.values()) {
-        const shown = entry.icon !== null;
+        const shown = entry.icon !== null || entry.choice !== undefined;
         entry.icon = null;
+        entry.choice = undefined;
         entry.asked = undefined;
         if (shown) for (const listener of entry.listeners) listener();
       }

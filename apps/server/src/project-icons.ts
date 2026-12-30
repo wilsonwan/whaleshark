@@ -140,7 +140,7 @@ export class ProjectIcons {
     return { icon: null };
   }
 
-  /** The project's pictures of these types, the chosen one before the best of the others. */
+  /** The chosen picture alone, or the pictures of these types in ranked order for automatic. */
   async *#pictures(
     folder: string,
     types: readonly string[] | undefined,
@@ -150,9 +150,8 @@ export class ProjectIcons {
     const call = await this.#open(folder, abandon);
     if (!call) return;
     const drawable = types?.filter(isIconType);
-    const found = await findIcons(call);
-    const first = found.filter(({ path }) => path === chosen);
-    for (const { path, type } of first.concat(found.filter((icon) => !first.includes(icon)))) {
+    for (const { path, type } of await findIcons(call)) {
+      if (chosen !== undefined && path !== chosen) continue;
       if (drawable && !drawable.includes(type)) continue;
       const bytes = await this.#bytes(call, path);
       if (!bytes || iconImage(bytes)?.type !== type) continue;

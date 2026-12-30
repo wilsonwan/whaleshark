@@ -6,6 +6,8 @@ import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -21,7 +23,6 @@ internal enum class StartPart {
     PERMISSIONS,
     PLACE,
     TRUST,
-    ICON,
     GIT_TEXT,
 }
 
@@ -34,6 +35,9 @@ internal class ProjectEditor(val id: String, val epoch: String, val alone: Boole
     val gitTextFailures = mutableStateListOf<String>()
 
     var choosing by mutableStateOf<StartPart?>(null)
+    var iconDraft by mutableStateOf<FolderIconDraft?>(null)
+    var savingIcon by mutableStateOf(false)
+    var resetIconFailure by mutableStateOf<String?>(null)
     val agents = AgentSheetState()
     var showsAll by mutableStateOf(false)
 
@@ -117,7 +121,6 @@ internal class MachineProjects(private val machine: MachineSessions) {
         private set
 
     private var epoch: String? = null
-    private var icons = emptyMap<String, String?>()
 
     fun observe() {
         val snapshot = directory
@@ -133,16 +136,8 @@ internal class MachineProjects(private val machine: MachineSessions) {
                 machine.connection?.let { connection -> count(it, connection) }
         }
         adder?.folders?.observe()
-        observeIcons(snapshot)
         observeTrust()
         bringAdded()
-    }
-
-    private fun observeIcons(snapshot: DirectorySnapshot) {
-        val now = snapshot.projects().associate { it.id to it.data.icon }
-        val changed = now.filter { (id, icon) -> id in icons && icons[id] != icon }
-        icons = now
-        changed.keys.forEach(machine.icons::changed)
     }
 
     private fun observeTrust() {
@@ -166,6 +161,10 @@ internal class MachineProjects(private val machine: MachineSessions) {
 
     fun back(): Boolean {
         val sheet = editor
+        if (sheet?.iconDraft != null) {
+            if (!sheet.savingIcon) sheet.iconDraft = null
+            return true
+        }
         when {
             removal != null -> closeRemoval()
             sheet?.rename != null -> {
@@ -417,8 +416,65 @@ internal class MachineProjects(private val machine: MachineSessions) {
         send(id, setProjectTitleInstructions(id, text), failed)
     }
 
-    fun setIcon(id: String, icon: String, failed: (String) -> Unit) =
-        send(id, setProjectIcon(id, icon), failed)
+    fun setIcon(sheet: ProjectEditor, places: List<StartPlace>, choice: FolderIconChoice) {
+        if (sheet !== editor || sheet.savingIcon || places.isEmpty()) return
+        val draft = sheet.iconDraft
+        if (choice.mark != null && places.any { FOLDER_CUSTOM_ICONS !in it.connection.features }) {
+            draft?.failure = "Update each connected computer to save a custom folder icon."
+            return
+        }
+        sheet.savingIcon = true
+        sheet.error = null
+        sheet.resetIconFailure = null
+        draft?.failure = null
+        machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                val failures =
+                    places
+                        .map { place ->
+                            async {
+                                val failure =
+                                    place.projects.writeIcon(
+                                        place.project.id,
+                                        place.connection,
+                                        choice,
+                                    )
+                                if (failure == null || places.size == 1) failure
+                                else "${place.machine.name} did not change. $failure"
+                            }
+                        }
+                        .awaitAll()
+                        .filterNotNull()
+                val message = failures.joinToString("\n")
+                when {
+                    failures.isEmpty() -> sheet.iconDraft = null
+                    draft != null -> draft.failure = message
+                    else -> sheet.resetIconFailure = message
+                }
+            } finally {
+                sheet.savingIcon = false
+            }
+        }
+    }
+
+    private suspend fun writeIcon(
+        id: String,
+        connection: Connected,
+        choice: FolderIconChoice,
+    ): String? {
+        if (busy(id)) return "Another change is still being saved. Try again."
+        changes[id] = Unit
+        try {
+            val call = setProjectIcon(id, choice.path, choice.mark)
+            return when (val result = writeChoice(id, connection, call)) {
+                is SessionResult.Success -> null
+                is SessionResult.Failure -> result.projectMessage()
+                null -> "The folder is no longer connected. Reconnect and try again."
+            }
+        } finally {
+            changes.remove(id)
+        }
+    }
 
     fun setPlace(id: String, worktree: Boolean, failed: (String) -> Unit, done: () -> Unit) =
         send(id, setWorktreeByDefault(id, worktree), failed, done)
@@ -430,9 +486,12 @@ internal class MachineProjects(private val machine: MachineSessions) {
         done: () -> Unit = {},
     ) =
         change(id, failed, done) { connection ->
-            machine.actions.write(connection) {
-                if (directory.project(id) != null) send(call) else null
-            }
+            writeChoice(id, connection, call)
+        }
+
+    private suspend fun writeChoice(id: String, connection: Connected, call: SessionCall<Unit>) =
+        machine.actions.write(connection) {
+            if (directory.project(id) != null) send(call) else null
         }
 
     private fun change(

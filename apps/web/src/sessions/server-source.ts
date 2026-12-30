@@ -53,8 +53,10 @@ import {
   conversationSearchFeature,
   maxFoundSessions,
   missionConversationSearchFeature,
+  projectChoicesFeature,
   projectRemovalCountFeature,
   faviconFeature,
+  folderCustomIconsFeature,
   GrowingItems,
   iconTypes,
   isTitle,
@@ -398,6 +400,7 @@ type SharedFields = {
       | "startAgent"
       | "startMode"
       | "icon"
+      | "folderMark"
       | "commands"
       | "gitText"
       | "titleInstructions"
@@ -414,6 +417,7 @@ const sharing = ({
   startMode,
   commands,
   icon,
+  folderMark,
   gitText,
   titleInstructions,
 }: SharedFields): Partial<Project> => ({
@@ -426,6 +430,7 @@ const sharing = ({
   ...(commands && { commands }),
   ...(startMode !== undefined && { startMode }),
   ...(icon !== undefined && { icon }),
+  ...(folderMark && { folderMark }),
   ...(gitText && { gitText }),
   ...(titleInstructions && { titleInstructions }),
 });
@@ -532,7 +537,22 @@ export function createServerSource(
   const webhooks = serverWebhooks(ask, () => connection);
   const schedules = createSchedules(ask);
   const missions = createMissions(ask);
-  const icons = createProjectIcons((params) => ask("projects.icon", params));
+  const icons = createProjectIcons(
+    async (params) => {
+      const path = projects.get(params.project)?.icon;
+      if (!path || announces(folderCustomIconsFeature) || !announces(projectChoicesFeature))
+        return ask("projects.icon", params);
+      // Older servers can answer projects.icon with another picture when the chosen file is gone.
+      const reply = await ask("projects.icons", { project: params.project, types: params.types });
+      if (reply.outcome !== "result") return reply;
+      const icon = reply.result.icons.find((item) => item.path === path) ?? null;
+      return { outcome: "result", connection: reply.connection, result: { icon } };
+    },
+    (id) => {
+      const project = projects.get(id);
+      return project?.folderMark ?? project?.icon;
+    },
+  );
   const favorites = createFavorites(ask, browserKey(owner));
   const notifications = receiveNotifications(
     () => ask("notifications.subscribe", {}),
@@ -709,7 +729,7 @@ export function createServerSource(
         if (JSON.stringify(before) === JSON.stringify(project)) continue;
         projects.set(project.id, project);
         changedProjects.push(project);
-        if (before && before.icon !== project.icon) icons.again(project.id);
+        icons.changed(project.id);
       } else if (entity.kind === "session") {
         const session = hold(entity, epoch);
         if (session) changedSessions.push(session);
@@ -1047,7 +1067,6 @@ export function createServerSource(
   function startOver() {
     clones.disconnect(true);
     notifications.reset();
-    icons.clear();
     listing = undefined;
     const removedProjects = [...projects.keys()];
     const removedSessions = [...sessions.keys()];
@@ -1057,6 +1076,7 @@ export function createServerSource(
     awaited = [];
     references.clear();
     reset([]);
+    icons.clear();
     connection = undefined;
     cursor = undefined;
     names = new Map();
@@ -2470,6 +2490,8 @@ export function createServerSource(
         const error = machineSettingsError({ titleInstructions: change.titleInstructions });
         if (error) return failed(error, "invalid_params");
       }
+      if (change.folderMark && !announces(folderCustomIconsFeature))
+        return failed("Update the server to choose a custom folder icon.", errorCode.unsupported);
       return call("projects.setChoices", { project, ...change }, () => undefined);
     },
     listProjectIcons: (project) =>

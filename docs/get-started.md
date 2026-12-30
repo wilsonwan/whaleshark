@@ -179,6 +179,26 @@ Computers share the folder's name, icon, agent, model, worktree choice and title
 Permissions and the folder's own settings and hooks stay with each computer. **Add** brings the
 folder to a computer that does not have it yet.
 
+### Choose a folder icon
+
+Open the menu at the top of the folder page and choose **Change icon…**. The preview beside the
+folder name changes as you try each option.
+
+- In **Symbols**, search by name or keyword, choose a symbol and pick a colour.
+- In **Emoji**, pick a suggestion or type or paste one emoji. Flags and joined emoji work too.
+- In **Initials**, edit the suggested letters and choose a colour. You can use one or two letters
+  or digits.
+- In **Pictures**, choose a picture by its path in the folder, or choose the first letter. If the
+  picture disappears or a device cannot show it, that device shows the grey letter until it can
+  show the picture again. The picture files stay as they are.
+
+Press **Save** to use the icon on the connected computers that keep choices for this folder. If
+one refuses, you can try saving again. When a computer supports only pictures and the letter, the
+picker offers those two choices. **Cancel**, **Escape** or **Back** on the phone discards your edit.
+
+To go back to automatic selection, choose **Use automatic icon** in the folder menu. Each computer
+uses the best picture it finds for that device, or one grey letter if there is none.
+
 ## Start a session
 
 1. **Start** opens a new session in your folder. Later, press **New session** and choose a folder.

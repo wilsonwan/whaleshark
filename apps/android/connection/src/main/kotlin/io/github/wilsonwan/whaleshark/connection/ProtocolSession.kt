@@ -49,6 +49,7 @@ import io.github.wilsonwan.whaleshark.protocol.FILE_NAMES
 import io.github.wilsonwan.whaleshark.protocol.FILE_VIEWS
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_ARCHIVE
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_COMMANDS
+import io.github.wilsonwan.whaleshark.protocol.FOLDER_CUSTOM_ICONS
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_PINS
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_REPOSITORIES
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_REVERT
@@ -336,6 +337,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         PROJECT_RELOCATION,
         SESSION_FOLDER_RECOVERY,
         PROJECT_CHOICES,
+        FOLDER_CUSTOM_ICONS,
         PROJECT_REMOVAL_COUNT,
         FOLDER_COMMANDS,
         COMMAND_PAGES,

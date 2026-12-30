@@ -1,4 +1,8 @@
-import { gitInitFeature, projectChoicesFeature } from "@whaleshark/protocol";
+import {
+  folderCustomIconsFeature,
+  gitInitFeature,
+  projectChoicesFeature,
+} from "@whaleshark/protocol";
 import { useId, useState } from "react";
 import { directorySummary } from "../connection";
 import { StartGit, firstCommit, insideRepository, plainText } from "../git";
@@ -44,8 +48,9 @@ import { defaultsChanged, needsFirstCommit, useBases } from "../worktrees";
 export function useStartTargets(entry: JoinedProject) {
   const root = useSource();
   const machines = useSourceState()?.machines;
+  const connection = useConnection();
   return changeable(root, machines, entry).filter(({ source }) =>
-    offers(source.getConnection(), projectChoicesFeature),
+    offers(source === root ? connection : source.getConnection(), projectChoicesFeature),
   );
 }
 
@@ -102,13 +107,31 @@ function FallbackLine({
 /** Makes a choice that counts for all on each connected computer that keeps such choices. */
 export function useChooseAll(entry: JoinedProject) {
   const targets = useStartTargets(entry);
-  return async (change: Pick<ProjectChoices, "startAgent" | "icon">): Promise<Outcome<void>> => {
+  const computers = useComputers();
+  const chooseAll = async (
+    change: Pick<ProjectChoices, "startAgent" | "icon" | "folderMark">,
+  ): Promise<Outcome<void>> => {
     if (!targets.length) return failed("None of its computers is connected.");
+    if (
+      change.folderMark &&
+      !targets.every(({ source }) => offers(source.getConnection(), folderCustomIconsFeature))
+    )
+      return failed("Update each connected computer to save a custom folder icon.");
     const outcomes = await Promise.all(
       targets.map(({ project, source }) => source.setProjectChoices(project.id, change)),
     );
+    if (change.icon !== undefined && targets.length > 1) {
+      const failures = outcomes.flatMap((outcome, index) => {
+        if (outcome.ok) return [];
+        const id = targets[index]!.project.machine;
+        const name = computers.find((computer) => computer.id === id)?.name ?? id;
+        return [`${name} did not change. ${outcome.failure.message}`];
+      });
+      if (failures.length) return failed(failures.join("\n"));
+    }
     return outcomes.find(({ ok }) => !ok) ?? outcomes[0]!;
   };
+  return { targets, chooseAll };
 }
 
 function AgentRow({
@@ -121,7 +144,7 @@ function AgentRow({
   isAlone: boolean;
 }) {
   const source = useSource();
-  const chooseAll = useChooseAll(entry);
+  const { targets, chooseAll } = useChooseAll(entry);
   useListAgentsWhenShown(source, "project");
   const { list, reload } = useOfferedAgents(source, project.startAgent?.agent);
   const agents = list.status === "listed" ? list.agents : null;
@@ -132,7 +155,6 @@ function AgentRow({
   const [failure, setFailure] = useState<string | null>(null);
   const { busy, run } = useSelectAction();
   const model = shown?.model ?? null;
-  const targets = useStartTargets(entry);
   const computers = useComputers();
   const { startAgent } = project;
   const wanted = useModelName(source, startAgent?.agent ?? "", startAgent?.model ?? null, null);

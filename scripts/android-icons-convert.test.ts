@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import {
   agentMarks,
+  folderIconsKotlin,
   lucideIcons,
   marksKotlin,
   ownIcons,
@@ -15,6 +16,21 @@ import {
   type Shape,
 } from "./android-icons-convert.ts";
 import { missionIcons } from "../packages/protocol/src/mission-icons.ts";
+import { folderMarkColors } from "../packages/protocol/src/folder-marks.ts";
+
+test("the phone gets the protocol's folder palette, symbols and emoji rules", () => {
+  const kotlin = folderIconsKotlin();
+  const colors = kotlin.split("\n").filter((line) => line.startsWith("    FolderMarkColor("));
+  expect(colors).toEqual(
+    folderMarkColors.map(
+      ({ name, light, dark }) =>
+        `    FolderMarkColor("${name}", 0xff${light.slice(1)}L, 0xff${dark.slice(1)}L),`,
+    ),
+  );
+  for (const { icon } of missionIcons) expect(kotlin).toContain(`FolderSymbol("${icon}",`);
+  expect(kotlin).toContain("Regex(");
+  expect(kotlin).not.toContain("\\p{Emoji");
+});
 
 test("each shape becomes path data", () => {
   expect(pathData(["path", { d: "M7 12h5" }])).toBe("M7 12h5");
