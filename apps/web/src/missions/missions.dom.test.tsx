@@ -187,6 +187,16 @@ test("the chat holds what was said, and folds reports and the days before", asyn
   expect(await screen.findByText(/200 computers joined/)).toBeTruthy();
 });
 
+test("a chat that goes over midnight keeps the last question and its answer", async () => {
+  vi.setSystemTime(new Date(2026, 2, 19, 0, 25));
+  await open();
+  expect(await screen.findByText(/^Joining works now/)).toBeTruthy();
+  expect(screen.getByText("How far is the hub?")).toBeTruthy();
+  expect(screen.getByText(/^The new pairing on the phone is ready/)).toBeTruthy();
+  expect(screen.queryByText("Start with the hub.")).toBeNull();
+  expect(button("Yesterday and before · 4 messages")).toBeTruthy();
+});
+
 test("Stop in the chat stops the coordinator", async () => {
   const { user, source } = await open();
   const row = source.getState()!.sessions.find(({ id }) => id === "chat")!;

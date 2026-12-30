@@ -1,4 +1,4 @@
-import { expect, test } from "vite-plus/test";
+import { describe, expect, test } from "vite-plus/test";
 import type { TimelineItem } from "./model";
 import { foldEarlier, groupNews, mayHaveMore, newsWords, threadCount } from "./news";
 import { readerRows } from "./reader";
@@ -97,6 +97,34 @@ test("when nothing happened today, the last thing the person wrote stays", () =>
   expect(foldEarlier(items, today, false)).toMatchObject({
     from: 2,
     words: "Earlier days · 2 messages",
+  });
+});
+
+describe("a conversation that goes over midnight", () => {
+  const minute = 60 * 1000;
+  const evening = [user(today - 300 * minute), said(today - 299 * minute)];
+  const question = [user(today - 10 * minute), said(today - 9 * minute)];
+
+  test.each([
+    ["news comes", [news(1, 0, 0, today + 10 * minute)]],
+    ["the person writes again", [user(today + 5 * minute), said(today + 6 * minute)]],
+  ])("keeps the last question of the person and its answer when %s", (_, after) => {
+    const items = [...evening, ...question, ...after];
+    expect(foldEarlier(items, today, false)).toMatchObject({
+      from: 2,
+      words: "Yesterday and before · 2 messages",
+    });
+    expect(foldEarlier(items.slice(2), today, false)).toBeNull();
+  });
+
+  test("folds away when it goes on after a pause", () => {
+    const items = [...evening, ...question, said(today + 51 * minute)];
+    expect(foldEarlier(items, today, false)?.from).toBe(4);
+  });
+
+  test("folds away when the person wrote nothing in it", () => {
+    const items = [said(today - 5 * minute), said(today + 5 * minute)];
+    expect(foldEarlier(items, today, false)?.from).toBe(1);
   });
 });
 
