@@ -287,6 +287,39 @@ class ProjectPauseTest : MissionCardFixture() {
     }
 
     @Test
+    fun pausingStopsASpokenAnswerAndKeepsItsWordsUnsent() = runTest {
+        shadowOf(compose.activity.application).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        val fake = shop {
+            features += "dictation"
+            pausable()
+        }
+        val mic = TestMicrophone()
+        sessions.microphone = mic
+        fake.asks("one", "cart", tea)
+        val key = card("one")
+        rest()
+        press(key, "write-answer")
+        press(key, "dictate")
+        assertEquals(1, mic.starts)
+        fake.piece("Water")
+        settle()
+        inCard(key, "send-answer").performScrollTo()
+        rest()
+        press(key, "send-answer")
+        told(fake, fake.pausable(pausedAt = 5))
+        assertEquals(1, mic.releases)
+        fake.piece("please", number = 1)
+        fake.ended()
+        rest()
+        inCard(key, "written-0").assertTextContains("Water please")
+        assertTrue(fake.answers("one").isEmpty())
+        press(key, "note-resume")
+        rest()
+        inCard(key, "dictate").assertIsEnabled()
+        assertTrue(fake.answers("one").isEmpty())
+    }
+
+    @Test
     fun pausingEndsTheVoiceConversationAndKeepsWhatItHeard() = runTest {
         val fake = shop {
             features += "dictation"

@@ -229,6 +229,23 @@ class VoiceConversationTest {
     }
 
     @Test
+    fun theDictationSwitchDoesNotStopVoiceConversations() = runTest {
+        val t = talk(start = false)
+        t.machine.dictation.enable(false)
+        t.conversation.start()
+        t.run()
+        assertEquals(TalkPhase.LISTENING, t.conversation.phase)
+        assertEquals(1, t.mic.starts)
+        t.machine.dictation.enable(true)
+        t.machine.dictation.enable(false)
+        t.run()
+        assertEquals(0, t.mic.releases)
+        t.conversation.end()
+        t.run()
+        assertEquals(1, t.mic.releases)
+    }
+
+    @Test
     fun whatIsSaidIsSentAfterAPauseAndEndingReleasesEverything() = runTest {
         val t = talk()
         val (fake, conversation, mic) = Triple(t.fake, t.conversation, t.mic)

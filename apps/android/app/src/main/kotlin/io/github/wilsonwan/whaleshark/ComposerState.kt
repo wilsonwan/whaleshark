@@ -156,7 +156,7 @@ internal class ComposerState(
         MessageInput(
             machine,
             key,
-            { !reserved && !dictating && !savingDraft },
+            { !reserved && !(dictating && conversation != null) && !savingDraft },
             { session()?.agent },
             { place?.project },
             mission = { session()?.takeIf { it.ofProject && it.coordinates }?.mission?.id },

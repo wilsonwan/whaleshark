@@ -136,6 +136,9 @@ internal class PhoneSettings(
     var showSkillsInSlash by mutableStateOf(shared[Settings.showSkillsInSlash])
         private set
 
+    var dictationEnabled by mutableStateOf(shared[Settings.dictationEnabled])
+        private set
+
     var snoozeTimes by mutableStateOf(shared[Settings.snoozeTimes])
         private set
 
@@ -182,6 +185,8 @@ internal class PhoneSettings(
                     openAtLastMessage = shared[Settings.openAtLastMessage]
                 Settings.showSkillsInSlash.name ->
                     showSkillsInSlash = shared[Settings.showSkillsInSlash]
+                Settings.dictationEnabled.name ->
+                    dictationEnabled = shared[Settings.dictationEnabled]
                 Settings.snoozeTimes.name -> snoozeTimes = shared[Settings.snoozeTimes]
                 Settings.fetchFirst.name -> fetchBeforeWorktree = shared[Settings.fetchFirst]
                 else -> if (name.startsWith("colourTheme/")) sharedColours = themes()
@@ -254,6 +259,10 @@ internal class PhoneSettings(
 
     fun showSkillsInSlash(show: Boolean) {
         shared[Settings.showSkillsInSlash] = show
+    }
+
+    fun dictationEnabled(enabled: Boolean) {
+        shared[Settings.dictationEnabled] = enabled
     }
 
     fun fetchBeforeWorktree(fetch: Boolean) {

@@ -145,6 +145,8 @@ class OrderedPreferencesTest {
         phone.projectSteps(true)
         assertTrue(phone.showSkillsInSlash)
         phone.showSkillsInSlash(false)
+        assertTrue(phone.dictationEnabled)
+        phone.dictationEnabled(false)
         storage.runAll()
         val again = PhoneSettings(null, app)
         runBlocking { again.load() }
@@ -153,6 +155,7 @@ class OrderedPreferencesTest {
         assertTrue(again.fullScreenSessions)
         assertTrue(again.projectSteps)
         assertFalse(again.showSkillsInSlash)
+        assertFalse(again.dictationEnabled)
     }
 
     @Test

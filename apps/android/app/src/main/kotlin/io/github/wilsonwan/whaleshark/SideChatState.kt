@@ -80,7 +80,7 @@ internal class SideChatState(override val machine: MachineSessions, val session:
         MessageInput(
             machine,
             key,
-            { !reserved && !dictating },
+            { !reserved },
             { null },
             { place?.project },
             go = { wanted = QuoteLink(it.item, it.seq, 0, 0) },

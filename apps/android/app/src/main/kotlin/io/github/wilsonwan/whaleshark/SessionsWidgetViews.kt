@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import android.content.Intent
+import android.view.View
 import android.widget.RemoteViews
 import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
@@ -95,6 +96,14 @@ internal fun WidgetDrawing.sessions(
             Triple(R.id.widget_talk, SPEAK_SESSION, CODE_TALK),
             Triple(R.id.widget_new, NEW_SESSION, CODE_NEW),
         )) {
+        if (
+            button == R.id.widget_talk &&
+                (context.applicationContext as? WhalesharkApp)?.phone?.dictationEnabled == false
+        ) {
+            views.setViewVisibility(button, View.GONE)
+            continue
+        }
+        views.setViewVisibility(button, View.VISIBLE)
         views.color(button, "setColorFilter", ColorTokens.textPrimary)
         views.setOnClickPendingIntent(
             button,

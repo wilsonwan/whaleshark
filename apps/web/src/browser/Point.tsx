@@ -1,11 +1,27 @@
 import { Check, ScanSearch, X } from "lucide-react";
-import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import {
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type RefObject,
+} from "react";
 import { hideKeys } from "@whaleshark/protocol";
-import { sessionDraft, useAttach, fencedText } from "../composer";
+import {
+  activeRecording,
+  DictatedField,
+  Draft,
+  finishBeforeSend,
+  isComposing,
+  sessionDraft,
+  stopRecording,
+  useAttach,
+  fencedText,
+} from "../composer";
 import { MarkedPicture, markedPicture } from "../proofs";
 import { useSource, type Session } from "../sessions";
 import { IconButton } from "../ui/IconButton";
-import { Input } from "../ui/Input";
 import { useBrowserMark, type BrowserMark } from "./marks";
 import type { DesktopBrowser, PageElement, View } from "./desktop";
 
@@ -45,10 +61,23 @@ export function usePoint(
     setError(false);
   }
   function close() {
+    if (mark) stopRecording(mark.comment, "cancel");
     resetCapture();
     save(undefined);
   }
-  const cancel = useEffectEvent(close);
+  const cancel = useEffectEvent((event: KeyboardEvent) => {
+    if (
+      event.key !== "Escape" ||
+      event.isComposing ||
+      event.keyCode === 229 ||
+      (mark && isComposing(mark.comment))
+    )
+      return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (mark && activeRecording(mark.comment)) stopRecording(mark.comment, "cancel");
+    else close();
+  });
   useLayoutEffect(() => {
     resetCapture();
     return invalidate;
@@ -56,10 +85,7 @@ export function usePoint(
   useLayoutEffect(() => {
     if (!frame && !busy) return;
     function escape(event: KeyboardEvent) {
-      if (event.key !== "Escape" || event.isComposing) return;
-      event.preventDefault();
-      event.stopPropagation();
-      cancel();
+      cancel(event);
     }
     window.addEventListener("keydown", escape, true);
     return () => window.removeEventListener("keydown", escape, true);
@@ -101,6 +127,7 @@ export function usePoint(
     stage: frame && (
       <Point
         key={page}
+        session={session}
         frame={frame}
         number={number}
         mark={mark}
@@ -113,12 +140,11 @@ export function usePoint(
             size: size ?? pictureSize,
             place,
             element,
-            comment: "",
+            comment: new Draft(),
             adding: false,
           });
           setCapture(undefined);
         }}
-        edit={(comment) => mark && save({ ...mark, comment })}
         close={close}
         changed={() => {
           close();
@@ -126,9 +152,9 @@ export function usePoint(
         }}
         canAdd={!!attach}
         add={async () => {
-          if (!mark || !attach || mark.adding) return;
+          if (!mark || !attach || mark.adding || !mark.comment.read().text.trim()) return;
           const pending = { ...mark, adding: true };
-          save(pending);
+          if (!save(pending)) return;
           const { place, element, comment } = mark;
           const address = new URL(mark.address);
           const { role, text, selector } = element;
@@ -139,7 +165,7 @@ export function usePoint(
           const accepted = await attach(
             markedPicture({ ...place, frame }, number, element),
             failed,
-            comment.trim() + "\n\n" + context,
+            comment.read().text.trim() + "\n\n" + context,
           );
           save(accepted ? undefined : mark, pending);
         }}
@@ -149,24 +175,24 @@ export function usePoint(
 }
 
 function Point({
+  session,
   frame,
   number,
   mark,
   choose,
-  edit,
   find,
   changed,
   add,
   canAdd,
   close,
 }: {
+  session: Session;
   frame: string;
   number: number;
   changed: () => void;
   find: (place: Place) => Promise<PageElement | "changed" | undefined>;
   mark: BrowserMark | undefined;
   choose: (place: Place, element: PageElement, size: BrowserMark["size"]) => void;
-  edit: (comment: string) => void;
   canAdd: boolean;
   add: () => Promise<void>;
   close: () => void;
@@ -174,8 +200,6 @@ function Point({
   const [hover, setHit] = useState<PageElement>();
   const hit = mark?.element ?? hover;
   const chosen = mark?.place;
-  const comment = mark?.comment ?? "";
-  const disabled = !canAdd || mark?.adding || !comment.trim();
   const [miss, setMiss] = useState(false);
   const request = useRef(0);
   const selecting = useRef(false);
@@ -186,7 +210,7 @@ function Point({
     return invalidate;
   }, []);
   const image = useRef<HTMLImageElement>(null);
-  const field = useRef<HTMLInputElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     if (chosen) field.current?.focus();
   }, [chosen]);
@@ -220,24 +244,16 @@ function Point({
         else field.current?.focus();
       }}
       box={
-        <form
-          className="flex items-center gap-1"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!disabled) void add();
-          }}
-        >
-          <Input
-            ref={field}
-            aria-label="What should be different here?"
-            placeholder="What should be different here?"
-            readOnly={mark?.adding}
-            value={comment}
-            onChange={(event) => edit(event.target.value)}
+        mark && (
+          <PageNote
+            session={session}
+            mark={mark}
+            field={field}
+            canAdd={canAdd}
+            add={add}
+            close={close}
           />
-          <IconButton type="submit" label="Add to message" disabled={disabled} icon={<Check />} />
-          <IconButton type="button" label="Cancel" onClick={close} icon={<X />} />
-        </form>
+        )
       }
     >
       <img ref={image} src={frame} alt="Page to mark" draggable={false} className="size-full" />
@@ -259,5 +275,47 @@ function Point({
         </p>
       )}
     </MarkedPicture>
+  );
+}
+
+function PageNote({
+  session,
+  mark,
+  field,
+  canAdd,
+  add,
+  close,
+}: {
+  session: Session;
+  mark: BrowserMark;
+  field: RefObject<HTMLTextAreaElement | null>;
+  canAdd: boolean;
+  add: () => Promise<void>;
+  close: () => void;
+}) {
+  const { comment, adding } = mark;
+  const { text } = useSyncExternalStore(comment.subscribe, comment.read);
+  const disabled = !canAdd || adding || (!text.trim() && !activeRecording(comment));
+  const submit = () => {
+    if (!disabled) finishBeforeSend(comment, session.agent, () => void add());
+  };
+  const label = "What should be different here?";
+  return (
+    <div role="group" aria-label="Page note" className="flex items-end gap-1">
+      <div className="min-w-0 flex-1">
+        <DictatedField
+          note
+          fieldRef={field}
+          session={session.id}
+          draft={comment}
+          label={label}
+          placeholder={label}
+          disabled={adding}
+          onEnter={submit}
+        />
+      </div>
+      <IconButton label="Add to message" disabled={disabled} icon={<Check />} onClick={submit} />
+      <IconButton label="Cancel" onClick={close} icon={<X />} />
+    </div>
   );
 }

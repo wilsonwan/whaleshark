@@ -14,7 +14,7 @@ class TapActivity : Activity() {
         val app = application as WhalesharkApp
         when (intent.action) {
             NEW_SESSION -> app.sharing.startNew()
-            SPEAK_SESSION -> app.sharing.startNew(speak = true)
+            SPEAK_SESSION -> if (app.phone.dictationEnabled) app.sharing.startNew(speak = true)
             else -> intent.opening()?.let(app.watch::tap)
         }
         startActivity(

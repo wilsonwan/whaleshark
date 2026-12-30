@@ -154,10 +154,13 @@ export function usableChips(chips: readonly Chip[]) {
 export interface Insertion {
   recording?: { chip: Chip; index: number };
   original: string;
+  originalCommand?: string;
   originalSpans: readonly Span[];
   start: number;
   end: number;
   caret: number;
+  selectionEnd?: number;
+  direction?: HTMLTextAreaElement["selectionDirection"];
   scroll: number;
 }
 
@@ -460,7 +463,10 @@ export class Draft {
     this.#retry = undefined;
   }
 
-  constructor(place?: Place) {
+  readonly textLimit: number | undefined;
+
+  constructor(place?: Place, textLimit?: number) {
+    this.textLimit = textLimit;
     this.#place = place;
     if (!place) return;
     const { raw, saved } = readDraft(place);

@@ -9,6 +9,7 @@ import { failed, type ConnectionStatus, type Outcome, type Session } from "../se
 import {
   answerAttachmentsFeature,
   errorCode,
+  maxWrittenLength,
   pendingAttachmentKeepMs,
   sayInsteadFeature,
 } from "@whaleshark/protocol";
@@ -1914,6 +1915,44 @@ async function asked(
 }
 
 describe("dictating an answer", () => {
+  test("Cancel restores the choice displaced by speech and choosing again ends dictation", async () => {
+    const { user, region, tick, field, answer } = await asked();
+    const choice = region.getByRole("radio", { name: /Loop/ });
+    await user.click(choice);
+    await user.click(region.getByRole("button", { name: "Dictate" }));
+    await tick();
+    expect(field.value).toBe("Ports first");
+    expect(choice.getAttribute("aria-checked")).toBe("false");
+    await user.click(region.getByRole("button", { name: "Cancel dictation" }));
+    expect(field.value).toBe("");
+    expect(choice.getAttribute("aria-checked")).toBe("true");
+    await user.click(region.getByRole("button", { name: "Dictate" }));
+    await tick();
+    await user.click(choice);
+    expect(region.queryByRole("button", { name: "Stop dictation" })).toBeNull();
+    expect(field.value).toBe("");
+    expect(choice.getAttribute("aria-checked")).toBe("true");
+    expect(answer).not.toHaveBeenCalled();
+  });
+
+  test("an overlong piece keeps the edited answer and stops pending delivery", async () => {
+    const { user, answer, region, tick, field } = await asked(
+      approvalRequest(),
+      "Run this command?",
+      "What to do instead",
+    );
+    await user.click(region.getByRole("button", { name: "Dictate" }));
+    const typed = "m".repeat(maxWrittenLength);
+    fireEvent.change(field, { target: { value: typed } });
+    await user.click(region.getByRole("button", { name: "Send" }));
+    await tick();
+    expect(answer).not.toHaveBeenCalled();
+    expect(field.value).toBe(typed);
+    expect(region.getByRole("region", { name: "Dictation" }).textContent).toContain(
+      "10,000 characters. Nothing was sent.",
+    );
+  });
+
   test("its microphone writes in the field and takes the place of a choice", async () => {
     const { user, region, tick, field, message } = await asked();
     await user.click(region.getByRole("radio", { name: /Loop/ }));

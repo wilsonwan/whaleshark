@@ -28,10 +28,12 @@ internal class MessageInput(
     private val mission: () -> String? = { null },
     /** Shows the answer that the words of an excerpt are from. */
     val go: ((AnswerPlace) -> Unit)? = null,
+    private val local: Dictated? = null,
+    val limit: Int = ProtocolLimits.MAX_MESSAGE_LENGTH,
     private val target: (Connected) -> SuggestionTarget?,
 ) {
     val draft
-        get() = machine.drafts[key]
+        get() = local?.draft ?: machine.drafts[key]
 
     var showAdd by mutableStateOf(false)
     var showKept by mutableStateOf(false)
@@ -39,6 +41,7 @@ internal class MessageInput(
     var showFolders by mutableStateOf(false)
     var opened by mutableStateOf<OpenedExcerpt?>(null)
     var choosing by mutableStateOf<PartChoice?>(null)
+    var dictationShortcut: (() -> Unit)? = null
 
     fun leave() {
         focus(false)
@@ -52,7 +55,11 @@ internal class MessageInput(
     }
 
     val offersLater
-        get() = editable() && machine.drafts.offersLater(key)
+        get() =
+            local == null &&
+                editable() &&
+                !machine.dictation.owns(this) &&
+                machine.drafts.offersLater(key)
 
     private class Removal(val name: String, val expiry: Job)
 
@@ -117,7 +124,13 @@ internal class MessageInput(
     }
 
     fun attachmentTarget(): AttachmentTarget? {
-        if (!machine.scope.isActive || !editable() || machine.drafts.sending(key)) return null
+        if (
+            !machine.scope.isActive ||
+                !editable() ||
+                machine.dictation.owns(this) ||
+                machine.drafts.sending(key)
+        )
+            return null
         val connection = machine.connection ?: return null
         val location = target(connection) ?: return null
         val agent = machine.agents.agent(connection, location.agent ?: return null) ?: return null
@@ -349,6 +362,7 @@ internal class MessageInput(
         }
         if (!active) {
             composition = null
+            machine.dictation.committed(this)
             fileJob?.cancel()
             dismiss()
         }
@@ -391,25 +405,44 @@ internal class MessageInput(
         }
     }
 
-    private fun replaceDraft(next: Draft, replaced: TextRange? = null) {
+    private fun replaceDraft(
+        next: Draft,
+        replaced: TextRange? = null,
+        cursor: Int? = null,
+        spoken: Boolean = false,
+    ) {
+        val before = draft
         insertion = null
-        machine.drafts.replace(key, next, replaced)
+        if (local != null) local.draft = next else machine.drafts.replace(key, next, replaced)
+        if (!spoken) machine.dictation.edited(this, before, cursor)
         if (next.empty) onEmpty()
     }
 
-    fun applyDictation(next: Draft, replaced: TextRange) = replaceDraft(next, replaced)
+    fun applyDictation(next: Draft, replaced: TextRange, selected: TextRange, undoable: Boolean) {
+        val before = draft
+        val original = value.selection
+        dismiss()
+        replaceDraft(next, replaced, spoken = true)
+        if (draft !== next && !(draft.empty && next.empty)) return
+        if (undoable && before.text != next.text) {
+            val end = replaced.max + next.text.length - before.text.length
+            insertion = Insertion(before, original, draft, TextRange(replaced.min, end))
+        }
+        selection = selected
+        composition = null
+    }
 
     fun edit(
         text: String,
         puttingBack: Boolean = false,
         replaced: TextRange? = null,
         command: String? = draft.command,
+        cursor: Int? = null,
     ) {
         if (!editable()) return
         invalidatePicker()
-        val next =
-            draft.edit(text, ProtocolLimits.MAX_MESSAGE_LENGTH, puttingBack, replaced, command)
-        replaceDraft(next, replaced?.takeIf { next.text == text })
+        val next = draft.edit(text, limit, puttingBack, replaced, command)
+        replaceDraft(next, replaced?.takeIf { next.text == text }, cursor)
     }
 
     var pastedKey by mutableStateOf<PastedKey?>(null)
@@ -524,11 +557,19 @@ internal class MessageInput(
         if (next.text != previous.text) {
             val replaced =
                 previous.selection.takeIf { !it.collapsed && next.replacesSelectionOf(previous) }
-            edit(next.text, puttingBack, replaced, command)
-            if (draft.text != next.text) return dismiss()
+            edit(next.text, puttingBack, replaced, command, next.selection.end)
+            if (draft.text != next.text) {
+                if (composition != null && next.composition == null) {
+                    composition = null
+                    machine.dictation.committed(this)
+                }
+                return dismiss()
+            }
         }
         selection = next.selection
         composition = next.composition
+        if (composition == null && machine.dictation.committed(this)) return
+        if (local != null) return
         if (previous.text == next.text && previous.selection == next.selection) return
         dismissChoice()
         val word = wordOf(next) ?: return dismiss()
@@ -778,7 +819,8 @@ internal class MessageInput(
 
     fun undoInsertion(): Boolean {
         val edit = insertion ?: return false
-        if (!editable() || draft !== edit.after || machine.drafts.sending(key)) return false
+        if (!editable() || draft !== edit.after || (local == null && machine.drafts.sending(key)))
+            return false
         dismiss()
         invalidatePicker()
         replaceDraft(edit.before, edit.range)

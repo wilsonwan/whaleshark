@@ -297,6 +297,10 @@ internal fun TakeShared(
     compose: (Machine) -> Unit,
 ) {
     for (shared in sharing.pending) key(shared) {
+        if (shared.speak && !LocalPhoneSettings.current.dictationEnabled) {
+            LaunchedEffect(shared) { sharing.taken(shared) }
+            return@key
+        }
         val saved = shared.files.firstOrNull()?.restoredFor
         val id = saved ?: starting?.let { remember { it.entry.id } }
         val machine = machines.firstOrNull { it.entry.id == id }

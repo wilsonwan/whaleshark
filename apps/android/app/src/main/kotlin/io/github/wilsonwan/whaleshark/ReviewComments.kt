@@ -4,6 +4,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlinx.coroutines.Job
@@ -32,6 +33,7 @@ internal data class LineComment(
 @Stable
 internal class OpenComment(val path: String, val place: LinePlace, val changes: LineComment?) {
     var text by mutableStateOf(changes?.text.orEmpty())
+    var box: CommentBox? = null
 }
 
 private const val LONGEST_QUOTE = 400
@@ -118,23 +120,49 @@ internal class ReviewComments(
     val written
         get() = open?.run { WrittenComment(path, place, text, changes?.let { it.id to it.text }) }
 
+    fun box(written: OpenComment) =
+        written.box
+            ?: CommentBox(
+                    machine,
+                    written.text,
+                    { open === written && !busy },
+                    {
+                        val row =
+                            machine.link.directory.snapshot.value.session(session)?.data
+                                as? EntityData.Session
+                        row?.takeIf { machine.selected.value == session && it.archivedAt == null }
+                            ?.let { DictationPlace(it.project, it.agent) }
+                    },
+                ) {
+                    written.text = it
+                }
+                .also { written.box = it }
+
+    private fun afterWriting(action: () -> Unit) {
+        val box = open?.box
+        if (box != null) box.finish(action) else action()
+    }
+
     /** Opens the field at [place]. What was being written elsewhere waits. */
-    fun start(path: String, place: LinePlace) {
-        save()
+    fun start(path: String, place: LinePlace) = afterWriting {
+        keepWritten()
         open = OpenComment(path, place, null)
     }
 
-    fun edit(comment: LineComment) {
-        save()
+    fun edit(comment: LineComment) = afterWriting {
+        keepWritten()
         open = OpenComment(comment.path, comment.place, comment)
     }
 
     fun cancel() {
+        open?.box?.cancel()
         open = null
     }
 
     /** Lets what was written wait. A comment that was emptied is removed. */
-    fun save() {
+    fun save() = afterWriting(::keepWritten)
+
+    private fun keepWritten() {
         val written = open ?: return
         open = null
         val text = written.text.trim()
@@ -150,7 +178,7 @@ internal class ReviewComments(
     }
 
     fun remove(comment: LineComment) {
-        open = null
+        cancel()
         replyKey.clear()
         removedIndex = waiting.indexOfFirst { it.id == comment.id }
         keep(waiting.filter { it.id != comment.id })
@@ -205,8 +233,12 @@ internal class ReviewComments(
     }
 
     /** Sends all that wait as one message, the way the message box would send it now. */
-    fun send(waitForEnd: Boolean, done: () -> Unit) {
-        save()
+    fun send(waitForEnd: Boolean, done: () -> Unit) = afterWriting {
+        keepWritten()
+        sendWaiting(waitForEnd, done)
+    }
+
+    private fun sendWaiting(waitForEnd: Boolean, done: () -> Unit) {
         val comments = waiting
         if (busy || comments.isEmpty()) return
         val text = commentsMessage(comments)

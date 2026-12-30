@@ -17,6 +17,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -30,6 +33,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -121,7 +125,11 @@ internal fun RequestPanel(
     val roomForBody = if (approval) roomForApproval else roomForForm
     val fits = ask.known && room >= roomForBody + answerHeight
     val place = remember(request) { FixedPlace() }
-    val fixed = place.of(fits, writing = request?.instead?.input?.focused == true)
+    val fixed =
+        place.of(
+            fits,
+            writing = request?.instead?.input?.focused == true || request?.spokenAnswer != null,
+        )
 
     val ids = ask.files.map { it.id }
     val rest = remember(request, ids) { CardRest() }
@@ -632,15 +640,21 @@ internal fun SendAnswers(
     inWords: Boolean = false,
 ) {
     val responses = request.responses
+    val speaking = request.spokenAnswer
     val answer =
         Answer.Questions(responses.map { (if (inWords) it.withoutChoice() else it).answer() })
     val disabled =
         when {
             request.busy -> "Sending the answer."
             !request.able -> "The project is paused."
+            speaking?.sendsWhenWritten == true -> "Finishing dictation."
             responses.any { it.written.attempted != null } -> "Correct the answers over the limit."
             request.waitingForFiles -> "Wait for uploads or remove failed attachments."
-            !answer.matches(details) -> "Answer every question."
+            !answer.matches(details) &&
+                (speaking == null ||
+                    answer.answers.indices.any {
+                        it != speaking.index && !answer.answers[it].fits(details.questions[it])
+                    }) -> "Answer every question."
             else -> null
         }
     Action(
@@ -650,8 +664,7 @@ internal fun SendAnswers(
         disabled == null,
         Look.FILLED,
     ) {
-        if (inWords) request.update(0) { it.withoutChoice() }
-        request.answer(connection, answer)
+        request.sendAnswers(connection, inWords)
     }
 }
 
@@ -709,7 +722,7 @@ internal fun ApprovalAnswer(
                 AnswerButton(
                     "Send",
                     "send-instead",
-                    enabled && instead.problem == null,
+                    enabled && !instead.sendsWhenWritten && instead.problem == null,
                     main = true,
                 ) {
                     instead.send {
@@ -860,7 +873,10 @@ private fun QuestionGroup(
                 }
             val description = remember(option) { option.description?.let(::revealHidden) }
             if (i > 0) HorizontalDivider()
-            val choose = { update { it.choose(option.label, question.multiple) } }
+            val choose = {
+                if (!question.multiple) request.spokenAnswer?.takeIf { it.index == index }?.cancel()
+                update { it.choose(option.label, question.multiple) }
+            }
             val action =
                 if (question.multiple)
                     Modifier.toggleable(selected, enabled, Role.Checkbox) { choose() }
@@ -912,6 +928,10 @@ internal fun WrittenPart(
     update: ((Response) -> Response) -> Unit,
 ) {
     val agent = request.attachmentAgent()
+    val box = remember(request, question, index) { request.field(index, question) }
+    val input = box.input
+    val focus = remember(input) { FocusRequester() }
+    DisposableEffect(input) { onDispose { input.focus(false) } }
     if (response.written.chips.isNotEmpty())
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -922,7 +942,7 @@ internal fun WrittenPart(
                     DraftAttachment(
                         chip,
                         at,
-                        !enabled,
+                        !enabled || box.dictating,
                         {},
                         agent?.let { { request.retryFile(index, chip) } },
                     ) {
@@ -931,17 +951,22 @@ internal fun WrittenPart(
                 }
             }
         }
+    if (box.dictating) Box(Modifier.fillMaxWidth(), Alignment.Center) { RecordingLevel(box) }
     WrittenAnswer(
-        response.written,
+        input.value,
         if (question.options.isEmpty()) "Your answer" else "Something else",
         "written-$index",
         remember(question) { revealHidden(question.text) }.text,
         enabled,
-        modifier,
+        modifier.dictationKeys(box).focusRequester(focus).onFocusChanged {
+            input.focus(it.isFocused)
+        },
+        isError = response.written.attempted != null,
+        trailing = inlineMicrophone(box, focus, enabled),
         leading = {
             when {
                 agent == null -> Icon(LineIcons.pencil, null, Modifier.size(20.dp))
-                !enabled -> PlusButton("attach-off", enabled = false) {}
+                !enabled || box.dictating -> PlusButton("attach-off", enabled = false) {}
                 else ->
                     AttachButton(
                         agent.images,
@@ -960,27 +985,31 @@ internal fun WrittenPart(
                     }
             }
         },
-    ) { text ->
-        update { it.write(text, question.multiple) }
+    ) {
+        input.change(it)
     }
     response.written.warning("Answers", ProtocolLimits.MAX_WRITTEN_LENGTH)?.let { MessageLine(it) }
+    box.failure?.let { MessageLine(it) }
+    DictationNotes(box)
 }
 
 /** An answer in the person's own words, as one more line among the options. */
 @Composable
 internal fun WrittenAnswer(
-    draft: Draft,
+    value: TextFieldValue,
     hint: String,
     tag: String,
     question: String,
     enabled: Boolean,
     modifier: Modifier = Modifier,
+    isError: Boolean = false,
+    trailing: (@Composable () -> Unit)? = null,
     leading: @Composable () -> Unit = { Icon(LineIcons.pencil, null, Modifier.size(20.dp)) },
-    change: (String) -> Unit,
+    change: (TextFieldValue) -> Unit,
 ) {
     CompositionLocalProvider(LocalSaveableStateRegistry provides null) {
         TextField(
-            draft.text,
+            value,
             change,
             modifier
                 .fillMaxWidth()
@@ -995,7 +1024,8 @@ internal fun WrittenAnswer(
             enabled,
             placeholder = { Text(hint) },
             leadingIcon = leading,
-            isError = draft.attempted != null,
+            trailingIcon = trailing,
+            isError = isError,
             maxLines = 8,
             colors = clearField(),
         )

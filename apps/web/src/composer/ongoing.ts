@@ -1,7 +1,13 @@
 import { useEffect, useLayoutEffect, useSyncExternalStore, type RefObject } from "react";
 import { setRestarting } from "../update";
 import type { DesktopWindow } from "../desktop";
-import { finishOngoing, forgetOngoing, startOngoing, type DictationSource } from "../dictation";
+import {
+  finishOngoing,
+  forgetOngoing,
+  onDictationDisabled,
+  startOngoing,
+  type DictationSource,
+} from "../dictation";
 import { currentView, getHistory, showView } from "../history";
 import { showSession, shownAs, type SessionSource } from "../sessions";
 import {
@@ -23,6 +29,7 @@ interface Started {
   session: string;
   dictation?: DictationSource;
   finish: () => void;
+  cancel: () => void;
 }
 
 interface Entry extends Started {
@@ -49,22 +56,32 @@ export interface Away {
 }
 
 interface Box {
-  element: () => HTMLElement | null;
+  element: () => HTMLTextAreaElement | null;
   inView: boolean;
 }
 
 let entries: readonly Entry[] = [];
 let away: Away | null = null;
 let wanted: Draft | undefined;
-const boxes = new Map<Draft, Box>();
+const boxes = new Map<Draft, readonly Box[]>();
+const composing = new WeakMap<Draft, (() => void)[]>();
 const openers = new WeakMap<Draft, () => void>();
 const listeners = new Set<() => void>();
 
 const goneText = "The session is gone. Its message was not sent.";
 
+function editor(draft: Draft) {
+  const mounted = boxes.get(draft);
+  return (
+    mounted?.findLast((box) => box.element() === document.activeElement) ??
+    mounted?.findLast((box) => box.inView) ??
+    mounted?.at(-1)
+  );
+}
+
 /** Whether the box of the draft is on the screen, and not behind the settings. */
 const boxShown = (draft: Draft) =>
-  boxes.get(draft)?.inView === true && getOverlays().settings === null;
+  editor(draft)?.inView === true && getOverlays().settings === null;
 
 /** Whether Escape is meant for the box, and not for something in front of it. */
 export const boxInFront = (draft: Draft) => boxShown(draft) && !overlayOpen();
@@ -72,7 +89,7 @@ export const boxInFront = (draft: Draft) => boxShown(draft) && !overlayOpen();
 /** The draft that something is dictated or recorded into, in a box in front that `place` holds. */
 export const draftInFrontIn = (place: Element): Draft | undefined =>
   entries.findLast(
-    ({ draft, over }) => !over && boxInFront(draft) && place.contains(boxes.get(draft)!.element()),
+    ({ draft, over }) => !over && boxInFront(draft) && place.contains(boxField(draft) ?? null),
   )?.draft;
 
 function phaseOf({ draft }: Entry): Away["phase"] | undefined {
@@ -98,7 +115,7 @@ const rowOf = ({ session, sessions }: Entry) =>
   sessions.getState()?.sessions.find((row) => row.id === session);
 
 function focusWanted() {
-  const element = wanted && boxes.get(wanted)?.element();
+  const element = wanted && boxField(wanted);
   if (!element) return;
   wanted = undefined;
   element.scrollIntoView?.({ block: "nearest" });
@@ -116,7 +133,7 @@ function goBack({ draft, session, sessions }: Entry) {
   if (!there) return;
   setToolsWide(false);
   wanted = draft;
-  if (overlayOpen()) closeOverlaysTo(() => boxes.get(draft)?.element() ?? null);
+  if (overlayOpen()) closeOverlaysTo(() => boxField(draft) ?? null);
   focusWanted();
 }
 
@@ -184,6 +201,9 @@ export function startInBox(started: Started) {
   const entry: Entry = { ...started, title: undefined, over: false, stops: [] };
   entries = [...entries, entry];
   entry.stops.push(
+    onDictationDisabled(() => {
+      if (!entry.over) started.cancel();
+    }),
     draft.subscribe(publish),
     subscribeOverlays(publish),
     sessions.subscribe(({ removedSessions, sessions: changed }) => {
@@ -218,19 +238,48 @@ export function closeBox(draft: Draft, because: string): boolean {
 }
 
 /** Puts the focus into the box of a draft, while it is drawn. */
-export const focusBox = (draft: Draft) => boxes.get(draft)?.element()?.focus();
+export const boxField = (draft: Draft) => editor(draft)?.element();
+
+export const focusBox = (draft: Draft) => boxField(draft)?.focus();
+
+export const isComposing = (draft: Draft) => composing.has(draft);
+
+export function afterComposition(draft: Draft, write: () => void) {
+  const waiting = composing.get(draft);
+  if (waiting) waiting.push(write);
+  else write();
+}
 
 /** Tells whether the box is on the screen while it is mounted. `open` brings back what it is in. */
-export function useBox(draft: Draft, field: RefObject<HTMLElement | null>, open?: () => void) {
+export function useBox(
+  draft: Draft,
+  field: RefObject<HTMLTextAreaElement | null>,
+  open?: () => void,
+) {
   useLayoutEffect(() => {
     if (open) openers.set(draft, open);
   }, [draft, open]);
   useLayoutEffect(() => {
     const box: Box = { element: () => field.current, inView: true };
-    boxes.set(draft, box);
+    boxes.set(draft, [...(boxes.get(draft) ?? []), box]);
     if (wanted === draft && !overlayOpen()) focusWanted();
     publish();
     const element = field.current;
+    let composition: (() => void)[] | undefined;
+    const start = () => {
+      composition = composing.get(draft) ?? [];
+      composing.set(draft, composition);
+    };
+    const end = () => {
+      if (!composition || composing.get(draft) !== composition) return;
+      const waiting = composition;
+      composition = undefined;
+      composing.delete(draft);
+      waiting.forEach((write) => write());
+    };
+    const committed = () => queueMicrotask(end);
+    element?.addEventListener("compositionstart", start);
+    element?.addEventListener("compositionend", committed);
     const observer =
       element && typeof IntersectionObserver === "function"
         ? new IntersectionObserver((seen) => {
@@ -240,8 +289,13 @@ export function useBox(draft: Draft, field: RefObject<HTMLElement | null>, open?
         : undefined;
     if (element) observer?.observe(element);
     return () => {
+      element?.removeEventListener("compositionstart", start);
+      element?.removeEventListener("compositionend", committed);
+      end();
       observer?.disconnect();
-      if (boxes.get(draft) === box) boxes.delete(draft);
+      const remaining = boxes.get(draft)?.filter((current) => current !== box);
+      if (remaining?.length) boxes.set(draft, remaining);
+      else boxes.delete(draft);
       publish();
     };
   }, [draft, field]);

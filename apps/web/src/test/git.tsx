@@ -7,6 +7,7 @@ import type { ForgeSignInSource, Session } from "../sessions";
 import { showToolsTab } from "../shell/tools-tab";
 import { updateLayout, withTools } from "../layout/layout";
 import { renderApp } from "./app";
+import type { DictationSource } from "../dictation";
 import { project, session } from "./sessions";
 import { toolItem, userItem } from "./timeline";
 import { createRepository, type MockFile, type MockRepositoryInit } from "../git/mock-repository";
@@ -138,7 +139,10 @@ const edited = (path: string, ...lines: string[]): FileChange => ({
 });
 
 /** Opens a session whose agent edited two files. `show` opens the changes. */
-export async function startWithEdits(state: "idle" | "working" = "idle") {
+export async function startWithEdits(
+  state: "idle" | "working" = "idle",
+  dictation?: DictationSource,
+) {
   const source = createMockSource({
     projects: [project("p1")],
     sessions: [session("s1", { title: "Alpha", state })],
@@ -157,7 +161,7 @@ export async function startWithEdits(state: "idle" | "working" = "idle") {
   });
   const send = vi.spyOn(source, "send");
   const git = createMockGitSource({ repositories: { s1: repositoryOf() } });
-  const app = renderApp({ source, git });
+  const app = renderApp({ source, git, ...(dictation && { dictation }) });
   await openSession("s1");
   const show = async () => {
     await act(async () => {

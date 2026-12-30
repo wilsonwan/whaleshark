@@ -46,6 +46,24 @@ const deviceOptions = dictationDevices.map((device) => ({
 const modeOptions = shortcutModes.map((mode) => ({ value: mode, label: shortcutModeLabels[mode] }));
 
 export function DictationPage() {
+  const [enabled, setEnabled] = useSavedSetting("dictation.enabled");
+  return (
+    <SettingsPageBody>
+      <SettingsGroup label="Dictation on this device">
+        <SettingsRow
+          name="Enable dictation"
+          description="Turn off to hide recording controls and disable dictation shortcuts on this device."
+          control={(id) => (
+            <Switch aria-labelledby={id} checked={enabled} onCheckedChange={setEnabled} />
+          )}
+        />
+      </SettingsGroup>
+      {enabled && <DictationOptions />}
+    </SettingsPageBody>
+  );
+}
+
+function DictationOptions() {
   const own = useDictationSource();
   const places = useSpeechPlaces();
   const { machine, value } = places.choice.cloud ? places.cloud : places.model;
@@ -56,23 +74,21 @@ export function DictationPage() {
       (places.choice.cloud ? places.choice.cloudComputer : places.choice.modelComputer))
   )
     return (
-      <SettingsPageBody>
+      <>
         <SettingsGroup label="Dictate with">
           <SpeechRows places={places} />
         </SettingsGroup>
         <OptionsGroup />
-      </SettingsPageBody>
+      </>
     );
   return (
-    <SettingsPageBody>
-      <DictationProvider source={machine?.source ?? own}>
-        <ConnectionDictation
-          machineId={machine ? computerOf(machine) : localMachine}
-          name={machine?.name}
-          places={places}
-        />
-      </DictationProvider>
-    </SettingsPageBody>
+    <DictationProvider source={machine?.source ?? own}>
+      <ConnectionDictation
+        machineId={machine ? computerOf(machine) : localMachine}
+        name={machine?.name}
+        places={places}
+      />
+    </DictationProvider>
   );
 }
 

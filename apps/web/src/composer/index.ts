@@ -43,7 +43,7 @@ export { composerColumn } from "./MessageField";
 export { DictationControls } from "./DictationControls";
 export { editSent, putBack, stopEditingSent, takeOut, type SentWords } from "./put-back";
 export { AwayBar } from "./AwayBar";
-export { closeBox, forgetBoxes, useBox, useFinishBeforeClosing } from "./ongoing";
+export { closeBox, forgetBoxes, isComposing, useBox, useFinishBeforeClosing } from "./ongoing";
 export { askInSideChat, sideChatDraft } from "./side-chat";
 export { cancelRecordingIn, stopRecording } from "./recording";
 export { Suggestion } from "./Suggestion";

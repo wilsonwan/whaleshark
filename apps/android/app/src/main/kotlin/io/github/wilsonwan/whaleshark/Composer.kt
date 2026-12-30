@@ -76,7 +76,6 @@ internal fun Composer(
     }
     val available = if (editing) SendAction.SAVE else controls.nextAction(session, agent)
     val action = available?.preferred(connection, LocalPhoneSettings.current.waitForEnd)
-    val unwritten = draft.text.isBlank() && !draft.sendable
     val something =
         draft.text.isNotBlank() ||
             draft.chips.isNotEmpty() ||
@@ -337,8 +336,7 @@ internal fun Composer(
                         else {
                             { ReplacesLine(!sending, controls::stopEditing) }
                         },
-                    dictate =
-                        speech?.takeIf { controls.dictating || !session.running || unwritten },
+                    dictate = speech,
                     busy = sending || reserved,
                     prediction = prediction,
                     projectFolder = projectFolder,

@@ -123,6 +123,7 @@ private val stateNames =
                 "returnKey" to setOf("composer.returnKey"),
                 "openAtLastMessage" to setOf("sessions.openAtLastMessage"),
                 "showSkillsInSlash" to setOf("composer.showSkillsInSlash"),
+                "dictationEnabled" to setOf("dictation.enabled"),
                 "snoozeTimes" to setOf("sessions.snoozeTimes"),
                 "fetchBeforeWorktree" to setOf("newSession.fetchFirst"),
                 "fullScreenSessions" to emptySet(),
@@ -207,6 +208,7 @@ class SavedSettingsTest {
                     compared(returnKeys.associate { it.id to it.id }, phone.returnKey),
                 "sessions.openAtLastMessage" to compared(phone.openAtLastMessage),
                 "composer.showSkillsInSlash" to compared(phone.showSkillsInSlash),
+                "dictation.enabled" to compared(phone.dictationEnabled),
                 "newSession.fetchFirst" to compared(phone.fetchBeforeWorktree),
                 "conversation.pause" to
                     Compared(

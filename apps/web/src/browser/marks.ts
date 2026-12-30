@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { BrowserPreview } from "@whaleshark/protocol";
+import type { Draft } from "../composer";
 import type { PageElement } from "./desktop";
 
 export interface BrowserMark {
@@ -8,7 +9,7 @@ export interface BrowserMark {
   size: BrowserPreview["size"] | undefined;
   place: { x: number; y: number };
   element: PageElement;
-  comment: string;
+  comment: Draft;
   adding: boolean;
 }
 
@@ -40,13 +41,14 @@ export function useBrowserMark(session: string, page?: string) {
   const mark = useBrowserMarks(session)?.get(page);
   function save(next: BrowserMark | undefined, expected = mark) {
     const current = marks.get(session);
-    if (current?.get(page) !== expected) return;
+    if (current?.get(page) !== expected) return false;
     const pages = new Map(current);
     if (next) pages.set(page, next);
-    else if (!pages.delete(page)) return;
+    else if (!pages.delete(page)) return false;
     if (pages.size) marks.set(session, pages);
     else marks.delete(session);
     changed();
+    return true;
   }
   return { mark, save };
 }

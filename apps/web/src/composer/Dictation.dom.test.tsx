@@ -106,6 +106,7 @@ async function setup(
 
 afterEach(() => {
   restoreRealTimers();
+  writeSavedSetting("dictation.enabled", true);
   writeSavedSetting("dictation.sendRecordings", false);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -127,7 +128,7 @@ test("the palette stops a recording in hold mode", async () => {
   expect(screen.queryByRole("dialog")).toBeNull();
   writing();
   await tick();
-  idle();
+  expect(bar().textContent).toContain("No speech was recognised.");
 });
 
 test.each([
@@ -169,7 +170,7 @@ test.each([
     expect(start).toHaveBeenCalledOnce();
     expect(finish).toHaveBeenCalledOnce();
     await tick();
-    idle();
+    expect(bar().textContent).toContain("No speech was recognised.");
     expect(field().readOnly).toBe(false);
   },
 );
@@ -189,7 +190,7 @@ test("a hold survives a new name of the machine", async () => {
   expect(release).toHaveBeenCalledOnce();
   expect(finish).toHaveBeenCalledOnce();
   await tick();
-  idle();
+  expect(bar().textContent).toContain("No speech was recognised.");
 });
 
 test("silence sends nothing and says so", async () => {
@@ -278,39 +279,54 @@ describe("Send while the microphone is on", () => {
     expect(button("Send").getAttribute("aria-description")).toBe("Write a message");
   });
 
-  test("on the new session page, Send starts the session with the words", async () => {
-    const workspace = createWorkspace({});
-    const { user } = renderApp({ workspace });
-    await machinesConnected(workspace.source, 2);
-    act(() => showView({ kind: "usage" }));
-    const ticks = new Set<() => void>();
-    workspace.tools.get("local")!.dictation = createMockDictationSource({
-      pieces: ["Fix the build"],
-      ticker: (tick) => {
-        ticks.add(tick);
-        return () => ticks.delete(tick);
-      },
-      microphone: {
-        start: async () => async () => {},
-        inputs: async () => [],
-        watchInputs: () => () => {},
-      },
-    });
-    act(() => showView({ kind: "new" }));
-    const local = workspace.source.forMachine!("local");
-    const started = vi.spyOn(local, "startSession");
-    await user.click(await screen.findByRole("button", { name: "Dictate" }));
-    await waitFor(() => hearing());
-    await waitFor(() => expect(button("Send").disabled).toBe(false));
-    await click("Send");
-    button("Finishing dictation…");
-    expect(started).not.toHaveBeenCalled();
-    await act(async () => {
-      for (const run of ticks) run();
-    });
-    await waitFor(() => expect(started).toHaveBeenCalledOnce());
-    expect(started.mock.calls[0]![0]).toMatchObject({ text: "Fix the build" });
-  });
+  test.each([false, true])(
+    "a new session uses the latest words unless the destination changed (%s)",
+    async (changed) => {
+      const workspace = createWorkspace({});
+      const { user } = renderApp({ workspace });
+      await machinesConnected(workspace.source, 2);
+      act(() => showView({ kind: "usage" }));
+      const ticks = new Set<() => void>();
+      workspace.tools.get("local")!.dictation = createMockDictationSource({
+        pieces: ["Fix the build"],
+        ticker: (tick) => {
+          ticks.add(tick);
+          return () => ticks.delete(tick);
+        },
+        microphone: {
+          start: async () => async () => {},
+          inputs: async () => [],
+          watchInputs: () => () => {},
+        },
+      });
+      act(() => showView({ kind: "new" }));
+      const local = workspace.source.forMachine!("local");
+      const started = vi.spyOn(local, "startSession");
+      await user.click(await screen.findByRole("button", { name: "Dictate" }));
+      await waitFor(() => hearing());
+      await waitFor(() => expect(button("Send").disabled).toBe(false));
+      await click("Send");
+      button("Finishing dictation…");
+      expect(started).not.toHaveBeenCalled();
+      expect(field().readOnly).toBe(false);
+      change("Please");
+      if (changed) {
+        await user.click(screen.getByRole("combobox", { name: "Folder" }));
+        await user.click(await screen.findByRole("option", { name: "No folder" }));
+      }
+      await act(async () => {
+        for (const run of ticks) run();
+      });
+      if (changed) {
+        expect(started).not.toHaveBeenCalled();
+        expect(field().value).toBe("Please Fix the build");
+        expect(screen.getByText(/destination changed, so nothing was sent/)).toBeTruthy();
+        return;
+      }
+      await waitFor(() => expect(started).toHaveBeenCalledOnce());
+      expect(started.mock.calls[0]![0]).toMatchObject({ text: "Please Fix the build" });
+    },
+  );
 });
 
 async function startPendingPaste(original: string, start: number, spoken: string) {
@@ -351,19 +367,19 @@ test("a refused paste keeps dictated words after deleting the original", async (
   expect(field().value).toBe(paste + "Review this");
 });
 
-test("the button toggles and each pause replaces the saved selection then advances the caret", async () => {
+test("speech replaces the current selection and advances the caret through Stop", async () => {
   const { tick, release, start } = await setup(["First", ",", "second"]);
   addMicrophone({ id: "usb", name: "USB microphone" });
   addMicrophone({ id: "desk", name: "Desk microphone" });
   change("/fix @file old.next");
-  field().setSelectionRange(11, 14);
+  field().setSelectionRange(0, 4);
   field().scrollTop = 17;
   await click("Dictate");
   expect(start.mock.calls[0]?.[0]).toEqual(["usb", "desk"]);
   expect(screen.queryByRole("button", { name: "Dictate" })).toBeNull();
-  expect(field().readOnly).toBe(true);
-  expect([field().selectionStart, field().selectionEnd]).toEqual([11, 14]);
-  field().setSelectionRange(0, 0);
+  expect(field().readOnly).toBe(false);
+  expect([field().selectionStart, field().selectionEnd]).toEqual([0, 4]);
+  field().setSelectionRange(11, 14);
   await tick();
   expect(field().value).toBe("/fix @file First.next");
   expect(field().scrollTop).toBe(17);
@@ -371,7 +387,7 @@ test("the button toggles and each pause replaces the saved selection then advanc
   expect(field().value).toBe("/fix @file First,.next");
   await click("Stop dictation");
   expect(release).toHaveBeenCalledOnce();
-  expect(field().readOnly).toBe(true);
+  expect(field().readOnly).toBe(false);
   expect(button("Dictate").getAttribute("aria-disabled")).toBe("true");
   await tick();
   expect(field().value).toBe("/fix @file First, second.next");
@@ -379,7 +395,7 @@ test("the button toggles and each pause replaces the saved selection then advanc
   idle();
 });
 
-test("insertion spaces itself from the text around the caret and survives Cancel or Escape until undo", async () => {
+test("insertion spaces itself around the caret and Cancel or Escape restores the draft", async () => {
   const { tick, cancel } = await setup();
   const cases = [
     ["", 0, "Hello world", "Cancel"],
@@ -391,14 +407,199 @@ test("insertion spaces itself from the text around the caret and survives Cancel
     field().setSelectionRange(at, at);
     await click("Dictate");
     await tick(2);
+    expect(field().value).toBe(expected);
     if (end === "Cancel") await click("Cancel dictation");
     else await act(async () => escape());
     expect(cancel).toHaveBeenCalledTimes(index + 1);
-    expect(field().value).toBe(expected);
-    idle();
-    fireEvent.keyDown(field(), { key: "z", ctrlKey: true });
     expect(field().value).toBe(text);
+    idle();
   }
+});
+
+test("typing, pasting and changing selection redirect speech, even after Stop", async () => {
+  const { tick, user, send } = await setup(["on mobile", "now"]);
+  change("Fix teh header");
+  field().setSelectionRange(4, 7);
+  await click("Dictate");
+  expect(document.activeElement).toBe(field());
+  await user.paste("the");
+  field().setSelectionRange(14, 14);
+  await tick();
+  expect(field().value).toBe("Fix the header on mobile");
+  await click("Stop dictation");
+  field().setSelectionRange(4, 7);
+  await user.keyboard("our");
+  field().setSelectionRange(8, 14);
+  await tick();
+  expect(field().value).toBe("Fix our now on mobile");
+  expect(send).not.toHaveBeenCalled();
+  fireEvent.keyDown(field(), { key: "z", ctrlKey: true });
+  expect(field().value).toBe("Fix our header on mobile");
+  expect([field().selectionStart, field().selectionEnd]).toEqual([8, 14]);
+});
+
+test("a correction wins over clean-up, while an untouched shifted piece can be revised once", async () => {
+  const { tick, dictation } = await setup(["on moblie", "this week"]);
+  change("Fix the header");
+  await click("Dictate");
+  await tick();
+  change("Fix the header on mobile");
+  await tick();
+  change("Please Fix the header on mobile this week");
+  field().setSelectionRange(7, 10, "backward");
+  field().scrollTop = 21;
+  act(() => {
+    dictation.emit(revised(0, "overwritten"));
+    dictation.emit(revised(1, "today"));
+    dictation.emit(revised(1, "twice"));
+    dictation.emit({
+      name: "dictation.text",
+      data: { dictation: "sample-1", piece: 0, text: "again" },
+    });
+  });
+  expect(field().value).toBe("Please Fix the header on mobile today");
+  expect([field().selectionStart, field().selectionEnd, field().selectionDirection]).toEqual([
+    7,
+    10,
+    "backward",
+  ]);
+  expect(field().scrollTop).toBe(21);
+  escape();
+  expect(field().value).toBe("Please Fix the header mobile");
+  expect([field().selectionStart, field().selectionEnd]).toEqual([7, 10]);
+});
+
+test("Escape restores displaced text, keeps a typed correction and withdraws a pending Send", async () => {
+  const { tick, dictation, send, cancel } = await setup(["title", "later"]);
+  change("Fix teh header");
+  await click("Dictate");
+  change("Fix the header");
+  field().setSelectionRange(8, 14);
+  await tick();
+  expect(field().value).toBe("Fix the title");
+  await enter();
+  change("Please Fix the title");
+  fireEvent.keyDown(field(), { key: "Escape", isComposing: true });
+  expect(cancel).not.toHaveBeenCalled();
+  escape();
+  act(() => dictation.emit(revised(0, "late")));
+  await tick();
+  expect(field().value).toBe("Please Fix the header");
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(send).not.toHaveBeenCalled();
+});
+
+test.each(["Cancel", "Undo"])(
+  "%s restores the selected command as well as its text",
+  async (stop) => {
+    const { tick } = await setup(["replace"]);
+    const draft = draftFor("a", "local");
+    act(() => draft.update({ text: "/review changes", command: "/review" }));
+    field().setSelectionRange(0, 7);
+    await click("Dictate");
+    await tick();
+    expect(field().value).toBe("replace changes");
+    expect(draft.read().command).toBeUndefined();
+    if (stop === "Cancel") await click("Cancel dictation");
+    else fireEvent.keyDown(field(), { key: "z", ctrlKey: true });
+    expect(draft.read()).toMatchObject({ text: "/review changes", command: "/review" });
+    expect([field().selectionStart, field().selectionEnd]).toEqual([0, 7]);
+    if (stop === "Undo") await click("Cancel dictation");
+  },
+);
+
+test("Send waits through composition and sends the last edit and final speech once", async () => {
+  const { tick, finish, send } = await setup(["Hello", "today"]);
+  await click("Dictate");
+  await tick();
+  await enter();
+  await enter();
+  expect(field().readOnly).toBe(false);
+  fireEvent.compositionStart(field());
+  change("Hello 雪");
+  await tick();
+  expect(field().value).toBe("Hello 雪");
+  expect(send).not.toHaveBeenCalled();
+  await act(async () => {
+    fireEvent.compositionEnd(field());
+    change("Hello 雪子");
+  });
+  expect(finish).toHaveBeenCalledOnce();
+  expect(send).toHaveBeenCalledExactlyOnceWith("a", "Hello 雪子 today", "start");
+});
+
+test("the input method keeps Return and Undo until the composition ends", async () => {
+  const { tick, finish, send } = await setup(["Hello", "today"]);
+  await click("Dictate");
+  await tick();
+  fireEvent.compositionStart(field());
+  fireEvent.keyDown(field(), { key: "z", ctrlKey: true });
+  expect(field().value).toBe("Hello");
+  await enter();
+  expect(finish).not.toHaveBeenCalled();
+  await act(async () => {
+    fireEvent.compositionEnd(field());
+  });
+  await click("Stop dictation");
+  await tick();
+  expect(field().value).toBe("Hello today");
+  expect(send).not.toHaveBeenCalled();
+});
+
+test("cancelling leaves a newly selected passage and its scroll position in place", async () => {
+  const { tick } = await setup();
+  change("Keep this sentence");
+  await click("Dictate");
+  await tick();
+  field().setSelectionRange(0, 4, "backward");
+  field().scrollTop = 15;
+  escape();
+  expect(field().value).toBe("Keep this sentence");
+  expect([field().selectionStart, field().selectionEnd, field().selectionDirection]).toEqual([
+    0,
+    4,
+    "backward",
+  ]);
+  expect(field().scrollTop).toBe(15);
+});
+
+test("Cancel while composing waits to remove speech and never delivers the queued Send", async () => {
+  const { tick, send } = await setup(["Hello", "later"]);
+  await click("Dictate");
+  await tick();
+  await enter();
+  fireEvent.compositionStart(field());
+  change("Hello 雪");
+  await tick();
+  await click("Cancel dictation");
+  expect(field().value).toBe("Hello 雪");
+  await act(async () => {
+    fireEvent.compositionEnd(field());
+    change("Hello 雪子");
+  });
+  expect(field().value).toBe(" 雪子");
+  expect(send).not.toHaveBeenCalled();
+});
+
+test("disabling dictation cancels pending delivery and blocks the shortcut until enabled", async () => {
+  const { tick, start, cancel, send } = await setup();
+  writeSavedSetting("dictation.shortcut", "toggle");
+  change("Typed");
+  await press();
+  await tick();
+  await click("Send");
+  act(() => writeSavedSetting("dictation.enabled", false));
+  await tick();
+  expect(field().value).toBe("Typed");
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(send).not.toHaveBeenCalled();
+  expect(screen.queryByRole("button", { name: "Dictate" })).toBeNull();
+  await press();
+  expect(start).toHaveBeenCalledOnce();
+  act(() => writeSavedSetting("dictation.enabled", true));
+  await press();
+  expect(start).toHaveBeenCalledTimes(2);
+  await click("Cancel dictation");
 });
 
 test("only stable pieces are inserted and neither elapsed time nor live text is announced", async () => {
@@ -420,7 +621,7 @@ test("only stable pieces are inserted and neither elapsed time nor live text is 
   expect(live()?.textContent).toContain("Stable phrase");
   expect(announced()).toContain("Dictation listens");
   expect(announced()).not.toMatch(/0:04|Stable/);
-  expect(field().value).toBe("Stable phrase");
+  expect(field().value).toBe("");
   act(() =>
     dictation.emit({
       name: "dictation.preview",
@@ -439,7 +640,7 @@ test("only stable pieces are inserted and neither elapsed time nor live text is 
   idle();
 });
 
-test("Send finishes first and sends once, but a worktree or agent change meanwhile leaves the draft and a stuck finish times out", async () => {
+test("Send finishes first and sends once, but a destination change leaves the draft and a stuck finish times out", async () => {
   const { send, finish, cancel, tick, source } = await setup();
   const branch = "ws/topic";
   await click("Dictate");
@@ -460,6 +661,7 @@ test("Send finishes first and sends once, but a worktree or agent change meanwhi
   const changes = [
     [{ worktree: { branch, state: "ready" } }, [{ worktree: { branch, state: "missing" } }]],
     [{}, [{ agent: "other" }, {}]],
+    [{}, [{ project: "another" }, {}]],
   ] as const;
   for (const [before, during] of changes) {
     change("");
@@ -480,7 +682,7 @@ test("Send finishes first and sends once, but a worktree or agent change meanwhi
   act(() => {
     vi.advanceTimersByTime(69999);
   });
-  expect(field().readOnly).toBe(true);
+  expect(field().readOnly).toBe(false);
   act(() => {
     vi.advanceTimersByTime(1);
   });
@@ -738,13 +940,14 @@ test("revise a piece once, keep the preview, caret, scroll and surrounding punct
     dictation.emit(revised(3, "unknown"));
     dictation.emit(revised(1, "stale", "other"));
   });
-  expect(field().value).toBe("before, second still speaking after");
-  expect(live()?.textContent).toBe(field().value);
+  expect(field().value).toBe("before, second after");
+  expect(live()?.textContent).toBe("still speaking");
   expect(field().selectionStart).toBe(14);
   expect(field().scrollTop).toBe(17);
   act(() => setDraft("a", "unrelated"));
   act(() => dictation.emit(revised(1, "changed")));
-  expect(field().value).toBe("unrelated still speaking");
+  expect(field().value).toBe("unrelated");
+  expect(live()?.textContent).toBe("still speaking");
   await click("Cancel dictation");
   act(() => dictation.emit(revised(1, "late")));
   expect(field().value).toBe("unrelated");
@@ -981,7 +1184,7 @@ describe("what the message box shows while it listens", () => {
     quiet();
   });
 
-  test("live words stand in the text where they will go, and the selection comes back when they are cancelled", async () => {
+  test("tentative words stay outside the text and leave the selection alone", async () => {
     const { dictation } = await setup([]);
     act(() => dictation.update({ model: "parakeet-unified-en" }));
     change("Fix the old test.");
@@ -993,8 +1196,9 @@ describe("what the message box shows while it listens", () => {
         data: { dictation: "sample-1", piece: 0, committed: "sign-", tentative: "out" },
       }),
     );
-    expect(field().value).toBe("Fix the sign-out test.");
-    expect(live()?.textContent).toBe("Fix the sign-out test.");
+    expect(field().value).toBe("Fix the old test.");
+    expect(live()?.textContent).toBe("sign-out");
+    expect([field().selectionStart, field().selectionEnd]).toEqual([8, 11]);
     await click("Cancel dictation");
     expect(live()).toBeNull();
     expect(field().value).toBe("Fix the old test.");
@@ -1282,6 +1486,24 @@ describe("sending a recording as it is", () => {
       chunk: () => chunk(new Int16Array(16_000)),
     };
   }
+
+  test("switching off stops raw recording without changing the recording preference", async () => {
+    writeSavedSetting("dictation.sendRecordings", true);
+    const { start, chunk, send, upload } = await setupRecording("sample-ear");
+    await click("Record");
+    change("Typed while recording");
+    chunk();
+    act(() => writeSavedSetting("dictation.enabled", false));
+    expect(field().value).toBe("Typed while recording");
+    expect(screen.queryByRole("button", { name: /^(Record|Dictate|Stop recording)$/ })).toBeNull();
+    await press();
+    expect(start).toHaveBeenCalledOnce();
+    expect(upload).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    act(() => writeSavedSetting("dictation.enabled", true));
+    expect(readSavedSetting("dictation.sendRecordings")).toBe(true);
+    expect(button("Record").disabled).toBe(false);
+  });
 
   test.each(["Dictate", "Try dictation"])("%s stays off until restart fails", async (action) => {
     writeSavedSetting("dictation.sendRecordings", true);
@@ -1657,6 +1879,36 @@ describe("sending a recording as it is", () => {
     expect(upload).toHaveBeenCalledOnce();
   });
 
+  test("turning dictation off while reading a saved recording withdraws the conversion", async () => {
+    const { source, dictation } = await setupRecording(null);
+    const pending = deferred<Outcome<Uint8Array>>();
+    const read = vi.spyOn(source, "readRecording").mockReturnValue(pending.promise);
+    const begin = vi.spyOn(dictation, "begin");
+    const wav = encodeWav([new Int16Array(1600)]);
+    act(() =>
+      draftFor("a", "local").update({
+        chips: uploaded([
+          {
+            id: "saved",
+            name: "Recording.wav",
+            kind: "audio",
+            durationMs: 100,
+            size: wav.length,
+            mediaType: "audio/wav",
+          },
+        ]),
+      }),
+    );
+    await click("Turn into text");
+    expect(read).toHaveBeenCalledOnce();
+    act(() => writeSavedSetting("dictation.enabled", false));
+    expect(screen.queryByRole("button", { name: "Turn into text" })).toBeNull();
+    act(() => writeSavedSetting("dictation.enabled", true));
+    await act(async () => pending.resolve(ok(wav)));
+    expect(begin).not.toHaveBeenCalled();
+    expect(chip()).toBeTruthy();
+  });
+
   test("a recording removed while loading never starts playing", async () => {
     const { source } = await setupRecording("sample-ear");
     const pending = deferred<Outcome<Uint8Array>>();
@@ -1831,6 +2083,21 @@ describe("sending a recording as it is", () => {
     await waitFor(() => writing());
     await tick();
     expect(field().value).toBe("Note Hello world");
+    expect(screen.queryByRole("group", { name: /^Recording\.wav/ })).toBeNull();
+  });
+
+  test("an empty first piece still lets later words replace the recording", async () => {
+    writeSavedSetting("dictation.sendRecordings", true);
+    const { source, tick, record } = await setupRecording("sample-ear", [" ", "words"]);
+    await record();
+    await act(async () => {
+      await source.setModel("a", null, null);
+    });
+    await click("Turn into text");
+    await tick();
+    await waitFor(() => writing());
+    await tick();
+    expect(field().value).toBe("words");
     expect(screen.queryByRole("group", { name: /^Recording\.wav/ })).toBeNull();
   });
 

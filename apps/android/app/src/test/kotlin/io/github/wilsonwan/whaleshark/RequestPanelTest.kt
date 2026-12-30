@@ -175,6 +175,62 @@ class RequestPanelTest : ConversationFixture() {
 
     @Test fun typingInTheSameFrameKeepsTheCheckbox() = editsTogether(true)
 
+    private suspend fun TestScope.questionsWithDictation(): FakeMachine {
+        shadowOf(compose.activity.application)
+            .grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+        val fake =
+            open(0) {
+                drop()
+                features = features + "dictation"
+                connect()
+            }
+        sessions.microphone = TestMicrophone()
+        fake.showRequest(1, details(44))
+        settle()
+        return fake
+    }
+
+    @Test
+    fun cancellingASpokenAnswerRestoresTheChoiceItDisplaced() = runTest {
+        val fake = questionsWithDictation()
+        val option = tag("option-0-0")
+        option.performClick()
+        val field = tag("written-0")
+        field.reach().performClick()
+        field.pressDictate()
+        settle()
+        fake.piece("Later")
+        settle()
+        field.assertTextContains("Later")
+        option.assertIsNotSelected()
+        tag("cancel-dictation").performClick()
+        settle()
+        field.assertTextContains("")
+        option.assertIsSelected()
+        assertTrue(fake.answers().isEmpty())
+    }
+
+    @Test
+    fun spokenAndTypedAnswersKeepTheCheckboxAndWaitForTheLastWords() = runTest {
+        val fake = questionsWithDictation()
+        tag("option-0-0").performClick()
+        tag("option-1-0").performClick()
+        val field = tag("written-1")
+        field.reach().performTextInput("Also")
+        field.pressDictate()
+        settle()
+        send.reach().performClick()
+        settle()
+        assertTrue(fake.answers().isEmpty())
+        field.performTextInput(" run")
+        fake.piece("smoke checks")
+        fake.ended()
+        settle()
+        val answer = fake.answers().single().getValue("answers").jsonArray[1].jsonObject
+        assertEquals("Unit", answer.getValue("chosen").jsonArray.single().jsonPrimitive.content)
+        assertEquals("Also run smoke checks", answer.field("written"))
+    }
+
     @Test
     fun offeredChoicesAreLiteralOrderedAndSentByOriginalId() = runTest {
         val machine = open(0)

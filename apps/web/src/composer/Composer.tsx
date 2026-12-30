@@ -805,7 +805,7 @@ export function Composer({
                 dismiss: () => dismissPrediction(session),
               }
         }
-        readOnly={taking === "send" || !!active || sending}
+        readOnly={taking === "send" || (dictation?.kind === "recording" && sending)}
         offline={offline ? fallback.name + " is not connected" : undefined}
         action={
           <>
@@ -814,7 +814,6 @@ export function Composer({
             <DictationControls
               bar={dictation}
               records={recordsAsIs}
-              sendShowsWork
               disabled={offline || archived || conversing || !!taking}
               onPress={() => toggleControl(dictationControl)}
             />

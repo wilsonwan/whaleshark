@@ -21,11 +21,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,7 +45,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.theme.LineIcons
@@ -80,19 +77,39 @@ internal class PartChoice(
 /** The sheets for quotes in a message box, whose words can be [changeable] and take [more]. */
 @Composable
 internal fun QuoteSheets(
-    input: MessageInput,
+    owner: Dictated,
     changeable: Boolean,
     more: Boolean,
     focus: FocusRequester,
 ) {
+    val input = owner.input
     val keyboard = LocalSoftwareKeyboardController.current
     input.opened?.let { opened ->
         val excerpt = opened.excerptIn(input.draft.excerpts)
-        if (excerpt != null) ExcerptSheet(input, opened, excerpt, changeable)
+        if (excerpt != null) ExcerptSheet(owner, opened, excerpt, changeable)
         else LaunchedEffect(opened) { input.closeExcerpt() }
     }
     input.choosing?.let { choice ->
-        PartSheet(choice, more, { input.choosing = null }) {
+        val box =
+            remember(owner, choice) {
+                CommentBox(
+                    owner.machine,
+                    choice.comment,
+                    { input.choosing === choice },
+                    { owner.place.takeIf { owner.shown && !owner.sending && !owner.reserved } },
+                ) {
+                    choice.comment = it
+                }
+            }
+        PartSheet(
+            choice,
+            box,
+            more,
+            {
+                box.cancel()
+                input.choosing = null
+            },
+        ) {
             input.choosing = null
             choice.ask(it.text, it.item, choice.comment)
             focus.requestFocus()
@@ -105,13 +122,25 @@ private val excerptHeight = 200.dp
 
 @Composable
 private fun ExcerptSheet(
-    input: MessageInput,
+    owner: Dictated,
     opened: OpenedExcerpt,
     excerpt: Excerpt,
     changeable: Boolean,
 ) {
+    val input = owner.input
     val context = LocalContext.current
-    val close = input::closeExcerpt
+    val box =
+        remember(owner, opened) {
+            CommentBox(
+                owner.machine,
+                opened.comment,
+                { input.opened === opened && opened.excerptIn(input.draft.excerpts) != null },
+                { owner.place.takeIf { owner.shown && !owner.sending && !owner.reserved } },
+            ) {
+                input.write(it, opened)
+            }
+        }
+    val close = { box.finish(input::closeExcerpt) }
     Sheet(ADDED_WORDS, close, heading = false, middle = true) {
         SheetHeader(ADDED_WORDS, LineIcons.x, "Close", "close-sheet", close)
         Column(
@@ -143,8 +172,7 @@ private fun ExcerptSheet(
                     }
                 }
             }
-            if (excerpt.canHaveComment)
-                CommentField(opened.comment, changeable) { input.write(it, opened) }
+            if (excerpt.canHaveComment) CommentEditor(box, changeable)
             SheetGroup {
                 val place = excerpt.place
                 val go = input.go
@@ -153,8 +181,10 @@ private fun ExcerptSheet(
                         "Go to answer",
                         "go-to-excerpt",
                         opens(input.machine.connection != null) {
-                            close()
-                            go(place)
+                            box.finish {
+                                input.closeExcerpt()
+                                go(place)
+                            }
                         },
                         icon = { SheetIcon(LineIcons.arrowUp) },
                     )
@@ -169,8 +199,11 @@ private fun ExcerptSheet(
                     "Remove",
                     "remove-excerpt",
                     opens(changeable) {
-                        input.remove(input.draft, excerpt)
-                        close()
+                        box.cancel()
+                        opened.excerptIn(input.draft.excerpts)?.let {
+                            input.remove(input.draft, it)
+                        }
+                        input.closeExcerpt()
                     },
                     icon = { SheetIcon(LineIcons.trash) },
                 )
@@ -179,23 +212,10 @@ private fun ExcerptSheet(
     }
 }
 
-private const val COMMENT_LINES = 5
-
-@Composable
-private fun CommentField(comment: String, enabled: Boolean, change: (String) -> Unit) =
-    OutlinedTextField(
-        comment,
-        change,
-        Modifier.fillMaxWidth().testTag("comment"),
-        enabled,
-        label = { Text("Comment") },
-        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-        maxLines = COMMENT_LINES,
-    )
-
 @Composable
 private fun PartSheet(
     choice: PartChoice,
+    box: CommentBox,
     enabled: Boolean,
     close: () -> Unit,
     add: (AnswerPart) -> Unit,
@@ -209,15 +229,15 @@ private fun PartSheet(
                 .padding(start = sheetMargin, end = sheetMargin, bottom = 12.dp),
             Arrangement.spacedBy(8.dp),
         ) {
-            CommentField(choice.comment, true) { choice.comment = it }
+            CommentEditor(box, true)
             Action(
                 "Add to message",
                 "add-part",
                 Modifier.fillMaxWidth(),
-                enabled,
+                enabled && !box.sendsWhenWritten,
                 Look.FILLED,
             ) {
-                add(chosen)
+                box.finish { if (choice.chosen === chosen) add(chosen) }
             }
         }
     }

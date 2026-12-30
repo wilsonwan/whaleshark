@@ -304,6 +304,48 @@ class RequestInsteadTest : ConversationFixture() {
     }
 
     @Test
+    fun goingOverTheAnswerLimitWhileWaitingForSpeechNeverSendsTheOldText() = runTest {
+        shadowOf(compose.activity.application).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        val machine = ask(SAY_INSTEAD, "dictation")
+        val field = tag("instead")
+        field.performTextInput("Check")
+        field.pressDictate()
+        settle()
+        machine.piece("this")
+        settle()
+        tag("send-instead").performClick()
+        settle()
+        field.performTextReplacement("x".repeat(ProtocolLimits.MAX_WRITTEN_LENGTH + 1))
+        machine.ended()
+        settle()
+        assertTrue(machine.answers().isEmpty())
+        tag("send-instead").assertIsNotEnabled()
+        field.assertTextContains("Check this")
+        text("Answers are limited to 10,000 characters. You entered 10,001.").assertExists()
+    }
+
+    @Test
+    fun aTypedRefusalIsKeptWhenDictationIsCancelledAfterSend() = runTest {
+        shadowOf(compose.activity.application).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        val machine = ask(SAY_INSTEAD, "dictation")
+        val field = tag("instead")
+        field.performTextInput("Check")
+        field.pressDictate()
+        settle()
+        machine.piece("old code")
+        settle()
+        field.assertTextContains("Check old code")
+        tag("send-instead").performClick()
+        settle()
+        field.performTextInput(" please")
+        tag("cancel-dictation").performClick()
+        machine.ended()
+        settle()
+        field.assertTextContains("Check please")
+        assertTrue(machine.answers().isEmpty())
+    }
+
+    @Test
     fun cancellingWhatIsSaidGivesTheButtonsBack() = runTest {
         shadowOf(compose.activity.application).grantPermissions(Manifest.permission.RECORD_AUDIO)
         val machine = ask(SAY_INSTEAD, "dictation")

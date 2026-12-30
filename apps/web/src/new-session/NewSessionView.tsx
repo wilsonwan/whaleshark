@@ -459,24 +459,34 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     return message;
   };
 
-  const [due, setDue] = useState({ times: 0, inBackground: false });
+  const destination = [project, agent, isAutomatic, tree.choice, tree.connection] as const;
+  const [due, setDue] = useState<{
+    inputs: Draft;
+    destination: typeof destination;
+    inBackground: boolean;
+  }>();
   const startDue = useRef(() => {});
   useEffect(() => {
     startDue.current = () => {
-      if (startable && sendable && due.inBackground) void start(message, { inBackground: true });
+      if (!due) return;
+      if (
+        due.inputs !== inputs ||
+        due.destination.some((value, index) => destination[index] !== value)
+      )
+        due.inputs.update({ failure: "The destination changed, so nothing was sent." });
+      else if (startable && sendable && due.inBackground)
+        void start(message, { inBackground: true });
       else if (startable && sendable) followManualStart(start(message));
       else inputs.update({ failure: `${notReadyText} Press Send again.` });
     };
   });
   useEffect(() => {
-    if (due.times) startDue.current();
+    if (due) startDue.current();
   }, [due]);
   const send = (inBackground = false) => {
     if (!canStart || agent === null) return;
     if (dictation && !micBusy(dictation)) inputs.update({ dictation: undefined });
-    finishBeforeSend(inputs, agent, () =>
-      setDue(({ times }) => ({ times: times + 1, inBackground })),
-    );
+    finishBeforeSend(inputs, agent, () => setDue({ inputs, destination, inBackground }));
   };
   const canSendNext = canStart && !sending && !conversing;
   useLayoutEffect(() => {
@@ -557,7 +567,10 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
               automation ? "Say what to do, and when" : "Describe a task or ask a question"
             }
             readOnly={
-              starting || isSeeking || (!!source.forMachine && !target) || dictating || sending
+              starting ||
+              isSeeking ||
+              (!!source.forMachine && !target) ||
+              (dictation?.kind === "recording" && sending)
             }
             offline={offline}
             action={
@@ -893,7 +906,6 @@ function NewDictation({
     <DictationControls
       bar={draft.read().dictation}
       records={recordsAsIs}
-      sendShowsWork
       disabled={disabled}
       onPress={toggleDictation}
     />

@@ -14,11 +14,12 @@ import type { DictationSource } from "../dictation/source";
 import { localMachine } from "../machines";
 import { type SessionSource, splitId } from "../sessions";
 import { openFirstTalk } from "../shell";
-import { moveSpans, spanLimit, type Span } from "./spans";
+import { readSavedSetting } from "../saved-settings";
+import type { Span } from "./spans";
 import type { Draft, Insertion } from "./drafts";
 import { movedSpeech, usedHere } from "../dictation";
-import { followReplacement } from "./paste";
-import { startInBox } from "./ongoing";
+import { spokenDraft } from "./spoken-draft";
+import { afterComposition, startInBox } from "./ongoing";
 
 export interface Active {
   kind: "listening" | "transcribing";
@@ -33,11 +34,7 @@ export interface Active {
   notice?: string;
   /** Where speech goes now, after another device changed it. */
   moved?: string;
-  preview?: { committed: string; tentative: string };
-  /** The text it started in and the part of it that the words replace. */
-  selection: { text: string; start: number; end: number };
-  /** Whether words of it are in the text. */
-  written?: boolean;
+  preview?: { piece: number; committed: string; tentative: string };
   send?: { agent: string; run: () => void };
 }
 
@@ -99,12 +96,6 @@ export interface Replay {
   transcribed: (words: { text: string; insertion: Insertion; spans: readonly Span[] }) => void;
 }
 
-/** Where dictated text goes, at its selection. */
-export type SpokenField = Pick<
-  HTMLTextAreaElement,
-  "selectionStart" | "selectionEnd" | "scrollTop"
->;
-
 /**
  * Dictates into the draft of the session `id`, whose own connection's dictation is `home`, where
  * `target` says. Without a speech model there it first asks for one.
@@ -115,12 +106,12 @@ export function dictate(
   home: DictationSource,
   sessions: SessionSource,
   id: string,
-  field: SpokenField,
+  field: HTMLTextAreaElement,
   newSession?: { project: string | null; agent: string | null },
   replay?: Replay,
 ) {
-  const { text, dictation, taking } = draft.read();
-  if (taking || micBusy(dictation)) return;
+  const { dictation, taking } = draft.read();
+  if (!readSavedSetting("dictation.enabled") || taking || micBusy(dictation)) return;
   if (!target.ok) {
     draft.update({
       dictation: {
@@ -163,28 +154,22 @@ export function dictate(
   const finished = begin("dictation");
   if (!finished) return;
   const { agent, project } = session;
-  const detached = new Set<number>();
-  const pieces = new Map<number, { text: string; revised: boolean }>();
-  let insertion = {
-    original: text,
-    originalSpans: draft.read().spans,
-    start: field.selectionStart,
-    end: field.selectionEnd,
-    caret: field.selectionStart,
-    scroll: field.scrollTop,
-  };
-  let separator = "";
-  let nextPiece = 0;
-  let expected = text;
+  const words = spokenDraft(draft, field);
+  const replayed = new Map<number, string>();
+  const revisedReplay = new Set<number>();
+  let cancelled = false;
   let changedDuringSend = false;
   let understood = false;
   const unsubscribe = sessions.subscribe((change) => {
     const send = activeRecording(draft)?.send;
-    if (send && change.sessions.some((row) => row.id === id && row.agent !== send.agent))
-      changedDuringSend = true;
     if (
       change.removedSessions.includes(id) ||
-      change.sessions.some((s) => s.id === id && s.archivedAt !== null)
+      change.sessions.some(
+        (row) =>
+          row.id === id &&
+          (row.archivedAt !== null ||
+            (send && (row.agent !== send.agent || row.project !== project))),
+      )
     )
       changedDuringSend = true;
   });
@@ -194,80 +179,19 @@ export function dictate(
     if (active?.recording === recording) draft.update({ dictation: { ...active, ...change } });
   }
 
-  function prepend(text: string, spans: readonly Span[]) {
-    if (replay || draft.read().text !== expected || !pieces.size) return;
-    const prefix = insertion.original ? text + "\n" : text;
-    if (!insertion.original) separator = "\n";
-    const shift = prefix.length;
-    expected = text + "\n" + expected;
-    insertion = {
-      ...insertion,
-      original: prefix + insertion.original,
-      originalSpans: [...spans, ...moveSpans(insertion.originalSpans, 0, 0, shift, false)].slice(
-        -spanLimit,
-      ),
-      start: insertion.start + shift,
-      end: insertion.end + shift,
-      caret: insertion.caret + text.length + 1,
-    };
-    return insertion;
-  }
-
-  const write = (number: number, textPiece: string, revised: boolean) => {
-    if (textPiece.trim()) understood = true;
-    if (detached.has(number)) return;
-    const previous = pieces.get(number);
-    if (revised ? !previous || previous.revised : previous) return;
-    if (!replay && draft.read().text !== expected) {
-      if (revised) return;
-      for (const piece of pieces.keys()) detached.add(piece);
-      pieces.clear();
+  function write(piece: number, text: string, revised: boolean) {
+    if (cancelled) return;
+    if (replay) {
+      if (revised) {
+        if (!replayed.has(piece) || revisedReplay.has(piece)) return;
+        revisedReplay.add(piece);
+      } else if (replayed.has(piece)) return;
+      replayed.set(piece, text);
+      return;
     }
-    nextPiece = Math.max(nextPiece, number + 1);
-    pieces.set(number, { text: textPiece.replace(/\p{Cc}/gu, " "), revised });
-    if (replay) return;
-    draft.update(transcript());
-    update({ written: true, ...(!revised && { preview: undefined }) });
-  };
-
-  function transcript() {
-    const current = draft.read();
-    if (replay || current.text !== expected) {
-      const at = current.text.length;
-      insertion = {
-        original: current.text,
-        originalSpans: current.spans,
-        start: at,
-        end: at,
-        caret: at,
-        scroll: insertion.scroll,
-      };
-      separator = "";
-    }
-    let before = insertion.original.slice(0, insertion.start) + separator;
-    const after = insertion.original.slice(insertion.end);
-    const space = after && !/^[\s\p{P}]/u.test(after) ? " " : "";
-    const inserted: Span[] = [];
-    for (const { text: piece } of pieces.values()) {
-      if (before && !/\s$/u.test(before) && !/^[\s\p{P}]/u.test(piece)) before += " ";
-      const start = before.length;
-      before += piece;
-      inserted.push({ start, end: before.length, original: piece });
-    }
-    insertion = { ...insertion, caret: before.length };
-    expected = before + space + after;
-    const moved = moveSpans(
-      insertion.originalSpans,
-      insertion.start,
-      insertion.end,
-      before.length + space.length - insertion.start,
-      false,
-    );
-    for (const { paste, state } of current.chips) {
-      if (paste?.into === current.text && (state === "uploading" || state === "failed"))
-        followReplacement(paste, expected, insertion.start, current.text.length - after.length);
-    }
-    return { text: expected, insertion, spans: [...moved, ...inserted].slice(-spanLimit) };
+    if (words.write(piece, text, revised)) understood = true;
+    else if (words.failure()) recording.finish();
+    if (activeRecording(draft)?.preview?.piece === piece) update({ preview: undefined });
   }
 
   const projectId = project && (sessions.forMachine ? splitId(project)!.id : project);
@@ -277,8 +201,16 @@ export function dictate(
     session: id,
     dictation: source,
     finish: () => recording.finish(),
+    cancel: () => recording.cancel(),
   });
-  const recording = record(source, {
+  const recording: Recording = {
+    finish: () => capture.finish(),
+    cancel: () => {
+      cancelled = true;
+      capture.cancel();
+    },
+  };
+  const capture = record(source, {
     machine,
     ...(ongoing.ready && { ready: ongoing.ready }),
     ...(!replay && { sound: ongoing.sound }),
@@ -293,13 +225,14 @@ export function dictate(
       });
     },
     notice: (text) => update({ model: local, notice: text && dictationMessage(text) }),
-    preview: (committed, tentative) => {
-      if (!replay)
-        update({ preview: committed || tentative ? { committed, tentative } : undefined });
+    preview: (committed, tentative, piece) => {
+      if (!replay && !words.seen(piece))
+        update({ preview: committed || tentative ? { piece, committed, tentative } : undefined });
     },
-    text: write,
+    text: (piece, text, revised) => afterComposition(draft, () => write(piece, text, revised)),
     transcribing: () => update({ kind: "transcribing" }),
     missing: (message) => {
+      words.stop();
       finished();
       unsubscribe();
       const latest = source.state();
@@ -312,58 +245,57 @@ export function dictate(
       else getModel();
       ongoing.end();
     },
-    ended: (reason, message, code, cleanUp) => {
-      finished();
-      unsubscribe();
-      const { send, preview } = activeRecording(draft) ?? {};
-      if (reason === "error") {
-        const heard = preview && (preview.committed + preview.tentative).trim();
-        if (heard) write(nextPiece, heard, false);
-        draft.update({
-          dictation: {
-            kind: "error",
-            message: failureText(dictationMessage(message ?? "Dictation failed."), !!send),
-            code,
-            cleanUp: cleanUp && dictationMessage(cleanUp),
-          },
-        });
-      } else if (
-        reason === "finished" &&
-        replay &&
-        !Array.from(pieces.values()).some((piece) => piece.text.trim())
-      ) {
-        error(
-          draft,
-          send ? "Nothing was understood, so nothing was sent." : "No speech was recognised.",
-        );
-      } else {
-        const unsent = !send
-          ? undefined
-          : changedDuringSend
-            ? "The session changed, so nothing was sent."
-            : !understood
-              ? "Nothing was understood, so nothing was sent."
-              : undefined;
-        const problem = reason === "finished" ? (unsent ?? cleanUp) : cleanUp;
-        if (problem) error(draft, problem);
-        else draft.update({ dictation: undefined });
-        if (reason === "finished") replay?.transcribed(transcript());
-        if (reason === "finished" && !unsent) send?.run();
-      }
-      ongoing.end();
-    },
+    ended: (reason, message, code, cleanUp) =>
+      afterComposition(draft, () => {
+        finished();
+        unsubscribe();
+        words.stop();
+        const { send, preview } = activeRecording(draft) ?? {};
+        if (cancelled || reason === "cancelled") {
+          if (cancelled) words.cancel();
+          draft.update({ dictation: undefined });
+        } else if (reason === "error") {
+          const heard = preview && (preview.committed + preview.tentative).trim();
+          if (preview && heard) write(preview.piece, heard, false);
+          draft.update({
+            dictation: {
+              kind: "error",
+              message: failureText(dictationMessage(message ?? "Dictation failed."), !!send),
+              code,
+              cleanUp: cleanUp && dictationMessage(cleanUp),
+            },
+          });
+        } else {
+          const converted = replay && words.append(replayed.values());
+          const problem = words.failure();
+          const unsent = problem
+            ? failureText(problem, !!send)
+            : send && changedDuringSend
+              ? "The session changed, so nothing was sent."
+              : !understood && !converted
+                ? send
+                  ? "Nothing was understood, so nothing was sent."
+                  : "No speech was recognised."
+                : undefined;
+          const notice = unsent ?? cleanUp;
+          if (notice) error(draft, notice);
+          else draft.update({ dictation: undefined });
+          if (converted) replay?.transcribed(converted);
+          if (!unsent) send?.run();
+        }
+        ongoing.end();
+      }),
   });
   const moved = movedSpeech({ ...target, engine: provider }, !elsewhere);
   draft.update({
     dictation: {
       kind: "listening",
       recording,
-      prepend,
+      prepend: words.prepend,
       machine,
       source,
       model: label,
       since: Date.now(),
-      selection: { text, start: field.selectionStart, end: field.selectionEnd },
       ...(replay && { replay: true }),
       ...(moved && { moved }),
     },

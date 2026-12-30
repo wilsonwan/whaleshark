@@ -25,6 +25,21 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class SharedSettingsTest {
     @Test
+    fun disablingDictationStaysOnThisPhone() = runTest {
+        val phone = phone()
+        val choice = Settings.dictationEnabled
+        assertEquals("dictation.enabled", choice.name)
+        assertTrue(choice.name in SettingNames.device)
+        assertTrue(phone[choice])
+        phone[choice] = false
+        val kiln = computer()
+        meet(phone, "kiln", kiln)
+        quiet()
+        assertFalse(phone[choice])
+        assertNull(kiln.savedSettings[choice.name])
+    }
+
+    @Test
     fun offlineChoiceMeetsAThemeMadeAndThenDeletedOnTheComputer() = runTest {
         val phone = phone()
         phone[Settings.lightTheme] = "Paper"

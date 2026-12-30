@@ -404,7 +404,10 @@ private fun NoteField(review: ProofReview, box: NoteBox) {
             Action(
                 if (changes == null) "Add" else "Save",
                 "proof-save",
-                enabled = box.dictating || box.draft.text.isNotBlank() && box.problem == null,
+                enabled =
+                    !box.sendsWhenWritten &&
+                        box.problem == null &&
+                        (box.dictating || box.draft.text.isNotBlank()),
                 look = Look.FILLED,
             ) {
                 box.save()

@@ -14,7 +14,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.*
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityOptionsCompat
 import androidx.core.view.children
@@ -27,6 +29,15 @@ import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+internal fun SemanticsNodeInteraction.pressDictate() = performKeyInput {
+    keyDown(Key.CtrlLeft)
+    keyDown(Key.ShiftLeft)
+    pressKey(Key.D)
+    keyUp(Key.ShiftLeft)
+    keyUp(Key.CtrlLeft)
+}
 
 class DictationControlsTest : ConversationFixture() {
     private val mic = TestMicrophone()
@@ -304,19 +315,105 @@ class DictationControlsTest : ConversationFixture() {
     }
 
     @Test
-    fun localCancelShowsOnlyOneTerminalWarning() = runTest {
+    @Config(qualifiers = "w320dp-h640dp-mdpi")
+    fun typingAndMovingTheCaretDuringRecordingAndFinishingAffectsTheSingleSend() = runTest {
         val fake = show()
+        val field = compose.onNodeWithTag("message")
+        field.performTextInput("Fix teh header")
         button.performClick()
         settle()
-        fake.piece("kept")
+        field.assertIsFocused().assertIsEnabled()
+        compose.onNodeWithTag("dictation-status").assertHeightIsAtLeast(28.dp)
+        button.assertIsDisplayed().assertWidthIsAtLeast(40.dp)
+        compose.onNodeWithTag("cancel-dictation").assertIsDisplayed()
+        compose.onNodeWithTag("send").assertIsDisplayed()
+        field.performTextInputSelection(TextRange(4, 7))
+        field.performTextInput("the")
+        field.performTextInputSelection(TextRange(14))
+        fake.piece("on mobile")
         settle()
+        field.assertTextContains("Fix the header on mobile")
+        compose.onNodeWithTag("send").performClick()
+        settle()
+        field.performTextInput(" today")
+        fake.piece("on tablets", revise = true)
+        fake.piece("!", 1)
+        fake.ended()
+        settle()
+        assertEquals(
+            "Fix the header on tablets today!",
+            fake.params("sessions.send").single().getValue("text").jsonPrimitive.content,
+        )
+        assertEquals(1, mic.releases)
+    }
+
+    @Test
+    fun anExistingDraftCanStillTakeSpeechWhileTheAgentWorks() = runTest {
+        val fake = show()
+        val field = compose.onNodeWithTag("message")
+        field.performTextInput("Check")
+        fake.change(
+            io.github.wilsonwan.whaleshark.sessions.FakeMachine.session("s").sessionData {
+                put("state", "working")
+            }
+        )
+        settle()
+        button.assertIsEnabled().performClick()
+        settle()
+        fake.piece("this")
+        settle()
+        field.assertTextContains("Check this")
+        compose.onNodeWithTag("cancel-dictation").performClick()
+        settle()
+        field.assertTextContains("Check")
+        assertTrue(fake.params("sessions.send").isEmpty())
+    }
+
+    @Test
+    fun hardwareEscapeCancelsBeforeLeavingTheEditorAndTheSwitchDisablesTheShortcut() = runTest {
+        val fake = show()
+        val field = compose.onNodeWithTag("message")
+        field.performClick()
+        field.pressDictate()
+        settle()
+        fake.piece("wrong name")
+        settle()
+        field.performTextInputSelection(TextRange(6, 10))
+        field.performTextInput("Rae")
+        field.performKeyInput { pressKey(Key.Escape) }
+        settle()
+        field.assertIsFocused().assertTextContains("Rae")
+        assertEquals(1, mic.releases)
+        assertEquals(1, fake.params("dictation.cancel").size)
+        compose.runOnIdle { sessions.dictation.enable(false) }
+        settle()
+        button.assertDoesNotExist()
+        field.pressDictate()
+        settle()
+        assertEquals(1, mic.starts)
+        assertEquals(1, fake.params("dictation.begin").size)
+        compose.runOnIdle { sessions.dictation.enable(true) }
+        settle()
+        button.assertIsEnabled()
+    }
+
+    @Test
+    fun localCancelShowsOnlyOneTerminalWarning() = runTest {
+        val fake = show()
+        val field = compose.onNodeWithTag("message")
+        field.performTextInput("typed")
+        button.performClick()
+        settle()
+        fake.piece("spoken")
+        settle()
+        field.assertTextContains("typed spoken")
         compose.onNodeWithTag("cancel-dictation").performClick()
         settle()
         fake.piece("ignored", 1)
         fake.piece("ignored", revise = true)
         fake.ended("cancelled", "warning")
         settle()
-        compose.onNodeWithTag("message").assertTextContains("kept")
+        field.assertTextContains("typed")
         text("warning").assertExists()
         compose.onNodeWithTag("dismiss-clean-up").performClick()
         fake.ended("cancelled", "warning")

@@ -27,6 +27,7 @@ import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowNativeHardwareRenderer
 
@@ -88,11 +89,13 @@ class ProofReviewTest : ConversationFixture() {
         item: JsonObject,
         images: Boolean = true,
         keys: Boolean = false,
+        withDictation: Boolean = false,
     ): FakeMachine {
         val fake =
             open(1, { item }) {
                 capabilities("steer", *if (images) arrayOf("images") else emptyArray())
                 if (keys) features += MESSAGE_KEYS
+                if (withDictation) features += "dictation"
                 imageRead()
                 this.images["p1:picture"] = testPng(100, 200)
                 this.images["p1:before"] = testPng(100, 200)
@@ -273,6 +276,29 @@ class ProofReviewTest : ConversationFixture() {
         assertEquals(2, fake.sent().size)
         assertEquals(fake.sent().first().getValue("key"), fake.sent().last().getValue("key"))
         assertEquals(0, fake.waiting("s").size)
+    }
+
+    @Test
+    fun addingANoteWaitsForSpeechAndIncludesEditsDuringTranscription() = runTest {
+        shadowOf(compose.activity.application)
+            .grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+        val fake = start(picture, withDictation = true)
+        sessions.microphone = TestMicrophone()
+        look()
+        press(0.5f, 0.5f)
+        val field = tag("proof-words")
+        field.performTextInput("Move")
+        field.pressDictate()
+        settle()
+        tag("proof-save").performClick()
+        settle()
+        tag("proof-note-1").assertDoesNotExist()
+        field.performTextInput(" this")
+        fake.piece("left")
+        fake.ended()
+        repeat(3) { settle() }
+        assertEquals("Move this left", sessions.proofs.shown?.notes?.single()?.note?.text)
+        assertTrue(fake.sent().isEmpty())
     }
 
     @Test
