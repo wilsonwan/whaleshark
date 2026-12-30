@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -18,6 +19,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -36,6 +38,7 @@ import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.PRIVATE_FILES
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
+import io.github.wilsonwan.whaleshark.protocol.RESTART_AGENT
 import io.github.wilsonwan.whaleshark.protocol.START_ANEW
 import io.github.wilsonwan.whaleshark.protocol.fitsTitleInput
 import io.github.wilsonwan.whaleshark.protocol.folderName
@@ -49,6 +52,7 @@ import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 import io.github.wilsonwan.whaleshark.theme.cardCorner
 import io.github.wilsonwan.whaleshark.theme.projectsIcon
+import kotlinx.coroutines.launch
 
 /** A place of a session that its menu opens. */
 internal enum class SessionView(val label: String, val icon: ImageVector, val tag: String) {
@@ -61,12 +65,12 @@ internal enum class SessionView(val label: String, val icon: ImageVector, val ta
 
 private val tiles = SessionView.entries - SessionView.LINKED
 
-/** What the menu shows. Everything but the first opens over it and leads back to it. */
 internal enum class MenuStep(val title: String?) {
     MAIN(null),
     ARCHIVE("Archive this session and its subagents?"),
     MOVE("Move to another computer"),
     PROJECT("Move into a project"),
+    MESSAGES("Your messages"),
     ANEW("Start the agent anew"),
     DELETE("Delete session?"),
     RENAME("Rename"),
@@ -113,6 +117,7 @@ internal class OpenSessionMenu(
     val sideChat: (() -> Unit)?,
     /** Whether it belongs to a project that is archived, so that nothing can be sent to it. */
     val archivedProject: Boolean = false,
+    val runningAway: Boolean = false,
 )
 
 internal val menuRow = 54.dp
@@ -175,6 +180,7 @@ internal fun SessionMenu(
     Sheet(title ?: original.title, leave, heading = false) {
         val back = {
             when {
+                step == MenuStep.MESSAGES -> dismiss()
                 step == MenuStep.SNOOZE_UNTIL -> go(MenuStep.SNOOZE)
                 step == MenuStep.PROJECT && sessions?.projectMoves?.back(row.id) == true -> {}
                 start == MenuStep.MAIN -> go(MenuStep.MAIN)
@@ -200,6 +206,7 @@ internal fun SessionMenu(
                         act(it)
                     },
                     dismiss,
+                    { go(MenuStep.MESSAGES) },
                     if (canStart) ({ go(MenuStep.ANEW) }) else null,
                     { go(MenuStep.FOLDER) },
                     { go(MenuStep.PROJECT) },
@@ -218,6 +225,7 @@ internal fun SessionMenu(
                         else -> submit(it)
                     }
                 }
+            MenuStep.MESSAGES -> YourMessages(sessions, row.id, target?.connection, dismiss)
             MenuStep.ARCHIVE ->
                 Rows {
                     target?.archiveWarning()?.let { Text(it) }
@@ -379,6 +387,7 @@ private fun ColumnScope.Main(
     thread: ThreadShown?,
     act: (ThreadAct) -> Unit,
     dismiss: () -> Unit,
+    messages: () -> Unit,
     anew: (() -> Unit)?,
     promote: () -> Unit,
     intoProject: () -> Unit,
@@ -388,6 +397,12 @@ private fun ColumnScope.Main(
 ) {
     val original = target?.row ?: row
     val colors = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val host = LocalFloatingPlace.current?.announcements
+    fun announce(text: String) {
+        if (host != null && sessions != null) sessions.scope.launch { host.showSnackbar(text) }
+        else Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+    }
     fun visit(place: SessionView) {
         dismiss()
         open(place)
@@ -487,6 +502,13 @@ private fun ColumnScope.Main(
                     choose(action)
                 }
             }
+            MenuRow("Copy session ID", LineIcons.copy, "menu-copy-session-id") {
+                dismiss()
+                announce(
+                    if (context.copyText(original.id)) "Session ID copied."
+                    else "Could not copy the session ID. Try again."
+                )
+            }
             val share = sessions?.let { sharing(SessionAt(it.machineId, row.id)) }
             if (share != null && row.session.archivedAt == null)
                 MenuRow("Let someone watch…", LineIcons.eye, "menu-share") {
@@ -508,6 +530,50 @@ private fun ColumnScope.Main(
                     LocalServers.current.otherMachines(target.machine).isNotEmpty()
             )
                 MenuRow(MOVE_LABEL, LineIcons.arrowRight, "menu-move", enabled, choose = move)
+            if (inside != null) {
+                MenuRow(
+                    "Your messages",
+                    LineIcons.messageSquare,
+                    "menu-your-messages",
+                    choose = messages,
+                )
+                val supported =
+                    target?.let { RESTART_AGENT in it.connection.features }
+                        ?: (sessions?.restartSupported == true)
+                if (supported) {
+                    val controls = inside.controls
+                    val reason =
+                        when {
+                            target == null || target.machine.connection !== target.connection ->
+                                "Reconnect to restart the agent."
+                            inside.archivedProject -> "Unarchive this project first."
+                            row.session.archivedAt != null -> "Unarchive this session first."
+                            controls == null -> "Wait for the session to open."
+                            controls.busy(Operation.AGENT) -> "Waiting for the server…"
+                            else ->
+                                controls.restartBlock(row.session, inside.runningAway)
+                                    ?: "Wait for the current change to finish."
+                                        .takeUnless { enabled }
+                        }
+                    SheetRow(
+                        "Restart agent",
+                        "menu-restart-agent",
+                        opens(reason == null) {
+                            if (target != null && controls != null) {
+                                dismiss()
+                                controls.restartAgent(target.connection) {
+                                    announce(
+                                        "Your next message will restart the agent and continue the same conversation."
+                                    )
+                                }
+                            }
+                        },
+                        detail = reason,
+                        height = menuRow,
+                        icon = { SheetIcon(LineIcons.rotateCcw) },
+                    )
+                }
+            }
             if (anew != null)
                 MenuRow(
                     "Start the agent anew",

@@ -1630,7 +1630,12 @@ const directoryChanged = [
     epoch,
     previous: 18,
     seq: 19,
-    entities: [session(19, sessionId, "done", 1765451100000, null, undefined, null)],
+    entities: [
+      session(19, sessionId, "done", 1765451100000, null, undefined, null, {
+        hasRunningSubagents: true,
+        unconfirmedCommands: true,
+      }),
+    ],
   },
   {
     epoch,
@@ -3748,6 +3753,7 @@ const sessionsSetModel = {
 };
 
 const sessionsCompact = { params: [{ session: sessionId }], result: [{}] };
+const sessionsRestartAgent = { params: [{ session: sessionId }], result: [{}] };
 
 const sessionsCommands = {
   params: [{ session: sessionId }],
@@ -8315,6 +8321,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ),
     ...requests("sessions.moveToWorktree", 2050, moveToWorktree.params),
     ...requests("sessions.switchAgent", 3030, sessionsSwitchAgent.params),
+    ...requests("sessions.restartAgent", 3048, sessionsRestartAgent.params),
     ...Object.entries(pullWriteExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 2960 + index * 10, examples.params),
     ),
@@ -8630,6 +8637,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     refusal(3045, "timed_out", "The agent switch took too long. Try again."),
     refusal(3046, "agent_unavailable", "Whaleshark could not switch the agent. Try again."),
     refusal(3047, "invalid_params", "There is nothing to compact with this agent yet."),
+    ...replies(3048, sessionsRestartAgent.result),
+    refusal(3049, "session_busy", "Wait for the session to be idle before restarting the agent."),
     ...Object.values(pullWriteExamples).flatMap((examples, index) =>
       replies(2960 + index * 10, examples.result),
     ),
@@ -9786,6 +9795,7 @@ export const methodExamples: Record<
   ...oauthExamples,
   "sessions.moveToWorktree": moveToWorktree,
   "sessions.switchAgent": sessionsSwitchAgent,
+  "sessions.restartAgent": sessionsRestartAgent,
   ...pullWriteExamples,
   ...webhookExamples,
   ...scheduleExamples,

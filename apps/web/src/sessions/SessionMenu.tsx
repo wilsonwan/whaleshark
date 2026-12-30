@@ -1,5 +1,5 @@
 import { startAnewFeature } from "@whaleshark/protocol";
-import { RefreshCw, Ellipsis, MessagesSquare, PanelRight } from "lucide-react";
+import { RefreshCw, Ellipsis, MessagesSquare, PanelRight, RotateCw } from "lucide-react";
 import { useState, useRef, type ReactNode } from "react";
 import { useSavedSetting } from "../saved-settings";
 import { commandById, runCommand } from "../commands/registry";
@@ -22,6 +22,7 @@ import { sectionOf } from "./model";
 import { actAsRow, showingFailure } from "./open-actions";
 import { useMakeFolder } from "./MakeFolder";
 import { RowMenuItems } from "./RowMenu";
+import { restartAction, restartAgent, useAgentRestarts } from "./SessionFeedback";
 
 /**
   The menu in the header of a session: what its row in the sidebar offers, and `children`, the
@@ -42,10 +43,12 @@ export function SessionMenu({ children }: { children?: ReactNode }) {
   const { window } = useLayout();
   const session =
     view.kind === "session" ? state?.sessions.find((row) => row.id === view.id) : undefined;
+  const source = (session && root.forMachine?.(session.machine)) ?? root;
+  useAgentRestarts(source);
   if (!session) return null;
   const { id, agent } = session;
-  const source = root.forMachine?.(session.machine) ?? root;
   const connection = source.getConnection();
+  const restart = restartAction({ source, session });
   const canStart =
     ready(connection) && hasFeature(connection, startAnewFeature) && !switchBlock(session, true);
   const sideChat = commandById("session.sideChat");
@@ -105,6 +108,15 @@ export function SessionMenu({ children }: { children?: ReactNode }) {
           }
         >
           {children}
+          {restart && (
+            <MenuItem
+              icon={<RotateCw />}
+              refusal={restart.refusal}
+              onClick={() => void restartAgent({ source, session })}
+            >
+              Restart agent
+            </MenuItem>
+          )}
           {canStart && (
             <MenuItem icon={<RefreshCw />} onClick={() => setAnew({ id, agent })}>
               Start the agent anew

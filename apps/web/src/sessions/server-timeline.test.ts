@@ -160,6 +160,17 @@ describe("sessions", () => {
     expect(source.getState()?.sessions[0]?.pullRequest).toBeNull();
   });
 
+  test("the directory reports work between turns without opening the timeline", async () => {
+    const work = { hasRunningSubagents: true, unconfirmedCommands: true };
+    const { fake, source } = await live([sessionEntity("s1", 1, work)]);
+    const session = () => source.getState()?.sessions[0];
+    expect(session()).toMatchObject({ state: "idle", ...work });
+    fake.changed(1, "e1", 1, 2, [sessionEntity("s1", 2)]);
+    expect(session()?.hasRunningSubagents).toBeFalsy();
+    expect(session()?.unconfirmedCommands).toBeFalsy();
+    expect(timelineRequests(fake)).toEqual([]);
+  });
+
   test("a reset that leaves out a session removes it", async () => {
     const { fake, source } = await live([sessionEntity("s1", 1), sessionEntity("s2", 1)]);
     const listener = vi.fn();
@@ -706,6 +717,35 @@ test("switching uses the slow timeout and preserves refusals and lost replies wi
   fake.setState(connectedState(2));
   await flush();
   expect(fake.requests.filter((r) => r.method === "sessions.switchAgent")).toHaveLength(0);
+  source.close();
+});
+
+test("restart needs the feature and sends only the chosen ID, keeping the server's reply", async () => {
+  const { fake, source } = await live();
+  expect(await source.restartAgent("s1")).toMatchObject({
+    ok: false,
+    failure: { code: "unsupported" },
+  });
+  expect(fake.requests.some((request) => request.method === "sessions.restartAgent")).toBe(false);
+  fake.setState(connectedState(1, undefined, ["restart-agent"]));
+  const refused = source.restartAgent("s1");
+  expect(fake.requests.at(-1)).toMatchObject({ method: "sessions.restartAgent" });
+  expect(fake.requests.at(-1)?.params).toEqual({ session: "s1" });
+  const failure = { code: "session_busy", message: "Wait for the turn to finish." };
+  fake.replyTo("sessions.restartAgent", { outcome: "error", ...failure });
+  expect(await refused).toEqual({ ok: false, failure });
+  const accepted = source.restartAgent("s1");
+  fake.replyTo("sessions.restartAgent", { outcome: "result", connection: 1, result: {} });
+  expect(await accepted).toEqual({ ok: true, value: undefined });
+  const interrupted = source.restartAgent("s1");
+  fake.replyTo("sessions.restartAgent", { outcome: "failure", reason: "connection_lost" });
+  expect(await interrupted).toEqual({
+    ok: false,
+    failure: { message: appFailures.connection_lost },
+  });
+  fake.setState(connectedState(2, undefined, ["restart-agent"]));
+  await flush();
+  expect(fake.requests.some(({ method }) => method === "sessions.restartAgent")).toBe(false);
   source.close();
 });
 

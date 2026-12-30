@@ -1,10 +1,16 @@
 import { writeSavedSetting } from "../saved-settings";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { showView } from "../history";
-import { connectedState } from "../test/server";
+import { connectedState, onLocal } from "../test/server";
+import { deferred, done, failure } from "../test/agents";
+import { createMachinesStore } from "../machines";
+import { machinesConnected } from "../test/connections";
+import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
+import { friends, missionId } from "../test/missions";
+import { mergedSource } from "./merged-source";
 import { renderApp, toggleSidebar } from "../test/app";
-import { hour, project, session, T0, useFakeClock } from "../test/sessions";
+import { hour, needing, project, session, T0, useFakeClock } from "../test/sessions";
 import { restoreRealTimers } from "../test/timers";
 import { createMockSource, sampleSettings } from "./mock";
 
@@ -60,7 +66,9 @@ test("the header offers what the row in the sidebar offers, and the items of its
     "Mark as unread",
     "Snooze",
     "Archive",
+    "Copy session ID",
     "Your messages",
+    "Restart agent",
     "Start the agent anew",
     "Side chatCtrl+Shift+S",
     "Move to worktree…",
@@ -68,6 +76,176 @@ test("the header offers what the row in the sidebar offers, and the items of its
     "Details",
   ]);
   expect(items().filter((name) => row.includes(name!))).toEqual(row);
+});
+
+test("copy uses the selected row or the header and omits only the computer prefix", async () => {
+  const here = createMockSource({
+    projects: [project("p1")],
+    sessions: [session("local/row A", { title: "A different row" })],
+  });
+  const there = createMockSource({
+    projects: [project("p1")],
+    sessions: [session("same/id", { title: "Open conversation" })],
+  });
+  const store = createMachinesStore(
+    fakeMachines([localSummary(), sshSummary(forgeId, "Studio")]).part,
+  );
+  const source = mergedSource(store, ({ id }) => (id === forgeId ? there : here));
+  const stop = store.start();
+  onTestFinished(() => {
+    stop();
+    source.close();
+  });
+  const { user } = renderApp({ source: source.root });
+  await machinesConnected(source.root, 2);
+  await act(async () => showView({ kind: "session", id: forgeId + "/same/id" }));
+  fireEvent.contextMenu(screen.getByRole("button", { name: /^A different row,/ }));
+  await user.click(await screen.findByRole("menuitem", { name: "Copy session ID" }));
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(await navigator.clipboard.readText()).toBe("local/row A");
+  expect((await screen.findByText("Session ID copied.")).getAttribute("role")).toBe("status");
+  expect(main().getByText("Open conversation")).toBeTruthy();
+  await choose(user, "Copy session ID");
+  expect(await navigator.clipboard.readText()).toBe("same/id");
+  const localRestart = vi.spyOn(here, "restartAgent");
+  const remoteRestart = vi.spyOn(there, "restartAgent");
+  await choose(user, "Restart agent");
+  expect(remoteRestart).toHaveBeenCalledExactlyOnceWith("same/id");
+  expect(localRestart).not.toHaveBeenCalled();
+});
+
+test("copy works offline for an archived session and reports a clipboard failure", async () => {
+  const { user, source } = await start();
+  vi.spyOn(source, "getConnection").mockReturnValue({
+    source: "server",
+    state: { state: "not-running", connectedBefore: true, ...onLocal },
+    machine: "local",
+    live: false,
+    tooOld: false,
+    lastFeatures: ["restart-agent"],
+  });
+  act(() => source.put({ sessions: [session("a", { archivedAt: T0 })] }));
+  const write = vi
+    .spyOn(navigator.clipboard, "writeText")
+    .mockRejectedValueOnce(new Error("Denied"));
+  await choose(user, "Copy session ID");
+  expect((await screen.findByText(/Could not copy the session ID/)).getAttribute("role")).toBe(
+    "alert",
+  );
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(screen.queryByText("Session ID copied.")).toBeNull();
+  await user.click(menuButton());
+  expect(
+    (await screen.findByRole("menuitem", { name: /Restart agent.*Reconnect/ })).getAttribute(
+      "aria-disabled",
+    ),
+  ).toBe("true");
+  await user.click(screen.getByRole("menuitem", { name: "Copy session ID" }));
+  expect(write).toHaveBeenLastCalledWith("a");
+  expect(await screen.findByText("Session ID copied.")).toBeTruthy();
+});
+
+const accepted = "Your next message will restart the agent and continue the same conversation.";
+
+test("restart waits for acceptance, reports a refusal and can be retried without starting anew", async () => {
+  const { user, source } = await start();
+  const reply = deferred<ReturnType<typeof done>>();
+  const restart = vi.spyOn(source, "restartAgent").mockReturnValueOnce(reply.promise);
+  const switchAgent = vi.spyOn(source, "switchAgent");
+  const send = vi.spyOn(source, "send");
+  const field = await main().findByRole("textbox", { name: "Message" });
+  await user.type(field, "Finish this later");
+  await choose(user, "Restart agent");
+  expect(screen.queryByText(accepted)).toBeNull();
+  expect(screen.queryByRole("checkbox", { name: "Give it a summary" })).toBeNull();
+  await user.click(menuButton());
+  const waiting = await screen.findByRole("menuitem", {
+    name: /Restart agent.*Waiting for the server/,
+  });
+  expect(waiting.getAttribute("aria-disabled")).toBe("true");
+  await user.keyboard("{Escape}");
+  await user.keyboard("{Control>}k{/Control}");
+  await user.type(await screen.findByRole("combobox"), ">restart agent");
+  const option = await screen.findByRole("option", {
+    name: /Restart agent.*Waiting for the server/,
+  });
+  expect(option.getAttribute("aria-disabled")).toBe("true");
+  expect(restart).toHaveBeenCalledExactlyOnceWith("a");
+  await user.keyboard("{Escape}");
+  await act(async () => reply.resolve(failure("An open request needs an answer.")));
+  expect((await screen.findByText("An open request needs an answer.")).getAttribute("role")).toBe(
+    "alert",
+  );
+  expect(screen.queryByText(accepted)).toBeNull();
+  await user.keyboard("{Control>}k{/Control}");
+  await user.click(await screen.findByRole("option", { name: "Restart agent" }));
+  expect((await screen.findByText(accepted)).getAttribute("role")).toBe("status");
+  expect(restart.mock.calls).toEqual([["a"], ["a"]]);
+  expect(switchAgent).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+  expect(screen.getByDisplayValue("Finish this later")).toBe(field);
+});
+
+test("restart follows the parent project when its archive status changes", async () => {
+  const { mission } = friends(T0);
+  const source = createMockSource(
+    {
+      projects: [project("p1")],
+      sessions: [
+        session("chat", { mission: { id: missionId } }),
+        session("child", { parent: "chat" }),
+      ],
+    },
+    { missions: [{ mission: mission.mission }] },
+  );
+  const { user } = renderApp({ source });
+  await act(async () => showView({ kind: "session", id: "child" }));
+  await user.click(menuButton());
+  await screen.findByRole("menuitem", { name: "Restart agent" });
+  await act(() => source.missions!.call("missions.archive", { id: missionId, archived: true }));
+  const blocked = await screen.findByRole("menuitem", {
+    name: /Restart agent.*Unarchive this project/,
+  });
+  expect(blocked.getAttribute("aria-disabled")).toBe("true");
+});
+
+test("restart explains temporary blocks and becomes available when the work finishes", async () => {
+  const { user, source } = await start();
+  const restart = vi.spyOn(source, "restartAgent");
+  const move = { step: "unknown" as const, name: "Desk", computer: crypto.randomUUID() };
+  act(() => source.put({ sessions: [session("a", { move })] }));
+  await user.click(menuButton());
+  const moving = await screen.findByRole("menuitem", { name: /Restart agent.*Wait for the move/ });
+  expect(moving.getAttribute("aria-disabled")).toBe("true");
+  act(() => source.put({ sessions: [needing("a")] }));
+  await screen.findByText("Answer the open request first.");
+  act(() => source.put({ sessions: [session("a", { unconfirmedCommands: true })] }));
+  await screen.findByText("Wait for background work to finish.");
+  act(() =>
+    source.put({
+      sessions: [session("a"), session("child", { parent: "a", hasRunningSubagents: true })],
+    }),
+  );
+  const waiting = await screen.findByRole("menuitem", {
+    name: /Restart agent.*Wait for subagents/,
+  });
+  expect(waiting.getAttribute("aria-disabled")).toBe("true");
+  act(() => source.put({ sessions: [session("child", { parent: "a" })] }));
+  await screen.findByRole("menuitem", { name: "Restart agent" });
+  const work = { id: "w", kind: "command", text: "watch", since: T0, canStop: false };
+  act(() => source.put({ sessions: [session("a", { background: [work] })] }));
+  await screen.findByText("Wait for background work to finish.");
+  act(() => source.put({ sessions: [session("a", { archivedAt: T0 })] }));
+  await screen.findByText("Unarchive this session first.");
+  act(() =>
+    source.put({
+      sessions: [session("a", { background: [{ ...work, end: { at: T0, how: "done" } }] })],
+    }),
+  );
+  expect(
+    (await screen.findByRole("menuitem", { name: "Restart agent" })).hasAttribute("data-disabled"),
+  ).toBe(false);
+  expect(restart).not.toHaveBeenCalled();
 });
 
 test("a suggestion replaces the name once and Undo puts it back without asking again", async () => {
@@ -248,6 +426,7 @@ test("a running session cannot start anew", async () => {
   await user.click(menuButton());
   await screen.findByRole("menu");
   expect(items()).not.toContain("Start the agent anew");
+  expect(screen.getByText("Wait for the agent to finish.")).toBeTruthy();
 });
 
 test("the menu leaves out starting anew on an older server", async () => {
@@ -265,6 +444,12 @@ test("the menu leaves out starting anew on an older server", async () => {
   await user.click(menuButton());
   await screen.findByRole("menu");
   expect(items()).not.toContain("Start the agent anew");
+  expect(items()).not.toContain("Restart agent");
+  expect(items()).toContain("Copy session ID");
+  await user.keyboard("{Escape}");
+  await user.keyboard("{Control>}k{/Control}");
+  await user.type(await screen.findByRole("combobox"), ">restart agent");
+  expect(screen.queryByRole("option", { name: /Restart agent/ })).toBeNull();
 });
 
 test("the header snoozes until a time of one's own, and the focus returns to its button", async () => {

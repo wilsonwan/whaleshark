@@ -6,6 +6,7 @@ import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.protocol.MachineIcon
+import io.github.wilsonwan.whaleshark.protocol.RESTART_AGENT
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.*
@@ -196,6 +197,25 @@ class AwaySubagentTest : ConversationFixture() {
         tag("record-sheet").assertDoesNotExist()
         assertEquals(listOf("l/s", "l/s"), opened)
         assertTrue(openedSessions.isEmpty())
+    }
+
+    @Test
+    fun restartWaitsForTheRemoteRunEvenWithoutAConnectionToThatComputer() = runTest {
+        val fake =
+            open(1, { subagent(it) }) {
+                drop()
+                features += RESTART_AGENT
+                connect()
+            }
+        settle()
+        compose.onNodeWithContentDescription("Menu").performClick()
+        tag("menu-restart-agent")
+            .assertIsNotEnabled()
+            .assertTextContains("Wait for subagents to finish.")
+        fake.publish("s", subagent(1, "done") { put("rev", 2) })
+        settle()
+        tag("menu-restart-agent").assertIsEnabled()
+        assertTrue(fake.params("sessions.restartAgent").isEmpty())
     }
 
     @Test

@@ -10,6 +10,7 @@ import {
   terminalWorking,
   useConnection,
   useShowBeside,
+  useRemoteSubagent,
   useSource,
   type Outcome,
   type Session,
@@ -304,6 +305,7 @@ export function useBackground(
     () => items.filter((item): item is SubagentItem => item.kind === "subagent"),
     [items],
   );
+  useRemoteSubagent(session, tasks);
   const rows = useMemo(
     () => backgroundRows(session.background, children, tasks),
     [session.background, children, tasks],

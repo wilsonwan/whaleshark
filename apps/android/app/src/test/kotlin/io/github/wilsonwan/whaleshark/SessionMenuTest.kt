@@ -1,11 +1,13 @@
 package io.github.wilsonwan.whaleshark
 
+import android.content.ClipboardManager
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import io.github.wilsonwan.whaleshark.protocol.MANUAL_WAKE
 import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
+import io.github.wilsonwan.whaleshark.protocol.RESTART_AGENT
 import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
 import io.github.wilsonwan.whaleshark.protocol.archiveSession
 import io.github.wilsonwan.whaleshark.saved.Settings
@@ -23,7 +25,204 @@ import org.junit.Test
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
-class SessionMenuTest : ShellFixture() {
+class SessionMenuTest : ComputersFixture() {
+    private fun clipboardText(): String {
+        val clipboard = compose.activity.getSystemService(ClipboardManager::class.java)
+        val clip = checkNotNull(clipboard.primaryClip)
+        assertEquals(1, clip.itemCount)
+        assertTrue(clip.description.hasMimeType("text/plain"))
+        return clip.getItemAt(0).text.toString()
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h900dp")
+    fun longPressCopiesThatRowWithoutLeavingTheOpenSessionAndTheHeaderCopiesItsOwnId() = runTest {
+        val other = "local/row A"
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(
+                    FakeMachine.project(),
+                    FakeMachine.session("s1"),
+                    FakeMachine.session(other),
+                ),
+            )
+        openList(fake)
+        tap("session-s1")
+        loaded("message")
+        tag("message").performTextReplacement("Keep writing")
+        more(other)
+        tag("menu-restart-agent").assertDoesNotExist()
+        tag("menu-your-messages").assertDoesNotExist()
+        tag("menu-copy-session-id").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
+        flush()
+        assertEquals(other, clipboardText())
+        text("Session ID copied.").assertExists()
+        tag("menu-copy-session-id").assertDoesNotExist()
+        tag("message").assertTextContains("Keep writing")
+        assertFalse(fake.timelineCalls().contains("timeline.subscribe $other"))
+        compose.mainClock.advanceTimeBy(9000)
+        flush()
+        text("Session ID copied.").assertDoesNotExist()
+        fake.drop()
+        flush()
+        compose
+            .onNode(hasContentDescription("Menu") and hasAnyAncestor(hasTestTag("conversation")))
+            .performClick()
+        tag("menu-copy-session-id").performScrollTo().assertIsEnabled().performClick()
+        flush()
+        assertEquals("s1", clipboardText())
+        text("Session ID copied.").assertExists()
+    }
+
+    @Test
+    @Config(shadows = [FullClipboard::class])
+    fun aRefusedClipboardWriteClosesTheMenuAndExplainsTheFailure() = runTest {
+        openList()
+        more("s1")
+        tag("menu-copy-session-id").performScrollTo().performClick()
+        flush()
+        tag("menu-copy-session-id").assertDoesNotExist()
+        text("Could not copy the session ID. Try again.").assertExists()
+        text("Session ID copied.").assertDoesNotExist()
+        tag("conversation").assertDoesNotExist()
+    }
+
+    @Test
+    fun aRowInTheArchiveStillOffersItsId() = runTest {
+        openList()
+        more("s1")
+        choose("Archive")
+        tap("side-sheet-open")
+        tap("manage-archives")
+        flush()
+        more("s1")
+        tag("menu-copy-session-id").performScrollTo().assertIsEnabled().performClick()
+        flush()
+        assertEquals("s1", clipboardText())
+        text("Session ID copied.").assertExists()
+        tag("session-s1").assertExists()
+    }
+
+    @Test
+    fun restartUsesOnlyTheOpenComputerAndSessionAndWaitsForAcceptance() = runTest {
+        fun rows(title: String) =
+            listOf(
+                FakeMachine.project(),
+                FakeMachine.session("same").sessionData { put("title", title) },
+            )
+        val machines =
+            computers("home" to rows("Plants"), "desk" to rows("Birds")) {
+                features += RESTART_AGENT
+                features += "start-anew"
+            }
+        val desk = machines.getValue("desk")
+        compose
+            .onNode(hasTestTag("session-same") and hasContentDescription("Birds", substring = true))
+            .performClick()
+        loaded("message")
+        tag("message").performTextReplacement("Keep this draft")
+        val method = "sessions.restartAgent"
+        val held = desk.hold(method)
+        desk.failNext(method, "session_busy", "A turn just started.")
+        fun restart() {
+            compose.onNodeWithContentDescription("Menu").performClick()
+            tag("menu-anew").assertExists()
+            tag("menu-restart-agent").performScrollTo().assertIsEnabled().performClick()
+        }
+        restart()
+        settle()
+        val success = "Your next message will restart the agent and continue the same conversation."
+        text(success).assertDoesNotExist()
+        tag("give-summary").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Menu").performClick()
+        tag("menu-restart-agent").assertIsNotEnabled().assertTextContains("Waiting for the server…")
+        dismissSheet()
+        held.complete(Unit)
+        settle()
+        text("A turn just started.").assertExists()
+        text(success).assertDoesNotExist()
+        val reason = "This agent cannot resume the conversation after a restart. It is still open."
+        desk.failNext(method, "unsupported", reason)
+        restart()
+        settle()
+        text(reason).assertExists()
+        text(success).assertDoesNotExist()
+        restart()
+        settle()
+        text(success).assertExists()
+        tag("message").assertTextContains("Keep this draft")
+        val expected = buildJsonObject { put("session", "same") }
+        assertEquals(List(3) { expected }, desk.params(method))
+        assertTrue(machines.getValue("home").params(method).isEmpty())
+        assertTrue(desk.params("sessions.switchAgent").isEmpty())
+        assertTrue(desk.params("sessions.send").isEmpty())
+    }
+
+    @Test
+    fun restartIsHiddenOnOldServersAndExplainsWorkAndDisconnection() = runTest {
+        val fake = openList()
+        tap("session-s1")
+        loaded("message")
+        fun menu() = compose.onNodeWithContentDescription("Menu").performClick()
+        menu()
+        tag("menu-restart-agent").assertDoesNotExist()
+        tag("menu-your-messages").assertIsEnabled()
+        tag("menu-copy-session-id").assertIsEnabled()
+        dismissSheet()
+        fake.drop()
+        settle()
+        fake.features += RESTART_AGENT
+        fake.connect()
+        settle()
+        menu()
+        tag("menu-restart-agent").assertIsEnabled()
+        tag("menu-anew").assertDoesNotExist()
+        val child = FakeMachine.session("s2").sessionData { put("parent", "s1") }
+        fake.change(child.sessionData { put("hasRunningSubagents", true) })
+        settle()
+        tag("menu-restart-agent")
+            .assertIsNotEnabled()
+            .assertTextContains("Wait for subagents to finish.")
+        fake.change(child)
+        settle()
+        tag("menu-restart-agent").assertIsEnabled()
+        fake.change(FakeMachine.session("s1").sessionData { put("unconfirmedCommands", true) })
+        settle()
+        tag("menu-restart-agent")
+            .assertIsNotEnabled()
+            .assertTextContains("Wait for background work to finish.")
+        fake.change(
+            FakeMachine.session("s1").sessionData {
+                putJsonArray("background") {
+                    addJsonObject {
+                        put("id", "watch")
+                        put("kind", "command")
+                        put("text", "Watching")
+                        put("since", 1)
+                        put("canStop", true)
+                    }
+                }
+            }
+        )
+        settle()
+        tag("menu-restart-agent")
+            .assertIsNotEnabled()
+            .assertTextContains("Wait for background work to finish.")
+        fake.play("s1", Turn.QUESTION)
+        settle()
+        tag("menu-restart-agent")
+            .assertIsNotEnabled()
+            .assertTextContains("Answer the open request first.")
+        fake.drop()
+        settle()
+        tag("menu-restart-agent")
+            .assertIsNotEnabled()
+            .assertTextContains("Reconnect to restart the agent.")
+        tag("menu-copy-session-id").assertIsEnabled()
+        assertTrue(fake.params("sessions.restartAgent").isEmpty())
+    }
+
     @Test
     fun subagentsStayOpenAcrossTheSplitLayout() = runTest {
         val fake = openList()
@@ -824,7 +1023,7 @@ class SessionMenuTest : ShellFixture() {
     }
 
     @Test
-    fun onlyTheListOffersSelectAlongsideTheSessionMenuActions() = runTest {
+    fun onlyTheListOffersSelectAndTheOpenMenuAddsYourMessages() = runTest {
         openList()
         fun rows() =
             compose
@@ -844,14 +1043,17 @@ class SessionMenuTest : ShellFixture() {
                 "Pin",
                 "Rename",
                 "Mark as unread",
-            ) + listOf("Snooze", "Archive", "Details"),
+            ) + listOf("Snooze", "Archive", "Copy session ID", "Details"),
             inTheList,
         )
         dismissSheet()
         tap("session-s1")
         awaitTag("conversation")
         compose.onNodeWithContentDescription("Menu").performClick()
-        assertEquals(inTheList - "Select", rows())
+        assertEquals(
+            (inTheList - "Select").dropLast(1) + listOf("Your messages", "Details"),
+            rows(),
+        )
     }
 
     @Test

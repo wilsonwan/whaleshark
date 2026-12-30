@@ -733,6 +733,10 @@ export const entityKinds = {
          * `working`. Absent while there is nothing, and from older servers.
          */
         background: z.array(sessionBackgroundSchema).max(maxBackgroundEntries).optional(),
+        /** A subagent is starting, running inside the agent or working on another computer. */
+        hasRunningSubagents: z.boolean().optional(),
+        /** A command may still be running before the agent lists it as background work. */
+        unconfirmedCommands: z.boolean().optional(),
         /** Whether there is something the user has not seen. Absent from older servers: read as false. */
         unread: z.boolean().optional(),
         unreadRevision: z.int().optional(),

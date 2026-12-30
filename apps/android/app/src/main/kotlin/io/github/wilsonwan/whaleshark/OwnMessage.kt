@@ -34,8 +34,13 @@ import io.github.wilsonwan.whaleshark.sessions.TimelineStore
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import kotlinx.coroutines.flow.first
 
-private val ItemContent.isOwnMessage
+internal val ItemContent.isOwnMessage
     get() = this is ItemContent.User && from == null && automatic == null && news == null
+
+internal fun TimelineSnapshot.containsOwnMessage(place: SessionPlace) =
+    place.above == null &&
+        !place.mark &&
+        items.any { it.seq == place.seq && it.id == place.item && it.content.isOwnMessage }
 
 /** The places of the messages the person typed: not those of another session or of Whaleshark. */
 internal fun List<ConversationRow>.ownMessages(): List<Int> = indices.filter { place ->

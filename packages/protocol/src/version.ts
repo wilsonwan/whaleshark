@@ -92,6 +92,7 @@ import {
   deleteSessionWorktreeFeature,
   keepRunsFeature,
   startAnewFeature,
+  restartAgentFeature,
   checkedSessionActionsFeature,
   checkedReadsFeature,
   restorePinFeature,
@@ -343,6 +344,7 @@ export const supportedFeatures: readonly string[] = [
   mcpEditsFeature,
   mcpCommandStartupFeature,
   startAnewFeature,
+  restartAgentFeature,
   computerUseFeature,
   agentUpdatesFeature,
   customAcpFeature,
@@ -514,6 +516,7 @@ export const androidAppName = "whaleshark-android";
  * `sessions.copy`, and `sessions.send` takes `replaces`.
  * `guarded-edits`: `sessions.send` checks `replaceThrough` before replacing a message.
  * `start-anew`: `sessions.switchAgent` takes `giveSummary` to start the same agent anew.
+ * `restart-agent`: `sessions.restartAgent` closes the idle agent and keeps its conversation.
  * `session-move-settings`: it can negotiate Fast mode and Ultracode on moves.
  * `session-move-history`: it can compare Git histories for a manually selected project.
  * `session-move`: it can send and receive sessions over a computer link.
@@ -762,6 +765,7 @@ export const serverFeatures: readonly string[] = [
   mcpEditsFeature,
   mcpCommandStartupFeature,
   startAnewFeature,
+  restartAgentFeature,
   computerUseFeature,
   agentUpdatesFeature,
   archiveAfterMergeFeature,

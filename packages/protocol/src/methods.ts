@@ -407,6 +407,8 @@ export const methods = {
     params: sessionsSwitchAgentParamsSchema,
     result: sessionsSwitchAgentResultSchema,
   },
+  /** Closes the idle agent. The next message resumes its conversation. */
+  "sessions.restartAgent": { params: oneSessionSchema, result: z.object({}) },
   "sessions.setMode": { params: sessionsSetModeParamsSchema, result: sessionsSetModeResultSchema },
   /** Switches a session's model and thinking level together. */
   "sessions.setModel": {

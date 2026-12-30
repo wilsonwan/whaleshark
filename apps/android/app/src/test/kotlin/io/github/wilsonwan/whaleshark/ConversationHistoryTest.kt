@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.ScrollAxisRange
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
@@ -156,6 +157,260 @@ abstract class ConversationFixture {
 }
 
 class ConversationHistoryTest : ConversationFixture() {
+    private val messages
+        get() = compose.onNodeWithTag("your-messages")
+
+    private fun entry(seq: Int) = compose.onNodeWithTag("your-message-$seq")
+
+    private fun TestScope.yourMessages() {
+        compose.onNodeWithContentDescription("Menu").performClick()
+        compose
+            .onNodeWithTag("menu-your-messages")
+            .performScrollTo()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        repeat(3) { settle() }
+        compose.onNode(hasText("Your messages") and isHeading()).assertExists()
+        compose.onNodeWithTag("menu-back").assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test
+    fun yourMessagesListsOnlyWhatYouSentWithPreviewsAndTimesNewestFirst() = runTest {
+        open(
+            8,
+            { i ->
+                when (i) {
+                    1 -> row(i).changed { put("text", "a".repeat(299) + "🌿more") }
+                    2 ->
+                        row(i).changed {
+                            put("text", " \n ")
+                            put("time", 0)
+                        }
+                    3 ->
+                        row(i).changed {
+                            put("text", "")
+                            putJsonArray("attachments") {
+                                for (name in listOf("Map", "Paths")) addJsonObject {
+                                    put("id", "file-$name")
+                                    put("name", "$name.txt")
+                                    put("size", 8)
+                                    put("kind", "file")
+                                    put("mediaType", JsonNull)
+                                }
+                            }
+                        }
+                    4 -> row(i).changed { put("text", "   Which  \n  path\t next?   ") }
+                    5 -> row(i).changed { put("automatic", "schedule") }
+                    6 -> row(i).changed { putJsonObject("from") { put("session", "other") } }
+                    7 ->
+                        row(i).changed {
+                            putJsonObject("news") {
+                                put("reported", 1)
+                                put("merged", 0)
+                                put("decided", 0)
+                            }
+                        }
+                    else -> reply(i, "The hill path")
+                }
+            },
+        )
+        await(hasText("The hill path"))
+        yourMessages()
+        for (i in 5..8) entry(i).assertDoesNotExist()
+        entry(4).assertTextContains("Which path next?").assertHeightIsAtLeast(48.dp)
+        assertEquals(2, entry(4).fetchSemanticsNode().config[SemanticsProperties.Text].size)
+        entry(3).assertTextContains("Map.txt, Paths.txt")
+        entry(2).assertTextEquals("Empty message")
+        entry(1).assertTextContains("a".repeat(299) + "…")
+        val positions = (4 downTo 1).map { entry(it).getUnclippedBoundsInRoot().top }
+        assertEquals(positions.sorted(), positions)
+        text("Show earlier messages").assertDoesNotExist()
+    }
+
+    @Test
+    fun twentyAtATimeSkipsWholePagesAndBackLeavesTheDraftAndReadingPlaceAlone() = runTest {
+        val machine =
+            open(
+                171,
+                { i ->
+                    if (i in 22..151) row(i).changed { put("automatic", "schedule") } else row(i)
+                },
+            )
+        await(hasText("message 171"))
+        val field = compose.onNodeWithTag("message")
+        field.performTextReplacement("half a question")
+        field.performTextInputSelection(TextRange(2, 6))
+        timeline.performScrollToKey("u160")
+        settle()
+        val store = sessions.timeline.value!!
+        val history = store.snapshot.value.items
+        val place = sessions.reading
+        val before = machine.params("timeline.fetch").size
+        yourMessages()
+        entry(171).assertIsDisplayed()
+        fun earlier() = compose.onNodeWithTag("your-messages-earlier")
+        messages.performScrollToNode(hasTestTag("your-messages-earlier"))
+        entry(152).assertIsDisplayed()
+        entry(21).assertDoesNotExist()
+        earlier().assertHeightIsAtLeast(48.dp).performClick()
+        repeat(6) { settle() }
+        assertEquals(
+            listOf(122L, 72L, 22L),
+            machine.params("timeline.fetch").drop(before).map {
+                it.getValue("before").jsonPrimitive.long
+            },
+        )
+        messages.performScrollToNode(hasTestTag("your-messages-earlier"))
+        entry(2).assertIsDisplayed()
+        entry(1).assertDoesNotExist()
+        earlier().performClick()
+        messages.performScrollToNode(hasTestTag("your-message-1"))
+        entry(1).assertIsDisplayed()
+        earlier().assertDoesNotExist()
+        compose.onNodeWithTag("menu-back").performClick()
+        settle()
+        messages.assertDoesNotExist()
+        compose.onNodeWithTag("menu-your-messages").assertDoesNotExist()
+        assertEquals(place, sessions.reading)
+        assertEquals("s", sessions.selected.value)
+        assertEquals(history, store.snapshot.value.items)
+        field.assertTextContains("half a question")
+        assertEquals(
+            TextRange(2, 6),
+            field.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange],
+        )
+        assertTrue(machine.params("sessions.send").isEmpty())
+    }
+
+    @Test
+    fun yourMessagesKeepsEntriesUsableWhileLoadingAndAfterFailureAndRetriesTheSamePage() = runTest {
+        val machine = open(60, { if (it in 11..59) reply(it, "answer $it", it) else row(it) })
+        await(hasText("message 60"))
+        val gate = machine.hold("timeline.fetch")
+        machine.failNext("timeline.fetch", "busy", "Try later")
+        yourMessages()
+        entry(60).assertIsEnabled()
+        text("Loading messages…").assertExists()
+        gate.complete(Unit)
+        repeat(3) { settle() }
+        text("Could not load messages.").assertExists()
+        entry(60).assertIsEnabled()
+        compose.onNodeWithTag("your-messages-retry").assertHeightIsAtLeast(48.dp).performClick()
+        repeat(3) { settle() }
+        entry(10).assertIsEnabled()
+        text("Could not load messages.").assertDoesNotExist()
+        assertEquals(
+            listOf(11L, 11L),
+            machine.params("timeline.fetch").takeLast(2).map {
+                it.getValue("before").jsonPrimitive.long
+            },
+        )
+        entry(10).performClick()
+        repeat(12) { settle() }
+        messages.assertDoesNotExist()
+        text("message 10").assertIsDisplayed()
+    }
+
+    @Test
+    fun yourMessagesDistinguishesNoPersonalMessagesFromUnavailableHistory() = runTest {
+        val machine = open(2, { reply(it, "answer $it", it) })
+        await(hasText("answer 2"))
+        yourMessages()
+        text("You have not sent a message yet").assertExists()
+        compose.onNodeWithTag("menu-back").performClick()
+        machine.drop()
+        settle()
+        yourMessages()
+        text("History is unavailable while disconnected.").assertExists()
+        text("You have not sent a message yet").assertDoesNotExist()
+    }
+
+    @Test
+    fun yourMessagesCanJumpToAnItemAlreadyOnThePhoneWithoutAConnection() = runTest {
+        val machine = open(35)
+        await(hasText("message 35"))
+        machine.drop()
+        settle()
+        val before = machine.params("timeline.fetch").size
+        yourMessages()
+        messages.performScrollToNode(hasTestTag("your-message-16"))
+        entry(16).performClick()
+        repeat(3) { settle() }
+        messages.assertDoesNotExist()
+        compose.onNodeWithTag("item-u16").assertIsDisplayed()
+        assertNull(sessions.place)
+        assertEquals(before, machine.params("timeline.fetch").size)
+    }
+
+    @Test
+    fun messagesTheConversationHasNotLoadedCannotBeChosenOnceTheConnectionDrops() = runTest {
+        val machine =
+            open(
+                60,
+                { if (it in 11..59) row(it).changed { put("automatic", "schedule") } else row(it) },
+            )
+        await(hasText("message 60"))
+        yourMessages()
+        repeat(3) { settle() }
+        entry(10).assertIsEnabled()
+        machine.drop()
+        repeat(3) { settle() }
+        entry(60).assertIsEnabled()
+        entry(10).assertIsNotEnabled().performClick()
+        settle()
+        messages.assertExists()
+        assertNull(sessions.place)
+    }
+
+    @Test
+    fun identicalPreviewsJumpToTheirOwnItemsAndAnOldWindowStillListsTheNewestFirst() = runTest {
+        val machine =
+            open(
+                240,
+                { i ->
+                    when (i) {
+                        40,
+                        205 -> row(i).changed { put("text", "Same question") }
+                        240 -> row(i)
+                        else -> row(i).changed { put("automatic", "schedule") }
+                    }
+                },
+            )
+        await(hasText("message 240"))
+        yourMessages()
+        repeat(5) { settle() }
+        entry(205).assertTextContains("Same question")
+        entry(40).assertTextContains("Same question")
+        val gate = machine.hold("timeline.fetch")
+        entry(40).performClick()
+        repeat(3) { settle() }
+        messages.assertDoesNotExist()
+        assertEquals(SessionPlace("s", "u40", 40), sessions.place)
+        gate.complete(Unit)
+        repeat(12) { settle() }
+        compose.onNodeWithTag("item-u40").assertIsDisplayed()
+        val store = sessions.timeline.value!!
+        assertTrue(store.snapshot.value.detached)
+        val before = machine.params("timeline.fetch").size
+        yourMessages()
+        repeat(5) { settle() }
+        assertEquals(
+            buildJsonObject { put("session", "s") },
+            machine.params("timeline.fetch")[before],
+        )
+        assertTrue(store.snapshot.value.detached)
+        assertTrue(
+            entry(240).getUnclippedBoundsInRoot().top < entry(205).getUnclippedBoundsInRoot().top
+        )
+        entry(205).performClick()
+        repeat(12) { settle() }
+        compose.onNodeWithTag("item-u205").assertIsDisplayed()
+        compose.onNodeWithTag("item-u40").assertDoesNotExist()
+        jump().performClick()
+        repeat(3) { settle() }
+        text("message 240").assertIsDisplayed()
+    }
+
     private fun layOutBeforeTheNextFrame() {
         val root = compose.onRoot().fetchSemanticsNode().root as ViewRootForTest
         compose.runOnUiThread {

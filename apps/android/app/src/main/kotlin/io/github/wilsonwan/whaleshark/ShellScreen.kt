@@ -916,8 +916,9 @@ internal fun ShellScreen(shell: Shell) {
                                     machineOf(destination)?.let { openSession(it, id) }
                             }
                         }
+                    val floating = remember { FloatingPlace() }
                     val sessionsMenu =
-                        rowMenu(sources) { id, row, to ->
+                        rowMenu(sources, floating = floating) { id, row, to ->
                             all.find { it.entry.id == id }?.let { openPlace(it, row, to) }
                         }
                     val withOverview =
@@ -1659,7 +1660,6 @@ internal fun ShellScreen(shell: Shell) {
                                 }
                     val latestStack = rememberUpdatedState(stack)
                     val motion = remember { PageMotion() }
-                    val floating = remember { FloatingPlace() }
                     val fullScreenSessions = LocalPhoneSettings.current.fullScreenSessions
                     fun hasBar(route: String) =
                         !wide &&

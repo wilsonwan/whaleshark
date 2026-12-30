@@ -1506,6 +1506,7 @@ describe("row actions", () => {
         "Rename",
         "Suggest a new name",
         "Mark as unread",
+        "Copy session ID",
         "Move to worktree…",
         "Move into a project…",
         "Details",
@@ -1520,6 +1521,7 @@ describe("row actions", () => {
         "Mark as read",
         "Snooze",
         "Archive",
+        "Copy session ID",
         "Move to worktree…",
         "Move into a project…",
         "Details",
@@ -1548,6 +1550,7 @@ describe("row actions", () => {
         "Mark as unread",
         "Wake now",
         "Archive",
+        "Copy session ID",
         "Move to worktree…",
         "Move into a project…",
         "Details",
@@ -1562,6 +1565,7 @@ describe("row actions", () => {
         "Mark as unread",
         "Unarchive",
         "Delete",
+        "Copy session ID",
         "Details",
       ]);
     });

@@ -166,6 +166,7 @@ internal class RowMenu(
 internal fun rowMenu(
     sources: List<HomeSource>,
     now: Long? = null,
+    floating: FloatingPlace? = LocalFloatingPlace.current,
     openPlace: (String, SessionRow, SessionView) -> Unit,
 ): MutableState<RowMenu?> {
     val menu = retain { mutableStateOf<RowMenu?>(null) }
@@ -196,22 +197,24 @@ internal fun rowMenu(
             if (it.section == section) it
             else RowTarget(it.machine, it.connection, it.epoch, it.row, section)
         }
-    SessionMenu(
-        row,
-        section,
-        source.name,
-        source.sessions,
-        target,
-        { openPlace(source.id, row, it) },
-        active.step,
-        { active.step = it },
-        start = active.start,
-        select =
-            active.selection?.let { selection ->
-                { selection.toggle(SessionAt(source.id, row.id), target) }
-            },
-    ) {
-        menu.value = null
+    CompositionLocalProvider(LocalFloatingPlace provides floating) {
+        SessionMenu(
+            row,
+            section,
+            source.name,
+            source.sessions,
+            target,
+            { openPlace(source.id, row, it) },
+            active.step,
+            { active.step = it },
+            start = active.start,
+            select =
+                active.selection?.let { selection ->
+                    { selection.toggle(SessionAt(source.id, row.id), target) }
+                },
+        ) {
+            menu.value = null
+        }
     }
     return menu
 }

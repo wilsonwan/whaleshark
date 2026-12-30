@@ -1860,6 +1860,7 @@ class FakeMachine(
                     params["fast"]?.let { put("fast", it) }
                     params["ultracode"]?.let { put("ultracode", it) }
                 }
+            "sessions.restartAgent" -> if (id in running) return refused("session_busy")
             "sessions.switchAgent" -> {
                 if (id in running) return refused("session_busy")
                 update(id) {

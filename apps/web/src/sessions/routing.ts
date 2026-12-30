@@ -109,6 +109,7 @@ export function routed(
     markUnread: (id) => entity(id, (s, key) => s.markUnread(key)),
     markSeen: (id) => entity(id, (s, key) => s.markSeen(key)),
     switchAgent: (id, ...args) => entity(id, (s, key) => s.switchAgent(key, ...args)),
+    restartAgent: (id) => entity(id, (s, key) => s.restartAgent(key)),
     listCommands: (id) => entity(id, (s, key) => s.listCommands(key)),
     startGit: (target) =>
       target.session !== undefined

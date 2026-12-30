@@ -186,6 +186,7 @@ describe("compatibility", () => {
       "mcp-edits",
       "mcp-command-startup",
       "start-anew",
+      "restart-agent",
       "computer-use",
       "agent-updates",
       "archive-after-merge",

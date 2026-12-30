@@ -688,6 +688,40 @@ internal class ComposerState(
         }
     }
 
+    fun restartBlock(session: EntityData.Session, runningAway: Boolean = false): String? {
+        val directory = machine.shownDirectory()
+        val project = directory.missionOf(id)?.let { directory.mission(it.mission) }
+        return when {
+            session.archivedAt != null -> "Unarchive this session first."
+            project?.archivedAt != null -> "Unarchive this project first."
+            project?.pausedAt != null -> "Resume this project first."
+            session.move.blocksWriting || machine.moving.busy(id) -> "Wait for the move to finish."
+            session.request != null || session.state == SessionState.NEEDS_YOU ->
+                "Answer the open request first."
+            session.running || session.hold != null -> "Wait for the agent to finish."
+            session.unconfirmedCommands || session.runningBackground.isNotEmpty() ->
+                "Wait for background work to finish."
+            session.hasRunningSubagents ||
+                runningAway ||
+                directory.subagents(id).any {
+                    it.session.running || it.session.hasRunningSubagents
+                } -> "Wait for subagents to finish."
+            else -> null
+        }
+    }
+
+    fun restartAgent(connection: Connected, accepted: () -> Unit) {
+        write(
+            connection,
+            Operation.AGENT,
+            { RESTART_AGENT in connection.features && restartBlock(it) == null },
+            explain = { if (it.replyLost) it.displayMessage() else it.message },
+            onSuccess = accepted,
+        ) {
+            restartAgent(id)
+        }
+    }
+
     fun startAnew(connection: Connected, agent: String, giveSummary: Boolean) {
         write(
             connection,

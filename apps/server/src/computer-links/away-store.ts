@@ -142,6 +142,13 @@ export class AwayStore {
     return this.#read("computer = ? AND is_working = 1", computer);
   }
 
+  startersWithWorkingChildren(): string[] {
+    return this.#db
+      .prepare("SELECT DISTINCT starter FROM away_sessions WHERE is_child = 1 AND is_working = 1")
+      .all()
+      .map(({ starter }) => String(starter));
+  }
+
   workingChildren(starter: string): number {
     const row = this.#db
       .prepare(

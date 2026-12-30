@@ -7,6 +7,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 const val START_ANEW = "start-anew"
+const val RESTART_AGENT = "restart-agent"
 const val CHECKED_SESSION_ACTIONS = "checked-session-actions"
 const val RESTORE_PIN = "restore-pin"
 const val MANUAL_WAKE = "manual-wake"

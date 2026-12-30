@@ -147,6 +147,8 @@ interface SessionFields {
   /** What its agent runs beside the conversation, and what ended last. Absent while there is none. */
   background?: readonly SessionBackground[];
   terminals?: readonly Terminal[];
+  hasRunningSubagents?: boolean;
+  unconfirmedCommands?: boolean;
   /** What it does, asks or said last. Absent while there is nothing to say, and from older servers. */
   line?: SessionLine;
   /** The agents that ran it before, the latest first. Absent while there are none. */

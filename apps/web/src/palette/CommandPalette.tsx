@@ -75,6 +75,7 @@ import {
   ownerBadge,
   displayTitle,
   queryWords,
+  useAgentRestarts,
 } from "../sessions";
 import { openedSession } from "../sessions/current";
 import { newSessionTitle, TitleText, visitableSessions } from "../sessions";
@@ -241,10 +242,14 @@ function ItemContent({
   }
   if (item.kind === "command") {
     const step = stepOf(item.command);
+    const refusal = item.command.refusal?.();
     return (
       <>
         {commandIcon(item.command.id, iconClass)}
-        <span className="min-w-0 flex-1 truncate">{item.command.title}</span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate">{item.command.title}</span>
+          {refusal && <span className="block text-meta text-muted">{refusal}</span>}
+        </span>
         {item.command.shortcut ? <KeyHint>{item.command.shortcut}</KeyHint> : null}
         {step ? <ChevronRight aria-hidden className={iconClass} strokeWidth={1.75} /> : null}
       </>
@@ -403,6 +408,7 @@ function unreachable(state: SourceState | undefined) {
 export function CommandPalette() {
   useSavedSetting("keyboard.shortcuts");
   const { palette, fileMode } = useOverlays();
+  useAgentRestarts(palette ? openedSession()?.source : undefined);
   const source = useSource();
   const state = useOrderedFolders();
   const machines = useMachinesStore();
@@ -502,7 +508,9 @@ export function CommandPalette() {
     ),
     stepCommand("snooze", palette && canActOnOpenSession("snooze")),
   ].filter((command) => command.available());
-  const known = commands.filter((command) => palette && !command.unlisted && command.available());
+  const known = commands.filter(
+    (command) => palette && !command.unlisted && (command.available() || command.refusal?.()),
+  );
   const folderCommands = useFolderCommands();
   const saved: Command[] = (useCanCreate() ? folderCommands : []).map(({ id, command }) => ({
     id,
@@ -719,6 +727,7 @@ export function CommandPalette() {
     }
     if (item.kind === "command") {
       const { command } = item;
+      if (command.refusal?.()) return;
       noteCommand(command.id);
       const next = stepOf(command);
       if (next) {
@@ -905,6 +914,7 @@ export function CommandPalette() {
                       key={itemKey(item)}
                       data-key={itemKey(item)}
                       aria-label={item.kind === "file" ? plainText(item.path) : undefined}
+                      disabled={item.kind === "command" && !!item.command.refusal?.()}
                       value={item}
                       onClick={() => choose(item)}
                       className="flex min-h-8 cursor-default items-center gap-2.5 rounded-row px-2.5 text-ui outline-none select-none data-highlighted:bg-hover data-[detail=true]:py-1"
