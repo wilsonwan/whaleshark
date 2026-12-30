@@ -18,6 +18,7 @@ const values: Pick<SettingsValues, FollowedSetting> = {
   branchPrefix: "",
   branchNaming: "prefix",
   branchInstructions: "Say why.",
+  titleInstructions: "Use uppercase.",
   gitTextStyle: "custom",
   gitTextRules: "Say why.",
   pullRequestTemplate: false,

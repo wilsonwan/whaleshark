@@ -14,6 +14,7 @@ export interface SettingsItem {
   needsMergeArchive?: boolean;
   needsServerDiscovery?: boolean;
   needsServerForwarding?: boolean;
+  needsTitleInstructions?: boolean;
   /** The systems whose desktop app has it, when that is not every app and browser with the page. */
   systems?: Systems;
   /** The page it leads to, when that is not its row on `page`. */
@@ -207,6 +208,12 @@ export const settingsItems: readonly SettingsItem[] = [
   },
   {
     page: "sessions",
+    name: "Title instructions",
+    terms: "session titles language new title",
+    needsTitleInstructions: true,
+  },
+  {
+    page: "sessions",
     name: "Model by API key",
     terms:
       "model API title writer connection kind address check OpenAI-compatible Anthropic OpenRouter local",
@@ -305,6 +312,7 @@ export function findSettings(
   deliveryChoice = true,
   mergeArchive = true,
   servers = { discovery: true, forwarding: false },
+  titleInstructions = true,
 ): SettingsItem[] {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return [];
@@ -317,6 +325,7 @@ export function findSettings(
     )
       return false;
     if (item.needsServerForwarding && !servers.forwarding) return false;
+    if (item.needsTitleInstructions && !titleInstructions) return false;
     if (item.needsDeliveryChoice && !deliveryChoice) return false;
     if (!pages.has(item.page) || !existsOn(item.systems, system)) return false;
     const text = `${item.name} ${item.terms ?? ""}`.toLowerCase();

@@ -21,6 +21,7 @@ const labels: Record<FollowedSetting, string> = {
   branchPrefix: "fixed word of branch names",
   branchNaming: "branch names",
   branchInstructions: "rules for branch names",
+  titleInstructions: "instructions for session titles",
   gitTextStyle: "style of commits and pull requests",
   gitTextRules: "rules for commits and pull requests",
   pullRequestTemplate: "using a pull request template",

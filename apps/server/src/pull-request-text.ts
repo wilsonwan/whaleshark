@@ -1,5 +1,5 @@
 import { maxGitWrittenBodyLength, maxTitleLength, type Result } from "@whaleshark/protocol";
-import { agentTitle, prefix } from "./session-title.ts";
+import { prefix, titleLine } from "./session-title.ts";
 
 function normalise(text: string) {
   return text
@@ -145,7 +145,7 @@ const unchanged: Scrub = (text) => text;
 
 function subjectLine(text: string, scrub: Scrub, keepStop = false) {
   const line = normalise(scrub(text)).replace(/(?!\n)\p{Cc}/gu, " ");
-  return scrub(agentTitle(line, keepStop));
+  return scrub(titleLine(line, { keepStop }));
 }
 
 function title(text: string, scrub: Scrub, keepStop = false) {

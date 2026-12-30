@@ -191,6 +191,8 @@ test("permissions, trust, variables and what worktrees copy stay with their comp
     ["projectIcons", "../../secret.png"],
     ["projectGitText", { style: "own", rules: "" }],
     ["projectGitText", { style: "custom", rules: "a\u0000" }],
+    ["projectTitleText", "a\u0000"],
+    ["projectTitleText", "🌊".repeat(501)],
   ] as const)
     laptop.put([
       {
@@ -226,6 +228,27 @@ test("the agent, the model and the icon count on every computer, and so does tak
   carry(office, laptop);
   expect(office.kept()).toEqual(settled);
   expect(laptop.kept()).toEqual(settled);
+});
+
+test("a folder's title instructions travel separately from Git rules, including a clear", async () => {
+  const [office, laptop] = [computer(), computer()];
+  const here = await office.add("atlas", "https://github.com/acme/atlas");
+  const there = await laptop.add("atlas", "https://github.com/acme/atlas");
+  const other = await laptop.add("other", "https://github.com/acme/other");
+  const titleInstructions = "Auf Deutsch.\n\tMit Punkt.";
+  await office.shared.setChoices({ project: here, titleInstructions });
+  carry(office, laptop);
+  expect(laptop.entity(there)).toMatchObject({ titleInstructions });
+  expect(laptop.entity(other)).not.toHaveProperty("titleInstructions");
+  const gitText = { style: "custom", rules: "In English." } as const;
+  await laptop.shared.setChoices({ project: there, gitText });
+  await laptop.restart();
+  expect(laptop.project(there).choices).toEqual({ titleInstructions, gitText });
+  await laptop.shared.setChoices({ project: there, titleInstructions: " \t\n" });
+  carry(office, laptop);
+  await office.restart();
+  expect(office.project(here).choices).toEqual({ gitText });
+  expect(office.entity(here)).not.toHaveProperty("titleInstructions");
 });
 
 test("how a project's commits are written counts on every computer, and its rules stay with every style", async () => {

@@ -168,6 +168,7 @@ enum class FollowedSetting(val wire: String) {
     BRANCH_PREFIX("branchPrefix"),
     BRANCH_NAMING("branchNaming"),
     BRANCH_INSTRUCTIONS("branchInstructions"),
+    TITLE_INSTRUCTIONS("titleInstructions"),
     GIT_TEXT_STYLE("gitTextStyle"),
     GIT_TEXT_RULES("gitTextRules"),
     PULL_REQUEST_TEMPLATE("pullRequestTemplate"),

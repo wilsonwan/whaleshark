@@ -63,6 +63,7 @@ describe("the defaults", () => {
       defaultProjectTrust: "ask",
       newSessionAgent: null,
       titleWriter: null,
+      titleInstructions: "",
       worktreeFolder: null,
       projectsFolder: null,
       branchPrefix: "whaleshark/",
@@ -126,6 +127,7 @@ describe("an update", () => {
       defaultProjectTrust: "trusted",
       newSessionAgent: null,
       titleWriter: null,
+      titleInstructions: "",
       worktreeFolder: null,
       projectsFolder: null,
       branchPrefix: "whaleshark/",
@@ -173,6 +175,7 @@ describe("an update", () => {
           defaultProjectTrust: "trusted",
           newSessionAgent: null,
           titleWriter: null,
+          titleInstructions: "",
           worktreeFolder: null,
           projectsFolder: null,
           branchPrefix: "whaleshark/",
@@ -223,6 +226,7 @@ describe("an update", () => {
       defaultProjectTrust: "untrusted",
       newSessionAgent: null,
       titleWriter: null,
+      titleInstructions: "",
       worktreeFolder: null,
       projectsFolder: null,
       branchPrefix: "whaleshark/",
@@ -291,6 +295,7 @@ describe("an update", () => {
       defaultProjectTrust: "untrusted",
       newSessionAgent: null,
       titleWriter: null,
+      titleInstructions: "",
       worktreeFolder: null,
       projectsFolder: null,
       branchPrefix: "whaleshark/",
@@ -490,6 +495,39 @@ describe("the models an agent is limited to", () => {
       );
     expect(settings.values.onlyModels?.codex).toHaveLength(500);
   });
+});
+
+test("title instructions persist independently, stay private and clear on blank text", () => {
+  const { db, settings, logs, directory } = setup();
+  settings.load();
+  const titleInstructions = "🌊".repeat(499) + "\n\té";
+  settings.update("person", { titleInstructions });
+  expect(directory.get("settings", settingsEntityId)?.data.titleInstructions).toBe(
+    titleInstructions,
+  );
+  for (const invalid of [titleInstructions + "!", "a\r", "\u0085", "\0"])
+    expect(() => settings.update("person", { titleInstructions: invalid })).toThrow(
+      "Invalid settings",
+    );
+  expect(() => settings.read((text) => text, ["titleInstructions"])).toThrow("private");
+  expect(settings.read((text) => text).some(({ name }) => name === "titleInstructions")).toBe(
+    false,
+  );
+  settings.update("person", { gitTextRules: "Mention the ticket." });
+  expect(logs.join("\n")).not.toContain("🌊");
+  const later = setup(db).settings;
+  later.load();
+  expect(later.values.titleInstructions).toBe(titleInstructions);
+  for (const blank of [" \n\t ", ""]) {
+    later.update("person", { titleInstructions: "All caps." });
+    later.update("person", { titleInstructions: blank });
+    const again = setup(db).settings;
+    again.load();
+    expect(again.values).toMatchObject({
+      titleInstructions: "",
+      gitTextRules: "Mention the ticket.",
+    });
+  }
 });
 
 test("the rules for commits and pull requests are kept, and never stand in the log", () => {

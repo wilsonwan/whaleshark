@@ -1,4 +1,9 @@
-import { useDeliveryChoice, useMergeArchive, useServerDiscovery } from "../settings";
+import {
+  useDeliveryChoice,
+  useMergeArchive,
+  useServerDiscovery,
+  useTitleInstructionsAvailable,
+} from "../settings";
 import {
   useFolderCommands,
   startTerminal,
@@ -405,6 +410,7 @@ export function CommandPalette() {
   const deliveryChoice = useDeliveryChoice();
   const mergeArchive = useMergeArchive();
   const serverDiscovery = useServerDiscovery();
+  const titleInstructions = useTitleInstructionsAvailable();
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [step, setStep] = useState<Step | null>(null);
@@ -667,6 +673,7 @@ export function CommandPalette() {
         deliveryChoice,
         mergeArchive,
         serverDiscovery,
+        titleInstructions,
       ).map(settingChoice);
       if (settings.length) found.push({ value: "Settings", items: choiceItems(settings) });
     }

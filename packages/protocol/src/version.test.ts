@@ -194,6 +194,7 @@ describe("compatibility", () => {
       "usage-choice",
       "schedule-delivery",
       "git-text-rules",
+      "session-title-instructions",
     ]);
   });
 

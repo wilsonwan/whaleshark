@@ -1,5 +1,6 @@
 import { commandChoicesSchema } from "./folder-commands.ts";
 import { projectGitTextSchema } from "./git-text.ts";
+import { titleInstructionsSchema } from "./title-instructions.ts";
 import { z } from "zod";
 import { entityIdSchema, maxProjectIconLength } from "./directory.ts";
 import { permissionModeSchema } from "./permissions.ts";
@@ -43,8 +44,8 @@ const icon = projectsIconResultSchema.shape.icon.unwrap().required();
 export const projectChoicesMethods = {
   /**
     Changes what was chosen for a project. Null lets it follow its computer again, and what is left
-    out stays. The agent, the icon and `gitText` count for the same project on the person's other
-    computers; the mode never does.
+    out stays. The agent, icon, `gitText` and `titleInstructions` count for the same project on
+    the person's other computers. The mode never does.
   */
   "projects.setChoices": {
     params: z
@@ -57,14 +58,16 @@ export const projectChoicesMethods = {
         icon: projectIconSchema.nullable().optional(),
         /** Requires `git-text-rules`. */
         gitText: projectGitTextSchema.optional(),
+        titleInstructions: titleInstructionsSchema.optional(),
       })
       .refine(
-        ({ startAgent, startMode, icon, commands, gitText }) =>
+        ({ startAgent, startMode, icon, commands, gitText, titleInstructions }) =>
           commands !== undefined ||
           startAgent !== undefined ||
           startMode !== undefined ||
           icon !== undefined ||
-          gitText !== undefined,
+          gitText !== undefined ||
+          titleInstructions !== undefined,
         "expected at least one choice",
       ),
     result: z.object({}),

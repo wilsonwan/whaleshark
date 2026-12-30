@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { titleApiSchema, type TitleApi } from "./title-api.ts";
+import { titleInstructionsSchema } from "./title-instructions.ts";
 import { agentDetailsSchema, type AgentDetails } from "./agent-details.ts";
 import {
   archiveAfterMergeSchema,
@@ -66,6 +67,7 @@ export type SettingsValues = {
   /** Null while none is set. */
   newSessionAgent?: NewSessionAgent | null;
   titleWriter?: TitleWriter | null;
+  titleInstructions?: string;
   titleApi?: TitleApi | null;
   /** Null for `worktrees` in the data folder. */
   worktreeFolder: string | null;
@@ -146,6 +148,7 @@ export const settingsUpdateParamsSchema = z
     /** Null clears it. */
     newSessionAgent: newSessionAgentUpdateSchema.nullable().optional(),
     titleWriter: titleWriterUpdateSchema.nullable().optional(),
+    titleInstructions: titleInstructionsSchema.optional(),
     titleApi: titleApiSchema.nullable().optional(),
     /** Null restores the default. */
     worktreeFolder: worktreeFolderSchema.nullable().optional(),
@@ -199,6 +202,7 @@ export const settingsUpdateParamsSchema = z
       params.defaultProjectTrust !== undefined ||
       params.newSessionAgent !== undefined ||
       params.titleWriter !== undefined ||
+      params.titleInstructions !== undefined ||
       params.titleApi !== undefined ||
       params.worktreeFolder !== undefined ||
       params.projectsFolder !== undefined ||

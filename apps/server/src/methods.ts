@@ -835,6 +835,9 @@ function serverHandlers(
     toolTitle: (tool) => catalogue.entries.get(tool)?.title,
     threadTitle: (session, thread) => missions.threadTitle(session, thread),
     titleWriter: () => settings.values.titleWriter,
+    titleInstructions: (project) =>
+      projects.get(project)?.choices?.titleInstructions ?? settings.values.titleInstructions,
+    containsToken: (text) => parts.tools.containsToken(text),
     titleApi,
     gitText: (project) => gitTextRules(projects.get(project)?.choices?.gitText, settings.values),
     writerChecks: checks,

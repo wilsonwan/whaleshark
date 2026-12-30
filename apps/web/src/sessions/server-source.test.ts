@@ -5,6 +5,7 @@ import {
   changedSettingsFeature,
   usageChoiceFeature,
   gitTextRulesFeature,
+  sessionTitleInstructionsFeature,
   settingsEntityId,
   queueActionRevisionsFeature,
   changedVariablesFeature,
@@ -1496,6 +1497,53 @@ describe("answering and the other actions", () => {
     const request = fake.requests.find(({ method }) => method === "settings.update");
     expect(request?.params).toEqual({ quickReplies });
   });
+
+  test.each([true, false])(
+    "title instructions in the directory and the two writes, supported %s",
+    async (known) => {
+      const { fake, source } = await liveSource({
+        state: connectedState(1, "1", known ? [sessionTitleInstructionsFeature] : []),
+        entities: [
+          settingsEntity(1),
+          {
+            kind: "project",
+            id: "p1",
+            seq: 1,
+            data: {
+              name: "Atlas",
+              path: "/atlas",
+              ...(known && { titleInstructions: "Use German." }),
+            },
+          },
+        ],
+      });
+      expect(source.getState()?.settings?.titleInstructions).toBe(known ? "" : undefined);
+      expect(source.getState()?.projects[0]?.titleInstructions).toBe(
+        known ? "Use German." : undefined,
+      );
+      const changes = [
+        source.updateSettings({ titleInstructions: "Use uppercase." }),
+        source.setProjectChoices("p1", { titleInstructions: "" }),
+      ];
+      await flush();
+      const calls = fake.requests.filter(
+        ({ method }) => method === "settings.update" || method === "projects.setChoices",
+      );
+      expect(calls.map(({ params }) => params)).toEqual(
+        known
+          ? [{ titleInstructions: "Use uppercase." }, { project: "p1", titleInstructions: "" }]
+          : [],
+      );
+      if (known) {
+        fake.replyTo("settings.update", resultOf({}));
+        fake.replyTo("projects.setChoices", resultOf({}));
+      }
+      for (const result of await Promise.all(changes))
+        expect(result).toMatchObject(
+          known ? { ok: true } : { ok: false, failure: { code: "unsupported" } },
+        );
+    },
+  );
 
   test("how commits and pull requests are written is sent only to a server that has it", async () => {
     const gitText = { style: "custom", rules: "Start with TEA:" } as const;

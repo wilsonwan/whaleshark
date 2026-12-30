@@ -5,6 +5,7 @@ import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_PLACES
+import io.github.wilsonwan.whaleshark.protocol.SESSION_TITLE_INSTRUCTIONS
 import io.github.wilsonwan.whaleshark.saved.Settings
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import kotlinx.coroutines.runBlocking
@@ -602,6 +603,64 @@ class SameSettingsTest : ShellFixture() {
         flush()
         assertEquals("semantic", forge.updates().last()["branchNaming"]?.jsonPrimitive?.content)
         tag("branch-prefix").assertDoesNotExist()
+    }
+
+    @Test
+    fun aTitleDraftNeverMovesToTheNextComputerAndAnOlderOneGetsNoWrite() = runTest {
+        val forge = computer("titleInstructions" to JsonPrimitive("Use uppercase."))
+        val kiln = computer("titleInstructions" to JsonPrimitive("Use German."))
+        val moon = computer()
+        forge.features += SESSION_TITLE_INSTRUCTIONS
+        kiln.features += SESSION_TITLE_INSTRUCTIONS
+        open("forge" to forge, "kiln" to kiln, "moon" to moon)
+        openSettings("new-sessions")
+        flush()
+        compose.onNodeWithText("Forge: Use uppercase.", substring = true).assertExists()
+        compose.onNodeWithText("Kiln: Use German.", substring = true).assertExists()
+        tag("title-instructions").performScrollTo().performTextReplacement("Unsaved")
+        tag("choose-connection").performScrollTo().performClick()
+        tap("connection-kiln")
+        flush()
+        tag("title-instructions").assert(hasText("Use German."))
+        tag("title-instructions-save").assertDoesNotExist()
+        tag("title-instructions").performScrollTo().performTextReplacement("Here")
+        tag("title-instructions-save").performScrollTo().performClick()
+        flush()
+        val local = change("titleInstructions" to "Here", "scope" to "here")
+        assertEquals(listOf(local), kiln.updates())
+        tag("choose-connection").performScrollTo().performClick()
+        tap("connection-all")
+        flush()
+        tag("apart-titleInstructions").assertTextEquals("Only on Kiln: Here")
+        tag("title-instructions").performScrollTo().performTextReplacement("For all")
+        tag("title-instructions-save").performScrollTo().performClick()
+        flush()
+        assertEquals(
+            listOf(change("titleInstructions" to "For all", "scope" to "everywhere")),
+            forge.updates(),
+        )
+        assertEquals(listOf(local), kiln.updates())
+        assertTrue(moon.updates().isEmpty())
+    }
+
+    @Test
+    fun anEmptyTitleDraftCanBeSavedAgainAfterOneComputerRefuses() = runTest {
+        val forge = computer("titleInstructions" to JsonPrimitive("Use German."))
+        val kiln = computer("titleInstructions" to JsonPrimitive("Use German."))
+        for (fake in listOf(forge, kiln)) fake.features += SESSION_TITLE_INSTRUCTIONS
+        open("forge" to forge, "kiln" to kiln)
+        openSettings("new-sessions")
+        flush()
+        kiln.failNext("settings.update", "failed", "Busy.")
+        tag("title-instructions").performScrollTo().performTextReplacement("")
+        tag("title-instructions-save").performScrollTo().performClick()
+        flush()
+        compose.onNodeWithText("Kiln: Use German.", substring = true).assertExists()
+        tag("title-instructions-save").performScrollTo().performClick()
+        flush()
+        val clear = change("titleInstructions" to "", "scope" to "everywhere")
+        assertEquals(listOf(clear, clear), kiln.updates())
+        tag("title-instructions-save").assertDoesNotExist()
     }
 
     @Test

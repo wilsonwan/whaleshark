@@ -77,6 +77,7 @@ export interface MachineSettings {
   defaultProjectTrust: ProjectTrust;
   newSessionAgent?: NewSessionAgent | null;
   titleWriter?: TitleWriter | null;
+  titleInstructions?: string;
   titleApi?: TitleApi | null;
   titleKeySet?: boolean;
   worktreeFolder?: string | null;
@@ -159,6 +160,7 @@ export type SettingsChange = {
   | { updateAgents: boolean }
   | { newSessionAgent: NewSessionAgent | null }
   | { titleWriter: TitleWriter | null }
+  | { titleInstructions: string }
   | { titleApi: TitleApi | null }
   | { agentPreferences: AgentPreferences; onlyModels?: OnlyModels; agentDetails?: AgentDetails }
   | { agentDetails: AgentDetails }

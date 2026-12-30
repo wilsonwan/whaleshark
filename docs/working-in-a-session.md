@@ -11,6 +11,24 @@ When the work moves on, choose **Suggest a new name** beside **Rename** in the s
 The usual writer names the session from the latest messages in one small request, and **Undo**
 puts the old name back.
 
+## Choose how sessions are named
+
+Open **Settings** → **Sessions** → **Titles and branch names**. In **Title instructions**,
+try “Use short German titles without a full stop.” Press Enter for another line. On a computer,
+click outside the field to save. On your phone, tap **Save**. Each field holds up to 2,000
+UTF-8 bytes. If a change fails, you can correct the text and try again.
+
+For a different style in one folder, open **Settings** → **Folders** and select the folder’s
+name. Fill in **Title instructions**. On desktop, you can also edit this field on the folder
+page or choose **Folder settings** from its menu to open the same field in Settings.
+The folder’s instructions replace the computer’s. Clear the folder field to follow the
+computer again. Clear both fields to go back to the usual titles.
+
+The writer uses your instructions for the first message of a new session and when you choose
+**Suggest a new name**. Saving instructions leaves existing titles alone, including names you
+chose yourself. If the session’s agent can only name sessions on its own, choose a title writer
+under **Written by**. Until then, the first words of your message stay as the title.
+
 ## Continue from the command line
 
 On **New session**, choose the computer where you started the conversation. On your phone, tap

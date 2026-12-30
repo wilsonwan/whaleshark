@@ -55,7 +55,11 @@ export function machineSettingsError(change: SettingsChange) {
     !branchInstructionsSchema.safeParse(change.branchInstructions).success
   )
     return "Use at most 480 UTF-8 bytes without control characters.";
-  if ("gitTextRules" in change && !gitTextRulesSchema.safeParse(change.gitTextRules).success)
+  if (
+    ("gitTextRules" in change && !gitTextRulesSchema.safeParse(change.gitTextRules).success) ||
+    ("titleInstructions" in change &&
+      !gitTextRulesSchema.safeParse(change.titleInstructions).success)
+  )
     return "Use at most 2,000 UTF-8 bytes, without control characters other than line breaks and tabs.";
   return null;
 }

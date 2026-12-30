@@ -20,7 +20,7 @@ import {
   useSource,
   useSourceState,
 } from "../sessions";
-import { SettingsGroup, SettingsRow } from "../settings";
+import { SettingsGroup, SettingsRow, TitleInstructionsRow } from "../settings";
 import { openProjectSettings, PageHeader } from "../shell";
 import { Badge } from "../ui/Badge";
 import { IconButton } from "../ui/IconButton";
@@ -66,6 +66,7 @@ function Page({ entry, sessions }: { entry: JoinedProject } & Pick<ProjectPagePr
         )}
         {sessions(entry)}
         <StartRows entry={entry} isAlone={isAlone} />
+        <TitleInstructionsRow targets={targets} />
         <GitTextRows entry={entry} />
         {archive.visible && (
           <SettingsGroup label="Folder archive">

@@ -102,6 +102,7 @@ internal val announcedFeatures =
         "usage-choice",
         "schedule-delivery",
         "git-text-rules",
+        "session-title-instructions",
         "github-sign-in",
         "github-tool",
         "forge-confirmation",

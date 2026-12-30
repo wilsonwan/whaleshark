@@ -21,11 +21,13 @@ export {
   useDeliveryChoice,
   useMergeArchive,
   useServerDiscovery,
+  useTitleInstructionsAvailable,
   chooseScope,
   type SettingsTarget,
   useEveryTarget,
 } from "./scope";
 export { settingNameMark } from "./reveal";
+export { TitleInstructionsRow } from "./TitleInstructionsRow";
 export { SameEverywhereSetting } from "./SameEverywhereSetting";
 export { SwitchSetting } from "./SettingRows";
 export { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";

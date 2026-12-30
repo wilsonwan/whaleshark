@@ -54,6 +54,32 @@ class ProjectChoicesTest {
     }
 
     @Test
+    fun titleInstructionsHaveTheSameByteAndControlLimitsOnBothScopes() {
+        val most = "🌊".repeat(499) + "\n\té"
+        for (text in listOf(most, "", "\t \n", "  Short titles.  ")) {
+            val value = text.ifBlank { "" }
+            val change = changeSettings(SettingsChange(titleInstructions = text)).params
+            val choice = setProjectTitleInstructions("p", text).params
+            assertEquals(buildJsonObject { put("titleInstructions", value) }, change)
+            assertEquals(JsonPrimitive("p"), choice["project"])
+            assertEquals(change, JsonObject(choice - "project"))
+            assertEquals(value, entity(change).titleInstructions)
+        }
+        assertNull(entity(JsonObject(emptyMap())).titleInstructions)
+        for (bad in listOf(most + "x", " ".repeat(2001), "a\u0000", "\r", "\u0085")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                setProjectTitleInstructions("p", bad)
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                changeSettings(SettingsChange(titleInstructions = bad))
+            }
+            assertThrows(JsonReadException::class.java) {
+                entity(buildJsonObject { put("titleInstructions", bad) })
+            }
+        }
+    }
+
+    @Test
     fun howTextsAreWrittenIsReadAndSentWithItsRules() {
         fun read(style: String) =
             entity(

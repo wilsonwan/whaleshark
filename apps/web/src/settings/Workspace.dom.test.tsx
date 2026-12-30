@@ -135,6 +135,45 @@ describe("Projects page", () => {
       return { user, source, dialog, open };
     }
 
+    test("choosing a folder reveals its title instructions in Settings", async () => {
+      const { user, source, dialog } = await openAlpha();
+      const row = within(rowOf(dialog, "Alpha"));
+      const save = vi.spyOn(source, "setProjectChoices");
+      await user.click(row.getByRole("button", { name: "Alpha" }));
+      const field = row.getByRole<HTMLTextAreaElement>("textbox", { name: "Title instructions" });
+      expect(field.rows).toBe(4);
+      await user.type(field, "Use German.{Enter}Keep punctuation.");
+      expect(save).not.toHaveBeenCalled();
+      await user.tab();
+      expect(save).toHaveBeenCalledExactlyOnceWith("a", {
+        titleInstructions: "Use German.\nKeep punctuation.",
+      });
+    });
+
+    test("a collapsed folder keeps a rejected title draft and its explanation", async () => {
+      const { user, source, dialog } = await openAlpha();
+      const row = within(rowOf(dialog, "Alpha"));
+      const save = vi.spyOn(source, "setProjectChoices");
+      const toggle = () => user.click(row.getByRole("button", { name: "Alpha" }));
+      const field = () =>
+        row.getByRole<HTMLTextAreaElement>("textbox", { name: "Title instructions" });
+      await toggle();
+      const long = "é".repeat(1001);
+      await user.click(field());
+      await user.paste(long);
+      await toggle();
+      expect(row.queryByRole("textbox", { name: "Title instructions" })).toBeNull();
+      expect(save).not.toHaveBeenCalled();
+      await toggle();
+      expect(field().value).toBe(long);
+      expect(row.getByRole("alert").textContent).toContain("2,000 UTF-8 bytes");
+      await user.clear(field());
+      await user.type(field(), "Use German.");
+      await user.tab();
+      expect(save).toHaveBeenCalledExactlyOnceWith("a", { titleInstructions: "Use German." });
+      expect(row.queryByRole("alert")).toBeNull();
+    });
+
     test("shows and hides a panel, and a check stands beside what shows", async () => {
       const { user, dialog, open } = await openAlpha();
       await open();

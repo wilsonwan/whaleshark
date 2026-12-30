@@ -73,6 +73,14 @@ class SharedProjectsTest {
     @Test
     fun onlySettingsOfProjectsNoComputerHasForAMonthAreUnused() {
         val name = "server.projectNames/github.com/acme/atlas"
+        assertTrue(
+            isUnusedProjectSetting(
+                "server.projectTitleText/github.com/acme/atlas",
+                setting(31),
+                emptySet(),
+                now,
+            )
+        )
         assertTrue(isUnusedProjectSetting(name, setting(31), emptySet(), now))
         assertFalse(isUnusedProjectSetting(name, setting(29), emptySet(), now))
         assertFalse(isUnusedProjectSetting(name, setting(31), setOf("github.com/acme/atlas"), now))

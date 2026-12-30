@@ -268,6 +268,7 @@ describe("client connection", () => {
           "usage-choice",
           "schedule-delivery",
           "git-text-rules",
+          "session-title-instructions",
           ...(preview
             ? [
                 "browserOpen",

@@ -61,6 +61,32 @@ test("Claude Code checks the title choice before a single isolated prompt", asyn
   });
 });
 
+test("the isolated title prompt can choose a different language without adding to the message", async () => {
+  const home = await temporaryFolder();
+  onTestFinished(home.remove);
+  const adapter = claudeCodeAdapter({ locate: () => standIn(standInVersion, "title-normal") });
+  const instructions = "Use Japanese.\nKeep punctuation.";
+  await expect(
+    adapter.title!({
+      clean: plainText,
+      text: "Only this message",
+      instructions,
+      folder: home.path,
+      env: { HOME: home.path, PATH: process.env.PATH ?? "" },
+      processes: new MemoryProcesses(),
+      signal: new AbortController().signal,
+    }),
+  ).resolves.toBe("Task Only this message");
+  const call = JSON.parse(readFileSync(join(home.path, "title-calls"), "utf8")) as {
+    instructions: string[];
+  };
+  expect(call.instructions).toHaveLength(1);
+  expect(call.instructions[0]).toContain(instructions);
+  expect(call.instructions[0]).toContain('{"title":"..."}');
+  expect(call.instructions[0]).not.toContain("Only this message");
+  expect(call.instructions[0]).not.toContain("never tells which language");
+});
+
 test("Claude Code validates and cleans a piece in one private process", async ({
   onTestFinished,
 }) => {

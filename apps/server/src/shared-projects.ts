@@ -14,6 +14,7 @@ import {
   newSessionAgentUpdateSchema,
   type ProjectGitText,
   projectGitTextSchema,
+  titleInstructionsSchema,
   projectIconSchema,
   projectNameSchema,
   readAddress,
@@ -112,7 +113,22 @@ export class SharedProjects {
           gitText: value || { style: "inherit", rules: "" },
         }),
     };
-    this.#values = [name, worktree, agent, icon, gitText] as SharedValue<unknown>[];
+    const titleInstructions: SharedValue<string | false> = {
+      list: followedLists.projectTitleText,
+      read: (kept) => (kept === false ? false : titleInstructionsSchema.safeParse(kept).data),
+      here: ({ choices }) => choices?.titleInstructions ?? false,
+      isOwnDefault: (value) => value === false,
+      use: (value, { id }) =>
+        void projects.setChoices({ project: id, titleInstructions: value || "" }),
+    };
+    this.#values = [
+      name,
+      worktree,
+      agent,
+      icon,
+      gitText,
+      titleInstructions,
+    ] as SharedValue<unknown>[];
   }
 
   start(): void {
@@ -214,6 +230,12 @@ export class SharedProjects {
       this.#give(followedLists.projectIcons, project, params.icon ?? false);
     if (params.gitText !== undefined)
       this.#give(followedLists.projectGitText, project, project.choices?.gitText ?? false);
+    if (params.titleInstructions !== undefined)
+      this.#give(
+        followedLists.projectTitleText,
+        project,
+        project.choices?.titleInstructions ?? false,
+      );
   }
 
   async setApart({ project: id, apart }: ParsedParams<"projects.setApart">): Promise<void> {

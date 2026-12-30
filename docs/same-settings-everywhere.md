@@ -24,6 +24,9 @@ Someone who only ever used one computer sees no difference.
 - The names of your [folders](get-started.md#one-folder-on-several-computers), and whether their
   sessions start in a worktree.
 - How branches are named, and when worktrees are cleaned up.
+- Your [instructions for session titles](working-in-a-session.md#choose-how-sessions-are-named).
+  You can choose a default for one computer. A folder’s own instructions apply wherever you
+  use that folder.
 - The list of [your computers](your-computers-everywhere.md).
 - Which computer is [the hub](hub.md). Each device asks you before it uses one that you chose elsewhere.
 - Your own prices, the suggested next message, and what happens when a limit stops an agent.

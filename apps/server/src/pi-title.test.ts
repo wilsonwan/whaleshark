@@ -67,6 +67,21 @@ test("a title runs Pi isolated, accepts unicode output and counts code points", 
   expect(isRunning(call!.pid)).toBe(false);
 });
 
+test("custom title preferences leave the quoted message on its own line", async () => {
+  const text = 'Fix "search"\nNow';
+  const answer = await adapter("normal").title!({
+    clean: plainText,
+    text,
+    instructions: "Use uppercase.\nKeep punctuation.",
+    env: { HOME: home },
+    folder: root,
+    signal: AbortSignal.timeout(5000),
+    processes: { add() {}, remove() {} },
+  });
+  expect(answer).toBe('Task Fix "search" Now');
+  expect(calls()).toEqual([expect.objectContaining({ points: text.length })]);
+});
+
 test("Pi checks and applies a title model and level before prompting", async () => {
   const writeTitle = (model: string, thinkingLevel: string) =>
     adapter("normal").title!({

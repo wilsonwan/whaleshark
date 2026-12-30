@@ -8,6 +8,7 @@ import { savedCommandsSchema } from "./folder-commands.ts";
 import { gitTextRulesSchema, gitTextStyleSchema, projectGitTextSchema } from "./git-text.ts";
 import { z } from "zod";
 import { titleApiSchema } from "./title-api.ts";
+import { titleInstructionsSchema } from "./title-instructions.ts";
 import { boundedText, jsonObject, safeCount } from "./messages.ts";
 import { maxPathLength } from "./paths.ts";
 import { maxModeIdLength, projectTrustReadSchema } from "./permissions.ts";
@@ -649,6 +650,7 @@ export const entityKinds = {
          * while nobody chose it, and from older servers.
          */
         gitText: projectGitTextSchema.optional(),
+        titleInstructions: titleInstructionsSchema.optional(),
       }),
     ]),
   },
@@ -785,6 +787,7 @@ export const entityKinds = {
       newSessionAgent: newSessionAgentSchema.nullable().optional(),
       /** Null while none is set. Absent from older servers. */
       titleWriter: titleWriterSchema.nullable().optional(),
+      titleInstructions: titleInstructionsSchema.optional(),
       titleApi: titleApiSchema.nullable().optional(),
       titleKeySet: z.boolean().optional(),
       /** The folder new worktrees go into, or null for the default. Absent from older servers. */

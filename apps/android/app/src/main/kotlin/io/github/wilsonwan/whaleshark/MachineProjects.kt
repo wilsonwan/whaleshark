@@ -411,6 +411,12 @@ internal class MachineProjects(private val machine: MachineSessions) {
     fun setGitText(id: String, text: ProjectGitText, failed: (String) -> Unit) =
         send(id, setProjectGitText(id, text), failed)
 
+    fun setTitleInstructions(id: String, text: String, failed: (String) -> Unit) {
+        if (SESSION_TITLE_INSTRUCTIONS !in machine.connection?.features.orEmpty())
+            return failed("Update the server to set instructions for session titles.")
+        send(id, setProjectTitleInstructions(id, text), failed)
+    }
+
     fun setIcon(id: String, icon: String, failed: (String) -> Unit) =
         send(id, setProjectIcon(id, icon), failed)
 

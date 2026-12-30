@@ -26,6 +26,7 @@ import io.github.wilsonwan.whaleshark.protocol.PROJECT_CHOICES
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.protocol.Project
 import io.github.wilsonwan.whaleshark.protocol.ProjectTrust
+import io.github.wilsonwan.whaleshark.protocol.SESSION_TITLE_INSTRUCTIONS
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 internal const val OWN_SETTINGS = "Its own settings and hooks"
@@ -96,6 +97,8 @@ internal fun ProjectStart(
         StartRow(OWN_SETTINGS, "project-trust", trust.words, LineIcons.settings, enabled) {
             sheet.choosing = StartPart.TRUST
         }
+    val titles = places.filter { SESSION_TITLE_INSTRUCTIONS in it.connection.features }
+    if (titles.isNotEmpty()) ProjectTitleInstructions(titles, several, enabled)
     val writing = places.filter { GIT_TEXT_RULES in it.connection.features }
     if (writing.isNotEmpty() && offers.bases != null)
         GitTextStart(sheet, projects, writing, several, enabled)

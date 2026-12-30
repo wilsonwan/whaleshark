@@ -305,7 +305,7 @@ export function useDraft<Value extends string | number>(
   const connections = targets.map((target) => target.connection);
   const first = targets[0];
   const drafts = first && editsOf(first).drafts;
-  const key = targets.map((target) => target.machine).join(" ") + "/" + setting.id;
+  const key = JSON.stringify([setting.id, state.all, ...targets.map((target) => target.machine)]);
   const found = drafts?.get(key);
   const draft =
     found?.connections.length === connections.length &&
@@ -320,6 +320,7 @@ export function useDraft<Value extends string | number>(
   };
   return {
     text: draft?.text ?? saved,
+    edited: draft !== undefined,
     error: draft?.error ?? null,
     type(text: string) {
       state.forget();
@@ -331,10 +332,9 @@ export function useDraft<Value extends string | number>(
     },
     async commit() {
       const current = drafts?.get(key);
-      if (!current || current !== draft) return;
-      if (mixed && current.text === "" && !current.rejected) return set(null);
+      if (!current || current !== draft || current.rejected || state.saving) return;
+      if (mixed && current.text === "" && !state.failure) return set(null);
       const parsed = parse(current.text);
-      if (current.rejected) return;
       if ("error" in parsed) return set({ ...current, error: parsed.error });
       if (!mixed && parsed.value === value) return set(null);
       if (!keepRefused) set(null);
