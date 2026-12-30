@@ -1133,7 +1133,7 @@ After **Resume**, the chat on a computer shows up to two lines above the message
   **Go on** to pass on the reports now. Sending the coordinator a message also passes them on.
   This line also appears if you stopped the coordinator yourself.
 
-You can pause a project on your computer and resume it on your phone. Press **Resume** on a
+If a project is paused, you can also press **Resume** on your phone on a
 [card of suggested threads](#suggested-threads-on-your-phone) or in a suggestion’s task sheet.
 
 ### Pause a project on your phone
@@ -1154,8 +1154,6 @@ when you stopped it yourself. Press **Let it read them** to pass them on. A warn
 that is gone comes last.
 
 ### If an older phone app has no Pause button
-
-On your phone you cannot pause a project yet.
 
 Update the phone app to get **Pause** in the project menu.
 
