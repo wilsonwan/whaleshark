@@ -130,6 +130,7 @@ private val stateNames =
             ),
         ReadingSettings::class.java to
             mapOf(
+                "mode" to setOf("reader.mode"),
                 "messages" to setOf("messageTextSize"),
                 "code" to setOf("codeTextSize"),
                 "font" to emptySet(),
@@ -184,6 +185,8 @@ class SavedSettingsTest {
             mapOf(
                 "theme" to
                     compared(Theme.entries.associateWith { it.name.lowercase() }, phone.theme),
+                "reader.mode" to
+                    compared(ReaderMode.entries.associateWith { it.label }, reading.mode),
                 "messageTextSize" to compared(textSizes, reading.messages),
                 "codeTextSize" to compared(textSizes, reading.code),
                 "changes.colours" to
