@@ -17,6 +17,7 @@ export {
 } from "./machine-settings";
 export { DefaultPermissionMode } from "./MachineSetting";
 export { SharedOrOnlyHere } from "./OnlyHere";
+export { ProjectCommands } from "./ProjectCommands";
 export {
   useDeliveryChoice,
   useMergeArchive,

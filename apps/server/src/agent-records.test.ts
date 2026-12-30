@@ -40,9 +40,10 @@ afterEach(() => {
 const stat = (name: string, start: string) =>
   `1234 (${name}) S 1 1234 1234 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 ${start} 1000 100 18446744073709551615`;
 
-test("the group is field 5 and the start time field 22, counted after the last parenthesis of the command name", () => {
-  expect(parseProcessStat(stat("node", "98765"))).toEqual({ start: "98765", group: 1234 });
-  expect(parseProcessStat(stat("a b) S 1 (c", "4242"))).toEqual({ start: "4242", group: 1234 });
+test("state, parent, group and start time are counted after the last parenthesis of the command name", () => {
+  const process = { state: "S", parent: 1, group: 1234 };
+  expect(parseProcessStat(stat("node", "98765"))).toEqual({ ...process, start: "98765" });
+  expect(parseProcessStat(stat("a b) S 1 (c", "4242"))).toEqual({ ...process, start: "4242" });
   expect(parseProcessStat("garbage")).toBeUndefined();
 });
 

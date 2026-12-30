@@ -27,6 +27,7 @@ import {
   type Result,
   type SettingsValues,
   type WorktreeBase,
+  type WorktreeSetupStep,
   byteLength,
   gitOperations,
 } from "@whaleshark/protocol";
@@ -96,6 +97,7 @@ const noSuchRevisionExit = 1;
 const maxLockFileBytes = 4096;
 const controlCharacters = /\p{Cc}/gu;
 const commitId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const copyLimits = { files: "file count", bytes: "byte", time: "time" };
 
 type GitOperation = (typeof gitOperations)[number];
 
@@ -122,6 +124,7 @@ export interface PlannedWorktree extends WorktreeRecord {
 
 export interface WorktreeCreation {
   id: string;
+  measured?: (step: WorktreeSetupStep) => void;
   check?: () => void;
   project: string;
   base: WorktreeBase;
@@ -397,7 +400,7 @@ export class Worktrees {
       });
       return {
         ...made,
-        copy: await this.#copy(located, made.sessionFolder, params.project, params.check),
+        copy: await this.#copy(located, made.sessionFolder, params.project, params),
       };
     });
   }
@@ -409,14 +412,18 @@ export class Worktrees {
     params: WorktreeCreation,
     moving = false,
   ) {
-    const { base, comparison } = params;
-    if (
-      comparison &&
-      base.kind === "remote" &&
-      base.fetch !== false &&
-      (comparison.remote !== base.remote || comparison.base !== base.branch)
-    ) {
-      await this.#fetch(budget, located, comparison.remote, comparison.base);
+    const { base, comparison, measured } = params;
+    const { clock } = this.#options;
+    if (base.kind === "remote" && base.fetch !== false) {
+      const beforeFetch = clock.now();
+      if (comparison && (comparison.remote !== base.remote || comparison.base !== base.branch))
+        await this.#fetch(budget, located, comparison.remote, comparison.base);
+      await this.#fetch(budget, located, base.remote, base.branch);
+      measured?.({
+        kind: "fetch",
+        state: "succeeded",
+        elapsedMs: Math.max(0, clock.now() - beforeFetch),
+      });
     }
     const commit = await this.#baseCommit(budget, located, params.base);
     const branch =
@@ -431,10 +438,16 @@ export class Worktrees {
     const plan = await this.#plan(params, located, place, branch, commit);
     let result: GitOutput | undefined;
     try {
+      const beforeCheckout = clock.now();
       result = await this.#makeBranch(budget, located, plan);
       if (result.code === 0) {
         await params.madeBranch?.(plan);
         await this.#add(budget, located, plan, params.check);
+        measured?.({
+          kind: "checkout",
+          state: "succeeded",
+          elapsedMs: Math.max(0, clock.now() - beforeCheckout),
+        });
         params.check?.();
       }
     } catch (error) {
@@ -495,9 +508,8 @@ export class Worktrees {
               source,
               plan.sessionFolder,
               project,
-              check,
+              { check, copied: params.copied },
               creation.run,
-              params.copied,
             );
             check();
             return { ...plan, copy };
@@ -836,9 +848,6 @@ export class Worktrees {
   }
 
   async #baseCommit(budget: Budget, located: Located, base: WorktreeBase): Promise<string> {
-    if (base.kind === "remote" && base.fetch !== false) {
-      await this.#fetch(budget, located, base.remote, base.branch);
-    }
     const commit = await this.#commit(budget, located, baseRevision(base));
     if (commit !== null) return commit;
     throw new MethodError(
@@ -1309,9 +1318,8 @@ export class Worktrees {
     located: Located,
     target: string,
     project: string,
-    check?: () => void,
+    { check, copied, measured }: Pick<WorktreeCreation, "check" | "copied" | "measured">,
     run?: Run,
-    copied?: WorktreeCreation["copied"],
   ): Promise<CopyResult> {
     const { files, clock, log, projects, runGit } = this.#options;
     const ignored = ignoredIn(
@@ -1321,8 +1329,10 @@ export class Worktrees {
       located.folder,
       located.folders,
     );
+    const before = clock.now();
     try {
-      return await copyIgnored({
+      const entries = projects.worktreeSettings(project).copyIgnored;
+      const { unreadable, ...result } = await copyIgnored({
         check,
         copied,
         ...(run && { protectedFolders: [this.#options.dataDir, located.common, located.gitDir] }),
@@ -1331,10 +1341,36 @@ export class Worktrees {
         log,
         source: located.folder,
         target,
-        entries: projects.worktreeSettings(project).copyIgnored,
+        entries,
         ignored,
       });
+      if (entries.length) {
+        const elapsedMs = Math.max(0, clock.now() - before);
+        const problems = [];
+        if (result.limit)
+          problems.push(`Copying stopped at the ${copyLimits[result.limit]} limit.`);
+        if (unreadable) problems.push("Some matching files could not be read or written.");
+        if (problems.length)
+          measured?.({ kind: "copy", state: "failed", elapsedMs, reason: problems.join(" ") });
+        else if (result.files) measured?.({ kind: "copy", state: "succeeded", elapsedMs });
+        else
+          measured?.({
+            kind: "copy",
+            state: "skipped",
+            elapsedMs,
+            reason: result.skippedCount
+              ? "Matching paths were skipped."
+              : "No matching files were found.",
+          });
+      }
+      return result;
     } catch (error) {
+      measured?.({
+        kind: "copy",
+        state: "failed",
+        elapsedMs: Math.max(0, clock.now() - before),
+        reason: "Copying files stopped.",
+      });
       log(
         `Copying ignored files into a new worktree stopped with ${error instanceof MethodError ? error.code : errorCode.internal}`,
       );

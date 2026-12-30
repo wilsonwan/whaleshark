@@ -7,7 +7,7 @@ import {
 } from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
 import { helloTimeoutMs } from "./connection.ts";
-import { setupConnection as setup } from "./test-connection.ts";
+import { setupConnection as setup, setupHandlers } from "./test-connection.ts";
 import { clientHello, ping } from "./test-support.ts";
 
 describe("hello time limit", () => {
@@ -63,6 +63,18 @@ describe("messages", () => {
     for (const feature of ["agent-desktops", "desktop-control", "desktop-paste"])
       expect(hello.features.includes(feature)).toBe(process.platform === "linux");
   });
+
+  test.each([true, false])(
+    "worktree setup follows the host's saved command support (%s)",
+    (offered) => {
+      const handlers = setupHandlers();
+      handlers.offersFolderCommands = () => offered;
+      const [hello] = setup({ handlers }).sent;
+      if (hello?.type !== "hello") throw new Error("Expected hello");
+      expect(hello.features.includes("folder-commands")).toBe(offered);
+      expect(hello.features.includes("worktree-setup")).toBe(offered);
+    },
+  );
 
   test("the hello says what the clock of the server says", () => {
     const before = Date.now();

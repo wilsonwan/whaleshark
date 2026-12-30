@@ -1052,6 +1052,10 @@ export function Timeline({
     () => (firstItem === null ? null : { item: firstItem, since: firstSince }),
     [firstItem, firstSince],
   );
+  const setupAfter =
+    session.worktree && loaded && !hasOlder
+      ? all.find((item) => item.kind === "user")?.id
+      : undefined;
   const coordinator = useCoordinator(session);
   const task =
     coordinator && !hasOlder ? items.find((item) => item.kind === "user")?.id : undefined;
@@ -1091,6 +1095,9 @@ export function Timeline({
             : null
         }
         first={first && holds(group, (item) => item.id === first.item) ? first : null}
+        setupAfter={
+          setupAfter && holds(group, (item) => item.id === setupAfter) ? setupAfter : undefined
+        }
         session={session.id}
         machine={machine}
         {...(mode === "Minimal" ? turnChoices : workChoices)}

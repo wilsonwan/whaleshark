@@ -110,6 +110,7 @@ import { speechRecommendationFeature } from "./speech-recommendation.ts";
  * change that cannot be made by growth alone.
  */
 export const protocolMajor = 1;
+export const worktreeSetupFeature = "worktree-setup";
 export const agentUpdatesFeature = "agent-updates";
 export const acpDetailsFeature = "acp-details";
 export const customAcpFeature = "custom-acp";
@@ -262,6 +263,7 @@ export const supportedFeatures: readonly string[] = [
   quickRepliesFeature,
   replaceSideChatFeature,
   sideChatKeysFeature,
+  terminalReadFeature,
   queueEditsFeature,
   queueRevisionsFeature,
   queueActionRevisionsFeature,
@@ -305,6 +307,7 @@ export const supportedFeatures: readonly string[] = [
   projectRemovalCountFeature,
   folderCommandsFeature,
   commandPagesFeature,
+  worktreeSetupFeature,
   folderPinsFeature,
   folderArchiveFeature,
   goingBackFeature,
@@ -509,6 +512,7 @@ export const androidAppName = "whaleshark-android";
  * `skill-text`: it offers local skill instructions as editable text with `skills.read`.
  * `folder-commands`: saves commands with `projects.setChoices` and runs one with `terminals.create`.
  * `command-pages`: a saved command has the address of its page in `page`.
+ * `worktree-setup`: a folder can run one approved command in a new worktree and track its attempts.
  * `project-choices`: a project keeps the agent, model and permission mode of its new sessions and its
  * icon, with `projects.setChoices` and `projects.icons`.
  * `folder-custom-icons`: a folder can have a coloured symbol, an emoji or initials in `folderMark`.
@@ -728,6 +732,7 @@ export const serverFeatures: readonly string[] = [
   projectRemovalCountFeature,
   folderCommandsFeature,
   commandPagesFeature,
+  worktreeSetupFeature,
   folderPinsFeature,
   folderArchiveFeature,
   goingBackFeature,

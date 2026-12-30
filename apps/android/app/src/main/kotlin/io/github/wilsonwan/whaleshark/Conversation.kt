@@ -337,6 +337,13 @@ internal fun Conversation(
     val displayed = page
     val replies = key(store) { store.quickReplies.collectAsState() }
     val state = displayed.snapshot
+    val worktree = session.worktree
+    val setupAfter =
+        remember(state.items, state.older, worktree) {
+            if (worktree != null && !state.older)
+                state.items.firstOrNull { it.content is ItemContent.User }?.id
+            else null
+        }
     val messages =
         remember(
             displayed,
@@ -895,6 +902,8 @@ internal fun Conversation(
                             }
                         }
                     }
+                    if (worktree != null && row.part == RowPart.ITEM && row.item.id == setupAfter)
+                        WorktreeSetupCard(worktree, session.workingSince)
                 }
                 val working = displayed.working
                 if (works)

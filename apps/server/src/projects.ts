@@ -439,7 +439,7 @@ export class Projects {
       ...current.choices,
       ...sent,
       ...(sent.icon !== undefined && { folderMark: sent.folderMark }),
-      ...(commands && { commands: withPages(commands, saved) }),
+      ...(commands && { commands: savedChoices(commands, saved) }),
     });
     if (isDeepStrictEqual(choices, current.choices ?? {})) return current;
     this.#transaction((db) => {
@@ -601,30 +601,34 @@ function withoutNull({
   };
 }
 
-/** Compares the page only of the commands that were sent with one, or with null. */
 function sameCommands(saved: readonly SavedCommand[], expected: readonly CommandChoice[]) {
   return (
     saved.length === expected.length &&
-    saved.every(({ name, line, page = null }, i) => {
+    saved.every(({ name, line, page = null, setup = false }, i) => {
       const other = expected[i]!;
       return (
         name === other.name &&
         line === other.line &&
-        (other.page === undefined || other.page === page)
+        (other.page === undefined || other.page === page) &&
+        (other.setup === undefined || other.setup === setup)
       );
     })
   );
 }
 
 /** The commands to save. One that was sent without `page` keeps the page it had, also when renamed. */
-function withPages(sent: readonly CommandChoice[], saved: readonly SavedCommand[]) {
+function savedChoices(sent: readonly CommandChoice[], saved: readonly SavedCommand[]) {
   const names = new Set(sent.map(({ name }) => name));
-  return sent.map(({ name, line, page }): SavedCommand => {
+  const approved = sent.some((command) => command.setup)
+    ? undefined
+    : saved.find((command) => command.setup);
+  return sent.map(({ name, line, page, setup }): SavedCommand => {
     const before =
       saved.find((command) => command.name === name) ??
       saved.find((command) => command.line === line && !names.has(command.name));
     const kept = page === undefined ? before?.page : page;
-    return { name, line, ...(kept && { page: kept }) };
+    const run = setup ?? (approved?.name === name && approved.line === line);
+    return { name, line, ...(kept && { page: kept }), ...(run && { setup: true }) };
   });
 }
 

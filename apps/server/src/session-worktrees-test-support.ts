@@ -35,6 +35,7 @@ import { SessionWorktrees } from "./session-worktrees.ts";
 import { TokenStore } from "./tools/tokens.ts";
 import { MethodError } from "./method-error.ts";
 import type { Call } from "./methods.ts";
+import type { DeliverySessions } from "./schedules/delivery.ts";
 import { memoryDatabase, setupHandlers } from "./test-connection.ts";
 import { TestClock, testAdapter } from "./test-sessions.ts";
 import type { ToolCallsOptions } from "./tools/calls.ts";
@@ -148,6 +149,10 @@ export async function open(options: SceneOptions = {}) {
     const handler = handlers[method] as (params: unknown, call: Call) => Promise<Result<M>>;
     return handler(methods[method].params.parse(params), { features } as Call);
   };
+  const delivery: DeliverySessions = {
+    start: async (params) => handlers["sessions.start"](params, {} as Call),
+    send: (params) => handlers["sessions.send"](params, {} as Call),
+  };
   const add = async (path: string) => {
     const { project } = await call("projects.add", { path: realpathSync(path) });
     await call("projects.setTrust", { project: project.id, trust: "trusted" });
@@ -199,6 +204,7 @@ export async function open(options: SceneOptions = {}) {
     failed,
     agent,
     call,
+    delivery,
     toolOptions,
     recovered,
     add,

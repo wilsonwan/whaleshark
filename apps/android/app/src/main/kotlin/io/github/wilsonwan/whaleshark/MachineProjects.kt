@@ -400,8 +400,16 @@ internal class MachineProjects(private val machine: MachineSessions) {
         failed: (String) -> Unit,
         done: () -> Unit,
     ) {
-        val pages = COMMAND_PAGES in machine.connection?.features.orEmpty()
-        send(id, setFolderCommands(id, commands, expected, pages), failed, done)
+        val features = machine.connection?.features.orEmpty()
+        val change =
+            setFolderCommands(
+                id,
+                commands,
+                expected,
+                COMMAND_PAGES in features,
+                WORKTREE_SETUP in features,
+            )
+        send(id, change, failed, done)
     }
 
     fun setMode(id: String, mode: PermissionMode?, failed: (String) -> Unit) =

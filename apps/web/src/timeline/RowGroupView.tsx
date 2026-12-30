@@ -6,6 +6,7 @@ import { arrivalWords, requestTitle } from "../requests";
 import type { Session } from "../sessions";
 import { EditCards } from "./EditCards";
 import { FailureLine } from "./FailureLine";
+import { WorktreeSetupCard } from "./WorktreeSetupCard";
 import { rowKey } from "./keep-rows";
 import { RequestButton } from "./RequestButton";
 import { RowMarks } from "./RowMarks";
@@ -38,6 +39,7 @@ export const RowGroupView = memo(function RowGroupView({
   cards,
   target,
   written,
+  setupAfter,
   first,
   session,
   machine,
@@ -52,6 +54,7 @@ export const RowGroupView = memo(function RowGroupView({
   target: number | null;
   /** The id of the last message the person wrote, when it is in this group. */
   written: string | null;
+  setupAfter?: string;
   /** The lines of what may be the first threads of the project, when they are in this group. */
   first: FirstLines | null;
   session: string;
@@ -140,6 +143,7 @@ export const RowGroupView = memo(function RowGroupView({
               target={row.item.seq === target}
               firstSince={row.item.id === first?.item ? first.since : null}
             />
+            {row.item.id === setupAfter && <WorktreeSetupCard session={session} />}
             {row.item.id === written && (
               <Suggestion
                 key={JSON.stringify([machine, session])}

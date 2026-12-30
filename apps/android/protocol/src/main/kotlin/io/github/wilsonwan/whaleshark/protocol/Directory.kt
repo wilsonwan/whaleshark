@@ -585,16 +585,22 @@ internal fun readProject(data: Fields) =
         apart = data.optional("apart", ::readBoolean) == true,
         commands =
             data.optional("commands") { _, _ ->
-                data.list("commands", max = MAX_FOLDER_COMMANDS) {
-                    FolderCommand(
-                        it.text("name", 32),
-                        it.text("line", 1024),
-                        (it.json["page"] as? JsonPrimitive)
-                            ?.takeIf { page -> page.isString }
-                            ?.content
-                            ?.takeIf(::validCommandPage),
-                    )
-                }
+                data
+                    .list("commands", max = MAX_FOLDER_COMMANDS) {
+                        FolderCommand(
+                            it.text("name", 32),
+                            it.text("line", 1024),
+                            (it.json["page"] as? JsonPrimitive)
+                                ?.takeIf { page -> page.isString }
+                                ?.content
+                                ?.takeIf(::validCommandPage),
+                            it.optional("setup", ::readBoolean) == true,
+                        )
+                    }
+                    .also { commands ->
+                        if (commands.count { it.setup } > 1)
+                            invalid(data.at("commands"), "expected at most one setup command")
+                    }
             },
         gitText = data.optional("gitText", ::readProjectGitText),
         titleInstructions = data.optional("titleInstructions", ::readTitleInstructions),

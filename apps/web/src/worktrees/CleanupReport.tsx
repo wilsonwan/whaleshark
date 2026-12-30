@@ -6,11 +6,10 @@ import { Checkbox } from "../ui/Checkbox";
 
 type Proposal = CleanupPlan["proposed"][number];
 
-const reasons = {
+const reasons: Record<Exclude<CleanupPlan["skipped"][number]["reason"], "terminal">, string> = {
   working: "Working or needs you",
   starting: "Starting",
   recent: "Used in the last hour",
-  terminal: "Open terminal",
   changes: "Uncommitted changes",
   operation: "Git operation in progress",
   locked: "Worktree locked",
@@ -192,7 +191,11 @@ export function CleanupReport({
             {plan.skipped.map((item) => (
               <li key={item.session} className="py-2">
                 <PathText text={title(item)} /> · <PathText text={item.branch} /> ·{" "}
-                {reasons[item.reason]}
+                {item.reason === "terminal" ? (
+                  <PathText text={item.message} />
+                ) : (
+                  reasons[item.reason]
+                )}
                 {(item.reason === "nested_repository" || item.reason === "check_failed") && (
                   <>
                     {" "}

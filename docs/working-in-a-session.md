@@ -1071,6 +1071,42 @@ session.
 A worktree does not hold files that Git ignores, such as installed packages. In **Settings**, then
 **Folders**, you can name ignored files to copy.
 
+### Run a command in each new worktree
+
+In the folder’s settings on the desktop or phone, open **Commands**. Add or edit a command,
+read the whole line and turn on **Run when creating a worktree**. Choose **Save**. The command
+now has a **Setup** mark. Only one command per folder can have it. If you choose another,
+the editor names the command it will replace before you save.
+
+For example, you can run `npm install` to install packages. The command runs on the computer
+that holds the folder, after the files you chose have been copied. If your folder is part of a
+larger repository, the command runs in that same part of the new worktree. It runs once, even
+when a schedule starts the session. An agent that creates a worktree needs full access for
+setup to run. A saved page stays closed.
+
+**The agent can start before setup finishes.** Below your first message, **Preparing worktree**
+shows the steps, their times and the latest output. A dash marks a skipped step. Choose
+**Details** for the branch, base, working folder and exact command, or **Open terminal** for
+more output. You can keep writing or close the app. When setup succeeds and the agent has
+started, the card goes away. The terminal stays in the session until its place is needed: when
+a computer or session has no room for another terminal, the oldest finished setup terminal that
+nobody has open is closed. The card then says that the setup output is no longer kept.
+Cleaning up worktrees can offer one whose setup has finished, but not while a program that setup
+started still runs there.
+
+If setup fails, the worktree and your first message stay in place. Open **Details** to see what
+happened. On the desktop, choose **Edit commands** to correct the line. Changing the line
+turns the switch off, so read it and turn the switch back on before saving. **Retry** runs the
+currently approved command in the same worktree. If the terminal was lost, check what finished
+before retrying.
+
+On the desktop, **Cancel** stops setup. A service the command deliberately moved to the
+background may still be running. Check for it before choosing **Retry** so you don’t start a
+second copy. Neither action restarts the agent.
+
+To stop automatic setup for future worktrees, edit the marked command, turn the switch off
+and save. You can still run the command yourself from the terminal menu.
+
 ## Keep order
 
 On the desktop, Ctrl+K opens search by default. You can find a session, a project and its threads,

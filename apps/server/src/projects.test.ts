@@ -667,3 +667,47 @@ describe("the largest directory the rules allow", () => {
     expect(() => snapshot("\u0001")).toThrow(RangeError);
   });
 });
+
+test("setup keeps its exact approval across an old editor and a reload", () => {
+  const { projects, db } = setup();
+  const { id: project } = projects.add("/demo/trees");
+  const install = { name: "Install", line: "make install" };
+  const other = { name: "Dev", line: "make dev" };
+  const page = "http://localhost:5173/";
+  const saved = () => projects.get(project)?.choices?.commands;
+  const approved = { ...install, page, setup: true };
+  projects.setChoices({ project, commands: [approved, other] });
+  projects.setChoices({ project, commands: [other, install], expectedCommands: [install, other] });
+  expect(saved()).toEqual([other, approved]);
+  expect(
+    refusal(() =>
+      projects.setChoices({
+        project,
+        commands: [],
+        expectedCommands: [other, { ...install, setup: false }],
+      }),
+    ),
+  ).toMatchObject({ code: "conflict" });
+  const changed = { ...install, line: "make all" };
+  projects.setChoices({ project, commands: [changed, other] });
+  expect(saved()).toEqual([{ ...changed, page }, other]);
+  projects.setChoices({ project, commands: [approved, other] });
+  const renamed = { ...install, name: "New" };
+  projects.setChoices({ project, commands: [renamed, other] });
+  expect(saved()).toEqual([{ ...renamed, page }, other]);
+  projects.setChoices({ project, commands: [approved, other] });
+  const transferred = { ...other, setup: true };
+  projects.setChoices({ project, commands: [install, transferred] });
+  expect(saved()).toEqual([{ ...install, page }, transferred]);
+  const loaded = new Projects({
+    db,
+    directory: new Directory(),
+    log: () => {},
+    limit: maxProjects,
+    defaultTrust: () => "ask",
+  });
+  loaded.load();
+  expect(loaded.get(project)?.choices?.commands).toEqual(saved());
+  loaded.setChoices({ project, commands: [install, { ...other, setup: false }] });
+  expect(loaded.get(project)?.choices?.commands).toEqual([{ ...install, page }, other]);
+});

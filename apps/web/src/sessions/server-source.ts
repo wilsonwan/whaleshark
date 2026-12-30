@@ -24,6 +24,7 @@ import { reserveTransfer } from "../desktop";
 import { serverClones } from "./server-clones";
 import { terminalActivity } from "./terminal-activity";
 import type {
+  CommandChoice,
   Cursor,
   DirectoryChanged,
   Entity,
@@ -39,6 +40,8 @@ import type {
 import {
   checkedSessionActionsFeature,
   checkedReadsFeature,
+  worktreeSetupFeature,
+  terminalReadFeature,
   restorePinFeature,
   mcpAppsFeature,
   mcpCommandStartupFeature,
@@ -2492,7 +2495,13 @@ export function createServerSource(
       }
       if (change.folderMark && !announces(folderCustomIconsFeature))
         return failed("Update the server to choose a custom folder icon.", errorCode.unsupported);
-      return call("projects.setChoices", { project, ...change }, () => undefined);
+      const params = { project, ...change };
+      if (!announces(worktreeSetupFeature)) {
+        const manual = ({ setup: _, ...command }: CommandChoice) => command;
+        if (params.commands) params.commands = params.commands.map(manual);
+        if (params.expectedCommands) params.expectedCommands = params.expectedCommands.map(manual);
+      }
+      return call("projects.setChoices", params, done);
     },
     listProjectIcons: (project) =>
       call("projects.icons", { project, types: [...iconTypes] }, ({ icons }) =>
@@ -2539,6 +2548,22 @@ export function createServerSource(
       });
     },
     worktreeDetails: (session) => call("sessions.worktree", { session }, (result) => result),
+    worktreeSetup: async (session) =>
+      announces(worktreeSetupFeature)
+        ? call("sessions.worktreeSetup", { session }, ({ setup }) => setup)
+        : ok(null),
+    retryWorktreeSetup: async (session, attempt) =>
+      announces(worktreeSetupFeature)
+        ? call("sessions.retryWorktreeSetup", { session, attempt }, ({ setup }) => setup)
+        : failed("This server does not support worktree setup.", errorCode.unsupported),
+    cancelWorktreeSetup: async (session, attempt) =>
+      announces(worktreeSetupFeature)
+        ? call("sessions.cancelWorktreeSetup", { session, attempt }, ({ setup }) => setup)
+        : failed("This server does not support worktree setup.", errorCode.unsupported),
+    readTerminal: async (session, terminal) =>
+      announces(terminalReadFeature)
+        ? call("terminals.read", { target: { session }, terminal }, ({ lines }) => lines)
+        : failed("This server cannot read terminal output.", errorCode.unsupported),
     cleanupPlan,
     cleanUp: (selection) => call("worktrees.cleanUp", selection, (result) => result, 600_000),
     checkWorktree: (session) => call("worktrees.check", { session }, (result) => result, 75_000),

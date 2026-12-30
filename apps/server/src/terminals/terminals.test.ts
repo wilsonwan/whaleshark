@@ -690,3 +690,37 @@ test("a saved command that answers late is announced and reused on retry", async
   await next.settled();
   expect(next.list({ session: "s" })).toMatchObject([{ id: change.terminal.id, command }]);
 });
+
+test("a setup command that answers late is stopped with its children, and can run again", async () => {
+  const clock = { ...systemSessionClock };
+  const module = start("/bin/sh", clock);
+  const size = { cols: 80, rows: 24 };
+  await module.create({ project: "p" }, size, "user");
+  const target = { session: "s" };
+  const command = { name: "Setup", line: "sleep 600 & echo $! >> children; wait" };
+  const run = () => module.create(target, size, "user", undefined, undefined, command, () => {});
+  const seen: string[] = [];
+  const removed: string[] = [];
+  module.watch((name, data) => {
+    if (name === "terminals.changed")
+      seen.push((data as EventData<"terminals.changed">).terminal.id);
+    if (name === "terminals.removed")
+      removed.push((data as EventData<"terminals.removed">).terminal);
+  });
+  vi.spyOn(clock, "setTimeout").mockImplementationOnce((fn) => {
+    queueMicrotask(fn);
+    return undefined;
+  });
+  await expect(run()).rejects.toMatchObject({ code: errorCode.terminalsUnavailable });
+  const late = await until(() => seen[0], "the late setup terminal");
+  await until(() => removed.includes(late), "the late setup terminal to be removed");
+  await until(
+    () => processesWith(`WHALESHARK_TERMINAL=${late}\0`).length === 0,
+    "the late setup processes to end",
+  );
+  expect(module.list(target)).toEqual([]);
+
+  const retry = await run();
+  expect(retry.id).not.toBe(late);
+  expect(module.list(target)).toMatchObject([{ id: retry.id, state: "running", command }]);
+});

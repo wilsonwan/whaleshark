@@ -2468,9 +2468,10 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         );
       const next = { ...project };
       if (commands)
-        next.commands = commands.map(({ name, line, page }) => ({
+        next.commands = commands.map(({ name, line, page, setup }) => ({
           name,
           line,
+          ...(setup && { setup }),
           ...(page && { page }),
         }));
       if (gitText) next.gitText = gitText;

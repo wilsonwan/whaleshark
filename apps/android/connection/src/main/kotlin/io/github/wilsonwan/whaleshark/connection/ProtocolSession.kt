@@ -160,6 +160,7 @@ import io.github.wilsonwan.whaleshark.protocol.TerminalOutput
 import io.github.wilsonwan.whaleshark.protocol.USAGE_CHOICE
 import io.github.wilsonwan.whaleshark.protocol.VisualCheck
 import io.github.wilsonwan.whaleshark.protocol.VisualChecks
+import io.github.wilsonwan.whaleshark.protocol.WORKTREE_SETUP
 import io.github.wilsonwan.whaleshark.protocol.Webhooks
 import io.github.wilsonwan.whaleshark.protocol.readPage
 import io.github.wilsonwan.whaleshark.protocol.uploadAttachment
@@ -341,6 +342,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         PROJECT_REMOVAL_COUNT,
         FOLDER_COMMANDS,
         COMMAND_PAGES,
+        WORKTREE_SETUP,
         FOLDER_PINS,
         FOLDER_ARCHIVE,
         SavedSettings.FEATURE,
