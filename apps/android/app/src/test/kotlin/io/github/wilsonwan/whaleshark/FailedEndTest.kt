@@ -441,7 +441,13 @@ class FailedEndTest : ConversationFixture() {
         tag("folder-recovery").assertDoesNotExist()
         tag("try-again").assertDoesNotExist()
         tag("send").assertTextEquals("Resume")
+        tag("message").performClick().performKeyInput { pressKey(Key.Enter) }
+        settle()
         assertTrue(fake.params("sessions.send").isEmpty())
+        tag("message").assertTextContains("")
+        tag("send").assertIsEnabled().performClick()
+        settle()
+        assertEquals(JsonPrimitive("message 1"), fake.params("sessions.send").single()["text"])
     }
 
     @Test
@@ -501,6 +507,13 @@ class FailedEndTest : ConversationFixture() {
         settle()
         tag("folder-recovery").assertDoesNotExist()
         tag("send").assertTextEquals("Resume")
+        tag("message").performClick().performKeyInput {
+            keyDown(Key.CtrlLeft)
+            pressKey(Key.NumPadEnter)
+            keyUp(Key.CtrlLeft)
+        }
+        settle()
+        tag("message").assertTextContains("Draw the path")
         assertEquals(1, fake.params("sessions.send").size)
         twice("send")
         settle()

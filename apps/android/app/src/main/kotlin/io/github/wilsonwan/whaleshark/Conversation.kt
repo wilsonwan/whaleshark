@@ -305,6 +305,9 @@ internal fun Conversation(
     var returning by rememberSaveable { mutableStateOf(false) }
     var shownAtEnd by remember(store) { mutableStateOf<Page?>(null) }
     val going by rememberUpdatedState(machine.place?.session == store.session)
+    val controls = machine.composer?.takeIf { it.id == store.session }
+    val spoken = controls?.spokenSent
+    val spokenAtOpen = remember(store, controls) { spoken }
     val phone = LocalPhoneSettings.current
     var opening by rememberSaveable {
         mutableStateOf(
@@ -644,10 +647,8 @@ internal fun Conversation(
         if (state.detached || going) scope.launch { store.returnToLatest() }
         if (state.detached) returning = true else list.requestScrollToItem(counted(page))
     }
-    val controls = machine.composer?.takeIf { it.id == store.session }
-    val spoken = controls?.spokenSent ?: 0
     LaunchedEffect(spoken) {
-        if (spoken != 0) jumpToLatest()
+        if (spoken != spokenAtOpen) jumpToLatest()
     }
     val sent = controls?.sent
     DisposableEffect(sent) {

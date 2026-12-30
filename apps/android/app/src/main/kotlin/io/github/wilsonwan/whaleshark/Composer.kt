@@ -175,7 +175,7 @@ internal fun Composer(
     }
     fun sendEnd(action: SendAction) =
         EndAction(
-            EndLook.SEND,
+            if (resume) EndLook.RESUME else EndLook.SEND,
             if (resume) "Resume" else action.label,
             "send",
             disabled =
@@ -377,7 +377,7 @@ internal fun Composer(
                 ) {
                     val writing = !talking && !controls.dictating
                     if (session.running && writing && end?.look == EndLook.SEND) EndButton(stopEnd)
-                    if (resume && end?.look == EndLook.SEND)
+                    if (resume && end?.look == EndLook.RESUME)
                         Action(
                             end.label,
                             end.tag,

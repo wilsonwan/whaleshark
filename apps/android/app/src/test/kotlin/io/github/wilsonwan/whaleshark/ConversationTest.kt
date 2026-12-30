@@ -120,6 +120,27 @@ class ConversationTest : ConversationFixture() {
     }
 
     @Test
+    fun reopeningAfterAVoiceMessageShowsMyQuestionUntilISpeakAgain() = runTest {
+        openingAtQuestion()
+        open(45, ::longConversation)
+        repeat(3) { settle() }
+        await(hasText("message 7"))
+        val controls = checkNotNull(sessions.composer)
+        compose.runOnIdle { controls.spokenSent++ }
+        settle()
+        text("Answer 45").assertIsDisplayed()
+        sessions.selected.value = null
+        settle()
+        sessions.selected.value = "s"
+        repeat(3) { settle() }
+        await(hasText("message 7"))
+        assertEquals(SessionPlace("s", "u7", 7, 0), sessions.reading)
+        compose.runOnIdle { controls.spokenSent++ }
+        settle()
+        text("Answer 45").assertIsDisplayed()
+    }
+
+    @Test
     fun noPersonalMessageLeavesTheLatestAnswerInView() = runTest {
         openingAtQuestion()
         val fake = open(72, ::answerPart)
