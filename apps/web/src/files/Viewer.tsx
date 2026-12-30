@@ -57,6 +57,7 @@ export function Lines({
   onEnd?: (isInSight: boolean) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const drawn = useRef<OpenFile>(undefined);
   const [height, setHeight] = useState(400);
   const [, redraw] = useState(0);
   const settling = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -91,8 +92,12 @@ export function Lines({
   }, []);
   useLayoutEffect(() => {
     const box = ref.current!;
-    if (box.scrollTop !== top) box.scrollTop = top;
-    box.scrollLeft = file.left;
+    // Writing a scroll position, even the same one, ends the browser's own smooth scrolling.
+    if (drawn.current !== file || file.placed?.scroll !== file.scroll) {
+      drawn.current = file;
+      if (box.scrollTop !== top) box.scrollTop = top;
+      box.scrollLeft = file.left;
+    }
     const moved = box.clientHeight ? box.scrollTop - top : 0;
     file.scroll = scroll + moved;
     file.placed = { scroll: file.scroll, top: top + moved };
@@ -110,7 +115,7 @@ export function Lines({
       data-file-lines=""
       data-reading-area=""
       tabIndex={inDialog ? 0 : undefined}
-      className="min-h-0 flex-1 overflow-auto overscroll-contain"
+      className="-outline-offset-2 min-h-0 flex-1 overflow-auto overscroll-contain"
       onScroll={(event) => {
         const box = event.currentTarget;
         const before = file.placed ?? { scroll, top };

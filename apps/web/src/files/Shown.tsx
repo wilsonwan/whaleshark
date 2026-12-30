@@ -52,7 +52,7 @@ const Table = memo(function Table({ rows, inDialog }: { rows: string[][]; inDial
     <div
       data-reading-area=""
       tabIndex={inDialog ? 0 : undefined}
-      className="min-h-0 flex-1 overflow-auto overscroll-contain select-text"
+      className="-outline-offset-2 min-h-0 flex-1 overflow-auto overscroll-contain select-text"
     >
       <table className="w-full text-left whitespace-pre">
         <thead className="sticky top-0 z-10 bg-sheet">
@@ -111,7 +111,7 @@ export function Shown({
         data-quote-body={quotable ? file.path : undefined}
         data-reading-area=""
         tabIndex={inDialog ? 0 : undefined}
-        className="min-h-0 flex-1 overflow-auto p-2 select-text"
+        className="-outline-offset-2 min-h-0 flex-1 overflow-auto p-2 select-text"
       >
         <Markdown formulas text={text.replace(/^\uFEFF/, "")} />
       </div>

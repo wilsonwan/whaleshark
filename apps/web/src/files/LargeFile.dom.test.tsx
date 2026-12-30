@@ -661,6 +661,29 @@ test("a link is still shown when the bar becomes lower and the browser moves the
   expect(line(1300)!.getAttribute("aria-current")).toBe("location");
 });
 
+test("reading on leaves the browser's own scrolling alone", async () => {
+  await openLog();
+  let top = 0;
+  const write = vi.fn((value: number) => {
+    top = value;
+  });
+  Object.defineProperties(box(), {
+    clientHeight: { value: 400 },
+    scrollTop: { get: () => top, set: write },
+    scrollLeft: { get: () => 0, set: write },
+  });
+  for (const next of [120, 260, 400]) {
+    top = next;
+    await act(async () => {
+      fireEvent.scroll(box());
+      top = next + 30;
+    });
+  }
+  expect(write).not.toHaveBeenCalled();
+  act(() => openFile("build.log", 90));
+  expect(write).toHaveBeenCalled();
+});
+
 test("a link to a line beyond what the app holds says so", async () => {
   const { files } = await openLog();
   act(() => openFile("build.log", 5000));
