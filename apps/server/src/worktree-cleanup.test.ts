@@ -117,7 +117,8 @@ function setup(n = 1, enabled = false) {
       settleSession: async () => {},
       isSetup: () => false,
     },
-    setups: { running: () => false },
+    setups: { running: () => false, attempts: () => [] },
+    programsOf: () => [],
     sessionWorktrees: { starting: () => false, removeChecked: removed },
     worktrees: { check },
     checks: { merged, inspect: async (_row, check) => blocker(check) },
@@ -584,6 +585,38 @@ test("a finished setup terminal allows removal, a running setup or a lost termin
   ];
   const last = await cleanup.plan();
   expect((await batch(last.plan)).results).toMatchObject([{ outcome: "removed" }]);
+});
+
+test("a lost setup terminal holds the worktree until a later attempt succeeded", async () => {
+  const { cleanup, options } = setup();
+  options.terminals.isSetup = () => true;
+  options.terminals.list = () => [
+    { id: "lost", state: "lost" } as Result<"terminals.list">["terminals"][number],
+  ];
+  const held = async () => (await cleanup.plan()).skipped.map(({ message }) => message);
+  const first = { terminal: "lost", state: "failed" };
+  options.setups.attempts = () => [first];
+  expect(await held()).toEqual(["Close the session's lost terminal first."]);
+  options.setups.attempts = () => [first, { terminal: "next", state: "failed" }];
+  expect(await held()).toEqual(["Close the session's lost terminal first."]);
+  options.setups.attempts = () => [first, { terminal: "next", state: "succeeded" }];
+  expect(await held()).toEqual([]);
+  options.programsOf = (marks) => (marks.has("lost") ? [{ pid: 42, start: "1", group: 42 }] : []);
+  expect(await held()).toEqual([expect.stringMatching(/setup started still runs, process 42/)]);
+});
+
+test("a worktree that ran setup stays when the programs of the computer cannot be listed", async () => {
+  const { cleanup, options, batch, removed } = setup();
+  options.programsOf = () => {
+    throw new Error("no process list");
+  };
+  const { plan } = await cleanup.plan();
+  options.setups.attempts = () => [{ terminal: "done", state: "succeeded" }];
+  expect((await batch(plan)).results).toMatchObject([
+    { code: "session_busy", message: expect.stringMatching(/cannot check whether programs/) },
+  ]);
+  expect((await cleanup.plan()).skipped).toMatchObject([{ reason: "terminal" }]);
+  expect(removed).not.toHaveBeenCalled();
 });
 
 test("a different record, unattached worktree or changed idle threshold cannot authorize removal", async () => {

@@ -606,7 +606,7 @@ describe("cleaning up worktrees", () => {
       working: "Working or needs you",
       starting: "Starting",
       recent: "Used in the last hour",
-      terminal: "Open terminal",
+      terminal: "note\\n3",
       changes: "Uncommitted changes",
       operation: "Git operation in progress",
       locked: "Worktree locked",

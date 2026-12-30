@@ -17,11 +17,13 @@ import {
   type Skip,
 } from "./cleanup-check.ts";
 import { CleanupWindow, cleanupTimeout } from "./cleanup-window.ts";
+import { programsOf } from "./agent-programs.ts";
 import { MethodError } from "./method-error.ts";
 import type { PullRequests } from "./pull-requests.ts";
 import type { SessionStore } from "./session-store.ts";
 import type { Sessions } from "./sessions.ts";
 import { fingerprintKeptMs, type SessionWorktrees } from "./session-worktrees.ts";
+import { terminalVariable } from "./terminals/host-protocol.ts";
 import type { Terminals } from "./terminals/terminals.ts";
 import type { SessionClock } from "./timeline.ts";
 import type { WorktreeSetups } from "./worktree-setups.ts";
@@ -50,7 +52,8 @@ interface Options {
   >;
   sessions: Pick<Sessions, "read" | "pullRequest" | "addNotice">;
   terminals: Pick<Terminals, "settleSession" | "list" | "opening" | "isSetup">;
-  setups: Pick<WorktreeSetups, "running">;
+  setups: Pick<WorktreeSetups, "running" | "attempts">;
+  programsOf?: typeof programsOf;
   sessionWorktrees: Pick<SessionWorktrees, "starting" | "removeChecked">;
   worktrees: Pick<Worktrees, "check">;
   checks: Pick<CleanupChecks, "merged" | "inspect">;
@@ -68,6 +71,15 @@ const unchecked: Skip = {
 const terminal: Skip = {
   reason: "terminal",
   message: "The session has an open or opening terminal.",
+};
+const lostTerminal: Skip = {
+  reason: "terminal",
+  message: "Close the session's lost terminal first.",
+};
+const uncheckedPrograms: Skip = {
+  reason: "terminal",
+  message:
+    "Whaleshark cannot check whether programs from setup still run here. Remove this worktree from its session.",
 };
 const changed: Skip = { reason: "check_failed", message: "The worktree changed during the check." };
 
@@ -288,18 +300,37 @@ export class WorktreeCleanup {
     if (used !== record.lastUsed) return changed;
   }
 
-  #terminal(session: string) {
+  #held(record: Candidate): Skip | undefined {
     const { terminals, setups, store } = this.#options;
-    for (const id of store.worktreeUsers(session))
-      if (
-        terminals.opening(id) ||
-        setups.running(id) ||
-        terminals
-          .list({ session: id })
-          .some((terminal) => terminal.state !== "exited" || !terminals.isSetup(terminal.id))
-      )
-        return true;
-    return false;
+    const attempts = setups.attempts(record.id);
+    const lastSuccess = attempts.findLastIndex(({ state }) => state === "succeeded");
+    let lost = false;
+    for (const id of store.worktreeUsers(record.session)) {
+      if (terminals.opening(id) || setups.running(id)) return terminal;
+      for (const { id: open, state } of terminals.list({ session: id })) {
+        if (state === "lost")
+          lost ||= !attempts.slice(0, Math.max(0, lastSuccess)).some((a) => a.terminal === open);
+        else if (state === "running" || !terminals.isSetup(open)) return terminal;
+      }
+    }
+    return this.#setupProgram(attempts) ?? (lost ? lostTerminal : undefined);
+  }
+
+  #setupProgram(attempts: ReturnType<WorktreeSetups["attempts"]>): Skip | undefined {
+    const marks = new Set(attempts.flatMap(({ terminal }) => terminal ?? []));
+    if (marks.size === 0) return;
+    let program;
+    try {
+      [program] = (this.#options.programsOf ?? programsOf)(marks, terminalVariable);
+    } catch {
+      return uncheckedPrograms;
+    }
+    return (
+      program && {
+        reason: "terminal",
+        message: `A program that setup started still runs, process ${program.pid}. Stop it, then clean up again.`,
+      }
+    );
   }
 
   async #settleTerminals(session: string, window: CleanupWindow) {
@@ -311,7 +342,7 @@ export class WorktreeCleanup {
     const skip = this.#excluded(record);
     if (skip) return skip;
     await this.#settleTerminals(record.session, window);
-    return this.#excluded(record) ?? (this.#terminal(record.session) ? terminal : undefined);
+    return this.#excluded(record) ?? this.#held(record);
   }
 
   async #refresh(record: Candidate, window: CleanupWindow, plan: Plan) {
@@ -352,9 +383,8 @@ export class WorktreeCleanup {
   ): Promise<Decision> {
     const { clock, checks, worktrees } = this.#options;
     const { session, folder, branch } = record;
-    const skip = this.#excluded(record);
+    const skip = this.#excluded(record) ?? this.#held(record);
     if (skip) return { skip };
-    if (this.#terminal(session)) return { skip: terminal };
     const window = new CleanupWindow(clock, checkTimeLimitMs, outer.signal, outer.end);
     let check: WorktreeCheck;
     try {
@@ -366,9 +396,8 @@ export class WorktreeCleanup {
     const blocked = await outer.read(checks.inspect(record, check, outer));
     if (blocked) return { skip: blocked };
     if (match && check.branch.tip !== match.tip) return { skip: changed };
-    const late = this.#excluded(record);
+    const late = this.#excluded(record) ?? this.#held(record);
     if (late) return { skip: late };
-    if (this.#terminal(session)) return { skip: terminal };
     const branchKept =
       check.branch.tip !== null && (check.unpushed.count > 0 || check.unpushed.more);
     const item: Proposal = {
@@ -509,7 +538,7 @@ export class WorktreeCleanup {
     let enteredRemover = false;
     const ready = () => {
       window.check();
-      const skip = this.#excluded(record) ?? (this.#terminal(session) ? terminal : undefined);
+      const skip = this.#excluded(record) ?? this.#held(record);
       if (skip?.reason === "check_failed") return false;
       if (skip) throw new MethodError(errorCode.sessionBusy, skip.message);
       if (generation !== undefined && !this.#active(generation)) return false;

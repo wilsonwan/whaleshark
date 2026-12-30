@@ -207,6 +207,19 @@ export class WorktreeSetups {
     return this.#current(session)?.setup.state === "running";
   }
 
+  /** Every attempt in a worktree, oldest first. */
+  attempts(worktree: string): { terminal: string | null; state: string }[] {
+    return this.#options.db
+      .prepare(
+        "SELECT terminal, json_extract(snapshot, '$.state') AS state FROM worktree_setup_attempts WHERE worktree=? ORDER BY rowid",
+      )
+      .all(worktree)
+      .map(({ terminal, state }) => ({
+        terminal: terminal === null ? null : String(terminal),
+        state: String(state),
+      }));
+  }
+
   ran(terminal: string): boolean {
     return (
       this.#options.db
