@@ -522,6 +522,16 @@ class WidgetViewsTest {
     }
 
     @Test
+    fun turningOffDictationHidesOnlyTheSpeechAction() {
+        app.phone.dictationEnabled(false)
+        val view = sessionsWidget()
+        assertEquals(View.GONE, view.findViewById<View>(R.id.widget_talk).visibility)
+        assertEquals(NEW_SESSION, view.findViewById<View>(R.id.widget_new).tapped().action)
+        app.phone.dictationEnabled(true)
+        assertEquals(View.VISIBLE, sessionsWidget().findViewById<View>(R.id.widget_talk).visibility)
+    }
+
+    @Test
     fun theWidgetStartsASessionByTextOrByVoice() {
         val view = sessionsWidget()
         assertEquals("Nothing running", text(view, R.id.widget_empty))

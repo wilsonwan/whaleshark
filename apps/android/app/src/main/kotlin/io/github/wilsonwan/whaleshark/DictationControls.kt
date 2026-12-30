@@ -10,19 +10,25 @@ import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.retain.RetainedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.*
@@ -43,17 +49,53 @@ private const val MUTED_MIC = 0.38f
 /** After this long in which nothing changes, a forgotten conversation lets the screen turn off. */
 private val LONGEST_QUIET = 30.minutes
 
+internal fun Modifier.dictationKeys(owner: Dictated) = onPreviewKeyEvent { event ->
+    if (event.type != KeyEventType.KeyDown || owner.conversation != null)
+        return@onPreviewKeyEvent false
+    val key = event.nativeKeyEvent
+    when {
+        event.key == Key.Escape && owner.dictating -> {
+            if (key.repeatCount == 0) owner.machine.dictation.cancel(owner)
+            true
+        }
+        event.key == Key.D &&
+            key.isCtrlPressed &&
+            key.isShiftPressed &&
+            !key.isAltPressed &&
+            !key.isMetaPressed -> {
+            val press = owner.input.dictationShortcut ?: return@onPreviewKeyEvent false
+            if (key.repeatCount == 0) press()
+            true
+        }
+        event.key == Key.Z &&
+            (key.isCtrlPressed || key.isMetaPressed) &&
+            !key.isShiftPressed &&
+            !key.isAltPressed -> owner.input.undoInsertion()
+        else -> false
+    }
+}
+
 @Composable
-internal fun Dictate(owner: Dictated, connection: Connected, activate: (() -> Unit)? = null) {
+internal fun Dictate(
+    owner: Dictated,
+    connection: Connected,
+    activate: (() -> Unit)? = null,
+    focus: FocusRequester? = null,
+) {
     val context = LocalContext.current
+    val phone = LocalPhoneSettings.current
+    val controller = owner.machine.dictation
+    if (owner.conversation == null && (!phone.dictationEnabled || !controller.enabled)) return
+    val keyboard = LocalSoftwareKeyboardController.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val power =
         remember(context) { checkNotNull(context.getSystemService(PowerManager::class.java)) }
-    val controller = owner.machine.dictation
     val attempt = controller.current(owner)
     val access = key(owner) { rememberMicrophoneAccess() }
     val activity = LocalActivity.current as? MainActivity
-    fun covered() = (activity?.covers ?: 0) > 0 || owner.machine.visuals?.full?.reviewed == false
+    val depth = LocalSheetDepth.current
+    fun covered() =
+        (activity?.covers ?: 0) > depth || owner.machine.visuals?.full?.reviewed == false
     fun visible() =
         !covered() &&
             lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
@@ -86,12 +128,17 @@ internal fun Dictate(owner: Dictated, connection: Connected, activate: (() -> Un
     val label = if (owner.dictating) "Finish dictation" else "Dictate"
     val enabled =
         !access.asking &&
-            owner.canDictate &&
+            (owner.canDictate || (owner.dictating && !owner.reserved && !owner.sending)) &&
             (!controller.busy || owner.dictating) &&
             attempt?.finishing != true
     fun press() {
+        if (owner.conversation == null && (!phone.dictationEnabled || !controller.enabled)) return
         if (access.asking || !visible()) return
         activate?.invoke()
+        if (owner.conversation == null && !owner.dictating && focus != null) {
+            focus.requestFocus()
+            keyboard?.show()
+        }
         if (!owner.dictating && !access.given()) return
         controller.dropWish()
         controller.toggle(
@@ -109,10 +156,14 @@ internal fun Dictate(owner: Dictated, connection: Connected, activate: (() -> Un
     val wished = controller.wishes(owner) && listens && owner.place != null
     LaunchedEffect(wished) { if (wished && !owner.dictating) press() }
     val click by rememberUpdatedState { if (enabled) press() }
+    DisposableEffect(owner) {
+        owner.input.dictationShortcut = { click() }
+        onDispose { owner.input.dictationShortcut = null }
+    }
     Box(
         Modifier.sizeIn(minWidth = touchTarget, minHeight = touchTarget)
             .testTag("dictate")
-            .semantics {
+            .semantics(mergeDescendants = true) {
                 role = Role.Button
                 contentDescription = label
                 if (!enabled) disabled()
@@ -127,13 +178,13 @@ internal fun Dictate(owner: Dictated, connection: Connected, activate: (() -> Un
                     down.consume()
                     val starting = !owner.dictating
                     click()
-                    val up = waitForUpOrCancellation()
-                    up?.consume()
-                    if (
-                        starting &&
-                            (up == null || up.uptimeMillis - down.uptimeMillis >= 300) &&
-                            owner.dictating
-                    )
+                    // Starting can move the button away from under the finger.
+                    var last = down
+                    while (last.pressed) {
+                        last = awaitPointerEvent().changes.find { it.id == down.id } ?: break
+                        last.consume()
+                    }
+                    if (starting && last.uptimeMillis - down.uptimeMillis >= 300 && owner.dictating)
                         controller.stop(owner)
                 }
             },
@@ -145,7 +196,19 @@ internal fun Dictate(owner: Dictated, connection: Connected, activate: (() -> Un
             }
         else
             QuietDisc {
-                DictateIcon(if (owner.dictating) LineIcons.check else LineIcons.mic, enabled)
+                when {
+                    attempt?.finishing == true ->
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    owner.dictating ->
+                        Box(
+                            Modifier.size(15.dp)
+                                .background(
+                                    MaterialTheme.colorScheme.error,
+                                    RoundedCornerShape(3.dp),
+                                )
+                        )
+                    else -> DictateIcon(LineIcons.mic, enabled)
+                }
             }
     }
 }
@@ -284,16 +347,28 @@ internal fun RecordingLevel(owner: Dictated, modifier: Modifier = Modifier) {
     }
     val time = "${elapsed / 60}:${(elapsed % 60).toString().padStart(2, '0')}"
     Row(
-        modifier.testTag("dictation-status").clearAndSetSemantics {
-            contentDescription =
-                listOf(owner.listening(), time, attempt?.model.orEmpty())
-                    .filter { it.isNotEmpty() }
-                    .joinToString(" ")
-        },
+        modifier
+            .widthIn(max = 176.dp)
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape)
+            .padding(horizontal = 12.dp)
+            .testTag("dictation-status")
+            .clearAndSetSemantics {
+                contentDescription =
+                    listOf(owner.listening(), time, attempt?.model.orEmpty())
+                        .filter { it.isNotEmpty() }
+                        .joinToString(" ")
+            },
         Arrangement.spacedBy(10.dp),
         Alignment.CenterVertically,
     ) {
-        LevelBars(levels?.value.orEmpty(), Modifier.weight(1f).height(28.dp))
+        if (attempt?.finishing == true)
+            Text(
+                "Finishing…",
+                Modifier.weight(1f).heightIn(min = 28.dp).wrapContentHeight(),
+                maxLines = 1,
+                style = MaterialTheme.typography.labelLarge,
+            )
+        else LevelBars(levels?.value.orEmpty(), Modifier.weight(1f).height(28.dp))
         Text(
             time,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

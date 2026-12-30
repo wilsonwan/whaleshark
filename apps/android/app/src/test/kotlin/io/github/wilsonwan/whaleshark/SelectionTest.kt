@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark
 import android.content.ClipboardManager
 import android.content.Intent
 import androidx.activity.ComponentDialog
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -328,6 +329,72 @@ class SelectionTest : ConversationFixture() {
 
     private fun FakeMachine.sentText() =
         params("sessions.send").single().getValue("text").jsonPrimitive.content
+
+    @Test
+    fun quoteDictationCancelsBeforeTheSheetAndCloseWaitsForTheFinalWords() = runTest {
+        shadowOf(compose.activity.application)
+            .grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+        val fake = askAboutShipping {
+            drop()
+            features = listOf(QUOTE_PLACES, "dictation")
+            connect()
+        }
+        val mic = TestMicrophone()
+        sessions.microphone = mic
+        tag("message").performTextInput("Message")
+        tag("excerpt-0").performClick()
+        settle()
+        val field = tag("comment")
+        field.performTextInput("When")
+        field.pressDictate()
+        settle()
+        assertEquals(1, mic.starts)
+        fake.piece("tomorrow")
+        settle()
+        field.assertTextContains("When tomorrow").performKeyInput { pressKey(Key.Escape) }
+        settle()
+        field.assertTextContains("When")
+        assertEquals(1, mic.releases)
+        field.pressDictate()
+        settle()
+        tag("close-sheet").performClick()
+        settle()
+        field.assertExists()
+        fake.piece("exactly?")
+        fake.ended()
+        settle()
+        field.assertDoesNotExist()
+        tag("excerpt-0").assertTextEquals("When exactly? · Shipping")
+        tag("message").assertTextContains("Message")
+        assertTrue(fake.params("sessions.send").isEmpty())
+    }
+
+    @Test
+    fun theSheetOfAddedWordsClosesWhenNothingWasHeard() = runTest {
+        shadowOf(compose.activity.application)
+            .grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+        val fake = askAboutShipping {
+            drop()
+            features = listOf(QUOTE_PLACES, "dictation")
+            connect()
+        }
+        val mic = TestMicrophone()
+        sessions.microphone = mic
+        tag("excerpt-0").performClick()
+        settle()
+        val field = tag("comment")
+        field.performTextInput("When?")
+        field.pressDictate()
+        settle()
+        assertEquals(1, mic.starts)
+        tag("close-sheet").performClick()
+        settle()
+        field.assertExists()
+        fake.ended()
+        settle()
+        field.assertDoesNotExist()
+        tag("excerpt-0").assertTextEquals("When? · Shipping")
+    }
 
     @Test
     fun aCommentOnALabelIsAMessageByItself() = runTest {

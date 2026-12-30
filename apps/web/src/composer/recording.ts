@@ -1,8 +1,9 @@
 import { maxAudioBytes } from "@whaleshark/protocol";
 import { useEffect } from "react";
 import { begin } from "../update/current";
+import { readSavedSetting } from "../saved-settings";
 import type { Microphone } from "../dictation/microphone";
-import { microphoneIds, recordingsTurnedOn } from "../dictation";
+import { microphoneIds, onDictationDisabled, recordingsTurnedOn } from "../dictation";
 import { microphoneFailure } from "../dictation/record";
 import type { DictationSource } from "../dictation/source";
 import { sampleRateHz } from "../dictation/pcm";
@@ -11,7 +12,7 @@ import { type SessionSource, newKey, appFailures } from "../sessions";
 import { attachmentLimit, withUploadSlot } from "./attachments";
 import type { SpeechTarget } from "../dictation/place";
 import { activeRecording, dictate, micBusy } from "./dictate";
-import { boxInFront, draftInFrontIn, startInBox } from "./ongoing";
+import { boxInFront, boxInFrontLayer, draftInFrontIn, isComposing, startInBox } from "./ongoing";
 import { machineOf, type Chip, type Clip, type Draft } from "./drafts";
 
 export const recordingName = "Recording.wav";
@@ -101,7 +102,7 @@ export function recordClip(
   session: string,
 ) {
   const { taking, dictation, chips } = draft.read();
-  if (taking || micBusy(dictation)) return;
+  if (!readSavedSetting("dictation.enabled") || taking || micBusy(dictation)) return;
   const reason = attachmentLimit(chips, wavHeaderBytes + Int16Array.BYTES_PER_ELEMENT);
   if (reason) {
     draft.update({ dictation: { kind: "error", message: reason } });
@@ -115,7 +116,7 @@ export function recordClip(
   let count = 0;
   let release: (() => Promise<void>) | undefined;
   let sent: Chip | undefined;
-  const ongoing = startInBox({ draft, sessions, session, finish: () => stop() });
+  const ongoing = startInBox({ draft, sessions, session, finish: () => stop(), keep, cancel });
   let phase: "starting" | "recording" | "stopping" | "uploading" | "closed" = "starting";
   let sendAfter: (() => void) | undefined;
 
@@ -147,7 +148,7 @@ export function recordClip(
     if (count >= maxSamples) stop();
   }
 
-  async function uploadAndSend(send: () => void) {
+  async function uploadAndSend() {
     phase = "uploading";
     const before = draft.read().chips;
     const uploaded = attach(sessions, draft, samples);
@@ -155,8 +156,9 @@ export function recordClip(
     const arrived = await uploaded;
     if (phase !== "uploading") return;
     if (sent?.state !== "uploading") return close(ours() && "The recording was not sent.");
-    close(arrived ? undefined : "The recording was not uploaded, so nothing was sent.");
-    if (arrived) send();
+    const send = sendAfter;
+    close(arrived || !send ? undefined : "The recording was not uploaded, so nothing was sent.");
+    if (arrived) send?.();
   }
 
   function stop(send?: () => void) {
@@ -174,7 +176,7 @@ export function recordClip(
       .then(() => {
         if (phase !== "stopping") return;
         if (sendAfter) {
-          if (count) void uploadAndSend(sendAfter);
+          if (count) void uploadAndSend();
           else close(nothingRecorded);
           return;
         }
@@ -183,6 +185,17 @@ export function recordClip(
         if (ours()) draft.update({ dictation: undefined });
         void attach(sessions, draft, samples).finally(() => close());
       });
+  }
+
+  function keep() {
+    const bar = ours();
+    if (sendAfter && bar) {
+      sendAfter = undefined;
+      draft.update({
+        dictation: phase === "uploading" ? undefined : { ...bar, sending: false },
+      });
+    }
+    stop();
   }
 
   function cancel() {
@@ -271,7 +284,7 @@ export function stopRecording(draft: Draft, how: "finish" | "cancel") {
 /** Cancels what the microphone does for a box in front that `place` holds. False when it does nothing. */
 export function cancelRecordingIn(place: Element): boolean {
   const draft = draftInFrontIn(place);
-  if (!draft) return false;
+  if (!draft || isComposing(draft)) return false;
   stopRecording(draft, "cancel");
   return true;
 }
@@ -281,11 +294,24 @@ export function useEscapeToCancel(draft: Draft, active = true) {
   useEffect(() => {
     if (!active) return;
     const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented && boxInFront(draft))
-        stopRecording(draft, "cancel");
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        isComposing(draft) ||
+        !boxInFront(draft) ||
+        draftInFrontIn(document.body) !== draft ||
+        !micBusy(draft.read().dictation) ||
+        !boxInFrontLayer(draft)
+      )
+        return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      stopRecording(draft, "cancel");
     };
-    window.addEventListener("keydown", escape);
-    return () => window.removeEventListener("keydown", escape);
+    window.addEventListener("keydown", escape, true);
+    return () => window.removeEventListener("keydown", escape, true);
   }, [draft, active]);
 }
 
@@ -303,7 +329,13 @@ export async function turnIntoText(
   field: HTMLTextAreaElement,
   newSession?: { project: string | null; agent: string | null },
 ) {
-  const samples = await samplesOf(sessions, chip);
+  if (!readSavedSetting("dictation.enabled")) return;
+  let disabled = false;
+  const stop = onDictationDisabled(() => {
+    disabled = true;
+  });
+  const samples = await samplesOf(sessions, chip).finally(stop);
+  if (disabled) return;
   if (!samples) {
     draft.update({ failure: "The recording could not be read." });
     return;

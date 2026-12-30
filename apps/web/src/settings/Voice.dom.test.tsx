@@ -304,6 +304,22 @@ describe("Dictation page", () => {
   });
 
   describe("options kept by this app", () => {
+    test("turning dictation off hides recording and keeps the previous choices", async () => {
+      const { user, page } = await openPage();
+      const enable = () => within(page).getByRole("switch", { name: "Enable dictation" });
+      expect(enable().getAttribute("aria-checked")).toBe("true");
+      await user.click(action("Hold"));
+      const raw = { name: "Send the recording as raw audio" };
+      await user.click(screen.getByRole("switch", raw));
+      await user.click(enable());
+      expect(readSavedSetting("dictation.enabled")).toBe(false);
+      expect(screen.queryByRole("button", { name: "Try dictation" })).toBeNull();
+      expect(screen.queryByRole("switch", raw)).toBeNull();
+      await user.click(enable());
+      expect(pressed("Shortcut mode")).toBe("Hold");
+      expect(screen.getByRole("switch", raw).getAttribute("aria-checked")).toBe("true");
+    });
+
     test("the shortcut mode and sending raw audio are remembered after the page opens again", async () => {
       const { user } = await openPage();
       expect(screen.getByText("Ctrl+Shift+D").closest("kbd")).toBeTruthy();
@@ -341,7 +357,7 @@ describe("Dictation page", () => {
       unreadable: "Dictation could not be read. The app asks again shortly.",
     };
 
-    test("each reason dictation is unavailable shows its line and no controls", async () => {
+    test("each unavailable reason keeps the device switch and options without model controls", async () => {
       const { dictation } = mockDictation();
       dictation.setUnavailable("not-connected");
       const { page } = await openPage(dictation);
@@ -353,7 +369,7 @@ describe("Dictation page", () => {
           within(page)
             .getAllByRole("region")
             .map((region) => region.textContent),
-        ).toEqual([expect.stringMatching(/^Options/)]);
+        ).toEqual([expect.stringMatching(/^Enable dictation/), expect.stringMatching(/^Options/)]);
         expect(within(page).queryByRole("button", { name: /Download|Delete/ })).toBeNull();
       }
     });

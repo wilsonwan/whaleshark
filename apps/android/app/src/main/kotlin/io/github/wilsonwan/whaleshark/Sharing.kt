@@ -297,18 +297,22 @@ internal fun TakeShared(
     compose: (Machine) -> Unit,
 ) {
     for (shared in sharing.pending) key(shared) {
-        val saved = shared.files.firstOrNull()?.restoredFor
-        val id = saved ?: starting?.let { remember { it.entry.id } }
-        val machine = machines.firstOrNull { it.entry.id == id }
-        val form = machine?.sessions?.newSession
-        if (form != null && (saved == null || machine.state() is MachineState.Connected)) {
-            LaunchedEffect(form) {
-                if (shared !in sharing.pending) return@LaunchedEffect
-                if (!form.shown) form.open(machine.project.value)
-                compose(machine)
-            }
-            LaunchedEffect(form, form.pending, form.dictating, form.input.draft.text) {
-                if (shared in sharing.pending && form.take(shared)) sharing.taken(shared)
+        if (shared.speak && !LocalPhoneSettings.current.dictationEnabled)
+            LaunchedEffect(shared) { sharing.taken(shared) }
+        else {
+            val saved = shared.files.firstOrNull()?.restoredFor
+            val id = saved ?: starting?.let { remember { it.entry.id } }
+            val machine = machines.firstOrNull { it.entry.id == id }
+            val form = machine?.sessions?.newSession
+            if (form != null && (saved == null || machine.state() is MachineState.Connected)) {
+                LaunchedEffect(form) {
+                    if (shared !in sharing.pending) return@LaunchedEffect
+                    if (!form.shown) form.open(machine.project.value)
+                    compose(machine)
+                }
+                LaunchedEffect(form, form.pending, form.dictating, form.input.draft.text) {
+                    if (shared in sharing.pending && form.take(shared)) sharing.taken(shared)
+                }
             }
         }
     }

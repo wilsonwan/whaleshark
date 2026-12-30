@@ -26,6 +26,7 @@ describe("a value that is not allowed", () => {
     ["panels.duration", [-1, 401, 12.5, "190", null]],
     ["tools.width", [319, 500.5, Number.NaN, "500"]],
     ["dictation.computer", ["", 7, "a".repeat(513)]],
+    ["dictation.enabled", ["false", 0, null]],
     ["computers.hidden", ["1", ["not an id"], [7]]],
     ["sidebar.folderOrderMode", ["Manual", "active", false, null]],
     ["sidebar.folderOrder", ["a", [null], ["x".repeat(513)], Array.from({ length: 1025 }, String)]],
@@ -88,6 +89,13 @@ test("file links open in a dialog by default and the destination belongs to this
     expect(read(value)).toBeUndefined();
     expect(read(value) ?? initial).toBe("dialog");
   }
+});
+
+test("dictation starts enabled and can be switched off on just this device", () => {
+  const { belongs, initial, read } = savedSettings["dictation.enabled"];
+  expect(belongs).toBe("device");
+  expect(initial).toBe(true);
+  expect(read(false)).toBe(false);
 });
 
 test("how Ctrl+Q quits belongs to the device, and is to hold it at first", () => {

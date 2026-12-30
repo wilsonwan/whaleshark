@@ -68,6 +68,34 @@ const names = () =>
     .map((radio) => document.getElementById(radio.getAttribute("aria-labelledby")!)!.textContent);
 
 describe("the first dictation", () => {
+  test("a quick off and on cannot bring back a pending start", async () => {
+    const { start, tick } = await setup();
+    await click("Dictate");
+    await click("Download and start");
+    act(() => {
+      writeSavedSetting("dictation.enabled", false);
+      writeSavedSetting("dictation.enabled", true);
+    });
+    await tick(10);
+    gone();
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  test("turning dictation off withdraws an automatic start even when re-enabled before download ends", async () => {
+    const { start, tick } = await setup();
+    await click("Dictate");
+    await click("Download and start");
+    await tick();
+    act(() => writeSavedSetting("dictation.enabled", false));
+    gone();
+    expect(screen.queryByRole("button", { name: "Dictate" })).toBeNull();
+    act(() => writeSavedSetting("dictation.enabled", true));
+    await tick(9);
+    expect(start).not.toHaveBeenCalled();
+    await click("Dictate");
+    expect(start).toHaveBeenCalledOnce();
+  });
+
   test("one press gets the model that suits the person, shows how far it is and starts by itself", async () => {
     const { dictation, start, tick } = await setup({ recommended: "parakeet-tdt-v3" });
     const recommend = vi.spyOn(dictation, "recommend");

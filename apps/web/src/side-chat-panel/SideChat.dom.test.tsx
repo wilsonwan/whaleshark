@@ -492,6 +492,16 @@ async function queueDictatedQuestion() {
   return { source, user, ask, field, side, tick };
 }
 
+test("typing after Send reaches the same side chat with the final speech", async () => {
+  const { ask, field, tick } = await queueDictatedQuestion();
+  expect(field.readOnly).toBe(false);
+  fireEvent.change(field, { target: { value: "Line two." } });
+  expect(ask).not.toHaveBeenCalled();
+  await act(async () => tick());
+  expect(ask).toHaveBeenCalledOnce();
+  expect(ask.mock.calls[0]).toContain("Line two. Why?");
+});
+
 test("switching tool tabs leaves a queued dictated question in the box", async () => {
   const { user, ask, tick } = await queueDictatedQuestion();
   await user.click(screen.getByRole("button", { name: "Open a tab" }));

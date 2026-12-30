@@ -26,7 +26,7 @@ interface Capture {
   sound?: (pcm: Int16Array) => void;
   started: (model: string) => void;
   text: (piece: number, text: string, revised: boolean) => void;
-  preview: (committed: string, tentative: string) => void;
+  preview: (committed: string, tentative: string, piece: number) => void;
   transcribing: () => void;
   missing: (message: string) => void;
   notice: (text?: string) => void;
@@ -163,7 +163,8 @@ export function record(source: DictationSource, capture: Capture): Recording {
         noticeTimer = setTimeout(() => capture.notice(), 5000);
         break;
       case "dictation.preview":
-        if (remote?.liveText) capture.preview(event.data.committed, event.data.tentative);
+        if (remote?.liveText)
+          capture.preview(event.data.committed, event.data.tentative, event.data.piece);
         break;
       case "dictation.text":
       case "dictation.revised":

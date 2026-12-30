@@ -624,7 +624,7 @@ class ComposerTest : ConversationFixture() {
                         "Message",
                     )
                     WrittenAnswer(
-                        Draft("private answer"),
+                        androidx.compose.ui.text.input.TextFieldValue("private answer"),
                         "Your answer",
                         "answer",
                         "Which one?",

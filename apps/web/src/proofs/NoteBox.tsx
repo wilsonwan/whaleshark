@@ -1,6 +1,6 @@
 import { Trash2 } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
-import { DictatedField } from "../composer";
+import { activeRecording, DictatedField } from "../composer";
 import { IconButton } from "../ui/IconButton";
 import type { Note, Review } from "./reviews";
 
@@ -28,7 +28,12 @@ export function NoteBox({
       ref={box}
       className="flex items-end gap-1"
       onKeyDown={(event) => {
-        if (event.key !== "Escape" || event.nativeEvent.isComposing || note.words.read().dictation)
+        if (
+          event.key !== "Escape" ||
+          event.nativeEvent.isComposing ||
+          event.keyCode === 229 ||
+          activeRecording(note.words)
+        )
           return;
         event.stopPropagation();
         review.choose(undefined);
@@ -41,7 +46,7 @@ export function NoteBox({
           session={session}
           label={question}
           placeholder={question}
-          disabled={disabled}
+          disabled={disabled && !activeRecording(note.words)}
           onEnter={() => review.choose(undefined)}
           onOpen={ignore}
         />

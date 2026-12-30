@@ -6,9 +6,9 @@ overrides:
   vite: npm:@voidzero-dev/vite-plus-core@8.4.5000
   "@electron/asar@3.4.1": "4.3.4"
   "@electron/rebuild>node-gyp": "13.2.0"
-  "app-builder-lib>minimatch": "11.0.10"
+  "app-builder-lib>minimatch": "11.0.28"
   "app-builder-lib>tar": "8.2.2"
-  "@electron/universal>minimatch": "11.0.10"
+  "@electron/universal>minimatch": "11.0.28"
   "@electron/osx-sign>plist": "5.2.2"
   "@electron/universal>plist": "5.2.2"
   "app-builder-lib>plist": "5.2.2"

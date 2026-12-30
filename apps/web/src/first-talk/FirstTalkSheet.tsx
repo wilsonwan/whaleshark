@@ -1,16 +1,17 @@
 import { cloudKeySchema, type CloudProvider, type DictationModel } from "@whaleshark/protocol";
-import { useId, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import {
   dictationMessage,
   downloadPercent,
   formatSize,
+  onDictationDisabled,
   providerNames,
   type CloudSettings,
   DictationTerms,
   unavailableLines,
 } from "../dictation";
 import { inSentence } from "../machines";
-import { closeFirstTalk, focusAfterClose, openSettings, useOverlays } from "../shell";
+import { closeFirstTalk, focusAfterClose, getOverlays, openSettings, useOverlays } from "../shell";
 import { Button } from "../ui/Button";
 import { cardLook, ChoiceCard, ChoiceCards } from "../ui/ChoiceCard";
 import { Dialog } from "../ui/Dialog";
@@ -23,6 +24,13 @@ import { useFirstTalk, type Way } from "./use-first-talk";
 /** What a first press on dictation or voice opens while something for it is missing. */
 export function FirstTalkSheet() {
   const { firstTalk } = useOverlays();
+  useLayoutEffect(
+    () =>
+      onDictationDisabled(() => {
+        if (getOverlays().firstTalk?.kind === "dictation") closeFirstTalk();
+      }),
+    [],
+  );
   return firstTalk && <Sheet talk={firstTalk} />;
 }
 

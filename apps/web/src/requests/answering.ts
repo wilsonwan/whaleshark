@@ -1,5 +1,6 @@
-import { hideKeys } from "@whaleshark/protocol";
+import { hideKeys, maxWrittenLength } from "@whaleshark/protocol";
 import {
+  activeRecording,
   answerFiles,
   answerPlaces,
   savedAnswers,
@@ -260,11 +261,15 @@ export class Answering {
     if (this.#fields.length) return this.#fields;
     this.#questions = hideKeys(JSON.stringify(questions));
     this.#fields = questions.map((question, index) => {
-      const field = new Draft();
+      const field = new Draft(undefined, maxWrittenLength);
+      let displaced: readonly number[] | undefined;
       field.subscribe(() => {
-        const replaces =
-          !question.multiple && (field.read().text !== "" || field.read().chips.length > 0);
-        this.#choose(index, replaces ? [] : (this.#state.chosen[index] ?? []));
+        const { text, chips } = field.read();
+        const chosen = this.#state.chosen[index] ?? [];
+        const replaces = !question.multiple && (text !== "" || chips.length > 0);
+        if (!activeRecording(field)) displaced = undefined;
+        else if (replaces && chosen.length) displaced = chosen;
+        this.#choose(index, replaces ? [] : (displaced ?? chosen));
       });
       return field;
     });
@@ -274,7 +279,7 @@ export class Answering {
   /** What the agent should do instead. It is made once. */
   insteadField(): Draft {
     if (this.#instead) return this.#instead;
-    const field = new Draft();
+    const field = new Draft(undefined, maxWrittenLength);
     field.subscribe(() => {
       this.update({});
       this.#save();
@@ -286,6 +291,7 @@ export class Answering {
   choose(question: Question, index: number, options: readonly number[]) {
     const field = this.#fields[index]!;
     if (!question.multiple) {
+      stopRecording(field, "cancel");
       for (const chip of field.read().chips)
         if (chip.state === "uploading") chip.controller.abort();
       this.#restored = false;

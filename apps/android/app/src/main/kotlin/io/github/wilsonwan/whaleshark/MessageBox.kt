@@ -103,7 +103,7 @@ internal fun Notices(room: Dp, content: @Composable ColumnScope.() -> Unit) {
 /**
  * The [room] is the height of the pane the box stands in. An [open] box has its controls in a row
  * under the text, with [middle] between them, and a closed one is a single row. While the owner
- * dictates, the row holds the recording and the [actions]. A [prediction] takes the place of the
+ * dictates, the row holds the controls and the [actions]. A [prediction] takes the place of the
  * [placeholder], and [shortPlaceholder] is what is seen of that until the box has its full width.
  * The line of a [waiting] request stands above the text, with what else goes [above] it under that
  * line. A [textOnly] box offers no attachments. The sheet that names a folder on the computer
@@ -163,23 +163,26 @@ internal fun MessageBox(
                 FollowThreads(input)
                 SuggestionList(input, minOf(SUGGESTIONS_HEIGHT, room * PANE_SHARE))
                 DraftAttachments(input, input.draft, busy || recording)
-                QuoteSheets(input, !busy && !recording, enabled && !busy, focus)
+                QuoteSheets(owner, !busy && !recording, enabled && !busy, focus)
+                if (recording) RecordingLevel(owner, Modifier.align(Alignment.CenterHorizontally))
                 Layout({
                     DraftField(
                         input,
-                        Modifier.heightIn(max = minOf(limit, room * PANE_SHARE)).pointerInput(
-                            closing,
-                            focus,
-                        ) {
-                            if (closing)
-                                awaitEachGesture {
-                                    awaitFirstDown(false, PointerEventPass.Initial)
-                                    focus.requestFocus()
-                                }
-                        },
+                        Modifier.dictationKeys(owner)
+                            .heightIn(max = minOf(limit, room * PANE_SHARE))
+                            .pointerInput(
+                                closing,
+                                focus,
+                            ) {
+                                if (closing)
+                                    awaitEachGesture {
+                                        awaitFirstDown(false, PointerEventPass.Initial)
+                                        focus.requestFocus()
+                                    }
+                            },
                         enabled,
                         words,
-                        recording ||
+                        (recording && owner.conversation != null) ||
                             (launcher && busy) ||
                             (owner is ComposerState && owner.savingDraft),
                         focus,
@@ -212,8 +215,7 @@ internal fun MessageBox(
                         Arrangement.End,
                         Alignment.CenterVertically,
                     ) {
-                        if (recording) RecordingLevel(owner, Modifier.weight(1f))
-                        if (dictate != null) Dictate(owner, dictate, activate)
+                        if (dictate != null) Dictate(owner, dictate, activate, focus)
                         actions()
                     }
                 }) { (field, start, model, end), constraints ->

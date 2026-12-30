@@ -1,5 +1,5 @@
 import { submitOnReturn, useReturnStartsLine } from "./return-key";
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { useConversationSession } from "../conversation";
 import {
   ongoingSound,
@@ -14,13 +14,12 @@ import { addFiles } from "./attachments";
 import { IconButton } from "../ui/IconButton";
 import { type AgentCapabilities, useSource } from "../sessions";
 import { cx, disabledLook, fieldLook } from "../ui/classes";
-import { activeRecording, dictate, hearsMicrophone } from "./dictate";
+import { dictate, hearsMicrophone } from "./dictate";
 import { DictationBar } from "./DictationBar";
 import type { Draft } from "./drafts";
-import { DictationControls } from "./DictationControls";
+import { DictationControls, DictationLevel } from "./DictationControls";
 import { takesFiles } from "./drop-sign";
-import { LiveWords, useLiveWords } from "./LiveWords";
-import { useBox } from "./ongoing";
+import { isComposing, useBox } from "./ongoing";
 import { stopRecording, useEscapeToCancel } from "./recording";
 
 const typeLook = "px-3 py-1.75 text-ui";
@@ -38,6 +37,9 @@ export function DictatedField({
   placeholder,
   disabled,
   note,
+  fieldRef,
+  rows = 1,
+  onEscape,
   onEnter,
   onOpen,
 }: {
@@ -49,16 +51,20 @@ export function DictatedField({
   placeholder: string;
   disabled: boolean;
   note?: boolean;
+  fieldRef?: RefObject<HTMLTextAreaElement | null>;
+  rows?: number;
+  onEscape?: () => void;
   onEnter: () => void;
   /** Brings the field into view when it is folded away. */
-  onOpen: () => void;
+  onOpen?: () => void;
 }) {
   const startsLine = useReturnStartsLine();
   const state = useSyncExternalStore(draft.subscribe, draft.read);
   const { dictation, insertion } = state;
   const hears = hearsMicrophone(dictation);
   const unheard = useUnheard(ongoingSound, hears);
-  const field = useRef<HTMLTextAreaElement>(null);
+  const local = useRef<HTMLTextAreaElement>(null);
+  const field = fieldRef ?? local;
   const [focused, setFocused] = useState(false);
   const source = useSource();
   const chooser = useRef<HTMLInputElement>(null);
@@ -92,12 +98,26 @@ export function DictatedField({
       finish: () => stopRecording(draft, "finish"),
     });
   }, [draft, focused]);
-  useBox(draft, field, onOpen);
-  useEscapeToCancel(draft, focused);
+  useEscapeToCancel(draft);
+  const undo = useRef<typeof insertion>(undefined);
   useLayoutEffect(() => {
-    if (insertion) field.current?.setSelectionRange(insertion.caret, insertion.caret);
-  }, [insertion]);
-  const words = useLiveWords(field, state);
+    const editor = field.current;
+    const undone = undo.current;
+    undo.current = undefined;
+    if (!editor) return;
+    if (undone) {
+      editor.setSelectionRange(undone.start, undone.end);
+      editor.scrollTop = undone.scroll;
+    } else if (insertion) {
+      editor.setSelectionRange(
+        insertion.caret,
+        insertion.selectionEnd ?? insertion.caret,
+        insertion.direction,
+      );
+      editor.scrollTop = insertion.scroll;
+    }
+  }, [field, insertion]);
+  useBox(draft, field, onOpen);
 
   return (
     <div
@@ -131,6 +151,7 @@ export function DictatedField({
           {state.failure}
         </p>
       )}
+      <DictationLevel bar={dictation} />
       <div
         className={cx(
           "flex min-w-0 items-end gap-1 pr-0.5 outline-accent has-[textarea:focus-visible]:outline-2",
@@ -142,34 +163,53 @@ export function DictatedField({
           if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
         }}
       >
-        <div className="relative flex min-w-24 flex-1">
+        <div className="relative flex min-w-0 flex-1">
           <textarea
             ref={field}
-            rows={1}
+            rows={rows}
             aria-label={label}
             aria-describedby={describedBy}
             placeholder={placeholder}
-            value={words.value}
-            onScroll={words.onScroll}
+            value={state.text}
             onPaste={(event) => {
               if (!canAttach || !event.clipboardData.files.length) return;
               event.preventDefault();
               add(event.clipboardData.files);
             }}
             disabled={disabled}
-            readOnly={!!activeRecording(draft)}
             onChange={(event) => draft.update({ text: event.target.value })}
-            onKeyDown={(event) => submitOnReturn(event, !note && startsLine, onEnter)}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229 || isComposing(draft))
+                return;
+              if (onEscape && event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                onEscape();
+                return;
+              }
+              if (note && event.altKey) return;
+              if (
+                insertion &&
+                insertion.original !== state.text &&
+                !event.shiftKey &&
+                (event.ctrlKey || event.metaKey) &&
+                event.key.toLowerCase() === "z"
+              ) {
+                event.preventDefault();
+                undo.current = insertion;
+                draft.update({ text: insertion.original, spans: insertion.originalSpans });
+                return;
+              }
+              submitOnReturn(event, !note && startsLine, onEnter);
+            }}
             className={cx(
               "field-sizing-content max-h-40 min-w-0 flex-1 resize-none bg-transparent outline-none",
               typeLook,
-              words.live && "text-transparent",
               disabledLook,
             )}
           />
-          {words.live && <LiveWords live={words.live} mirror={words.mirror} className={typeLook} />}
         </div>
-        <div className="flex min-w-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           {canAttach && (
             <>
               <input

@@ -1,10 +1,80 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { createMockDictationSource } from "../test/app";
 import { expect, test, vi } from "vite-plus/test";
 import { writeSavedSetting } from "../saved-settings";
 import { connectedState } from "../test/server";
 import { startWithEdits } from "../test/git";
 import { commentsMessage, commentsOf, SessionComments } from "./comments";
 import { resetComments } from "./index";
+
+test("a line comment owns the shortcut, cancels in place and waits for speech on Add and Save", async () => {
+  let next: () => void;
+  const dictation = createMockDictationSource({
+    pieces: ["on mobile", "today"],
+    ticker: (run) => {
+      next = run;
+      return () => {};
+    },
+  });
+  const tick = () => act(async () => next());
+  const { user, show, send } = await startWithEdits("idle", dictation);
+  const { file, panel } = await show();
+  const editor = within(file);
+  const button = (name: string) => editor.getByRole("button", { name });
+  const field = () => editor.getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" });
+  const message = screen.getByRole<HTMLTextAreaElement>("textbox", { name: /^Message/ });
+  await user.type(message, "Main draft");
+  await user.click(button("Comment on line 1"));
+  await user.keyboard("Try");
+  await act(async () => {
+    fireEvent.keyDown(field(), { key: "D", code: "KeyD", ctrlKey: true, shiftKey: true });
+  });
+  await tick();
+  expect(field().value).toBe("Try on mobile");
+  await user.keyboard("{Escape}");
+  expect(field().value).toBe("Try");
+  await user.click(button("Dictate"));
+  await user.click(button("Add"));
+  expect(field().value).toBe("Try");
+  await tick();
+  await user.click(button("Change the comment: Try on mobile"));
+  await user.click(button("Dictate"));
+  await tick();
+  field().setSelectionRange(4, 13);
+  await user.paste("again");
+  await user.click(button("Save"));
+  await user.click(button("Save"));
+  await tick();
+  button("Change the comment: Try again today on mobile");
+  expect(within(panel).getByRole("button", { name: "Send 1 comment" })).toBeTruthy();
+  expect(send).not.toHaveBeenCalled();
+  expect(message.value).toBe("Main draft");
+});
+
+test("moving to another line waits for the final words on the previous line", async () => {
+  let tick = () => {};
+  const dictation = createMockDictationSource({
+    pieces: ["this line"],
+    ticker: (run) => {
+      tick = run;
+      return () => {};
+    },
+  });
+  const { user, show } = await startWithEdits("idle", dictation);
+  const { file } = await show();
+  const editor = within(file);
+  const button = (name: string) => editor.getByRole("button", { name });
+  const field = () => editor.getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" });
+  await user.click(button("Comment on line 1"));
+  await user.keyboard("Check");
+  await user.click(button("Dictate"));
+  await user.click(button("Comment on line 2"));
+  expect(field().value).toBe("Check");
+  await act(async () => tick());
+  button("Change the comment: Check this line");
+  expect(field().value).toBe("");
+  expect(document.activeElement).toBe(field());
+});
 
 test("line comments wait for the end when selected", async () => {
   writeSavedSetting("sessions.waitForEnd", true);

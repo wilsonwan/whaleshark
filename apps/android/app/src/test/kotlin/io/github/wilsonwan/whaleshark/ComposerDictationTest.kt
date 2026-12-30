@@ -7,6 +7,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.dictation.Microphone
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
@@ -390,10 +391,10 @@ class ComposerDictationTest {
     }
 
     @Test
-    fun previewsAndRevisionsStayOnTheOriginalSelectionAfterDone() = runTest {
+    fun previewsStaySeparateAndStableTextUsesTheLiveSelectionAfterStop() = runTest {
         with(Rig(this)) {
             open()
-            owner.input.change(TextFieldValue("hi xxthere", TextRange(3, 5)))
+            owner.input.change(TextFieldValue("hi there", TextRange(0, 2)))
             owner.draft =
                 Draft(
                     owner.draft.text,
@@ -401,7 +402,7 @@ class ComposerDictationTest {
                 )
             press()
             assertFalse(owner.canRecover)
-            owner.input.edit("ignored")
+            owner.input.change(TextFieldValue("hi xxthere", TextRange(3, 5)))
             preview("hello", "?")
             assertEquals("hello", active.preview?.committed)
             assertEquals("hi xxthere", owner.draft.text)
@@ -432,7 +433,308 @@ class ComposerDictationTest {
             assertTrue(sent.isEmpty())
             assertEquals("hi 🐋! two there", owner.draft.text)
             assertEquals("clean-up failed", owner.cleanUpFailure)
+            assertEquals("a", owner.draft.attachments.single().id)
             assertFalse(owner.dictating)
+        }
+    }
+
+    @Test
+    fun editsMoveTheNextPieceAndOnlyUntouchedSpeechIsRevised() = runTest {
+        with(Rig(this)) {
+            open()
+            val input = owner.input
+            input.change(TextFieldValue("Fix teh header", TextRange(4, 7)))
+            press()
+            input.change(TextFieldValue("Fix the header", TextRange(14)))
+            fake.piece("on mobile")
+            run()
+            assertEquals("Fix the header on mobile", owner.draft.text)
+            input.change(TextFieldValue("Fix the header on tablets", TextRange(7)))
+            fake.piece("new", 1)
+            run()
+            assertEquals("Fix the new header on tablets", owner.draft.text)
+            finishAndSend()
+            input.change(TextFieldValue("Please fix the new header on tablets", TextRange(36)))
+            fake.piece("on phones", revise = true)
+            fake.piece("better", 1, revise = true)
+            fake.piece("today", 2)
+            fake.piece("duplicate", 2)
+            run()
+            assertTrue(sent.isEmpty())
+            assertEquals("Please fix the better header on tablets today", owner.draft.text)
+            fake.ended()
+            run()
+            assertEquals(listOf("Please fix the better header on tablets today"), sentTexts())
+        }
+    }
+
+    @Test
+    fun cancelRestoresDisplacedWordsAndKeepsTheTypedCorrection() = runTest {
+        with(Rig(this)) {
+            open()
+            val input = owner.input
+            input.change(TextFieldValue("old title", TextRange(3, 0)))
+            press()
+            fake.piece("new")
+            run()
+            input.change(TextFieldValue("new title", TextRange(9)))
+            fake.piece("on moblie", 1)
+            run()
+            input.change(TextFieldValue("new title on mobile!", TextRange(20)))
+            preview("in", " portrait", 2)
+            finishAndSend()
+            controller.cancel(owner)
+            fake.piece("late", 2)
+            fake.ended()
+            run()
+            assertEquals("old title mobile!", owner.draft.text)
+            assertEquals(TextRange(17), input.value.selection)
+            assertFalse(owner.dictating)
+            assertTrue(sent.isEmpty())
+        }
+    }
+
+    private val asked = Excerpt(ExcerptKind.QUOTE, "Agent", "Shipping")
+
+    @Test
+    fun askingAboutWordsKeepsTheRecordingAndTheWordsAfterIt() = runTest {
+        for (stopped in listOf(false, true)) with(Rig(this)) {
+            open()
+            press()
+            fake.piece("Why")
+            run()
+            if (stopped) controller.stop(owner)
+            owner.ask(asked)
+            run()
+            assertTrue(owner.dictating)
+            fake.piece("so slow", 1)
+            fake.ended()
+            run()
+            assertEquals("Why so slow", owner.draft.text)
+            assertEquals(listOf(asked), owner.draft.excerpts)
+            assertNull(owner.failure)
+            machine.cancel()
+        }
+    }
+
+    @Test
+    fun askingInTheSideChatKeepsTheRecordingAndTheWordsAfterIt() = runTest {
+        for (stopped in listOf(false, true)) with(Rig(this)) {
+            open()
+            val side = machine.sideChat("s")
+            side.show(null)
+            controller.toggle(side, checkNotNull(machine.connection), mic) { true }
+            run()
+            fake.piece("Why")
+            run()
+            if (stopped) controller.stop(side)
+            side.ask(asked)
+            fake.piece("so slow", 1)
+            fake.ended()
+            run()
+            assertEquals("Why so slow", side.draft.text)
+            assertEquals(listOf(asked), side.draft.excerpts)
+            assertNull(side.failure)
+            machine.cancel()
+        }
+    }
+
+    @Test
+    fun sendWaitsForTheWordsAfterAskingAndCancelKeepsWhatWasAsked() = runTest {
+        for (cancel in listOf(false, true)) with(Rig(this)) {
+            open()
+            owner.input.edit("Look:")
+            press()
+            fake.piece("why")
+            run()
+            finishAndSend()
+            owner.ask(asked)
+            if (cancel) controller.cancel(owner)
+            fake.piece("so slow", 1)
+            fake.ended()
+            run()
+            if (cancel) {
+                assertTrue(sent.isEmpty())
+                assertEquals("Look:", owner.draft.text)
+                assertEquals(listOf(asked), owner.draft.excerpts)
+            } else assertTrue(sentTexts().single().endsWith("Look: why so slow"))
+            machine.cancel()
+        }
+    }
+
+    @Test
+    fun wordsFromElsewhereKeepTheRecording() = runTest {
+        for (from in listOf("suggest", "return", "comment")) with(Rig(this)) {
+            open()
+            press()
+            fake.piece("Why")
+            run()
+            val key = DraftKey("desk", "s")
+            when (from) {
+                "suggest" -> assertTrue(owner.suggest("In the folder"))
+                "return" -> machine.drafts.giveBack(key, Draft("In the folder"))
+                else -> assertNull(machine.drafts.saveExcerpt(key, asked))
+            }
+            fake.piece("so slow", 1)
+            fake.ended()
+            run()
+            assertEquals(
+                from,
+                if (from == "comment") "Why so slow" else "Why so slow\n\nIn the folder",
+                owner.draft.text,
+            )
+            assertNull(from, owner.failure)
+            machine.cancel()
+        }
+    }
+
+    @Test
+    fun undoDuringRecordingTakesBackOnePieceAndPreventsLateReplacement() = runTest {
+        with(Rig(this)) {
+            open()
+            val input = owner.input
+            input.change(TextFieldValue("Fix this", TextRange(4, 8)))
+            press()
+            fake.piece("that")
+            run()
+            assertEquals("Fix that", input.value.text)
+            assertTrue(input.undoInsertion())
+            assertEquals(TextRange(4, 8), input.value.selection)
+            fake.piece("wrong", revise = true)
+            run()
+            assertEquals("Fix this", input.value.text)
+            fake.piece("these", 1)
+            run()
+            assertEquals("Fix these", input.value.text)
+            controller.cancel(owner)
+            assertEquals("Fix this", input.value.text)
+            assertTrue(sent.isEmpty())
+        }
+    }
+
+    @Test
+    fun cancellationPreservesASelectionMadeAfterSpeech() = runTest {
+        with(Rig(this)) {
+            open()
+            val input = owner.input
+            input.change(TextFieldValue("Keep this sentence", TextRange(18)))
+            press()
+            fake.piece("here")
+            run()
+            input.change(input.value.copy(selection = TextRange(4, 0)))
+            fake.piece("now", revise = true)
+            run()
+            controller.cancel(owner)
+            assertEquals("Keep this sentence", input.value.text)
+            assertEquals(TextRange(4, 0), input.value.selection)
+        }
+    }
+
+    @Test
+    fun spokenTextAndDeliveryWaitForTheInputMethodToCommit() = runTest {
+        with(Rig(this)) {
+            open()
+            val input = owner.input
+            press()
+            input.change(TextFieldValue("na", TextRange(2), TextRange(0, 2)))
+            finishAndSend()
+            fake.piece("here")
+            fake.piece("now", revise = true)
+            fake.ended()
+            run()
+            assertEquals("na", input.value.text)
+            assertEquals(TextRange(0, 2), input.value.composition)
+            assertTrue(sent.isEmpty())
+            input.change(TextFieldValue("名前", TextRange(2)))
+            run()
+            assertEquals(listOf("名前 now"), sentTexts())
+            assertFalse(owner.dictating)
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun aWordLeftComposingByTheKeyboardHoldsSpeechOnlyForAMoment() = runTest {
+        with(Rig(this)) {
+            open()
+            val input = owner.input
+            input.change(TextFieldValue("Fix", TextRange(3), TextRange(0, 3)))
+            press()
+            fake.piece("this")
+            run()
+            testScheduler.advanceTimeBy(900)
+            input.change(TextFieldValue("Fixe", TextRange(4), TextRange(0, 4)))
+            testScheduler.advanceTimeBy(900)
+            run()
+            assertEquals("Fixe", input.value.text)
+            testScheduler.advanceTimeBy(1_200)
+            run()
+            assertEquals("Fixe this", input.value.text)
+            assertNull(input.value.composition)
+            input.change(TextFieldValue("Fixe this now", TextRange(13), TextRange(10, 13)))
+            finishAndSend()
+            fake.ended()
+            run()
+            assertTrue(sent.isEmpty())
+            testScheduler.advanceTimeBy(1_000)
+            run()
+            assertEquals(listOf("Fixe this now"), sentTexts())
+        }
+    }
+
+    @Test
+    fun cancellingDuringCompositionWithdrawsDeliveryAndLeavesTheComposingText() = runTest {
+        with(Rig(this)) {
+            open()
+            press()
+            fake.piece("remove")
+            run()
+            val input = owner.input
+            input.change(TextFieldValue("remove 中", TextRange(8), TextRange(7, 8)))
+            finishAndSend()
+            fake.piece("ignored", 1)
+            fake.ended()
+            run()
+            controller.cancel(owner)
+            assertEquals(TextRange(7, 8), input.value.composition)
+            input.change(TextFieldValue("remove 中文", TextRange(9)))
+            run()
+            assertEquals(" 中文", owner.draft.text)
+            assertTrue(sent.isEmpty())
+            assertFalse(owner.dictating)
+        }
+    }
+
+    @Test
+    fun disablingDictationDropsWidgetRequestsAndAnyPendingOrActiveStart() = runTest {
+        with(Rig(this)) {
+            open()
+            controller.wish(owner)
+            val pending = fake.hold("dictation.subscribe")
+            press()
+            assertTrue(owner.dictating)
+            controller.enable(false)
+            pending.complete(Unit)
+            controller.wish(owner)
+            press()
+            assertFalse(controller.wishes(owner))
+            assertFalse(controller.busy)
+            assertEquals(0, mic.starts)
+            controller.enable(true)
+            owner.input.edit("keep")
+            press()
+            fake.piece("remove")
+            run()
+            assertEquals("keep remove", owner.draft.text)
+            finishAndSend()
+            controller.enable(false)
+            fake.piece("late", 1)
+            fake.ended()
+            run()
+            assertEquals("keep", owner.draft.text)
+            assertEquals(1, mic.releases)
+            assertFalse(controller.busy)
+            assertTrue(sent.isEmpty())
         }
     }
 
@@ -814,10 +1116,10 @@ class ComposerDictationTest {
                 beginDictation("p", "fake").params,
                 fake.params("dictation.begin").single(),
             )
-            form.edit("ignored")
+            form.input.change(TextFieldValue("fix  soon", TextRange(4)))
             fake.piece("the search")
             run()
-            assertEquals("fix the search now", form.draft.text)
+            assertEquals("fix the search soon", form.draft.text)
             val snapshot = fake.directory.snapshot.value
             fun choices() = form.choices(snapshot, snapshot.projectList(null))
             form.start(connection, choices())
@@ -830,7 +1132,10 @@ class ComposerDictationTest {
             assertFalse(form.dictating)
             form.start(connection, choices())
             run()
-            assertEquals("fix the search now", sent.single().getValue("text").jsonPrimitive.content)
+            assertEquals(
+                "fix the search soon",
+                sent.single().getValue("text").jsonPrimitive.content,
+            )
         }
     }
 
@@ -951,6 +1256,28 @@ class ComposerDictationTest {
     }
 
     @Test
+    fun cancellingTheChangeOfASentMessageEndsItsDictationAtOnce() = runTest {
+        with(Rig(this)) {
+            open()
+            owner.draft = Draft("aside")
+            owner.editSent("u1", ItemContent.User("earlier"))
+            press()
+            fake.piece("today")
+            run()
+            assertTrue(owner.draft.text.contains("today"))
+            owner.cancelReplacing()
+            assertFalse(owner.dictating)
+            assertEquals(1, mic.releases)
+            assertNull(owner.replacing)
+            fake.piece("late", 1)
+            fake.ended("cancelled")
+            run()
+            assertEquals("aside", owner.draft.text)
+            assertNull(owner.failure)
+        }
+    }
+
+    @Test
     fun aDictatedSaveNeverSendsANewMessageAfterTheEditEnds() = runTest {
         for (late in listOf(false, true)) with(Rig(this)) {
             fake.features += QUEUE_EDITS
@@ -1015,7 +1342,7 @@ class ComposerDictationTest {
     }
 
     @Test
-    fun cancelAfterSendKeepsTheWordsAndSendsNothing() = runTest {
+    fun cancelAfterSendWithdrawsWordsButAnUnexpectedDisconnectKeepsThem() = runTest {
         for (drop in listOf(false, true)) with(Rig(this)) {
             open()
             press()
@@ -1027,7 +1354,7 @@ class ComposerDictationTest {
             if (!drop) fake.ended("cancelled")
             run()
             assertTrue(sent.isEmpty())
-            assertEquals("stay", owner.draft.text)
+            assertEquals(if (drop) "stay" else "", owner.draft.text)
             if (drop) assertEquals("Lost the connection to desk. Dictation stopped.", owner.failure)
             else assertNull(owner.failure)
         }
@@ -1098,6 +1425,61 @@ class ComposerDictationTest {
                 sendMessage("s", "also this", Delivery.STEER).params,
                 sent.single(),
             )
+        }
+    }
+
+    @Test
+    fun aFolderChosenWhileSpeakingIsWhereSendGoes() = runTest {
+        with(Rig(this)) {
+            open()
+            val form = machine.newSession
+            form.open(null)
+            fake.change(FakeMachine.project("elsewhere", path = "/elsewhere"))
+            run()
+            controller.toggle(form, checkNotNull(machine.connection), mic) { true }
+            run()
+            form.chooseProject("elsewhere")
+            var submitted = 0
+            controller.finishAndSend(form) {
+                submitted++
+                true
+            }
+            fake.piece("spoken")
+            fake.ended()
+            run()
+            assertEquals(1, submitted)
+            assertNull(form.failure)
+        }
+    }
+
+    @Test
+    fun changingTheNewSessionFolderWhileWritingWithdrawsTheStart() = runTest {
+        with(Rig(this)) {
+            open()
+            val form = machine.newSession
+            form.open(null)
+            run()
+            val connection = checkNotNull(machine.connection)
+            form.input.edit("Typed")
+            controller.toggle(form, connection, mic) { true }
+            run()
+            assertTrue(form.dictating)
+            var submitted = false
+            controller.finishAndSend(form) {
+                submitted = true
+                true
+            }
+            fake.change(FakeMachine.project("elsewhere", path = "/elsewhere"))
+            run()
+            form.chooseProject("elsewhere")
+            assertEquals("elsewhere", form.place?.project)
+            fake.piece("and spoken")
+            fake.ended()
+            run()
+            assertFalse(submitted)
+            assertFalse(form.dictating)
+            assertEquals("Typed and spoken", form.draft.text)
+            assertEquals("The message changed, so nothing was sent.", form.failure)
         }
     }
 

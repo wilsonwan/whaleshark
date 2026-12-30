@@ -214,7 +214,9 @@ internal class MachineSessions(
     fun endTalk(mission: String, directory: DirectorySnapshot) {
         for (controls in composers.values) {
             if (directory.missionOf(controls.id)?.mission != mission) continue
-            for (owner in listOfNotNull(controls, controls.request?.instead)) owner.conversation
+            val request = controls.request
+            for (owner in listOfNotNull(controls, request?.instead, request?.spokenAnswer)) owner
+                .conversation
                 ?.endWithWords() ?: dictation.keepWords(owner)
         }
     }

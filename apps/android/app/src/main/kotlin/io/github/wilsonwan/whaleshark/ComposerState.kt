@@ -139,7 +139,7 @@ internal class ComposerState(
                     .joinToString("\n\n"),
                 ProtocolLimits.MAX_MESSAGE_LENGTH,
             )
-        draft = proposed
+        input.put(proposed)
         return draft === proposed && proposed.attempted == null
     }
 
@@ -148,7 +148,7 @@ internal class ComposerState(
      */
     fun ask(excerpt: Excerpt) {
         if (reserved || sending) return
-        draft = draft.withExcerpts(draft.excerpts + excerpt)
+        input.put(draft.withExcerpts(draft.excerpts + excerpt))
         wantsFocus = true
     }
 
@@ -156,7 +156,7 @@ internal class ComposerState(
         MessageInput(
             machine,
             key,
-            { !reserved && !dictating && !savingDraft },
+            { !reserved && !(dictating && conversation != null) && !savingDraft },
             { session()?.agent },
             { place?.project },
             mission = { session()?.takeIf { it.ofProject && it.coordinates }?.mission?.id },
@@ -563,6 +563,12 @@ internal class ComposerState(
         machine.drafts.endEdit(key)
         input.moveCaret(draft.text.length)
         machine.unsent.send(id)
+    }
+
+    /** Ends the change of a sent message, with what is being dictated into it. */
+    fun cancelReplacing() {
+        if (conversation == null) machine.dictation.cancel(this)
+        stopEditing()
     }
 
     /** Puts a message that found no other place into the box, without touching a running edit. */

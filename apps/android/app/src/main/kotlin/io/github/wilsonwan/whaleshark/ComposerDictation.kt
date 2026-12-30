@@ -18,10 +18,13 @@ import kotlinx.coroutines.flow.update
 
 internal fun String.dictationMessage() = cutMessage(serverText(this).oneLine())
 
-internal data class DictationPlace(val project: String, val agent: String?)
+internal data class DictationPlace(val project: String, val agent: String?, val base: Base? = null)
 
 private const val LEVELS_PER_CHUNK = 4
 private const val MAX_LEVELS = 64
+
+/** Many keyboards leave the last word composing until a space, so a pause has to end it. */
+private val COMPOSING_PAUSE = 1.seconds
 
 private const val LOUD = 6000f
 
@@ -82,6 +85,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
     private var press = 0L
     private var settings by mutableStateOf<DictationState?>(null)
     private var waiting by mutableStateOf<Dictated?>(null)
+    private var preparingConversation = false
     private var reader by mutableStateOf<ReadAloudState?>(null)
 
     private var sheet by mutableStateOf<FirstTalk?>(null)
@@ -104,7 +108,37 @@ internal class ComposerDictation(private val machine: MachineSessions) {
 
     fun locked(owner: Dictated) = waiting === owner || current(owner) != null
 
+    fun owns(input: MessageInput) = waiting?.input === input || active?.owner?.input === input
+
     fun current(owner: Dictated) = active?.takeIf { it.owner === owner }
+
+    var enabled by mutableStateOf(true)
+        private set
+
+    fun enable(value: Boolean) {
+        enabled = value
+        if (value) return
+        dropWish()
+        if (firstTalk?.conversation == false) firstTalk = null
+        if (talkReady?.conversation == false) talkReady = null
+        if (!preparingConversation) endWait()
+        active?.takeUnless { it.talking }?.let { cancel(it.owner) }
+    }
+
+    private val added = { key: DraftKey, before: Draft ->
+        active?.takeIf { it.owner.input.writes(key) }?.edited(before, null) ?: Unit
+    }
+
+    init {
+        machine.drafts.onAdded[machine.machineId] = added
+    }
+
+    fun edited(input: MessageInput, before: Draft, cursor: Int?) {
+        active?.takeIf { it.owner.input === input }?.edited(before, cursor)
+    }
+
+    fun committed(input: MessageInput) =
+        active?.takeIf { it.owner.input === input }?.committed() == true
 
     private var onEnd: (() -> Unit)? = null
 
@@ -185,7 +219,15 @@ internal class ComposerDictation(private val machine: MachineSessions) {
             owner.failure = NOTHING_UNDERSTOOD
         }
         val attempt = current(owner) ?: return
-        if (onEnd == null) attempt.send = send
+        if (onEnd == null && attempt.send == null) attempt.sendTo(owner.place, send)
+        attempt.recording.stop()
+    }
+
+    /** Ends the dictation and calls [close] then, also when nothing was heard. */
+    fun finishAndClose(owner: Dictated, close: () -> Unit) {
+        if (waiting === owner) endWait()
+        val attempt = current(owner) ?: return close()
+        if (onEnd == null && attempt.send == null) attempt.close = close
         attempt.recording.stop()
     }
 
@@ -197,7 +239,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
     private var wished by mutableStateOf<Wish?>(null)
 
     fun wish(owner: Dictated) {
-        wished = Wish(owner, owner.draft.text)
+        if (enabled) wished = Wish(owner, owner.draft.text)
     }
 
     /** False too once the person typed instead or a long time passed. */
@@ -222,15 +264,12 @@ internal class ComposerDictation(private val machine: MachineSessions) {
     fun shutdown() {
         endWait()
         active?.let { cancel(it.owner) }
+        machine.drafts.onAdded.remove(machine.machineId, added)
     }
 
     fun cancel(owner: Dictated) {
         if (waiting === owner) endWait()
-        current(owner)?.let {
-            it.send = null
-            it.preview = null
-            it.recording.cancel()
-        }
+        current(owner)?.cancel()
     }
 
     private fun update(state: DictationState) {
@@ -360,12 +399,13 @@ internal class ComposerDictation(private val machine: MachineSessions) {
         return on
     }
 
-    private fun takePress(owner: Dictated): Long {
+    private fun takePress(owner: Dictated, conversation: Boolean = false): Long {
         missing = null
         owner.failure = null
         firstTalk = null
         talkReady = null
         unready = null
+        preparingConversation = conversation
         waiting = owner
         owner.input.dismiss()
         owner.input.invalidatePicker()
@@ -386,7 +426,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
     ) {
         if (connection !== machine.connection || busy || !eligible(owner, connection))
             return own.close()
-        val token = takePress(owner)
+        val token = takePress(owner, conversation = true)
         machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             var speaks: Speaker? = null
             var begun = false
@@ -447,6 +487,8 @@ internal class ComposerDictation(private val machine: MachineSessions) {
         microphone: Microphone,
         visible: () -> Boolean,
     ) {
+        val talking = owner.conversation != null
+        if (!enabled && !talking) return
         if (connection !== machine.connection || !available(connection)) return
         if (locked(owner)) return stop(owner)
         if (busy || !eligible(owner, connection) || !visible()) return
@@ -454,7 +496,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
             owner.failure = CLOSING
             return
         }
-        val token = takePress(owner)
+        val token = takePress(owner, talking)
         machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val on = listenOn(owner, token) ?: return@launch
             if (!eligible(owner, connection) || !visible()) return@launch endWait()
@@ -545,11 +587,23 @@ internal class ComposerDictation(private val machine: MachineSessions) {
         engine: String?,
     ) {
         private var expected = owner.draft
+        val talking = owner.conversation != null
+        private var destination: DictationPlace? = null
         private val insertion =
             owner.input.value.selection.let { Insertion(expected.text, it.start, it.end) }
-        private val suffixLength = expected.text.length - insertion.right
+        private val pending = mutableListOf<DictationEvent.Recording>()
+        private var complete: (() -> Unit)? = null
+        private var pause: Job? = null
+        private var writingFailure: String? = null
+        private var withdrawn = false
+        private var original: Pair<Draft, TextRange>? = null
+        private var lastSelection: TextRange? = null
+        private var movedSelection = false
         val since = machine.clock.markNow()
         var send by mutableStateOf<(() -> Boolean)?>(null)
+
+        /** Closes what the words are written in, once they are. */
+        var close: (() -> Unit)? = null
         private var understood = false
         var finishing by mutableStateOf(false)
         var model by mutableStateOf(if (provider == "local") "" else "cloud.$provider")
@@ -607,8 +661,78 @@ internal class ComposerDictation(private val machine: MachineSessions) {
 
         fun valid() = owner.place != null && owner.draft === expected && !owner.reserved
 
+        fun edited(before: Draft, cursor: Int?) {
+            val next = owner.draft
+            if (before !== expected || (talking && next.text != before.text)) return
+            expected = next
+            if (next.text == before.text)
+                original = original?.let { (draft, range) ->
+                    draft.withChips(next.chips).withExcerpts(next.excerpts, joined = false) to range
+                }
+            else {
+                original = null
+                lastSelection = null
+                movedSelection = false
+                insertion.edit(expected.text, cursor)
+            }
+        }
+
+        fun cancel() {
+            send = null
+            close = null
+            preview = null
+            withdrawn = !talking && connection === target.connection && home === machine.connection
+            pending.clear()
+            recording.cancel()
+        }
+
+        fun sendTo(place: DictationPlace?, action: () -> Boolean) {
+            destination = place
+            send = action
+        }
+
+        private fun awaitCommit() {
+            if (pause?.isActive == true) return
+            pause =
+                machine.scope.launch {
+                    do {
+                        val seen = owner.input.value
+                        delay(COMPOSING_PAUSE)
+                    } while (owner.input.value != seen)
+                    if (active === this@Attempt) owner.input.finishComposing()
+                }
+        }
+
+        fun committed(): Boolean {
+            pause?.cancel()
+            pause = null
+            if (pending.isEmpty() && complete == null) return false
+            val events = pending.toList()
+            pending.clear()
+            for (event in events) if (active === this) receive(event)
+            val done = complete
+            complete = null
+            done?.invoke()
+            return true
+        }
+
+        private fun select() {
+            val range = owner.input.value.selection
+            if (lastSelection != null && lastSelection != range) movedSelection = true
+            insertion.select(range.start, range.end)
+            if (original == null) original = expected to range
+        }
+
         private fun receive(value: DictationEvent.Recording) {
+            if (withdrawn || writingFailure != null) return
             if (!valid()) return recording.cancel()
+            if (
+                (value is DictationEvent.Text || value is DictationEvent.Revised) &&
+                    owner.input.value.composition != null
+            ) {
+                pending.add(value)
+                return awaitCommit()
+            }
             when (value) {
                 is DictationEvent.Notice -> {
                     model = "local"
@@ -622,47 +746,89 @@ internal class ComposerDictation(private val machine: MachineSessions) {
                 is DictationEvent.Text -> {
                     if (value.piece < insertion.next) return
                     if (value.piece > insertion.next)
-                        return recording.cancel("A piece of dictation is missing.")
+                        return fail("A piece of dictation is missing.")
                     preview = null
-                    if (value.text.isNotBlank()) understood = true
-                    apply(insertion.insert(value.text))
+                    select()
+                    val edit = insertion.insert(value.text)
+                    if (insertion.wroteWords) {
+                        understood = true
+                        apply(edit)
+                    }
                 }
-                is DictationEvent.Revised -> insertion.revise(value.piece, value.text)?.let(::apply)
+                is DictationEvent.Revised -> {
+                    select()
+                    insertion.revise(value.piece, value.text)?.let { apply(it) }
+                }
                 is DictationEvent.Ended -> Unit
             }
         }
 
-        private fun apply(edit: Insertion.Edit) {
-            val next = expected.edit(edit.text, ProtocolLimits.MAX_MESSAGE_LENGTH)
-            next.warning("Messages", ProtocolLimits.MAX_MESSAGE_LENGTH)?.let {
-                return recording.cancel(it)
-            }
-            owner.input.applyDictation(
-                next,
-                TextRange(insertion.left, expected.text.length - suffixLength),
+        private fun fail(message: String) {
+            writingFailure = message
+            recording.cancel(message)
+        }
+
+        private fun warning(draft: Draft) =
+            draft.warning(
+                if (owner.input.limit == ProtocolLimits.MAX_WRITTEN_LENGTH) "Answers"
+                else "Messages",
+                owner.input.limit,
             )
-            if (owner.draft !== next)
-                return recording.cancel("All draft slots are busy. Try again.")
-            expected = next
-            owner.input.moveCaret(edit.caret)
+
+        private fun apply(edit: Insertion.Edit, restoring: Boolean = false) {
+            val replaced = TextRange(insertion.left, insertion.right)
+            val saved = original?.takeIf { restoring && it.first.text == edit.text }
+            val limit = owner.input.limit
+            val next =
+                saved?.first
+                    ?: expected.edit(edit.text, limit, puttingBack = restoring, replaced = replaced)
+            if (!restoring && next.overfull)
+                return fail("This is too long with the words you added. Remove some of them.")
+            if (!restoring)
+                (warning(expected) ?: warning(next))?.let {
+                    return fail(it)
+                }
+            val selection =
+                saved?.second?.takeUnless { movedSelection } ?: TextRange(edit.caret, edit.end)
+            owner.input.applyDictation(next, replaced, selection, undoable = !restoring)
+            lastSelection = selection
+            if (owner.draft !== next && !(owner.draft.empty && next.empty))
+                return fail("All draft slots are busy. Try again.")
+            expected = owner.draft
         }
 
         private fun ended(message: String?, code: String?, end: DictationEvent.Ended?) {
-            active = null
-            val pending = preview
+            if (owner.input.value.composition != null && valid()) {
+                complete = { ended(message, code, end) }
+                return awaitCommit()
+            }
+            val last = preview
             preview = null
+            if (withdrawn && valid()) {
+                select()
+                val edit = insertion.cancel()
+                if (expected.text != edit.text) apply(edit, restoring = true)
+            }
+            active = null
             finishDeferred()
+            if (withdrawn) return
             end?.cleanUp?.failure?.let { owner.cleanUpFailure = it.dictationMessage() }
-            val problem = problem(message, code, end)
-            if (problem != null && pending != null && valid()) {
-                val words = (pending.committed + pending.tentative).trim()
-                if (words.isNotEmpty()) apply(insertion.insert(words))
+            val problem = writingFailure ?: problem(message, code, end) ?: warning(expected)
+            if (problem != null && writingFailure == null && last != null && valid()) {
+                val words = (last.committed + last.tentative).trim()
+                if (words.isNotEmpty()) {
+                    select()
+                    apply(insertion.insert(words))
+                }
             }
             val send = send
             when {
                 problem != null -> owner.failure = if (send == null) problem else unsent(problem)
+                close != null && firstTalk?.owner !== owner -> close?.invoke()
+                send == null && !understood && !talking && end?.reason == "finished" ->
+                    owner.failure = "No speech was recognised."
                 send == null || firstTalk?.owner === owner -> Unit
-                end?.reason != "finished" || !valid() ->
+                end?.reason != "finished" || !valid() || owner.place != destination ->
                     owner.failure = "The message changed, so nothing was sent."
                 !understood -> owner.failure = NOTHING_UNDERSTOOD
                 !send() -> owner.failure = owner.failure ?: "The message could not be sent."

@@ -2,6 +2,7 @@ import { useCommandShortcut } from "../commands";
 import { LoaderCircle, Mic, Square, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ongoingSound } from "../dictation";
+import { useSavedSetting } from "../saved-settings";
 import { cx } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
 import { SoundBars } from "../ui/SoundBars";
@@ -97,40 +98,61 @@ const stops = {
   recording: { label: "Stop recording", tooltip: "Stop and attach the recording" },
 } as const;
 
-/** What a dictation shows and offers in the row of its box: bars, time, Cancel and the microphone. */
+export function DictationLevel({
+  bar,
+  sendShowsWork = false,
+}: {
+  bar: Bar | undefined;
+  sendShowsWork?: boolean;
+}) {
+  const loading = useModelLoading(bar);
+  const active = running(bar);
+  if (!active) return null;
+  const preview = active.kind !== "recording" && active.preview;
+  return (
+    <div className="flex min-w-0 flex-col items-center gap-1 px-2 pt-1">
+      {preview && (
+        <div aria-hidden data-live-words className="max-w-full truncate text-small text-muted">
+          {preview.committed.replace(/\p{Cc}/gu, " ")}
+          <span className="text-subtle">{preview.tentative.replace(/\p{Cc}/gu, " ")}</span>
+        </div>
+      )}
+      <div className="flex h-7 max-w-full min-w-0 items-center justify-center gap-2 rounded-full bg-control px-3">
+        <Progress
+          bar={active}
+          loading={loading}
+          worksElsewhere={sendShowsWork && sendsWhenReady(active)}
+        />
+      </div>
+    </div>
+  );
+}
+
 export function DictationControls({
   bar,
   disabled,
   records = false,
-  sendShowsWork = false,
   onPress,
 }: {
   bar: Bar | undefined;
   disabled: boolean;
   /** Whether it records to send the sound as it is. */
   records?: boolean;
-  /** Whether the button that sends shows that it waits for the last words, so that this does not. */
-  sendShowsWork?: boolean;
   onPress: () => void;
 }) {
   const dictationShortcut = useCommandShortcut("session.dictate");
-  const loading = useModelLoading(bar);
+  const [enabled] = useSavedSetting("dictation.enabled");
+  if (!enabled) return null;
   const active = running(bar);
   const listening = hearsMicrophone(bar) ? bar.kind : undefined;
   return (
     <>
       {active && (
-        <Progress
-          bar={active}
-          loading={loading}
-          worksElsewhere={sendShowsWork && sendsWhenReady(active)}
-        />
-      )}
-      {active && (
         <IconButton
           label={active.kind === "recording" ? "Cancel recording" : "Cancel dictation"}
           shortcut="Esc"
           icon={<X />}
+          onMouseDown={(event) => event.preventDefault()}
           onClick={active.kind === "recording" ? active.cancel : active.recording.cancel}
         />
       )}
@@ -139,10 +161,11 @@ export function DictationControls({
         tooltip={listening && stops[listening].tooltip}
         shortcut={dictationShortcut}
         icon={listening ? <Square className="size-2.5! fill-current" /> : <Mic />}
-        disabled={disabled || sendsWhenReady(bar) || bar?.kind === "transcribing"}
+        disabled={(disabled && !listening) || sendsWhenReady(bar) || bar?.kind === "transcribing"}
         focusableWhenDisabled={sendsWhenReady(bar) || bar?.kind === "transcribing"}
         onClick={onPress}
-        className={listening && "bg-accent-soft! text-primary!"}
+        onMouseDown={(event) => event.preventDefault()}
+        className={listening && "bg-accent-soft! text-error!"}
       />
     </>
   );

@@ -15,7 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { setImmediate } from "node:timers/promises";
+import { setImmediate, setTimeout } from "node:timers/promises";
 import { zstdCompressSync } from "node:zlib";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { NativeHistory } from "./native.ts";
@@ -98,6 +98,14 @@ function start() {
 function restart() {
   reader.close();
   start();
+}
+/** What a folder search finds once nothing is being read any more, however long that takes. */
+async function scannedFolders() {
+  for (;;) {
+    const { rows, scanning } = await reader.snapshot("folders");
+    if (!scanning) return rows;
+    await setTimeout(20);
+  }
 }
 function pi(id: string, at = now - 1000, input = 9, responseId?: string) {
   return (
@@ -388,11 +396,7 @@ test("folder searches expire saved rows without saving answers found only by tho
   await reader.refresh();
   restart();
   appendFileSync(path, pi("folders-only", now + 1000));
-  await vi.waitFor(async () => {
-    const result = await reader.snapshot("folders");
-    expect(result.scanning).toBe(false);
-    expect(result.rows).toHaveLength(3);
-  });
+  expect(await scannedFolders()).toHaveLength(3);
   clock.mockReturnValue(now + 2 * day);
   expect((await reader.snapshot("folders")).rows).toHaveLength(2);
   expect(cacheContains("old-answer")).toBe(false);
@@ -776,18 +780,15 @@ test("folder searches resume after two million expired requests without saving t
       pi("second", now - 92 * day, 2),
   );
   await reader.snapshot("folders");
-  await vi.waitFor(async () => expect((await reader.snapshot("folders")).scanning).toBe(false));
+  await scannedFolders();
   for (let i = 0; i < 4; i++) {
     clearAccess();
     const before = statSync(path).size;
     appendFileSync(path, pi("fresh-" + i, now + i));
     clock.mockReturnValue(now + (i + 1) * 4000);
-    await vi.waitFor(async () => {
-      const result = await reader.snapshot("folders");
-      expect(result.scanning).toBe(false);
-      expect(result.rows).toHaveLength(i + 1);
-      expect(result.rows.at(-1)?.cwd).toBe("/reef");
-    });
+    const rows = await scannedFolders();
+    expect(rows).toHaveLength(i + 1);
+    expect(rows.at(-1)?.cwd).toBe("/reef");
     expect(access.reads).toEqual([{ path, start: before - 256 }]);
     expect(existsSync(cache)).toBe(false);
   }
@@ -795,7 +796,7 @@ test("folder searches resume after two million expired requests without saving t
   const before = statSync(path).size;
   appendFileSync(path, pi("first", now, 3));
   clock.mockReturnValue(now + 20_000);
-  await vi.waitFor(async () => expect((await reader.snapshot("folders")).scanning).toBe(false));
+  await scannedFolders();
   expect(access.reads).toEqual([{ path, start: before - 256 }]);
   expect(existsSync(cache)).toBe(false);
   answers.pi = true;
@@ -829,15 +830,11 @@ test("a folder search still orders an old correction tied by another file after 
     join(dirname(path), "z.jsonl"),
     '{"type":"session","id":"z","cwd":"/shoal"}\n' + pi("a", now, 3, "shared"),
   );
-  const folders = async () => {
-    const result = await reader.snapshot("folders");
-    expect(result.scanning).toBe(false);
-    return result.rows.map((row) => row.cwd);
-  };
-  expect(await vi.waitFor(folders)).toEqual(["/reef", "/shoal"]);
+  const folders = async () => (await scannedFolders()).map((row) => row.cwd);
+  expect(await folders()).toEqual(["/reef", "/shoal"]);
   appendFileSync(path, pi("a", now + 1, 4, "shared"));
   clock.mockReturnValue(now + 4000);
-  expect(await vi.waitFor(folders)).toEqual(["/shoal", "/reef"]);
+  expect(await folders()).toEqual(["/shoal", "/reef"]);
   expect(existsSync(cache)).toBe(false);
   clearAccess();
   const before = statSync(path).size;
@@ -849,7 +846,7 @@ test("a folder search still orders an old correction tied by another file after 
       pi("last", now + 2, 6),
   );
   clock.mockReturnValue(now + 8000);
-  expect(await vi.waitFor(folders)).toEqual(["/shoal", "/reef", "/reef", "/shoal"]);
+  expect(await folders()).toEqual(["/shoal", "/reef", "/reef", "/shoal"]);
   expect(access.reads).toEqual([{ path, start: before - 256 }]);
   await reader.refresh();
   restart();
@@ -868,7 +865,7 @@ test.each(["usage", "folders"] as const)(
         pi("current", now, 2),
     );
     if (first === "folders") {
-      await vi.waitFor(async () => expect((await reader.snapshot("folders")).scanning).toBe(false));
+      await scannedFolders();
       expect(existsSync(cache)).toBe(false);
     }
     await reader.refresh();

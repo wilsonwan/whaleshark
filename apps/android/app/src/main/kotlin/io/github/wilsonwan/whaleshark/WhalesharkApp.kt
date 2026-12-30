@@ -30,6 +30,7 @@ import io.github.wilsonwan.whaleshark.protocol.ListedComputer
 import io.github.wilsonwan.whaleshark.protocol.MachineIcon
 import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.protocol.ServerSettingName
+import io.github.wilsonwan.whaleshark.saved.Settings
 import io.github.wilsonwan.whaleshark.saved.SharedSettings
 import io.github.wilsonwan.whaleshark.sessions.ConnectionLink
 import io.github.wilsonwan.whaleshark.setup.MachineSetup
@@ -283,6 +284,7 @@ open class WhalesharkApp : Application() {
                     else shell.machines.value.orEmpty().forSpeech(wanted)?.sessions
                 }
                 sessions.dictationEngine = { voice.engine(shell.computer(connection.entry.id)) }
+                sessions.dictation.enable(phone.dictationEnabled)
                 sessions.movedSpeech = { voice.movedSpeech(it, sessions.name) }
             }
 
@@ -371,6 +373,14 @@ open class WhalesharkApp : Application() {
             hub.visibility(it)
         }
         machines.onNetworkChange = { scope.launch { hub.networkChanged() } }
+        shared.onChange { name ->
+            if (name == Settings.dictationEnabled.name) {
+                val enabled = shared[Settings.dictationEnabled]
+                if (!enabled) sharing.pending.removeAll { it.speak }
+                shell.machines.value.orEmpty().forEach { it.sessions?.dictation?.enable(enabled) }
+                widgets.draw()
+            }
+        }
         scope.launch {
             drafts.load()
             launch { drafts.keep() }

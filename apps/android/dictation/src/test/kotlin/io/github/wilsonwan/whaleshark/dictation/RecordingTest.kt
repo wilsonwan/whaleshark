@@ -309,6 +309,43 @@ class RecordingTest {
     }
 
     @Test
+    fun movingTheCursorAndEditingAnotherLineRebasesTheSpokenRange() {
+        val words = Insertion("Fix teh header\nNext", 4, 7)
+        words.edit("Fix the header\nNext", 7)
+        words.select(14, 14)
+        assertEquals("Fix the header on mobile\nNext", words.insert("on mobile").text)
+        words.edit("First\nFix the header on mobile\nNext", 6)
+        words.select(35, 31)
+        assertEquals(
+            Insertion.Edit("First\nFix the header on tablets\nNext", 36, 32),
+            words.revise(0, "on tablets"),
+        )
+        assertEquals("First\nFix the header on tablets\nCheck", words.insert("Check").text)
+        assertEquals("First\nFix the header\nNext", words.cancel().text)
+    }
+
+    @Test
+    fun wordsEditedByHandStayWhileTheRestOfThePieceCanBeWithdrawn() {
+        val words = Insertion("Keep", 4, 4)
+        words.insert("the moblie layout")
+        words.edit("Keep the mobile layout", 15)
+        words.select(22, 22)
+        assertNull(words.revise(0, "the phone layout"))
+        assertEquals("Keep the mobile layout!", words.insert("!").text)
+        assertEquals(Insertion.Edit("Keep mobile", 11), words.cancel())
+    }
+
+    @Test
+    fun identicalPastedWordsAreDistinguishedAtTheLiveCaret() {
+        val words = Insertion("", 0, 0)
+        words.insert("hello")
+        words.edit("hello hello", 6)
+        words.select(0, 5)
+        assertEquals(Insertion.Edit("hello world", 0, 5), words.revise(0, "world"))
+        assertEquals("hello ", words.cancel().text)
+    }
+
+    @Test
     fun caretAndSelectionNeverSplitASurrogatePair() {
         assertEquals(Insertion.Edit("🐋 hi", 5), Insertion("🐋", 1, 1).insert("hi"))
         for ((start, end) in listOf(1 to 3, 3 to 1)) assertEquals(

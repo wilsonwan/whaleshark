@@ -48,6 +48,7 @@ private val gripMargin = 14.dp
 private val middleWidth = 460.dp
 
 private val LocalSheetWindow = staticCompositionLocalOf { 0.dp }
+internal val LocalSheetDepth = staticCompositionLocalOf { 0 }
 
 /** Makes a sheet's content so high that the whole sheet takes this [part] of the window. */
 @Composable
@@ -158,7 +159,12 @@ internal fun Sheet(
                                 )
                             under()
                         }
-                        CompositionLocalProvider(LocalSheetWindow provides window) { content() }
+                        CompositionLocalProvider(
+                            LocalSheetWindow provides window,
+                            LocalSheetDepth provides LocalSheetDepth.current + 1,
+                        ) {
+                            content()
+                        }
                     }
                 }
             }

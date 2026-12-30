@@ -14,7 +14,7 @@ import { KeyHint } from "../ui/KeyHint";
 import { Comment, sendBox, type Asked } from "./comment";
 import { DictatedField } from "./DictatedField";
 import { finishBeforeSend, micBusy, waitForComment } from "./dictate";
-import { focusBox } from "./ongoing";
+import { focusBox, isComposing } from "./ongoing";
 import { stopRecording } from "./recording";
 import { useModifiedReturn } from "./return-key";
 
@@ -149,7 +149,7 @@ export function QuoteComment({
     close();
   };
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.nativeEvent.isComposing || event.keyCode === 229 || isComposing(words)) return;
     const sends = event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.shiftKey;
     const escapes = event.key === "Escape";
     if (!sends && !escapes) return;

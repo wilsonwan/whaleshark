@@ -61,6 +61,16 @@ internal fun DictationPage(machine: Machine?, machines: List<Machine>, back: (()
     val able = computers.thatDictate(computers.map(states::get))
     Page("Dictation", back, Modifier.testTag("dictation-settings")) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+            val phone = LocalPhoneSettings.current
+            SwitchRow(
+                "Enable dictation",
+                "enable-dictation",
+                phone.dictationEnabled,
+                "Turn off to hide recording controls and disable dictation shortcuts on this device.",
+            ) {
+                phone.dictationEnabled(it)
+            }
+            if (!phone.dictationEnabled) return@Column
             val several = able.size > 1
             val session = machines.find { it.entry.id == sessionId }
             val speeches = able.associateWith { key(it.entry.id) { rememberSpeech(it) } }

@@ -150,12 +150,23 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
   the box. Press a prompt to put it into the box, where you can still change it. Under a message of
   your own, **Save as prompt** does the same. On the phone, press and hold the message for it. Your
   prompts are the same on all your devices.
-- Press **Dictate** to speak instead of type. The first time, you download a speech model. On the
-  desktop, bars in the message box move with your voice, and point at them to see which model listens
-  and where. Press the stop button to keep the words in the box, **Send** to send them as soon as they
-  are written, or Escape to cancel. If nothing is heard for some seconds, the message box says so.
-  On the phone, the check mark keeps the words, **Send** sends them and the cross cancels.
-  If dictation fails, the phone keeps the live text in the message box and sends nothing.
+- Press **Dictate** or Ctrl+Shift+D in the box you want to write in. You can speak in a new
+  session, a conversation, a side chat, a written answer, a proof note or a comment on a changed
+  line or a quote. On the desktop you can also dictate a note on a page you mark in the browser.
+  The first time, you may be asked to download a speech model.
+- Bars above the box move with your voice. You can still type, paste, undo or move the cursor.
+  The next words go at the cursor and replace any text you still have selected. The preview
+  stays separate until the words are ready. If you correct a word, clean-up keeps your correction.
+- Press the red square to stop and check the text. You can keep typing while the last words
+  arrive. **Send** waits for them and sends the whole message once. **Add** and **Save** also
+  wait when you press them in a comment. If nothing was heard or dictation fails, the box
+  explains what happened and nothing is sent.
+- Press **Cancel dictation** or Escape to stop and take back this recording, even after pressing
+  **Send**. Text you typed and corrections you made stay. Text replaced only by dictation comes
+  back. In a comment, this first Escape leaves the comment open.
+- To hide recording controls and disable the shortcut here, turn off **Enable dictation** in
+  **Settings → Dictation**. This cancels any dictation in progress on this device. Turn it on
+  again to use your previous choices. **Voice conversation** and **Read aloud** still work.
 - In your dictation word list, include punctuation in **Heard as** if the speech model writes it.
   For example, save `CPP` with `C++` under **Heard as** to turn `Use C++.` into `Use CPP.`
 - On the desktop you can open another page while you speak. A bar at the top shows that Whaleshark

@@ -21,7 +21,7 @@ import { plan, proposal } from "../test/cleanup";
 import { allSummary, directorySummary } from "../connection";
 import { getMemory, newMachine, remember, resetNewSession } from "../new-session/memory";
 import { chooseTarget, startNewSession } from "../new-session/start";
-import { keepTried } from "../composer";
+import { Draft, keepTried } from "../composer";
 import { currentView, getHistory, showView } from "../history/history";
 import { appFailures, ok, failed, missingMachine, openPlaceKey } from "../sessions";
 import { renderApp } from "../test/app";
@@ -504,18 +504,20 @@ test("a commit message survives disconnect and reconnect until the computer is r
 test("reconnecting checks a missing browser mark before discarding it", async () => {
   const { machines, local, remote, b, workspace } = await desktopApp();
   const { result: saved } = renderHook(() => useBrowserMark(key));
+  const comment = new Draft();
+  comment.update({ text: "Move up" });
   const place = { x: 0.5, y: 0.5 };
-  act(() =>
+  act(() => {
     saved.current.save({
       frame: "data:image/jpeg;base64,AAAA",
       address: "http://localhost:5173/",
       size: null,
       place,
       element: { ...place, width: 0.1, height: 0.1, role: "button", text: "Buy", selector: "#buy" },
-      comment: "Move up",
+      comment,
       adding: false,
-    }),
-  );
+    });
+  });
   act(() => machines.set([local, { ...remote, active: false }]));
   act(() => machines.set([local, remote]));
   await waitFor(() => expect(b.waiting()).toContain("directory.subscribe"));
@@ -523,7 +525,7 @@ test("reconnecting checks a missing browser mark before discarding it", async ()
     b.subscribed(1, { epoch: "e", seq: 2, reset: true, entities: [machineEntity("forge", 2)] }),
   );
   await machinesConnected(workspace.source, 2);
-  expect(saved.current.mark?.comment).toBe("Move up");
+  expect(saved.current.mark?.comment.read().text).toBe("Move up");
   expect(b.waiting()).toContain("sessions.get");
   await act(async () =>
     b.replyTo("sessions.get", result({ epoch: "e", sessions: [], missing: [raw] })),

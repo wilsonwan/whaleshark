@@ -60,7 +60,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         MessageInput(
             machine,
             key,
-            { pending == null && !dictating },
+            { pending == null && !(dictating && conversation != null) },
             { agentId },
             { place?.project },
             onEmpty = {
@@ -121,7 +121,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         get() =
             projectId
                 ?.takeIf { directory.project(it)?.archived == false }
-                ?.let { DictationPlace(it, agentId) }
+                ?.let { DictationPlace(it, agentId, worktree.base) }
 
     override var conversation by mutableStateOf<VoiceConversation?>(null)
 

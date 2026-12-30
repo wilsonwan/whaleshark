@@ -196,6 +196,17 @@ class ShortcutsShellTest : ShellFixture() {
     }
 
     @Test
+    fun aWidgetTapCannotRequestSpeechWhileDictationIsOff() = runTest {
+        val fake = openList()
+        compose.runOnIdle { app.phone.dictationEnabled(false) }
+        speak()
+        flush()
+        assertNull(app.sharing.waiting)
+        tag("start-composer").assertDoesNotExist()
+        assertTrue(fake.calls.none { it.method.startsWith("dictation.") })
+    }
+
+    @Test
     fun aSessionByVoiceListensAtOnceAndOnlyOnce() = runTest {
         shadowOf(app).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
         val fake = openList()

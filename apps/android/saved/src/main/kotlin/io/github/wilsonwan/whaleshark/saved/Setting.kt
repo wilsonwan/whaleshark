@@ -111,6 +111,7 @@ object Settings {
     val showSkillsInSlash = yesNo("composer.showSkillsInSlash", true)
     val openAtLastMessage = yesNo("sessions.openAtLastMessage", false)
     val returnKey = word("composer.returnKey", "send", "send", "newline")
+    val dictationEnabled = yesNo("dictation.enabled", true)
 
     val issueFilters = keptFilters("forge.issueFilters", ForgeTab.ISSUES)
     val pullRequestFilters = keptFilters("forge.pullRequestFilters", ForgeTab.PULLS)
@@ -335,6 +336,7 @@ object SettingNames {
             "forge.width",
             "automations.width",
             "keyboard.shortcuts",
+            Settings.dictationEnabled.name,
             "dictation.shortcut",
             "dictation.microphone",
             "readAloud.deviceVoice",

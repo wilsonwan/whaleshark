@@ -76,7 +76,7 @@ internal class NoteBox(
         MessageInput(
             machine,
             key,
-            { !sending && shown && !dictating },
+            { !sending && shown },
             { null },
             { place?.project },
         ) {
@@ -103,9 +103,8 @@ internal class NoteBox(
 
     val problem
         get() =
-            draft
-                .edit(draft.text, ProtocolLimits.MAX_MESSAGE_LENGTH)
-                .warning("Notes", ProtocolLimits.MAX_MESSAGE_LENGTH)
+            draft.warning("Notes", input.limit)
+                ?: draft.edit(draft.text, input.limit).warning("Notes", input.limit)
 
     /** Puts what is still spoken into the note first. */
     fun save() {
