@@ -373,7 +373,8 @@ internal fun Conversation(
     LaunchedEffect(store, machine.place, retryPlace, source, findingMessage) {
         val requested = machine.place?.takeIf { it.session == store.session }
         if (requested != null || source == null) opening = false
-        if (source == null) return@LaunchedEffect
+        if (source == null && (requested == null || !shownSnapshot.containsOwnMessage(requested)))
+            return@LaunchedEffect
         val place =
             requested ?: if (findingMessage) store.lastOwnMessage() else return@LaunchedEffect
         if (findingMessage && !opening) return@LaunchedEffect
@@ -388,9 +389,9 @@ internal fun Conversation(
         val through = store.snapshot.value.cursor
         showsEarlier = true
         withFrameNanos {}
-        var loaded = store.loadPlace(place.seq) { shownSnapshot }
+        var loaded = source == null || store.loadPlace(place.seq) { shownSnapshot }
         var index = shownRows.indexOf(place.item, place.seq)
-        while (loaded && index < 0 && shownSnapshot.older) {
+        while (source != null && loaded && index < 0 && shownSnapshot.older) {
             val first = shownSnapshot.pageBoundary ?: break
             loaded = store.loadPlace(first - 1) { shownSnapshot }
             index = shownRows.indexOf(place.item, place.seq)
@@ -437,8 +438,8 @@ internal fun Conversation(
             if (place.mark) marked = place.item
         }
         opening = false
-        if (requested != null && machine.place === requested && machine.link.state.value === source)
-            machine.place = null
+        val now = machine.link.state.value as? Connected
+        if (requested != null && machine.place === requested && now === source) machine.place = null
     }
     LaunchedEffect(store, list, machine) {
         snapshotFlow {

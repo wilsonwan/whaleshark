@@ -13,6 +13,7 @@ import {
   answerAttachmentsFeature,
   grownItemsFeature,
   quickRepliesFeature,
+  restartAgentFeature,
   usageChoiceFeature,
   quickReplyDefault,
   maxFilePageBytes,
@@ -1511,7 +1512,8 @@ function serverHandlers(
   projects.load();
   shared.start();
   projectVariables.prune();
-  sessions.load();
+  const awayStore = new AwayStore(parts.db);
+  sessions.load(awayStore.startersWithWorkingChildren());
   const guest = (id: string) => guests?.hearsGuests(id) ?? false;
   const choose: MovePackingOptions["choose"] = async (wanted, refreshed) => {
     try {
@@ -1689,7 +1691,7 @@ function serverHandlers(
     }),
   );
   const work: LinkedWork = {
-    store: new AwayStore(parts.db),
+    store: awayStore,
     conversation: toolConversation,
     sessions: () => sessions,
     toolSessions: () => sessions,
@@ -2052,6 +2054,11 @@ function serverHandlers(
     "sessions.switchAgent": (params) => {
       refuseTurnedOff(params.agent);
       return sessions.switchAgent(params, checks);
+    },
+    "sessions.restartAgent": (params, call) => {
+      if (!call.features?.includes(restartAgentFeature))
+        throw new MethodError(errorCode.unsupported, "This connection cannot restart an agent.");
+      return sessions.restartIdleAgent(params);
     },
     "sessions.setMode": (params) => {
       missions.checkMode(params);

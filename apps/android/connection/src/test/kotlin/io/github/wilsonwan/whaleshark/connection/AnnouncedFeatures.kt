@@ -52,6 +52,7 @@ internal val announcedFeatures =
         "mcp-edits",
         "mcp-command-startup",
         "start-anew",
+        "restart-agent",
         "computer-use",
         "agent-updates",
         "custom-acp",

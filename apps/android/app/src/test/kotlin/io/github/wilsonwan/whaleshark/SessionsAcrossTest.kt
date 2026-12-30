@@ -4,6 +4,7 @@ import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.hub.SessionAt
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.MachineIcon
+import io.github.wilsonwan.whaleshark.protocol.RESTART_AGENT
 import io.github.wilsonwan.whaleshark.protocol.SessionState.*
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import kotlinx.coroutines.test.TestScope
@@ -275,6 +276,7 @@ class SessionsAcrossListTest : ComputersFixture() {
     private suspend fun TestScope.open(
         kiln: List<JsonObject> = emptyList(),
         lamp: List<JsonObject> = emptyList(),
+        prepare: FakeMachine.() -> Unit = {},
     ): Map<String, FakeMachine> {
         val fakes =
             computers(
@@ -292,6 +294,7 @@ class SessionsAcrossListTest : ComputersFixture() {
                             put("startedBy", "away-from:$KILN:top")
                         },
                     ) + lamp,
+                prepare = prepare,
             )
         compose.waitUntil(10000) {
             testScheduler.runCurrent()
@@ -299,6 +302,117 @@ class SessionsAcrossListTest : ComputersFixture() {
         }
         settle()
         return fakes
+    }
+
+    private suspend fun TestScope.openRestartMenu(): Map<String, FakeMachine> {
+        val fakes = open { features += RESTART_AGENT }
+        tap("session-top")
+        loaded("message")
+        press("menu-Fix the build")
+        tag("menu-restart-agent").assertIsEnabled()
+        return fakes
+    }
+
+    private fun workingAway(starter: String) =
+        session("away", "Try it on Lamp") {
+            put("startedBy", "away-from:$starter:top")
+            put("state", "working")
+        }
+
+    private fun remoteRun() =
+        example(81).changed {
+            put("seq", 1)
+            put("rev", 1)
+            putJsonObject("on") {
+                put("computer", LAMP)
+                put("name", "Lamp")
+                put("session", "away")
+            }
+        }
+
+    @Test
+    fun restartWaitsForARemoteSubagentOutsideTheLoadedPage() = runTest {
+        val fakes = open { features += RESTART_AGENT }
+        val kiln = fakes.getValue("Kiln")
+        val lamp = fakes.getValue("Lamp")
+        val parent = session("top", "Fix the build")
+        lamp.change(workingAway(KILN))
+        val messages =
+            Array(60) { index ->
+                val seq = index + 2
+                buildJsonObject {
+                    put("kind", "user")
+                    put("id", "message-$seq")
+                    put("seq", seq)
+                    put("rev", seq)
+                    put("time", seq)
+                    put("text", "Message $seq")
+                }
+            }
+        kiln.publish("top", remoteRun(), *messages)
+        kiln.change(parent.sessionData { put("hasRunningSubagents", true) })
+        settle()
+        tap("session-top")
+        loaded("message")
+        val owner = shell.machines.value!!.single { it.serverId == KILN }.sessions!!
+        compose.waitUntil(10000) {
+            testScheduler.runCurrent()
+            owner.timeline.value?.snapshot?.value?.older == true
+        }
+        press("menu-Fix the build")
+        val page = owner.timeline.value!!.snapshot.value
+        assertTrue(page.older)
+        assertEquals(61L, page.items.last().seq)
+        assertTrue(page.subagents.isEmpty())
+        tag("menu-restart-agent")
+            .assertIsNotEnabled()
+            .assertTextContains("Wait for subagents to finish.")
+        lamp.drop()
+        settle()
+        tag("menu-restart-agent").assertIsNotEnabled()
+        kiln.change(parent)
+        settle()
+        tag("menu-restart-agent").assertIsEnabled()
+        assertTrue(kiln.params("sessions.restartAgent").isEmpty())
+    }
+
+    @Test
+    fun restartDoesNotWaitForAnIndependentSessionStartedOnAnotherComputer() = runTest {
+        val fakes = openRestartMenu()
+        fakes.getValue("Lamp").change(workingAway(KILN))
+        settle()
+        tag("menu-restart-agent").assertIsEnabled()
+    }
+
+    @Test
+    fun restartFollowsTheChildOnTheOtherComputerWhileTheMenuIsOpen() = runTest {
+        val fakes = openRestartMenu()
+        val lamp = fakes.getValue("Lamp")
+        val kiln = fakes.getValue("Kiln")
+        lamp.change(workingAway(ATTIC))
+        settle()
+        tag("menu-restart-agent").assertIsEnabled()
+        val run = remoteRun()
+        lamp.change(workingAway(KILN))
+        kiln.publish("top", run)
+        settle()
+        tag("menu-restart-agent")
+            .assertIsNotEnabled()
+            .assertTextContains("Wait for subagents to finish.")
+        lamp.drop()
+        settle()
+        tag("menu-restart-agent").assertIsNotEnabled()
+        kiln.publish(
+            "top",
+            run.changed {
+                put("rev", 2)
+                put("status", "done")
+                put("duration", 20)
+            },
+        )
+        settle()
+        tag("menu-restart-agent").assertIsEnabled()
+        assertTrue(kiln.params("sessions.restartAgent").isEmpty())
     }
 
     @Test

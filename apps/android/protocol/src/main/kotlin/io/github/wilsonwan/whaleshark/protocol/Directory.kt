@@ -136,6 +136,8 @@ sealed interface EntityData {
         val plan: List<PlanStep> = emptyList(),
         /** When its snooze last ended by the clock. Null otherwise, and from older servers. */
         val wokeAt: Long? = null,
+        val hasRunningSubagents: Boolean = false,
+        val unconfirmedCommands: Boolean = false,
     ) : EntityData {
         override val kind: String
             get() = "session"
@@ -682,6 +684,8 @@ internal fun readSession(data: Fields): EntityData.Session {
         kept = data.json["kept"] == JsonPrimitive(true),
         mission = data.nullable("mission", ::readSessionMission),
         background = readBackground(data),
+        hasRunningSubagents = data.json["hasRunningSubagents"] == JsonPrimitive(true),
+        unconfirmedCommands = data.json["unconfirmedCommands"] == JsonPrimitive(true),
         limitAction =
             data.nullable("limitWait") { value, path ->
                 val action = Fields(readObject(value, path), path).string("action")

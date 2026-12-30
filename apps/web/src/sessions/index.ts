@@ -93,6 +93,13 @@ export { machineSettingsError } from "./worktree-actions";
 export { putBack, type Removed, removedFrom } from "./queue-order";
 export { arrivedAt, showAnswer, openSessionAt, useShownPlace } from "./shown-place";
 export { HeaderTitle } from "./HeaderTitle";
+export {
+  restartAction,
+  restartAgent,
+  SessionFeedback,
+  useAgentRestarts,
+  useRemoteSubagent,
+} from "./SessionFeedback";
 export { TitleField } from "./TitleField";
 export { useNameWriter } from "./name-writer";
 export { forwarding } from "./forwarding";

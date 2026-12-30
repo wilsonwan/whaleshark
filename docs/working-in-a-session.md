@@ -11,6 +11,10 @@ When the work moves on, choose **Suggest a new name** beside **Rename** in the s
 The usual writer names the session from the latest messages in one small request, and **Undo**
 puts the old name back.
 
+To use a session in a script, choose **Copy session ID** in its menu. You can also right-click
+its row on the desktop or press and hold the row on your phone. This copies just the ID, even if
+the session is archived or the computer is offline. Keep track of which computer it belongs to.
+
 ## Choose how sessions are named
 
 Open **Settings** → **Sessions** → **Titles and branch names**. In **Title instructions**,
@@ -210,13 +214,29 @@ or press **Hide steps** on the desktop to return to the shorter view.
   last message you sent at the top and the answer below it. This takes effect the next time
   you open a session on this phone. A search result, a link or a saved reading position takes
   you straight there. If the phone can’t find your message, it shows the latest reply.
+- Choose **Your messages** in the open session’s menu to find something you wrote. The newest
+  20 come first, even if you’re reading an earlier part of the conversation. Choose **Show earlier
+  messages** for another 20. Pick a message to go to it. On your phone, **Back** closes the list
+  and keeps your place.
 - On the desktop, answers and Markdown files show formulas like `\(x^2\)` or `$x^2$` in a line
   and `\[x^2\]` or `$$x^2$$` on their own. **Copy** keeps the formula as the agent wrote it.
 - Under the last part of an answer you find **Copy**. On the desktop, point at that part to see it.
 - Press **Copy table** to paste a table into a spreadsheet or a document, or as Markdown into a text
   box. On the phone, hold a word in the table and choose **Copy table** for Markdown.
 
-When the agent has finished, choose **Start the agent anew** in the session menu to start fresh
+## Restart the agent
+
+After installing a skill, choose **Restart agent** in the open session’s menu. On the desktop
+you can also press **Ctrl+K** and search for **Restart agent**. Wait for confirmation, then send
+your next message. The agent reads its settings again and continues the same conversation.
+Your draft and queued messages stay in place.
+
+You need a connection to the computer that runs the session. Answer open requests and wait for
+the agent, its subagents on any computer, background work and moves to finish. If the session
+or its project is archived, bring it back first. If the agent cannot resume the conversation,
+the server leaves it open and you can keep talking to it. Older servers leave this choice out.
+
+Choose **Start the agent anew** in the session menu to start fresh
 with the next message, including one in the queue. Earlier messages stay above a line, and the
 agent gets a summary only if you choose **Give it a summary**.
 

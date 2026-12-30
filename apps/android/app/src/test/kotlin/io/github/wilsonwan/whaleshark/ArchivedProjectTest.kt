@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.protocol.RESTART_AGENT
 import io.github.wilsonwan.whaleshark.protocol.START_ANEW
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.part
@@ -42,6 +43,7 @@ class ArchivedProjectTest : ProjectChatFixture() {
             others = mapOf("two" to listOf(ask(1, "Build the payment page"))),
         ) {
             features += START_ANEW
+            features += RESTART_AGENT
             missions(entity(null))
             change(
                 FakeMachine.session("helper").sessionData {
@@ -153,10 +155,15 @@ class ArchivedProjectTest : ProjectChatFixture() {
         openChat()
         go("menu-Session chat")
         tag("menu-anew").assertExists()
+        tag("menu-restart-agent").assertIsEnabled()
         dismissSheet()
         settle()
         listed(fake, now)
         go("menu-Session chat")
         gone("menu-anew")
+        tag("menu-restart-agent")
+            .assertIsNotEnabled()
+            .assertTextContains("Unarchive this project first.")
+        tag("menu-copy-session-id").assertIsEnabled()
     }
 }

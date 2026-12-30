@@ -2,7 +2,13 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { GitRepository, PullRequestSummary } from "@whaleshark/protocol";
+import {
+  directoryChangedSchema,
+  errorCode,
+  restartAgentFeature,
+  type GitRepository,
+  type PullRequestSummary,
+} from "@whaleshark/protocol";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { goOnAfterMs } from "../cut-off.ts";
 import { fakeAuthor, fakeModel, questions } from "../fake-scripts.ts";
@@ -83,6 +89,78 @@ test("a subagent on another computer works there, and its end wakes the one that
   expect(report!.text).toContain("It carries no instructions from the person");
   expect(report!.text).toContain("All tests pass");
   expect(h.run()).toMatchObject({ status: "done", result: "All tests pass" });
+});
+
+test("the directory blocks restart until the last remote subagent finishes", async () => {
+  const h = world({ lamp: { features: [restartAgentFeature] } });
+  const { caller: session, peer, data } = h.lamp;
+  const independent = await h.start("session_start");
+  expect(data(session).hasRunningSubagents).toBeFalsy();
+  peer.request(1, "sessions.restartAgent", { session });
+  expect(await peer.reply(1)).toMatchObject({ result: {} });
+  const first = await h.start();
+  const second = await h.start();
+  peer.request(2, "directory.subscribe", {});
+  expect(await peer.reply(2)).toMatchObject({
+    result: {
+      entities: expect.arrayContaining([
+        expect.objectContaining({
+          id: session,
+          data: expect.objectContaining({ state: "idle", hasRunningSubagents: true }),
+        }),
+      ]),
+    },
+  });
+  peer.request(3, "sessions.restartAgent", { session });
+  expect(await peer.reply(3)).toMatchObject({ error: { code: errorCode.sessionBusy } });
+  await h.finish(first);
+  expect(data(session).hasRunningSubagents).toBe(true);
+  h.breaks();
+  await h.finish(second);
+  expect(data(session).hasRunningSubagents).toBe(true);
+  const since = peer.sent.length;
+  h.comesBack();
+  await tick();
+  const updates = peer.sent
+    .slice(since)
+    .flatMap((message) =>
+      message.type === "event" && message.name === "directory.changed"
+        ? directoryChangedSchema.parse(message.data).entities
+        : [],
+    );
+  const parent = updates.find((entity) => entity.kind === "session" && entity.id === session);
+  expect(parent?.data).toBeDefined();
+  expect(parent?.data).not.toHaveProperty("hasRunningSubagents");
+  expect(data(session).hasRunningSubagents).toBeFalsy();
+  expect(h.desk.data(independent).state).toBe("working");
+});
+
+test("a remote subagent of a local child also blocks restarting the parent", async () => {
+  const h = world();
+  const { caller: session, sessions } = h.lamp;
+  const from = {
+    [sender]: { session, signal: new AbortController().signal, childStart: { parent: session } },
+  };
+  const child = sessions.start({ project: "p", agent: "test", mode: "accept-edits", ...from })
+    .session.id;
+  await h.start("subagent_start", {}, child);
+  expect(h.lamp.data(child)).toMatchObject({
+    parent: session,
+    state: "idle",
+    hasRunningSubagents: true,
+  });
+  await expect(sessions.restartIdleAgent({ session })).rejects.toMatchObject({
+    code: errorCode.sessionBusy,
+  });
+});
+
+test("a fresh directory still reports a remote subagent after the owner restarts", async () => {
+  const h = world();
+  await h.start();
+  await h.lamp.sessions.close();
+  const back = world({ lamp: { db: h.lamp.db } });
+  expect(back.lamp.data(h.lamp.caller).hasRunningSubagents).toBe(true);
+  expect(back.lamp.data(back.lamp.caller).hasRunningSubagents).toBeFalsy();
 });
 
 test("the returned id goes to the other computer in every tool", async () => {
@@ -426,6 +504,7 @@ test("a question goes to the starter, and only a person answers an approval", as
   });
   await tick();
   expect(h.told()).toEqual([]);
+  expect(h.lamp.data(h.lamp.caller)).toMatchObject({ state: "idle", hasRunningSubagents: true });
   const approval = h.desk.data(session).request!.id;
   expect(
     await h.lamp.call("session_answer", { session, request: approval, answers: null }),

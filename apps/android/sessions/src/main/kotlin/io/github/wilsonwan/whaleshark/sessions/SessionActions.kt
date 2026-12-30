@@ -28,6 +28,7 @@ import io.github.wilsonwan.whaleshark.protocol.QUEUE_ACTION_REVISIONS
 import io.github.wilsonwan.whaleshark.protocol.QUICK_REPLIES
 import io.github.wilsonwan.whaleshark.protocol.QUOTE_PLACES
 import io.github.wilsonwan.whaleshark.protocol.QuoteLink
+import io.github.wilsonwan.whaleshark.protocol.RESTART_AGENT
 import io.github.wilsonwan.whaleshark.protocol.ReportRange
 import io.github.wilsonwan.whaleshark.protocol.RequestDetails
 import io.github.wilsonwan.whaleshark.protocol.SESSION_SERVERS
@@ -90,6 +91,7 @@ import io.github.wilsonwan.whaleshark.protocol.removeFavorite as favoriteRemove
 import io.github.wilsonwan.whaleshark.protocol.removeProject as projectRemove
 import io.github.wilsonwan.whaleshark.protocol.removeTitleKey
 import io.github.wilsonwan.whaleshark.protocol.renameSession
+import io.github.wilsonwan.whaleshark.protocol.restartAgent as agentRestart
 import io.github.wilsonwan.whaleshark.protocol.restorePage
 import io.github.wilsonwan.whaleshark.protocol.restoreQueuedMessage
 import io.github.wilsonwan.whaleshark.protocol.searchConversations as searchCall
@@ -919,6 +921,11 @@ class SessionActions(
 
         suspend fun switchAgent(session: String, agent: String, giveSummary: Boolean? = null) =
             client.call(agentSwitch(session, agent, giveSummary), writeOn = connection)
+
+        suspend fun restartAgent(session: String) =
+            if (RESTART_AGENT in connection.features)
+                client.call(agentRestart(session), writeOn = connection)
+            else Failure("This server cannot restart the agent.", "unsupported")
 
         suspend fun addFavorite(favorite: FavoriteModel) =
             client.call(favoriteAdd(favorite), writeOn = connection)

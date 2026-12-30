@@ -255,6 +255,7 @@ object SessionMethods {
     val setModel = SessionMethod("sessions.setModel") { Unit }
     val compact = SessionMethod("sessions.compact") { Unit }
     val switchAgent = SessionMethod("sessions.switchAgent") { Unit }
+    val restartAgent = SessionMethod("sessions.restartAgent") { Unit }
     val gitInit = SessionMethod("git.init") { Unit }
     val gitStatus = SessionMethod("git.status", ::readGitStatus)
     val gitDiff = SessionMethod("git.diff", ::readGitDiff)
@@ -562,6 +563,7 @@ object SessionMethods {
                 stopBackground,
                 setMode,
                 switchAgent,
+                restartAgent,
                 gitInit,
                 gitStatus,
                 gitDiff,
@@ -972,6 +974,9 @@ private fun pageParams(session: String, page: String, version: Long?) = buildJso
     put("page", page)
     version?.let { put("version", it) }
 }
+
+fun restartAgent(session: String) =
+    SessionCall(SessionMethods.restartAgent, buildJsonObject { put("session", entityId(session)) })
 
 fun switchAgent(session: String, agent: String, giveSummary: Boolean? = null) =
     SessionCall(

@@ -38,6 +38,8 @@ import {
   lastVisit,
   openListed,
   ready,
+  restartAction,
+  restartAgent,
   rowAt,
   rowBeside,
   runningBelow,
@@ -130,6 +132,8 @@ export interface Command {
   shortcut?: string;
   normalShortcut?: string;
   available: () => boolean;
+  /** When temporarily unavailable, the reason to show in the palette. */
+  refusal?: () => string | undefined;
   run: () => void;
   press?: (event: KeyEventLike) => void;
   /** In place of `run` when Ctrl or Alt is held with its key and their release will be seen. */
@@ -682,6 +686,17 @@ const definitions: readonly Command[] = [
     title: "Switch agent…",
     available: agentPickerAvailable,
     run: openAgentPicker,
+  },
+  {
+    id: "session.restartAgent",
+    title: "Restart agent",
+    words: ["session", "reload", "skills"],
+    available: () => {
+      const action = restartAction(openedSession());
+      return !!action && !action.refusal;
+    },
+    refusal: () => restartAction(openedSession())?.refusal,
+    run: () => void restartAgent(openedSession()),
   },
   {
     id: "session.compact",

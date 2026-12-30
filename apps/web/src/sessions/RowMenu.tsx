@@ -5,6 +5,7 @@ import {
   Archive,
   ArchiveRestore,
   Clock,
+  Copy,
   FolderPlus,
   Info,
   Link,
@@ -36,6 +37,7 @@ import type { Outcome } from "./project-actions";
 import { useNameWriter } from "./name-writer";
 import { actAsRow } from "./open-actions";
 import { hasFeature } from "./ready";
+import { copySessionId } from "./SessionFeedback";
 import { ownerOf } from "./owner";
 import { families } from "./subagents";
 import { SnoozeItems } from "./SnoozeItems";
@@ -191,6 +193,9 @@ export function RowMenuItems({
           </MenuItem>
         )}
       <MenuSeparator />
+      <MenuItem icon={<Copy />} onClick={() => void copySessionId({ source, session })}>
+        Copy session ID
+      </MenuItem>
       {children}
       <ShareItem session={session} invoker={invoker} />
       {withoutFolder ? (

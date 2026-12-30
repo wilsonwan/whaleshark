@@ -135,6 +135,7 @@ export const moveToWorktreeResultSchema = z.object({
 });
 
 export const startAnewFeature = "start-anew";
+export const restartAgentFeature = "restart-agent";
 
 export const sessionsSwitchAgentParamsSchema = z.object({
   /** Present only to start the current agent anew. True includes the usual handover. */

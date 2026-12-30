@@ -20,6 +20,15 @@ const item = {
   leftOut: max,
 };
 
+test("restart takes just a session ID and returns no new session or turn", () => {
+  const { params, result } = methods["sessions.restartAgent"];
+  const session = "🐋".repeat(200);
+  expect(params.parse({ session })).toEqual({ session });
+  expect(result.parse({})).toEqual({});
+  for (const invalid of ["", undefined, session + "a"])
+    expect(params.safeParse({ session: invalid }).success).toBe(false);
+});
+
 test("switch params use session and agent limits and leave public message and steer limits unchanged", () => {
   const { params, result } = methods["sessions.switchAgent"];
   const valid = { session: "🐋".repeat(200), agent: to.id };

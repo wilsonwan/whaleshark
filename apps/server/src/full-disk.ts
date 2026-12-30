@@ -229,6 +229,7 @@ const bringing = [
   "sessions.reclaimMove",
   "sessions.suggestName",
   "sessions.rename",
+  "sessions.restartAgent",
   "sessions.send",
   "sessions.sendQueued",
   "sessions.start",

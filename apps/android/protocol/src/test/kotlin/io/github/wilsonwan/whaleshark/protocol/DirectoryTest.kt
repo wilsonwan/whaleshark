@@ -87,6 +87,25 @@ class DirectoryTest {
     }
 
     @Test
+    fun anIdleSessionCanReportWorkOutsideItsBackgroundList() {
+        val idle = readSession()
+        assertEquals(false, idle.hasRunningSubagents)
+        assertEquals(false, idle.unconfirmedCommands)
+        assertEquals(
+            idle.copy(hasRunningSubagents = true),
+            readSession(""","hasRunningSubagents":true,"unconfirmedCommands":false"""),
+        )
+        assertEquals(
+            idle.copy(unconfirmedCommands = true),
+            readSession(""","hasRunningSubagents":false,"unconfirmedCommands":true"""),
+        )
+        assertEquals(
+            idle.copy(hasRunningSubagents = true, unconfirmedCommands = true),
+            readSession(""","hasRunningSubagents":true,"unconfirmedCommands":true"""),
+        )
+    }
+
+    @Test
     fun aSessionIsBackFromASnoozeUntilItIsReadOrMovesOn() {
         assertEquals(null, readSession().wokeAt)
         assertEquals(false, readSession().back)

@@ -129,6 +129,7 @@ import io.github.wilsonwan.whaleshark.protocol.QUOTE_PLACES
 import io.github.wilsonwan.whaleshark.protocol.READ_ALOUD
 import io.github.wilsonwan.whaleshark.protocol.REPLACE_SIDE_CHAT
 import io.github.wilsonwan.whaleshark.protocol.RESET_ID
+import io.github.wilsonwan.whaleshark.protocol.RESTART_AGENT
 import io.github.wilsonwan.whaleshark.protocol.RESTORE_PIN
 import io.github.wilsonwan.whaleshark.protocol.SAY_INSTEAD
 import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
@@ -262,6 +263,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         MCP_EDITS,
         MCP_COMMAND_STARTUP,
         START_ANEW,
+        RESTART_AGENT,
         COMPUTER_USE,
         AGENT_UPDATES,
         CUSTOM_ACP,

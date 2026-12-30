@@ -8,6 +8,7 @@ import {
   ready,
   entryNamed,
   splitId,
+  SessionFeedback,
   SourceProvider,
   type SessionSource,
   type SourceChange,
@@ -357,6 +358,7 @@ function AppContent({
                                 showTab={() => showToolsTab("device")}
                               />
                               <CommandPalette />
+                              <SessionFeedback />
                               <LastVisited />
                               <SourceProvider source={source.forMachine?.(target) ?? source}>
                                 <CleanupOverlay />

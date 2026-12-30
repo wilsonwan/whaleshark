@@ -64,6 +64,7 @@ import {
   forgeComparisonFeature,
   goingBackFeature,
   startAnewFeature,
+  restartAgentFeature,
   sessionMoveFeature,
   sessionServersFeature,
   sessionMoveMethods,
@@ -246,6 +247,8 @@ function sessionOf(
     ...(data.wentBack && { wentBack: data.wentBack }),
     hold: data.hold ?? null,
     ...(data.background?.length && { background: data.background }),
+    ...(data.hasRunningSubagents && { hasRunningSubagents: true }),
+    ...(data.unconfirmedCommands && { unconfirmedCommands: true }),
     ...(data.line && { line: data.line }),
     ...(data.earlierAgents?.length && { earlierAgents: data.earlierAgents }),
     worktree: data.worktree ?? null,
@@ -1613,6 +1616,7 @@ export function createServerSource(
       : (method === "skills.read" ||
             method === "sessions.continueCli" ||
             method === "sessions.switchAgent" ||
+            method === "sessions.restartAgent" ||
             method === "sessions.suggestName" ||
             method === "usage.report" ||
             method === "usage.limits" ||
@@ -2139,6 +2143,10 @@ export function createServerSource(
             () => undefined,
             modelCallTimeoutMs,
           ),
+    restartAgent: (session) =>
+      announces(restartAgentFeature)
+        ? call("sessions.restartAgent", { session }, done)
+        : Promise.resolve(failed("This server cannot restart the agent.", errorCode.unsupported)),
     listCommands: (session) => call("sessions.commands", { session }, (result) => result),
     listSkills: (agent, target) => call("skills.list", { agent, target }, (result) => result),
     readSkill: (agent, target, name) =>

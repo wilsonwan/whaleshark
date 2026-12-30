@@ -245,6 +245,20 @@ describe("model and thinking level ids", () => {
 });
 
 describe("what a session's agent runs in the background", () => {
+  test("a session can report work outside the turn and the background list", () => {
+    const session = {
+      project: "p",
+      agent: "fake",
+      title: "",
+      state: "done",
+      created: 1,
+      lastActivity: 2,
+    };
+    const running = { ...session, hasRunningSubagents: true, unconfirmedCommands: true };
+    expect(entityKinds.session.data.parse(running)).toEqual(running);
+    expect(entityKinds.session.data.parse(session)).toEqual(session);
+  });
+
   test("an entry may name an item and an end, and a later server's words are read", () => {
     const session = { project: "p", agent: "fake", title: "", created: 1, lastActivity: 2 };
     const work = { id: "w", kind: "command", text: "npm test", since: 3, canStop: true };

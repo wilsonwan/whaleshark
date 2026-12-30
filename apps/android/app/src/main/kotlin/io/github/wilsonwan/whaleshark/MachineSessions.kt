@@ -146,6 +146,9 @@ internal class MachineSessions(
     val connection
         get() = link.state.value as? Connected
 
+    var restartSupported by mutableStateOf(RESTART_AGENT in connection?.features.orEmpty())
+        private set
+
     val forge = ForgeNavigation(this)
     val archives = ArchivedSessions(this)
     val moving = SessionMoving(this)
@@ -303,6 +306,7 @@ internal class MachineSessions(
         scope.launch {
             combine(selected, link.directory.snapshot, link.state, ::Triple).collect {
                 (id, snapshot, state) ->
+                if (state is Connected) restartSupported = RESTART_AGENT in state.features
                 drafts.forge.follow(link, machineId)
                 watching.observe()
                 links.observe()

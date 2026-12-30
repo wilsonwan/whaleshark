@@ -257,6 +257,7 @@ describe("client connection", () => {
           "mcp-edits",
           "mcp-command-startup",
           "start-anew",
+          "restart-agent",
           "computer-use",
           "agent-updates",
           "custom-acp",

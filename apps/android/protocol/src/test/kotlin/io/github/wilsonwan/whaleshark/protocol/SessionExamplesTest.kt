@@ -460,6 +460,10 @@ class SessionExamplesTest {
                                     fields["added"] ?: JsonPrimitive(false)
                                 value is EntityData.Session && it.name == "ultracode" ->
                                     fields["ultracode"] ?: JsonPrimitive(false)
+                                value is EntityData.Session &&
+                                    it.name in
+                                        listOf("hasRunningSubagents", "unconfirmedCommands") ->
+                                    fields[it.name] ?: JsonPrimitive(false)
                                 value is EntityData.Session && it.name == "plan" ->
                                     fields["plan"] ?: JsonArray(emptyList())
                                 (value is MoveChoice || value is MovePreview) &&
@@ -1122,6 +1126,7 @@ class SessionExamplesTest {
             "sessions.stopBackground" -> stopBackground(session(), p.str("id"))
             "sessions.setMode" -> setMode(session(), mode())
             "sessions.switchAgent" -> switchAgent(session(), p.str("agent"))
+            "sessions.restartAgent" -> restartAgent(session())
             "git.commits" -> gitCommits(p.obj("target").str("session"), p.num("offset").toInt())
             "git.baseFiles" -> gitBranchChanges(p.obj("target").str("session"))
             "git.stage" -> gitStage(target(), paths())
@@ -1503,6 +1508,7 @@ class SessionExamplesTest {
                 "sessions.copy",
                 "sessions.setMode",
                 "sessions.switchAgent",
+                "sessions.restartAgent",
                 "git.init",
                 "git.status",
                 "git.diff",

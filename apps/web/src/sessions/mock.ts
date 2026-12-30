@@ -13,6 +13,7 @@ import { sampleDiagnostics } from "../diagnostics";
 import { families, runningBelow } from "./subagents";
 import { mockUsage, sampleUsageSources } from "../usage/mock-usage";
 import { canRun } from "../new-session/choose";
+import { restartBlock } from "./agent-restart";
 import { noSwitchMode, switchBlock, switchMode } from "./agent-switch";
 import { mockClones } from "./mock-clones";
 import { mockRepositories, type MockRepositories } from "./mock-repositories";
@@ -2243,6 +2244,12 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     restoreQueued,
     listModels,
     switchAgent,
+    restartAgent: (id) => {
+      const session = findAny(id);
+      if (!session) return noSuchSession(id);
+      const reason = restartBlock(session, state.sessions, missions);
+      return reason ? refusal(reason, errorCode.sessionBusy) : done;
+    },
     setModel,
     compact,
     stop,

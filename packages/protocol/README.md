@@ -222,6 +222,7 @@ The server also treats any message of a known type other than `hello` before the
 | `sessions.start`          | `project`: a project's id. `agent`: an agent's id. `mode`, `model` and `thinkingLevel`, optional. | `session`: the new session's `id` and `data`, as in the directory. See [Sessions](#sessions).                                     |
 | `sessions.send`           | `session`: a session's id. `text`: the user's message. `key`, optional.                           | An empty object.                                                                                                                  |
 | `sessions.switchAgent`    | `session` and `agent`, both ids.                                                                  | An empty object. See [Switching agents](#switching-agents).                                                                       |
+| `sessions.restartAgent`   | `session`, the session id.                                                                        | An empty object. See [Restarting an agent](#restarting-an-agent).                                                                 |
 | `sessions.setMode`        | `session`: a session's id. `mode`: a mode.                                                        | An empty object. See [Permission modes](#permission-modes).                                                                       |
 | `sessions.setModel`       | `session`: a session's id. `model` and `thinkingLevel`: each an id or `null`.                     | An empty object. See [Model and thinking level](#model-and-thinking-level).                                                       |
 | `sessions.compact`        | `session`: a session's id.                                                                        | An empty object. See [Compaction](#compaction).                                                                                   |
@@ -805,6 +806,26 @@ Only a person in an app can move a session. Offer “Move to another computer…
 4. On “Move”, call `sessions.startMove` here with `session`, destination `computer`, `code` and `ticket`. For a manually chosen unmatched project, also send `compareHistory: true`. This requires a common commit even when leaving the code behind. The ticket binds that request to this receiver once for ten minutes (`expires` in epoch milliseconds). Never log it. The server checks again and continues after disconnect.
 5. Start, stop and reclaim reply with `{}`. Follow the session's `move` in the directory, also after a lost reply. While `packing`, `sending` or `unpacking`, show `bytes` of `total`. Call `sessions.stopMove` with `session` before arrival. Writes stay blocked through `unknown` while the server checks again. Only then can a person reclaim with `sessions.reclaimMove` and `session`. Conflicts fail with `session_busy`.
 6. On `failed`, show the message and keep working here. Handle the refusals above, `size` with its byte count, `ticket` by asking again, `stopped` or another failure (`failed`). On `done`, open `session` on `computer`. The archived original and the new session have a `session-move` item (`to` and `from` respectively) with the other computer, session and `code`. Older readers see an unknown item. Clear a failed `move` when the person writes again or starts another move. Keep `done` on the archived session until it is unarchived.
+
+### Restarting an agent
+
+When both sides announce `restart-agent`, a client can call `sessions.restartAgent` with
+`{ session }` on the computer that owns the session. A missing session gives `not_found`.
+A turn, pending request, hold, running subagent, background work or move gives `session_busy`.
+The session and its project must be unarchived. If the open agent reports that it cannot
+resume its conversation, the server returns `unsupported` and leaves the agent open.
+
+The session directory includes `hasRunningSubagents: true` while a subagent starts,
+runs inside the agent or works on another computer. This covers
+runs outside the loaded timeline. Local child sessions have their own `parent`
+links. A `startedBy` link alone can also describe an independent session.
+The directory includes `unconfirmedCommands: true` while a command may still be
+running without an entry in the background list. Older servers omit both fields.
+
+The server closes that session’s agent and replies with `{}` once it has closed. The call
+also succeeds if it was already closed. The next turn opens the same agent with current
+settings and its existing conversation reference. The call starts no turn, creates no
+summary or timeline item, and leaves the queue intact.
 
 ### Switching agents
 

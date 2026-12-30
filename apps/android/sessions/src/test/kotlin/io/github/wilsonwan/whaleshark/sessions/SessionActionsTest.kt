@@ -236,6 +236,32 @@ class SessionActionsTest {
         }
 
     @Test
+    fun restartRequiresAnOfferingConnectionAndCannotFollowAReconnect() = runTest {
+        val machine = fake()
+        val actions = testActions(machine)
+        val previous = machine.state.value as MachineState.Connected
+        val method = "sessions.restartAgent"
+        val refusal = actions.write(previous) { restartAgent("s") }
+        assertEquals("unsupported", (refusal as Failure).code)
+        machine.drop()
+        machine.features += "restart-agent"
+        machine.connect()
+        val source = machine.state.value as MachineState.Connected
+        assertNull(actions.write(previous) { restartAgent("s") })
+        assertTrue(machine.calls(method).isEmpty())
+        assertTrue(actions.write(source) { restartAgent("s") } is SessionResult.Success)
+        assertEquals(buildJsonObject { put("session", "s") }, machine.calls(method).single())
+        val lost =
+            actions.write(source) {
+                machine.drop()
+                machine.connect()
+                restartAgent("s")
+            }
+        assertTrue(lost is Failure)
+        assertEquals(1, machine.calls(method).size)
+    }
+
+    @Test
     fun compactBindsTheConnectionAtTheLink() =
         checkBinding("sessions.compact") {
             compact("s")

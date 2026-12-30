@@ -223,6 +223,7 @@ export interface Live {
   timeline: Timeline;
   feed: TimelineFeed;
   adapter?: AdapterSession;
+  closingForRestart?: Pick<AdapterSession, "close">;
   opening?: { done: Promise<AdapterSession | undefined>; cancel: () => void };
   generation: number;
   /** The process of the agent that was opened last. */

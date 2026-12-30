@@ -465,6 +465,9 @@ private fun ConversationBody(
                     { subagentsView = SubagentsView() }.takeIf { subagents?.found == true },
                     side?.let { { it.sheet.show() } },
                     archivedProject != null,
+                    subagents?.runs.orEmpty().any {
+                        it.content.on != null && it.state == SubagentState.RUNNING
+                    },
                 ),
             ) {
                 menu = null
