@@ -23,6 +23,9 @@ internal data class DictationPlace(val project: String, val agent: String?, val 
 private const val LEVELS_PER_CHUNK = 4
 private const val MAX_LEVELS = 64
 
+/** Many keyboards leave the last word composing until a space, so a pause has to end it. */
+private val COMPOSING_PAUSE = 1.seconds
+
 private const val LOUD = 6000f
 
 internal fun ShortArray.levels(): List<Float> =
@@ -208,7 +211,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
             owner.failure = NOTHING_UNDERSTOOD
         }
         val attempt = current(owner) ?: return
-        if (onEnd == null && attempt.send == null) attempt.send = send
+        if (onEnd == null && attempt.send == null) attempt.sendTo(owner.place, send)
         attempt.recording.stop()
     }
 
@@ -568,11 +571,12 @@ internal class ComposerDictation(private val machine: MachineSessions) {
     ) {
         private var expected = owner.draft
         val talking = owner.conversation != null
-        private val destination = owner.place
+        private var destination: DictationPlace? = null
         private val insertion =
             owner.input.value.selection.let { Insertion(expected.text, it.start, it.end) }
         private val pending = mutableListOf<DictationEvent.Recording>()
         private var complete: (() -> Unit)? = null
+        private var pause: Job? = null
         private var writingFailure: String? = null
         private var withdrawn = false
         private var original: Pair<Draft, TextRange>? = null
@@ -656,7 +660,26 @@ internal class ComposerDictation(private val machine: MachineSessions) {
             recording.cancel()
         }
 
+        fun sendTo(place: DictationPlace?, action: () -> Boolean) {
+            destination = place
+            send = action
+        }
+
+        private fun awaitCommit() {
+            if (pause?.isActive == true) return
+            pause =
+                machine.scope.launch {
+                    do {
+                        val seen = owner.input.value
+                        delay(COMPOSING_PAUSE)
+                    } while (owner.input.value != seen)
+                    if (active === this@Attempt) owner.input.finishComposing()
+                }
+        }
+
         fun committed(): Boolean {
+            pause?.cancel()
+            pause = null
             if (pending.isEmpty() && complete == null) return false
             val events = pending.toList()
             pending.clear()
@@ -682,7 +705,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
                     owner.input.value.composition != null
             ) {
                 pending.add(value)
-                return
+                return awaitCommit()
             }
             when (value) {
                 is DictationEvent.Notice -> {
@@ -751,7 +774,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
         private fun ended(message: String?, code: String?, end: DictationEvent.Ended?) {
             if (owner.input.value.composition != null && valid()) {
                 complete = { ended(message, code, end) }
-                return
+                return awaitCommit()
             }
             active = null
             val last = preview

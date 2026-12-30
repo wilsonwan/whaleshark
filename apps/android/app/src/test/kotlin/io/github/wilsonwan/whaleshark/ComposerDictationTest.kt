@@ -7,6 +7,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.dictation.Microphone
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
@@ -554,6 +555,36 @@ class ComposerDictationTest {
             run()
             assertEquals(listOf("名前 now"), sentTexts())
             assertFalse(owner.dictating)
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun aWordLeftComposingByTheKeyboardHoldsSpeechOnlyForAMoment() = runTest {
+        with(Rig(this)) {
+            open()
+            val input = owner.input
+            input.change(TextFieldValue("Fix", TextRange(3), TextRange(0, 3)))
+            press()
+            fake.piece("this")
+            run()
+            testScheduler.advanceTimeBy(900)
+            input.change(TextFieldValue("Fixe", TextRange(4), TextRange(0, 4)))
+            testScheduler.advanceTimeBy(900)
+            run()
+            assertEquals("Fixe", input.value.text)
+            testScheduler.advanceTimeBy(1_200)
+            run()
+            assertEquals("Fixe this", input.value.text)
+            assertNull(input.value.composition)
+            input.change(TextFieldValue("Fixe this now", TextRange(13), TextRange(10, 13)))
+            finishAndSend()
+            fake.ended()
+            run()
+            assertTrue(sent.isEmpty())
+            testScheduler.advanceTimeBy(1_000)
+            run()
+            assertEquals(listOf("Fixe this now"), sentTexts())
         }
     }
 
@@ -1278,6 +1309,30 @@ class ComposerDictationTest {
                 sendMessage("s", "also this", Delivery.STEER).params,
                 sent.single(),
             )
+        }
+    }
+
+    @Test
+    fun aFolderChosenWhileSpeakingIsWhereSendGoes() = runTest {
+        with(Rig(this)) {
+            open()
+            val form = machine.newSession
+            form.open(null)
+            fake.change(FakeMachine.project("elsewhere", path = "/elsewhere"))
+            run()
+            controller.toggle(form, checkNotNull(machine.connection), mic) { true }
+            run()
+            form.chooseProject("elsewhere")
+            var submitted = 0
+            controller.finishAndSend(form) {
+                submitted++
+                true
+            }
+            fake.piece("spoken")
+            fake.ended()
+            run()
+            assertEquals(1, submitted)
+            assertNull(form.failure)
         }
     }
 

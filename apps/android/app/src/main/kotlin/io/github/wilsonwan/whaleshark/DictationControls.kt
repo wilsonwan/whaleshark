@@ -50,11 +50,7 @@ private const val MUTED_MIC = 0.38f
 private val LONGEST_QUIET = 30.minutes
 
 internal fun Modifier.dictationKeys(owner: Dictated) = onPreviewKeyEvent { event ->
-    if (
-        event.type != KeyEventType.KeyDown ||
-            owner.input.value.composition != null ||
-            owner.conversation != null
-    )
+    if (event.type != KeyEventType.KeyDown || owner.conversation != null)
         return@onPreviewKeyEvent false
     val key = event.nativeKeyEvent
     when {

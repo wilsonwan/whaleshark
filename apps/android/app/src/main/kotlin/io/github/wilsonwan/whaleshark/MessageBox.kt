@@ -492,8 +492,7 @@ internal fun DraftField(
                             typing.value = it.isFocused
                     }
                     .onPreviewKeyEvent { event ->
-                        if (event.type != KeyEventType.KeyDown || input.value.composition != null)
-                            return@onPreviewKeyEvent false
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         val key = event.nativeKeyEvent
                         if (
                             event.key == Key.Z &&

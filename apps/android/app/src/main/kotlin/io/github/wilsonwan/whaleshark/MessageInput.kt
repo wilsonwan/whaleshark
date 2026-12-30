@@ -432,6 +432,13 @@ internal class MessageInput(
         composition = null
     }
 
+    /** Takes what the input method is composing as it is. */
+    fun finishComposing() {
+        if (composition == null) return
+        composition = null
+        machine.dictation.committed(this)
+    }
+
     fun edit(
         text: String,
         puttingBack: Boolean = false,
