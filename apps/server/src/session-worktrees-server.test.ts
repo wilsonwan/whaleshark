@@ -186,6 +186,16 @@ describe("automatic setup in a new worktree", () => {
     page: "http://localhost:3000/",
     setup: true,
   });
+  const withChildren =
+    "sleep 300 & echo $! > child; setsid sh -c 'trap \"\" TERM; echo $$ > detached; exec sleep 300' </dev/null >/dev/null 2>&1 & wait";
+  const childrenOf = (tree: string) =>
+    vi.waitFor(() => {
+      const ids = ["child", "detached"].map((name) =>
+        Number(readFileSync(join(tree, name), "utf8").trim()),
+      );
+      expect(ids.every(isAlive)).toBe(true);
+      return ids;
+    }, wait);
   const approve = (client: ProtocolClient, project: string, line: string) =>
     client.client.call("projects.setChoices", { project, commands: [command(line)] });
 
@@ -302,22 +312,13 @@ describe("automatic setup in a new worktree", () => {
     await serve();
     const client = await connect();
     const project = await addProject(await terminalClient(), folder);
-    await approve(
-      client,
-      project,
-      "sleep 300 & echo $! > child; setsid sh -c 'trap \"\" TERM; echo $$ > detached; exec sleep 300' </dev/null >/dev/null 2>&1 & wait",
-    );
+    await approve(client, project, withChildren);
     const {
       session: { id },
     } = await startInWorktree(client, project);
     const target = { session: id };
     const before = await client.client.call("sessions.worktree", target);
-    const children = ["child", "detached"].map((name) => join(before.sessionFolder, name));
-    const pids = await vi.waitFor(() => {
-      const ids = children.map((path) => Number(readFileSync(path, "utf8").trim()));
-      expect(ids.every(isAlive)).toBe(true);
-      return ids;
-    }, wait);
+    const pids = await childrenOf(before.sessionFolder);
     expect(await turn(client, id, "folder")).toBe("done");
     const running = await setup(client, id);
     const action = { ...target, attempt: running.attempt };
@@ -337,6 +338,107 @@ describe("automatic setup in a new worktree", () => {
     await approve(client, project, "echo ready");
     await client.client.call("sessions.retryWorktreeSetup", action);
     await vi.waitFor(async () => expect((await setup(client, id)).state).toBe("succeeded"), wait);
+  });
+
+  test.each(["archiving the session", "removing the worktree"])(
+    "%s during setup stops its ordinary and detached children",
+    async (action) => {
+      repository();
+      await serve();
+      const client = await connect();
+      const project = await addProject(await terminalClient(), folder);
+      await approve(client, project, withChildren);
+      const {
+        session: { id: session },
+      } = await startInWorktree(client, project);
+      const tree = await client.client.call("sessions.worktree", { session });
+      const pids = await childrenOf(tree.sessionFolder);
+      if (action === "archiving the session")
+        await client.client.call("sessions.archive", { session, archived: true });
+      else {
+        const { fingerprint } = await client.client.call("worktrees.check", { session });
+        expect(
+          await client.client.call("worktrees.remove", { session, fingerprint }),
+        ).toMatchObject({ removed: true });
+      }
+      expect(pids.filter(isAlive)).toEqual([]);
+      expect(
+        (await client.client.call("terminals.list", { target: { session } })).terminals,
+      ).toEqual([]);
+    },
+  );
+
+  test("a terminal opens by hand after setup finished in 33 worktrees", async () => {
+    repository();
+    await serve();
+    const client = await connect();
+    const project = await addProject(await terminalClient(), folder);
+    await approve(client, project, "echo ready");
+    let session = "";
+    for (let i = 0; i < 33; i++) {
+      session = (await startInWorktree(client, project)).session.id;
+      await vi.waitFor(
+        async () => expect(await setup(client, session)).toMatchObject({ state: "succeeded" }),
+        wait,
+      );
+    }
+    const terminal = await createTerminal(await terminalClient(), { session });
+    expect(terminal.state).toBe("running");
+  });
+
+  test("retries and terminals by hand release only finished setup terminals that nobody has open", async () => {
+    repository();
+    await serve();
+    const client = await connect();
+    const owner = await terminalClient();
+    const project = await addProject(owner, folder);
+    await approve(client, project, "echo failing; exit 3");
+    const {
+      session: { id: session },
+    } = await startInWorktree(client, project);
+    const target = { session };
+    const list = async () =>
+      (await client.client.call("terminals.list", { target })).terminals.map(({ id }) => id);
+    const failed = (attempt?: string) =>
+      vi.waitFor(async () => {
+        const last = await setup(client, session);
+        expect(last).toMatchObject({ state: "failed", exitCode: 3 });
+        expect(last.attempt).not.toBe(attempt);
+        return last;
+      }, wait);
+    let last = await failed();
+    const viewed = last.terminal!;
+    await owner.client.call("terminals.attach", { terminal: viewed, transfer: 1 });
+    const byHand = await createTerminal(owner, target);
+    await owner.client.call("terminals.input", { terminal: byHand.id, data: "exit\r" });
+    await vi.waitFor(
+      async () =>
+        expect((await client.client.call("terminals.list", { target })).terminals[1]!.state).toBe(
+          "exited",
+        ),
+      wait,
+    );
+    for (let i = 0; i < 9; i++) {
+      const { attempt } = last;
+      await client.client.call("sessions.retryWorktreeSetup", { session, attempt });
+      last = await failed(attempt);
+    }
+    const kept = await list();
+    expect(kept).toHaveLength(8);
+    expect(kept).toEqual(expect.arrayContaining([viewed, byHand.id, last.terminal]));
+    const { lines } = await client.client.call("terminals.read", {
+      target,
+      terminal: last.terminal!,
+    });
+    expect(lines).toContain("failing");
+    for (let i = 0; i < 6; i++) await createTerminal(owner, target);
+    expect(await refusal(createTerminal(owner, target))).toMatchObject({
+      code: errorCode.tooManyTerminals,
+    });
+    expect(await list()).toEqual(expect.arrayContaining([viewed, byHand.id]));
+    const gone = await setup(client, session);
+    expect(gone.terminal).toBeUndefined();
+    expect(gone.reason).toBe("The command exited with code 3. The setup output is no longer kept.");
   });
 
   test.each(["ask", "full-access"] as const)(

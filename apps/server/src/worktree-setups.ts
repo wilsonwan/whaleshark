@@ -48,6 +48,7 @@ interface Attempt {
 
 const restricted = "The agent that created this worktree needs full access to run setup.";
 const interrupted = "Setup was interrupted because its terminal was lost.";
+const outputGone = " The setup output is no longer kept.";
 const revoked =
   "No setup command is approved for this folder. Choose one in the folder’s commands first.";
 const stale = () =>
@@ -94,7 +95,7 @@ export class WorktreeSetups {
       terminal TEXT, running INTEGER NOT NULL, PRIMARY KEY(worktree, attempt)
     ) STRICT;
     CREATE INDEX IF NOT EXISTS worktree_setup_session ON worktree_setup_attempts(session);
-    CREATE INDEX IF NOT EXISTS worktree_setup_active ON worktree_setup_attempts(terminal) WHERE running = 1;`);
+    CREATE INDEX IF NOT EXISTS worktree_setup_terminal ON worktree_setup_attempts(terminal);`);
     const previous = db
       .prepare(
         "SELECT session, attempt, agent_at FROM worktree_setup_attempts WHERE running = 1 OR agent_at IS NOT NULL",
@@ -185,23 +186,33 @@ export class WorktreeSetups {
 
   async read({ session }: ParsedParams<"sessions.worktreeSetup">): Promise<Snapshot> {
     await this.#ready;
-    const record = this.#latest(session);
+    const record = this.#current(session);
     if (!record) return { setup: null };
     const { setup } = record;
     const now = this.#options.clock.now();
-    if (
-      setup.state === "running" &&
-      !this.#opening.has(setup.attempt) &&
-      !this.#cancelling.has(setup.attempt)
-    )
-      this.#reconcile(record);
-    if (setup.terminal && !this.#terminal(record)) delete setup.terminal;
+    const agent = stepOf(record, "agent");
+    if (setup.terminal && !this.#terminal(record)) {
+      delete setup.terminal;
+      if (setup.state === "failed" && setup.reason !== interrupted) setup.reason += outputGone;
+      if (setup.state === "succeeded" && agent.state === "failed") agent.reason += outputGone;
+    }
     if (setup.state === "running")
       stepOf(record, "setup").elapsedMs = elapsed(record.commandAt, now);
-    const agent = stepOf(record, "agent");
     if (agent.state === "running" && record.agentAt !== undefined)
       agent.elapsedMs = elapsed(record.agentAt, now);
     return { setup };
+  }
+
+  running(session: string): boolean {
+    return this.#current(session)?.setup.state === "running";
+  }
+
+  ran(terminal: string): boolean {
+    return (
+      this.#options.db
+        .prepare("SELECT 1 FROM worktree_setup_attempts WHERE terminal=?")
+        .get(terminal) !== undefined
+    );
   }
 
   async retry(action: Action): Promise<Snapshot> {
@@ -253,6 +264,17 @@ export class WorktreeSetups {
     } finally {
       this.#cancelling.delete(attempt);
     }
+  }
+
+  #current(session: string): Attempt | undefined {
+    const record = this.#latest(session);
+    if (
+      record &&
+      !this.#opening.has(record.setup.attempt) &&
+      !this.#cancelling.has(record.setup.attempt)
+    )
+      this.#reconcile(record);
+    return record;
   }
 
   #available(session: string, id: string) {

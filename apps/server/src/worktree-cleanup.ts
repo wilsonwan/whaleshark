@@ -24,6 +24,7 @@ import type { Sessions } from "./sessions.ts";
 import { fingerprintKeptMs, type SessionWorktrees } from "./session-worktrees.ts";
 import type { Terminals } from "./terminals/terminals.ts";
 import type { SessionClock } from "./timeline.ts";
+import type { WorktreeSetups } from "./worktree-setups.ts";
 import {
   checkTimeLimitMs,
   removeTimeLimitMs,
@@ -48,7 +49,8 @@ interface Options {
     "worktreesIn" | "worktree" | "detachedWorktree" | "session" | "worktreeUsers"
   >;
   sessions: Pick<Sessions, "read" | "pullRequest" | "addNotice">;
-  terminals: Pick<Terminals, "settleSession" | "list" | "opening">;
+  terminals: Pick<Terminals, "settleSession" | "list" | "opening" | "isSetup">;
+  setups: Pick<WorktreeSetups, "running">;
   sessionWorktrees: Pick<SessionWorktrees, "starting" | "removeChecked">;
   worktrees: Pick<Worktrees, "check">;
   checks: Pick<CleanupChecks, "merged" | "inspect">;
@@ -287,9 +289,16 @@ export class WorktreeCleanup {
   }
 
   #terminal(session: string) {
-    const { terminals, store } = this.#options;
+    const { terminals, setups, store } = this.#options;
     for (const id of store.worktreeUsers(session))
-      if (terminals.opening(id) || terminals.list({ session: id }).length !== 0) return true;
+      if (
+        terminals.opening(id) ||
+        setups.running(id) ||
+        terminals
+          .list({ session: id })
+          .some((terminal) => terminal.state !== "exited" || !terminals.isSetup(terminal.id))
+      )
+        return true;
     return false;
   }
 

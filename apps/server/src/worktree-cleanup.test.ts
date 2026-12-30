@@ -111,7 +111,13 @@ function setup(n = 1, enabled = false) {
     clock,
     store,
     sessions: { read, addNotice: notices, pullRequest: () => undefined },
-    terminals: { opening: () => false, list: () => [], settleSession: async () => {} },
+    terminals: {
+      opening: () => false,
+      list: () => [],
+      settleSession: async () => {},
+      isSetup: () => false,
+    },
+    setups: { running: () => false },
     sessionWorktrees: { starting: () => false, removeChecked: removed },
     worktrees: { check },
     checks: { merged, inspect: async (_row, check) => blocker(check) },
@@ -557,6 +563,27 @@ test("a terminal opened after review, including an exited one, refuses removal",
   ];
   expect((await batch(plan)).results).toMatchObject([{ outcome: "refused", code: "session_busy" }]);
   expect(removed).not.toHaveBeenCalled();
+});
+
+test("a finished setup terminal allows removal, a running setup or a lost terminal does not", async () => {
+  const { cleanup, options, batch, removed } = setup();
+  options.terminals.isSetup = () => true;
+  for (const state of ["running", "lost"] as const) {
+    const { plan } = await cleanup.plan();
+    options.terminals.list = () => [{ state } as Result<"terminals.list">["terminals"][number]];
+    expect((await batch(plan)).results).toMatchObject([{ code: "session_busy" }]);
+    options.terminals.list = () => [];
+  }
+  const { plan } = await cleanup.plan();
+  options.setups.running = () => true;
+  expect((await batch(plan)).results).toMatchObject([{ code: "session_busy" }]);
+  expect(removed).not.toHaveBeenCalled();
+  options.setups.running = () => false;
+  options.terminals.list = () => [
+    { state: "exited" } as Result<"terminals.list">["terminals"][number],
+  ];
+  const last = await cleanup.plan();
+  expect((await batch(last.plan)).results).toMatchObject([{ outcome: "removed" }]);
 });
 
 test("a different record, unattached worktree or changed idle threshold cannot authorize removal", async () => {

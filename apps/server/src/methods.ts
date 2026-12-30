@@ -198,7 +198,7 @@ import { archivedSessionCount } from "./session-store.ts";
 import { Awake } from "./awake/awake.ts";
 import type { SleepBlock } from "./awake/sleep-block.ts";
 import { TerminalJobs } from "./terminals/jobs.ts";
-import { Terminals } from "./terminals/terminals.ts";
+import { closeSetupTerminal, Terminals } from "./terminals/terminals.ts";
 import { ConversationSearch } from "./search/search.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
 import type { ToolEntry } from "./tools/catalogue.ts";
@@ -1183,6 +1183,7 @@ function serverHandlers(
     log: parts.log,
     clock: sessionClock,
     checkCreate: (session, job, command) => sessions.checkTerminalCreation(session, job, command),
+    isSetup: (terminal) => worktreeSetups.ran(terminal),
     folder: (target) => gitTargets.folder(target),
     environment: () => environments.get(),
     shell,
@@ -1291,6 +1292,7 @@ function serverHandlers(
   });
   parts.onStop(() => worktreeDeletion.close());
   const cleanup = new WorktreeCleanup({
+    setups: worktreeSetups,
     cleanPrivateFolders: () =>
       cleanPrivateFolders(
         parts.db,
@@ -2521,7 +2523,11 @@ async function closeSessionTerminals(
 ): Promise<void> {
   await terminals.settleSession(session);
   for (const terminal of terminals.list({ session })) {
-    await terminals.close(terminal.id, removal).catch((error: unknown) => {
+    const closing =
+      terminal.state === "running" && terminals.isSetup(terminal.id)
+        ? closeSetupTerminal(terminals, terminal.id)
+        : terminals.close(terminal.id, removal);
+    await closing.catch((error: unknown) => {
       log(
         `Cannot close terminal ${terminal.id} of session ${session}: ${error instanceof Error ? error.message : String(error)}`,
       );

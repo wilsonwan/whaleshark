@@ -1088,7 +1088,9 @@ setup to run. A saved page stays closed.
 shows the steps, their times and the latest output. A dash marks a skipped step. Choose
 **Details** for the branch, base, working folder and exact command, or **Open terminal** for
 more output. You can keep writing or close the app. When setup succeeds and the agent has
-started, the card goes away. The terminal stays in the session.
+started, the card goes away. The terminal stays in the session until its place is needed: when
+a computer or session has no room for another terminal, the oldest finished setup terminal that
+nobody has open is closed. The card then says that the setup output is no longer kept.
 
 If setup fails, the worktree and your first message stay in place. Open **Details** to see what
 happened. On the desktop, choose **Edit commands** to correct the line. Changing the line

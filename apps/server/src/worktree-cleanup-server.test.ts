@@ -1,10 +1,11 @@
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { test, expect, vi } from "vite-plus/test";
+import { afterEach, test, expect, vi } from "vite-plus/test";
 import { git, commitAll, initRepository, testGitEnvironment, write } from "./git-test-support.ts";
 import { migrations } from "./migrations.ts";
 import { openStorage } from "./storage.ts";
+import { endProcessesWith } from "./test-processes.ts";
 import {
   connect,
   dataDir,
@@ -18,13 +19,16 @@ import {
 } from "./test-session-server.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
+const wait = { timeout: 20_000 };
 useSessionServers();
+afterEach(() => endProcessesWith(root));
 
 async function scene() {
   const env = {
     ...testGitEnvironment(root),
     GIT_CONFIG_GLOBAL: join(home, ".gitconfig"),
     WHALESHARK_TERMINAL_HOST: "detached",
+    SHELL: "/bin/sh",
   };
   initRepository(env, folder);
   write(folder, "first");
@@ -59,7 +63,7 @@ async function scene() {
     await client.call("ping", {});
   };
   await advance(15 * 86_400_000);
-  return { project, client, peer, server, merged, idle, dirty, advance, env };
+  return { project, client, peer, server, merged, idle, dirty, advance, env, make };
 }
 
 test("detached worktrees still undergo cleanup and project removal checks", async () => {
@@ -204,4 +208,38 @@ test("migration 21 backs up attached worktrees and gives completed turns a fresh
   ).toEqual({ n: 4 });
   expect(backup.prepare("PRAGMA user_version").get()?.user_version).toBe(previous);
   backup.close();
+});
+
+test("cleanup leaves a worktree alone while its setup runs and removes it once setup has finished", async () => {
+  const { client, project, advance, make } = await scene();
+  await client.call("projects.setTrust", { project: project.id, trust: "trusted" });
+  await client.call("projects.setChoices", {
+    project: project.id,
+    commands: [{ name: "Prepare", line: "read answer", setup: true }],
+  });
+  const { session, folder: tree } = await make("prepared");
+  const setup = async () => (await client.call("sessions.worktreeSetup", { session })).setup!;
+  const terminal = await vi.waitFor(async () => {
+    await advance(50);
+    const running = await setup();
+    expect(running).toMatchObject({ state: "running", terminal: expect.any(String) });
+    return running.terminal!;
+  }, wait);
+  await advance(15 * 86_400_000);
+  const during = await client.call("worktrees.cleanupPlan", {});
+  expect(during.skipped).toContainEqual(expect.objectContaining({ session, reason: "terminal" }));
+  await client.call("terminals.input", { terminal, data: "ok\r" });
+  await vi.waitFor(async () => expect((await setup()).state).toBe("succeeded"), wait);
+  expect((await client.call("terminals.list", { target: { session } })).terminals).toMatchObject([
+    { id: terminal, state: "exited" },
+  ]);
+  const { plan, proposed } = await client.call("worktrees.cleanupPlan", {});
+  expect(proposed.map((item) => item.session)).toContain(session);
+  const { results } = await client.call("worktrees.cleanUp", {
+    plan,
+    remove: [session],
+    deleteBranches: [],
+  });
+  expect(results).toMatchObject([{ session, outcome: "removed" }]);
+  expect(existsSync(tree)).toBe(false);
 });

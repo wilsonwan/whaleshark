@@ -72,6 +72,7 @@ export const unsupportedJobs = "This terminal host does not support jobs.";
 export interface TerminalsOptions {
   launched?: (terminal: HostTerminal, pid: number, mark: string) => void;
   checkCreate?: (session: string, job: boolean, command?: FolderCommand) => void;
+  isSetup?: (terminal: string) => boolean;
   /** The data folder, by its real path. */
   dataDir: string;
   log: (line: string) => void;
@@ -157,6 +158,10 @@ export class Terminals {
 
   exitedAt(id: string) {
     return this.#entries.get(id)?.exitedAt;
+  }
+
+  isSetup(id: string): boolean {
+    return this.#options.isSetup?.(id) ?? false;
   }
 
   setupShell(id: string): Program | undefined {
@@ -508,6 +513,20 @@ export class Terminals {
           "A session can have at most 4 open job terminals. Close one first.",
         );
       job = this.jobs?.name(target.session!, job) ?? job;
+    }
+    const full =
+      ofTarget.length >= maxTerminalsPerTarget
+        ? ofTarget
+        : entries.length >= maxTerminals
+          ? entries
+          : [];
+    const finished = full.find(
+      ({ terminal, attachments }) =>
+        terminal.state !== "running" && attachments.size === 0 && this.isSetup(terminal.id),
+    );
+    if (finished) {
+      await this.close(finished.terminal.id);
+      return this.#create(target, size, startedBy, signal, job, command, checkSetup);
     }
     if (startedBy === "agent" && ofTarget.length >= maxTerminalsPerTarget) {
       const oldest = ofTarget.find(
