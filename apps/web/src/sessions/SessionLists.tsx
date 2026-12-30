@@ -78,7 +78,8 @@ import {
   type Section,
   type Session,
 } from "./model";
-import { useFolderOrder } from "../folder-pins";
+import { useFolderArrangement } from "../folder-pins";
+import { useFolderMoves } from "./FolderMoves";
 import { joinProjects } from "./joined";
 import { openSession } from "./open";
 import { useActionDrag } from "./action-drag";
@@ -507,8 +508,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   const sessions = tree.directory;
   const { expanded, byPerson, expand } = useExpanded(tree, openId);
   const [grouping] = useSavedSetting("sidebar.grouping");
-  const order = useFolderOrder();
-  const draggedFolder = useRef<string[] | null>(null);
+  const order = useFolderArrangement();
   const [sort] = useSavedSetting("sidebar.sort");
   const [foldAfter] = useSavedSetting("sidebar.foldAfter");
   const [needsYouFirst] = useSavedSetting("sidebar.needsYouFirst");
@@ -576,13 +576,11 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       ofProject,
     };
   }, [state?.projects]);
-  const { lists, earlier } = useMemo(() => {
+  const { lists, earlier, unfiltered } = useMemo(() => {
     const build = (rows: readonly Session[], group: string): ListEntry[] =>
       treeLines(rows, tree, expanded, openId).map((line) => ({ kind: "row", line, group }));
-    const { entries: main, earlier: quiet } = arrangeList(
-      treeLines(listed, tree, shownExpanded, openId),
-      tree,
-      {
+    const mainList = (rows: readonly Session[], expandedIds: ReadonlySet<string>) =>
+      arrangeList(treeLines(rows, tree, expandedIds, openId), tree, {
         grouping,
         needsYouFirst,
         foldAfter: foldTime(foldAfter),
@@ -591,9 +589,14 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
         unfolded,
         folderRanks: order.ranks,
         projectOf: (id) => entries.ofProject.get(id) ?? id,
-      },
-    );
+      });
+    const { entries: main, earlier: quiet } = mainList(listed, shownExpanded);
     return {
+      unfiltered: () => {
+        const all = arrange(ownSessions(state?.sessions), now);
+        const rows = [...all.sessions, ...all["needs-you"]].sort(sessionOrder(sort));
+        return mainList(rows, expanded).entries;
+      },
       lists: {
         sessions: main,
         earlier: quiet.rows,
@@ -605,6 +608,8 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   }, [
     listed,
     shownExpanded,
+    state?.sessions,
+    sort,
     grouping,
     needsYouFirst,
     foldAfter,
@@ -1190,10 +1195,15 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   };
   const machineRows = new Map((state?.machines ?? []).map((machine) => [machine.id, machine]));
   const worktreeOf = (session: Session) => folderOwner(session, state?.sessions).worktree;
-  const visiblePins = lists.sessions.flatMap((entry) =>
-    entry.kind === "heading" && order.ranks.has(entry.group)
-      ? [order.keys.get(entry.group)![0]!]
-      : [],
+  const folderIds = (rows: readonly ListEntry[]) =>
+    rows.flatMap((entry) =>
+      grouping === "project" && entry.kind === "heading" && entries.byId.has(entry.group)
+        ? [entry.group]
+        : [],
+    );
+  const visibleFolders = folderIds(lists.sessions);
+  const moves = useFolderMoves(visibleFolders, order, () =>
+    limits || workingOnly || state?.filter ? folderIds(unfiltered()) : visibleFolders,
   );
   const heading = (group: string) => {
     if (group === needsYouGroup)
@@ -1218,9 +1228,9 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
         <ProjectGroupHeading
           key={group}
           entry={entry}
-          visiblePins={visiblePins}
-          dragged={draggedFolder}
-          pinKeys={order.keys.get(group)}
+          move={moves.heading(group)}
+          pinned={order.pinned.ranks.has(group)}
+          pinKeys={order.pinned.keys.get(group)}
           machine={
             isNameShared
               ? entry.projects.map(({ machine }) => machineRows.get(machine)?.name).join(" and ")
@@ -1416,6 +1426,11 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           clear();
         }}
       />
+      {grouping === "project" && order.failure && (
+        <p role="alert" className="px-(--sidebar-pad) text-small text-error">
+          {order.failure}
+        </p>
+      )}
       <div className="session-lists flex min-h-0 flex-1 flex-col">
         <ScrollArea className="min-h-0 flex-1">
           {/* The scroll content is as wide as its widest child. Containment keeps a long title
@@ -1428,7 +1443,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
             )}
             {lists.sessions.length > 0 ? (
               <ul aria-label="Sessions" className="flex flex-col px-(--sidebar-inset) pb-2">
-                {rows("sessions")}
+                {moves.withLine(rows("sessions"), lists.sessions)}
               </ul>
             ) : null}
           </div>

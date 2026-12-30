@@ -148,6 +148,7 @@ describe("compatibility", () => {
       "command-pages",
       "worktree-setup",
       "folder-pins",
+      "folder-order",
       "folder-archive",
       "going-back",
       "guarded-edits",

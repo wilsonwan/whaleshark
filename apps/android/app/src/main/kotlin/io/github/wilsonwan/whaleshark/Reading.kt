@@ -103,6 +103,32 @@ internal class ReadingSettings(
     var pinnedFolders by mutableStateOf(shared[Settings.pinnedFolders])
         private set
 
+    var folderOrderMode by mutableStateOf(shared[Settings.folderOrderMode])
+        private set
+
+    var folderOrder by mutableStateOf(shared[Settings.folderOrder])
+        private set
+
+    fun automaticFolders() {
+        shared[Settings.folderOrderMode] = "automatic"
+    }
+
+    /** Goes back to the order that was arranged before. */
+    fun manualFolders() {
+        shared[Settings.folderOrderMode] = "manual"
+    }
+
+    fun correctFolders(order: List<String>) {
+        if (Settings.canOrder(order)) shared.correct(Settings.folderOrder, order)
+    }
+
+    fun arrangeFolders(order: List<String>): Boolean {
+        if (!Settings.canOrder(order)) return false
+        shared[Settings.folderOrder] = order
+        shared[Settings.folderOrderMode] = "manual"
+        return true
+    }
+
     fun setPins(pins: List<String>) {
         shared[Settings.pinnedFolders] = pins
     }
@@ -118,6 +144,9 @@ internal class ReadingSettings(
     init {
         shared.onChange { name ->
             if (name == Settings.pinnedFolders.name) pinnedFolders = shared[Settings.pinnedFolders]
+            if (name == Settings.folderOrder.name) folderOrder = shared[Settings.folderOrder]
+            if (name == Settings.folderOrderMode.name)
+                folderOrderMode = shared[Settings.folderOrderMode]
             if (name == Settings.sidebarOrder.name) showOrder()
             sharedPlaces.entries
                 .find { it.value.name == name }

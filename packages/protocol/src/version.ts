@@ -86,7 +86,7 @@ import {
   projectRelocationFeature,
   sessionFolderRecoveryFeature,
 } from "./project-places.ts";
-import { sharedProjectsFeature, folderPinsFeature } from "./shared-projects.ts";
+import { sharedProjectsFeature, folderPinsFeature, folderOrderFeature } from "./shared-projects.ts";
 import {
   deleteSessionFeature,
   privateFilesFeature,
@@ -309,6 +309,7 @@ export const supportedFeatures: readonly string[] = [
   commandPagesFeature,
   worktreeSetupFeature,
   folderPinsFeature,
+  folderOrderFeature,
   folderArchiveFeature,
   goingBackFeature,
   guardedEditsFeature,
@@ -518,6 +519,7 @@ export const androidAppName = "whaleshark-android";
  * `folder-custom-icons`: a folder can have a coloured symbol, an emoji or initials in `folderMark`.
  * `project-removal-count`: `projects.remove` checks the confirmed session count.
  * `folder-archive`: `projects.setArchived` changes the live folder’s `archived` flag.
+ * `folder-order`: shared manual folder positions and the choice of ordering.
  * `folder-pins`: the order of pinned folders follows the person in `sidebar.pinnedFolders`.
  * `going-back`: it answers `sessions.points`, `sessions.goBack`, `sessions.undoGoBack` and
  * `sessions.copy`, and `sessions.send` takes `replaces`.
@@ -734,6 +736,7 @@ export const serverFeatures: readonly string[] = [
   commandPagesFeature,
   worktreeSetupFeature,
   folderPinsFeature,
+  folderOrderFeature,
   folderArchiveFeature,
   goingBackFeature,
   guardedEditsFeature,

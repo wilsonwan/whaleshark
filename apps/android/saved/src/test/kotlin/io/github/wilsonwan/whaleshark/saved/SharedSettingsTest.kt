@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark.saved
 
+import io.github.wilsonwan.whaleshark.protocol.FOLDER_ORDER
 import io.github.wilsonwan.whaleshark.protocol.ForgeFilter
 import io.github.wilsonwan.whaleshark.protocol.SettingStamp
 import kotlin.time.Duration.Companion.days
@@ -112,6 +113,47 @@ class SharedSettingsTest {
         quiet()
         assertEquals(issues.write(twenty), kiln.savedSettings[issues.name])
         assertEquals(value, kiln.savedSettings[pulls.name])
+    }
+
+    @Test
+    fun manualPositionsAreDistinctAndMustFitAsOneValue() {
+        val order = Settings.folderOrder
+        assertEquals(listOf("b", "a"), order.read(texts("b", "a", "b"))?.value)
+        assertNull(Settings.folderOrderMode.read(text("latest")))
+        assertTrue(Settings.canOrder(List(1024) { "project:$it" }))
+        assertFalse(Settings.canOrder(List(1025) { "project:$it" }))
+        assertTrue(Settings.canOrder(listOf("x".repeat(512))))
+        assertFalse(Settings.canOrder(listOf("x".repeat(513))))
+        assertFalse(Settings.canOrder(List(64) { "$it" + "é".repeat(256) }))
+    }
+
+    @Test
+    fun onlyServersWithFolderOrderShareManualPositionsAndMode() = runTest {
+        val storage = MemoryStorage()
+        val phone = phone(storage)
+        val order = Settings.folderOrder
+        val mode = Settings.folderOrderMode
+        val kiln = computer().apply { features = features + FOLDER_ORDER }
+        val first = "project:a\nshared:folder:atlas"
+        kiln.savedSettings.keep(order.name, texts(first, "project:b"), NOW)
+        kiln.savedSettings.keep(mode.name, text("manual"), NOW)
+        meet(phone, "kiln", kiln)
+        val old = computer().apply { features = features - FOLDER_ORDER }
+        old.savedSettings.keep(mode.name, text("automatic"), NOW + 1000)
+        meet(phone, "old", old)
+        old.savedSettings.keep(order.name, texts("project:other"), NOW + 1000)
+        old.emit(old.savedSettings.changed(order.name))
+        quiet()
+        assertEquals("manual", phone[mode])
+        assertEquals(listOf(first, "project:b"), phone[order])
+        phone[order] = listOf("project:b", first)
+        phone[Settings.pinnedFolders] = listOf(first)
+        quiet()
+        assertEquals(texts("project:b", first), kiln.savedSettings[order.name])
+        assertEquals(listOf(mapOf("sidebar.pinnedFolders" to texts(first))), old.puts())
+        val restarted = phone(storage)
+        assertEquals("manual", restarted[mode])
+        assertEquals(listOf("project:b", first), restarted[order])
     }
 
     @Test

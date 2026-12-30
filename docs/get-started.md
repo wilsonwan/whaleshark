@@ -159,11 +159,28 @@ all with **Add everywhere**. Choose one computer at the top to add what your oth
 counts for all computers. Whether you trust the folder is decided on each computer. When you remove a
 folder, choose from which computers. It leaves Whaleshark, and stays on the disk.
 
-## The page of a folder
+## Arrange your folders
 
-Choose **Pin** in a folder’s menu to put it first wherever you choose a folder, or **Unpin** to put
-it back. Drag pinned folders in the sidebar or press **Alt+Up** or **Alt+Down** on a folder’s name,
-or on your phone choose **Move up** or **Move down** in its menu.
+In **Settings → Folders**, **Folder order** starts on **Automatic**. Pinned folders come first.
+Use **Pin** or **Unpin** in a folder’s menu to change which ones lead the list.
+
+Choose **Manual** to keep the current order, or just move a folder. You can move any folder, even
+one you haven’t pinned.
+
+- On desktop, group the sidebar by folder. Drag a heading over the top or bottom half of another
+  heading. The line shows where the folder and its sessions will go. Drop there, or press **Escape**
+  to cancel. With the folder name focused, **Alt+Up** or **Alt+Down** moves it one place.
+- In **Settings → Folders**, choose **Move up** or **Move down** in the folder’s menu. This works
+  even when the folder has no sessions.
+- On your phone, open **Folders** to choose the order. Open a folder and use **Move up** or
+  **Move down** in its menu. In Manual, the sessions list groups conversations by folder.
+
+Your order follows you across devices that share settings. New folders go at the end. A new
+message or session leaves the folder in place. Moving folders keeps your pins, including their
+order in the new session picker. Switch to **Automatic** to put pins first again. Switch back
+to **Manual** to use your saved order.
+
+## The page of a folder
 
 Each folder has a page with its sessions and **New session here**. To open it, press the name of the
 folder above a session, or choose **Go to folder…** in the command palette.

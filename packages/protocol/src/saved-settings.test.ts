@@ -27,6 +27,8 @@ describe("a value that is not allowed", () => {
     ["tools.width", [319, 500.5, Number.NaN, "500"]],
     ["dictation.computer", ["", 7, "a".repeat(513)]],
     ["computers.hidden", ["1", ["not an id"], [7]]],
+    ["sidebar.folderOrderMode", ["Manual", "active", false, null]],
+    ["sidebar.folderOrder", ["a", [null], ["x".repeat(513)], Array.from({ length: 1025 }, String)]],
     ["sidebar.pinnedFolders", [false, [null], ["x".repeat(513)]]],
     ["sidebar.projectOrder", ["a", [7], ["a".repeat(65)], Array.from({ length: 1025 }, String)]],
     ["keyboard.shortcuts", [[], null, "keys", { bad: 5 }, { bad: "a".repeat(65) }]],
@@ -34,6 +36,22 @@ describe("a value that is not allowed", () => {
   ])("of %s is not read", (name, values) => {
     for (const value of values) expect(savedSettings[name].read(value)).toBeUndefined();
   });
+});
+
+test("the folder order and mode follow the person independently of pins", () => {
+  const mode = savedSettings["sidebar.folderOrderMode"];
+  expect([mode.belongs, mode.initial, mode.read("manual")]).toEqual([
+    "everywhere",
+    "automatic",
+    "manual",
+  ]);
+  const order = savedSettings["sidebar.folderOrder"];
+  expect([order.belongs, order.initial]).toEqual(["everywhere", []]);
+  const joined = "project:b\nshared:folder:notes";
+  expect(order.read([joined, "project:c", joined])).toEqual([joined, "project:c"]);
+  const full = Array.from({ length: 1024 }, (_, i) => "project:" + i);
+  expect(order.read(full)).toEqual(full);
+  expect(order.read(["x".repeat(512)])).toEqual(["x".repeat(512)]);
 });
 
 test("the colours of changes and how files start are the same everywhere, and Ignore whitespace belongs to a device", () => {

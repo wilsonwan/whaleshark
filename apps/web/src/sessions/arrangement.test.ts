@@ -187,6 +187,39 @@ test.each(["active", "newest", "name"] as const)(
   },
 );
 
+test("manual ranks keep a newly active folder last and preserve session sorting inside its group", () => {
+  const folderRanks = new Map([
+    ["one", 0],
+    ["hidden", 1],
+    ["two", 2],
+  ]);
+  const sessions = [
+    session("c", { project: "two", lastActivity: T0 }),
+    session("b", { project: "one", lastActivity: T0 - minute }),
+    session("a", { project: "one", lastActivity: T0 - hour, pinnedAt: T0 }),
+    needing("ask", "approval", T0, { project: "two" }),
+    session("private", { project: "without-folder" }),
+  ];
+  const expected = [
+    "[needs-you]",
+    "ask",
+    "[one]",
+    "a",
+    "b",
+    "[two]",
+    "c",
+    "[without-folder]",
+    "private",
+  ];
+  expect(arranged(sessions, { grouping: "project", folderRanks })).toEqual(expected);
+  const started = [session("d", { project: "two", lastActivity: T0 + 1 }), ...sessions];
+  expect(arranged(started, { grouping: "project", folderRanks })).toEqual(
+    expected.toSpliced(6, 0, "d"),
+  );
+  for (const grouping of ["none", "state", "machine"] as const)
+    expect(arranged(started, { grouping, folderRanks })).toEqual(arranged(started, { grouping }));
+});
+
 test("the list sorts by activity, age or name, with pinned sessions first", () => {
   const at = (created: number, lastActivity: number, title: string) => ({
     created,

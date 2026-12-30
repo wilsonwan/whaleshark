@@ -135,6 +135,8 @@ private val stateNames =
                 "code" to setOf("codeTextSize"),
                 "font" to emptySet(),
                 "pinnedFolders" to setOf("sidebar.pinnedFolders"),
+                "folderOrderMode" to setOf("sidebar.folderOrderMode"),
+                "folderOrder" to setOf("sidebar.folderOrder"),
                 "order" to setOf("sidebar.order"),
                 "hidden" to setOf("sidebar.forge", "sidebar.bots", "sidebar.automations"),
             ),
@@ -233,6 +235,11 @@ class SavedSettingsTest {
                     ),
                 "readAloud.skipCode" to compared(aloud.skipCode),
                 "proofs.aloud" to compared(ProofSound().on),
+                "sidebar.folderOrderMode" to
+                    compared(
+                        listOf("automatic", "manual").associateWith { it },
+                        reading.folderOrderMode,
+                    ),
                 "sidebar.forge" to compared(Place.FORGE !in reading.hidden),
                 "sidebar.bots" to compared(Place.BOTS !in reading.hidden),
                 "sidebar.automations" to compared(Place.AUTOMATIONS !in reading.hidden),
@@ -245,7 +252,7 @@ class SavedSettingsTest {
         }
         assertEquals(
             "The settings compared one by one",
-            here - "sidebar.order" - "sidebar.pinnedFolders" - freeOfValues,
+            here - "sidebar.order" - "sidebar.pinnedFolders" - "sidebar.folderOrder" - freeOfValues,
             settings.keys,
         )
     }
@@ -316,6 +323,10 @@ class SavedSettingsTest {
         assertEquals(
             shared("sidebar.pinnedFolders")["names"]?.jsonArray?.toList(),
             reading.pinnedFolders.map(::JsonPrimitive),
+        )
+        assertEquals(
+            shared("sidebar.folderOrder")["names"]?.jsonArray?.toList(),
+            reading.folderOrder.map(::JsonPrimitive),
         )
         val order = reading.order.mapNotNull(sharedPlaces::get).map(::JsonPrimitive)
         assertEquals(shared("sidebar.order")["names"]?.jsonArray?.toList(), order)

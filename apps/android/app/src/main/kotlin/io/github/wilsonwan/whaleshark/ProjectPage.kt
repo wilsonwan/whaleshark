@@ -27,6 +27,14 @@ import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 private val side = Modifier.padding(horizontal = 20.dp)
 
+private fun folderMoves(index: Int, last: Int, move: (Int) -> Unit) =
+    listOf(
+        MenuEntry("Move up", LineIcons.arrowUp, enabled = index > 0) { move(index - 1) },
+        MenuEntry("Move down", LineIcons.arrowDown, enabled = index in 0 until last) {
+            move(index + 1)
+        },
+    )
+
 /** The page of the project that is open on [machine], with every computer that has it. */
 @Composable
 internal fun ProjectPage(
@@ -35,6 +43,8 @@ internal fun ProjectPage(
     project: JoinedProject,
     all: List<JoinedProject>,
     machines: List<Machine>,
+    order: FolderOrder?,
+    only: String?,
     back: () -> Unit,
 ) {
     val projects = machine.sessions?.projects ?: return
@@ -83,7 +93,7 @@ internal fun ProjectPage(
                     reading.setPins(next)
                 }
             )
-            if (pinned) {
+            if (pinned && order == null) {
                 val enabledPins =
                     all.filter { folder ->
                             folder.places.any { place ->
@@ -95,23 +105,26 @@ internal fun ProjectPage(
                         .toSet()
                 val visible = pins.filter { it in enabledPins }
                 val index = visible.indexOf(id)
-                fun move(target: Int) {
-                    val to = next.indexOf(visible[target]) + if (target > index) 1 else 0
-                    reading.setPins(next.toMutableList().apply { add(to, id) })
-                }
-                add(
-                    MenuEntry("Move up", LineIcons.arrowUp, enabled = index > 0) { move(index - 1) }
-                )
-                add(
-                    MenuEntry(
-                        "Move down",
-                        LineIcons.arrowDown,
-                        enabled = index < visible.lastIndex,
-                    ) {
-                        move(index + 1)
+                addAll(
+                    folderMoves(index, visible.lastIndex) { target ->
+                        val to = next.indexOf(visible[target]) + if (target > index) 1 else 0
+                        reading.setPins(next.toMutableList().apply { add(to, id) })
                     }
                 )
             }
+        }
+        if (order != null) {
+            val visible = all.filter {
+                it.archived == project.archived && (only == null || it.on(only) != null)
+            }
+            val index = visible.indexOf(project)
+            addAll(
+                folderMoves(index, visible.lastIndex) { to ->
+                    if (!reading.arrangeFolders(order.move(visible, index, to)))
+                        failed(ORDER_TOO_LARGE)
+                    else if (sheet.error == ORDER_TOO_LARGE) sheet.error = null
+                }
+            )
         }
         add(
             MenuEntry("Rename", LineIcons.pencil, enabled = enabled, tag = "rename-project") {

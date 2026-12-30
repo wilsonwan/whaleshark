@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark.protocol
 
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -8,6 +9,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SavedSettingsTest {
@@ -54,6 +56,23 @@ class SavedSettingsTest {
                 ),
             )
         }
+    }
+
+    @Test
+    fun aCorrectionWinsOverWhatItCorrectsAndLosesToEveryChangeAfterThat() {
+        val before = SettingStamp(1000, 2, "aaaaaaaaaaaa-bbbbbbbb")
+        val corrected =
+            checkNotNull(before.corrected(JsonArray(listOf(JsonPrimitive("project:a")))))
+        assertEquals(before.copy(by = "aaaaaaaaaaaa-bbbbbbbb-961a2b34"), corrected)
+        assertTrue(corrected > before)
+        for (now in listOf(0L, 1000L, 1001L)) assertTrue(
+            SettingStamp.next(before, now, "0") > corrected
+        )
+        val last =
+            (0..3).fold(before) { stamp, step ->
+                checkNotNull(stamp.corrected(JsonPrimitive(step)))
+            }
+        assertNull(last.corrected(JsonPrimitive(4)))
     }
 
     @Test

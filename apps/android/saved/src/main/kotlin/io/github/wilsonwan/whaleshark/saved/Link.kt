@@ -7,6 +7,7 @@ import io.github.wilsonwan.whaleshark.protocol.CallException
 import io.github.wilsonwan.whaleshark.protocol.CallFailure
 import io.github.wilsonwan.whaleshark.protocol.Computers
 import io.github.wilsonwan.whaleshark.protocol.Event
+import io.github.wilsonwan.whaleshark.protocol.FOLDER_ORDER
 import io.github.wilsonwan.whaleshark.protocol.KeptSetting
 import io.github.wilsonwan.whaleshark.protocol.NewestSetting
 import io.github.wilsonwan.whaleshark.protocol.RefusedSetting
@@ -87,6 +88,10 @@ internal class Link(
     private val shares
         get() = connection?.features?.contains(SavedSettings.FEATURE) == true
 
+    private fun supports(name: String) =
+        (name != Settings.folderOrder.name && name != Settings.folderOrderMode.name) ||
+            connection?.features?.contains(FOLDER_ORDER) == true
+
     val inStep: InStep
         get() {
             val last = exchange.last(computer)
@@ -132,7 +137,8 @@ internal class Link(
         problem = null
         if (!shares || !exchange.on) return
         call =
-            request(SavedSettings.subscribe()) { settings ->
+            request(SavedSettings.subscribe()) { received ->
+                val settings = received.filter { supports(it.name) }
                 retry = FIRST_RETRY
                 meet(settings)
                 hear(settings)
@@ -184,7 +190,7 @@ internal class Link(
     private fun receive(event: Event) {
         if (event.name != SavedSettings.CHANGED || !exchange.on || !shares) return
         val settings = SavedSettings.changed(event)
-        if (settings == null) start() else hear(settings)
+        if (settings == null) start() else hear(settings.filter { supports(it.name) })
     }
 
     private fun isNewer(theirs: SavedSetting) =
@@ -234,7 +240,7 @@ internal class Link(
 
     /** Lets a setting go out with the next message when the server does not have it as it is. */
     fun offer(name: String) {
-        if (!heard) return
+        if (!heard || !supports(name)) return
         val mine = kept[name] ?: return
         if (!isForEveryDevice(name, mine.value)) return
         val known = knownStamp(name)

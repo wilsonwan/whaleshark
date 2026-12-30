@@ -77,7 +77,7 @@ internal fun FoldedHeading(
 }
 
 @Composable
-private fun homeProjects(sources: List<HomeSource>, connection: String?): List<JoinedProject> {
+internal fun homeProjects(sources: List<HomeSource>, connection: String?): List<JoinedProject> {
     val directories = sources.map { it.id to it.directory }
     return remember(directories, connection) {
         if (connection == null) joinProjects(directories)
@@ -145,7 +145,7 @@ internal fun SearchChips(
     }
 }
 
-/** The folders on the chosen computer, or on all of them. Pinned ones come first. */
+/** The folders on the chosen computer, or on all of them. */
 @Composable
 internal fun folderChoices(sources: List<HomeSource>, filter: HomeFilter): List<JoinedProject> {
     val connection = filter.connection
@@ -154,9 +154,14 @@ internal fun folderChoices(sources: List<HomeSource>, filter: HomeFilter): List<
         about
             .filter { it.connected?.features?.contains(FOLDER_PINS) == true }
             .mapTo(mutableSetOf()) { it.id }
-    return homeProjects(sources, connection)
-        .joinKeptPlaces(filter.project)
-        .pinsFirst(LocalReading.current.pinnedFolders, enabled)
+    val projects = homeProjects(sources, connection).joinKeptPlaces(filter.project)
+    val reading = LocalReading.current
+    if (
+        reading.folderOrderMode == "manual" &&
+            sources.mapNotNull { it.connected }.supportsFolderOrder()
+    )
+        return FolderOrder(projects, reading.folderOrder, true).folders
+    return projects.pinsFirst(reading.pinnedFolders, enabled)
 }
 
 internal fun ProjectFilter.holds(folder: JoinedProject) =

@@ -279,21 +279,32 @@ internal fun HomePane(
     }
     val showsEarlier = view.earlier ?: onlyEarlier
     val inProject = filter.project != null
+    val order =
+        if (search == null && !inProject && LocalReading.current.folderOrderMode == "manual")
+            rememberFolderOrder(homeProjects(sources, null), sources.mapNotNull { it.connected })
+        else null
+    val sections = remember(list, order) { list.byFolder(order?.folders.orEmpty()) }
+    val other = sections.other
+    var folds by rememberSaveable { mutableStateOf(emptyMap<String, Boolean>()) }
+    fun expanded(group: FolderSessions) = folds[group.folder.id] ?: showsEarlier
     val displayed =
         when {
             words.isNotEmpty() -> sessions + inside.map { it.home }
             search != null -> list.all
-            else -> list.displayed(inProject, showsEarlier, view.snoozed)
+            else -> sections.displayed(inProject, showsEarlier, view.snoozed, ::expanded)
         }
     val places =
-        remember(list, showsEarlier, inProject) {
+        remember(sections, showsEarlier, inProject, folds) {
             val rows =
                 if (inProject) list.waiting + list.recent + list.earlier
                 else
                     list.waiting +
-                        list.recent +
+                        sections.groups.flatMap { group ->
+                            if (expanded(group)) group.recent + group.earlier else group.recent
+                        } +
+                        other.recent +
                         list.withoutFolder +
-                        if (showsEarlier) list.earlier else emptyList()
+                        if (showsEarlier) other.earlier else emptyList()
             rows.filter { it.starter == null }.map { it.at }
         }
     SideEffect { if (search == null) view.places = places }
@@ -302,7 +313,11 @@ internal fun HomePane(
         else places.take(PLACES).withIndex().associate { (index, at) -> at to index + 1 }
     StayAtTop(
         view.listState,
-        unsent.firstOrNull()?.draftRowKey ?: found.first?.key ?: list.all.firstOrNull()?.key,
+        unsent.firstOrNull()?.draftRowKey
+            ?: found.first?.key
+            ?: list.waiting.firstOrNull()?.key
+            ?: sections.groups.firstOrNull()?.folder?.id
+            ?: list.all.firstOrNull()?.key,
     )
     fun headerActions(vararg buttons: HeaderAction?) =
         if (selecting) emptyList() else buttons.filterNotNull()
@@ -475,9 +490,33 @@ internal fun HomePane(
                                     group("Recent", list.recent + list.earlier)
                                     group("Snoozed", list.snoozed)
                                 } else {
-                                    group("Recent", list.recent)
+                                    val names =
+                                        sections.groups.groupingBy { it.folder.name }.eachCount()
+                                    for (section in sections.groups) {
+                                        val folder = section.folder
+                                        val name =
+                                            if (names.getValue(folder.name) == 1) folder.name
+                                            else
+                                                "${folder.name} · ${folder.computers(sources)} · ${folder.places.first().project.data.path.marked()}"
+                                        item(contentType = "section") {
+                                            SectionHeading(
+                                                name,
+                                                Modifier.testTag("session-folder-${folder.id}"),
+                                            )
+                                        }
+                                        rows(section.recent)
+                                        folded(
+                                            "Earlier",
+                                            "earlier-${folder.id}",
+                                            section.earlier,
+                                            expanded(section),
+                                        ) {
+                                            folds = folds + (folder.id to !expanded(section))
+                                        }
+                                    }
+                                    group("Recent", other.recent)
                                     group("Without a folder", list.withoutFolder)
-                                    folded("Earlier", "earlier", list.earlier, showsEarlier) {
+                                    folded("Earlier", "earlier", other.earlier, showsEarlier) {
                                         view.earlier = !showsEarlier
                                     }
                                     folded("Snoozed", "snoozed", list.snoozed, view.snoozed) {

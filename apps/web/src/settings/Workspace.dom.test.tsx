@@ -5,6 +5,7 @@ import { useFastClock } from "../test/fast-clock";
 import { createMockSource, type MockSource } from "../sessions/mock";
 import { failed } from "../sessions";
 import { openSettings } from "../shell/overlays";
+import { readSavedSetting, writeSavedSetting } from "../saved-settings";
 import { renderApp } from "../test/app";
 import { deferred } from "../test/agents";
 import { project, session } from "../test/sessions";
@@ -37,6 +38,103 @@ describe("Projects page", () => {
     within(group).getByRole("combobox", { name: "Default folder trust" });
 
   describe("Projects page", () => {
+    test("Manual captures the folders in view, including empty folders, and remembers their positions through Automatic", async () => {
+      const archive = { ...project("e", "Extra"), archived: true as const };
+      const source = createMockSource({
+        projects: [project("a", "Alpha"), project("b", "Beta"), project("z", "Zebra"), archive],
+        sessions: [],
+      });
+      writeSavedSetting("sidebar.pinnedFolders", ["project:z"]);
+      const { user } = renderApp({ source });
+      const dialog = await showProjects();
+      const ids = () =>
+        [
+          ...within(dialog)
+            .getByRole("region", { name: "Folders" })
+            .querySelectorAll<HTMLElement>("[data-project-id]"),
+        ].map((row) => row.dataset.projectId);
+      const choose = (name: string) => user.click(within(dialog).getByRole("button", { name }));
+      expect(ids()).toEqual(["z", "a", "b"]);
+      await choose("Manual");
+      expect(readSavedSetting("sidebar.folderOrderMode")).toBe("manual");
+      expect(readSavedSetting("sidebar.folderOrder")).toEqual([
+        "project:z",
+        "project:a",
+        "project:b",
+        "project:e",
+      ]);
+      await choose("Actions for Alpha");
+      await user.click(await screen.findByRole("menuitem", { name: "Move up" }));
+      expect(ids()).toEqual(["a", "z", "b"]);
+      await choose("Actions for Alpha");
+      expect(
+        (await screen.findByRole("menuitem", { name: "Move up" })).getAttribute("aria-disabled"),
+      ).toBe("true");
+      await user.keyboard("{Escape}");
+      await choose("Automatic");
+      expect(ids()).toEqual(["z", "a", "b"]);
+      await choose("Manual");
+      expect(ids()).toEqual(["a", "z", "b"]);
+      act(() =>
+        source.put({
+          projects: [
+            project("a", "Zulu"),
+            project("e", "Extra"),
+            project("d", "Apple"),
+            project("c", "Apple"),
+          ],
+        }),
+      );
+      expect(ids()).toEqual(["a", "z", "b", "e", "c", "d"]);
+      act(() => source.put({ projects: [project("b", "Beta"), { ...archive, id: "z" }] }));
+      await choose("Actions for Zulu");
+      await user.click(await screen.findByRole("menuitem", { name: "Move down" }));
+      expect(ids()).toEqual(["b", "a", "e", "c", "d"]);
+      act(() => source.put({ projects: [project("z", "Zebra")] }));
+      expect(ids()).toEqual(["b", "z", "a", "e", "c", "d"]);
+      expect(readSavedSetting("sidebar.pinnedFolders")).toEqual(["project:z"]);
+    });
+
+    test("the menu starts manual ordering and shows a phone's change immediately", async () => {
+      const source = createMockSource({
+        projects: [project("a", "Alpha"), project("b", "Beta")],
+        sessions: [],
+      });
+      const { user } = renderApp({ source });
+      const dialog = await showProjects();
+      const first = () => dialog.querySelector<HTMLElement>("[data-project-id]")?.dataset.projectId;
+      await user.click(within(dialog).getByRole("button", { name: "Actions for Beta" }));
+      expect(
+        (await screen.findByRole("menuitem", { name: "Move down" })).getAttribute("aria-disabled"),
+      ).toBe("true");
+      await user.click(await screen.findByRole("menuitem", { name: "Move up" }));
+      expect(readSavedSetting("sidebar.folderOrderMode")).toBe("manual");
+      expect(first()).toBe("b");
+      act(() => writeSavedSetting("sidebar.folderOrder", ["project:a", "project:b"]));
+      expect(first()).toBe("a");
+    });
+
+    test("a folder key that is too long prevents both choosing Manual and moving a row", async () => {
+      const source = createMockSource({
+        projects: [project("a", "Atlas"), { ...project("b", "Beta"), sharedKey: "x".repeat(512) }],
+        sessions: [],
+      });
+      const { user } = renderApp({ source });
+      const dialog = await showProjects();
+      await user.click(within(dialog).getByRole("button", { name: "Manual" }));
+      const error = () =>
+        expect(within(dialog).getByRole("alert").textContent).toBe(
+          "The folder order is too large to save.",
+        );
+      error();
+      expect(readSavedSetting("sidebar.folderOrderMode")).toBe("automatic");
+      await user.click(within(dialog).getByRole("button", { name: "Actions for Atlas" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Move down" }));
+      error();
+      expect(readSavedSetting("sidebar.folderOrderMode")).toBe("automatic");
+      expect(readSavedSetting("sidebar.folderOrder")).toEqual([]);
+    });
+
     test("a pin in folder settings takes precedence over the name until unpinned", async () => {
       const source = createMockSource({
         projects: [project("a", "Alpha"), project("z", "Zebra")],

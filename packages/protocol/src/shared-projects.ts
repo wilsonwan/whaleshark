@@ -6,6 +6,7 @@ import { folderNameSchema } from "./projects.ts";
 import { maxSavedSettingNameBytes, type SavedSetting } from "./settings-sync.ts";
 
 export const folderPinsFeature = "folder-pins";
+export const folderOrderFeature = "folder-order";
 export const sharedProjectsFeature = "shared-projects";
 
 /** What stands before the folder's name in the `sharedKey` of a project without an address. */

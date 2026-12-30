@@ -132,6 +132,253 @@ class SeveralComputersTest : ComputersFixture() {
     }
 
     @Test
+    fun choosingManualKeepsTheShownOrderEvenForFoldersWithoutSessions() = runTest {
+        computers("laptop" to listOf(atlas), "office" to listOf(notes)) {
+            features = features + FOLDER_ORDER + FOLDER_PINS
+        }
+        compose.runOnIdle { app.reading.setPins(listOf("project:n")) }
+        openSettings("projects")
+        fun top(id: String) = tag("project-row-$id").fetchSemanticsNode().positionInRoot.y
+        tag("folder-automatic").assertIsSelected()
+        assertTrue(top("n") < top("a"))
+        press("folder-manual")
+        val captured = listOf("project:n\nshared:folder:notes", "project:a\nshared:$KEY")
+        assertEquals(captured, app.reading.folderOrder)
+        compose.runOnIdle { app.reading.setPins(emptyList()) }
+        settle()
+        assertTrue(top("n") < top("a"))
+        press("folder-automatic")
+        assertTrue(top("a") < top("n"))
+        press("folder-manual")
+        assertTrue(top("n") < top("a"))
+        assertEquals(captured, app.reading.folderOrder)
+    }
+
+    @Test
+    fun theFirstMoveOnOneComputerKeepsHiddenFoldersInTheirPlaces() = runTest {
+        computers(
+            "laptop" to listOf(atlas, FakeMachine.project("b", "Book")),
+            "office" to listOf(FakeMachine.project("c", "Cafe"), FakeMachine.project("d", "Desk")),
+        ) {
+            features = features + FOLDER_PINS + FOLDER_ORDER
+        }
+        val pins = listOf("project:d")
+        compose.runOnIdle { app.reading.setPins(pins) }
+        openSettings("projects")
+        press("choose-connection")
+        press("connection-laptop")
+        press("project-row-b")
+        fromMenu("Book", "menu-Move up")
+        assertEquals("manual", app.reading.folderOrderMode)
+        assertEquals(
+            listOf("project:d", "project:b", "project:a\nshared:$KEY", "project:c"),
+            app.reading.folderOrder,
+        )
+        assertEquals(pins, app.reading.pinnedFolders)
+    }
+
+    @Test
+    fun aNewRemoteUpdatesTheSavedFolderIdentityWithoutAnotherMove() = runTest {
+        val local = FakeMachine.project("a", "Atlas", "/code/atlas", sharedKey = "folder:atlas")
+        val laptop =
+            computers("laptop" to listOf(local, notes)) { features = features + FOLDER_ORDER }
+                .getValue("laptop")
+        openSettings("projects")
+        press("folder-manual")
+        val other = "project:n\nshared:folder:notes"
+        assertEquals(listOf("project:a\nshared:folder:atlas", other), app.reading.folderOrder)
+        laptop.change(atlas)
+        settle()
+        assertEquals(listOf("project:a\nshared:$KEY", other), app.reading.folderOrder)
+    }
+
+    private val order = "sidebar.folderOrder"
+
+    private fun named(vararg names: String) = names.map {
+        FakeMachine.project("${it.first().lowercaseChar()}", it, "/work/$it")
+    }
+
+    private fun ids(names: String) = names.map { "project:$it" }
+
+    private fun FakeMachine.arranged(names: String, ago: Long) {
+        val now = System.currentTimeMillis()
+        savedSettings.keep(order, JsonArray(ids(names).map(::JsonPrimitive)), now - ago)
+        savedSettings.keep("sidebar.folderOrderMode", JsonPrimitive("manual"), now - 200_000)
+    }
+
+    private fun FakeMachine.orders() =
+        params("savedSettings.put")
+            .flatMap { it.getValue("settings").jsonArray }
+            .map { it.jsonObject }
+            .filter { it.getValue("name").jsonPrimitive.content == order }
+
+    private fun JsonObject.keys() = getValue("value").jsonArray.map { it.jsonPrimitive.content }
+
+    private fun JsonObject.at() = getValue("stamp").jsonObject.getValue("at").jsonPrimitive.long
+
+    private fun TestScope.waitFor(ready: () -> Boolean) =
+        compose.waitUntil(10_000) {
+            settle()
+            ready()
+        }
+
+    private fun TestScope.quiet() {
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1))
+        settle()
+    }
+
+    private fun shownAs(names: String) {
+        fun top(id: Char) = tag("project-row-$id").fetchSemanticsNode().positionInRoot.y
+        assertEquals(names, names.toList().sortedBy(::top).joinToString(""))
+    }
+
+    @Test
+    fun aPhoneThatWasAwayShowsANewFolderLastAndTakesTheNewerOrder() = runTest {
+        val laptop =
+            computers("laptop" to named("Atlas", "Book", "Cafe")) {
+                    features = features + FOLDER_ORDER + SavedSettings.FEATURE
+                    arranged("abc", 100_000)
+                }
+                .getValue("laptop")
+        waitFor { app.reading.folderOrder == ids("abc") }
+        openSettings("projects")
+        quiet()
+        laptop.drop()
+        settle()
+        laptop.arranged("ncba", 50_000)
+        laptop.change(named("New").single())
+        val answer = laptop.hold("savedSettings.subscribe")
+        laptop.connect()
+        waitFor { compose.onAllNodesWithTag("project-row-n").fetchSemanticsNodes().isNotEmpty() }
+        shownAs("abcn")
+        assertEquals(ids("abc"), app.reading.folderOrder)
+        answer.complete(Unit)
+        waitFor { app.reading.folderOrder == ids("ncba") }
+        quiet()
+        shownAs("ncba")
+        assertEquals(emptyList<JsonObject>(), laptop.orders())
+    }
+
+    @Test
+    fun aCorrectedIdentityLosesToANewerOrderOnAComputerThatConnectsLast() = runTest {
+        val all =
+            computers(
+                "laptop" to named("Atlas", "Book", "Cafe", "New"),
+                "office" to emptyList(),
+                off = setOf("office"),
+            ) {
+                features = features + FOLDER_ORDER + SavedSettings.FEATURE
+            }
+        val laptop = all.getValue("laptop")
+        val office = all.getValue("office")
+        laptop.drop()
+        settle()
+        laptop.arranged("abc", 100_000)
+        office.arranged("ncba", 50_000)
+        laptop.connect()
+        waitFor { app.reading.folderOrder == ids("abc") }
+        openSettings("projects")
+        quiet()
+        assertEquals(emptyList<JsonObject>(), laptop.orders())
+        laptop.change(atlas)
+        settle()
+        quiet()
+        val corrected = laptop.orders().single()
+        assertEquals(listOf("project:a\nshared:$KEY") + ids("bc"), corrected.keys())
+        office.connect()
+        waitFor { app.reading.folderOrder.first() == "project:n" }
+        quiet()
+        shownAs("ncba")
+        val newer = laptop.orders().last()
+        assertTrue(newer.at() > corrected.at() + 40_000)
+        assertTrue(office.orders().all { it.at() == newer.at() })
+    }
+
+    @Test
+    fun aNewFolderSendsNothingUntilAMoveWhichSavesEverythingOnce() = runTest {
+        val laptop =
+            computers("laptop" to named("Atlas", "Book", "Cafe", "New", "Zoo")) {
+                    features = features + FOLDER_ORDER + SavedSettings.FEATURE
+                    arranged("cba", 100_000)
+                }
+                .getValue("laptop")
+        waitFor { app.reading.folderOrder == ids("cba") }
+        openSettings("projects")
+        quiet()
+        shownAs("cbanz")
+        press("folder-automatic")
+        press("folder-manual")
+        quiet()
+        assertEquals(emptyList<JsonObject>(), laptop.orders())
+        press("project-row-z")
+        fromMenu("Zoo", "menu-Move up")
+        quiet()
+        assertEquals(listOf(ids("cbazn")), laptop.orders().map { it.keys() })
+    }
+
+    @Test
+    fun aJoinedFolderMovesOnceAtItsFirstPositionAndKeepsMissingFolders() = runTest {
+        computers("laptop" to listOf(atlas, notes), "office" to listOf(atlasAt("b"))) {
+            features = features + FOLDER_ORDER + FOLDER_PINS
+        }
+        val hidden = "project:away"
+        val pins = listOf("project:n")
+        compose.runOnIdle {
+            app.reading.setPins(pins)
+            app.reading.arrangeFolders(listOf("project:b", hidden, "project:n", "project:a"))
+        }
+        openSettings("projects")
+        fun top(id: String) = tag("project-row-$id").fetchSemanticsNode().positionInRoot.y
+        assertTrue(top("a") < top("n"))
+        tag("project-row-b").assertDoesNotExist()
+        press("project-row-a")
+        fromMenu("Atlas", "menu-Move down")
+        assertEquals(
+            listOf("project:n\nshared:folder:notes", hidden, "project:b\nshared:$KEY"),
+            app.reading.folderOrder,
+        )
+        assertEquals(pins, app.reading.pinnedFolders)
+        press("back")
+        assertTrue(top("n") < top("a"))
+    }
+
+    @Test
+    fun sessionsFollowTheSharedFolderOrderAcrossComputersAndNewActivity() = runTest {
+        fun active(id: String, folder: String) =
+            FakeMachine.session(id, folder).sessionData {
+                put("unread", true)
+                put("title", "Work $id")
+            }
+        val all =
+            computers(
+                "laptop" to listOf(atlas, notes, active("s", "a"), active("t", "n")),
+                "office" to listOf(atlasAt("b"), active("u", "b")),
+            ) {
+                features = features + FOLDER_ORDER
+            }
+        val work = "project:b\nshared:$KEY"
+        val book = "project:n\nshared:folder:notes"
+        compose.runOnIdle { app.reading.arrangeFolders(listOf(book, work)) }
+        settle()
+        fun top(id: String) = tag("session-$id").fetchSemanticsNode().positionInRoot.y
+        tag("session-folder-shared:$KEY").assertExists()
+        assertTrue(top("t") < top("s") && top("t") < top("u"))
+        all.getValue("office").change(active("last", "b"))
+        settle()
+        assertTrue(top("t") < top("last"))
+        compose.runOnIdle { app.reading.arrangeFolders(listOf(work, book)) }
+        settle()
+        assertTrue(top("s") < top("t") && top("u") < top("t"))
+        press("search")
+        tag("session-folder-shared:$KEY").assertDoesNotExist()
+        press("session-search-close")
+        compose.runOnIdle { app.reading.automaticFolders() }
+        settle()
+        tag("session-folder-shared:$KEY").assertDoesNotExist()
+        compose.onNodeWithText("Recent").assertExists()
+    }
+
+    @Test
     fun joiningTwoPinsKeepsTheEarlierPositionAndUnpinsBothTogether() = runTest {
         val other = FakeMachine.project("m", "notes", "/other/notes", sharedKey = "folder:notes")
         computers("laptop" to listOf(notes, atlas), "office" to listOf(other)) {
