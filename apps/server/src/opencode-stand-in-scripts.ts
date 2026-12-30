@@ -23,6 +23,20 @@ export function effect(rules: Rule[], action: string, ...resources: string[]) {
 
 type Fields = Record<string, unknown>;
 
+/** As OpenCode 2.7.0: each command on its own, without those that need no permission. */
+export function askedResources(line: string) {
+  return line
+    .replace(/(^|\s)#.*$/gm, "")
+    .split(/;|&&|\|\||[|&\n]/)
+    .map((part) =>
+      part
+        .trim()
+        .replace(/^[!(\s]+/, "")
+        .replace(/[)\s]+$/, ""),
+    )
+    .filter((part) => part && !/^(?:cd\b|export\b|\w+=\S*$)/.test(part));
+}
+
 const model = { id: "example", providerID: "test" };
 const usage = {
   tokens: { input: 10, output: 3, reasoning: 2, cache: { read: 4, write: 1 } },
@@ -31,6 +45,9 @@ const usage = {
 const command = { command: "cat notes.txt" };
 const output = "one\ntwo\n";
 const time = { created: 1, completed: 2 };
+
+const shellInput = (text: string): Fields & { command: string } =>
+  text.startsWith("{") ? JSON.parse(text) : { command: text };
 
 export class OpenCodeScripts {
   stream?: ServerResponse;
@@ -45,6 +62,7 @@ export class OpenCodeScripts {
   #model: unknown = model;
   #received = 0;
   #permissions = new Map<string, Fields & { resources: string[] }>();
+  #input: Fields = {};
   #forms = new Map<string, Fields>();
   #rules: () => Rule[];
 
@@ -176,7 +194,25 @@ export class OpenCodeScripts {
     return this.#send("permission.asked", request);
   }
 
-  async #ask(id: string, resource: string, action = "shell") {
+  async #askShell(id: string, input: Fields & { command: string }) {
+    const resources = askedResources(input.command);
+    const decision = effect(this.#rules(), "shell", ...resources);
+    if (decision === "deny") return this.#text("Denied");
+    if (decision === "allow") return this.#text("Allowed");
+    this.#input = input;
+    const part = { assistantMessageID: this.#message, id };
+    await this.#send("session.tool.input.started", { ...part, name: "shell" });
+    await this.#send("session.tool.called", { ...part, input, executed: false });
+    await this.#permission({
+      id,
+      action: "shell",
+      resources,
+      save: resources.map((resource) => resource.split(" ")[0] + " *"),
+      source: { type: "tool", messageID: this.#message, id },
+    });
+  }
+
+  async #ask(id: string, resource: string, action: string) {
     const decision = effect(this.#rules(), action, resource);
     if (decision === "deny") return this.#text("Denied");
     if (decision === "allow") return this.#text("Allowed");
@@ -250,7 +286,7 @@ export class OpenCodeScripts {
       else if (this.script !== "requests")
         await this.#tool(
           this.script === "ask-edit" ? "edit" : "shell",
-          this.script === "ask-edit" ? { path: resource } : { command: resource },
+          this.script === "ask-edit" ? { path: resource } : this.#input,
           reply === "reject" ? "Declined" : output,
           id,
           reply === "reject",
@@ -571,8 +607,11 @@ export class OpenCodeScripts {
       case "ask-edit": {
         if (script === "ask-edit") await this.#ask("per_test", arg ?? "notes.txt", "edit");
         else if (script === "ask-shell")
-          await this.#ask("per_test", item.payload.text.slice("ask-shell ".length));
-        else await this.#ask("per_test", command.command);
+          await this.#askShell(
+            "per_test",
+            shellInput(item.payload.text.slice("ask-shell ".length)),
+          );
+        else await this.#askShell("per_test", command);
         if (this.#permissions.size) return;
         break;
       }

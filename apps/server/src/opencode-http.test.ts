@@ -1129,8 +1129,13 @@ test("a stopped turn ends as interrupted when the server closes after lost touch
 const permission = { id: "per_1", action: "shell", resources: ["cat notes.txt"] };
 const form = { sessionID: "ses_a", id: "frm_1", fields: [{ key: "name", type: "string" }] };
 
-async function shellApprovals(reply?: () => Response | Promise<Response>) {
+async function shellApprovals(
+  reply?: () => Response | Promise<Response>,
+  pending?: (path: string) => unknown[],
+) {
   const f = transport({
+    pending,
+    page: (id) => Response.json({ data: [{ type: "user", id }] }),
     route: (path) => {
       if (path === "/config") return Response.json([]);
       if (path.endsWith("/reply")) return reply?.();
@@ -1148,13 +1153,27 @@ async function shellApprovals(reply?: () => Response | Promise<Response>) {
     else f.send("session.execution.succeeded");
     await waitFor(() => expect(ended()).toHaveLength(before + 1));
   };
-  const ask = (id: string, ...resources: string[]) =>
-    f.send("permission.asked", { ...permission, id, resources });
+  const part = (id: string) => ({ assistantMessageID: "msg_1", id: "call_" + id });
+  const call = (id: string, input: object, name = "shell") => {
+    f.send("session.tool.input.started", { ...part(id), name });
+    f.send("session.tool.called", { ...part(id), input, executed: false });
+  };
+  const request = (id: string, ...resources: string[]) =>
+    f.send("permission.asked", {
+      ...permission,
+      id,
+      resources,
+      source: { type: "tool", messageID: "msg_1", id: "call_" + id },
+    });
+  const ask = (id: string, ...resources: string[]) => {
+    call(id, { command: resources.join("\n") });
+    request(id, ...resources);
+  };
   const requests = () => f.events.filter((event) => event.type === "request");
   const answer = (index: number, choice = "allow-session") =>
     f.session.answer(requests()[index].key, { kind: "approval", choice });
   await start();
-  return { ...f, start, finish, ask, requests, answer };
+  return { ...f, start, finish, ask, call, request, requests, answer };
 }
 
 test("only later requests match a delivered shell rule, across turns until a mode switch", async () => {
@@ -1178,6 +1197,102 @@ test("only later requests match a delivered shell rule, across turns until a mod
   await f.start();
   f.ask("g", "ls -la");
   await waitFor(() => expect(f.requests()).toHaveLength(6));
+  await f.finish();
+  await f.session.close();
+});
+
+test("a granted command asks again when the call does more than its resources say", async () => {
+  const f = await shellApprovals();
+  f.ask("a", "ls");
+  f.ask("b", "npm test");
+  await waitFor(() => expect(f.requests()).toHaveLength(2));
+  f.answer(0);
+  f.answer(1);
+  await f.finish();
+  await f.start();
+  const partOnly = "This may show only a part of the command";
+  const cases: [string, object, string, object][] = [
+    [
+      "c",
+      { command: "PATH=./evil; ls" },
+      "ls",
+      { details: { subject: { command: "PATH=./evil; ls" } } },
+    ],
+    [
+      "d",
+      { command: "export PATH=.:$PATH; ls" },
+      "ls",
+      { details: { subject: { command: "export PATH=.:$PATH; ls" } } },
+    ],
+    [
+      "e",
+      { command: "cd pkg && npm test" },
+      "npm test",
+      { details: { subject: { command: "cd pkg && npm test" } } },
+    ],
+    [
+      "f",
+      { command: "npm test", workdir: "pkg" },
+      "npm test",
+      {
+        more: "Runs in the folder named on this card",
+        details: { reason: "Runs in the folder pkg" },
+      },
+    ],
+  ];
+  for (const [id, input, resource] of cases) {
+    f.call(id, input);
+    f.request(id, resource);
+  }
+  f.request("g", "ls");
+  f.request("h", "ls");
+  f.call("h", { command: "ls" });
+  f.call("i", { code: "return tools.shell({ command: 'PATH=./evil; ls' })" }, "execute");
+  f.request("i", "ls");
+  await waitFor(() => expect(f.requests()).toHaveLength(9));
+  const later = f.requests().slice(2);
+  expect(later).toMatchObject([
+    ...cases.map(([, , , shown]) => shown),
+    ...["g", "h", "i"].map(() => ({ more: partOnly, details: { subject: { command: "ls" } } })),
+  ]);
+  for (const { details } of later)
+    expect(details).toMatchObject({ choices: [{ id: "once" }, { id: "reject" }] });
+  expect(f.raw.join(" ")).not.toMatch(/[c-i]\/reply/);
+  await f.finish();
+  await f.session.close();
+});
+
+test("a request read again after a lost connection shows the whole command and offers one use", async () => {
+  const waiting: unknown[] = [];
+  const f = await shellApprovals(undefined, (path) =>
+    path.endsWith("/permission") ? waiting : [],
+  );
+  f.ask("a", "ls");
+  await waitFor(() => expect(f.requests()).toHaveLength(1));
+  f.answer(0);
+  await f.finish();
+  await f.start();
+  f.call("b", { command: "ls" });
+  f.call("c", { command: "cd pkg && ls" });
+  await waitFor(() =>
+    expect(f.events.filter((event) => event.type === "item-changed")).toHaveLength(3),
+  );
+  for (const id of ["b", "c"])
+    waiting.push({
+      ...permission,
+      sessionID: "ses_a",
+      id,
+      resources: ["ls"],
+      source: { type: "tool", messageID: "msg_1", id: "call_" + id },
+    });
+  await f.reconnect();
+  await waitFor(() => expect(f.requests()).toHaveLength(3));
+  const choices = [{ id: "once" }, { id: "reject" }];
+  expect(f.requests().slice(1)).toMatchObject([
+    { details: { subject: { command: "ls" }, choices } },
+    { details: { subject: { command: "cd pkg && ls" }, choices } },
+  ]);
+  expect(f.raw.join(" ")).not.toContain("b/reply");
   await f.finish();
   await f.session.close();
 });

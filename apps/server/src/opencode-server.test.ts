@@ -258,6 +258,7 @@ describe("on one server", () => {
       kind: "approval",
       title: "shell",
       asks: "Run this command?",
+      more: "This may show only a part of the command",
       reason: null,
       subject: { kind: "command", command: "echo test" },
       choices: [
@@ -357,23 +358,29 @@ describe("on one server", () => {
     }
     await decide("ls -la", deny);
     await decide("ls src", remember);
+    for (const command of [
+      "PATH=./evil; ls",
+      "export PATH=$PWD/evil:$PATH; ls",
+      "cd pkg && ls",
+      '{"command":"ls","workdir":"pkg"}',
+    ])
+      await decide(command, deny);
     await decide("ls; touch x", deny);
     await decide("ls && touch x", deny);
     await decide("lsother src", deny);
     await decide("npm test", remember);
     expect(await turn(client, session, "ask-shell npm test")).toBe("done");
+    await decide("cd pkg && npm test", deny);
+    await decide('{"command":"npm test","workdir":"pkg"}', deny);
     await decide("npm test -- extra", deny);
     await decide("npm run build", deny);
     expect(replies(session).map(({ reply }) => reply)).toEqual([
       "reject",
       "once",
-      "reject",
-      "reject",
-      "reject",
+      ...Array.from({ length: 7 }, () => "reject"),
       "once",
       "once",
-      "reject",
-      "reject",
+      ...Array.from({ length: 4 }, () => "reject"),
     ]);
   });
 

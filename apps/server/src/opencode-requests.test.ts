@@ -5,7 +5,7 @@ import { GivenSecrets } from "./given-secrets.ts";
 import { jsonBytes, maxContentBytes } from "./item-size.ts";
 import { permissions } from "./opencode-permissions.ts";
 import { approval, formAnswer, formDetails } from "./opencode-requests.ts";
-import { effect } from "./opencode-stand-in-scripts.ts";
+import { askedResources, effect } from "./opencode-stand-in-scripts.ts";
 
 const option = { label: "A", value: "a" };
 const field = { type: "string", key: "colour", options: [option] };
@@ -161,8 +161,72 @@ test.each(
 );
 
 function shell(resources: string[], clean = plainText) {
-  return approval({ action: "shell", resources }, clean, vi.fn());
+  return called({ command: resources.join("\n") }, resources, clean);
 }
+
+function called(
+  input: Record<string, unknown>,
+  resources: string[],
+  clean = plainText,
+  live = true,
+) {
+  return approval({ action: "shell", resources }, clean, vi.fn(), { input, live });
+}
+
+const ids = (details: ReturnType<typeof approval>) => details?.choices.map(({ id }) => id);
+
+test.each([
+  ["PATH=./evil; ls", ["ls"]],
+  ["export PATH=$PWD/evil:$PATH; ls", ["ls"]],
+  ["cd pkg && ls", ["ls"]],
+  ["(ls)", ["ls"]],
+  ["! ls", ["ls"]],
+  ["ls &", ["ls"]],
+  ["ls # x", ["ls"]],
+  ["cd pkg && npm test", ["npm test"]],
+])(
+  "OpenCode asks about a part of %s, and the card shows all and offers one use",
+  (command, parts) => {
+    expect(askedResources(command)).toEqual(parts);
+    const details = called({ command }, parts);
+    expect(details?.subject).toEqual({ kind: "command", command });
+    expect(ids(details)).toEqual(["once", "reject"]);
+  },
+);
+
+test.each([{ workdir: "pkg" }, { cwd: "pkg" }])(
+  "a command in a folder of its own shows it and offers one use: %j",
+  (where) => {
+    const details = called({ command: "npm test", ...where }, ["npm test"]);
+    expect(details).toMatchObject({
+      subject: { command: "npm test" },
+      reason: "Runs in the folder pkg",
+    });
+    expect(ids(details)).toEqual(["once", "reject"]);
+  },
+);
+
+test("a folder that could pass for other words is quoted", () => {
+  for (const workdir of ["pkg\nls * is safe", "two words", "a\u202eb", 7])
+    expect(called({ command: "ls", workdir }, ["ls"])?.reason).toBe(
+      `Runs in the folder ${JSON.stringify(workdir)}`,
+    );
+});
+
+test("only a call that came with the request and says nothing unknown can be remembered", () => {
+  const command = "npm test";
+  const once = ["once", "reject"];
+  expect(ids(called({ command, timeout: 5, description: "Test" }, [command]))).toContain(
+    "allow-session",
+  );
+  expect(ids(called({ command, background: true }, [command]))).toEqual(once);
+  expect(ids(called({ command }, [command], plainText, false))).toEqual(once);
+  expect(ids(called({ command }, [command, "ls"]))).toEqual(once);
+  expect(ids(called({ code: "tools.shell()" }, [command]))).toEqual(once);
+  expect(ids(approval({ action: "shell", resources: [command] }, plainText, vi.fn()))).toEqual(
+    once,
+  );
+});
 
 test("a plain ls offers ordinary arguments and keeps one time first", () => {
   for (const command of ["ls", "ls -la", "ls src", "ls 'two words'"]) {
@@ -245,13 +309,15 @@ test("an exact rule that cannot fit its label stays a one-time choice", () => {
 
 test("conflicting command or file metadata keeps a shell request one-time only", () => {
   const request = { action: "bash", resources: ["ls"] };
+  const call = { input: { command: "ls" }, live: true };
   expect(
-    approval({ ...request, metadata: { command: "ls" } }, plainText, vi.fn())?.choices[1],
+    approval({ ...request, metadata: { command: "ls" } }, plainText, vi.fn(), call)?.choices[1],
   ).toMatchObject({ words: "ls *" });
   for (const metadata of [{ command: "ls; touch x" }, { files: ["some-file"] }]) {
-    expect(
-      approval({ ...request, metadata }, plainText, vi.fn())?.choices.map((c) => c.id),
-    ).toEqual(["once", "reject"]);
+    expect(ids(approval({ ...request, metadata }, plainText, vi.fn(), call))).toEqual([
+      "once",
+      "reject",
+    ]);
   }
 });
 
