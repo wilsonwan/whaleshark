@@ -163,7 +163,7 @@ internal fun Dictate(
     Box(
         Modifier.sizeIn(minWidth = touchTarget, minHeight = touchTarget)
             .testTag("dictate")
-            .semantics {
+            .semantics(mergeDescendants = true) {
                 role = Role.Button
                 contentDescription = label
                 if (!enabled) disabled()
