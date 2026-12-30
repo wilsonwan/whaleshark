@@ -280,10 +280,10 @@ private fun FolderOrderChoice(order: FolderOrder) {
         if (selected == 0) {
             failed = false
             reading.automaticFolders()
-        } else if (!order.manual) failed = !reading.arrangeFolders(order.capture())
+        } else if (order.remembered) reading.manualFolders()
+        else if (!order.manual) failed = !reading.arrangeFolders(order.capture())
     }
-    if (failed || order.full)
-        Box(Modifier.padding(horizontal = 20.dp)) { MessageLine(ORDER_TOO_LARGE) }
+    if (failed) Box(Modifier.padding(horizontal = 20.dp)) { MessageLine(ORDER_TOO_LARGE) }
 }
 
 private val nothingToBring = MutableStateFlow(emptyList<Bringing>())

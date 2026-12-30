@@ -1,4 +1,5 @@
 import {
+  correctedStamp,
   firstMetStamp,
   lowestStamp,
   newestSetting,
@@ -174,6 +175,13 @@ export function createKept(storage: () => Storage, now: () => number = () => Dat
     stamp(name: string, value: unknown) {
       const stamp = isOfDevice(name) ? undefined : nextStamp(kept.get(name)?.stamp, now(), by());
       kept.write(name, value, stamp);
+    },
+
+    /** Keeps what the app found out by itself, which loses to every change a person made since. */
+    correct(name: string, value: unknown) {
+      const before = kept.get(name);
+      const stamp = before?.stamp && correctedStamp(before.stamp, value);
+      if (stamp && !sameValue(before.value, value)) kept.write(name, value, stamp);
     },
 
     lowest: () => lowestStamp(by()),

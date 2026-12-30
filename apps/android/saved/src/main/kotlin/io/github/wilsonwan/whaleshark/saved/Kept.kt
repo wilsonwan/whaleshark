@@ -91,6 +91,13 @@ internal class Kept(private val storage: SettingsStorage, val now: () -> Long) {
             write(name, KeptSetting(value, SettingStamp.next(before?.stamp, now(), by)))
     }
 
+    /** Keeps what the app found out by itself, which loses to every change a person made since. */
+    fun correct(name: String, value: JsonElement) {
+        val before = settings[name] ?: return
+        val stamp = before.stamp?.corrected(value) ?: return
+        if (before.value != value) write(name, KeptSetting(value, stamp))
+    }
+
     fun lowest() = SettingStamp.lowest(by)
 
     fun firstMet() = SettingStamp.firstMet(by)

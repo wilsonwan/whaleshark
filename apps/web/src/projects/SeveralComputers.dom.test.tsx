@@ -1,16 +1,18 @@
-import type { Entity } from "@whaleshark/protocol";
+import type { Entity, SavedSetting } from "@whaleshark/protocol";
 import {
   folderArchiveFeature,
   folderPinsFeature,
   folderOrderFeature,
   gitHubRepositoriesFeature,
   newFolderFeature,
+  savedSettingsFeature,
   sharedProjectsFeature,
   projectRelocationFeature,
   sessionFolderRecoveryFeature,
 } from "@whaleshark/protocol";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { expect, test } from "vite-plus/test";
+import { expect, onTestFinished, test, vi } from "vite-plus/test";
+import type { DesktopServer } from "../desktop";
 import { ready } from "../sessions";
 import { closeSettings, openAddProject, openSettings } from "../shell";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings";
@@ -28,6 +30,7 @@ import {
   result,
   sessionEntity,
 } from "../test/server";
+import { restoreRealTimers } from "../test/timers";
 import { resetAlsoOn } from "./also-on";
 
 const features = [
@@ -55,15 +58,17 @@ async function start({
   relocate = false,
   recover = false,
   controlClones = false,
+  share = false,
 } = {}) {
   resetAlsoOn();
   const states = [
-    connectedState(1, "1", features),
+    connectedState(1, "1", [...features, ...(share ? [savedSettingsFeature] : [])]),
     connectedState(
       1,
       "1",
       [
         ...features,
+        ...(share ? [savedSettingsFeature] : []),
         ...(relocate ? [projectRelocationFeature] : []),
         ...(recover ? [sessionFolderRecoveryFeature] : []),
       ],
@@ -320,6 +325,109 @@ test("adding a remote updates the saved folder key without another move", async 
   );
 });
 
+const orderName = "sidebar.folderOrder";
+const orderAt = (ids: string, ago: number): SavedSetting => ({
+  name: orderName,
+  value: Array.from(ids, (id) => "project:" + id),
+  stamp: { at: Date.now() - ago, count: 0, by: "aaaaaaaaaaaa-bbbbbbbb" },
+});
+const kept = (order: SavedSetting) =>
+  localStorage.setItem("whaleshark.setting." + orderName, JSON.stringify(order));
+const quiet = () => act(() => vi.advanceTimersByTimeAsync(1000));
+const shares = async (fake: FakeServer, ...settings: SavedSetting[]) => {
+  fake.replyTo("savedSettings.subscribe", result({ settings }));
+  await quiet();
+};
+
+/** The app with both computers sharing settings, and the folder orders that each was sent. */
+async function startSharing(folders: { office?: Entity[]; laptop?: Entity[] }) {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  onTestFinished(restoreRealTimers);
+  writeSavedSetting("sidebar.folderOrderMode", "manual");
+  const started = await start({ ...folders, share: true });
+  const [office, laptop] = [started.office, started.laptop].map((fake) => {
+    const orders: SavedSetting[] = [];
+    const ask = fake.server.request.bind(fake.server);
+    const request: DesktopServer["request"] = (method, params, options) => {
+      if (method !== "savedSettings.put") return ask(method, params, options);
+      const { settings } = params as { settings: SavedSetting[] };
+      orders.push(...settings.filter(({ name }) => name === orderName));
+      return Promise.resolve(result({ refused: [] }));
+    };
+    vi.spyOn(fake.server, "request").mockImplementation(request);
+    return orders;
+  });
+  return { ...started, sent: { office: office!, laptop: laptop! } };
+}
+const named = (...names: string[]) =>
+  names.map((name) => project(name[0]!, name, { path: "/work/" + name }));
+type Page = Awaited<ReturnType<typeof start>>["page"];
+const listed = (page: Page) =>
+  page
+    .getAllByRole("button", { name: /^Actions for / })
+    .map((row) => row.ariaLabel?.at("Actions for ".length))
+    .join("");
+
+test("a device that was away shows a new folder last and takes the newer order", async () => {
+  kept(orderAt("abc", 100_000));
+  const { office, page, sent } = await startSharing({
+    office: named("atlas", "book", "cafe", "new"),
+  });
+  expect(listed(page)).toBe("abcn");
+  const newer = orderAt("ncba", 50_000);
+  await shares(office, newer);
+  expect(listed(page)).toBe("ncba");
+  expect(readSavedSetting(orderName)).toEqual(newer.value);
+  expect(sent.office).toEqual([]);
+});
+
+test("a corrected identity loses to a newer order on a computer that connects last", async () => {
+  const old = orderAt("abc", 100_000);
+  kept(old);
+  const { office, laptop, page, comes, sent } = await startSharing({
+    office: named("atlas", "book", "cafe", "new"),
+  });
+  await shares(office, old);
+  expect(sent.office).toEqual([]);
+  await comes(office, project("a", "atlas", atlas));
+  await quiet();
+  expect(sent.office).toHaveLength(1);
+  const [corrected] = sent.office;
+  expect(corrected!.value).toEqual([
+    "project:a\nshared:" + atlas.sharedKey,
+    "project:b",
+    "project:c",
+  ]);
+  expect(corrected!.stamp).toMatchObject({ at: old.stamp.at, count: 0 });
+  const newer = orderAt("ncba", 50_000);
+  await shares(laptop, newer);
+  expect(listed(page)).toBe("ncba");
+  expect(sent.office.at(-1)!.stamp.at).toBe(newer.stamp.at);
+  for (const { stamp } of sent.laptop) expect(stamp.at).toBe(newer.stamp.at);
+});
+
+test("a new folder sends nothing until a move, which saves everything once", async () => {
+  const order = orderAt("cba", 100_000);
+  kept(order);
+  const { office, laptop, page, menu, user, sent } = await startSharing({
+    office: named("zoo", "atlas", "book"),
+    laptop: named("cafe", "new"),
+  });
+  await shares(office, order);
+  await shares(laptop, order);
+  expect(listed(page)).toBe("cbanz");
+  await user.click(page.getByRole("button", { name: "Automatic" }));
+  await user.click(page.getByRole("button", { name: "Manual" }));
+  await quiet();
+  expect(sent).toEqual({ office: [], laptop: [] });
+  await menu("zoo", "Move up");
+  const moved = Array.from("cbazn", (id) => "project:" + id);
+  await quiet();
+  for (const orders of [sent.office, sent.laptop])
+    expect(orders.map(({ value }) => value)).toEqual([moved]);
+  expect(sent.office[0]!.stamp.at).toBeGreaterThan(order.stamp.at);
+});
+
 test("the joined row and sidebar share one position when moving on a single computer", async () => {
   const at = (id: string) => sessionEntity("work-" + id, 1, { project: id });
   const { menu, page } = await start({
@@ -349,7 +457,7 @@ test("the joined row and sidebar share one position when moving on a single comp
     "project:d",
     "project:gone",
     "project:c",
-    "project:a\nshared:" + atlas.sharedKey,
+    "project:b\nshared:" + atlas.sharedKey,
   ]);
   act(() => chooseScope(null));
   expect(

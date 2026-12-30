@@ -113,6 +113,15 @@ internal class ReadingSettings(
         shared[Settings.folderOrderMode] = "automatic"
     }
 
+    /** Goes back to the order that was arranged before. */
+    fun manualFolders() {
+        shared[Settings.folderOrderMode] = "manual"
+    }
+
+    fun correctFolders(order: List<String>) {
+        if (Settings.canOrder(order)) shared.correct(Settings.folderOrder, order)
+    }
+
     fun arrangeFolders(order: List<String>): Boolean {
         if (!Settings.canOrder(order)) return false
         shared[Settings.folderOrder] = order

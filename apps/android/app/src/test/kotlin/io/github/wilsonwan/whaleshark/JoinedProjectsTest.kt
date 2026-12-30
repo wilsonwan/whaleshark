@@ -77,11 +77,31 @@ class JoinedProjectsTest {
                 )
             )
         val newlyJoined = FolderOrder(both, listOf("project:a", "project:away"), manual = true)
-        assertEquals(true, newlyJoined.hasNew)
+        assertEquals(saved, newlyJoined.corrected)
         assertEquals(saved, newlyJoined.sequence)
         val order = FolderOrder(folder, newlyJoined.sequence, manual = true)
         assertEquals(saved, order.sequence)
-        assertEquals(false, order.hasNew)
+        assertNull(order.corrected)
+    }
+
+    @Test
+    fun newFoldersComeLastInOneOrderOnEveryDevice() {
+        val here = "here" to snapshot("a" to project("Work", "folder:work"), "c" to project("Cafe"))
+        val there =
+            "there" to
+                snapshot(
+                    "b" to project("Atlas", "folder:work"),
+                    "m" to project("Maps"),
+                    "k" to project("Book"),
+                )
+        for (machines in listOf(listOf(here, there), listOf(there, here))) {
+            val order = FolderOrder(joinProjects(machines), listOf("project:c"), manual = true)
+            assertEquals(
+                listOf("here/c", "shared:folder:work", "there/k", "there/m"),
+                order.folders.map { it.id },
+            )
+            assertNull(order.corrected)
+        }
     }
 
     @Test

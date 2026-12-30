@@ -8,6 +8,7 @@ import {
 import { settingOfParts } from "./server-settings.ts";
 import {
   compareStamps,
+  correctedStamp,
   isForEveryDevice,
   newestSetting,
   nextStamp,
@@ -34,6 +35,20 @@ test.each(settingOfPartsExamples)(
     expect(settingOfParts(setting, new Map(Object.entries(parts)), now as never)).toEqual(value);
   },
 );
+
+test("a correction wins over what it corrects and loses to every change after that", () => {
+  const before = { at: 1000, count: 2, by: "aaaaaaaaaaaa-bbbbbbbb" };
+  const corrected = correctedStamp(before, ["project:a"])!;
+  expect(corrected).toEqual({ ...before, by: "aaaaaaaaaaaa-bbbbbbbb-961a2b34" });
+  expect(settingStampSchema.parse(corrected)).toEqual(corrected);
+  expect(compareStamps(corrected, before)).toBeGreaterThan(0);
+  for (const now of [0, 1000, 1001])
+    expect(compareStamps(nextStamp(before, now, "0"), corrected)).toBeGreaterThan(0);
+  let last: ReturnType<typeof correctedStamp> = before;
+  for (let step = 0; step < 4; step++) last = correctedStamp(last!, step);
+  expect(last).toBeDefined();
+  expect(correctedStamp(last!, 4)).toBeUndefined();
+});
 
 describe("devices whose clocks disagree by hours", () => {
   const clocks = [0, 13 * 3_600_000, -13 * 3_600_000];

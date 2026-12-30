@@ -7,6 +7,7 @@ export { UnsavedNotice } from "./UnsavedNotice";
 export { MetNotice } from "./MetNotice";
 export { chosenOn, changedOnAnotherDevice, markSeen, seenBeside } from "./seen";
 export {
+  correctSavedSetting,
   readSavedSetting,
   renameComputer,
   resetSavedSettings,

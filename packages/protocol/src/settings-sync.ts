@@ -49,6 +49,20 @@ export function nextStamp(before: SettingStamp | undefined, now: number, by: str
     : { at: before.at + 1, count: 0, by };
 }
 
+/**
+ * The stamp for a value that an app corrects by itself. It is newer than `before` and older than
+ * every later change, also one made at the same time. Undefined when `before` was corrected so often
+ * that it has no room for more. The same correction has the same stamp on every device.
+ */
+export function correctedStamp(before: SettingStamp, value: unknown): SettingStamp | undefined {
+  const text = JSON.stringify(value);
+  let hash = 0;
+  for (let index = 0; index < text.length; index++)
+    hash = (Math.imul(31, hash) + text.charCodeAt(index)) | 0;
+  const by = `${before.by}-${(hash >>> 0).toString(16).padStart(8, "0")}`;
+  return settingStampSchema.shape.by.safeParse(by).success ? { ...before, by } : undefined;
+}
+
 /** The stamp of a value kept before there were stamps. Every change since is newer. */
 export const lowestStamp = (by: string): SettingStamp => ({ at: 0, count: 0, by });
 

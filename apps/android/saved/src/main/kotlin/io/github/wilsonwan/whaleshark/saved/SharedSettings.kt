@@ -158,6 +158,10 @@ class SharedSettings(
     operator fun <T> set(setting: Setting<T>, value: T) =
         kept.change(setting.name, setting.write(value))
 
+    /** Keeps a value the app corrected by itself. Every change a person made since wins. */
+    fun <T> correct(setting: Setting<T>, value: T) =
+        kept.correct(setting.name, setting.write(value))
+
     /**
      * Gives each of the settings [to] the value of [from] where it has none yet, whether or not
      * this version has a use for them.

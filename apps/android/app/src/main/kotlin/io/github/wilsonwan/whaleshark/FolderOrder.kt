@@ -5,34 +5,33 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_ORDER
-import io.github.wilsonwan.whaleshark.saved.Settings
 
 internal const val ORDER_TOO_LARGE = "The folder order is too large to save."
 
 internal fun List<Connected>.supportsFolderOrder() =
     isNotEmpty() && all { FOLDER_ORDER in it.features }
 
+/** Folders without a position in [saved] come last. */
 internal class FolderOrder(
     projects: List<JoinedProject>,
     private val saved: List<String>,
     val manual: Boolean,
 ) {
     private val keys = mutableMapOf<String, String>()
-    private var extended = false
+    private val followed = mutableListOf<String>()
     val sequence = buildList {
         val known = projects.flatMap { folder -> folder.identities.map { it to folder } }.toMap()
         for (key in saved) {
-            val parts = key.split('\n')
-            val folder = parts.firstNotNullOfOrNull(known::get)
+            val matched = key.split('\n').find { it in known }
+            val folder = known[matched]
+            val moved = folder != null && folder.id in keys
+            val shared = folder?.id?.takeIf { it.startsWith("shared:") }
+            val current =
+                if (!moved && shared != null && matched != shared) "$matched\n$shared" else key
+            followed += current
             if (folder == null) add(key)
-            else if (folder.id !in keys) {
-                val shared = folder.id.startsWith("shared:")
-                val sameJoin =
-                    shared &&
-                        parts.first().startsWith("project:") &&
-                        parts.getOrNull(1) == folder.id
-                if (shared && !sameJoin) extended = true
-                val identity = if (sameJoin) key else folder.pinKey
+            else if (!moved) {
+                val identity = if (shared != null) current else folder.pinKey
                 keys[folder.id] = identity
                 add(identity)
             }
@@ -41,10 +40,11 @@ internal class FolderOrder(
             projects
                 .filter { it.id !in keys }
                 .sortedWith(
-                    compareBy<JoinedProject> { it.places.first().project.data.name.lowercase() }
+                    compareBy<JoinedProject> { folder ->
+                            folder.places.minOf { it.project.data.name.lowercase() }
+                        }
                         .thenBy { if (it.id.startsWith("shared:")) it.id else it.pinKey }
                 )
-        if (added.isNotEmpty()) extended = true
         for (folder in added) {
             keys[folder.id] = folder.pinKey
             add(folder.pinKey)
@@ -53,12 +53,14 @@ internal class FolderOrder(
     private val positions = sequence.withIndex().associate { it.value to it.index }
     val folders =
         if (manual) projects.sortedBy { positions.getValue(keys.getValue(it.id)) } else projects
-    val hasNew = manual && extended
-    val full = hasNew && !Settings.canOrder(sequence)
+
+    /** The saved order with the shared identities that changed since, or null when none did. */
+    val corrected = followed.takeIf { it != saved }
+
+    val remembered = saved.isNotEmpty()
 
     fun capture() =
-        if (saved.isEmpty())
-            folders.sortedBy { it.archived }.map { keys.getValue(it.id) }.distinct()
+        if (!remembered) folders.sortedBy { it.archived }.map { keys.getValue(it.id) }.distinct()
         else sequence
 
     fun move(visible: List<JoinedProject>, from: Int, to: Int): List<String> {
@@ -81,10 +83,10 @@ internal fun rememberFolderOrder(
     val saved = reading.folderOrder
     val manual = reading.folderOrderMode == "manual"
     val order = remember(projects, saved, manual) { FolderOrder(projects, saved, manual) }
-    if (order.hasNew && !order.full)
+    if (manual && order.corrected != null)
         LaunchedEffect(order) {
             if (reading.folderOrder == saved && reading.folderOrderMode == "manual")
-                reading.arrangeFolders(order.sequence)
+                reading.correctFolders(order.corrected)
         }
     return order
 }

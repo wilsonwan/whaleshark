@@ -1,6 +1,6 @@
 import { folderOrderFeature, maxSavedSettingValueBytes, savedSettings } from "@whaleshark/protocol";
 import { useEffect, useMemo, useState } from "react";
-import { readSavedSetting, useSavedSetting } from "../saved-settings";
+import { correctSavedSetting, readSavedSetting, useSavedSetting } from "../saved-settings";
 import {
   hasFeature,
   joinProjects,
@@ -14,11 +14,15 @@ import { folderIdentity, folderOrder } from "./folder-order";
 
 const compareText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-/** Saved positions include folders missing from this device. Only visible slots exchange places. */
+/**
+ * Saved positions include folders missing from this device. Only visible slots exchange places.
+ * Folders without a saved position come last. `corrected` is the saved order with the shared
+ * identities that changed since, or null when none did.
+ */
 export function folderSequence(entries: readonly JoinedProject[], saved: readonly string[]) {
   const folders = entries.map((entry) => ({
     entry,
-    name: entry.name.toLowerCase(),
+    name: entry.projects.map(({ name }) => name.toLowerCase()).toSorted(compareText)[0]!,
     ...folderIdentity(entry),
   }));
   const known = new Map(
@@ -34,17 +38,18 @@ export function folderSequence(entries: readonly JoinedProject[], saved: readonl
     }
     sequence.push(key);
   };
-  let aliasChanged = false;
+  const corrected: string[] = [];
   for (const key of saved) {
-    const parts = key.split("\n");
-    const folder = parts.map((part) => known.get(part)).find((one) => one !== undefined);
+    const matched = key.split("\n").find((part) => known.has(part));
+    const folder = matched === undefined ? undefined : known.get(matched);
+    const isMoved = folder && ranks.has(folder.entry.id);
+    const followed =
+      !isMoved && folder?.shared && matched !== folder.shared
+        ? matched + "\n" + folder.shared
+        : key;
+    corrected.push(followed);
     if (!folder) sequence.push(key);
-    else if (!ranks.has(folder.entry.id)) {
-      const sameJoin =
-        folder.shared && parts[1] === folder.shared && parts[0]?.startsWith("project:");
-      if (folder.shared && !sameJoin) aliasChanged = true;
-      include(folder.entry, sameJoin ? key : folder.key);
-    }
+    else if (!isMoved) include(folder.entry, folder.shared ? followed : folder.key);
   }
   const added = folders.filter(({ entry }) => !ranks.has(entry.id));
   added.sort(
@@ -71,7 +76,8 @@ export function folderSequence(entries: readonly JoinedProject[], saved: readonl
     const before = saved.length ? sequence : capture(automatic());
     return before.map((key) => (shown.has(key) ? ordered[index++]! : key));
   }
-  return { sequence, ranks, capture, move, hasNew: aliasChanged || added.length > 0 };
+  const isCorrected = corrected.some((key, index) => key !== saved[index]);
+  return { sequence, ranks, capture, move, corrected: isCorrected ? corrected : null };
 }
 
 function supportsOrder(state: SourceState | undefined, connection: ConnectionStatus) {
@@ -123,17 +129,16 @@ export function useFolderArrangement() {
     [state, connection, pins, mode, saved],
   );
   const { order } = arranged;
-  const additions = order?.hasNew && mode === "manual" ? order.sequence : null;
-  const full = additions && !fits(additions);
+  const corrected = mode === "manual" ? order?.corrected : null;
   useEffect(() => {
     if (
-      additions &&
-      !full &&
+      corrected &&
+      fits(corrected) &&
       readSavedSetting("sidebar.folderOrder") === saved &&
       readSavedSetting("sidebar.folderOrderMode") === "manual"
     )
-      setSaved(additions);
-  }, [additions, full, saved, setSaved]);
+      correctSavedSetting("sidebar.folderOrder", corrected);
+  }, [corrected, saved]);
 
   const save = (sequence: readonly string[] | undefined) => {
     if (!sequence) return false;
@@ -149,11 +154,11 @@ export function useFolderArrangement() {
   return {
     ...arranged,
     mode,
-    failure: full ? tooLarge : failure,
+    failure,
     choose: (value: "automatic" | "manual", automatic: () => readonly string[]) => {
       if (!order || value === mode) return;
       setFailure(null);
-      if (value === "automatic") setMode(value);
+      if (value === "automatic" || saved.length) setMode(value);
       else save(order.capture(automatic()));
     },
     move: (
