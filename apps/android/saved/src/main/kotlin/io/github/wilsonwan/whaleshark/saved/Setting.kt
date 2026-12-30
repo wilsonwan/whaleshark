@@ -311,6 +311,7 @@ object SettingNames {
             "panels.duration",
             "reader.mode",
             "reader.expandReasoning",
+            "reader.fileLinks",
             "sidebar.width",
             "tools.width",
             "changes.wrap",
