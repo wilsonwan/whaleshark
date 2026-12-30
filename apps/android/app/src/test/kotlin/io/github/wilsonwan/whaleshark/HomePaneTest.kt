@@ -23,12 +23,14 @@ import io.github.wilsonwan.whaleshark.protocol.SessionLine
 import io.github.wilsonwan.whaleshark.protocol.SessionLineKind
 import io.github.wilsonwan.whaleshark.protocol.SessionPull
 import io.github.wilsonwan.whaleshark.protocol.SessionState
+import io.github.wilsonwan.whaleshark.protocol.archiveSession
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.put
 import org.junit.Assert.*
 import org.junit.Test
 import org.robolectric.annotation.Config
@@ -121,6 +123,217 @@ class HomePaneTest : ShellFixture() {
         show(source("m", project, "s" to session(SessionState.WORKING, 10, title = title)))
         compose.waitForIdle()
         return tag("session-s").getUnclippedBoundsInRoot().let { it.bottom - it.top }.value
+    }
+
+    @Test
+    fun archiveFiveAcrossAScrollAndBringThemBackWithOneUndo() = runTest {
+        val now = System.currentTimeMillis()
+        val sessions =
+            (1..24).map { n ->
+                FakeMachine.session("s$n").sessionData {
+                    put("title", "Plan $n")
+                    put("lastActivity", now - n * 1000L)
+                    if (n == 1) put("pinnedAt", 10)
+                    if (n == 2) put("unread", true)
+                }
+            }
+        val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project()) + sessions)
+        openList(fake)
+        tag("new-session").assertIsDisplayed()
+        more("s1")
+        tap("menu-Select")
+        tag("new-session").assertDoesNotExist()
+        tag("session-s1").assertIsOn().assertHeightIsAtLeast(64.dp)
+        val first = tag("session-s1").fetchSemanticsNode().config
+        assertEquals("Deselect", first[SemanticsActions.OnClick].label)
+        assertTrue(first.getOrNull(SemanticsActions.CustomActions).isNullOrEmpty())
+        val second = tag("session-s2").assertIsOff().assertHeightIsAtLeast(64.dp)
+        assertEquals("Select", second.fetchSemanticsNode().config[SemanticsActions.OnClick].label)
+        second.performTouchInput { swipeLeft() }
+        second.assertIsOff()
+        second.performClick()
+        tap("session-s3")
+        compose.onNodeWithText("3 selected").assertIsDisplayed()
+        val list = tag("sessions")
+        list.performScrollToKey("m/s24")
+        tap("session-s23")
+        val last = tag("session-s24").assertIsDisplayed()
+        last.performClick()
+        compose.onNodeWithText("5 selected").assertIsDisplayed()
+        assertTrue(
+            last.getUnclippedBoundsInRoot().bottom <=
+                tag("session-selection").getUnclippedBoundsInRoot().top
+        )
+        list.performScrollToKey("m/s1")
+        tag("session-s1").assertIsOn()
+        tag("session-s2").assertIsOn()
+        tag("session-s3").assertIsOn()
+        tag("session-s4").assertIsOff()
+        tag("conversation").assertDoesNotExist()
+        assertTrue(fake.params("sessions.markRead").isEmpty())
+        assertTrue(fake.params("sessions.archive").isEmpty())
+        tap("selection-archive")
+        repeat(4) { flush() }
+        tag("session-selection").assertDoesNotExist()
+        tag("new-session").assertIsDisplayed()
+        compose.onNodeWithText("5 sessions archived").assertIsDisplayed()
+        compose.onAllNodesWithTag("undo").assertCountEquals(1)
+        val ids = listOf("s1", "s2", "s3", "s23", "s24")
+        assertEquals(ids.map { archiveSession(it, true).params }, fake.params("sessions.archive"))
+        assertEquals(19, fake.directory.snapshot.value.home(now).recent.size)
+        tap("undo")
+        repeat(4) { flush() }
+        val restored = fake.directory.snapshot.value.home(now).recent
+        assertEquals((1..24).map { "s$it" }, restored.map { it.row.id })
+        assertEquals(10L, restored.first().row.session.pinnedAt)
+        assertTrue(restored[1].row.session.unread)
+        assertEquals(
+            ids.map { archiveSession(it, false).params },
+            fake.params("sessions.archive").drop(5),
+        )
+        tag("undo").assertDoesNotExist()
+        list.performScrollToKey("m/s1")
+        tag("session-s1").assertIsDisplayed()
+    }
+
+    @Test
+    fun headerSelectionStartsEmptyAndBackLeavesHomeInPlace() = runTest {
+        openList(18)
+        tag("search").assertIsDisplayed()
+        tap("select-sessions")
+        tag("select-sessions").assertDoesNotExist()
+        tag("search").assertDoesNotExist()
+        compose.onNodeWithText("0 selected").assertIsDisplayed()
+        for (name in listOf("selection-archive", "selection-snooze", "selection-more")) tag(name)
+            .assertIsNotEnabled()
+            .assertHeightIsAtLeast(48.dp)
+            .assertWidthIsAtLeast(48.dp)
+        tag("selection-close").assertIsEnabled().assertHeightIsAtLeast(48.dp)
+        tag("selection-all").assertIsEnabled().assertHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithText("18 selected").assertIsDisplayed()
+        tag("sessions").performScrollToKey("m/s9")
+        tag("session-s9").assertIsOn()
+        tap("selection-more")
+        tag("selection-PIN").assertIsEnabled().assertHeightIsAtLeast(48.dp)
+        tag("selection-UNPIN").assertIsNotEnabled()
+        systemBack()
+        tag("selection-PIN").assertDoesNotExist()
+        compose.onNodeWithText("18 selected").assertIsDisplayed()
+        systemBack()
+        tag("session-selection").assertDoesNotExist()
+        tag("new-session").assertIsDisplayed()
+        tag("search").assertIsDisplayed()
+        tag("home").assertIsDisplayed()
+        tap("select-sessions")
+        compose.onNodeWithText("0 selected").assertIsDisplayed()
+        tap("selection-all")
+        tap("selection-close")
+        tap("select-sessions")
+        compose.onNodeWithText("0 selected").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w600dp-h900dp")
+    fun selectingInASplitWindowHidesNewSessionAndKeepsAnOpenConversation() = runTest {
+        val fake = openList()
+        tag("start-composer").assertIsDisplayed()
+        tap("select-sessions")
+        tag("start-composer").assertDoesNotExist()
+        tap("selection-close")
+        tag("start-composer").assertIsDisplayed()
+        tap("session-s1")
+        flush()
+        tap("select-sessions")
+        tag("new-session").assertDoesNotExist()
+        tap("session-s2")
+        tag("session-s2").assertIsOn()
+        tag("conversation").assertIsDisplayed()
+        systemBack()
+        tag("session-selection").assertDoesNotExist()
+        tag("session-s1").assertIsSelected()
+        tag("session-s2").assertIsNotSelected()
+        tag("new-session").assertIsDisplayed()
+        assertEquals(listOf("timeline.subscribe s1"), fake.timelineCalls())
+    }
+
+    @Test
+    fun thePickerAndArchiveWarningCanBeCancelledWithoutLosingTheCheckedRows() = runTest {
+        val fake = openList()
+        fake.change(FakeMachine.session("s2").sessionData { put("parent", "s1") })
+        flush()
+        tap("select-sessions")
+        tap("session-s1")
+        tap("selection-snooze")
+        tag("snooze-own").performScrollTo().performClick()
+        tag("menu-back").assertIsDisplayed().performClick()
+        dismissSheet()
+        tag("session-s1").assertIsOn()
+        tap("selection-archive")
+        compose.onNodeWithText("This also archives 1 subagent.").assertExists()
+        compose
+            .onNodeWithText("Archiving removes pull request watches. Undo won’t restore them.")
+            .assertExists()
+        tap("cancel-archive")
+        tag("session-s1").assertIsOn()
+        assertTrue(fake.params("sessions.snooze").isEmpty())
+        assertTrue(fake.params("sessions.archive").isEmpty())
+        systemBack()
+        tag("session-selection").assertDoesNotExist()
+    }
+
+    @Test
+    fun aCustomTimeAppliesToEverySelectedSessionAndOneUndoWakesBoth() = runTest {
+        val fake = openList()
+        tap("select-sessions")
+        tap("selection-all")
+        tap("selection-snooze")
+        tag("snooze-own").performScrollTo().performClick()
+        tap("snooze-while")
+        tag("snooze-count").performTextReplacement("40")
+        tap("snooze-MINUTES")
+        val before = System.currentTimeMillis()
+        tag("snooze-submit").performScrollTo().performClick()
+        repeat(2) { flush() }
+        tag("session-selection").assertDoesNotExist()
+        compose.onNodeWithText("2 sessions snoozed").assertIsDisplayed()
+        val rows = fake.directory.snapshot.value.home(before).snoozed
+        assertEquals(listOf("s1", "s2"), rows.map { it.row.id })
+        val time = rows.map { it.row.session.snoozedUntil }.distinct().single()
+        assertTrue(checkNotNull(time) - before in 40 * 60_000L..41 * 60_000L)
+        compose.onAllNodesWithTag("undo").assertCountEquals(1)
+        tap("undo")
+        repeat(2) { flush() }
+        assertTrue(fake.directory.snapshot.value.home(before).snoozed.isEmpty())
+        assertEquals(4, fake.params("sessions.snooze").size)
+        tag("undo").assertDoesNotExist()
+    }
+
+    @Test
+    fun moreCountsPinAndUnpinAndOffersWakeOnlyWithSnoozedRows() = runTest {
+        val fake = openList(3)
+        val time = System.currentTimeMillis()
+        fake.change(FakeMachine.session("s1").sessionData { put("pinnedAt", 7) })
+        fake.change(FakeMachine.session("s2").sessionData { put("lastActivity", time) })
+        fake.change(FakeMachine.session("s3").sessionData { put("snoozedUntil", time + 3600000) })
+        flush()
+        tap("select-sessions")
+        tap("selection-all")
+        compose.onNodeWithText("2 selected").assertIsDisplayed()
+        tap("selection-more")
+        compose.onNodeWithText("Pin (1)").assertIsEnabled()
+        compose.onNodeWithText("Unpin (1)").assertIsEnabled()
+        tag("selection-WAKE").assertDoesNotExist()
+        dismissSheet()
+        tap("snoozed")
+        tap("selection-all")
+        compose.onNodeWithText("3 selected").assertIsDisplayed()
+        tap("selection-more")
+        compose.onNodeWithText("Wake now (1)").performClick()
+        flush()
+        compose.onNodeWithText("1 session woken, 2 skipped").assertExists()
+        tap("undo")
+        flush()
+        assertEquals("s3", fake.directory.snapshot.value.home(time).snoozed.single().row.id)
     }
 
     private val longTitle = "Move the settings of the project to a page of their own"

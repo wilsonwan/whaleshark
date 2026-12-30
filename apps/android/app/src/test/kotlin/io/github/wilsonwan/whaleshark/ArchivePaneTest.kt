@@ -22,13 +22,14 @@ class ArchivePaneTest : ConversationFixture() {
         val app = compose.activity.application as ScriptedApp
         await(hasTestTag("add"))
         fake.connect()
-        app.sessions = { _, project ->
+        app.sessions = { connection, project ->
             MachineSessions(
                     fake,
                     "office",
                     backgroundScope,
                     project,
                     StandardTestDispatcher(testScheduler),
+                    machineId = connection.entry.id,
                 )
                 .also { sessions = it }
         }
@@ -72,6 +73,46 @@ class ArchivePaneTest : ConversationFixture() {
         compose
             .onNodeWithText("#142 Refresh tokens", substring = true, useUnmergedTree = true)
             .assertIsDisplayed()
+    }
+
+    @Test
+    fun selectTheLoadedArchivedRowsAndUndoTheUnarchiveTogether() = runTest {
+        val rows =
+            (1..55).map { index ->
+                FakeMachine.session("s${index.toString().padStart(2, '0')}").sessionData {
+                    put("archivedAt", 1)
+                }
+            }
+        val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project()) + rows)
+        browse(fake)
+        await(hasTestTag("session-s55"))
+        tap("select-sessions")
+        tap("selection-all")
+        await(hasText("50 selected"))
+        assertEquals(1, fake.params("sessions.archived").size)
+        tag("selection-archive").assertIsNotEnabled()
+        tap("selection-close")
+        compose.more("s55")
+        tap("menu-Select")
+        tap("session-s54")
+        tap("selection-more")
+        tap("selection-UNARCHIVE")
+        repeat(2) { settle() }
+        await(hasText("2 sessions unarchived"))
+        assertEquals(
+            listOf("s55", "s54"),
+            fake.params("sessions.archive").map { it.getValue("session").jsonPrimitive.content },
+        )
+        tap("undo")
+        repeat(2) { settle() }
+        tag("archived-list").performScrollToIndex(0)
+        await(hasTestTag("session-s55"))
+        await(hasTestTag("session-s54"))
+        assertEquals(
+            listOf(false, false, true, true),
+            fake.params("sessions.archive").map { it.getValue("archived").jsonPrimitive.boolean },
+        )
+        tag("undo").assertDoesNotExist()
     }
 
     @Test

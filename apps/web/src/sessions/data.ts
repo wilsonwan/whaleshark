@@ -548,7 +548,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   /** Read the owning machine before an action, without publishing the next merged frame. */
   readOwner?: (
     connection: ConnectionStatus,
-  ) => Pick<SourceState, "sessions" | "settings" | "projects"> | undefined;
+  ) => Pick<SourceState, "sessions" | "settings" | "projects" | "archived"> | undefined;
   close?: () => void;
   getClones: (...args: T) => CloneSnapshot;
   subscribeClones: (...args: [...T, listener: () => void]) => () => void;

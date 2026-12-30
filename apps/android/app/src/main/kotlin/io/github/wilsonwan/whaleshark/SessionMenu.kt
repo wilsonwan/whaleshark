@@ -87,6 +87,13 @@ internal fun RowTarget.archiveWarning(): String? {
         if (above == null || directory.session(above.last()) == null) missing = true
         if (above != null && row.id in above) count++
     }
+    return archiveWarning(count, missing)
+}
+
+internal const val WATCH_WARNING =
+    "Archiving removes pull request watches. Undo won’t restore them."
+
+internal fun archiveWarning(count: Int, missing: Boolean): String? {
     if (count == 0 && !missing) return null
     val known = if (count == 1) "1 subagent" else "$count subagents"
     return if (missing)
@@ -129,6 +136,7 @@ internal fun SessionMenu(
     go: (MenuStep) -> Unit,
     inside: OpenSessionMenu? = null,
     start: MenuStep = MenuStep.MAIN,
+    select: (() -> Unit)? = null,
     dismiss: () -> Unit,
 ) {
     val phone = LocalPhoneSettings.current
@@ -196,6 +204,7 @@ internal fun SessionMenu(
                     { go(MenuStep.FOLDER) },
                     { go(MenuStep.PROJECT) },
                     { go(MenuStep.MOVE) },
+                    select,
                 ) {
                     when (it) {
                         RowAction.ARCHIVE ->
@@ -212,7 +221,7 @@ internal fun SessionMenu(
             MenuStep.ARCHIVE ->
                 Rows {
                     target?.archiveWarning()?.let { Text(it) }
-                    Text("Archiving removes pull request watches. Undo won’t restore them.")
+                    Text(WATCH_WARNING)
                     Action(
                         "Archive",
                         "confirm-archive",
@@ -374,6 +383,7 @@ private fun ColumnScope.Main(
     promote: () -> Unit,
     intoProject: () -> Unit,
     move: () -> Unit,
+    select: (() -> Unit)?,
     choose: (RowAction?) -> Unit,
 ) {
     val original = target?.row ?: row
@@ -411,6 +421,11 @@ private fun ColumnScope.Main(
             sessions?.shownDirectory()?.project(row.session.project)?.withoutFolder == true
         if (sessions != null) Tiles(privateFolder) { visit(it) }
         SheetGroup {
+            if (select != null)
+                MenuRow("Select", LineIcons.circleCheck, "menu-Select") {
+                    dismiss()
+                    select()
+                }
             if (thread != null) ThreadRows(thread, act)
             inside?.nextRequest?.let { next ->
                 MenuRow(

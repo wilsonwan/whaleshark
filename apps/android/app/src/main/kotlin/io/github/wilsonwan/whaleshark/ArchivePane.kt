@@ -16,6 +16,7 @@ import io.github.wilsonwan.whaleshark.theme.LineIcons
 @Composable
 internal fun ArchivePane(
     source: HomeSource,
+    view: HomeView,
     across: SessionsAcross,
     several: Boolean,
     selected: String?,
@@ -39,6 +40,8 @@ internal fun ArchivePane(
         if (query == null || SESSION_SEARCH !in connection?.features.orEmpty()) archived
         else searchResults(emptyList(), archived.map { it.match(query, true) ?: it })
     val now = System.currentTimeMillis()
+    val selection = view.selection
+    val selecting = selection.selecting
     LaunchedEffect(state, rows, archives.more, archives.paused, archives.failure) {
         snapshotFlow { state.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String } }
             .collect { keys ->
@@ -50,27 +53,43 @@ internal fun ArchivePane(
     var searching by rememberSaveable { mutableStateOf(archives.text.isNotEmpty()) }
     Page(
         "Archived sessions",
-        archives::close,
+        if (selecting) selection::close else archives::close,
         actions =
-            listOf(
-                HeaderAction(LineIcons.search, "Search archived sessions", "archive-search") {
-                    searching = true
-                }
-            ),
+            if (selecting) emptyList()
+            else
+                listOf(
+                    selection.headerAction(),
+                    HeaderAction(LineIcons.search, "Search archived sessions", "archive-search") {
+                        searching = true
+                    },
+                ),
         search =
-            if (searching)
+            if (searching && !selecting)
                 HeaderSearch(
                     archives.text,
                     "Search archived sessions",
                     "archive-query",
                     archives::edit,
+                    chips = { selection.SearchAction() },
                 ) {
                     archives.edit("")
                     searching = false
                 }
             else null,
+        bottom =
+            if (selecting)
+                ({
+                    SessionSelectionBar(
+                        selection,
+                        rows,
+                        mapOf(source.id to source),
+                        now,
+                        view.scope,
+                    )
+                })
+            else null,
     ) {
-        choose()
+        if (!selecting) choose()
         RowFailure(machine.rowActions)
         machine.rowActions.fileNotice?.let { notice ->
             Row(Modifier.padding(start = 16.dp)) {
@@ -87,7 +106,7 @@ internal fun ArchivePane(
         LazyColumn(
             state = state,
             contentPadding = PaddingValues(vertical = 12.dp),
-            modifier = Modifier.testTag("archived-list"),
+            modifier = Modifier.testTag("archived-list").endsAboveUndo(),
         ) {
             if (archives.newer)
                 item {
@@ -108,6 +127,7 @@ internal fun ArchivePane(
                     menu,
                     reason = hit.reason,
                     fromArchive = true,
+                    selection = selection,
                     open = open,
                 )
             }

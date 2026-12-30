@@ -333,12 +333,14 @@ class SessionMenuTest : ShellFixture() {
         if (worktree == null) fake.answers("sessions.privateFiles") { JsonObject(emptyMap()) }
         openList(fake)
         more("s1")
-        choose("Archive")
+        text("Archive").performScrollTo().assertIsDisplayed().performClick()
+        flush()
+        assertEquals(listOf(archiveSession("s1", true).params), fake.params("sessions.archive"))
         tap("side-sheet-open")
         tag("manage-archives").performScrollTo().performClick()
         flush()
         more("s1")
-        choose("Delete")
+        text("Delete").performScrollTo().assertIsDisplayed().performClick()
         flush()
         return fake
     }
@@ -446,7 +448,7 @@ class SessionMenuTest : ShellFixture() {
             .performClick()
             .assertIsOn()
         tag("cancel-delete").performScrollTo().performClick()
-        choose("Delete")
+        text("Delete").performScrollTo().assertIsDisplayed().performClick()
         flush()
         tag("remove-worktree").performScrollTo().assertIsOff().performClick()
         val held = fake.hold("sessions.delete")
@@ -822,7 +824,7 @@ class SessionMenuTest : ShellFixture() {
     }
 
     @Test
-    fun theMenuIsTheSameInTheListAndInTheSession() = runTest {
+    fun onlyTheListOffersSelectAlongsideTheSessionMenuActions() = runTest {
         openList()
         fun rows() =
             compose
@@ -833,15 +835,23 @@ class SessionMenuTest : ShellFixture() {
         more("s1")
         val inTheList = rows()
         assertEquals(
-            listOf("Changes", "Files", "Terminal", "Browser", "Pin", "Rename", "Mark as unread") +
-                listOf("Snooze", "Archive", "Details"),
+            listOf(
+                "Changes",
+                "Files",
+                "Terminal",
+                "Browser",
+                "Select",
+                "Pin",
+                "Rename",
+                "Mark as unread",
+            ) + listOf("Snooze", "Archive", "Details"),
             inTheList,
         )
         dismissSheet()
         tap("session-s1")
         awaitTag("conversation")
         compose.onNodeWithContentDescription("Menu").performClick()
-        assertEquals(inTheList, rows())
+        assertEquals(inTheList - "Select", rows())
     }
 
     @Test

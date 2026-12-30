@@ -1060,12 +1060,50 @@ If the session has a worktree, the question shows its branch and folder. **Also 
 is there if nothing in it is changed and no other session uses it. A branch with commits that are
 nowhere else stays.
 
-When you act on several sessions, the sidebar shows which ones failed and why. It counts skipped
-sessions separately. If you choose **Mark as read**, replies that arrive after you press it stay
-unread. **Undo** reverses only the changes that succeeded and leaves newer pins and snoozes alone.
-
 In **Settings**, then **Sessions**, you can have the computer archive a session at once, a day or a
 week after all its pull requests have merged and work has stopped. This is off at first and leaves
 alone pinned sessions, sessions of a project and sessions you bring back and write in again.
 If you choose **Unarchive** after a merge, the session stays visible until another pull request
 merges, even if you only read it.
+
+### Act on several sessions at once
+
+On the desktop, point to the first row and hold down **Archive**, **Unarchive** in Archived or
+**Wake now** in Snoozed. Drag up or down in the same list. The action appears on each row it will
+affect. Drag back to shorten the range, then release to apply it. Escape cancels the drag. A click
+acts on one row. The conversation you have open stays open.
+
+To pick rows that are apart, Ctrl-click each one. Shift-click to select the range from the last
+row you picked. With the keyboard,
+press Ctrl+Space or Ctrl+Enter to add or remove the focused row, Shift+Up or Shift+Down to extend
+the range, and Ctrl+A to select the current list. Use Command in place of Ctrl on a Mac. Choose
+an action in the selection bar or open **More** for the full menu. Escape clears the selection.
+
+On Android, press and hold a row on Home and choose **Select**, or tap **Select sessions** at
+the top. Tap anywhere on a row to check or uncheck it. This keeps unread sessions unread and
+turns off swipes. **Select all** includes rows off screen, but leaves out closed groups, filtered
+rows and pages you haven't loaded. Use **Archive** or **Snooze** at the bottom. **More** has
+**Pin**, **Unpin**, **Mark as unread** and, when they apply, **Wake now** and **Unarchive**.
+You can also select rows in Archived sessions. Back closes a menu or picker first. Back from the
+list or **Close** clears your selection.
+
+When an action applies to only some of the rows, its number tells you how many. Pick one snooze
+time for all of them. **Until I wake it** appears when every computer involved supports it.
+Cancelling the picker or the archive question keeps your selection. Once you act, the list counts
+successes and skips separately and names any sessions that failed, with the reason. On the desktop,
+**Mark as read** leaves replies that arrived after you pressed it unread.
+
+Choose **Undo** within eight seconds to reverse the successful changes together, even across
+computers. Android allows longer if your accessibility settings ask for it. On the desktop you
+can also press Ctrl+Z or Command+Z with the focus in the list. Read and unread marks have no Undo.
+
+Archiving a parent takes its unarchived subagents with it. Undo brings the group back with its
+pins and any snoozes that haven't expired. It leaves separately archived subagents alone. It cannot bring
+back pull request watches. Undo after **Unarchive** includes subagents that came back with their
+parent, even from other archive pages. It can skip a parent if it cannot tell whether archiving
+it would also put away a subagent you restored separately.
+
+Undo after **Wake now** restores each previous snooze that still
+applies, including one without a timer. Older servers may place a restored pin at the top. If a
+computer disconnects, a snooze changes or a new subagent would be archived, Undo can skip that
+session and tell you what it couldn't restore.

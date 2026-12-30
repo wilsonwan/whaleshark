@@ -7,7 +7,7 @@ import { getLayout, layoutStorageKey } from "../layout/layout";
 import { maxTitleLength, untilWoken, manualWakeFeature, type Result } from "@whaleshark/protocol";
 import { createMachinesStore } from "../machines";
 import { machinesConnected } from "../test/connections";
-import { fakeMachines, localSummary } from "../test/machines";
+import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
 import { mergedSource } from "./merged-source";
 import { newSessionView, renderApp } from "../test/app";
 import { connectedState, fakeServer, flush, result, sessionEntity, sourceOf } from "../test/server";
@@ -524,6 +524,159 @@ describe("the Archived drawer", () => {
     expect(lastObserved()).toBeUndefined();
   });
 
+  function drawerOnly(sessions: Session[]) {
+    const source = createMockSource({ projects, sessions });
+    const state = source.getState;
+    const screens = new WeakMap<SourceState, SourceState>();
+    source.getState = () => {
+      const all = state()!;
+      let visible = screens.get(all);
+      if (!visible) {
+        visible = { ...all, sessions: all.sessions.filter((entry) => entry.archivedAt === null) };
+        screens.set(all, visible);
+      }
+      return visible;
+    };
+    return source;
+  }
+
+  test("targets the right computer when only its drawer knows about an archived id", async () => {
+    const local = drawerOnly([session("same", { title: "Local plan", archivedAt: T0 - day })]);
+    const remote = drawerOnly([session("same", { title: "Away plan", archivedAt: T0 - hour })]);
+    const localRestore = vi.spyOn(local, "unarchive");
+    const remoteRestore = vi.spyOn(remote, "unarchive");
+    const store = createMachinesStore(
+      fakeMachines([localSummary(), sshSummary(forgeId, "Garden")]).part,
+    );
+    const merged = mergedSource(store, (machine) => (machine.id === "local" ? local : remote));
+    const stop = store.start();
+    onTestFinished(() => {
+      stop();
+      merged.close();
+    });
+    const { user } = renderApp({ source: merged.root });
+    await machinesConnected(merged.root, 2);
+    await user.click(drawer()!);
+    await waitFor(() => expect(archivedTitles()).toEqual(["Away plan", "Local plan"]));
+    expect(merged.root.getState()?.sessions).toHaveLength(0);
+    fireEvent.keyDown(row("Away plan"), { key: "Enter", metaKey: true });
+    const bar = within(screen.getByRole("toolbar", { name: "Selected sessions" }));
+    await user.click(bar.getByRole("button", { name: "Unarchive" }));
+    await screen.findByText("Session unarchived");
+    expect(localRestore).not.toHaveBeenCalled();
+    expect(remoteRestore).toHaveBeenCalledExactlyOnceWith("same");
+    await waitFor(() => expect(titles("Sessions")).toEqual(["Away plan"]));
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(archivedTitles()).toEqual(["Away plan", "Local plan"]));
+  });
+
+  test("Undo includes a subagent restored with its parent from an unloaded archive page", async () => {
+    const source = drawerOnly([
+      session("z"),
+      session("a", { parent: "z" }),
+      ...archivedSessions(mockArchivedPageSize - 1).map((row) => ({ ...row, archivedAt: T0 })),
+    ]);
+    await source.archive("z");
+    const { user } = renderApp({ source });
+    await user.click(drawer()!);
+    await waitFor(() => expect(archivedTitles()).toHaveLength(mockArchivedPageSize));
+    expect(source.getState()?.archived.sessions.some((row) => row.id === "a")).toBe(false);
+    expect(source.getState()?.sessions).toEqual([]);
+    fireEvent.keyDown(row("Session z"), { key: "Enter", ctrlKey: true });
+    const bar = within(screen.getByRole("toolbar", { name: "Selected sessions" }));
+    await user.click(bar.getByRole("button", { name: "Unarchive" }));
+    await screen.findByText("Session unarchived");
+    expect(source.getState()?.sessions.map((row) => row.id)).toEqual(["z", "a"]);
+    const archive = vi.spyOn(source, "archive");
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByText(/Known unarchived subagents: 1/)).toBeTruthy();
+    await user.click(dialog.getByRole("button", { name: "Archive" }));
+    await waitFor(() => expect(archive).toHaveBeenCalledExactlyOnceWith("z"));
+    expect(source.getState()?.sessions).toEqual([]);
+  });
+
+  test("Undo rearchives both siblings when their parent is outside the loaded page", async () => {
+    writeSavedSetting("ask.archive", false);
+    const source = drawerOnly([
+      session("a", { parent: "root", archivedAt: T0 }),
+      session("b", { parent: "root", archivedAt: T0 }),
+      ...archivedSessions(mockArchivedPageSize),
+      session("root", { archivedAt: T0 - day }),
+    ]);
+    const { user } = renderApp({ source });
+    const archive = vi.spyOn(source, "archive");
+    await user.click(drawer()!);
+    await waitFor(() => expect(archivedTitles()).toHaveLength(mockArchivedPageSize));
+    for (const title of ["Session a", "Session b"])
+      fireEvent.keyDown(row(title), { key: "Enter", ctrlKey: true });
+    const bar = within(screen.getByRole("toolbar", { name: "Selected sessions" }));
+    await user.click(bar.getByRole("button", { name: "Unarchive" }));
+    await screen.findByText("2 sessions unarchived");
+    const restored = source.getState()!;
+    expect(restored.sessions.map((row) => row.id).sort()).toEqual(["a", "b"]);
+    expect(restored.archived.sessions.some((row) => row.id === "root")).toBe(false);
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(source.getState()?.sessions).toEqual([]));
+    expect(archive.mock.calls.map(([id]) => id).sort()).toEqual(["a", "b"]);
+  });
+
+  test("Undo skips a parent when a separately restored grandchild has an unloaded parent", async () => {
+    writeSavedSetting("ask.archive", false);
+    const source = drawerOnly([
+      session("root", { archivedAt: T0 }),
+      ...archivedSessions(mockArchivedPageSize),
+      session("middle", { parent: "root", archivedAt: T0 - day }),
+      session("leaf", { parent: "middle", archivedAt: T0 - day }),
+    ]);
+    const { user } = renderApp({ source });
+    const archive = vi.spyOn(source, "archive");
+    await user.click(drawer()!);
+    await waitFor(() => expect(archivedTitles()).toHaveLength(mockArchivedPageSize));
+    fireEvent.keyDown(row("Session root"), { key: "Enter", ctrlKey: true });
+    const bar = within(screen.getByRole("toolbar", { name: "Selected sessions" }));
+    await user.click(bar.getByRole("button", { name: "Unarchive" }));
+    const undo = await screen.findByRole("button", { name: "Undo" });
+    await act(async () => {
+      await source.unarchive("leaf");
+      await source.snooze("leaf", T0 + hour);
+    });
+    expect(source.getState()?.archived.sessions.some((row) => row.id === "middle")).toBe(false);
+    await user.click(undo);
+    await waitFor(() =>
+      expect(document.querySelector("[data-notice]")?.textContent).toContain(
+        "Could not undo 1 session",
+      ),
+    );
+    expect(archive).not.toHaveBeenCalled();
+    expect(source.getState()?.sessions.find((row) => row.id === "leaf")?.snoozedUntil).toBe(
+      T0 + hour,
+    );
+  });
+
+  test("selects a loaded second page even when those rows are absent from the active directory", async () => {
+    const source = drawerOnly([session("a"), ...archivedSessions(23)]);
+    const { user } = renderApp({ source });
+    const restore = vi.spyOn(source, "unarchive");
+    await user.click(drawer()!);
+    await waitFor(() => expect(archivedTitles()).toHaveLength(mockArchivedPageSize));
+    act(() => lastObserved()!.show());
+    await waitFor(() => expect(archivedTitles()).toHaveLength(23));
+    expect(source.getState()?.sessions.map((entry) => entry.id)).toEqual(["a"]);
+    fireEvent.keyDown(row("Old 20"), { key: "a", metaKey: true });
+    const bar = within(screen.getByRole("toolbar", { name: "Selected sessions" }));
+    expect(bar.getByText("23 selected")).toBeTruthy();
+    await user.click(bar.getByRole("button", { name: "Unarchive" }));
+    await screen.findByText("23 sessions unarchived");
+    expect(restore).toHaveBeenCalledTimes(23);
+    expect(restore).toHaveBeenCalledWith("x022");
+    expect(titles("Sessions")).toHaveLength(24);
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(titles("Sessions")).toEqual(["Session a"]));
+    expect(source.getState()?.archivedCount).toBe(23);
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  });
+
   test("a folder filter keeps a failed merged archive open for retry", async () => {
     let refuse: Failure | undefined = { message: "Load failed" };
     const local = createMockSource(
@@ -978,6 +1131,228 @@ describe("session cards", () => {
   test("a computer that syncs after it connected keeps the marks of its sessions", () => {
     startCards({ ...studio, connection: { ...studio.connection, live: false } as never });
     expect(mark("Review")).toEqual(["asks", "Needs you: Approval"]);
+  });
+});
+
+describe("dragging a quick action", () => {
+  const pointer = { button: 0, buttons: 1, pointerId: 7, pointerType: "mouse", isPrimary: true };
+  const rowOf = (id: string) => row("Session " + id);
+  const preview = () =>
+    Array.from(document.querySelectorAll("[data-preview]"), (mark) => [
+      mark.closest<HTMLElement>("[data-session]")?.dataset.session,
+      mark.textContent,
+    ]);
+  function press(id: string, label = "Archive") {
+    const item = rowOf(id);
+    fireEvent.pointerOver(item);
+    const button = within(item.parentElement!).getByRole("button", { name: label });
+    const capture = vi.fn();
+    button.setPointerCapture = capture;
+    fireEvent.pointerDown(button, pointer);
+    expect(capture).toHaveBeenCalledWith(pointer.pointerId);
+    return button;
+  }
+  const move = (id: string) => fireEvent.pointerMove(rowOf(id), pointer);
+  const release = (id: string) => fireEvent.pointerUp(rowOf(id), { ...pointer, buttons: 0 });
+  const rows = ["a", "b", "c", "d", "e"].map((id, index) =>
+    session(id, { lastActivity: T0 - minute * index, state: id === "c" ? "working" : "done" }),
+  );
+
+  test("uses the row under a captured pointer and cancels if the primary button is lost", async () => {
+    const { source } = start(rows);
+    const archive = vi.spyOn(source, "archive");
+    const original = Object.getOwnPropertyDescriptor(document, "elementFromPoint");
+    Object.defineProperty(document, "elementFromPoint", {
+      configurable: true,
+      value: (_x: number, y: number) => (y === 100 ? rowOf("b") : rowOf("d")),
+    });
+    onTestFinished(() => {
+      if (original) Object.defineProperty(document, "elementFromPoint", original);
+      else Reflect.deleteProperty(document, "elementFromPoint");
+    });
+    const button = press("d");
+    fireEvent.pointerMove(button, { ...pointer, clientY: 100, pointerId: 9 });
+    expect(preview()).toEqual([]);
+    fireEvent.pointerMove(button, { ...pointer, clientY: 100 });
+    expect(preview()).toEqual([
+      ["b", "Archive"],
+      ["d", "Archive"],
+    ]);
+    fireEvent.pointerMove(button, { ...pointer, buttons: 0 });
+    expect(preview()).toEqual([]);
+    fireEvent.click(button);
+    expect(archive).not.toHaveBeenCalled();
+    press("d");
+    fireEvent.pointerMove(button, { ...pointer, clientY: 100 });
+    fireEvent.pointerUp(button, { ...pointer, clientY: 100, buttons: 0 });
+    await screen.findByText("2 sessions archived");
+    expect(archive.mock.calls).toEqual([["b"], ["d"]]);
+  });
+
+  test("a reconnect during a press cannot turn the click into a request on the new connection", () => {
+    const { source } = start(rows);
+    const archive = vi.spyOn(source, "archive");
+    const button = press("a");
+    vi.spyOn(source, "getConnection").mockReturnValue({ source: "sample" });
+    fireEvent.pointerUp(button, { ...pointer, buttons: 0 });
+    fireEvent.click(button);
+    expect(archive).not.toHaveBeenCalled();
+  });
+
+  test("clicking a drawer action without dragging changes just that row and keeps the conversation", async () => {
+    const { user, source } = start([
+      session("open"),
+      session("a", { snoozedUntil: T0 + hour }),
+      session("b", { snoozedUntil: untilWoken }),
+      session("c", { archivedAt: T0 - hour }),
+      session("d", { archivedAt: T0 - day }),
+    ]);
+    const wake = vi.spyOn(source, "wake");
+    const restore = vi.spyOn(source, "unarchive");
+    await user.click(rowOf("open"));
+    await user.click(screen.getByRole("button", { name: /^Snoozed/ }));
+    await user.hover(rowOf("a"));
+    await user.click(within(rowOf("a").parentElement!).getByRole("button", { name: "Wake now" }));
+    await screen.findByText("Session woken");
+    expect(wake).toHaveBeenCalledExactlyOnceWith("a", T0 + hour);
+    expect(titles("Snoozed")).toEqual(["Session b"]);
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(titles("Snoozed")).toEqual(["Session a", "Session b"]));
+    await user.click(screen.getByRole("button", { name: /^Archived/ }));
+    await user.hover(await screen.findByRole("button", { name: /^Session d,/ }));
+    await user.click(within(rowOf("d").parentElement!).getByRole("button", { name: "Unarchive" }));
+    await screen.findByText("Session unarchived");
+    expect(restore).toHaveBeenCalledExactlyOnceWith("d");
+    expect(titles("Archived")).toEqual(["Session c"]);
+    expect(rowOf("open").getAttribute("aria-current")).toBe("page");
+  });
+
+  test("previews the inclusive range, skips a working session and shrinks before one release", async () => {
+    const { user, source } = start(rows);
+    const archive = vi.spyOn(source, "archive");
+    await user.click(rowOf("e"));
+    const button = press("a");
+    move("d");
+    expect(preview()).toEqual([
+      ["a", "Archive"],
+      ["b", "Archive"],
+      ["d", "Archive"],
+    ]);
+    move("c");
+    expect(preview()).toEqual([
+      ["a", "Archive"],
+      ["b", "Archive"],
+    ]);
+    expect(archive).not.toHaveBeenCalled();
+    release("c");
+    fireEvent.click(button);
+    expect(preview()).toEqual([]);
+    await screen.findByText("2 sessions archived");
+    expect(archive.mock.calls).toEqual([["a"], ["b"]]);
+    expect(rowOf("e").getAttribute("aria-current")).toBe("page");
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(titles("Sessions")).toEqual(rows.map(({ title }) => title));
+  });
+
+  test.each(["Escape", "cancel", "capture", "blur", "released elsewhere"])(
+    "cancels on %s and swallows the following click",
+    async (reason) => {
+      const { source, user } = start(rows);
+      const archive = vi.spyOn(source, "archive");
+      const button = press("d");
+      move("b");
+      expect(preview()).toEqual([
+        ["b", "Archive"],
+        ["d", "Archive"],
+      ]);
+      if (reason === "Escape") fireEvent.keyDown(button, { key: "Escape" });
+      if (reason === "cancel") fireEvent.pointerCancel(button, pointer);
+      if (reason === "capture") fireEvent.lostPointerCapture(button, pointer);
+      if (reason === "blur") fireEvent.blur(window);
+      if (reason === "released elsewhere")
+        fireEvent.pointerUp(document.body, { ...pointer, buttons: 0 });
+      expect(preview()).toEqual([]);
+      fireEvent.pointerUp(button, { ...pointer, buttons: 0 });
+      fireEvent.click(button);
+      expect(archive).not.toHaveBeenCalled();
+      await user.click(rowOf("d"));
+      expect(rowOf("d").getAttribute("aria-current")).toBe("page");
+    },
+  );
+
+  test("does not cross lists and acts upward from Snoozed and Archived", async () => {
+    const { source, user } = start([
+      session("a"),
+      session("b", { snoozedUntil: T0 + hour }),
+      session("c", { snoozedUntil: untilWoken }),
+      session("d", { archivedAt: T0 - hour }),
+      session("e", { archivedAt: T0 - day }),
+    ]);
+    const archive = vi.spyOn(source, "archive");
+    const wake = vi.spyOn(source, "wake");
+    const unarchive = vi.spyOn(source, "unarchive");
+    await user.click(screen.getByRole("button", { name: /^Snoozed/ }));
+    press("a");
+    move("b");
+    expect(preview()).toEqual([]);
+    release("b");
+    expect(archive).not.toHaveBeenCalled();
+    press("c", "Wake now");
+    move("b");
+    expect(preview()).toEqual([
+      ["b", "Wake now"],
+      ["c", "Wake now"],
+    ]);
+    release("b");
+    await screen.findByText("2 sessions woken");
+    expect(wake).toHaveBeenCalledTimes(2);
+    await user.click(screen.getByRole("button", { name: /^Archived/ }));
+    await screen.findByRole("button", { name: /^Session e,/ });
+    press("e", "Unarchive");
+    move("d");
+    expect(preview()).toEqual([
+      ["d", "Unarchive"],
+      ["e", "Unarchive"],
+    ]);
+    release("d");
+    await screen.findByText("2 sessions unarchived");
+    expect(unarchive.mock.calls).toEqual([["d"], ["e"]]);
+    expect(archive).not.toHaveBeenCalled();
+  });
+
+  test("confirms the affected family once, restores pins and leaves a separate archive alone", async () => {
+    const { user, source } = start([
+      session("a", { pinnedAt: T0 - minute }),
+      session("b", { parent: "a" }),
+      session("c", { parent: "a", archivedAt: T0 - day }),
+      session("d", { pinnedAt: T0 - hour }),
+    ]);
+    const archive = vi.spyOn(source, "archive");
+    const unarchive = vi.spyOn(source, "unarchive");
+    await user.click(screen.getByRole("button", { name: "Show subagents of Session a" }));
+    const original = titles("Sessions");
+    press("a");
+    move("d");
+    expect(preview()).toEqual([
+      ["a", "Archive"],
+      ["b", "Archive"],
+      ["d", "Archive"],
+    ]);
+    release("d");
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("Known unarchived subagents: 1");
+    expect(dialog.textContent).toContain("Undo won’t restore them");
+    expect(archive).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Archive" }));
+    await screen.findByText("3 sessions archived");
+    expect(archive.mock.calls).toEqual([["a"], ["d"]]);
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(titles("Sessions")).toEqual(original));
+    expect(unarchive.mock.calls).toEqual([["a"], ["d"]]);
+    expect(source.getState()?.archivedCount).toBe(1);
+    expect(source.getState()?.sessions.find((entry) => entry.id === "a")?.pinnedAt).toBe(
+      T0 - minute,
+    );
   });
 });
 
@@ -1849,6 +2224,300 @@ describe("row actions", () => {
         expect(await screen.findByText("Session marked as read, 1 left as it was")).toBeTruthy();
       },
     );
+
+    test("counts mixed commands in the bar and menu, including disabled choices", async () => {
+      const { user } = start([
+        session("a", { pinnedAt: T0, unread: true }),
+        session("b"),
+        session("c", { state: "working" }),
+        session("d", { snoozedUntil: T0 + hour }),
+      ]);
+      await user.click(screen.getByRole("button", { name: /^Snoozed/ }));
+      await ctrlClick(user, "a", "b", "c", "d");
+      expect(barButton("Pin").textContent).toBe("2");
+      expect(barButton("Mark as read").textContent).toBe("1");
+      expect(barButton("Snooze").textContent).toBe("3");
+      expect(barButton("Wake now").textContent).toBe("1");
+      await user.click(barButton("More"));
+      const menu = within(await screen.findByRole("menu"));
+      for (const [label, eligible] of [
+        ["Pin", 2],
+        ["Unpin", 1],
+        ["Mark as read", 1],
+        ["Snooze", 3],
+        ["Wake now", 1],
+        ["Archive", 3],
+      ]) {
+        expect(menu.getByRole("menuitem", { name: `${label} (${eligible})` })).toBeTruthy();
+      }
+      expect(
+        menu.getByRole("menuitem", { name: "Unarchive (0)" }).getAttribute("aria-disabled"),
+      ).toBe("true");
+      await closeMenu(user);
+      await openMenu("Session b");
+      await user.click(screen.getByRole("menuitem", { name: "Unpin (1)" }));
+      expect(await screen.findByText("Session unpinned, 3 left as they were")).toBeTruthy();
+    });
+
+    test("bulk Wake keeps one Undo after a failure and restores the original deadlines except for a new snooze", async () => {
+      const { user, source } = start(
+        [
+          session("a", { snoozedUntil: T0 + hour }),
+          session("b", { snoozedUntil: T0 + 2 * hour }),
+          session("c", { snoozedUntil: T0 + 3 * hour }),
+          session("d", { snoozedUntil: untilWoken }),
+        ],
+        {
+          gate: (action, id) =>
+            action === "wake" && id === "b" ? { message: "Busy now" } : undefined,
+        },
+      );
+      await user.click(screen.getByRole("button", { name: /^Snoozed/ }));
+      pick("a").focus();
+      await user.keyboard("{Control>}a{/Control}");
+      const wake = vi.spyOn(source, "wake");
+      await user.click(barButton("Wake now"));
+      const summary = await screen.findByText("3 sessions woken, 1 failed");
+      expect(summary.closest("[data-notice]")?.textContent).toContain(
+        'Could not wake "Session b"Busy now',
+      );
+      expect(wake.mock.calls).toEqual([
+        ["a", T0 + hour],
+        ["b", T0 + 2 * hour],
+        ["c", T0 + 3 * hour],
+        ["d", untilWoken],
+      ]);
+      expect(screen.getAllByRole("button", { name: "Undo" })).toHaveLength(1);
+      await act(async () => {
+        await source.snooze("c", T0 + day);
+      });
+      const snooze = vi.spyOn(source, "snooze");
+      pick("b").focus();
+      await user.keyboard("{Meta>}z{/Meta}");
+      await waitFor(() =>
+        expect(snooze.mock.calls).toEqual([
+          ["a", T0 + hour, null],
+          ["d", untilWoken, null],
+        ]),
+      );
+      expect(source.getState()?.sessions.find((entry) => entry.id === "c")?.snoozedUntil).toBe(
+        T0 + day,
+      );
+      expect(titles("Snoozed")).toEqual(["Session a", "Session b", "Session c", "Session d"]);
+      expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+      expect(document.querySelector("[data-notice]")?.textContent).toContain(
+        "Could not undo 1 session",
+      );
+    });
+
+    test("a selection does not follow a new connection while choosing a time", async () => {
+      const { user, source } = start(four);
+      const snooze = vi.spyOn(source, "snooze");
+      await ctrlClick(user, "a", "c");
+      await user.click(barButton("Snooze"));
+      await user.click(await screen.findByRole("menuitem", { name: "Choose a time…" }));
+      const date = within(await screen.findByRole("dialog", { name: "Snooze until" }));
+      vi.spyOn(source, "getConnection").mockReturnValue({ source: "sample" });
+      await user.click(date.getByRole("button", { name: "Snooze" }));
+      await screen.findByText("0 sessions snoozed, 2 left as they were");
+      expect(snooze).not.toHaveBeenCalled();
+    });
+
+    test("list Undo leaves the rename field's editing shortcut alone", async () => {
+      const { user, source } = start(four);
+      const unpin = vi.spyOn(source, "unpin");
+      await ctrlClick(user, "a", "b");
+      await user.click(barButton("Pin"));
+      await screen.findByRole("button", { name: "Undo" });
+      fireEvent.keyDown(pick("c"), { key: "F2" });
+      const input = await screen.findByRole("textbox", { name: "Session title" });
+      expect(fireEvent.keyDown(input, { key: "z", ctrlKey: true })).toBe(true);
+      expect(unpin).not.toHaveBeenCalled();
+      fireEvent.keyDown(input, { key: "Escape" });
+      fireEvent.keyDown(pick("c"), { key: "z", ctrlKey: true });
+      await waitFor(() => expect(unpin).toHaveBeenCalledTimes(2));
+    });
+
+    test("one archive restores five rows across computers, with matching ids and pins in their old order", async () => {
+      const local = createMockSource({
+        projects,
+        sessions: [
+          session("same/id", { title: "Tulip", pinnedAt: T0 - hour }),
+          session("a", { lastActivity: T0 - minute }),
+          session("b", { lastActivity: T0 - hour }),
+        ],
+      });
+      const remote = createMockSource({
+        projects,
+        sessions: [
+          session("same/id", { title: "Rose", pinnedAt: T0 - day }),
+          session("c", { lastActivity: T0 - 2 * minute }),
+        ],
+      });
+      const store = createMachinesStore(
+        fakeMachines([localSummary(), sshSummary(forgeId, "Garden")]).part,
+      );
+      const merged = mergedSource(store, (row) => (row.id === "local" ? local : remote));
+      const stop = store.start();
+      onTestFinished(() => {
+        stop();
+        merged.close();
+      });
+      const { user } = renderApp({ source: merged.root });
+      await machinesConnected(merged.root, 2);
+      const original = titles("Sessions");
+      expect(original).toHaveLength(5);
+      fireEvent.keyDown(row("Tulip"), { key: "a", ctrlKey: true });
+      await user.click(barButton("Archive"));
+      await screen.findByText("5 sessions archived");
+      for (const part of [local, remote])
+        expect(part.getState()?.sessions.every((row) => row.archivedAt === T0)).toBe(true);
+      expect(screen.getAllByRole("button", { name: "Undo" })).toHaveLength(1);
+      await user.click(screen.getByRole("button", { name: "Undo" }));
+      await waitFor(() => expect(titles("Sessions")).toEqual(original));
+      expect(local.getState()?.sessions[0]?.pinnedAt).toBe(T0 - hour);
+      expect(remote.getState()?.sessions[0]?.pinnedAt).toBe(T0 - day);
+    });
+
+    test("Undo of Unarchive refuses to archive a new or independently restored descendant", async () => {
+      writeSavedSetting("ask.archive", false);
+      const { user, source } = start([
+        session("a", { archivedAt: T0 - hour }),
+        session("b", { archivedAt: T0 - hour }),
+        session("c", { parent: "a", archivedAt: T0 - hour }),
+        session("d", { archivedAt: T0 - hour }),
+      ]);
+      const archive = vi.spyOn(source, "archive");
+      await user.click(screen.getByRole("button", { name: /^Archived/ }));
+      await ctrlClick(user, "a", "b", "d");
+      await user.click(barButton("Unarchive"));
+      const undo = await screen.findByRole("button", { name: "Undo" });
+      expect(source.getState()?.sessions.find((row) => row.id === "c")?.archivedAt).toBe(T0 - hour);
+      await act(async () => {
+        await source.unarchive("c");
+        source.put({ sessions: [session("new", { parent: "b" })] });
+      });
+      await user.click(undo);
+      await waitFor(() => expect(archive).toHaveBeenCalledExactlyOnceWith("d"));
+      expect(document.querySelector("[data-notice]")?.textContent).toContain(
+        "Could not undo 2 sessions",
+      );
+    });
+
+    test("unarchives a server group once and archives only that group again on Undo", async () => {
+      const { user, source } = start([
+        session("a"),
+        session("b", { parent: "a" }),
+        session("c", { parent: "a", archivedAt: T0 - hour }),
+      ]);
+      await act(async () => {
+        await source.archive("a");
+      });
+      const unarchive = vi.spyOn(source, "unarchive");
+      await user.click(screen.getByRole("button", { name: /^Archived/ }));
+      await user.click(screen.getByRole("button", { name: "Show subagents of Session a" }));
+      await ctrlClick(user, "a", "b");
+      await user.click(barButton("Unarchive"));
+      await screen.findByText("2 sessions unarchived");
+      expect(unarchive).toHaveBeenCalledExactlyOnceWith("a");
+      const archive = vi.spyOn(source, "archive");
+      await user.click(screen.getByRole("button", { name: "Undo" }));
+      const dialog = within(await screen.findByRole("dialog"));
+      expect(dialog.getByText(/Undo won’t restore them/)).toBeTruthy();
+      expect(archive).not.toHaveBeenCalled();
+      await user.click(dialog.getByRole("button", { name: "Archive" }));
+      await waitFor(() => expect(archive).toHaveBeenCalledExactlyOnceWith("a"));
+      expect(source.getState()?.sessions.find((row) => row.id === "c")?.archivedAt).toBe(T0 - hour);
+      expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    });
+
+    test("Escape on the bar clears the selection and returns the focus to a row", async () => {
+      const { user } = start(four);
+      await ctrlClick(user, "a", "b");
+      act(() => barButton("Pin").focus());
+      await user.keyboard("{Escape}");
+      expect(bar()).toBeNull();
+      expect(document.activeElement).toBe(pick("a"));
+    });
+
+    test("Undo and the list shortcut expire together after eight seconds", async () => {
+      vi.useFakeTimers({
+        toFake: ["Date", "setInterval", "clearInterval", "setTimeout", "clearTimeout"],
+        now: T0,
+      });
+      const { source } = start(four);
+      const unpin = vi.spyOn(source, "unpin");
+      fireEvent.keyDown(pick("a"), { key: "a", ctrlKey: true });
+      await act(async () => {
+        fireEvent.click(barButton("Pin"));
+      });
+      act(() => {
+        vi.advanceTimersByTime(7999);
+      });
+      expect(screen.getAllByRole("button", { name: "Undo" })).toHaveLength(1);
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+      expect(fireEvent.keyDown(pick("c"), { key: "z", ctrlKey: true })).toBe(true);
+      expect(unpin).not.toHaveBeenCalled();
+    });
+
+    test("Undo reports the sessions that lost their original connection", async () => {
+      const { source, user } = start(four);
+      const unarchive = vi.spyOn(source, "unarchive");
+      await ctrlClick(user, "a", "b");
+      await user.click(barButton("Archive"));
+      await screen.findByText("2 sessions archived");
+      vi.spyOn(source, "getConnection").mockReturnValue({ source: "sample" });
+      await user.click(screen.getByRole("button", { name: "Undo" }));
+      expect(document.querySelector("[data-notice]")?.textContent).toContain(
+        "Could not undo 2 sessions",
+      );
+      expect(unarchive).not.toHaveBeenCalled();
+    });
+
+    test("Undo of Wake skips a deadline that has already passed", async () => {
+      const { user, source } = start([
+        session("a", { snoozedUntil: T0 + 500 }),
+        session("b", { snoozedUntil: T0 + hour }),
+      ]);
+      await user.click(screen.getByRole("button", { name: /^Snoozed/ }));
+      await ctrlClick(user, "a", "b");
+      await user.click(barButton("Wake now"));
+      await screen.findByText("2 sessions woken");
+      vi.setSystemTime(T0 + 1000);
+      const snooze = vi.spyOn(source, "snooze");
+      await user.click(screen.getByRole("button", { name: "Undo" }));
+      expect(snooze).toHaveBeenCalledExactlyOnceWith("b", T0 + hour, null);
+      expect(document.querySelector("[data-notice]")?.textContent).toContain(
+        "Could not undo 1 session",
+      );
+    });
+
+    test("a new subagent during the first request keeps its parent out of the archive", async () => {
+      let release!: () => void;
+      const held = new Promise<undefined>((resolve) => {
+        release = () => resolve(undefined);
+      });
+      const { user, source } = start(four, {
+        gate: (action, id) => (action === "archive" && id === "a" ? held : undefined),
+      });
+      const archive = vi.spyOn(source, "archive");
+      await ctrlClick(user, "a", "b", "c");
+      await user.click(barButton("Archive"));
+      expect(archive).toHaveBeenCalledExactlyOnceWith("a");
+      expect(bar()).toBeNull();
+      await act(async () => {
+        source.put({ sessions: [session("child", { parent: "b" })] });
+        release();
+      });
+      await screen.findByText("2 sessions archived, 1 left as it was");
+      expect(archive.mock.calls).toEqual([["a"], ["c"]]);
+      expect(
+        source.getState()?.sessions.find((entry) => entry.id === "child")?.archivedAt,
+      ).toBeNull();
+    });
 
     test("skips a session pinned elsewhere while the first pin is pending", async () => {
       let release!: () => void;

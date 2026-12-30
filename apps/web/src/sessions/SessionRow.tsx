@@ -253,6 +253,7 @@ export interface SessionRowProps {
   current: boolean;
   /** One of the sessions chosen to act on together. */
   selected?: boolean;
+  preview?: boolean;
   dragging?: boolean;
   /** The one row of the lists in the tab order. */
   tabbable: boolean;
@@ -331,6 +332,7 @@ export function SessionRow({
   now,
   current,
   selected = false,
+  preview = false,
   dragging = false,
   tabbable,
   onOpen,
@@ -437,7 +439,7 @@ export function SessionRow({
           !sidebar && "gap-0.5 py-1.75",
           waiting && "min-h-12",
           waiting && session.request && "pb-6",
-          dragging ? "bg-accent-soft" : rowLook(current, selected),
+          dragging ? "bg-accent-soft" : rowLook(current, selected || preview),
           "cursor-default select-none",
         )}
       >

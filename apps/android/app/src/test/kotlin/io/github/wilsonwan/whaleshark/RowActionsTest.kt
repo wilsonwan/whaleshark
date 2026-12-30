@@ -118,6 +118,521 @@ class RowActionsTest {
         )
     }
 
+    private val selection = SessionSelection()
+
+    private fun MachineSessions.homeSource() =
+        HomeSource(
+            machineId,
+            name,
+            MachineIcon.LAPTOP,
+            connection,
+            link.directory.snapshot.value,
+            this,
+        )
+
+    private fun pick(
+        vararg ids: String,
+        computers: List<MachineSessions> = listOf(machine),
+    ): SelectedSessions {
+        val sources = computers.map { it.homeSource() }.associateBy { it.id }
+        val rows =
+            sources.values.flatMap { source ->
+                ids.mapNotNull { id ->
+                    source.directory.session(id)?.let(source.directory::sessionRow)?.let {
+                        HomeRow(source.id, it)
+                    }
+                }
+            }
+        val now = System.currentTimeMillis()
+        selection.begin()
+        selection.all(rows, sources, now)
+        return selection.choices(rows, sources, now)
+    }
+
+    private fun TestScope.submit(batch: SessionBatch, until: Long? = null): ListResult {
+        selection.submit(backgroundScope, batch, until)
+        testScheduler.runCurrent()
+        assertFalse(selection.selecting)
+        assertFalse(selection.busy)
+        assertNull(actions.done)
+        return checkNotNull(selection.result)
+    }
+
+    private fun TestScope.undo(last: ListResult) {
+        selection.undo(backgroundScope, last)
+        testScheduler.runCurrent()
+        assertFalse(selection.busy)
+        assertNull(actions.done)
+    }
+
+    @Test
+    fun mixedRowsOfferOnlyTheActionsThatApplyToEach() = runTest {
+        start(features = listOf(MANUAL_WAKE))
+        fake.change(FakeMachine.session("b").sessionData { put("pinnedAt", 2) })
+        fake.change(FakeMachine.session("asleep").sessionData { put("snoozedUntil", UNTIL_WOKEN) })
+        fake.change(FakeMachine.session("archived").sessionData { put("archivedAt", 9) })
+        fake.change(
+            FakeMachine.session("busy").sessionData {
+                put("state", "working")
+                put("unread", true)
+            }
+        )
+        val options = pick("s", "b", "asleep", "archived", "busy")
+        assertEquals(5, options.count)
+        assertEquals("Pin (2)", options.batch(RowAction.PIN).label)
+        assertEquals("Unpin (1)", options.batch(RowAction.UNPIN).label)
+        assertEquals("Mark as unread (4)", options.batch(RowAction.UNREAD).label)
+        assertEquals("Archive (3)", options.batch(RowAction.ARCHIVE).label)
+        assertEquals("Unarchive (1)", options.batch(RowAction.UNARCHIVE).label)
+        assertEquals("Wake now (1)", options.batch(RowAction.WAKE).label)
+        val snooze = options.batch(RowAction.SNOOZE)
+        assertEquals("Snooze (3)", snooze.label)
+        assertTrue(snooze.manualWake)
+        val last = submit(options.batch(RowAction.UNREAD))
+        assertEquals("4 sessions marked as unread, 1 skipped", last.text)
+        assertFalse(last.undoable)
+        assertEquals(4, fake.params("sessions.markUnread").size)
+        assertTrue(fake.params("sessions.markRead").isEmpty())
+    }
+
+    @Test
+    fun oneUndoCoversTwoComputersWithMatchingIdsAndSkipsOnlyTheFailedAndIneligibleRows() = runTest {
+        start(features = listOf(MANUAL_WAKE, CHECKED_SESSION_ACTIONS))
+        fake.change(FakeMachine.session("s").sessionData { put("title", "Make a map") })
+        fake.change(FakeMachine.session("asleep").sessionData { put("snoozedUntil", UNTIL_WOKEN) })
+        val other =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s")))
+        other.connect()
+        val away = MachineSessions(other, "travel", backgroundScope, MutableStateFlow(null), worker)
+        testScheduler.runCurrent()
+        val batch =
+            pick("s", "b", "asleep", computers = listOf(machine, away)).batch(RowAction.SNOOZE)
+        assertFalse(batch.manualWake)
+        val until = inAnHour(System.currentTimeMillis())
+        fake.failNext("sessions.snooze", "session_busy", "Finishing a task.")
+        val last = submit(batch, until)
+        assertEquals("2 sessions snoozed, 1 skipped, 1 failed", last.text)
+        val failure = last.failures.single()
+        assertTrue(failure.contains("Make a map"))
+        assertTrue(failure.contains("test"))
+        assertTrue(failure.contains("Finishing a task."))
+        assertTrue(last.undoable)
+        assertNull(away.rowActions.done)
+        assertEquals(
+            snoozeSession("b", until, checking = true).params,
+            fake.params("sessions.snooze").last(),
+        )
+        assertEquals(snoozeSession("s", until).params, other.params("sessions.snooze").single())
+        undo(last)
+        assertEquals(snoozeSession("b", null, until).params, fake.params("sessions.snooze").last())
+        assertEquals(snoozeSession("s", null).params, other.params("sessions.snooze").last())
+        assertEquals(UNTIL_WOKEN, target("asleep").row.session.snoozedUntil)
+        assertNull(selection.result)
+        assertNull(away.rowActions.done)
+    }
+
+    @Test
+    fun selectionAndUndoNeverFollowAReplacementConnection() = runTest {
+        start()
+        val pending = pick("s", "b").batch(RowAction.ARCHIVE)
+        fake.drop()
+        fake.connect()
+        testScheduler.runCurrent()
+        val current = machine.homeSource()
+        val rows = current.directory.sessions().map { HomeRow(current.id, it) }
+        val picked =
+            selection.choices(rows, mapOf(current.id to current), System.currentTimeMillis())
+        assertEquals(2, picked.count)
+        assertEquals(0, picked.batch(RowAction.ARCHIVE).eligible)
+        assertEquals(2, submit(pending).skipped)
+        assertTrue(fake.params("sessions.archive").isEmpty())
+        val result = submit(pick("s", "b").batch(RowAction.ARCHIVE))
+        assertEquals(2, result.succeeded)
+        fake.drop()
+        fake.connect()
+        testScheduler.runCurrent()
+        undo(result)
+        assertEquals(2, selection.result?.skipped)
+        assertEquals(2, fake.params("sessions.archive").size)
+    }
+
+    @Test
+    fun aHeldWritePreventsRepeatSubmissionAndLaterTargetsAreCheckedAgain() = runTest {
+        start()
+        val gate = fake.hold("sessions.archive")
+        val batch = pick("s", "b").batch(RowAction.ARCHIVE)
+        selection.submit(backgroundScope, batch)
+        testScheduler.runCurrent()
+        assertFalse(selection.selecting)
+        assertTrue(selection.busy)
+        assertTrue(actions.busy("s"))
+        selection.begin()
+        selection.submit(backgroundScope, batch)
+        assertFalse(selection.selecting)
+        fake.change(FakeMachine.session("b").sessionData { put("state", "working") })
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals("1 session archived, 1 skipped", selection.result?.text)
+        assertEquals(listOf(archiveSession("s", true).params), fake.params("sessions.archive"))
+    }
+
+    @Test
+    fun aNewChildOrChangedDeadlineOnTheWorkerCancelsTheStaleWrite() = runTest {
+        start(features = listOf(CHECKED_SESSION_ACTIONS))
+        worker.paused = true
+        selection.submit(backgroundScope, pick("s").batch(RowAction.ARCHIVE))
+        testScheduler.runCurrent()
+        assertTrue(actions.busy("s"))
+        backgroundScope.launch {
+            fake.change(FakeMachine.session("b").sessionData { put("parent", "s") })
+        }
+        testScheduler.runCurrent()
+        assertEquals("s", directory.parentOf("b"))
+        worker.resume()
+        testScheduler.runCurrent()
+        assertEquals(1, selection.result?.skipped)
+        assertTrue(fake.params("sessions.archive").isEmpty())
+        val until = inAnHour(System.currentTimeMillis())
+        fake.change(FakeMachine.session("s").sessionData { put("snoozedUntil", until) })
+        worker.paused = true
+        selection.submit(backgroundScope, pick("s").batch(RowAction.WAKE))
+        testScheduler.runCurrent()
+        assertTrue(actions.busy("s"))
+        backgroundScope.launch {
+            fake.change(FakeMachine.session("s").sessionData { put("snoozedUntil", until + 1000) })
+        }
+        testScheduler.runCurrent()
+        assertEquals(until + 1000, target().row.session.snoozedUntil)
+        worker.resume()
+        testScheduler.runCurrent()
+        assertEquals(1, selection.result?.skipped)
+        assertTrue(fake.params("sessions.snooze").isEmpty())
+    }
+
+    @Test
+    fun snoozeUsesOneTimeAndUndoLeavesAChangedSnoozeAlone() = runTest {
+        start(features = listOf(CHECKED_SESSION_ACTIONS))
+        val until = inAnHour(System.currentTimeMillis())
+        val last = submit(pick("s", "b").batch(RowAction.SNOOZE), until)
+        assertEquals(
+            listOf("s", "b").map { snoozeSession(it, until, checking = true).params },
+            fake.params("sessions.snooze"),
+        )
+        fake.change(FakeMachine.session("s").sessionData { put("snoozedUntil", until + 1) })
+        undo(last)
+        assertEquals(3, fake.params("sessions.snooze").size)
+        assertEquals(snoozeSession("b", null, until).params, fake.params("sessions.snooze").last())
+        assertEquals(until + 1, target().row.session.snoozedUntil)
+        assertEquals("1 session restored, 1 skipped", selection.result?.text)
+        assertFalse(checkNotNull(selection.result).undoable)
+    }
+
+    @Test
+    fun undoWakeRestoresEachTimeIncludingUntilIWakeIt() = runTest {
+        start(features = listOf(MANUAL_WAKE, CHECKED_SESSION_ACTIONS))
+        val until = inAnHour(System.currentTimeMillis())
+        val times = mapOf("s" to until, "b" to UNTIL_WOKEN)
+        for ((id, time) in times) fake.change(
+            FakeMachine.session(id).sessionData { put("snoozedUntil", time) }
+        )
+        val result = submit(pick("s", "b").batch(RowAction.WAKE))
+        assertEquals(
+            times.map { (id, time) -> snoozeSession(id, null, time).params },
+            fake.params("sessions.snooze"),
+        )
+        assertTrue(directory.home(System.currentTimeMillis()).snoozed.isEmpty())
+        undo(result)
+        assertEquals(
+            times.map { (id, time) -> snoozeSession(id, time, checking = true).params },
+            fake.params("sessions.snooze").takeLast(2),
+        )
+        assertEquals(
+            times.values.toList(),
+            directory.home(System.currentTimeMillis()).snoozed.map { it.row.session.snoozedUntil },
+        )
+        assertNull(selection.result)
+    }
+
+    @Test
+    fun unpinUndoRestoresPinOrderAndLeavesRestoreOffForOlderServers() = runTest {
+        for (features in listOf(emptyList(), listOf(RESTORE_PIN))) {
+            start(features = features)
+            for ((index, id) in listOf("s", "b", "c").withIndex()) fake.change(
+                FakeMachine.session(id).sessionData { put("pinnedAt", index + 1L) }
+            )
+            val last = submit(pick("c", "b").batch(RowAction.UNPIN))
+            undo(last)
+            assertEquals(listOf("c", "b", "s"), directory.home().all.map { it.row.id })
+            val sent = fake.params("sessions.pin").takeLast(2)
+            assertEquals(
+                pinSession("b", true, 2L.takeIf { RESTORE_PIN in features }).params,
+                sent.first(),
+            )
+            assertEquals(
+                pinSession("c", true, 3L.takeIf { RESTORE_PIN in features }).params,
+                sent.last(),
+            )
+            assertNull(selection.result)
+        }
+    }
+
+    @Test
+    fun pinUsesListOrderAndUndoChecksEachPin() = runTest {
+        start()
+        val last = submit(pick("s", "b").batch(RowAction.PIN))
+        assertEquals(listOf("s", "b"), directory.home().all.map { it.row.id })
+        fake.change(FakeMachine.session("b").sessionData { put("pinnedAt", 600) })
+        undo(last)
+        assertNull(target().row.session.pinnedAt)
+        assertEquals(600L, target("b").row.session.pinnedAt)
+        assertEquals(1, selection.result?.skipped)
+    }
+
+    private fun archiveFamilyTogether(child: String = "b") {
+        fake.sends("sessions.archive") { params ->
+            val archived = params.getValue("archived").jsonPrimitive.boolean
+            val stamp = 100L.takeIf { archived }
+            fake.change(
+                FakeMachine.session("s").sessionData {
+                    put("archivedAt", stamp)
+                    put("pinnedAt", 30L.takeUnless { archived })
+                }
+            )
+            fake.change(
+                FakeMachine.session(child).sessionData {
+                    put("parent", "s")
+                    put("archivedAt", stamp)
+                }
+            )
+            null
+        }
+    }
+
+    @Test
+    fun oneParentRequestAndOneUndoRestoreTheGroupAndItsChildSnooze() = runTest {
+        start(features = listOf(CHECKED_SESSION_ACTIONS, MANUAL_WAKE))
+        fake.change(FakeMachine.session("s").sessionData { put("pinnedAt", 30) })
+        fake.change(
+            FakeMachine.session("b").sessionData {
+                put("parent", "s")
+                put("snoozedUntil", UNTIL_WOKEN)
+            }
+        )
+        fake.change(
+            FakeMachine.session("other").sessionData {
+                put("parent", "s")
+                put("archivedAt", 20)
+            }
+        )
+        archiveFamilyTogether()
+        val batch = pick("b", "s").batch(RowAction.ARCHIVE)
+        assertEquals(2, batch.eligible)
+        assertEquals("s", batch.targets.single().target.row.id)
+        assertEquals("This also archives 1 subagent.", batch.warning)
+        val result = submit(batch)
+        assertEquals("2 sessions archived", result.text)
+        assertEquals(archiveSession("s", true).params, fake.params("sessions.archive").single())
+        undo(result)
+        assertEquals(2, fake.params("sessions.archive").size)
+        assertEquals(archiveSession("s", false).params, fake.params("sessions.archive").last())
+        assertEquals(
+            snoozeSession("b", UNTIL_WOKEN, checking = true).params,
+            fake.params("sessions.snooze").single(),
+        )
+        assertEquals(30L, target().row.session.pinnedAt)
+        assertEquals(20L, target("other").row.session.archivedAt)
+        assertEquals(Section.SNOOZED, target("b").section)
+        assertNull(selection.result)
+    }
+
+    @Test
+    fun undoArchiveSkipsAChildThatWasAlreadyRestoredAndSnoozedAgain() = runTest {
+        start(features = listOf(CHECKED_SESSION_ACTIONS))
+        val until = inAnHour(System.currentTimeMillis())
+        fake.change(
+            FakeMachine.session("b").sessionData {
+                put("parent", "s")
+                put("snoozedUntil", until)
+            }
+        )
+        archiveFamilyTogether()
+        val last = submit(pick("s", "b").batch(RowAction.ARCHIVE))
+        fake.change(
+            FakeMachine.session("b").sessionData {
+                put("parent", "s")
+                put("snoozedUntil", until + 1)
+            }
+        )
+        fake.sends("sessions.archive") {
+            fake.change(FakeMachine.session("s"))
+            null
+        }
+        undo(last)
+        assertEquals("1 session restored, 1 skipped", selection.result?.text)
+        assertTrue(fake.params("sessions.snooze").isEmpty())
+        assertEquals(until + 1, target("b").row.session.snoozedUntil)
+        assertEquals(Section.SESSIONS, target().section)
+    }
+
+    @Test
+    fun evenAnUndoForOneRowStaysOnItsFirstConnection() = runTest {
+        start()
+        actions.choose(target(), RowAction.PIN)
+        testScheduler.runCurrent()
+        assertNotNull(actions.done)
+        fake.drop()
+        fake.connect()
+        testScheduler.runCurrent()
+        actions.undo()
+        testScheduler.runCurrent()
+        assertEquals(listOf(pinSession("s", true).params), fake.params("sessions.pin"))
+        assertNotNull(target().row.session.pinnedAt)
+    }
+
+    @Test
+    fun aBusyChildBlocksRestoringItsArchiveGroupEvenAfterSelecting() = runTest {
+        start()
+        fake.change(FakeMachine.session("s").sessionData { put("archivedAt", 100) })
+        fake.change(
+            FakeMachine.session("b").sessionData {
+                put("parent", "s")
+                put("archivedAt", 100)
+            }
+        )
+        val restore = pick("s").batch(RowAction.UNARCHIVE)
+        val gate = fake.hold("sessions.rename")
+        actions.choose(target("b"), RowAction.RENAME, "New name")
+        testScheduler.runCurrent()
+        assertTrue(actions.busy("b"))
+        assertEquals(0, pick("s").batch(RowAction.UNARCHIVE).eligible)
+        assertEquals(1, submit(restore).skipped)
+        assertTrue(fake.params("sessions.archive").isEmpty())
+        fake.change(
+            FakeMachine.session("b").sessionData {
+                put("parent", "s")
+                put("archivedAt", 90)
+            }
+        )
+        assertEquals(1, pick("s").batch(RowAction.UNARCHIVE).eligible)
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+    }
+
+    @Test
+    fun restoringAGroupStartsAtItsParentAndUndoLeavesANewChildAlone() = runTest {
+        start()
+        archiveFamilyTogether()
+        fake.change(FakeMachine.session("s").sessionData { put("archivedAt", 100) })
+        fake.change(
+            FakeMachine.session("b").sessionData {
+                put("parent", "s")
+                put("archivedAt", 100)
+            }
+        )
+        val first = submit(pick("b", "s").batch(RowAction.UNARCHIVE))
+        assertEquals("2 sessions unarchived", first.text)
+        assertEquals(archiveSession("s", false).params, fake.params("sessions.archive").single())
+        assertEquals("This also archives 1 subagent.", first.warning)
+        undo(first)
+        assertEquals(archiveSession("s", true).params, fake.params("sessions.archive").last())
+        assertEquals(Section.ARCHIVED, target("b").section)
+        assertNull(selection.result)
+        val second = submit(pick("s").batch(RowAction.UNARCHIVE))
+        fake.change(FakeMachine.session("new").sessionData { put("parent", "s") })
+        undo(second)
+        assertEquals(3, fake.params("sessions.archive").size)
+        assertEquals(1, selection.result?.skipped)
+        assertEquals(Section.SESSIONS, target().section)
+        assertEquals(Section.SESSIONS, target("new").section)
+    }
+
+    @Test
+    fun undoIncludesTheChildThatWasOutsideTheLoadedArchivePage() = runTest {
+        start()
+        fake.change(FakeMachine.session("s").sessionData { put("archivedAt", 100) })
+        archiveFamilyTogether("unloaded")
+        assertNull(directory.session("unloaded"))
+        val result = submit(pick("s").batch(RowAction.UNARCHIVE))
+        assertEquals("1 session unarchived", result.text)
+        assertEquals("This also archives 1 subagent.", result.warning)
+        assertNull(target("unloaded").row.session.archivedAt)
+        undo(result)
+        assertEquals(
+            listOf(archiveSession("s", false).params, archiveSession("s", true).params),
+            fake.params("sessions.archive"),
+        )
+        assertEquals(Section.ARCHIVED, target("unloaded").section)
+        assertNull(selection.result)
+    }
+
+    @Test
+    fun undoRearchivesBothSiblingsWhenTheirParentIsNotLoaded() = runTest {
+        start()
+        for (id in listOf("s", "b")) {
+            fake.change(
+                FakeMachine.session(id).sessionData {
+                    put("parent", "root")
+                    put("archivedAt", 100)
+                }
+            )
+        }
+        val result = submit(pick("s", "b").batch(RowAction.UNARCHIVE))
+        assertEquals("2 sessions unarchived", result.text)
+        assertNull(directory.session("root"))
+        assertEquals(Section.SESSIONS, target("s").section)
+        assertEquals(Section.SESSIONS, target("b").section)
+        undo(result)
+        assertEquals(Section.ARCHIVED, target("s").section)
+        assertEquals(Section.ARCHIVED, target("b").section)
+        assertEquals(4, fake.params("sessions.archive").size)
+        assertNull(selection.result)
+    }
+
+    @Test
+    fun undoSkipsAParentWhenARestoredGrandchildHasAnUnloadedParent() = runTest {
+        start()
+        fake.archive("s")
+        fake.change(
+            FakeMachine.session("b").sessionData {
+                put("parent", "middle")
+                put("archivedAt", 10)
+            }
+        )
+        val result = submit(pick("s").batch(RowAction.UNARCHIVE))
+        val until = inAnHour(System.currentTimeMillis())
+        fake.change(
+            FakeMachine.session("b").sessionData {
+                put("parent", "middle")
+                put("snoozedUntil", until)
+            }
+        )
+        assertNull(directory.session("middle"))
+        undo(result)
+        assertEquals(archiveSession("s", false).params, fake.params("sessions.archive").single())
+        assertEquals(1, selection.result?.skipped)
+        assertEquals(Section.SESSIONS, target().section)
+        assertEquals(until, target("b").row.session.snoozedUntil)
+    }
+
+    @Test
+    fun undoCannotRearchiveAnIndependentlyRestoredChild() = runTest {
+        start()
+        fake.change(
+            FakeMachine.session("b").sessionData {
+                put("parent", "s")
+                put("archivedAt", 10)
+            }
+        )
+        fake.archive("s")
+        val result = submit(pick("s").batch(RowAction.UNARCHIVE))
+        assertEquals(10L, target("b").row.session.archivedAt)
+        fake.archive("b", false)
+        undo(result)
+        assertEquals(1, selection.result?.skipped)
+        assertEquals(1, fake.params("sessions.archive").size)
+        assertEquals(Section.SESSIONS, target("b").section)
+    }
+
     @Test
     fun undoUnpinRestoresTheMiddlePin() = runTest {
         start(features = listOf(RESTORE_PIN))

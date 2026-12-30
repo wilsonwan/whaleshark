@@ -335,6 +335,7 @@ internal fun ShellScreen(shell: Shell) {
         if (!of.isThread(id)) chatPlace = (on.place ?: on.reading)?.takeIf { it.session == id }
     }
     fun openFrom(on: OpenedOn?, machine: Machine, id: String) {
+        homeView.selection.close()
         val alreadyShown = selected == machine.entry.id && session == id && bare()
         threadFrom =
             machine.sessions?.shownDirectory()?.threadFrom(id, on, threadFrom) ?: ThreadFrom.CHAT
@@ -406,6 +407,7 @@ internal fun ShellScreen(shell: Shell) {
         over = machine.sessions?.visit(row, to)
     }
     fun go(next: Place) {
+        homeView.selection.close()
         pending = null
         if (next == place && next == Place.SESSIONS && pages.isEmpty()) homeView.toTop()
         leaveLinks()
@@ -429,6 +431,7 @@ internal fun ShellScreen(shell: Shell) {
         go(Place.USAGE)
     }
     fun show(vararg next: String, connection: String? = null) {
+        homeView.selection.close()
         pending = null
         if (connection != null) subject = connection
         composing = false
@@ -443,7 +446,10 @@ internal fun ShellScreen(shell: Shell) {
     fun machineOf(connection: String) = machines?.find { it.entry.id == connection }
     val lock = LocalAppLock.current
     fun answersPlaceKeys() =
-        activity?.covers == 0 && lock?.locked != true && homeView.search == null
+        activity?.covers == 0 &&
+            lock?.locked != true &&
+            homeView.search == null &&
+            !homeView.selection.selecting
     fun goToPlace(place: Int) {
         val at = homeView.places.getOrNull(place - 1)?.takeIf { answersPlaceKeys() } ?: return
         val machine = machineOf(at.connection) ?: return
@@ -645,6 +651,7 @@ internal fun ShellScreen(shell: Shell) {
     val back: () -> Unit = {
         pending = null
         when {
+            homeView.selection.selecting -> homeView.selection.close()
             page == "projects" && subjectMachine?.sessions?.projects?.back() == true -> Unit
             page != null -> pages = pages.dropLast(1)
             shownInProject()?.run { form != null || !behind } == true -> leaveAutomationPage()
@@ -1145,6 +1152,7 @@ internal fun ShellScreen(shell: Shell) {
                             key(showing.sessions) {
                                 ArchivePane(
                                     showing.source(),
+                                    homeView,
                                     sources.across(),
                                     all.size > 1,
                                     opened.takeIf { selected == showing.entry.id },
@@ -2042,6 +2050,7 @@ internal fun ShellScreen(shell: Shell) {
                                                             if (
                                                                 wide &&
                                                                     currentStarter != null &&
+                                                                    !homeView.selection.selecting &&
                                                                     pending == null
                                                             )
                                                                 StartPane(
@@ -2400,7 +2409,7 @@ internal fun ShellScreen(shell: Shell) {
                                             },
                                     )
                                 FloatingLines(floating, if (barShown) barHeight * share else 0.dp) {
-                                    UndoLines(all.mapNotNull { it.sessions })
+                                    UndoLines(all.mapNotNull { it.sessions }, homeView)
                                 }
                             }
                         }

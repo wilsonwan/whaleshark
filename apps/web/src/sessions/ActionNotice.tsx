@@ -39,6 +39,7 @@ function noticeText(failure: ActionFailure) {
 export function useRowActions() {
   const [notice, setNotice] = useState<Notice | null>(null);
   const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
+  const pending = useRef(new Set<string>());
   const asked = useRef(0);
 
   const beginBatch = useCallback(() => {
@@ -46,7 +47,8 @@ export function useRowActions() {
     const failures: ActionFailure[] = [];
     async function run(session: Session, action: RowAction, call: () => Promise<Outcome<void>>) {
       const { id } = session;
-      setBusy((current) => new Set(current).add(id));
+      pending.current.add(id);
+      setBusy(new Set(pending.current));
       try {
         const outcome = await call();
         if (!outcome.ok)
@@ -57,19 +59,24 @@ export function useRowActions() {
             message: outcome.failure.message,
           });
         return outcome.ok;
-      } finally {
-        setBusy((current) => {
-          const next = new Set(current);
-          next.delete(id);
-          return next;
+      } catch (error) {
+        failures.push({
+          id,
+          action,
+          title: session.title || newSessionTitle,
+          message: error instanceof Error ? error.message : "The action did not finish.",
         });
+        return false;
+      } finally {
+        pending.current.delete(id);
+        setBusy(new Set(pending.current));
       }
     }
     function finish(summary?: string) {
       const next = failures.length || summary ? { key, failures, summary } : null;
       setNotice((current) => (current && current.key > key ? current : next));
     }
-    return { key, run, failures, finish };
+    return { key, run, failures, finish, busy: (id: string) => pending.current.has(id) };
   }, []);
 
   const run = useCallback(
@@ -122,7 +129,7 @@ function NoticeBody({
         {notice.summary && <p>{notice.summary}</p>}
         <div className="max-h-40 overflow-y-auto">
           {notice.failures.map((failure) => (
-            <div key={failure.id}>
+            <div key={JSON.stringify([failure.id, failure.action])}>
               {failure.action !== "suggest a new name for" && (
                 <p className="text-primary">
                   Could not {failure.action} "<bdi>{cut(failure.title, titleLimit)}</bdi>"

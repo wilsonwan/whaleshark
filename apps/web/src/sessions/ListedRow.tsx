@@ -6,7 +6,7 @@ import type { waitingBelow } from "./arrangement";
 import type { Section, Session } from "./model";
 import { usePlaceCap } from "./place-caps";
 import type { SessionFacts } from "./session-facts";
-import type { SelectKey } from "./selection";
+import type { QuickAction, SelectKey } from "./selection";
 import { SessionActions } from "./SessionActions";
 import type { SnoozeUntil } from "./snooze-times";
 import { RenamingRow, SessionRow } from "./SessionRow";
@@ -27,7 +27,7 @@ export interface RowHandlers {
   suggest: (session: Session) => void;
   pin: (session: Session) => void;
   snooze: (session: Session, section: Section, until: SnoozeUntil) => void;
-  archive: (session: Session, section: Section) => void;
+  quick: (session: Session, section: Section, action: QuickAction) => void;
   open: (session: Session, onShown?: () => void) => void;
   canDrop: (session: Session, items: DataTransferItemList) => boolean | Promise<boolean>;
   drop: (session: Session, files: File[]) => void;
@@ -75,6 +75,7 @@ export interface ListedRowProps {
   actions: boolean;
   busy: boolean;
   canArchive: boolean;
+  preview?: QuickAction;
   handlers: RowHandlers;
 }
 
@@ -104,6 +105,7 @@ export const ListedRow = memo(function ListedRow({
   actions,
   busy,
   canArchive,
+  preview,
   handlers,
 }: ListedRowProps) {
   const [dragging, setDragging] = useState(false);
@@ -189,11 +191,11 @@ export const ListedRow = memo(function ListedRow({
         active={current}
         busy={busy}
         canArchive={canArchive}
-        pinned={session.pinnedAt !== null}
+        section={section}
+        preview={preview}
         pin={() => handlers.pin(session)}
-        puttable={section === "sessions"}
         snooze={(until) => handlers.snooze(session, section, until)}
-        archive={() => handlers.archive(session, section)}
+        quick={(action) => handlers.quick(session, section, action)}
       >
         {renaming ? (
           <RenamingRow
@@ -207,6 +209,7 @@ export const ListedRow = memo(function ListedRow({
             facts={facts}
             worktree={worktree}
             selected={selected}
+            preview={preview !== undefined}
             dragging={dragging}
             tabbable={tabbable}
             onOpen={() => handlers.open(session)}
