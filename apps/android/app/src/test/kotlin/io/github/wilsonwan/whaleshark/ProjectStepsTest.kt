@@ -79,6 +79,37 @@ class ProjectStepsTest : ProjectChatFixture() {
     }
 
     @Test
+    fun minimalKeepsTheFailedCommandAndAllStepsWithEitherProjectSetting() = runTest {
+        app.reading.mode(ReaderMode.MINIMAL)
+        val last = step(4)
+        val failed = JsonObject(last.getValue("tool").jsonObject + ("exitCode" to JsonPrimitive(2)))
+        open(
+            listOf(
+                ask(1, "Check the cart"),
+                step(2),
+                say(3, "Checking the price"),
+                JsonObject(last + ("tool" to failed)),
+                say(5, "The check failed."),
+            )
+        )
+        openChat()
+        repeat(2) {
+            gone("item-a3")
+            tag("item-a5").assertIsDisplayed()
+            tag("step-s4").assertIsDisplayed()
+            gone("step-s2")
+            gone("failed-steps")
+            assertEquals(1, count("steps"))
+            go("steps")
+            compose.onNodeWithText("2 commands").assertIsDisplayed()
+            tag("steps-summary").assertContentDescriptionEquals("1 failed")
+            dismissSheet()
+            settle()
+            switchSteps()
+        }
+    }
+
+    @Test
     fun theLineOfWhatItDoesNowNamesNoStep() = runTest {
         val running =
             JsonObject(

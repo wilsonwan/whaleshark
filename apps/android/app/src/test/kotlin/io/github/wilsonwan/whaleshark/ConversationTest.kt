@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
@@ -45,6 +46,242 @@ internal fun questionRecord(sample: Int, seq: Int, session: String?) =
         put("rev", seq)
         if (session != null) putJsonObject("answeredBy") { put("session", session) }
     }
+
+abstract class ReaderFixture : ConversationFixture() {
+    internal val reading = ReadingSettings()
+
+    init {
+        around = { content ->
+            CompositionLocalProvider(LocalReading provides reading) { content() }
+        }
+    }
+
+    internal fun update(index: Int, words: String) = buildJsonObject {
+        put("kind", "agent")
+        put("id", "a$index")
+        put("seq", index)
+        put("rev", index)
+        put("time", 1)
+        put("author", "Agent")
+        put("model", JsonNull)
+        put("text", words)
+        put("streaming", false)
+    }
+
+    internal fun command(index: Int, exit: Int = 0) = buildJsonObject {
+        put("kind", "tool")
+        put("id", "c$index")
+        put("seq", index)
+        put("rev", index)
+        put("time", 1)
+        put("status", "done")
+        put("duration", JsonNull)
+        putJsonObject("tool") {
+            put("kind", "command")
+            put("command", "check $index")
+            put("exitCode", exit)
+            put("output", "result $index")
+            put("outputTruncated", false)
+        }
+    }
+}
+
+class MinimalConversationTest : ReaderFixture() {
+    private fun newTurn(index: Int) =
+        row(index).changed {
+            putJsonObject("turn") {
+                put("model", JsonNull)
+                put("effort", JsonNull)
+            }
+        }
+
+    private fun closeSteps() {
+        compose.dismissSheet()
+        compose.awaitNodes(hasTestTag("steps-list"), count = 0)
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h1000dp-mdpi")
+    fun aCorrectionKeepsBothCommandsWithTheTitleAndLeavesTheAuthorSeparate() = runTest {
+        reading.mode(ReaderMode.MINIMAL)
+        open(1, { row(it).changed { put("text", "Find the title") } }) {
+            publish("s", command(2), update(3, "Reading the catalogue."))
+            setQueue("s", listOf(queued("correction", "Exclude the preface", "steer")))
+            takeSteer("s", "correction")
+            publish(
+                "s",
+                command(5),
+                update(6, "Crossing the river"),
+                row(7).changed { put("text", "Find the author") },
+                command(8),
+                update(9, "Robin"),
+            )
+        }
+        settle()
+        await(hasText("Robin"))
+        text("Reading the catalogue.").assertDoesNotExist()
+        text("Exclude the preface").assertIsDisplayed()
+        text("Crossing the river").assertIsDisplayed()
+        val controls = compose.onAllNodesWithText("Show steps")
+        controls.assertCountEquals(2)
+        controls[0].performClick()
+        await(hasText("2 commands"))
+        text("check 2").assertIsDisplayed()
+        text("check 5").assertIsDisplayed()
+        text("check 8").assertDoesNotExist()
+        closeSteps()
+        controls[1].performClick()
+        await(hasText("1 command"))
+        text("check 8").assertIsDisplayed()
+        text("check 5").assertDoesNotExist()
+        closeSteps()
+    }
+
+    @Test
+    fun followingAQuoteRevealsTheUpdateAndLeavesItsTurnClosed() = runTest {
+        reading.mode(ReaderMode.MINIMAL)
+        val question =
+            newTurn(5).changed {
+                put("text", "> Totals\n\nWhat changed?")
+                putJsonArray("quotes") {
+                    addJsonObject {
+                        put("item", "a2")
+                        put("seq", 2)
+                        put("start", 0)
+                        put("end", 8)
+                    }
+                }
+            }
+        open(1) {
+            drop()
+            features = listOf(QUOTE_PLACES)
+            connect()
+            publish("s", update(2, "Totals so far"), command(3), update(4, "All done"), question)
+        }
+        settle()
+        await(hasTestTag("sent-quote-0"))
+        compose.onNodeWithTag("item-a2").assertDoesNotExist()
+        compose.onNodeWithTag("sent-quote-0").performClick()
+        settle()
+        await(hasText("Totals so far"))
+        compose.onNodeWithTag("marked-answer").assertExists()
+        text("All done").assertIsDisplayed()
+        text("Show steps").assertIsDisplayed()
+        compose.onNodeWithTag("steps-list").assertDoesNotExist()
+        assertEquals(ReaderMode.MINIMAL, reading.mode)
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h900dp-mdpi", fontScale = 2f)
+    fun anUpdateFitsOneLineAndOnlyOpensWhenThereIsWorkToSee() = runTest {
+        reading.mode(ReaderMode.MINIMAL)
+        val machine =
+            open(1) {
+                change(
+                    FakeMachine.session("s").sessionData {
+                        put("state", "working")
+                        put("workingSince", System.currentTimeMillis() - 4_000)
+                    }
+                )
+                publish("s", update(2, "Checking the report\n" + "one row at a time ".repeat(30)))
+            }
+        settle()
+        await(hasTestTag("working") and hasText("Checking the report", substring = true))
+        compose.onNodeWithTag("working").assertHasNoClickAction()
+        val layout = mutableListOf<TextLayoutResult>()
+        compose
+            .onNodeWithText("Working · Checking", substring = true, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layout)) }
+        assertEquals(1, layout.single().lineCount)
+        assertTrue(layout.single().isLineEllipsized(0))
+        machine.publish("s", command(3, exit = 1))
+        machine.change(FakeMachine.session("s"))
+        settle()
+        await(hasText("1 command failed"))
+        text("Show steps").assertIsDisplayed().assertHasClickAction()
+        text("1 command failed").assertIsDisplayed()
+        compose.onNodeWithTag("item-a2").assertDoesNotExist()
+    }
+
+    @Test
+    fun updatesGiveWayToAnAnswerAndAllFiveStepsStayAvailable() = runTest {
+        reading.mode(ReaderMode.MINIMAL)
+        val machine =
+            open(1) {
+                change(
+                    FakeMachine.session("s").sessionData {
+                        put("state", "working")
+                        put("workingSince", System.currentTimeMillis() - 80_000)
+                    }
+                )
+                publish(
+                    "s",
+                    command(2),
+                    update(3, "Earlier answer"),
+                    newTurn(4),
+                    command(5),
+                    update(6, "Counting rows"),
+                )
+            }
+        settle()
+        val activity = compose.onNodeWithTag("working")
+        await(hasTestTag("working") and hasText("Counting rows", substring = true))
+        activity.assertTextContains("Working", substring = true)
+        activity.assertTextContains("1m ", substring = true)
+        compose.onNodeWithTag("item-a6").assertDoesNotExist()
+        machine.publish("s", command(7), update(8, "Checking columns"))
+        settle()
+        await(hasTestTag("working") and hasText("Checking columns", substring = true))
+        compose.onAllNodesWithTag("working").assertCountEquals(1)
+        compose.onNodeWithText("Counting rows", substring = true).assertDoesNotExist()
+        activity.performClick()
+        await(hasText("2 commands"))
+        machine.publish("s", command(9, exit = 2), command(10), command(11))
+        settle()
+        await(hasText("5 commands"))
+        compose.onNodeWithTag("steps-summary").assertContentDescriptionEquals("1 failed")
+        machine.publish("s", update(12, "Finished checking"))
+        machine.change(FakeMachine.session("s"))
+        settle()
+        text("5 commands").assertIsDisplayed()
+        closeSteps()
+        await(hasText("Finished checking"))
+        activity.assertDoesNotExist()
+        compose.onNodeWithTag("worked", useUnmergedTree = true).assertDoesNotExist()
+        text("Checking columns").assertDoesNotExist()
+        text("Ran check 9 · Exit 2").assertIsDisplayed()
+        text("check 5").assertDoesNotExist()
+        text("1 command failed").assertIsDisplayed()
+        val controls = compose.onAllNodesWithText("Show steps")
+        controls.assertCountEquals(2)
+        val before = text("Earlier answer").getUnclippedBoundsInRoot().top
+        controls[1].performClick()
+        await(hasText("5 commands"))
+        val list = compose.onNodeWithTag("steps-list")
+        for (step in listOf(5, 7, 9, 10, 11)) {
+            list.performScrollToKey("c$step")
+            text("check $step").assertIsDisplayed()
+        }
+        list.performScrollToKey("c9")
+        val inSheet = hasAnyAncestor(hasTestTag("steps-list"))
+        compose
+            .onNode(hasContentDescription("Ran check 9, failed, Exit 2") and inSheet)
+            .assertIsDisplayed()
+        await(hasText("result 9"))
+        list.performScrollToKey("c5")
+        text("check 5").performClick()
+        await(hasText("result 5"))
+        closeSteps()
+        assertEquals(before, text("Earlier answer").getUnclippedBoundsInRoot().top)
+        assertEquals(ReaderMode.MINIMAL, reading.mode)
+        controls[0].performClick()
+        await(hasText("1 command"))
+        text("check 2").assertIsDisplayed()
+        text("check 9").assertDoesNotExist()
+        closeSteps()
+        controls.assertCountEquals(2)
+    }
+}
 
 class ConversationTest : ConversationFixture() {
     private fun openingAtQuestion(enabled: Boolean = true): PhoneSettings {

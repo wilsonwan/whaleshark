@@ -212,7 +212,8 @@ private fun ConversationRow.joined(next: ConversationRow, keys: Set<String>): Co
     val joins =
         part == next.part &&
             when (part) {
-                RowPart.STEPS -> ran?.appTool == null && runs?.appTool == null
+                RowPart.STEPS ->
+                    stepMode == ReaderMode.BALANCED && ran?.appTool == null && runs?.appTool == null
                 RowPart.SUBAGENTS ->
                     (ran as? ItemContent.Subagent)?.on == null &&
                         (runs as? ItemContent.Subagent)?.on == null

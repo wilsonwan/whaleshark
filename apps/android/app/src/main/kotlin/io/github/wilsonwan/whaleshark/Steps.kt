@@ -189,15 +189,39 @@ internal class Working(
     val step: ItemContent.ToolRun? = null,
     val stepId: String? = null,
     val endsWithPath: Boolean = false,
+    val compact: Boolean = false,
 )
+
+internal fun Working?.line(
+    mode: ReaderMode,
+    update: String?,
+    folder: String?,
+    since: Long,
+): Working {
+    if (mode == ReaderMode.MINIMAL)
+        return Working(
+            if (update == null) "Working" else "Working · $update",
+            since,
+            compact = true,
+        )
+    val current = this?.step?.line(folder = folder)
+    return Working(
+        current?.title ?: this?.words ?: "Working",
+        since,
+        this?.stepSince,
+        endsWithPath = current?.endsWithPath == true,
+    )
+}
 
 internal fun working(
     items: List<TimelineItem>,
     waiting: Set<String> = waitingSteps(items),
+    mode: ReaderMode = ReaderMode.BALANCED,
 ): Working? {
     val last = items.lastOrNull() ?: return null
     val turn = items.takeLastWhile {
-        !it.content.beginsTurn && it.content !is ItemContent.TurnEnd
+        if (mode == ReaderMode.MINIMAL) !it.content.splitsMinimalTurn
+        else !it.content.beginsTurn && it.content !is ItemContent.TurnEnd
     }
     val asked = items.getOrNull(items.size - turn.size - 1) ?: turn.firstOrNull() ?: last
     val running = turn.lastOrNull { it.content.runs && it.id !in waiting }

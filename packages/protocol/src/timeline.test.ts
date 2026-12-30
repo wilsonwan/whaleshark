@@ -38,6 +38,13 @@ test("a browser notice carries only a bounded tab identifier alongside its words
     expect(itemContentSchema.safeParse({ ...notice, browserPage: value }).success).toBe(false);
 });
 
+test("a user message can continue a turn without a new model or effort", () => {
+  const message = { ...envelope, kind: "user", text: "Skip the header" };
+  const correction = { ...message, continuesTurn: true };
+  expect(read(message)).toEqual(message);
+  expect(read(correction)).toEqual(correction);
+});
+
 describe("a notice about changed rules", () => {
   const rules = { change: "Rb7Nd2Fg9Hk4Jm6Lp8Qs3T", added: "", removed: "- A", undone: false };
   const notice = { kind: "notice", text: "The rules changed." };

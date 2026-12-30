@@ -4,6 +4,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.TextDecoration
 import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.TimelineSnapshot
 import java.net.URI
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -421,10 +422,459 @@ class ConversationRulesTest {
     private val command = run(Tool.Command("a", none, 0))
     private val read = run(Tool.Read("f", null))
     private val thought = ItemContent.Thinking("x", false)
-    private val user = ItemContent.User("hello")
+    private val user = ItemContent.User("hello", startsTurn = true)
     private val reply = ItemContent.Agent("Agent", null, "text", false)
 
     private fun line(vararg parts: ItemContent) = stepsLine(rowsOf(*parts).single().steps).name
+
+    private fun snapshot(vararg parts: ItemContent) =
+        TimelineSnapshot(
+            items =
+                parts.mapIndexed { i, part ->
+                    TimelineItem("i$i", i.toLong(), 10L + i, i * 100L, part, 1)
+                }
+        )
+
+    @Test
+    fun theThreeModesReadTheSameItemsAndOnlyBalancedGroupsAdjacentCalls() {
+        val progress = reply.copy(text = "Checking")
+        val done = reply.copy(text = "Complete")
+        val source = snapshot(user, progress, thought, command, edit("a"), done)
+        fun rows(mode: ReaderMode) =
+            ConversationPage(source, mode = mode).shown(connected = true, works = false)
+        val balanced = rows(ReaderMode.BALANCED)
+        assertEquals(listOf("i0", "i1", "steps-i2", "i5", "changes-i4"), balanced.map { it.key })
+        assertEquals(source.items.subList(2, 5), balanced[2].steps)
+        val full = rows(ReaderMode.FULL)
+        assertEquals(source.items, full.filter { it.part != RowPart.CHANGES }.map { it.item })
+        for (index in 2..4) {
+            assertEquals(ReaderMode.FULL, full[index].stepMode)
+            assertSame(source.items[index], full[index].steps.single())
+        }
+        val minimal = rows(ReaderMode.MINIMAL)
+        assertEquals(listOf(RowPart.ITEM, RowPart.STEPS, RowPart.ITEM), minimal.map { it.part })
+        assertEquals("Complete", minimal.last().markdown?.text)
+        assertEquals(listOf("i5" to 15L), minimal.last().markdown?.revisions)
+        assertEquals(source.items.subList(2, 5), minimal[1].steps)
+        assertEquals(progress, source.items[1].content)
+        assertEquals(balanced, rows(ReaderMode.BALANCED))
+    }
+
+    @Test
+    fun revealingAnUpdateKeepsThePartsOnEitherSideOfHiddenWorkSeparate() {
+        val source =
+            snapshot(
+                user,
+                reply.copy(text = "Looking "),
+                reply.copy(text = "closer"),
+                command,
+                reply.copy(text = "One "),
+                reply.copy(text = "answer"),
+            )
+        val page = ConversationPage(source, mode = ReaderMode.MINIMAL)
+        val answer = page.shown(true, false).last().markdown
+        assertEquals("One answer", answer?.text)
+        assertEquals(listOf("i4" to 14L, "i5" to 15L), answer?.revisions)
+        val rows = page.shown(true, false, revealed = "i2")
+        assertEquals("Looking closer", rows[1].markdown?.text)
+        assertEquals(listOf("i1" to 11L, "i2" to 12L), rows[1].markdown?.revisions)
+        assertEquals(1, rows.indexOf("i2", 2))
+        assertEquals(listOf(source.items[3]), rows[2].steps)
+        assertSame(answer, rows.last().markdown)
+    }
+
+    @Test
+    fun minimalKeepsSeparateTurnsEvenWhenTheAgentStartsOneOrNeverAnswers() {
+        val started = ItemContent.Notice("Scheduled work", startsTurn = true)
+        val failed = run(Tool.Read("missing", null), ToolStatus.FAILED)
+        val end = ItemContent.TurnEnd(TurnOutcome.INTERRUPTED, "Lost connection")
+        val source = snapshot(user, command, reply, started, reply, failed, end, user, reply)
+        val page = ConversationPage(source, mode = ReaderMode.MINIMAL)
+        val shown = page.shown(true, false)
+        assertEquals(
+            listOf("i0", "i1", "i2", "i3", "i5", "i6", "i7", "i8"),
+            shown.map { it.item.id },
+        )
+        assertEquals(listOf(source.items[5]), shown[4].failures)
+        assertEquals(listOf(source.items[5]), page.opened(shown[4].key, shown)?.steps)
+        assertEquals(listOf(source.items[1]), page.opened(shown[1].key, shown)?.steps)
+        assertEquals(listOf("i2", "i8"), shown.filter { it.isAnswer }.map { it.key })
+        assertNull(page.steps)
+        val revealed = page.shown(true, false, revealed = "i4")
+        assertEquals(4, revealed.indexOf("i4", 4))
+        assertEquals(listOf("i4" to 14L), revealed[4].markdown?.revisions)
+        assertEquals(2, revealed.count { it.part == RowPart.STEPS })
+    }
+
+    @Test
+    fun eachSideChatQuestionStartsItsOwnWorkAndClearsThePreviousUpdate() {
+        val first = ItemContent.User("How many rows?")
+        val second = ItemContent.User("How many columns?")
+        val source = snapshot(first, command, reply, second)
+        val active = ConversationPage(source, mode = ReaderMode.MINIMAL, side = true)
+        assertNull(active.update)
+        assertNull(active.steps)
+        assertEquals(source.items.last().time, active.working?.since)
+        assertEquals(listOf("i0", "i1", "i2", "i3"), active.shown(true, true).map { it.item.id })
+
+        val done =
+            ConversationPage(
+                snapshot(first, command, reply, second, read, reply.copy(text = "Three")),
+                active.keys,
+                ReaderMode.MINIMAL,
+                side = true,
+            )
+        val rows = done.shown(true, false)
+        assertEquals(listOf("i2", "i5"), rows.filter { it.isAnswer }.map { it.key })
+        assertEquals(listOf("i1"), done.opened(rows[1].key, rows)?.steps?.map { it.id })
+        assertEquals(listOf("i4"), done.opened(rows[4].key, rows)?.steps?.map { it.id })
+    }
+
+    @Test
+    fun importedAnswersKeepTheirOwnStepsWhenTheNextTurnIsSteered() {
+        val imported = ItemContent.User("Earlier question")
+        val steer = ItemContent.User("Include totals", continuesTurn = true)
+        val history =
+            snapshot(
+                imported,
+                command,
+                reply,
+                imported,
+                read,
+                reply,
+                user,
+                command,
+                reply,
+                steer,
+                read,
+            )
+        val page = ConversationPage(history, mode = ReaderMode.MINIMAL)
+        val rows = page.shown(true, true)
+        assertEquals(listOf("i2", "i5"), rows.filter { it.isAnswer }.map { it.key })
+        assertEquals(
+            listOf("i1", "i4"),
+            rows.filter { it.part == RowPart.STEPS }.map { it.steps.single().id },
+        )
+        assertEquals(listOf("i7", "i10"), page.steps?.steps?.map { it.id })
+        assertEquals(history.items[6].time, page.working?.since)
+        val older = history.copy(items = history.items.take(6), older = true)
+        val importedPage = ConversationPage(older, mode = ReaderMode.MINIMAL)
+        assertEquals(
+            listOf("i2", "i5"),
+            importedPage.shown(true, false).filter { it.isAnswer }.map { it.key },
+        )
+        val short = snapshot(command, reply, imported, reply).copy(older = true)
+        val shortPage = ConversationPage(short, mode = ReaderMode.MINIMAL)
+        assertEquals(
+            listOf("i1", "i3"),
+            shortPage.shown(true, false).filter { it.isAnswer }.map { it.key },
+        )
+        val tail = history.copy(items = history.items.drop(7), older = true, pageBoundary = 7)
+        val live = ConversationPage(tail, mode = ReaderMode.MINIMAL)
+        assertEquals("text", live.update)
+        assertEquals(listOf("i7", "i10"), live.steps?.steps?.map { it.id })
+    }
+
+    @Test
+    fun importedCorrectionKeepsBothCommandsEvenBeforeTheOpeningQuestionLoads() {
+        val correction = ItemContent.User("Skip the header", continuesTurn = true)
+        val source =
+            snapshot(
+                user.copy(text = "Count the rows"),
+                command,
+                reply.copy(text = "Checking the total."),
+                correction,
+                run(Tool.Command("count data", none, 0)),
+                reply.copy(text = "Twelve rows"),
+                user.copy(text = "How many columns?"),
+                read,
+                reply.copy(text = "Three columns"),
+            )
+        val tail = source.copy(items = source.items.drop(1), older = true, pageBoundary = 1)
+        val partial = ConversationPage(tail, mode = ReaderMode.MINIMAL)
+        val visible = partial.shown(true, false)
+        assertEquals(listOf("i3", "i1", "i5", "i6", "i7", "i8"), visible.map { it.item.id })
+        val key = visible[1].key
+        val commands = listOf(source.items[1], source.items[4])
+        assertEquals(commands, partial.opened(key, visible)?.steps)
+        val question = source.items.first()
+        val notice = question.copy(content = ItemContent.Notice("Earlier messages were left out."))
+        for (opening in listOf(question, notice)) {
+            val history = source.copy(items = listOf(opening) + tail.items)
+            val complete = ConversationPage(history, partial.keys, ReaderMode.MINIMAL)
+            val rows = complete.shown(true, false)
+            assertEquals(listOf("i0") + visible.map { it.item.id }, rows.map { it.item.id })
+            assertEquals(commands, complete.opened(key, rows)?.steps)
+            assertEquals(listOf(source.items[7]), complete.opened(rows[5].key, rows)?.steps)
+        }
+    }
+
+    @Test
+    fun importedAnswersWithCommandsStaySeparateAsTheOpeningQuestionLoads() {
+        val source =
+            snapshot(
+                ItemContent.User("Count rows"),
+                read,
+                command,
+                reply.copy(text = "Twelve rows"),
+                ItemContent.User("Count columns"),
+                run(Tool.Command("count columns", none, 0)),
+                reply.copy(text = "Three columns"),
+            )
+        val tail = source.copy(items = source.items.drop(2), older = true, pageBoundary = 2)
+        val partial = ConversationPage(tail, mode = ReaderMode.MINIMAL)
+        val shown = partial.shown(true, false)
+        assertEquals(listOf("i2", "i3", "i4", "i5", "i6"), shown.map { it.item.id })
+        val key = shown[3].key
+        assertEquals(listOf(source.items[5]), partial.opened(key, shown)?.steps)
+        val complete = ConversationPage(source, partial.keys, ReaderMode.MINIMAL)
+        val rows = complete.shown(true, false)
+        assertEquals(listOf("i0", "i2", "i3", "i4", "i5", "i6"), rows.map { it.item.id })
+        assertEquals(listOf(source.items[5]), complete.opened(key, rows)?.steps)
+        assertEquals(source.items.subList(1, 3), complete.opened(rows[1].key, rows)?.steps)
+    }
+
+    @Test
+    fun anImportedCorrectionKeepsItsStepsWithOrWithoutAnotherQuestion() {
+        val history =
+            snapshot(
+                ItemContent.User("Count the rows"),
+                read,
+                command,
+                reply.copy(text = "Checking the total."),
+                ItemContent.User("Skip the header", continuesTurn = true),
+                run(Tool.Command("count data", none, 0)),
+                reply.copy(text = "Twelve rows"),
+                ItemContent.User("How many columns?"),
+                reply.copy(text = "Three"),
+            )
+        for (later in listOf(false, true)) {
+            val source = if (later) history else history.copy(items = history.items.take(7))
+            val tail = source.copy(items = source.items.drop(2), older = true, pageBoundary = 2)
+            val partial = ConversationPage(tail, mode = ReaderMode.MINIMAL)
+            val visible = partial.shown(true, false)
+            val expected = listOf("i4", "i2", "i6") + if (later) listOf("i7", "i8") else emptyList()
+            assertEquals(expected, visible.map { it.item.id })
+            val key = visible[1].key
+            assertEquals(listOf("i2", "i5"), partial.opened(key, visible)?.steps?.map { it.id })
+            val complete = ConversationPage(source, partial.keys, ReaderMode.MINIMAL)
+            val rows = complete.shown(true, false)
+            assertEquals(listOf("i0") + expected, rows.map { it.item.id })
+            assertEquals(listOf("i1", "i2", "i5"), complete.opened(key, rows)?.steps?.map { it.id })
+            val balanced = ConversationPage(source)
+            val again = ConversationPage(source, balanced.keys, ReaderMode.MINIMAL)
+            assertEquals(
+                rows.filter { it.isAnswer }.map { it.key },
+                again.shown(true, false).filter { it.isAnswer }.map { it.key },
+            )
+        }
+    }
+
+    @Test
+    fun aCorrectionKeepsItsStepsAndTheNextRequestKeepsTheTitleAsAnAnswer() {
+        val source =
+            snapshot(
+                ItemContent.User("Find the title"),
+                command,
+                reply.copy(text = "Reading the catalogue"),
+                ItemContent.User("Exclude the preface", continuesTurn = true),
+                read,
+                reply.copy(text = "Crossing the river"),
+                ItemContent.User("Find the author"),
+                command,
+                reply.copy(text = "Robin"),
+            )
+        val tail = source.copy(items = source.items.drop(1), older = true, pageBoundary = 1)
+        for (history in listOf(tail, source)) {
+            val page = ConversationPage(history, mode = ReaderMode.MINIMAL)
+            val rows = page.shown(true, false)
+            val opening = if (history.older) emptyList() else listOf("i0")
+            assertEquals(
+                opening + listOf("i3", "i1", "i5", "i6", "i7", "i8"),
+                rows.map { it.item.id },
+            )
+            assertEquals(
+                listOf(listOf("i1", "i4"), listOf("i7")),
+                rows.filter { it.part == RowPart.STEPS }.map { it.steps.map { step -> step.id } },
+            )
+        }
+    }
+
+    @Test
+    fun withoutAContinuationMarkEachUserMessageKeepsThePreviousAnswer() {
+        val history =
+            snapshot(
+                user,
+                command,
+                reply.copy(text = "Checking the total"),
+                ItemContent.User("Skip the header"),
+                read,
+                reply.copy(text = "Twelve"),
+            )
+        val tail = history.copy(items = history.items.drop(1), older = true, pageBoundary = 1)
+        for (source in listOf(tail, history)) {
+            val page = ConversationPage(source, mode = ReaderMode.MINIMAL)
+            val rows = page.shown(true, false)
+            assertEquals(listOf("i2", "i5"), rows.filter { it.isAnswer }.map { it.key })
+            assertEquals(
+                listOf("i1", "i4"),
+                rows.filter { it.part == RowPart.STEPS }.map { it.steps.single().id },
+            )
+        }
+    }
+
+    @Test
+    fun steeringKeepsTheLatestUpdateAndAllWorkUntilTheTurnEnds() {
+        val steer = ItemContent.User("Include the last page", continuesTurn = true)
+        val source = snapshot(user, command, reply, steer, read)
+        val page = ConversationPage(source, mode = ReaderMode.MINIMAL)
+        assertEquals("text", page.update)
+        assertEquals(source.items.first().time, page.working?.since)
+        assertEquals(listOf("i0", "i3"), page.shown(true, true).map { it.key })
+        val steps = listOf(source.items[1], source.items[4])
+        assertEquals(steps, page.steps?.steps)
+        val done =
+            ConversationPage(
+                snapshot(user, command, reply, steer, read, reply.copy(text = "Done")),
+                page.keys,
+                ReaderMode.MINIMAL,
+            )
+        val rows = done.shown(true, false)
+        assertEquals(listOf("i0", "i3", "i1", "i5"), rows.map { it.item.id })
+        assertEquals(steps, done.opened(checkNotNull(page.steps).key, rows)?.steps)
+        assertEquals("Done", rows.last().markdown?.text)
+    }
+
+    @Test
+    fun stoppingJustAfterSteeringLeavesTheWorkAfterTheMessageWithoutAnAnswer() {
+        val steer = ItemContent.User("Include the last page", continuesTurn = true)
+        val end = ItemContent.TurnEnd(TurnOutcome.INTERRUPTED, "Lost connection")
+        val page =
+            ConversationPage(snapshot(user, command, reply, steer, end), mode = ReaderMode.MINIMAL)
+        assertEquals(listOf("i0", "i3", "i1", "i4"), page.shown(true, false).map { it.item.id })
+    }
+
+    @Test
+    fun minimalCountsOnlyVisibleFailuresAndTheSheetCountsTheWholeTurn() {
+        val broken = run(Tool.Command("compare", none, 3))
+        val source = snapshot(user, command, reply, command, broken, reply, command, command, reply)
+        val page = ConversationPage(source, mode = ReaderMode.MINIMAL)
+        val shown = page.shown(true, false)
+        val work = shown.single { it.part == RowPart.STEPS }
+        assertEquals(listOf(source.items[4]), work.failures)
+        assertEquals("Ran a command, 1 failed", stepsLine(work.failures).name)
+        assertEquals("Ran compare, failed, Exit 3", broken.line().name)
+        val all = checkNotNull(page.opened(work.key, shown))
+        assertEquals(listOf("i1", "i3", "i4", "i6", "i7"), all.steps.map { it.id })
+        assertEquals(StepsSummary("5 commands", 1, null), stepsSummary(all.steps))
+        assertEquals(listOf("i8"), shown.filter { it.isAnswer }.map { it.key })
+        val running = page.shown(true, true)
+        assertTrue(running.none { it.isAnswer })
+        assertTrue(running.single { it.part == RowPart.STEPS }.live)
+        assertEquals(all.steps, page.steps?.steps)
+    }
+
+    @Test
+    fun minimalKeepsWaitingCallsAndCardsAndOnlyAsksOnce() {
+        val waits = run(command.tool, ToolStatus.RUNNING)
+        val other = run(Tool.Command("other", none, null), ToolStatus.RUNNING)
+        val approval = asks(ApprovalSubject.Command("a"))
+        val question =
+            approval.copy(
+                request = "q",
+                details =
+                    RequestDetails.Questions(
+                        listOf(Question("Which?", null, emptyList(), false, true))
+                    ),
+            )
+        val app = run(Tool.Other("preview", null, null, none, "card"))
+        val source = snapshot(user, app, waits, other, approval, question)
+        val page = ConversationPage(source, mode = ReaderMode.MINIMAL)
+        val shown = page.shown(connected = true, works = true)
+        assertEquals(
+            listOf(user, app),
+            shown.filter { it.part == RowPart.ITEM }.map { it.item.content },
+        )
+        assertEquals("i3", page.working?.stepId)
+        assertEquals(setOf("i2"), shown.single { it.part == RowPart.STEPS }.waiting)
+        assertEquals(listOf(app, waits, other), page.steps?.steps?.map { it.content })
+        val offline = page.shown(connected = false, works = false, running = true)
+        assertEquals(
+            listOf(approval, question),
+            offline.mapNotNull { it.item.content as? ItemContent.Request },
+        )
+        assertFalse(offline.single { it.part == RowPart.STEPS }.live)
+        val answered = approval.copy(outcome = RequestOutcome.CANCELLED)
+        val closed = ConversationPage(snapshot(user, answered), mode = ReaderMode.MINIMAL)
+        assertEquals(listOf(user, answered), closed.shown(true, false).map { it.item.content })
+    }
+
+    @Test
+    fun minimalGrowsAnOpenTurnWhenHistoryLoadsAndKeepsLiveWorkOnItsOwnPage() {
+        val source = snapshot(user, read, reply, user, thought, reply, command, reply)
+        val tail = source.copy(items = source.items.drop(6), older = true, pageBoundary = 6)
+        val late = ConversationPage(tail, mode = ReaderMode.MINIMAL)
+        val key = late.shown(true, false).first().key
+        val earlier = ConversationPage(source, late.keys, ReaderMode.MINIMAL)
+        val rows = earlier.shown(true, false)
+        assertEquals(2, rows.count { it.part == RowPart.STEPS })
+        assertEquals(listOf("i4", "i6"), earlier.opened(key, rows)?.steps?.map { it.id })
+        assertEquals(listOf("i2", "i7"), rows.filter { it.isAnswer }.map { it.key })
+        val detached =
+            ConversationPage(
+                source.copy(
+                    items = source.items.take(3),
+                    detached = true,
+                    liveTurn = source.items.drop(3),
+                ),
+                mode = ReaderMode.MINIMAL,
+            )
+        val history = detached.shown(true, true)
+        assertEquals("i2", history.last().key)
+        assertEquals(listOf(read), history[1].steps.map { it.content })
+        assertEquals(listOf(thought, command), detached.steps?.steps?.map { it.content })
+    }
+
+    @Test
+    fun anIsolatedRevisionCannotBecomeTheUpdateOfALaterTurn() {
+        val source = snapshot(reply, user, command, command.copy(status = ToolStatus.RUNNING))
+        val history =
+            source.copy(
+                items = listOf(source.items.first(), source.items.last()),
+                older = true,
+                pageBoundary = 3,
+            )
+        val page = ConversationPage(history, mode = ReaderMode.MINIMAL)
+        assertNull(page.update)
+        assertEquals(listOf("i0"), page.shown(true, true).map { it.key })
+        assertEquals(listOf(source.items.last()), page.steps?.steps)
+    }
+
+    @Test
+    fun minimalReplacesTheLiveUpdateAndDoesNotOfferEmptySteps() {
+        val latest = reply.copy(text = "Second\nupdate")
+        val source =
+            snapshot(user, reply, command, latest, command.copy(status = ToolStatus.RUNNING))
+        val page = ConversationPage(source, mode = ReaderMode.MINIMAL)
+        assertEquals("Second update", page.update)
+        val prefix = "x".repeat(199) + "🌊"
+        val long = snapshot(user, reply.copy(text = prefix + "more"))
+        assertEquals(prefix + "…", ConversationPage(long, mode = ReaderMode.MINIMAL).update)
+        val line = page.working.line(ReaderMode.MINIMAL, page.update, null, 100)
+        assertEquals("Working · Second update", line.words)
+        assertTrue(line.compact)
+        assertNull(line.stepSince)
+        assertEquals(listOf("i0"), page.shown(true, true).map { it.key })
+        assertEquals(2, page.steps?.steps?.size)
+        val another =
+            ConversationPage(
+                snapshot(reply, user, thought.copy(text = "")),
+                mode = ReaderMode.MINIMAL,
+            )
+        assertNull(another.update)
+        assertNull(another.steps)
+        assertEquals(listOf("i0", "i1"), another.shown(true, false).map { it.key })
+    }
 
     @Test
     fun aLineAboutAThreadStandsBetweenTheStepsAroundIt() {

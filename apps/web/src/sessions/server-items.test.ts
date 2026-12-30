@@ -58,6 +58,13 @@ describe("the UI's items for the server's", () => {
     });
   });
 
+  test("a user message keeps its turn continuation through both readers", () => {
+    const message = { id: "u2", seq: 3, rev: 3, time: 0, kind: "user", text: "Skip the header" };
+    const correction = { ...message, continuesTurn: true };
+    expect(timelineItem(read(message))).toEqual(message);
+    expect(timelineItem(read(correction))).toEqual(correction);
+  });
+
   test("the examples hold a request item of each kind and outcome, and a declined tool", () => {
     const requests = examples.filter((item) => item.kind === "request");
     const seen = new Set(requests.map((item) => `${item.details.kind} ${item.outcome}`));

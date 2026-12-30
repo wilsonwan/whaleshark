@@ -8,7 +8,7 @@ import { useModelList } from "../new-session/models";
 import { GuestEye } from "../guests";
 import { MessageActionsContext, useMessageActions, WentBack } from "../going-back";
 import { composerColumn, machineOf, sessionDraft, SelectionBar, useWordActions } from "../composer";
-import { conversationRows } from "./conversation-rows";
+import { conversationRows, withTurnWork } from "./conversation-rows";
 import { readerRows, turnNames } from "./reader";
 import { useSavedSetting } from "../saved-settings";
 import { DockedLimit, FailedEnd } from "./FailedEnd";
@@ -106,6 +106,22 @@ const targetMargin = 48;
 const screensAhead = 5;
 const noSteps: readonly StepRow[] = [];
 
+function useWorkChoices(keepInPlace: (change: () => void) => void) {
+  const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const onToggle = useCallback(
+    (steps: readonly StepRow[], open: boolean) =>
+      keepInPlace(() =>
+        setToggled((map) => {
+          const next = new Map(map);
+          for (const { id } of steps.flatMap(itemsOf)) next.set(id, open);
+          return next;
+        }),
+      ),
+    [keepInPlace],
+  );
+  return { toggled, onToggle };
+}
+
 function useToday() {
   const today = new Date().setHours(0, 0, 0, 0);
   const [, refresh] = useReducer((tick: number) => tick + 1, 0);
@@ -143,14 +159,16 @@ function entryAt(column: HTMLElement | null, seq: number) {
 
 /** The entry that shows the item at `seq`: its own, or else the last one that starts before it. */
 function seqShown(column: HTMLElement | null, seq: number) {
-  let shown: number | undefined;
+  let first: number | undefined;
+  let before: number | undefined;
   for (const child of rowsOf(column)) {
     if (!isEntry(child)) continue;
     const own = Number(child.dataset.seq);
-    if (own > seq) return shown ?? own;
-    shown = own;
+    if (own === seq) return seq;
+    if (first === undefined || own < first) first = own;
+    if (own < seq && (before === undefined || own > before)) before = own;
   }
-  return shown;
+  return before ?? first;
 }
 
 export interface TimelineHandle {
@@ -196,10 +214,12 @@ export function Timeline({
   const [messagesOpen, setMessagesOpen] = useState(false);
   const folder = useSessionFolder(session);
   const chatThreads = useChatThreads(session);
+  const [mode] = useSavedSetting("reader.mode");
+  const hidesSteps = useHidesSteps(chatThreads) && mode !== "Minimal";
   const { view, feed, said, loadOlder, loadTo, agent } = useConversationFeed(
     session,
     undefined,
-    useHidesSteps(chatThreads),
+    hidesSteps,
   );
   const stop = useSubagentStop(session, feed, view.reloads);
   const { items: all, loaded, gap, versions } = view.timeline;
@@ -232,14 +252,14 @@ export function Timeline({
     [foldsEarlier, earlierShown, loaded, gap, all, now, view.timeline.hasOlder],
   );
   const items = useMemo(() => (fold ? all.slice(fold.from) : all), [all, fold]);
-  const [readerMode] = useSavedSetting("reader.mode");
   const scroller = useRef<HTMLElement>(null);
   const content = useRef<HTMLDivElement>(null);
-  const {
-    isHidden: areStepsHidden,
-    mode,
-    restore: restoreSteps,
-  } = useStepsInPlace(chatThreads, readerMode, items, scroller, content);
+  const { isHidden: areStepsHidden, restore: restoreSteps } = useStepsInPlace(
+    hidesSteps,
+    items,
+    scroller,
+    content,
+  );
   const [reasoning] = useSavedSetting("reader.expandReasoning");
   const source = useSource();
   const citations = useMemo(
@@ -388,7 +408,6 @@ export function Timeline({
       ),
     [running, names],
   );
-  const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [keepRows] = useState(createRowKeeper);
   const [restOf] = useState(createRestReader);
   const rested = useMemo(
@@ -432,39 +451,39 @@ export function Timeline({
     () => (isInProject ? { earlier: fold ? all.slice(0, fold.from) : [], hasOlder, seen } : null),
     [isInProject, all, fold, hasOlder, seen],
   );
-  const shown = useMemo(
-    () =>
-      keepRows(
-        conversationRows({
-          items: running.size ? items.filter((item) => !running.has(item)) : items,
-          mode,
-          active,
-          rested,
-          steps: !areStepsHidden,
-          names,
-          requestSeq,
-          revealed,
-          pulls,
-          made,
-          moments,
-        }),
-      ),
-    [
-      keepRows,
-      items,
-      running,
+  const shown = useMemo(() => {
+    const rows = conversationRows({
+      items:
+        mode !== "Minimal" && running.size ? items.filter((item) => !running.has(item)) : items,
       mode,
       active,
       rested,
-      areStepsHidden,
+      steps: !areStepsHidden,
       names,
       requestSeq,
       revealed,
       pulls,
       made,
       moments,
-    ],
-  );
+    });
+    return keepRows(mode === "Minimal" ? withTurnWork(rows, all, fold?.from) : rows);
+  }, [
+    keepRows,
+    all,
+    fold,
+    items,
+    running,
+    mode,
+    active,
+    rested,
+    areStepsHidden,
+    names,
+    requestSeq,
+    revealed,
+    pulls,
+    made,
+    moments,
+  ]);
   const {
     store: cardStore,
     rows: withCards,
@@ -571,6 +590,7 @@ export function Timeline({
       anchor.current = first
         ? { seq: Number(first.dataset.seq), offset: topOf(first) - top }
         : null;
+      return row;
     },
     [topOf, cardPlaces],
   );
@@ -711,9 +731,12 @@ export function Timeline({
       }
       const view = element.getBoundingClientRect();
       const before = motion.before(content.current, view);
-      recordAnchor(element.scrollTop - lastTop.current);
+      const row = recordAnchor(element.scrollTop - lastTop.current);
+      const workTop = row?.hasAttribute("data-turn-work") ? row.getBoundingClientRect().top : null;
       flushSync(change);
-      restoreAnchor(element, 0, true);
+      if (workTop !== null && row?.isConnected)
+        element.scrollTop += row.getBoundingClientRect().top - workTop;
+      else restoreAnchor(element, 0, true);
       if (following.current) {
         if (distanceFromEnd(element) > 0) follow({ kind: "user-away" });
         else element.scrollTop = element.scrollHeight;
@@ -726,17 +749,8 @@ export function Timeline({
     [recordAnchor, restoreAnchor, follow, noteView, motion],
   );
 
-  const toggleWork = useCallback(
-    (steps: readonly StepRow[], open: boolean) =>
-      keepInPlace(() =>
-        setToggled((map) => {
-          const next = new Map(map);
-          for (const { id } of steps.flatMap(itemsOf)) next.set(id, open);
-          return next;
-        }),
-      ),
-    [keepInPlace],
-  );
+  const workChoices = useWorkChoices(keepInPlace);
+  const turnChoices = useWorkChoices(keepInPlace);
 
   useLayoutEffect(() => {
     newestRef.current = newest;
@@ -1079,8 +1093,7 @@ export function Timeline({
         first={first && holds(group, (item) => item.id === first.item) ? first : null}
         session={session.id}
         machine={machine}
-        toggled={toggled}
-        onToggle={toggleWork}
+        {...(mode === "Minimal" ? turnChoices : workChoices)}
       />
     );
   }
@@ -1276,7 +1289,7 @@ export function Timeline({
                     steps={stepsShown}
                     stop={stop}
                     since={since}
-                    onShow={toggleWork}
+                    onShow={workChoices.onToggle}
                   />
                 </SessionAgentProvider>
               </ClockAhead>

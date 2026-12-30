@@ -235,10 +235,14 @@ A project opens as a chat with its coordinator. You can write to it at any time.
 sessions are one grey line. Press it to read them. On your phone it reads, for example, "3 sessions
 reported · 2 parts merged".
 
-The chat shows what you and the coordinator say, not each step it takes. To see the steps too, turn on
-**Show the steps** in the menu of the chat. The choice is for the chats of all projects on that
-computer or phone. When something did not work and the coordinator did not get it done afterwards, a
-grey sentence says so, such as "A thread could not be started." Press it to see what happened.
+In **Balanced** and **Full**, turn on **Show the steps** in the chat menu to see the coordinator's
+steps. The choice applies to all project chats on that computer or phone. With the switch off, a
+grey sentence tells you about an unresolved problem, such as "A thread could not be started."
+Press it to see what happened.
+
+In **Minimal**, failed steps stay visible with the switch on or off. Press **Show steps** beside
+an answer to inspect just that turn. See
+[how to choose a view](working-in-a-session.md#choose-how-much-work-to-see).
 
 The chat also has a line for each thread that the coordinator starts or writes to. On a computer, the
 line shows how the thread stands now, and a press opens it. See
@@ -722,8 +726,8 @@ its line is darker than the others.
   more** to see all of them.
 - **Above a message**: the message is about these threads. For one thread, the arrow behind the line
   shows what it reported. For several, the line says how many, such as **3 threads**. Press it for a
-  line for each thread, and then the reports. The steps of the coordinator stand there too while
-  **Show the steps** is on.
+  line for each thread, and then the reports. In **Balanced** and **Full**, the coordinator's steps
+  stand there too while **Show the steps** is on.
 - **By itself**: the coordinator said nothing about it. Reports then stand in one line, such as
   "3 threads reported · 2 parts merged".
 

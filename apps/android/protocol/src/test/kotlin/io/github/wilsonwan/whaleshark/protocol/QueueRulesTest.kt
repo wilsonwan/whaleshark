@@ -103,6 +103,15 @@ class QueueRulesTest {
     }
 
     @Test
+    fun aCorrectionCanContinueATurnWithoutItsSettings() {
+        val user = itemExamples.first { it.str("kind") == "user" && "turn" !in it }
+        val original = user.item().content as ItemContent.User
+        val correction = user.with("continuesTurn", JsonPrimitive(true)).item()
+        assertFalse(original.continuesTurn)
+        assertEquals(original.copy(continuesTurn = true), correction.content)
+    }
+
+    @Test
     fun attachmentMetadataIsSharedWithTimelineRevisions() {
         val user = itemExamples.first { it.str("kind") == "user" }.with("text", "")
         val name = "🌊".repeat(255)

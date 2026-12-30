@@ -25,6 +25,15 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 
+internal enum class ReaderMode(val label: String, val explanation: String) {
+    MINIMAL(
+        "Minimal",
+        "Show your messages, final answers and failures. Open the steps when you need them.",
+    ),
+    BALANCED("Balanced", "Show progress updates and group related steps together."),
+    FULL("Full", "Show progress updates, tool calls and reasoning in order."),
+}
+
 /** A size on top of the text size the phone asks for. */
 internal enum class TextSize(val label: String, val scale: Float) {
     SMALLER("Smaller", 0.9f),
@@ -74,6 +83,9 @@ internal class ReadingSettings(
     private val shared: SharedSettings = sharedSettings(scope, context, io),
 ) {
     private val store = OrderedPreferences("reading", scope, context, io)
+
+    var mode by mutableStateOf(ReaderMode.BALANCED)
+        private set
 
     var messages by mutableStateOf(TextSize.NORMAL)
         private set
@@ -127,26 +139,17 @@ internal class ReadingSettings(
 
     suspend fun load() {
         shared.load()
-        val stored =
-            store.read {
-                listOf(
-                    it.getString(MESSAGES, null),
-                    it.getString(CODE, null),
-                    it.getString(FONT, null),
-                    it.getString(ORDER, null),
-                    it.getString(HIDDEN, null),
-                )
-            } ?: return
-        val (messages, code, font, order, hidden) = stored
-        val hiddenPlaces = hidden?.let(::places).orEmpty()
+        val stored = store.read { it.all.mapValues { (_, value) -> value as? String } } ?: return
+        val hiddenPlaces = stored[HIDDEN]?.let(::places).orEmpty()
         shared.moveEarlier("reading") {
-            this[Settings.sidebarOrder] = order?.let(::places)?.map { it.word }
+            this[Settings.sidebarOrder] = stored[ORDER]?.let(::places)?.map { it.word }
             for ((place, shown) in sharedPlaces) if (place in hiddenPlaces) this[shown] = false
         }
         if (changed) return
-        TextSize.entries.find { it.name == messages }?.let { this.messages = it }
-        TextSize.entries.find { it.name == code }?.let { this.code = it }
-        CodeFont.entries.find { it.name == font }?.let { this.font = it }
+        mode = ReaderMode.entries.find { it.label == stored[MODE] } ?: ReaderMode.BALANCED
+        TextSize.entries.find { it.name == stored[MESSAGES] }?.let { messages = it }
+        TextSize.entries.find { it.name == stored[CODE] }?.let { code = it }
+        CodeFont.entries.find { it.name == stored[FONT] }?.let { font = it }
         for (place in ownPlaces) setHidden(place, place in hiddenPlaces)
     }
 
@@ -154,6 +157,11 @@ internal class ReadingSettings(
         names.split(',').mapNotNull { name ->
             Place.entries.find { it.name == name && it != Place.SESSIONS }
         }
+
+    fun mode(choice: ReaderMode) {
+        mode = choice
+        save { putString(MODE, choice.label) }
+    }
 
     fun messages(size: TextSize) {
         messages = size
@@ -195,6 +203,7 @@ internal class ReadingSettings(
     }
 
     private companion object {
+        const val MODE = "reader.mode"
         const val MESSAGES = "messages"
         const val CODE = "code"
         const val FONT = "font"
@@ -228,6 +237,16 @@ internal fun codeStyle(base: TextStyle = MaterialTheme.typography.bodySmall): Te
 @Composable
 internal fun ReadingSection() {
     val reading = LocalReading.current
+    Group("What to show", reading.mode.explanation)
+    Segments(
+        ReaderMode.entries.map { Segment(it.label, "reader-mode-$it") },
+        ReaderMode.entries.indexOf(reading.mode),
+        Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+        fit = true,
+        stacks = true,
+    ) {
+        reading.mode(ReaderMode.entries[it])
+    }
     Group("Message size", "In conversations, on top of the text size of this phone")
     Segments(
         TextSize.entries.map { Segment(it.label, "message-size-$it") },

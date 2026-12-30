@@ -8615,6 +8615,7 @@ export class Sessions implements ToolSessions {
           this.#store.quoteLinks(id, text, links),
           { ...entry, names: turn.names.get(entry.id) },
         ),
+        continuesTurn: true,
         ...automaticInput(entry),
       },
       now,

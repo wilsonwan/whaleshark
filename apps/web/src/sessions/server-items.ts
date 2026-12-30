@@ -17,6 +17,7 @@ export function timelineItem(item: ServerItem): TimelineItem {
         kind: "user",
         ...(item.quotes && { quotes: item.quotes }),
         ...(item.turn && { turn: item.turn }),
+        ...(item.continuesTurn && { continuesTurn: true }),
         text: item.text,
         ...(item.from && { from: item.from }),
         ...(item.forwarded && { forwarded: item.forwarded }),

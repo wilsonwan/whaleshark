@@ -1,4 +1,3 @@
-import type { SavedSettingValue } from "@whaleshark/protocol";
 import { isRecord, keptOnDevice, yesNo } from "./kept";
 
 /** How this device shows the chats of all projects. */
@@ -13,8 +12,3 @@ const kept = keptOnDevice("whaleshark.project-chat", (stored): ProjectChat => ({
 
 export const useProjectChat = kept.use;
 export const changeProjectChat = kept.keep;
-
-type Mode = SavedSettingValue<"reader.mode">;
-
-/** "Minimal" hides steps everywhere, so a chat that is to show them is read as "Balanced". */
-export const modeWithSteps = (mode: Mode): Mode => (mode === "Minimal" ? "Balanced" : mode);

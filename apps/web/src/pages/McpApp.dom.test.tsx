@@ -105,6 +105,18 @@ async function setup() {
   expect(send.mock.calls[0]![0].params.html).not.toContain("bad.example");
   return { receive, request, source, send, frame, input, result, app, hide, show };
 }
+test("Minimal keeps the interactive card in place while its call opens with the turn", async () => {
+  act(() => writeSavedSetting("reader.mode", "Minimal"));
+  const { request } = await load();
+  const card = await screen.findByTitle("notes.show");
+  fireEvent.click(screen.getByRole("button", { name: "Show steps" }));
+  expect(screen.getByRole("button", { name: "notes.show, done" })).toBeTruthy();
+  expect(screen.getByTitle("notes.show")).toBe(card);
+  fireEvent.click(screen.getByRole("button", { name: "Hide steps" }));
+  expect(screen.getByTitle("notes.show")).toBe(card);
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
 test("a view that expired is distinct from a server that is away", async () => {
   const { request, source } = await load({ ok: true, value: { gone: true } });
   expect(await screen.findByText("This app can no longer be shown.")).toBeTruthy();

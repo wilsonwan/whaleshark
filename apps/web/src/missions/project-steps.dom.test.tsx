@@ -294,17 +294,32 @@ test("the choice holds for every project, and another window follows", async () 
   expect(line()).toBeNull();
 });
 
-test("“Minimal” hides steps everywhere but in the chat that is to show them", async () => {
-  writeSavedSetting("reader.mode", "Minimal");
-  const { choose } = await open(
-    sourceWith([asks("Do it"), says("First."), runs("git log"), says("Done.")]),
-  );
-  await chat().findByText("Done.");
-  expect(chat().queryByText("First.")).toBeNull();
-  await choose();
-  expect(chat().getByText("First.")).toBeTruthy();
-  expect(chat().getByRole("button", { name: /Ran a command/ })).toBeTruthy();
-});
+test.each([false, true])(
+  "Minimal keeps failed commands and one control with project steps set to %s",
+  async (steps) => {
+    writeSavedSetting("reader.mode", "Minimal");
+    localStorage.setItem(storageKey, JSON.stringify({ steps }));
+    const { user } = await open(
+      sourceWith([
+        asks("Do it"),
+        runs("check rows"),
+        says("First."),
+        runs("count", "failed"),
+        says("Done."),
+      ]),
+    );
+    await chat().findByText("Done.");
+    expect(chat().queryByText("First.")).toBeNull();
+    expect(chat().getByRole("button", { name: "Ran count, failed" })).toBeTruthy();
+    expect(chat().queryByText("check rows")).toBeNull();
+    await user.click(chat().getByRole("button", { name: "Show steps" }));
+    expect(chat().getByRole("button", { name: "Ran check rows, done" })).toBeTruthy();
+    expect(chat().getByRole("button", { name: "Ran count, failed" })).toBeTruthy();
+    await user.click(chat().getByRole("button", { name: "Hide steps" }));
+    expect(chat().queryByText("check rows")).toBeNull();
+    expect(chat().getByText("1 failed")).toBeTruthy();
+  },
+);
 
 test("an archived project has the switch", async () => {
   const source = friendsSource();
@@ -414,24 +429,30 @@ describe("a long chat", () => {
     expect(topOf(answer)).toBe(0);
   });
 
-  test("in Minimal the next visible reply takes the place of a command and an intermediate reply", async () => {
+  test("in Minimal the control holds its place and the turn stays open across a project setting change", async () => {
     writeSavedSetting("reader.mode", "Minimal");
     const items = long();
     items.splice(5, 0, says("Still looking."), runs("check"));
-    const { choose } = await open(sourceWith(items));
+    const { choose, user } = await open(sourceWith(items));
     await chat().findByText("Answer 7");
     await choose();
     const scrollTo = layOut();
-    const step = chat().getAllByRole("button", { name: /Ran a command/ })[1]!;
+    const step = chat().getAllByRole("button", { name: "Show steps" })[1]!;
     scrollTo(region().scrollTop + topOf(step));
     expect(topOf(step)).toBe(0);
-    expect(topOf(chat().getByText("Still looking."))).toBe(rowHeight);
+    expect(topOf(chat().getByText("Answer 1"))).toBe(rowHeight);
+    await user.click(step);
+    expect(chat().getByText("Ran 2 commands")).toBeTruthy();
+    expect(chat().queryByText("Still looking.")).toBeNull();
     await choose();
     expect(chat().queryByText("Still looking.")).toBeNull();
-    expect(topOf(chat().getByText("Answer 1"))).toBe(0);
+    const hide = chat().getByRole("button", { name: "Hide steps" });
+    expect(topOf(hide)).toBe(0);
+    await user.click(hide);
+    expect(topOf(chat().getByText("Answer 1"))).toBe(rowHeight);
   });
 
-  test("in Minimal a linked pull request takes the place of the steps before it", async () => {
+  test("in Minimal the linked pull request stays in place when project steps change", async () => {
     writeSavedSetting("reader.mode", "Minimal");
     localStorage.setItem(storageKey, JSON.stringify({ steps: true }));
     const url = "https://github.com/sample/garden/pull/7";
@@ -444,17 +465,20 @@ describe("a long chat", () => {
     const card = () => chat().getByRole("list", { name: "Pull request opened" });
     await waitFor(card);
     const scrollTo = layOut();
-    const step = chat().getAllByRole("button", { name: /Ran a command/ })[1]!;
-    scrollTo(region().scrollTop + topOf(step));
-    expect(topOf(step)).toBe(0);
-    expect(topOf(chat().getByText("Opening it."))).toBe(rowHeight);
-    expect(topOf(card())).toBe(3 * rowHeight);
+    scrollTo(region().scrollTop + topOf(card()));
+    expect(topOf(card())).toBe(0);
+    expect(chat().queryByText("Opening it.")).toBeNull();
+    const answerAt = topOf(chat().getByText("Answer 1"));
+    const step = chat().getAllByRole("button", { name: "Show steps" })[1]!;
+    const stepAt = topOf(step);
     await choose();
     expect(chat().queryByText("Opening it.")).toBeNull();
     expect(topOf(card())).toBe(0);
-    expect(topOf(chat().getByText("Answer 1"))).toBe(rowHeight);
+    expect(topOf(chat().getByText("Answer 1"))).toBe(answerAt);
+    expect(topOf(step)).toBe(stepAt);
     await choose();
     expect(topOf(card())).toBe(0);
+    expect(topOf(step)).toBe(stepAt);
   });
 
   test("stays at the end", async () => {
