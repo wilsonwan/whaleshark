@@ -456,6 +456,36 @@ test("a refusal without a reset cannot borrow another window's reset", () => {
   expect(claude.stop()).toEqual({ resetsAt: null });
 });
 
+test.each(["before", "after"])(
+  "a retry %s a rejection fills in only its own window's reset",
+  (when) => {
+    const claude = new ClaudeLimits(new TestClock(), () => {});
+    const retry = (rate_limit_type: string, resets_at: number) =>
+      claude.message({
+        type: "system",
+        subtype: "api_retry",
+        usage_limit: { rate_limit_type, resets_at },
+      });
+    const reject = (resetsAt?: number) =>
+      claude.message({
+        type: "rate_limit_event",
+        rate_limit_info: { rateLimitType: "seven_day", status: "rejected", resetsAt },
+      });
+    if (when === "before") retry("seven_day", 50);
+    reject();
+    if (when === "after") retry("seven_day", 50);
+    retry("five_hour", 10);
+    expect(claude.stop()).toEqual({ resetsAt: 50000 });
+    reject(60);
+    retry("seven_day", 70);
+    expect(claude.stop()).toEqual({ resetsAt: 60000 });
+    claude.clearTurn();
+    retry("five_hour", 10);
+    reject();
+    expect(claude.stop()).toEqual({ resetsAt: null });
+  },
+);
+
 test("a rejected overage is neither a window nor a limit stop", () => {
   const events: Limits[] = [];
   const claude = new ClaudeLimits(new TestClock(), (event) => events.push(event));
