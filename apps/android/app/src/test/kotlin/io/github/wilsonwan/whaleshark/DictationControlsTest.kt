@@ -14,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.*
 import androidx.compose.ui.text.TextRange
@@ -135,6 +136,25 @@ class DictationControlsTest : ConversationFixture() {
         settle()
         assertEquals(1, mic.releases)
         assertEquals(1, fake.params("dictation.cancel").size)
+    }
+
+    @Test
+    fun aHoldGoesOnWhenTheButtonMovesAwayFromTheFinger() = runTest {
+        show()
+        button.performTouchInput {
+            down(center)
+            advanceEventTime(100)
+            moveBy(Offset(0f, -height * 3f))
+        }
+        settle()
+        assertEquals(1, mic.starts)
+        assertEquals(0, mic.releases)
+        button.performTouchInput {
+            advanceEventTime(300)
+            up()
+        }
+        settle()
+        assertEquals(1, mic.releases)
     }
 
     @Test

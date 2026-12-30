@@ -178,13 +178,13 @@ internal fun Dictate(
                     down.consume()
                     val starting = !owner.dictating
                     click()
-                    val up = waitForUpOrCancellation()
-                    up?.consume()
-                    if (
-                        starting &&
-                            (up == null || up.uptimeMillis - down.uptimeMillis >= 300) &&
-                            owner.dictating
-                    )
+                    // Starting can move the button away from under the finger.
+                    var last = down
+                    while (last.pressed) {
+                        last = awaitPointerEvent().changes.find { it.id == down.id } ?: break
+                        last.consume()
+                    }
+                    if (starting && last.uptimeMillis - down.uptimeMillis >= 300 && owner.dictating)
                         controller.stop(owner)
                 }
             },
