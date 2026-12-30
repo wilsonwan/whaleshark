@@ -51,7 +51,7 @@ class ThreadPageTest : ProjectChatFixture() {
             }
         }
 
-    private suspend fun TestScope.page(
+    private suspend fun TestScope.overview(
         state: String = "resolved",
         features: List<String> = both,
         own: JsonObject = member("one", "cart"),
@@ -64,8 +64,20 @@ class ThreadPageTest : ProjectChatFixture() {
         fake.change(own)
         openChat()
         go("project-overview")
+        return fake
+    }
+
+    private suspend fun TestScope.page(
+        state: String = "resolved",
+        features: List<String> = both,
+        own: JsonObject = member("one", "cart"),
+    ): FakeMachine {
+        val fake = overview(state, features, own)
         val row = "thread-${id("cart")}"
-        if (state == "resolved") go("threads-RESOLVED")
+        if (state == "resolved") {
+            tag("overview-list").performScrollToNode(hasTestTag("threads-RESOLVED"))
+            go("threads-RESOLVED")
+        }
         tag("overview-list").performScrollToNode(hasTestTag(row))
         go(row)
         return fake
@@ -112,6 +124,21 @@ class ThreadPageTest : ProjectChatFixture() {
         page(features = emptyList())
         tag("message").assertExists()
         tag("thread-bar").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp", fontScale = 2f)
+    fun withLargeTextASwipeBringsTheResolvedThreadsBelowTheGoal() = runTest {
+        overview()
+        tag("overview-goal").assertIsDisplayed()
+        tag("overview-THREADS").assertIsDisplayed()
+        tag("overview-list").performTouchInput { swipeUp() }
+        settle()
+        tag("threads-RESOLVED").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        go("threads-RESOLVED")
+        tag("overview-list").performTouchInput { swipeUp() }
+        settle()
+        tag("thread-${id("cart")}").assertIsDisplayed()
     }
 
     @Test
