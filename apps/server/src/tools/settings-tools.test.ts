@@ -352,6 +352,7 @@ test.each(["default", "widened"])(
       await h.update({ branchPrefix: "whaleshark/", priceOverrides: [], worktreeFolder: null }),
     ).toEqual({ text: '{"updated":[]}' });
     expect(h.items()).toHaveLength(1);
+    h.clock.jump(60_000);
     const proposed: Record<string, unknown> = {
       branchInstructions: "Start with the issue number.",
       gitTextStyle: "custom",
