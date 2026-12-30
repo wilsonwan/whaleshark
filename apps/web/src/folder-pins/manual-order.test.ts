@@ -51,6 +51,21 @@ test("a folder that gains another copy saves its shared identity before either c
   expect(remaining.hasNew).toBe(false);
 });
 
+test("a folder that gains a remote keeps its place on a device with only another clone", () => {
+  const sharedKey = "example.test/team/work";
+  const saved = [joined, "project:c"];
+  const changed = folderSequence(joinProjects([{ ...copies[0]!, sharedKey }, project("c")]), saved);
+  expect(changed.sequence).toEqual(["project:a\nshared:" + sharedKey, "project:c"]);
+  expect(changed.hasNew).toBe(true);
+  const clone = folderSequence(
+    joinProjects([project("c"), { ...copies[1]!, sharedKey }]),
+    changed.sequence,
+  );
+  expect(clone.ranks.get(copies[1]!.id)).toBe(0);
+  expect(clone.sequence).toEqual(changed.sequence);
+  expect(clone.hasNew).toBe(false);
+});
+
 test("manual captures the visible order, appends new folders by name and identity, and keeps renames still", () => {
   const initial = folderSequence(joinProjects([project("a"), project("z")]), []);
   const saved = initial.capture(["z", "a"]);

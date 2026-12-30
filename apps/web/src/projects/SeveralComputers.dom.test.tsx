@@ -276,6 +276,50 @@ test("a new name goes to every connected computer that has the project", async (
   expect(asked(laptop, "projects.rename")).toEqual([{ id: "p2", name: "Maps" }]);
 });
 
+test.each(["Move up", "Manual"])(
+  "%s on one computer keeps the other computer's folders in place",
+  async (action) => {
+    const { user, menu, page } = await start({
+      office: [project("d", "desk"), project("c", "cafe")],
+      laptop: [project("a", "atlas"), project("b", "book")],
+    });
+    act(() => {
+      writeSavedSetting("sidebar.pinnedFolders", ["project:d"]);
+      chooseScope(forgeId);
+    });
+    if (action === "Manual") await user.click(page.getByRole("button", { name: action }));
+    else await menu("book", action);
+    const names =
+      action === "Manual" ? ["desk", "atlas", "book", "cafe"] : ["desk", "book", "atlas", "cafe"];
+    expect(readSavedSetting("sidebar.folderOrderMode")).toBe("manual");
+    expect(readSavedSetting("sidebar.folderOrder")).toEqual(
+      names.map((name) => "project:" + name[0]),
+    );
+    act(() => chooseScope(null));
+    expect(
+      page.getAllByRole("button", { name: /^Actions for / }).map((row) => row.ariaLabel),
+    ).toEqual(names.map((name) => "Actions for " + name));
+  },
+);
+
+test("adding a remote updates the saved folder key without another move", async () => {
+  const { office, comes, menu } = await start({
+    office: [project("a", "atlas", { sharedKey: "folder:atlas" }), project("c", "cafe")],
+  });
+  await menu("atlas", "Move down");
+  expect(readSavedSetting("sidebar.folderOrder")).toEqual([
+    "project:c",
+    "project:a\nshared:folder:atlas",
+  ]);
+  await comes(office, project("a", "atlas", atlas));
+  await waitFor(() =>
+    expect(readSavedSetting("sidebar.folderOrder")).toEqual([
+      "project:c",
+      "project:a\nshared:" + atlas.sharedKey,
+    ]),
+  );
+});
+
 test("the joined row and sidebar share one position when moving on a single computer", async () => {
   const at = (id: string) => sessionEntity("work-" + id, 1, { project: id });
   const { menu, page } = await start({

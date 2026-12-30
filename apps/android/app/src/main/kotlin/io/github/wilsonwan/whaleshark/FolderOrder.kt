@@ -26,11 +26,12 @@ internal class FolderOrder(
             val folder = parts.firstNotNullOfOrNull(known::get)
             if (folder == null) add(key)
             else if (folder.id !in keys) {
-                if (parts.size == 1 && folder.id.startsWith("shared:")) extended = true
+                val shared = folder.id.startsWith("shared:")
                 val sameJoin =
-                    parts.first().startsWith("project:") &&
-                        folder.id.startsWith("shared:") &&
+                    shared &&
+                        parts.first().startsWith("project:") &&
                         parts.getOrNull(1) == folder.id
+                if (shared && !sameJoin) extended = true
                 val identity = if (sameJoin) key else folder.pinKey
                 keys[folder.id] = identity
                 add(identity)
@@ -55,8 +56,9 @@ internal class FolderOrder(
     val hasNew = manual && extended
     val full = hasNew && !Settings.canOrder(sequence)
 
-    fun capture(visible: List<JoinedProject>) =
-        if (saved.isEmpty()) (visible.map { keys.getValue(it.id) } + sequence).distinct()
+    fun capture() =
+        if (saved.isEmpty())
+            folders.sortedBy { it.archived }.map { keys.getValue(it.id) }.distinct()
         else sequence
 
     fun move(visible: List<JoinedProject>, from: Int, to: Int): List<String> {
@@ -65,7 +67,7 @@ internal class FolderOrder(
         val moving = ordered.removeAt(from)
         ordered.add(to, moving)
         val next = ordered.iterator()
-        return capture(visible).map { if (it in shown) next.next() else it }
+        return capture().map { if (it in shown) next.next() else it }
     }
 }
 

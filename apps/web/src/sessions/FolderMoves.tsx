@@ -30,6 +30,7 @@ function lowerHalf(event: DragEvent<HTMLLIElement>) {
 export function useFolderMoves(
   folders: string[],
   { order, pinned, move }: ReturnType<typeof useFolderArrangement>,
+  automatic: () => readonly string[],
 ) {
   const [pins, setPins] = useSavedSetting("sidebar.pinnedFolders");
   const pinsOnly = order === null;
@@ -70,7 +71,7 @@ export function useFolderMoves(
 
   function moveTo(from: number, to: number) {
     if (from < 0 || from === to || to < 0 || to >= visible.length) return false;
-    if (order) return move(visible, from, to);
+    if (order) return move(visible, from, to, automatic);
     setPins(movedPin(pins, pinned.keys.get(visible[from]!)!, pinned.keys.get(visible[to]!)![0]!));
     return true;
   }

@@ -34,15 +34,15 @@ export function folderSequence(entries: readonly JoinedProject[], saved: readonl
     }
     sequence.push(key);
   };
-  let gainedAlias = false;
+  let aliasChanged = false;
   for (const key of saved) {
     const parts = key.split("\n");
     const folder = parts.map((part) => known.get(part)).find((one) => one !== undefined);
     if (!folder) sequence.push(key);
     else if (!ranks.has(folder.entry.id)) {
-      if (folder.shared && parts.length === 1) gainedAlias = true;
       const sameJoin =
         folder.shared && parts[1] === folder.shared && parts[0]?.startsWith("project:");
+      if (folder.shared && !sameJoin) aliasChanged = true;
       include(folder.entry, sameJoin ? key : folder.key);
     }
   }
@@ -52,20 +52,26 @@ export function folderSequence(entries: readonly JoinedProject[], saved: readonl
   );
   for (const { entry, key } of added) include(entry, key);
 
-  function capture(visible: readonly string[]) {
+  function capture(automatic: readonly string[]) {
     if (saved.length) return sequence;
-    return [...new Set([...visible.map((id) => keys.get(id)!), ...sequence])];
+    return [...new Set([...automatic.map((id) => keys.get(id)!), ...sequence])];
   }
-  function move(visible: readonly string[], from: number, to: number) {
+  function move(
+    visible: readonly string[],
+    from: number,
+    to: number,
+    automatic: () => readonly string[] = () => entries.map(({ id }) => id),
+  ) {
     if (from === to || from < 0 || to < 0 || from >= visible.length || to >= visible.length) return;
     const ordered = visible.map((id) => keys.get(id)!);
     const shown = new Set(ordered);
     const [moving] = ordered.splice(from, 1);
     ordered.splice(to, 0, moving!);
     let index = 0;
-    return capture(visible).map((key) => (shown.has(key) ? ordered[index++]! : key));
+    const before = saved.length ? sequence : capture(automatic());
+    return before.map((key) => (shown.has(key) ? ordered[index++]! : key));
   }
-  return { sequence, ranks, capture, move, hasNew: gainedAlias || added.length > 0 };
+  return { sequence, ranks, capture, move, hasNew: aliasChanged || added.length > 0 };
 }
 
 function supportsOrder(state: SourceState | undefined, connection: ConnectionStatus) {
@@ -144,13 +150,17 @@ export function useFolderArrangement() {
     ...arranged,
     mode,
     failure: full ? tooLarge : failure,
-    choose: (value: "automatic" | "manual", visible: readonly string[]) => {
+    choose: (value: "automatic" | "manual", automatic: () => readonly string[]) => {
       if (!order || value === mode) return;
       setFailure(null);
       if (value === "automatic") setMode(value);
-      else save(order.capture(visible));
+      else save(order.capture(automatic()));
     },
-    move: (visible: readonly string[], from: number, to: number) =>
-      save(order?.move(visible, from, to)),
+    move: (
+      visible: readonly string[],
+      from: number,
+      to: number,
+      automatic: () => readonly string[],
+    ) => save(order?.move(visible, from, to, automatic)),
   };
 }

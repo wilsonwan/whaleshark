@@ -216,7 +216,7 @@ private fun ProjectRows(
             else joined.filter { it.on(only.entry.id) == null && it.way != null }
         LazyColumn(Modifier.testTag("project-list"), list, PaddingValues(vertical = 8.dp)) {
             val (active, archived) = rows.partition { !it.archived }
-            if (order != null) item("folder-order") { FolderOrderChoice(order, active + archived) }
+            if (order != null) item("folder-order") { FolderOrderChoice(order) }
             items(active + archived, key = { it.id }) { project ->
                 if (project === archived.firstOrNull()) Group("Archived")
                 val lead =
@@ -264,7 +264,7 @@ private fun ProjectRows(
 }
 
 @Composable
-private fun FolderOrderChoice(order: FolderOrder, visible: List<JoinedProject>) {
+private fun FolderOrderChoice(order: FolderOrder) {
     val reading = LocalReading.current
     var failed by remember(order) { mutableStateOf(false) }
     Group(
@@ -280,7 +280,7 @@ private fun FolderOrderChoice(order: FolderOrder, visible: List<JoinedProject>) 
         if (selected == 0) {
             failed = false
             reading.automaticFolders()
-        } else if (!order.manual) failed = !reading.arrangeFolders(order.capture(visible))
+        } else if (!order.manual) failed = !reading.arrangeFolders(order.capture())
     }
     if (failed || order.full)
         Box(Modifier.padding(horizontal = 20.dp)) { MessageLine(ORDER_TOO_LARGE) }

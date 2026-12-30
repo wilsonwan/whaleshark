@@ -576,13 +576,11 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       ofProject,
     };
   }, [state?.projects]);
-  const { lists, earlier } = useMemo(() => {
+  const { lists, earlier, unfiltered } = useMemo(() => {
     const build = (rows: readonly Session[], group: string): ListEntry[] =>
       treeLines(rows, tree, expanded, openId).map((line) => ({ kind: "row", line, group }));
-    const { entries: main, earlier: quiet } = arrangeList(
-      treeLines(listed, tree, shownExpanded, openId),
-      tree,
-      {
+    const mainList = (rows: readonly Session[], expandedIds: ReadonlySet<string>) =>
+      arrangeList(treeLines(rows, tree, expandedIds, openId), tree, {
         grouping,
         needsYouFirst,
         foldAfter: foldTime(foldAfter),
@@ -591,9 +589,14 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
         unfolded,
         folderRanks: order.ranks,
         projectOf: (id) => entries.ofProject.get(id) ?? id,
-      },
-    );
+      });
+    const { entries: main, earlier: quiet } = mainList(listed, shownExpanded);
     return {
+      unfiltered: () => {
+        const all = arrange(ownSessions(state?.sessions), now);
+        const rows = [...all.sessions, ...all["needs-you"]].sort(sessionOrder(sort));
+        return mainList(rows, expanded).entries;
+      },
       lists: {
         sessions: main,
         earlier: quiet.rows,
@@ -605,6 +608,8 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   }, [
     listed,
     shownExpanded,
+    state?.sessions,
+    sort,
     grouping,
     needsYouFirst,
     foldAfter,
@@ -1190,13 +1195,15 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   };
   const machineRows = new Map((state?.machines ?? []).map((machine) => [machine.id, machine]));
   const worktreeOf = (session: Session) => folderOwner(session, state?.sessions).worktree;
-  const moves = useFolderMoves(
-    lists.sessions.flatMap((entry) =>
+  const folderIds = (rows: readonly ListEntry[]) =>
+    rows.flatMap((entry) =>
       grouping === "project" && entry.kind === "heading" && entries.byId.has(entry.group)
         ? [entry.group]
         : [],
-    ),
-    order,
+    );
+  const visibleFolders = folderIds(lists.sessions);
+  const moves = useFolderMoves(visibleFolders, order, () =>
+    limits || workingOnly || state?.filter ? folderIds(unfiltered()) : visibleFolders,
   );
   const heading = (group: string) => {
     if (group === needsYouGroup)

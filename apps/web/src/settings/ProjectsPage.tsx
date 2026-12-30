@@ -133,13 +133,15 @@ export function ProjectsPage() {
       (a, b) => compare(a, b) || a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
     );
   const all = joinProjects(state?.projects ?? []).toSorted(compare);
-  const entries =
-    several && chosen === null
-      ? all.toSorted(
-          (a, b) =>
-            compare(a, b) || a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
-        )
-      : null;
+  const sortedFolders = () =>
+    all.toSorted(
+      (a, b) => compare(a, b) || a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
+    );
+  const entries = several && chosen === null ? sortedFolders() : null;
+  const automatic = () =>
+    (entries ?? sortedFolders())
+      .toSorted((a, b) => Number(!!a.archived) - Number(!!b.archived))
+      .map(({ id }) => id);
   const byProject = new Map(
     all.flatMap((entry) => entry.projects.map((row) => [row.id, entry] as const)),
   );
@@ -183,7 +185,7 @@ export function ProjectsPage() {
         <MenuItem
           disabled={index <= 0}
           onClick={() => {
-            arrangement.move(visible, index, index - 1);
+            arrangement.move(visible, index, index - 1, automatic);
           }}
         >
           Move up
@@ -191,7 +193,7 @@ export function ProjectsPage() {
         <MenuItem
           disabled={index >= visible.length - 1}
           onClick={() => {
-            arrangement.move(visible, index, index + 1);
+            arrangement.move(visible, index, index + 1, automatic);
           }}
         >
           Move down
@@ -268,9 +270,7 @@ export function ProjectsPage() {
                     { value: "manual", label: "Manual" },
                   ]}
                   value={arrangement.mode}
-                  onValueChange={(mode) =>
-                    arrangement.choose(mode, [...shownFolders, ...archivedFolders])
-                  }
+                  onValueChange={(mode) => arrangement.choose(mode, automatic)}
                 />
               )}
               failure={arrangement.failure}

@@ -155,6 +155,44 @@ class SeveralComputersTest : ComputersFixture() {
     }
 
     @Test
+    fun theFirstMoveOnOneComputerKeepsHiddenFoldersInTheirPlaces() = runTest {
+        computers(
+            "laptop" to listOf(atlas, FakeMachine.project("b", "Book")),
+            "office" to listOf(FakeMachine.project("c", "Cafe"), FakeMachine.project("d", "Desk")),
+        ) {
+            features = features + FOLDER_PINS + FOLDER_ORDER
+        }
+        val pins = listOf("project:d")
+        compose.runOnIdle { app.reading.setPins(pins) }
+        openSettings("projects")
+        press("choose-connection")
+        press("connection-laptop")
+        press("project-row-b")
+        fromMenu("Book", "menu-Move up")
+        assertEquals("manual", app.reading.folderOrderMode)
+        assertEquals(
+            listOf("project:d", "project:b", "project:a\nshared:$KEY", "project:c"),
+            app.reading.folderOrder,
+        )
+        assertEquals(pins, app.reading.pinnedFolders)
+    }
+
+    @Test
+    fun aNewRemoteUpdatesTheSavedFolderIdentityWithoutAnotherMove() = runTest {
+        val local = FakeMachine.project("a", "Atlas", "/code/atlas", sharedKey = "folder:atlas")
+        val laptop =
+            computers("laptop" to listOf(local, notes)) { features = features + FOLDER_ORDER }
+                .getValue("laptop")
+        openSettings("projects")
+        press("folder-manual")
+        val other = "project:n\nshared:folder:notes"
+        assertEquals(listOf("project:a\nshared:folder:atlas", other), app.reading.folderOrder)
+        laptop.change(atlas)
+        settle()
+        assertEquals(listOf("project:a\nshared:$KEY", other), app.reading.folderOrder)
+    }
+
+    @Test
     fun aJoinedFolderMovesOnceAtItsFirstPositionAndKeepsMissingFolders() = runTest {
         computers("laptop" to listOf(atlas, notes), "office" to listOf(atlasAt("b"))) {
             features = features + FOLDER_ORDER + FOLDER_PINS

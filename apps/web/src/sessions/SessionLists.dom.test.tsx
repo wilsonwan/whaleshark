@@ -940,6 +940,30 @@ describe("session cards", () => {
     return { ...rendered, source, button, over, line };
   }
 
+  test("the first filtered move keeps hidden pins and the unfiltered session order", async () => {
+    const { user, button, source } = fourFolders();
+    act(() =>
+      source.put({
+        sessions: [session("in-c", { project: "c", lastActivity: Date.now() + minute })],
+      }),
+    );
+    const filter = async () => {
+      await user.click(screen.getByRole("button", { name: "Sort and filter" }));
+      const folders = within(await screen.findByRole("group", { name: "Folders" }));
+      for (const name of ["Folder a", "Folder b"])
+        await user.click(folders.getByRole("button", { name }));
+      await user.keyboard("{Escape}");
+    };
+    expect(headings()).toEqual(["Folder d", "Folder c", "Folder a", "Folder b"]);
+    await filter();
+    expect(headings()).toEqual(["Folder a", "Folder b"]);
+    fireEvent.keyDown(button("b"), { key: "ArrowUp", altKey: true });
+    expect(readSavedSetting("sidebar.folderOrderMode")).toBe("manual");
+    await filter();
+    expect(headings()).toEqual(["Folder d", "Folder c", "Folder b", "Folder a"]);
+    expect(readSavedSetting("sidebar.pinnedFolders")).toEqual(["project:d"]);
+  });
+
   test("a filtered move leaves the hidden slots intact when all the folders return", async () => {
     writeSavedSetting("sidebar.folderOrderMode", "manual");
     writeSavedSetting("sidebar.folderOrder", ["project:d", "project:c", "project:b", "project:a"]);
