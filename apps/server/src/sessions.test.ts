@@ -1204,6 +1204,18 @@ describe("the agent's reference", () => {
     expect(stored(db, id)).toBe("ref-two");
   });
 
+  test("a reset replaces only the active conversation and survives a restart", async () => {
+    const first = await withReference();
+    first.report({ type: "reference", replaces: "ref-one", reference: "ref-two" });
+    first.report({ type: "reference", replaces: "ref-one", reference: "stale" });
+    expect(stored(first.db, first.id)).toBe("ref-two");
+    await first.sessions.close();
+    const second = setup({ db: first.db, clock: first.clock });
+    second.sessions.send({ session: first.id, text: "again" });
+    await tick();
+    expect(second.last().options.reference).toBe("ref-two");
+  });
+
   test.each([
     ["over 1,024 code points", "🐋".repeat(1025)],
     ["not a string", 42],
@@ -1290,6 +1302,27 @@ describe("closing an idle agent", () => {
     test.report({ type: "turn-ended", outcome: "done" });
     return { ...test, id };
   }
+
+  test("an idle close can report a save warning without ending a new turn", async () => {
+    const { id, clock, failures, sessions, last, state, items } = await afterTurn();
+    const { report } = last().options;
+    let finish!: () => void;
+    failures.holdClose = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    clock.advance(idleCloseMs);
+    sessions.send({ session: id, text: "again" });
+    await tick();
+    const notice = "Could not save the conversation.";
+    report({ type: "exited", code: 0, signal: null, notice });
+    finish();
+    await tick();
+    expect(items(id).at(-1)).toMatchObject({ kind: "notice", text: notice });
+    expect(state(id)).toBe("working");
+    expect(last().turns).toEqual(["again"]);
+    report({ type: "exited", code: 0, signal: null, notice: "Too late" });
+    expect(items(id).at(-1)).toMatchObject({ text: notice });
+  });
 
   test("the agent is closed once the time has passed after a turn, with no change to the session", async () => {
     const { id, clock, opened, logs, items, state, sessions, last } = await afterTurn();

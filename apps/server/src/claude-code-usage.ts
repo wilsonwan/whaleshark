@@ -80,6 +80,23 @@ export class ClaudeCodeUsage {
     this.#previous = previous;
   }
 
+  resetTotals(sink: { report(event: AdapterEvent): void }): void {
+    if (this.#previous?.cost === "0" && !this.#previous.models.length) return;
+    this.#previous = { cost: "0", models: [] };
+    sink.report({
+      type: "usage",
+      model: null,
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      reasoning: null,
+      cost: null,
+      totalsOnly: true,
+      totals: this.#previous,
+    });
+  }
+
   result(
     message: Readonly<Record<string, unknown>>,
     sink: { report(event: AdapterEvent): void; drop(reason: string): void },

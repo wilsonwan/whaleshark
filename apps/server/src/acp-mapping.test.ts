@@ -934,6 +934,13 @@ describe("the mapping", () => {
   });
 
   describe("what is dropped", () => {
+    test("a token count is ignored without a report of a broken update", () => {
+      const run = start(hooks);
+      run.feed(note({ sessionUpdate: "token_usage", usage: { totalTokens: 20 } }));
+      expect(run.events).toEqual([]);
+      expect(run.drops).toEqual([]);
+    });
+
     test("an update that cannot be read is dropped, reports nothing, and the turn goes on", () => {
       for (const params of [
         "text",

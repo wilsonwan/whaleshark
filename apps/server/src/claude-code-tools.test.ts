@@ -1,7 +1,14 @@
 import type { Query } from "@anthropic-ai/claude-agent-sdk";
 import { test, expect, vi } from "vite-plus/test";
 import { TestClock } from "./test-sessions.ts";
-import { ClaudeServers } from "./claude-code-tools.ts";
+import { ClaudeServers, toolFailure } from "./claude-code-tools.ts";
+
+test("a disabled server is unavailable even after the CLI accepted the configuration", () => {
+  const server = { name: "whaleshark", source: "dynamic" };
+  expect(toolFailure(true, [{ ...server, status: "disabled" }])).toBe("disabled");
+  expect(toolFailure(true, [{ ...server, status: "pending" }])).toBeUndefined();
+});
+
 test.each(["check", "delivery", "on time", "failed"])(
   "one ten second deadline for Claude Code's name check and handover (%s)",
   async (scenario) => {

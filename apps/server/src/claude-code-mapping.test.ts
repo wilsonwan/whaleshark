@@ -3,7 +3,7 @@ import { plainText } from "./clean-text.ts";
 import { hash } from "node:crypto";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
-import { itemContentSchema, maxCompactionErrorLength } from "@whaleshark/protocol";
+import { itemContentSchema, maxCompactionErrorLength, maxNoticeLength } from "@whaleshark/protocol";
 import { afterEach, describe, expect, test } from "vite-plus/test";
 import type { AdapterEvent } from "./adapter.ts";
 import {
@@ -1115,7 +1115,7 @@ test("system messages and kinds with nothing to show report and drop nothing", (
   const types = ["tool_progress", "auth_status", "tool_use_summary", "rate_limit_event"];
   run.feed(
     ...subtypes.map((subtype) => ({ type: "system", subtype })),
-    ...[...types, "conversation_reset"].map((type) => ({ type })),
+    ...types.map((type) => ({ type })),
     {
       type: "command_lifecycle",
       command_uuid: "a",
@@ -1126,6 +1126,35 @@ test("system messages and kinds with nothing to show report and drop nothing", (
     },
   );
   expect(run.events).toEqual([]);
+  expect(run.drops).toEqual([]);
+});
+
+test("turn notices keep the agent's text without exposing request or message ids", () => {
+  let running = true;
+  const run = start(undefined, () => running);
+  const long = "x".repeat(maxNoticeLength + 1);
+  run.feed(
+    { type: "system", subtype: "informational", level: "info", content: "Progress" },
+    {
+      type: "system",
+      subtype: "informational",
+      level: "info",
+      content: "Stopped by a hook",
+      prevent_continuation: true,
+    },
+    { type: "system", subtype: "informational", level: "warning", content: long },
+    { type: "system", subtype: "model_refusal_fallback", content: "Retrying", request_id: "r" },
+    { type: "system", subtype: "model_refusal_no_fallback", content: "No retry" },
+    { type: "system", subtype: "notification", text: "Ready", key: "internal" },
+    { type: "system", subtype: "notification", text: "  " },
+  );
+  running = false;
+  run.feed({ type: "system", subtype: "notification", text: "Too late" });
+  expect(run.events).toEqual(
+    ["Stopped by a hook", cutString(long, maxNoticeLength), "Retrying", "No retry", "Ready"].map(
+      (text, index) => added(`notice/${index}`, { kind: "notice", text }),
+    ),
+  );
   expect(run.drops).toEqual([]);
 });
 
@@ -1153,8 +1182,139 @@ describe("prompt suggestions", () => {
   });
 });
 
+test("a resumed background task replaces the old run even without an empty list", () => {
+  const run = start();
+  const task = { task_id: "shell", task_type: "local_bash", description: "Check" };
+  const list = (tasks: object[]) => ({
+    type: "system",
+    subtype: "background_tasks_changed",
+    tasks,
+  });
+  const ended = (run_id: string, status: string) => ({
+    type: "system",
+    subtype: "task_notification",
+    task_id: "shell",
+    run_id,
+    status,
+  });
+  run.feed(
+    list([{ ...task, run_id: "a" }]),
+    ended("a", "completed"),
+    list([{ ...task, run_id: "b" }]),
+    ended("b", "stopped"),
+    list([{ ...task, run_id: "a" }]),
+    ended("a", "failed"),
+    list([]),
+  );
+  expect(run.events.filter((event) => event.type === "background").at(-1)?.works).toMatchObject([
+    { key: "background/1", end: { how: "done" } },
+    { key: "background/2", end: { how: "stopped" } },
+  ]);
+  expect(run.drops).toEqual([]);
+});
+
+test("a background list can arrive before the resumed subagent's first update", () => {
+  const run = start();
+  const task = { task_id: "agent", task_type: "local_agent", description: "Check" };
+  const started = { ...task, type: "system", subtype: "task_started", is_backgrounded: true };
+  const list = (run_id: string) => ({
+    type: "system",
+    subtype: "background_tasks_changed",
+    tasks: [{ ...task, run_id }],
+  });
+  run.feed({ ...started, run_id: "a" }, list("a"), list("b"));
+  const latest = () => run.events.filter((event) => event.type === "background").at(-1)?.works;
+  expect(latest()?.[0]?.subagent).toBeDefined();
+  expect(latest()?.[1]?.subagent).toBeUndefined();
+  run.feed({ ...started, run_id: "b" });
+  expect(latest()?.[1]?.subagent).toBeDefined();
+  expect(latest()?.[1]?.subagent).not.toBe(latest()?.[0]?.subagent);
+});
+
+test("a thinking update acknowledges its message without charging estimated tokens", () => {
+  const run = start();
+  run.feed({
+    type: "system",
+    subtype: "thinking_tokens",
+    user_message_uuid: "send",
+    estimated_tokens: 90,
+    estimated_tokens_delta: 10,
+  });
+  expect(run.consumed).toEqual([["send"]]);
+  expect(run.events).toEqual([]);
+});
+
 describe("the turn's end", () => {
   const ended = (run: Run) => run.events.filter((event) => event.type === "turn-ended");
+
+  test("an abort can come from the agent, and the next ordinary turn still succeeds", () => {
+    const run = start();
+    run.feed(
+      { ...success, terminal_reason: "aborted_streaming" },
+      { type: "result", subtype: "error_during_execution", terminal_reason: "aborted_tools" },
+      { ...success, terminal_reason: "completed" },
+      { ...success, terminal_reason: "future_reason" },
+    );
+    expect(ended(run).map((event) => event.outcome)).toEqual([
+      "interrupted",
+      "interrupted",
+      "done",
+      "done",
+    ]);
+  });
+
+  test("an abort from the agent also settles background subagents", () => {
+    const run = start();
+    run.feed(
+      {
+        type: "system",
+        subtype: "task_started",
+        task_type: "local_agent",
+        task_id: "background",
+        description: "Check",
+        is_backgrounded: true,
+      },
+      { ...success, terminal_reason: "aborted_tools" },
+    );
+    expect(run.events.at(-2)).toMatchObject({
+      type: "item-changed",
+      content: { kind: "subagent", status: "stopped" },
+    });
+  });
+
+  test("structured failures fill in absent errors and keep the agent's own explanation", () => {
+    const run = start();
+    const error = { type: "result", subtype: "error_during_execution", errors: [" "] };
+    run.feed(
+      { ...error, terminal_reason: "turn_setup_failed" },
+      { ...error, terminal_reason: "budget_exhausted", errors: ["Out of funds"] },
+      { ...success, terminal_reason: "five_hour_line_reached" },
+      { ...success, terminal_reason: "tool_deferred_unavailable" },
+    );
+    expect(ended(run)).toMatchObject([
+      { outcome: "failed", error: "Claude Code could not start the turn." },
+      { outcome: "failed", error: "Out of funds" },
+      { outcome: "failed", limit: { resetsAt: null }, error: expect.stringContaining("five-hour") },
+      { outcome: "failed", error: expect.stringContaining("defer") },
+    ]);
+  });
+
+  test("the final assistant text after an unchecked denial is not an error explanation", () => {
+    const run = start();
+    for (const reason of ["no_verdict", "no_check_in_session", "nobody_to_ask"]) {
+      run.feed({
+        ...success,
+        is_error: true,
+        result: "Here is what I did.",
+        permission_denials: [{ auto_mode_unchecked: reason }],
+      });
+    }
+    expect(ended(run)).toMatchObject([
+      { outcome: "failed", error: expect.stringContaining("could not check") },
+      { outcome: "failed", error: expect.stringContaining("could not check") },
+      { outcome: "failed", error: expect.stringContaining("could not ask") },
+    ]);
+  });
 
   test.each([
     [{ subtype: "success", is_error: false, result: "done" }, { outcome: "done" }],
@@ -1546,6 +1706,16 @@ describe("consumed messages", () => {
     expect(run.consumed).toEqual([["a", "b"], ["only"]]);
   });
 
+  test("clearing the conversation reports the message that asked for it", () => {
+    const run = start();
+    run.feed(
+      { type: "conversation_reset", trigger: "clear", user_message_uuid: "clear" },
+      { type: "conversation_reset", trigger: "fresh_session" },
+    );
+    expect(run.consumed).toEqual([["clear"]]);
+    expect(run.events).toEqual([]);
+  });
+
   test("an init hands its list once the session accepted it, and a refused one hands nothing", () => {
     const order: string[] = [];
     let refusal: string | undefined;
@@ -1578,6 +1748,42 @@ describe("consumed messages", () => {
     expect(run.consumed).toEqual([]);
   });
 });
+
+test.each(["clear", "plan_mode_exit", undefined])(
+  "a reset by %s starts new usage totals even when the next result exceeds the old one",
+  (trigger) => {
+    const run = start();
+    const result = (inputTokens: number, costUSD: number) => ({
+      ...success,
+      total_cost_usd: costUSD,
+      modelUsage: {
+        small: {
+          inputTokens,
+          outputTokens: 2,
+          cacheReadInputTokens: 0,
+          cacheCreationInputTokens: 0,
+          costUSD,
+        },
+      },
+    });
+    const empty = { ...success, total_cost_usd: 0, modelUsage: {} };
+    run.feed(
+      result(10, 1),
+      empty,
+      result(12, 2),
+      { type: "conversation_reset", trigger },
+      empty,
+      result(14, 3),
+    );
+    expect(run.events.filter((event) => event.type === "usage")).toMatchObject([
+      { input: 10, output: 2, cost: 1_000_000 },
+      { input: 2, output: 0, cost: 1_000_000 },
+      { totalsOnly: true, totals: { cost: "0", models: [] } },
+      { input: 14, output: 2, cost: 3_000_000 },
+    ]);
+    expect(run.drops).toEqual([]);
+  },
+);
 
 test("bad usage cannot prevent settlement or replace the last valid totals", () => {
   const run = start();

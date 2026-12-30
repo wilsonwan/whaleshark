@@ -233,6 +233,7 @@ export async function isolatedQuery<T>(
           mcpServers: {},
           tools: [],
           hooks: {},
+          settingsDelivery: "argv",
           settings: { disableAllHooks: true },
         }),
         persistSession: false,

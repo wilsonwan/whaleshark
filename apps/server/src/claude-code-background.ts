@@ -8,11 +8,13 @@ type Fields = Readonly<Record<string, unknown>>;
 interface Work extends BackgroundWork {
   /** The task's id in Claude Code. */
   task: string;
+  run?: string;
   ended?: () => void;
 }
 
 /** What `task_started` tells of a task, which may come after the task joined the list. */
 interface Known {
+  run?: string;
   tool?: string;
   parent?: string;
 }
@@ -24,7 +26,7 @@ export interface BackgroundSink {
   /** The command of a Bash call of the running turn. */
   command(tool: string): string | undefined;
   /** The key of the item of a subagent's task. */
-  subagent(task: string): string | undefined;
+  subagent(task: string, run?: string): string | undefined;
 }
 
 const maxText = 200;
@@ -51,12 +53,14 @@ const failedStop: SubagentStop = { outcome: "failed", text: "Claude Code could n
 const isObject = (value: unknown): value is Fields =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+const sameRun = (a?: string, b?: string) => a === undefined || b === undefined || a === b;
+
 /** What Claude Code runs in the background, as its `background_tasks_changed` lists it. */
 export class ClaudeCodeBackground {
   readonly #sink: BackgroundSink;
   readonly #clock: SessionClock;
   #works: Work[] = [];
-  #running = new Set<string>();
+  #running = new Map<string, string | undefined>();
   #noneRuns: (() => void) | undefined;
   #known = new Map<string, Known>();
   #ends = new Map<Work, BackgroundEnd>();
@@ -93,18 +97,22 @@ export class ClaudeCodeBackground {
   message(message: Fields): void {
     if (message.subtype === "background_tasks_changed") return this.#replace(message.tasks);
     const id = boundedId(message.task_id);
-    if (id === undefined) return;
-    if (message.subtype === "task_started") return this.#started(id, message);
+    const run = boundedId(message.run_id);
+    if (id === undefined || (message.run_id !== undefined && !run)) return;
+    if (message.subtype === "task_started") return this.#started(id, run, message);
     const { patch } = message;
     const status = isObject(patch) ? patch.status : message.status;
     const how = typeof status === "string" && Object.hasOwn(ends, status) && ends[status];
     if (!how) return;
     const work = this.#runningTask(id);
-    if (work) this.#ends.set(work, how);
+    if (work && sameRun(work.run, run)) this.#ends.set(work, how);
   }
 
-  #started(id: string, message: Fields): void {
+  #started(id: string, run: string | undefined, message: Fields): void {
+    const previous = this.#known.get(id)?.run;
+    if (run && previous && run < previous) return;
     const known = {
+      run,
       tool: boundedId(message.tool_use_id),
       parent: boundedId(message.parent_task_id),
     };
@@ -113,16 +121,20 @@ export class ClaudeCodeBackground {
     const [oldest] = this.#known.keys();
     if (this.#known.size > maxKnown && oldest !== undefined) this.#known.delete(oldest);
     const work = this.#runningTask(id);
-    if (!work) return;
-    const text = this.#commandOf(id) ?? work.text;
-    const subagent = work.kind === "subagent" ? this.#sink.subagent(id) : undefined;
+    if (!work || !sameRun(work.run, run)) return;
+    work.run ??= run;
+    this.#running.set(id, work.run);
+    const text = this.#commandOf(id, work.run) ?? work.text;
+    const subagent = work.kind === "subagent" ? this.#sink.subagent(id, work.run) : undefined;
     if (text === work.text && subagent === work.subagent) return;
     Object.assign(work, { text, ...(subagent !== undefined && { subagent }) });
     this.#report();
   }
 
-  #commandOf(id: string): string | undefined {
-    const tool = this.#known.get(id)?.tool;
+  #commandOf(id: string, run?: string): string | undefined {
+    const known = this.#known.get(id);
+    if (!sameRun(known?.run, run)) return;
+    const tool = known?.tool;
     const command = tool === undefined ? undefined : this.#sink.command(tool);
     return command && this.#sink.clean.line(command, maxText);
   }
@@ -130,27 +142,32 @@ export class ClaudeCodeBackground {
   #replace(tasks: unknown): void {
     if (!Array.isArray(tasks)) return;
     const live = (tasks as unknown[]).filter(isObject).filter((task) => task.ambient !== true);
-    const ids = new Set<string>();
+    const ids = new Map<string, string | undefined>();
     for (const task of live) {
       const id = boundedId(task.task_id);
-      if (id !== undefined) ids.add(id);
+      if (id === undefined) continue;
+      const previous = this.#running.get(id);
+      const run = boundedId(task.run_id);
+      // Run ids sort in opening order. An older one dates the entire replacement list.
+      if (previous && run && run < previous) return;
+      ids.set(id, run ?? previous);
     }
     this.#running = ids;
     if (!this.running) this.#noneRuns?.();
     const now = this.#clock.now();
     let changed = false;
+    const listed = (work: Work) => ids.has(work.task) && sameRun(work.run, ids.get(work.task));
     for (const work of this.#works) {
-      if (!work.end && !ids.has(work.task) && !this.#ends.has(work))
-        this.#ends.set(work, "stopped");
+      if (!work.end && !listed(work) && !this.#ends.has(work)) this.#ends.set(work, "stopped");
     }
     for (const [work, how] of this.#ends) {
-      if (work.end || ids.has(work.task)) continue;
+      if (work.end || listed(work)) continue;
       work.end = { at: now, how };
       this.#lastEnded = work;
       changed = true;
       work.ended?.();
     }
-    for (const task of live) changed = this.#add(task, now) || changed;
+    for (const task of live) changed = this.#track(task, now) || changed;
     if (!changed) return;
     const ended = [...this.#ends.keys()].filter((work) => work.end);
     for (const work of ended.slice(0, -maxEnded)) this.#ends.delete(work);
@@ -158,19 +175,26 @@ export class ClaudeCodeBackground {
     this.#report();
   }
 
-  #add(task: Fields, now: number): boolean {
+  #track(task: Fields, now: number): boolean {
     const id = boundedId(task.task_id);
-    if (id === undefined || this.#runningTask(id)) return false;
+    if (id === undefined) return false;
+    const run = boundedId(task.run_id);
+    const current = this.#runningTask(id);
+    if (current) {
+      current.run ??= run;
+      return false;
+    }
     if (this.#works.filter((work) => !work.end).length >= maxRunning) return false;
     const { start_time: start, task_type: type, description } = task;
     const kind = (typeof type === "string" && Object.hasOwn(kinds, type) && kinds[type]) || "other";
     const name = typeof description === "string" ? description : "";
-    const subagent = kind === "subagent" ? this.#sink.subagent(id) : undefined;
+    const subagent = kind === "subagent" ? this.#sink.subagent(id, run) : undefined;
     this.#works.push({
       key: `background/${++this.#serial}`,
       task: id,
+      run,
       kind,
-      text: this.#commandOf(id) ?? (this.#sink.clean.line(name, maxText) || unnamed[kind]),
+      text: this.#commandOf(id, run) ?? (this.#sink.clean.line(name, maxText) || unnamed[kind]),
       since: typeof start === "number" && start > 0 && start <= now ? Math.floor(start) : now,
       ...(subagent !== undefined && { subagent }),
     });
@@ -203,7 +227,7 @@ export class ClaudeCodeBackground {
       };
       const timer = this.#clock.setTimeout(finish, ms);
       this.#noneRuns = finish;
-      for (const id of this.#running) request(id).catch(() => undefined);
+      for (const id of this.#running.keys()) request(id).catch(() => undefined);
     });
     return !this.running;
   }
