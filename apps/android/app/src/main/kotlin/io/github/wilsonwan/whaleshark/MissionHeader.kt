@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -24,6 +25,7 @@ import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.Mission
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
+import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 import io.github.wilsonwan.whaleshark.theme.projectsIcon
 
@@ -35,6 +37,33 @@ internal fun DirectorySnapshot.coordinatedBy(row: SessionRow?): EntityData.Missi
     (row?.owner as? MissionOf)
         ?.takeIf { it.part == null && it.session == row.id }
         ?.let { mission(it.mission) }
+        ?.takeIf { it.session == null || it.session == row.id }
+
+@Composable
+internal fun projectPress(
+    connection: String?,
+    id: String,
+    mission: EntityData.Mission,
+): TitlePress? {
+    val settings = LocalSettingsPlace.current
+    if (connection == null || settings == null) return null
+    val mark =
+        when {
+            mission.archivedAt != null -> TitleMark(LineIcons.archive, "archived")
+            mission.pausedAt != null -> TitleMark(LineIcons.pause, "paused")
+            else -> null
+        }
+    return TitlePress("open the settings of the project", mark) {
+        settings.openSettings(connection, id)
+    }
+}
+
+private val ROOMY = 240.dp
+
+/** Whether the header has so little room for the size of the text that only the words matter. */
+@Composable
+internal fun tightHeader() =
+    LocalWindowInfo.current.containerDpSize.width / LocalDensity.current.fontScale < ROOMY
 
 internal fun overviewAction(mission: EntityData.Mission?, open: () -> Unit) =
     HeaderAction(OVERVIEW) { shape -> OverviewButton(mission, shape, open) }
@@ -66,7 +95,7 @@ private fun OverviewButton(mission: EntityData.Mission?, shape: Shape, open: () 
             Arrangement.spacedBy(6.dp),
             Alignment.CenterVertically,
         ) {
-            if (beside != null && LocalDensity.current.fontScale > LARGE_TEXT)
+            if (tightHeader() || (beside != null && LocalDensity.current.fontScale > LARGE_TEXT))
                 Icon(projectsIcon, contentDescription = null, Modifier.size(iconSize))
             else Text(OVERVIEW_TITLE, maxLines = 1, style = MaterialTheme.typography.labelLarge)
             if (waits != null) CountOf(waits)

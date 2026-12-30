@@ -189,8 +189,9 @@ internal fun Conversation(
     val arrangement = remember(store) { ShownRows() }
     val withCards = remember(store) { ShownRows() }
     val madeFiles = remember(store) { MadeReader() }
-    val runs = session.state == SessionState.WORKING || session.state == SessionState.NEEDS_YOU
     val withFailures = remember(store) { ShownRows() }
+    val models = machine.models.lastKnown(session.agent)
+    val runs = session.state == SessionState.WORKING || session.state == SessionState.NEEDS_YOU
     val cards =
         rememberChatCards(
             machine,
@@ -230,6 +231,7 @@ internal fun Conversation(
             view,
             runs,
             revealed,
+            models,
         ) {
             val until = next.snapshot.items.lastOrNull()?.time.takeIf { next.snapshot.detached }
             val reading = next.shown(connected, works, runs, revealed)
@@ -244,7 +246,7 @@ internal fun Conversation(
                             .withMade(madeFiles.read(next.snapshot, runs), view.opened)
                     ChatKind.THREAD -> all.asThread(view, coordinator)
                 }
-            MadeRows(rows, all, view)
+            MadeRows(rows.withModels(modelChanges(next.snapshot.items, models)), all, view)
         }
     }
     val reader = remember(store, page.snapshot.cursor?.epoch) { AnswerReader() }
@@ -354,6 +356,7 @@ internal fun Conversation(
             coordinator,
             runs,
             revealed,
+            models,
             openedRows,
             showsEarlier,
             seenBefore,

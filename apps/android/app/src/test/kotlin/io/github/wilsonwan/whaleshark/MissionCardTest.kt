@@ -802,6 +802,7 @@ class MissionCardTest : MissionCardFixture() {
             frames(4)
             assertEquals("the panel has just come", 0, fake.answers("one").size)
         }
+        tag("overview-list").performScrollToIndex(1)
         rest()
         val before = choiceNamed("Dark").fetchSemanticsNode().boundsInRoot.top
         slowly {

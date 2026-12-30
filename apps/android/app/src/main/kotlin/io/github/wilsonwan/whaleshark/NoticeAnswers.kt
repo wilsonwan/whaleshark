@@ -9,6 +9,7 @@ import androidx.core.app.RemoteInput
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.connection.cutMessage
 import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.PAUSED_REFUSAL
 import io.github.wilsonwan.whaleshark.sessions.SessionActions
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.watch.sessionData
@@ -206,6 +207,7 @@ internal class NoticeAnswers(
         tokens.clear()
         fun reject(message: String) = if (connection != null) show(held, message) else show()
         if (keyguard.isDeviceLocked) return reject(UNLOCK)
+        val paused = request.pause?.holds == true
         val answer =
             if (button.choice != null) Answer.Approval(button.choice)
             else {
@@ -218,10 +220,11 @@ internal class NoticeAnswers(
                     return reject("Answers are limited to 10,000 characters.")
                 val text = input.toString()
                 if (text.isBlank()) return reject("Write an answer to send it.")
-                if (connection == null && held is RequestDetails.Questions)
+                if ((connection == null || paused) && held is RequestDetails.Questions)
                     request.keepReply(held, text)
                 Answer.Questions(listOf(QuestionAnswer(emptyList(), text)))
             }
+        if (paused) return reject(PAUSED_REFUSAL)
         if (connection == null) return show()
         if (!request.reserve(connection)) return
         read =
@@ -237,6 +240,9 @@ internal class NoticeAnswers(
                         result =
                             machine.actions.write(connection) {
                                 if (fresh.value != held) return@write null
+                                request.pauseFailure()?.let {
+                                    return@write it
+                                }
                                 answerNotice(key.id, summary, fresh.value, button, answer) {
                                     if (!current(connection) || !posted()) false
                                     else {
@@ -257,7 +263,7 @@ internal class NoticeAnswers(
                         val text = (answer as? Answer.Questions)?.answers?.singleOrNull()?.written
                         if (text != null) request.keepReply(held, text)
                     }
-                    request.finish(connection, result, notify = false)
+                    request.finish(connection, result, notify = false, choice = button.choice)
                 }
                 if (cancelled) return@launch
                 if (result is SessionResult.Success) return@launch answered()

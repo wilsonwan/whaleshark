@@ -29,7 +29,10 @@ internal fun selectionHeader(
         buttons.map {
             HeaderAction(it.icon, it.label, "selected-$it", enabled = it.able(rows)) { choose(it) }
         },
-        entries.map { it.entry(rows, "selected-$it") { choose(it) } },
+        entries.map {
+            val tag = if (it == MissionChoice.SETTINGS) "project-settings" else "selected-$it"
+            it.entry(rows, tag) { choose(it) }
+        },
     ) {
         RoundAction(LineIcons.x, "End the selection", "selection-end", onClick = end)
     }

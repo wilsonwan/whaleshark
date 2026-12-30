@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
+import io.github.wilsonwan.whaleshark.protocol.DEFAULT_MISSION_RULES
 import io.github.wilsonwan.whaleshark.protocol.NoticeAbout
 import io.github.wilsonwan.whaleshark.protocol.NoticeSubject
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
@@ -405,8 +406,20 @@ class OverviewBesideTest : MissionCardFixture() {
         tag("automation-page").assertExists()
     }
 
+    private fun TestScope.openRules() {
+        loaded("settings-list")
+        tag("settings-list").performScrollToNode(hasTestTag("settings-rules"))
+        go("settings-rules")
+    }
+
+    private fun TestScope.writeRules() {
+        openRules()
+        tag("text-field").performTextReplacement("Never on a Friday.")
+        settle()
+    }
+
     @Test
-    fun whatShowsTheRulesNeverClosesTheOverview() = runTest {
+    fun showingRulesLeavesTheOverviewAndItsAutomationAsTheyWere() = runTest {
         val changed = buildJsonObject {
             put("kind", "notice")
             put("id", "n2")
@@ -422,19 +435,26 @@ class OverviewBesideTest : MissionCardFixture() {
             }
         }
         chat(said = listOf(ask(1, "Ask first."), changed, say(3, "The rules now say so.")))
-        go("show-rules")
+        fun readRules() {
+            go("show-rules")
+            tag("text-field").assertTextContains("- Ask before a release.")
+            go("settings-close")
+        }
+        readRules()
         assertAt("chat", overview = true)
-        tag("overview-RULES").assertIsSelected()
+        tag("overview-THREADS").assertIsSelected()
         automation()
-        go("show-rules")
-        gone("automation-page")
-        tag("overview-RULES").assertIsSelected()
+        readRules()
+        tag("automation-page").assertExists()
+        back()
+        tag("overview-SCHEDULED").assertIsSelected()
         go("overview-close")
         assertAt("chat", overview = false)
-        go("show-rules")
-        assertAt("chat", overview = true)
-        assertEquals(true, choice())
-        tag("overview-RULES").assertIsSelected()
+        readRules()
+        assertAt("chat", overview = false)
+        assertEquals(false, choice())
+        go("project-overview")
+        tag("overview-SCHEDULED").assertIsSelected()
     }
 
     @Test
@@ -681,28 +701,29 @@ class OverviewBesideTest : MissionCardFixture() {
     fun thePageOfAPhoneMovesBesideTheChatAndBack() = runTest {
         chat()
         go("project-overview")
-        tab("RULES")
-        go("change-rules")
-        tag("edit-rules").performTextReplacement("Never on a Friday.")
-        settle()
+        tab("DECISIONS")
+        go("title-press")
+        writeRules()
         turn(840, 900)
         assertAt("chat", overview = true)
         assertEquals(true, choice())
-        tag("edit-rules").assertTextContains("Never on a Friday.")
+        tag("text-field").assertTextContains("Never on a Friday.")
         turn(400, 900)
         assertPage()
-        tag("edit-rules").assertTextContains("Never on a Friday.")
+        tag("text-field").assertTextContains("Never on a Friday.")
         endApp()
         settle()
         assertPage()
-        tag("edit-rules").assertTextContains("Never on a Friday.")
+        tag("text-field").assertTextContains("Never on a Friday.")
         turn(840, 900)
+        go("settings-close")
+        tag("overview-DECISIONS").assertIsSelected()
         tab("THREADS")
         turn(400, 900)
         assertAt("chat", overview = false)
         go("project-overview")
-        tab("RULES")
-        tag("overview-RULES").assertIsSelected()
+        tab("DECISIONS")
+        tag("overview-DECISIONS").assertIsSelected()
         back()
         assertAt("chat", overview = false)
     }
@@ -741,12 +762,15 @@ class OverviewBesideTest : MissionCardFixture() {
     @Test
     fun closingAndOpeningKeepsTheOverview() = runTest {
         chat()
-        tab("RULES")
-        go("change-rules")
-        tag("edit-rules").performTextReplacement("Never on a Friday.")
-        settle()
-        go("project-overview", "project-overview")
-        tag("edit-rules").assertTextContains("Never on a Friday.")
+        tab("DECISIONS")
+        go("menu-Overview", "project-settings")
+        writeRules()
+        go("settings-close", "project-overview", "project-overview")
+        tag("overview-DECISIONS").assertIsSelected()
+        go("menu-Overview", "project-settings")
+        openRules()
+        tag("text-field").assertTextContains("Never on a Friday.")
+        go("settings-close")
         thread("pay", from = "THREADS")
         tab("SCHEDULED")
         endApp()
@@ -787,11 +811,11 @@ class OverviewBesideTest : MissionCardFixture() {
     fun aPageOverTheConversationTakesTheRoomOfBoth() = runTest {
         overviewStore.keep("m", id("shop"), open = true)
         chat()
-        tab("RULES")
+        tab("DECISIONS")
         for ((width, height, list) in listOf(Triple(840, 900, 0), Triple(1280, 800, 288))) {
             fun assertBeside() {
                 assertAt("chat", overview = true)
-                tag("overview-RULES").assertIsSelected()
+                tag("overview-DECISIONS").assertIsSelected()
                 assertList(there = list > 0)
             }
             fun assertOver(page: String) {
@@ -816,11 +840,12 @@ class OverviewBesideTest : MissionCardFixture() {
             assertOver("project-page")
             back()
             assertBeside()
-            go("menu-Overview", "project-change")
-            gone("conversation")
-            gone("overview-beside")
-            assertList(there = list > 0)
-            back()
+            go("menu-Overview", "project-settings")
+            tag("settings-list").assertIsDisplayed()
+            assertBeside()
+            dialogBack()
+            settle()
+            gone("settings-list")
             assertBeside()
         }
     }
@@ -832,18 +857,18 @@ class OverviewBesideTest : MissionCardFixture() {
             devices += ScriptedDevices(this).also { it.offer() }
             devices.single().add("emulator-1", "Pixel 9")
         }
-        tab("RULES")
+        tab("DECISIONS")
         go("menu-Session chat", "session-device")
         tag("device").assertExists()
         gone("overview-beside")
         tag("conversation").assertExists()
         go("close-device")
         assertAt("chat", overview = true)
-        tag("overview-RULES").assertIsSelected()
+        tag("overview-DECISIONS").assertIsSelected()
         go("menu-Session chat", "session-device", "project-overview")
         gone("device")
         assertAt("chat", overview = true)
-        tag("overview-RULES").assertIsSelected()
+        tag("overview-DECISIONS").assertIsSelected()
     }
 
     @Test
@@ -855,10 +880,9 @@ class OverviewBesideTest : MissionCardFixture() {
         tag("project-goal").performTextInput("People can book a lesson.")
         settle()
         go("project-send", "project-overview")
-        tab("RULES")
-        go("change-rules")
-        tag("edit-rules").performTextReplacement("Never on a Friday.")
-        settle()
+        tab("DECISIONS")
+        go("title-press")
+        writeRules()
         val made = id("made-1")
         fake.change(
             FakeMachine.session("coach").sessionData {
@@ -866,10 +890,20 @@ class OverviewBesideTest : MissionCardFixture() {
                 putJsonObject("mission") { put("id", made) }
             }
         )
-        fake.change(fake.missions.add("made-1", "Kite school", session = "coach"))
+        fake.change(
+            fake.missions.add(
+                "made-1",
+                "Kite school",
+                session = "coach",
+                rules = DEFAULT_MISSION_RULES,
+            )
+        )
         settle()
         assertAt("coach", overview = true)
-        tag("edit-rules").assertTextContains("Never on a Friday.")
+        tag("text-field").assertTextContains("Never on a Friday.")
+        go("settings-close")
+        gone("text-page")
+        tag("overview-DECISIONS").assertIsSelected()
     }
 
     @Test
@@ -1006,8 +1040,8 @@ class OverviewBesideTest : MissionCardFixture() {
             assertTrue("$name $bounds", bounds.height >= 48.dp && bounds.width >= 48.dp)
             assertTrue("$name $bounds", bounds.right <= 720.dp)
         }
-        tag("overview-RULES").performScrollTo().assertIsDisplayed()
-        tab("RULES")
+        tag("overview-DECISIONS").performScrollTo().assertIsDisplayed()
+        tab("DECISIONS")
         go("overview-close")
         assertAt("chat", overview = false)
     }

@@ -35,6 +35,8 @@ import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.hub.SessionAt
 import io.github.wilsonwan.whaleshark.protocol.DeletionCheck
 import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.MISSION_NOTICES
+import io.github.wilsonwan.whaleshark.protocol.MISSION_PAUSE
 import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.PRIVATE_FILES
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
@@ -435,6 +437,7 @@ private fun ColumnScope.Main(
         val privateFolder =
             sessions?.shownDirectory()?.project(row.session.project)?.withoutFolder == true
         if (sessions != null) Tiles(privateFolder) { visit(it) }
+        if (sessions != null) OfProject(row, sessions, dismiss)
         SheetGroup {
             if (select != null)
                 MenuRow("Select", LineIcons.circleCheck, "menu-Select") {
@@ -601,6 +604,48 @@ private fun ColumnScope.Main(
             ) {
                 choose(null)
             }
+        }
+    }
+}
+
+@Composable
+private fun OfProject(row: SessionRow, sessions: MachineSessions, dismiss: () -> Unit) {
+    val mission = sessions.shownDirectory().coordinatedBy(row) ?: return
+    val id = (row.owner as MissionOf).mission
+    val settings = LocalSettingsPlace.current
+    val pause = sessions.missions.pauses.of(id)
+    val desk = sessions.missions.desk(id)
+    var notices by rememberSaveable(id) { mutableStateOf(false) }
+    var problem by remember(id) { mutableStateOf<String?>(null) }
+    val able = pause.connected && !desk.busy && mission.archivedAt == null
+    if (notices)
+        NoticesSheet(mission.notify, able, { notices = false }) {
+            desk.setNotices(mission.notify, it, { message -> problem = message }, dismiss)
+        }
+    SheetGroup {
+        if (settings != null)
+            MenuRow("Settings", LineIcons.settings, "project-settings") {
+                dismiss()
+                settings.openSettings(sessions.machineId, id)
+            }
+        if (mission.notify != null && MISSION_NOTICES in sessions.missions.features) {
+            MenuRow("Notifications", LineIcons.bell, "project-notices", able) {
+                problem = null
+                notices = true
+            }
+            SettingProblem(problem)
+        }
+        if (mission.archivedAt != null || MISSION_PAUSE !in sessions.missions.features)
+            return@SheetGroup
+        val choice = if (mission.pausedAt == null) MissionChoice.PAUSE else MissionChoice.RESUME
+        MenuRow(
+            choice.label,
+            choice.icon,
+            "project-${choice.name.lowercase()}",
+            pause.connected && !pause.busy,
+        ) {
+            dismiss()
+            pause.set(choice == MissionChoice.PAUSE)
         }
     }
 }

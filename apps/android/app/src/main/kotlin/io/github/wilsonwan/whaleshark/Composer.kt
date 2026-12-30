@@ -45,11 +45,15 @@ internal fun Composer(
     name: String,
     state: MachineState?,
     room: Dp,
+    /** The project it works for. While it is paused, a bar takes the place of the message box. */
+    pause: ProjectPause? = null,
+    line: (@Composable () -> Unit)? = null,
     ask: Ask? = null,
     ring: UsageRing? = null,
     after: () -> Long = { 0 },
 ) {
     val connection = state as? Connected
+    val rests = pause?.holds == true
     val draft = controls.draft
     val holds = controls.stopHolds(session, children)
     val agents = controls.machine.agents
@@ -67,6 +71,9 @@ internal fun Composer(
     val stopping = controls.busy(Operation.STOP)
     val goesBack = controls.machine.goingBack(controls.id).busy
     val editing = controls.editing != null
+    val bar = pause?.takeIf {
+        rests && (it.offersResume || draft.empty && !editing && controls.replacing == null)
+    }
     val available = if (editing) SendAction.SAVE else controls.nextAction(session, agent)
     val action = available?.preferred(connection, LocalPhoneSettings.current.waitForEnd)
     val unwritten = draft.text.isBlank() && !draft.sendable
@@ -107,49 +114,10 @@ internal fun Composer(
             if (holds.isNotEmpty()) confirm = true else controls.stop(connection, holds)
         }
     }
-    val choices =
-        AgentChoices(
-            controls.machine.models,
-            connection,
-            agent ?: known.takeIf { connection == null },
-            session.agent,
-            session.choice,
-            session.mode,
-            busy = controls.busy(Operation.MODEL),
-            modeBusy = controls.busy(Operation.MODE),
-            failure = controls.failure,
-            chooseModel = {
-                if (connection != null) controls.changeModel(connection, session, it)
-            },
-            chooseMode = {
-                if (connection != null) controls.switch(connection, it)
-            },
-            agents = controls.machine.agents.cached,
-            removedName = agents.removedName(session.agent),
-            preferences = controls.machine.agentPreferences.current,
-            stars = controls.machine.stars.on(connection),
-            switching =
-                AgentSwitching(
-                    when {
-                        connection == null -> "${controls.machine.name.oneLine()} is not connected."
-                        else ->
-                            session.switchBlock()
-                                ?: when (controls.machine.agents.current(connection)) {
-                                    null -> "Loading agents…"
-                                    is SessionResult.Failure -> "Could not list the agents."
-                                    else -> null
-                                }
-                    },
-                    { session.switchMode(it.offers()) },
-                    controls.busy(Operation.AGENT),
-                ) { next, model ->
-                    if (connection != null)
-                        controls.switchAgent(connection, session.agent, next.id, model)
-                },
-        )
+    val choices = controls.agentChoices(session, connection)
     val talk = rememberTalk(controls)
     val speech = connection?.takeIf {
-        controls.machine.dictation.available(it) && session.archivedAt == null
+        !rests && controls.machine.dictation.available(it) && session.archivedAt == null
     }
     val talking = controls.conversation != null
     val listening = controls.dictating && !talking
@@ -266,7 +234,7 @@ internal fun Composer(
         } else null
     val end =
         when {
-            talking && controls.dictating -> null
+            rests || talking && controls.dictating -> null
             session.running && (action == null || !draft.sendable && !listening) -> stopEnd
             resumeEnd != null -> resumeEnd
             action == null || talking && !something -> null
@@ -296,7 +264,8 @@ internal fun Composer(
     val projectFolder = rememberProjectFolder(controls, session)
     if (projectFolder != null) ProjectFolderSheets(projectFolder, controls.machine)
     MakeWay(controls, asking, focus)
-    if (controls.wantsFocus && !reserved)
+    if (rests && controls.wantsFocus) SideEffect { controls.wantsFocus = false }
+    else if (controls.wantsFocus && !reserved)
         LaunchedEffect(controls, asking) {
             if (asking) collapse(true)
             else {
@@ -306,6 +275,7 @@ internal fun Composer(
         }
     Column(Modifier.fillMaxWidth()) {
         Notices(room) {
+            if (rests && bar == null) MessageLine(PROJECT_PAUSED_LINE)
             DictationNotes(controls)
             if (sending || stopping || goesBack || controls.busy(Operation.UNQUEUE))
                 LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -323,17 +293,27 @@ internal fun Composer(
             problem?.let { MessageLine(it) }
             if (connection != null) AgentFailures(controls.machine, connection, agent)
         }
-        if (!asking && session.move !is SessionMove.Done)
-            WaitingMessages(controls, session, connection, agent, room)
-        if (!asking) HeldMessages(controls, queue, room)
-        if (connection == null) WaitingForConnection()
+        if ((!asking || rests) && session.move !is SessionMove.Done)
+            WaitingMessages(controls, session, connection, agent, room, rests)
+        if (!asking || rests) HeldMessages(controls, queue, room, rests)
+        if (connection == null && !rests) WaitingForConnection()
+        if (!asking) line?.invoke()
         controls.conversation?.let { ConversationBar(it) }
         if (!asking)
             controls.machine.cards.chat?.takeIf { it.chat == controls.id }?.let { FolderAsks(it) }
         val growth =
             rememberGrowth(ask?.request to asking, if (asking) PANEL_TIME else COLLAPSE_TIME)
         Box(Modifier.grows(growth)) {
-            Box(if (asking) Modifier.unplaced() else Modifier) {
+            Box(if (asking) Modifier.unplaced() else Modifier) message@{
+                if (bar != null) {
+                    if (!asking)
+                        Column {
+                            ask?.let { RequestLine(it) { collapse(false) } }
+                            if (bar.offersResume) PauseBar(bar)
+                            else BarBox("paused-bar") { QuietWords(PROJECT_PAUSED_LINE) }
+                        }
+                    return@message
+                }
                 MessageBox(
                     controls,
                     if (session.coordinates) "Message the coordinator" else "Message",
@@ -407,6 +387,58 @@ internal fun Composer(
         }
 }
 
+internal fun ComposerState.agentChoices(
+    session: EntityData.Session,
+    connection: Connected?,
+    coordinator: CoordinatorChoices? = null,
+): AgentChoices {
+    val agent = connection?.let { machine.agents.listed(it) }?.find { it.id == session.agent }
+    val known = machine.agents.cached.find { it.id == session.agent }
+    return AgentChoices(
+        machine.models,
+        connection,
+        agent ?: known.takeIf { connection == null },
+        session.agent,
+        coordinator?.pending ?: session.choice,
+        session.mode,
+        busy = busy(Operation.MODEL) && coordinator?.pending == null,
+        modeBusy = busy(Operation.MODE),
+        failure = if (coordinator == null) failure else coordinator.problem ?: choiceFailure,
+        chooseModel = {
+            if (connection != null) {
+                if (coordinator == null) changeModel(connection, session, it)
+                else coordinator.choose(this, session, it)
+            }
+        },
+        chooseMode = {
+            coordinator?.dismissProblem()
+            if (connection != null) switch(connection, it)
+        },
+        agents = machine.agents.cached,
+        removedName = machine.agents.removedName(session.agent),
+        preferences = machine.agentPreferences.current,
+        stars = machine.stars.on(connection),
+        switching =
+            AgentSwitching(
+                when {
+                    connection == null -> "${machine.name.oneLine()} is not connected."
+                    else ->
+                        session.switchBlock()
+                            ?: when (machine.agents.current(connection)) {
+                                null -> "Loading agents…"
+                                is SessionResult.Failure -> "Could not list the agents."
+                                else -> null
+                            }
+                },
+                { session.switchMode(it.offers()) },
+                busy(Operation.AGENT),
+            ) { next, model ->
+                coordinator?.dismissProblem()
+                if (connection != null) switchAgent(connection, session.agent, next.id, model)
+            },
+    )
+}
+
 private const val PANEL_TIME = 350
 private const val COLLAPSE_TIME = 200
 private const val PANEL_SHARE = 0.75f
@@ -423,16 +455,17 @@ internal fun Modifier.unplaced() =
         layout(0, 0) {}
     }
 
-/** Takes the keyboard and the microphone from the box for a request, and gives the focus back. */
+/** Gives the focus back after a request unless the project was paused. */
 @Composable
 private fun MakeWay(controls: ComposerState, asking: Boolean, focus: FocusRequester) {
+    val paused = controls.machine.missions.pauses.holding(controls.id)?.holds == true
     val manager = LocalFocusManager.current
     var writing by remember(controls) { mutableStateOf(false) }
-    LaunchedEffect(controls, asking) {
-        if (asking) {
-            writing = controls.input.focused
+    LaunchedEffect(controls, asking, paused) {
+        if (asking || paused) {
+            writing = !paused && controls.input.focused
             if (controls.dictating) controls.machine.dictation.stop(controls)
-            if (writing) manager.clearFocus()
+            if (paused || writing) manager.clearFocus()
         } else if (writing) {
             writing = false
             focus.requestFocus()

@@ -3,6 +3,8 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.runtime.Immutable
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.MISSION_NOTICES
+import io.github.wilsonwan.whaleshark.protocol.MISSION_PAUSE
 import io.github.wilsonwan.whaleshark.protocol.MissionColor
 import io.github.wilsonwan.whaleshark.protocol.MissionThreadState
 import io.github.wilsonwan.whaleshark.protocol.SessionMission
@@ -90,6 +92,8 @@ internal data class MissionRow(
     /** When it was last active, or since when it is archived. */
     val active: Long,
     val archived: Boolean,
+    val paused: Boolean = false,
+    val canPause: Boolean = false,
 ) {
     val key
         get() = "$connection/$id"
@@ -102,6 +106,7 @@ internal data class MissionRow(
     private val work
         get() =
             when {
+                paused -> "paused"
                 working > 0 -> "$working working"
                 coordinates -> "working"
                 else -> null
@@ -109,7 +114,12 @@ internal data class MissionRow(
 
     /** What stands below the name after what waits for the person. */
     val line
-        get() = listOfNotNull(work, "Goal reached".takeIf { reached }, computer)
+        get() =
+            listOfNotNull(
+                if (paused) "Paused" else work,
+                "Goal reached".takeIf { reached },
+                computer,
+            )
 
     /** What a screen reader says for it. */
     fun label(now: Long): String {
@@ -145,7 +155,9 @@ internal fun HomeSource.missionRow(
         mission.icon,
         mission.color,
         connected?.missionLooks == true,
-        mission.notify,
+        mission.notify.takeIf {
+            MISSION_NOTICES in (sessions?.missions?.features ?: connected?.features.orEmpty())
+        },
         name.takeIf { several },
         reachable = connected != null,
         stale = trouble != null && connected == null,
@@ -159,6 +171,8 @@ internal fun HomeSource.missionRow(
         active =
             mission.archivedAt ?: maxOf(mission.updatedAt, chat?.lastActivity ?: 0, facts.active),
         archived = !current,
+        paused = current && mission.pausedAt != null,
+        canPause = connected?.features?.contains(MISSION_PAUSE) == true,
     )
 }
 

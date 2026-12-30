@@ -33,6 +33,9 @@ internal const val OWN_SETTINGS = "Its own settings and hooks"
 internal const val OWN_SETTINGS_WORDS =
     "When this is allowed, an agent that starts here runs the commands, hooks and MCP servers that the folder brings along."
 
+/** Where new sessions of a folder start, by whether they get a worktree. */
+internal val placeNames = mapOf(false to "The folder", true to "A new worktree")
+
 /** A computer that is connected and has the project. */
 internal class StartPlace(
     val machine: Machine,
@@ -228,11 +231,10 @@ private fun PlaceStart(
         return
     }
     val worktree = bases.worktreeByDefault
-    val names = mapOf(false to "The folder", true to "A new worktree")
     StartRow(
         "Work in",
         "project-place",
-        names.getValue(worktree),
+        placeNames.getValue(worktree),
         LineIcons.gitBranch,
         enabled,
     ) {
@@ -242,7 +244,7 @@ private fun PlaceStart(
     val close = { sheet.choosing = null }
     Sheet("Work in", close) {
         Column(Modifier.selectableGroup().padding(vertical = 8.dp)) {
-            for ((value, name) in names) Option(
+            for ((value, name) in placeNames) Option(
                 name,
                 "start-in-${if (value) "worktree" else "folder"}",
                 value == worktree,

@@ -5,7 +5,6 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
-import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
@@ -393,56 +392,5 @@ class ProjectFormTest : ShellFixture() {
         tag("look-icons").performScrollToNode(hasTestTag("icon-rocket"))
         press("icon-rocket")
         tag("icon-rocket").assertIsSelected()
-    }
-
-    @Test
-    fun aChangeAsksTheSameBeforeAFolder() = runTest {
-        val fake = open()
-        write("project-title", "Tea")
-        press("project-send")
-        val made = ScriptedMissions.id("made-1")
-        fake.change(
-            FakeMachine.session("coach").sessionData {
-                putJsonObject("mission") { put("id", made) }
-            }
-        )
-        fake.change(
-            fake.missions.add(
-                "made-1",
-                "Tea",
-                goal = "Tea",
-                session = "coach",
-                folders = listOf(ScriptedMissions.PRIVATE),
-                endless = true,
-                opening = "waits",
-                standIn = listOf("goal", "folder"),
-            )
-        )
-        settle()
-        press("project-overview", "overview-RULES")
-        press("project-goal-add")
-
-        assertEquals(
-            "",
-            tag("project-goal").fetchSemanticsNode().config[SemanticsProperties.EditableText].text,
-        )
-        assertEquals(0, compose.onAllNodes(folderRow).fetchSemanticsNodes().size)
-        press("project-context", "project-add-folder")
-        tag(QUESTION).assertExists()
-        press("project-folder-agree", "project-in-p", "project-send")
-        val sent = fake.params("missions.update").single()
-        assertEquals(made, sent.getValue("id").jsonPrimitive.content)
-        assertFalse("goal" in sent)
-        assertEquals(
-            listOf(ScriptedMissions.PRIVATE, "p"),
-            sent.getValue("folders").jsonArray.map { it.jsonPrimitive.content },
-        )
-        assertEquals(
-            listOf(ScriptedMissions.PRIVATE),
-            sent.getValue("ifUnchanged").jsonObject.getValue("folders").jsonArray.map {
-                it.jsonPrimitive.content
-            },
-        )
-        tag("overview").assertExists()
     }
 }

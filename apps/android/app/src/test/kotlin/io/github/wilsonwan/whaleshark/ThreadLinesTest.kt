@@ -522,7 +522,12 @@ class ThreadLinesTest : ProjectChatFixture() {
     fun aLineAtTheTopMovesToAnOlderPageWithoutTheText() = runTest {
         val timeline =
             (1..63).map { seq ->
-                if (seq == 14) line(seq, SENT, cart) else say(seq, "Message $seq\n\nof many")
+                if (seq == 14) line(seq, SENT, cart)
+                else {
+                    val author = "author" to JsonPrimitive("Agent ${seq % 2}")
+                    val model = "model" to JsonPrimitive("one")
+                    JsonObject(say(seq, "Message $seq\n\nof many") + author + model)
+                }
             }
         val fake = open(timeline)
         openChat()

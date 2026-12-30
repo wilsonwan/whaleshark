@@ -144,7 +144,12 @@ internal fun MissionsScreen(
             ?.act(choice, own)
     }
 
+    val settings = LocalSettingsPlace.current
     fun choose(choice: MissionChoice, on: List<MissionRow>) {
+        if (choice == MissionChoice.SETTINGS) {
+            on.singleOrNull()?.let { settings?.openSettings(it.connection, it.id) }
+            return
+        }
         view.question = choice.question(on)
         if (view.question == null) act(choice, on)
     }
@@ -184,7 +189,7 @@ internal fun MissionsScreen(
         else
             selectionHeader(chosen, endSelection) {
                 choose(it, chosen)
-                if (view.question == null) endSelection()
+                if (it != MissionChoice.SETTINGS && view.question == null) endSelection()
             }
     val bare = sections.isEmpty() && filter == MissionFilter.ALL && view.search == null
     val asked =

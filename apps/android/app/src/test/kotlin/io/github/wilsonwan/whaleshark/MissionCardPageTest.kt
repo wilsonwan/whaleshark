@@ -297,8 +297,9 @@ class MissionCardPageTest : MissionCardFixture() {
             up()
         }
         rest()
-        assertTrue("the card is cut", top(one) < top("timeline") || !shows("item-a20"))
-        val read = onPage().first { top(it) > top(one) }
+        val first = tag(one).fetchSemanticsNode().positionInRoot.y
+        assertTrue("the card is cut", first < top("timeline"))
+        val read = onPage().first { top(it) >= bottom(one) }
         val before = top(read)
         answersWithList(fake, 42) { tag(one).assertExists() }
         tag(one).assertDoesNotExist()

@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties.ContentDescription
 import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.protocol.MISSION_NOTICES
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions
 import kotlinx.coroutines.test.TestScope
@@ -87,6 +88,7 @@ abstract class ProjectListFixture : ShellFixture() {
                 ),
                 said,
             )
+        fake.features += MISSION_NOTICES
         fake.prepare()
         fake.connect()
         supply(fake)

@@ -265,7 +265,7 @@ internal fun ToolsAsked(details: RequestDetails.Approval, request: PendingReques
     val offered = machine?.let { rememberOffer(it, connection) }
     val offer = offered?.offer
     if (offer != null)
-        ReadTerms(offer.terms, enabled = connection != null && !request.busy) {
+        ReadTerms(offer.terms, enabled = connection != null && request.able) {
             val accepted = details.choices.first { it.allows }
             connection?.let { request.answer(it, Answer.Approval(accepted.id)) }
         }

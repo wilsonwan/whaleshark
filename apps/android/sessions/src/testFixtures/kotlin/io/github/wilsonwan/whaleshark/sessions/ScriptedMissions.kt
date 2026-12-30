@@ -2,6 +2,8 @@ package io.github.wilsonwan.whaleshark.sessions
 
 import kotlinx.serialization.json.*
 
+private val NONE = JsonArray(emptyList())
+
 /** The missions of a fake server. Ids are padded to the length the protocol asks for. */
 class ScriptedMissions {
     private val details = linkedMapOf<String, JsonObject>()
@@ -11,6 +13,9 @@ class ScriptedMissions {
     internal val uploaded = mutableMapOf<String, ByteArray>()
     private var clock = 10L
     private var made = 0
+
+    /** The sessions whose work a pause ends. */
+    var working = emptyList<String>()
 
     companion object {
         /** The folder of a mission that was made without one. */
@@ -170,9 +175,14 @@ class ScriptedMissions {
         createdAt: Long = ++clock,
         notify: String? = "coordinator-and-needs-you",
         color: String? = null,
+        worker: JsonObject = agent,
         standIn: List<String> = emptyList(),
         opening: String? = null,
         projectMessages: Boolean? = null,
+        missing: Map<String, String> = emptyMap(),
+        continues: Boolean? = null,
+        cutOff: List<String> = emptyList(),
+        newsWaiting: Int = 0,
     ): JsonObject {
         val id = id(name)
         val updatedAt = ++clock
@@ -186,7 +196,7 @@ class ScriptedMissions {
                 put("endless", endless)
                 putJsonArray("folders") { folders.forEach(::add) }
                 put("coordinator", agent)
-                put("worker", agent)
+                put("worker", worker)
                 put("maxSessions", 4)
                 put("rules", rules)
                 put("state", if (reached == null) "working" else "reached")
@@ -201,6 +211,14 @@ class ScriptedMissions {
                 if (standIn.isNotEmpty()) putJsonArray("standIn") { standIn.forEach(::add) }
                 if (opening != null) put("opening", opening)
                 if (projectMessages != null) put("projectMessages", projectMessages)
+                if (continues != null) put("continueAfterLimit", continues)
+                putJsonArray("goneFolders") {
+                    for ((folder, named) in missing) addJsonObject {
+                        put("id", folder)
+                        put("name", named)
+                        put("path", "/home/sam/$named")
+                    }
+                }
             }
             put("parts", JsonArray(parts))
             put("decisions", JsonArray(decisions))
@@ -216,6 +234,8 @@ class ScriptedMissions {
         counts[id] = buildJsonObject {
             put("needsYou", needsYou)
             put("newDecisions", newDecisions)
+            putJsonArray("cutOff") { cutOff.forEach(::add) }
+            put("newsWaiting", newsWaiting)
         }
         return entity(id)
     }
@@ -271,7 +291,17 @@ class ScriptedMissions {
                 mission +
                 ("updatedAt" to JsonPrimitive(++clock))
         details[id] = JsonObject(detail + ("mission" to JsonObject(next)))
+        if (mission["pausedAt"]?.jsonPrimitive?.longOrNull != null)
+            count(id, "cutOff", JsonArray(working.map(::JsonPrimitive)))
     }
+
+    private fun count(id: String, key: String, value: JsonElement) {
+        counts[id] = JsonObject(counts.getValue(id) + (key to value))
+    }
+
+    fun present(name: String) = entity(id(name))
+
+    fun file(name: String, file: String) = texts[id(name) to file]
 
     private fun drop(id: String, list: String, entry: JsonElement?) {
         val detail = details.getValue(id)
@@ -370,7 +400,8 @@ class ScriptedMissions {
         return when (method) {
             "missions.get" -> detail to null
             "missions.update" -> {
-                change(id, params - "id" - "ifUnchanged")
+                val kept = if ("folders" in params) mapOf("goneFolders" to NONE) else emptyMap()
+                change(id, params - "id" - "ifUnchanged" + kept)
                 val filled = mission(id)["mission"]?.jsonObject?.get("standIn")?.jsonArray
                 if (filled != null && "goal" in params)
                     change(
@@ -386,6 +417,20 @@ class ScriptedMissions {
                     rulesBefore[params.getValue("change").jsonPrimitive.content] ?: return null
                 change(id, mapOf("rules" to JsonPrimitive(before)))
                 mission(id) to entity(id)
+            }
+            "missions.goOn" -> {
+                val which = params["sessions"]?.jsonArray
+                val left = counts.getValue(id).getValue("cutOff").jsonArray
+                count(
+                    id,
+                    "cutOff",
+                    JsonArray(left.filter { which != null && it !in which }),
+                )
+                nothing to entity(id)
+            }
+            "missions.tellNews" -> {
+                count(id, "newsWaiting", JsonPrimitive(0))
+                nothing to entity(id)
             }
             "missions.archive" -> {
                 val archived = params.getValue("archived").jsonPrimitive.boolean
@@ -458,8 +503,11 @@ class ScriptedMissions {
                     put("text", texts.getValue(id to file))
                 } to null
             "missions.writeFile" -> {
-                texts[id to file] = params.getValue("text").jsonPrimitive.content
-                val written = files(id) + (file to JsonPrimitive(clock + 1))
+                val text = params.getValue("text").jsonPrimitive.contentOrNull
+                val written =
+                    if (text == null) files(id) - file
+                    else files(id) + (file to JsonPrimitive(clock + 1))
+                if (text == null) texts -= id to file else texts[id to file] = text
                 details[id] =
                     JsonObject(
                         detail +

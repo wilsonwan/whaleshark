@@ -100,6 +100,30 @@ class QueueRulesTest {
             put("effort", JsonNull)
         }
         assertTrue(begins(user.with("turn", turn)))
+        fun turn(value: JsonElement) =
+            (user.with("turn", value).item().content as ItemContent.User).turn
+        assertNull((user.item().content as ItemContent.User).turn)
+        assertEquals(TurnModel("large", null), turn(turn))
+        assertEquals(
+            TurnModel(null, "high"),
+            turn(turn.with("model", JsonNull).with("effort", "high")),
+        )
+        assertNull(turn(JsonPrimitive("large")))
+        assertNull(turn(turn.with("effort", JsonPrimitive(3))))
+        assertNull(turn(JsonObject(turn - "model")))
+        assertNull(turn(JsonObject(turn - "effort")))
+    }
+
+    @Test
+    fun anAnswerKeepsItsWordsEvenWithoutAReadableModel() {
+        val agent = itemExamples.first { it.str("kind") == "agent" }
+        fun read(item: JsonObject) = item.item().content as ItemContent.Agent
+        val named = read(agent.with("model", "Large"))
+        assertEquals("Large", named.model)
+        val unknown = named.copy(model = null)
+        assertEquals(unknown, read(JsonObject(agent - "model")))
+        assertEquals(unknown, read(agent.with("model", JsonNull)))
+        assertEquals(unknown, read(agent.with("model", JsonPrimitive(5))))
     }
 
     @Test

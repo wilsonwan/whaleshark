@@ -271,6 +271,20 @@ internal class OwnChoices(
                 )
                 .map { entry(it) }
 
+    val settings
+        get() = entry(MissionChoice.SETTINGS)
+
+    val waiting
+        get() =
+            listOfNotNull(
+                settings,
+                if (!row.archived && row.notify != null) entry(MissionChoice.NOTICES) else null,
+                if (!row.archived && row.canPause)
+                    entry(if (row.paused) MissionChoice.RESUME else MissionChoice.PAUSE)
+                else null,
+                archive,
+            )
+
     /** Archives the project after a question, or brings it back without one. */
     val archive
         get() =
@@ -292,6 +306,8 @@ internal fun ownChoices(source: HomeSource, id: String, mission: EntityData.Miss
         }
     val row = remember(source, id, mission) { source.missionRow(id, mission, several = false) }
     val changes = source.sessions?.missions?.changes
+    val settings = LocalSettingsPlace.current
+    val pause = source.sessions?.missions?.pauses?.of(id)
     question?.let { asked ->
         AskMissions(
             asked,
@@ -306,6 +322,12 @@ internal fun ownChoices(source: HomeSource, id: String, mission: EntityData.Miss
         restartEntry(source, id, mission) { question = MissionChoice.RESTART.question(listOf(row)) }
     return OwnChoices(row, restart) { choice ->
         question = choice.question(listOf(row))
-        if (question == null) changes?.act(choice, listOf(row))
+        when {
+            question != null -> Unit
+            choice == MissionChoice.SETTINGS -> settings?.openSettings(source.id, id)
+            choice == MissionChoice.PAUSE -> pause?.set(true)
+            choice == MissionChoice.RESUME -> pause?.set(false)
+            else -> changes?.act(choice, listOf(row))
+        }
     }
 }

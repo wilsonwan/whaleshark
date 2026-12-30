@@ -15,6 +15,7 @@ internal enum class RowPart {
     LINKS,
     DAY,
     TIME,
+    MODEL,
     NEW,
     NEWS,
     THREADS,
@@ -89,7 +90,7 @@ internal fun List<ConversationRow>.indexOf(id: String, seq: Long): Int {
 }
 
 /** What is no part of the conversation itself. */
-private val addedParts = setOf(RowPart.CARD, RowPart.MADE, RowPart.FAILED)
+private val addedParts = setOf(RowPart.CARD, RowPart.MADE, RowPart.FAILED, RowPart.MODEL)
 
 internal val writtenParts = setOf(RowPart.ITEM, RowPart.STEPS, RowPart.TOGETHER, RowPart.SUGGESTED)
 

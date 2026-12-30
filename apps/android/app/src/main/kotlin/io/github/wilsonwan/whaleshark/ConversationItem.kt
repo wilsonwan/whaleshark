@@ -78,6 +78,7 @@ internal fun ConversationItem(
         }
         RowPart.TIME -> return TimeLine(item.time)
         RowPart.NEW -> return NewLine()
+        RowPart.MODEL -> return ModelLine(row.words)
         RowPart.NEWS -> return NewsLine(row) { open(row.key) }
         RowPart.THREADS -> return SentLine(row) { open(row.key) }
         RowPart.EARLIER ->
@@ -128,6 +129,7 @@ internal fun ConversationItem(
                         ThreadsBelow(row, threads) { open(row.key) }
                 }
             is ItemContent.Notice if content.endsThread -> Mark(LineIcons.circleCheck, content.text)
+            is ItemContent.Notice if content.tellsModel -> ModelLine(content.text)
             is ItemContent.Notice ->
                 Surface(
                     Modifier.fillMaxWidth(),
