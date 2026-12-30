@@ -207,6 +207,8 @@ or press **Hide steps** on the desktop to return to the shorter view.
   On the desktop and web, click the link or press **Enter** or **Space** to read the file in a dialog
   over the conversation. If the link names a line, the dialog highlights it. Press **Escape** or
   **Close** to return to the link, keeping your place in **Changes** or **Files**.
+  Inside an HTML page the usual scrolling keys work, but **Escape** does not. Press **Tab** until you
+  reach **Close file**, or click **Close**.
   Choose **Open in Files** to keep reading at the linked line in the side pane. Folder links open
   there directly. To open files there by default, go to **Settings → General → Conversations**
   and change **Open file links in** from **Dialog** to **Side pane**. This choice stays on this device.

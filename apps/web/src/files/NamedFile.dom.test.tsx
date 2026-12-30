@@ -315,79 +315,31 @@ test.each([
   expect(open.querySelector("img")?.src).toBe(url);
 });
 
-test("Tab reaches a long HTML preview for keyboard scrolling and Escape returns to the link", async () => {
-  const { source, user } = setup({ "report.html": { text: "<p>Sales</p>".repeat(200) } });
+test("an HTML preview takes the keyboard and has a way out on both sides", async () => {
+  const { source, user } = setup({
+    "report.html": { text: '<section style="height:100vh">Sales</section>'.repeat(2) },
+  });
   await openSession("s1");
   await act(async () => source.write("s1", agentItem(1, "Read report.html.")));
   const link = await linkTo("report.html");
   await user.click(link);
   const dialog = await screen.findByRole("dialog", { name: "report.html" });
   const page = await within(dialog).findByRole("region", { name: "Page report.html" });
-  const copy = within(dialog).getByRole("button", { name: "Copy contents" });
-  act(() => copy.focus());
-  await user.tab();
-  expect(document.activeElement).toBe(page);
-  expect(page.classList.contains("overflow-auto")).toBe(true);
-  const frame = page.querySelector("iframe")!;
-  const measure = page.querySelector<HTMLIFrameElement>("iframe[inert]")!;
-  expect(measure.tabIndex).toBe(-1);
-  expect(measure.getAttribute("aria-hidden")).toBe("true");
-  expect(measure.getAttribute("sandbox")).toBe("allow-same-origin");
-  const inner = new DOMParser().parseFromString(frame.srcdoc, "text/html").querySelector("iframe")!;
-  expect(measure.srcdoc).toBe(inner.srcdoc);
-  const root = measure.contentDocument!.documentElement;
-  let resize!: () => void;
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      readonly observe;
-      constructor(notify: () => void) {
-        this.observe = (target: Element) => {
-          if (target === root) resize = notify;
-        };
-      }
-      disconnect() {}
-    },
-  );
-  onTestFinished(() => void vi.unstubAllGlobals());
-  let height = 4800;
-  Object.defineProperties(root, {
-    scrollHeight: { get: () => Math.max(height, 600) },
-    clientHeight: { value: 600 },
-    offsetHeight: { get: () => height },
-  });
-  fireEvent.load(measure);
-  expect(frame.style.minHeight).toBe("4800px");
-  for (const key of ["ArrowDown", "ArrowUp", "PageDown", "PageUp", " "]) {
-    expect(fireEvent.keyDown(page, { key })).toBe(true);
-  }
-  height = 400;
-  act(() => resize());
-  expect(frame.style.minHeight).toBe("400px");
-  await user.tab({ shift: true });
-  expect(document.activeElement).toBe(copy);
-  await user.tab();
-  await user.keyboard("{Escape}");
-  await waitFor(() => expect(document.activeElement).toBe(link));
-});
-
-test("Escape still closes the dialog after a click inside the sandboxed HTML preview", async () => {
-  const { source, user } = setup({ "report.html": { text: "<h1>Sales</h1>" } });
-  await openSession("s1");
-  await act(async () => source.write("s1", agentItem(1, "Read report.html.")));
-  const link = await linkTo("report.html");
-  await user.click(link);
-  const dialog = await screen.findByRole("dialog", { name: "report.html" });
-  const page = within(dialog).getByRole("region", { name: "Page report.html" });
-  const frame = page.querySelector("iframe")!;
+  const frames = page.querySelectorAll("iframe");
+  expect(frames).toHaveLength(1);
+  const frame = frames[0]!;
   expect(frame.getAttribute("sandbox")).toBe("");
-  act(() => {
-    frame.focus();
-    fireEvent.blur(window);
-  });
-  await waitFor(() => expect(document.activeElement).toBe(page));
-  expect(frame.tabIndex).toBe(-1);
-  await user.keyboard("{Escape}");
+  expect(frame.tabIndex).toBe(0);
+  expect(frame.style.minHeight).toBe("");
+  const before = within(dialog).getByRole("button", { name: "Close" });
+  const after = within(page).getByRole("button", { name: "Close file" });
+  expect(before.compareDocumentPosition(frame)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(frame.compareDocumentPosition(after)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  act(() => frame.focus());
+  await act(async () => new Promise(requestAnimationFrame));
+  expect(document.activeElement).toBe(frame);
+  act(() => after.focus());
+  await user.keyboard("{Enter}");
   await waitFor(() => expect(document.activeElement).toBe(link));
   expect(screen.queryByRole("dialog")).toBeNull();
 });
