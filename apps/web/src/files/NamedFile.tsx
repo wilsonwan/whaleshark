@@ -1,55 +1,159 @@
 import { mediaTypeFor } from "@whaleshark/protocol";
-import { FileCode, FileImage, FileText } from "lucide-react";
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { FileCode, FileImage, FileText, Folder } from "lucide-react";
+import {
+  type ComponentType,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { PathText } from "../git";
 import type { FileLinkProps } from "../markdown";
-import { folderOwner, MediaFile, useSource } from "../sessions";
+import { readSavedSetting } from "../saved-settings";
+import { folderOwner, MediaFile, useFromSource } from "../sessions";
 import { useToolsPaneBeside } from "../shell";
-import { openFile, useFiles } from "./context";
+import { currentFiles, openFile, openFolder, SessionFolder, useFiles } from "./context";
+import { FileDialog } from "./FileDialog";
+import type { NamedFiles } from "./named";
+import { validPath } from "./source";
+import type { FilePictureProps } from "./Viewer";
+
+function folderPath(name: string, folder: string | null) {
+  let path = name.replaceAll("\\", "/").replace(/^\.\//, "").replace(/\/+$/, "");
+  const base = folder && folder.replaceAll("\\", "/").replace(/\/+$/, "") + "/";
+  if (base && path.startsWith(base)) path = path.slice(base.length);
+  if (validPath(path) && !/^[a-z]:\//i.test(path)) return path;
+}
+
+function FileButton({
+  path,
+  isFolder,
+  line,
+  words,
+  parent,
+  open,
+  children,
+}: {
+  path: string;
+  isFolder: boolean;
+  line?: number;
+  /** What the link says. A line it leaves out is added. */
+  words?: string;
+  parent?: string;
+  open: (opener: HTMLButtonElement) => void;
+  children: ReactNode;
+}) {
+  const Icon = isFolder
+    ? Folder
+    : /\.(png|jpe?g|webp|gif|svg|ico|avif|bmp)$/i.test(path)
+      ? FileImage
+      : /\.(tsx?|jsx?|[cm]js|py|go|rs|kt|java|html|css|sh|json|ya?ml|cpp|c|h)$/i.test(path)
+        ? FileCode
+        : FileText;
+  const showLine =
+    words !== undefined && line !== undefined && !new RegExp(`(?:#L|:)${line}(?!\\d)`).test(words);
+  return (
+    <button
+      type="button"
+      title={`Open ${line === undefined ? path : `${path}:${line}`}`}
+      onClick={(event) => open(event.currentTarget)}
+      className="inline cursor-pointer text-left text-accent underline decoration-accent/40 underline-offset-2 select-text wrap-anywhere hover:decoration-accent"
+    >
+      <Icon aria-hidden className="mr-1 inline-block size-[1em] align-[-0.15em]" />
+      {children}
+      {showLine && `:${line}`}
+      {parent && (
+        <span className="text-muted">
+          {" "}
+          · <PathText text={parent} />
+        </span>
+      )}
+    </button>
+  );
+}
 
 /** Words that open the file they name in the reply’s session folder, or plain words without one. */
 export function NamedFile({
   reply,
   file,
+  label,
   children,
   preview,
-}: FileLinkProps & { reply: { session: string } }) {
-  const source = useSource();
-  const branch = useSyncExternalStore(source.subscribe, () => {
-    const sessions = source.getState()?.sessions;
+  Picture,
+}: FileLinkProps & { reply: { session: string }; Picture: ComponentType<FilePictureProps> }) {
+  const branch = useFromSource((state) => {
+    const sessions = state?.sessions;
     const row = sessions?.find((candidate) => candidate.id === reply.session);
     return row && folderOwner(row, sessions).worktree?.branch;
   });
   const { store, connection } = useFiles(reply.session, branch);
-  const named = store.namedFiles(reply);
-  const path = useSyncExternalStore(
-    named.subscribe,
-    useCallback(() => named.pathOf(file.name), [named, file.name]),
-  );
+  const root = useContext(SessionFolder);
+  const named = store.namedFiles(reply, root);
+  useSyncExternalStore(named.subscribe, named.snapshot);
   const beside = useToolsPaneBeside();
+  const candidate =
+    beside &&
+    !preview &&
+    file.line === undefined &&
+    named.missing(file.name) &&
+    (label !== undefined || /[/\\]/.test(file.name))
+      ? folderPath(file.name, root)
+      : undefined;
+  const isMissing = named.missingOn(file.name, connection);
   useEffect(() => {
-    if (connection !== null) named.want(file.name, connection);
-  }, [named, file.name, connection]);
-  if (path === null) return children;
+    if (connection === null) return;
+    named.want(file.name, connection);
+    if (candidate && isMissing)
+      void named.wantFolder(candidate, connection, () =>
+        store.source.list(store.session, candidate),
+      );
+  }, [named, file.name, connection, candidate, isMissing, store]);
+  const [opening, setOpening] = useState<{
+    named: NamedFiles;
+    path: string;
+    opener: HTMLButtonElement;
+  }>();
+  if (opening && (opening.named !== named || !beside)) setOpening(undefined);
+  const folder = candidate && named.isFolder(candidate) ? candidate : undefined;
+  const path = named.pathOf(file.name) ?? folder;
+  if (!path && !opening) return children;
   if (preview)
-    return mediaTypeFor(path) ? (
+    return path && mediaTypeFor(path) ? (
       <MediaFile session={reply.session} path={path} name={path.split("/").at(-1)!} />
     ) : null;
   if (!beside) return children;
-  const Icon = /\.(png|jpe?g|webp|gif|svg|ico|avif|bmp)$/i.test(path)
-    ? FileImage
-    : /\.(tsx?|jsx?|[cm]js|py|go|rs|kt|java|html|css|sh|json|ya?ml|cpp|c|h)$/i.test(path)
-      ? FileCode
-      : FileText;
-  const place = file.line === undefined ? path : `${path}:${file.line}`;
   return (
-    <button
-      type="button"
-      title={`Open ${place}`}
-      onClick={() => openFile(path, file.line)}
-      className="inline cursor-pointer text-left text-accent underline decoration-accent/40 underline-offset-2 select-text wrap-anywhere hover:decoration-accent"
-    >
-      <Icon aria-hidden className="mr-1 inline-block size-[1em] align-[-0.15em]" />
-      {children}
-    </button>
+    <>
+      {path ? (
+        <FileButton
+          path={path}
+          isFolder={folder !== undefined}
+          line={file.line}
+          words={label}
+          parent={folder || (label ?? file.name).includes(path) ? undefined : named.parentOf(path)}
+          open={(opener) => {
+            if (!currentFiles(store)) return;
+            if (folder) openFolder(folder);
+            else if (readSavedSetting("reader.fileLinks") === "pane") openFile(path, file.line);
+            else setOpening({ named, path, opener });
+          }}
+        >
+          {children}
+        </FileButton>
+      ) : (
+        children
+      )}
+      {opening && (
+        <FileDialog
+          origin={store}
+          path={opening.path}
+          line={file.line}
+          opener={opening.opener}
+          close={() => setOpening(undefined)}
+          Picture={Picture}
+        />
+      )}
+    </>
   );
 }

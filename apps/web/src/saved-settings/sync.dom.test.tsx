@@ -104,16 +104,20 @@ test("conversation display stays in this app even when sharing settings", async 
   const server = await connect([
     setting("reader.mode", "Minimal"),
     setting("reader.expandReasoning", true),
+    setting("reader.fileLinks", "pane"),
   ]);
   expect(readSavedSetting("sameEverywhere")).toBe(true);
   expect(readSavedSetting("reader.mode")).toBe("Balanced");
   expect(readSavedSetting("reader.expandReasoning")).toBe(false);
+  expect(readSavedSetting("reader.fileLinks")).toBe("dialog");
   writeSavedSetting("reader.mode", "Full");
   writeSavedSetting("reader.expandReasoning", true);
+  writeSavedSetting("reader.fileLinks", "pane");
   writeSavedSetting("theme", "dark");
   await quiet();
   expect(stored("reader.mode")).toEqual({ value: "Full" });
   expect(stored("reader.expandReasoning")).toEqual({ value: true });
+  expect(stored("reader.fileLinks")).toEqual({ value: "pane" });
   expect(sent(server)).toEqual([[["theme", "dark"]]]);
 });
 

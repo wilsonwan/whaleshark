@@ -290,11 +290,14 @@ export class OpenFile {
       if (!stays) this.#show(line);
       return;
     }
-    const isWanted = this.marked !== undefined;
-    if (isWanted && this.truncated) {
-      const canCome = this.rest !== "loaded" && this.rest !== "full" && this.rest !== "not-text";
+    if (this.marked !== undefined) {
+      const canCome =
+        this.truncated &&
+        this.rest !== "loaded" &&
+        this.rest !== "full" &&
+        this.rest !== "not-text";
       if (canCome) this.awaited = line;
-      else this.beyond = this.rest !== "loaded";
+      else this.beyond = !this.hit || (this.truncated && this.rest !== "loaded");
     }
     if (stays) return;
     if (this.hit) this.scroll = 0;
@@ -308,9 +311,9 @@ export class OpenFile {
     if (line <= this.#pieces.breaks || (this.rest === "loaded" && line <= this.lines)) {
       this.awaited = undefined;
       if (this.follows) this.#show(line);
-    } else if (this.rest === "full" || this.rest === "not-text") {
+    } else if (this.rest === "full" || this.rest === "not-text" || this.rest === "loaded") {
       this.awaited = undefined;
-      this.beyond = true;
-    } else if (this.rest === "loaded") this.awaited = undefined;
+      this.beyond = !this.hit || this.rest !== "loaded";
+    }
   }
 }

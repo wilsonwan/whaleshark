@@ -202,9 +202,16 @@ or press **Hide steps** on the desktop to return to the shorter view.
 
 ## Read a long answer
 
-- The name of a file in an answer is a link when the file is in the folder. Press it to open the file,
-  at the line when the answer says one. A name that several files share stays plain, unless the answer
-  also writes the path of one of them.
+- The name of a file in an answer is a link when the file is in the folder. A name that several
+  files share stays plain unless the answer also gives the path of one of them.
+  On the desktop and web, click the link or press **Enter** or **Space** to read the file in a dialog
+  over the conversation. If the link names a line, the dialog highlights it. Press **Escape** or
+  **Close** to return to the link, keeping your place in **Changes** or **Files**.
+  Inside an HTML page the usual scrolling keys work, but **Escape** does not. Press **Tab** until you
+  reach **Close file**, or click **Close**.
+  Choose **Open in Files** to keep reading at the linked line in the side pane. Folder links open
+  there directly. To open files there by default, go to **Settings → General → Conversations**
+  and change **Open file links in** from **Dialog** to **Side pane**. This choice stays on this device.
 - If the desktop app cannot open a web or email link, choose **Copy address** to paste it into
   another app.
 - **Your message** takes you back to what you asked, when it has scrolled away.

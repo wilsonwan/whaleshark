@@ -6,6 +6,7 @@ import { hasFeature, useConnection } from "../sessions";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { ClosedPage } from "./ClosedPage";
 import type { OpenFile } from "./document";
+import { readingArea } from "./reading-area";
 import type { FilesStore } from "./store";
 import { readTable } from "./table";
 
@@ -22,8 +23,12 @@ function formatOf(file: OpenFile) {
   if (extension === "csv" || extension === "tsv") return extension;
 }
 
-export function useFileView(file: OpenFile, store: Pick<FilesStore, "showRaw">) {
-  const format = hasFeature(useConnection(), fileViewsFeature) ? formatOf(file) : undefined;
+export function useFileView(file: OpenFile, store: Pick<FilesStore, "showRaw">, remember = true) {
+  const connection = useConnection();
+  const canShow =
+    hasFeature(connection, fileViewsFeature) ||
+    (connection.source === "server" && connection.lastFeatures?.includes(fileViewsFeature));
+  const format = canShow ? formatOf(file) : undefined;
   const [saved, save] = useSavedSetting(`files.${format ?? "markdown"}`);
   const raw = file.raw ?? saved;
   const control = format ? (
@@ -36,16 +41,20 @@ export function useFileView(file: OpenFile, store: Pick<FilesStore, "showRaw">) 
       value={raw ? "Raw" : "Shown"}
       onValueChange={(choice) => {
         store.showRaw(choice === "Raw");
-        save(choice === "Raw");
+        if (remember) save(choice === "Raw");
       }}
     />
   ) : null;
   return { control, shown: raw ? undefined : format } as const;
 }
 
-const Table = memo(function Table({ rows }: { rows: string[][] }) {
+const Table = memo(function Table({ rows, path }: { rows: string[][]; path?: string }) {
   return (
-    <div className="min-h-0 flex-1 overflow-auto overscroll-contain select-text">
+    <div
+      data-reading-area=""
+      {...(path !== undefined && readingArea(path))}
+      className="-outline-offset-2 min-h-0 flex-1 overflow-auto overscroll-contain select-text"
+    >
       <table className="w-full text-left whitespace-pre">
         <thead className="sticky top-0 z-10 bg-sheet">
           <tr>
@@ -77,11 +86,13 @@ export function Shown({
   store,
   format,
   quotable,
+  inDialog = false,
 }: {
   file: OpenFile;
   store: Pick<FilesStore, "more">;
   format: "markdown" | "html" | "csv" | "tsv";
   quotable: boolean;
+  inDialog?: boolean;
 }) {
   const text = file.text;
   const table = useMemo(
@@ -94,19 +105,21 @@ export function Shown({
     if (!complete) store.more();
   }, [complete, store, file, file.loading, file.next]);
   if (!complete) return null;
-  if (format === "html") return <ClosedPage path={file.path} text={text} />;
+  if (format === "html") return <ClosedPage path={file.path} text={text} inDialog={inDialog} />;
   if (!table)
     return (
       <div
         data-quote-body={quotable ? file.path : undefined}
-        className="min-h-0 flex-1 overflow-auto p-2 select-text"
+        data-reading-area=""
+        {...(inDialog && readingArea(file.path))}
+        className="-outline-offset-2 min-h-0 flex-1 overflow-auto p-2 select-text"
       >
         <Markdown formulas text={text.replace(/^\uFEFF/, "")} />
       </div>
     );
   return (
     <>
-      <Table rows={table.rows} />
+      <Table rows={table.rows} path={inDialog ? file.path : undefined} />
       {table.more || file.truncated ? (
         <p className="p-2 text-muted">More rows or columns are not shown.</p>
       ) : null}

@@ -61,6 +61,17 @@ test("skills in slash suggestions start on and stay on this device", () => {
   expect([belongs, initial, read(false)]).toEqual(["device", true, false]);
 });
 
+test("file links open in a dialog by default and the destination belongs to this device", () => {
+  const { belongs, initial, values, read } = savedSettings["reader.fileLinks"];
+  expect([belongs, initial]).toEqual(["device", "dialog"]);
+  expect(values).toEqual(["dialog", "pane"]);
+  for (const value of values) expect(read(value)).toBe(value);
+  for (const value of ["Dialog", "side", true, null, 1]) {
+    expect(read(value)).toBeUndefined();
+    expect(read(value) ?? initial).toBe("dialog");
+  }
+});
+
 test("how Ctrl+Q quits belongs to the device, and is to hold it at first", () => {
   const { belongs, initial, values, read } = savedSettings["window.quitKey"];
   expect([belongs, initial]).toEqual(["device", "hold"]);

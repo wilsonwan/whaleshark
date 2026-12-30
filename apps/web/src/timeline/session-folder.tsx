@@ -1,9 +1,8 @@
-import { createContext, useContext, useEffect, useState } from "react";
-import { folderOwner, useSource, useFromSource, type Session } from "../sessions";
+import { useContext, useEffect, useState } from "react";
+import { SessionFolder } from "../files";
+import { folderOwner, sameEntries, useSource, useFromSource, type Session } from "../sessions";
 
-const FolderContext = createContext<string | null>(null);
-
-export const SessionFolderProvider = FolderContext.Provider;
+export const SessionFolderProvider = SessionFolder.Provider;
 
 /** The path from `folder` when the path lies inside it, otherwise the path unchanged. */
 export function pathInside(path: string, folder: string | null): string {
@@ -17,7 +16,7 @@ export function pathInside(path: string, folder: string | null): string {
 
 /** Shows a path from the folder the open session works in, when it lies inside it. */
 export function useShownPath(): (path: string) => string {
-  const folder = useContext(FolderContext);
+  const folder = useContext(SessionFolder);
   return (path) => pathInside(path, folder);
 }
 
@@ -27,26 +26,31 @@ export function useShownPath(): (path: string) => string {
 */
 export function useSessionFolder(opened: Session): string | null {
   const source = useSource();
-  const inWorktree = useFromSource((state) => {
+  const worktree = useFromSource((state) => {
     const owner = folderOwner(opened, state?.sessions);
-    return owner.worktree ? owner.id : null;
-  });
-  const [read, setRead] = useState<{ id: string; folder: string | null } | null>(null);
+    return owner.worktree ? [owner.id, owner.machine, owner.worktree.branch] : [];
+  }, sameEntries);
+  const stage = useFromSource(
+    (state) => folderOwner(opened, state?.sessions).worktree?.state ?? null,
+  );
+  const [read, setRead] = useState<{ worktree: typeof worktree; folder: string | null }>();
   useEffect(() => {
-    if (inWorktree === null) return;
+    const [id] = worktree;
+    if (!id) return;
     let active = true;
-    void source.worktreeDetails(inWorktree).then((result) => {
-      if (active)
-        setRead({ id: inWorktree, folder: result.ok ? result.value.sessionFolder : null });
+    void source.worktreeDetails(id).then((result) => {
+      if (!active) return;
+      if (result.ok) setRead({ worktree, folder: result.value.sessionFolder });
+      else setRead((held) => (held?.worktree === worktree ? held : { worktree, folder: null }));
     });
     return () => {
       active = false;
     };
-  }, [source, inWorktree]);
+  }, [source, worktree, stage]);
   const ofProject = useFromSource((state) => {
     const { project, machine } = folderOwner(opened, state?.sessions);
     return state?.projects.find((row) => row.id === project && row.machine === machine)?.path;
   });
-  if (inWorktree !== null) return read?.id === inWorktree ? read.folder : null;
+  if (worktree.length) return read?.worktree === worktree ? read.folder : null;
   return ofProject ?? null;
 }
