@@ -28,7 +28,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.protocol.TimelineItem
+import io.github.wilsonwan.whaleshark.protocol.Tool
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
@@ -147,6 +149,45 @@ internal fun StepsLine(steps: List<TimelineItem>, waiting: Set<String>, open: ()
         },
         open = open,
     )
+}
+
+@Composable
+internal fun TurnSteps(row: ConversationRow, open: () -> Unit) {
+    val folder = LocalSessionFolder.current.path
+    val failures = remember(row.steps) { row.failures }
+    val failed =
+        if (failures.isEmpty()) null
+        else {
+            val commands = failures.all { (it.content as ItemContent.ToolRun).tool is Tool.Command }
+            howMany(failures.size, if (commands) "command" else "step") + " failed"
+        }
+    Column {
+        for (step in row.steps) {
+            val run = step.content as? ItemContent.ToolRun ?: continue
+            val waits = step.id in row.waiting
+            if (!run.failed && !waits) continue
+            val line = run.line(waits, folder)
+            QuietLine(
+                listOf(line.title, line.end).filter(String::isNotEmpty).joinToString(" · "),
+                "step-${step.id}",
+                line.name,
+                icon = if (run.failed) LineIcons.circleX else run.tool.icon,
+                problem = run.failed,
+                endsWithPath = line.endsWithPath,
+                opens = false,
+                open = open,
+            )
+        }
+        if (!row.live)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                QuietLine("Show steps", "steps", open = open)
+                if (failed != null)
+                    Text(failed, color = MaterialTheme.colorScheme.error, style = quietText)
+            }
+    }
 }
 
 @Composable
@@ -296,7 +337,7 @@ internal fun WorkingLine(
                 },
             color = muted,
             inlineContent = marks,
-            maxLines = lineLimit,
+            maxLines = if (working.compact) 1 else lineLimit,
             overflow = cutOf(working.endsWithPath),
             style = quietText,
         )

@@ -132,6 +132,7 @@ const own: Record<string, LucideIcon> = {
   "composer.effort": Gauge,
   "composer.permissions": Shield,
   "session.switchAgent": ArrowLeftRight,
+  "session.restartAgent": RotateCw,
   "session.compact": Shrink,
   "session.dictate": Mic,
   "layout.sidebar": PanelLeft,

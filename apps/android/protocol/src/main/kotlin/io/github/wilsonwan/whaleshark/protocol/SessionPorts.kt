@@ -5,12 +5,20 @@ import kotlinx.serialization.json.put
 
 /** Says that the server lists the ports of a session's programs. */
 const val SESSION_PORTS = "session-ports"
+const val SESSION_SERVERS = "session-servers"
 
 /**
  * A port on the server's computer, and a name for the program that listens on it. [background] is
  * the entry of the session's background that the program belongs to, where the server is sure.
  */
-data class SessionPort(val port: Int, val program: String?, val background: String? = null)
+data class SessionPort(
+    val port: Int,
+    val program: String?,
+    val background: String? = null,
+    val source: String? = null,
+    val terminal: String? = null,
+    val stopToken: String? = null,
+)
 
 private fun readPort(fields: Fields): SessionPort {
     val port = fields.count("port")
@@ -23,14 +31,28 @@ private fun readPort(fields: Fields): SessionPort {
         fields.optional("background") { value, path ->
             readText(value, path, ProtocolLimits.MAX_ENTITY_ID_LENGTH)
         },
+        fields.optional("source") { _, _ -> fields.one("source", "terminal", "agent") },
+        fields.optional("terminal") { _, _ -> fields.terminalId("terminal") },
+        fields.optional("stopToken") { value, path ->
+            readText(value, path, ProtocolLimits.MAX_ENTITY_ID_LENGTH)
+        },
     )
 }
 
-/** The ports on which programs listen that work in the session's folder, by number. */
+/** The ports of the session's programs and of programs in its folder, by number. */
 fun listPorts(session: String) =
     SessionCall(
         SessionMethods.listPorts,
         buildJsonObject { put("session", entityId(session)) },
+    )
+
+fun stopPort(session: String, stopToken: String) =
+    SessionCall(
+        SessionMethods.stopPort,
+        buildJsonObject {
+            put("session", entityId(session))
+            put("stopToken", entityId(stopToken))
+        },
     )
 
 internal fun readPorts(fields: Fields): List<SessionPort> =

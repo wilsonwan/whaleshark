@@ -12,9 +12,10 @@ import {
 } from "@whaleshark/protocol";
 import type { AdapterOpenOptions } from "./adapter.ts";
 import { fitsText, maxCleanedLength, type TextCleaner } from "./clean-text.ts";
+import { wordsOf } from "./command-words.ts";
 import { jsonBytes } from "./item-size.ts";
 import { fields, OpenCodeError, type OpenCodeHttp } from "./opencode-http.ts";
-import type { OpenCodeTurn } from "./opencode-mapping.ts";
+import type { OpenCodeTurn, ShellCall } from "./opencode-mapping.ts";
 import { toolResult, type Fields } from "./opencode-tools.ts";
 import {
   type AnswerLimits,
@@ -22,6 +23,7 @@ import {
   selectionLimits,
   selectionPrompt,
 } from "./requests.ts";
+import { sessionChoice, unchanged, type SessionApprovals } from "./session-approval.ts";
 
 export const maxTurnRequests = 1000;
 
@@ -31,7 +33,7 @@ type Field = AnswerLimits & {
   options: { label: string; value: string }[];
 };
 type Pending = { key: string; path: string } & (
-  | { kind: "permission"; source?: Fields }
+  | { kind: "permission"; source?: Fields; remember?: () => void }
   | { kind: "form"; fields: Field[] }
 );
 
@@ -143,7 +145,63 @@ export function formAnswer(mapping: Field[], answers: QuestionAnswer[]) {
   return Object.fromEntries(pairs);
 }
 
-export function approval(data: Fields, clean: TextCleaner, log: (line: string) => void) {
+const partOnly = "This may show only a part of the command";
+const folderNamed = "Runs in the folder named on this card";
+
+const isShown = (command: unknown): command is string =>
+  exact(command) &&
+  !!command.trim() &&
+  !command.includes("[hidden]") &&
+  !/[^\P{Cc}\n]/u.test(command);
+
+function folderWords(input: Fields) {
+  const folder = input.workdir ?? input.cwd;
+  if (folder === undefined) return;
+  const plain = typeof folder === "string" && /^[^\p{C}\s"]+$/u.test(folder);
+  return `Runs in the folder ${plain ? folder : JSON.stringify(folder)}`;
+}
+
+/** `resources` can leave out parts of the command, so the call itself has to be the same. */
+function shellRule(data: Fields, { input, live }: ShellCall, clean: TextCleaner) {
+  const { command } = input;
+  const resources = data.resources as string[];
+  if (!live || !isShown(command) || resources.length !== 1 || resources[0] !== command) return;
+  if (Object.keys(input).some((key) => !["command", "timeout", "description"].includes(key)))
+    return;
+  if (!unchanged(command, clean)) return;
+  const { metadata } = data;
+  if (
+    metadata != null &&
+    (!fields(metadata) ||
+      (metadata.command !== undefined && metadata.command !== command) ||
+      Object.keys(metadata).some((key) => key !== "command" && key !== "description"))
+  )
+    return;
+  const name = wordsOf(command)?.[0];
+  if (!name || name.quoted || !/^[A-Za-z0-9_][A-Za-z0-9_.+-]*$/u.test(name.text)) return;
+  const list = name.text === "ls";
+  const choice = list
+    ? sessionChoice("Allow ls * for this session", "ls *", clean)
+    : sessionChoice(`Allow exactly ${command} for this session`, `Exactly ${command}`, clean);
+  if (choice) return { key: list ? "ls *" : command, choice };
+}
+
+export function approval(
+  data: Fields,
+  clean: TextCleaner,
+  log: (line: string) => void,
+  call?: ShellCall,
+) {
+  return permission(data, clean, log, true, call)?.details;
+}
+
+function permission(
+  data: Fields,
+  clean: TextCleaner,
+  log: (line: string) => void,
+  mayRemember: boolean,
+  call?: ShellCall,
+) {
   const action = display(data.action, clean) || display(data.tool, clean) || "Run a tool";
   const { resources, metadata } = data;
   if (
@@ -153,9 +211,18 @@ export function approval(data: Fields, clean: TextCleaner, log: (line: string) =
   )
     return;
   let subject: ApprovalSubject | undefined;
+  let more: string | undefined;
+  let where: string | undefined;
+  let rule: ReturnType<typeof shellRule>;
   if (action === "shell" || action === "bash") {
     if (resources.some((r) => /[^\P{Cc}\n]/u.test(r))) return;
-    const command = resources.join("\n");
+    where = call && folderWords(call.input);
+    if (where) more = folderNamed;
+    let command = resources.join("\n");
+    if (call && isShown(call.input.command)) {
+      command = call.input.command;
+      if (mayRemember) rule = shellRule(data, call, clean);
+    } else more = where ? `${partOnly}. ${folderNamed}` : partOnly;
     if (!exact(command)) return;
     subject = { kind: "command", command };
   } else if (fields(metadata) && Array.isArray(metadata.files) && metadata.files.length) {
@@ -170,14 +237,22 @@ export function approval(data: Fields, clean: TextCleaner, log: (line: string) =
     if (!exact(input)) return;
     subject = { kind: "tool", name: action, input };
   }
+  const reason = [
+    where,
+    rule?.key === "ls *" && "ls * covers ls with any ordinary arguments.",
+    display(data.message, clean),
+  ]
+    .filter(Boolean)
+    .join("\n");
   const details = fit(
     {
       kind: "approval",
       title: action,
-      reason: display(data.message, clean) || null,
+      reason: reason || null,
       subject,
       choices: [
         { id: "once", label: "Allow once", allows: true, reach: "once" },
+        ...(rule ? [rule.choice] : []),
         { id: "reject", label: "Deny", allows: false },
       ],
     },
@@ -188,29 +263,33 @@ export function approval(data: Fields, clean: TextCleaner, log: (line: string) =
     (details.subject.kind === "edit" && details.subject.changesOmitted)
   )
     return;
-  return details;
+  return { details, rule, more };
 }
 
 export class OpenCodeRequests {
   #seen = new Set<string>();
   #deliveries = new Set<Promise<void>>();
+  #confirming = new Map<string, () => void>();
   #recovery = 0;
   #open = new Map<string, Pending>();
   #sink: Pick<AdapterOpenOptions, "log" | "report" | "drop" | "clean">;
   #http: OpenCodeHttp;
   #mapping: OpenCodeTurn;
   #failed: (error: unknown) => void;
+  #approvals: () => SessionApprovals | undefined;
 
   constructor(
     sink: AdapterOpenOptions,
     http: OpenCodeHttp,
     mapping: OpenCodeTurn,
     failed: (error: unknown) => void,
+    approvals: () => SessionApprovals | undefined,
   ) {
     this.#sink = sink;
     this.#http = http;
     this.#mapping = mapping;
     this.#failed = failed;
+    this.#approvals = approvals;
   }
 
   async recover(session: string, active: () => boolean) {
@@ -241,7 +320,8 @@ export class OpenCodeRequests {
     for (const [, items, type] of lists) {
       for (const item of items) {
         if (!active()) return;
-        if (fields(item) && item.sessionID === session) this.event(type, item, session, false);
+        if (fields(item) && item.sessionID === session)
+          this.event(type, item, session, false, true);
       }
     }
   }
@@ -254,7 +334,7 @@ export class OpenCodeRequests {
     this.#sink.report({ type: "request-withdrawn", key: pending.key });
   }
 
-  event(type: string, data: Fields, session: string, stopping: boolean) {
+  event(type: string, data: Fields, session: string, stopping: boolean, recovered = false) {
     const kind = type.startsWith("permission.") ? "permission" : "form";
     const id = type === "permission.replied" ? data.requestID : data.id;
     if (typeof id !== "string" || !/^[a-zA-Z0-9_-]{1,1024}$/.test(id)) {
@@ -263,6 +343,7 @@ export class OpenCodeRequests {
     }
     const token = kind + "/" + id;
     if (type !== "permission.asked" && type !== "form.created") {
+      if (data.reply !== "once") this.#confirming.delete(token);
       if (!this.#seen.has(token) && this.#seen.size < maxTurnRequests) this.#seen.add(token);
       return this.#withdraw(token, data.reply === "reject");
     }
@@ -276,6 +357,7 @@ export class OpenCodeRequests {
     const path = `/session/${session}/${token}`;
     let details: RequestDetails | undefined;
     let answerLimits: AnswerLimits[] | undefined;
+    let more: string | undefined;
     if (kind === "form") {
       const form = formDetails(data, { kind, key, path }, this.#sink.clean);
       if (!form && !stopping) this.#notice();
@@ -285,11 +367,8 @@ export class OpenCodeRequests {
       );
       this.#open.set(token, { kind, key, path, fields: form?.fields ?? [] });
     } else {
-      try {
-        details = approval(data, this.#sink.clean, this.#sink.log);
-      } catch {
-        this.#sink.drop("a malformed OpenCode approval");
-      }
+      const approvals = this.#approvals();
+      let rule;
       const source =
         fields(data.source) &&
         typeof data.source.id === "string" &&
@@ -298,10 +377,33 @@ export class OpenCodeRequests {
           (typeof data.source.messageID === "string" && data.source.messageID.length <= 1024))
           ? { id: data.source.id, messageID: data.source.messageID }
           : undefined;
-      this.#open.set(token, { kind, key, path, source });
+      try {
+        const asked = permission(
+          data,
+          this.#sink.clean,
+          this.#sink.log,
+          !!approvals && !recovered,
+          this.#mapping.shellCall(source),
+        );
+        details = asked?.details;
+        rule = asked?.rule;
+        more = asked?.more;
+      } catch {
+        this.#sink.drop("a malformed OpenCode approval");
+      }
+      const remember = rule && approvals?.onSuccess(rule.key);
+      this.#open.set(token, { kind, key, path, source, remember });
+      if (!stopping && rule && approvals?.allows(rule.key))
+        return this.#reply(token, { kind: "approval", choice: "once" });
     }
     if (!details || stopping) return this.#reply(token);
-    this.#sink.report({ type: "request", key, details, ...(answerLimits && { answerLimits }) });
+    this.#sink.report({
+      type: "request",
+      key,
+      details,
+      ...(answerLimits && { answerLimits }),
+      ...(more && { more }),
+    });
   }
 
   #notice() {
@@ -329,7 +431,10 @@ export class OpenCodeRequests {
     this.#open.delete(token);
     let body;
     if (pending.kind === "permission") {
-      const decision = answer?.kind === "approval" && answer.choice === "once" ? "once" : "reject";
+      const choice = answer?.kind === "approval" ? answer.choice : undefined;
+      if (choice === "allow-session" && pending.remember)
+        this.#confirming.set(token, pending.remember);
+      const decision = choice === "once" || this.#confirming.has(token) ? "once" : "reject";
       if (decision === "reject") this.#mapping.declined(pending.source);
       body = { decision };
     } else if (answer?.kind === "question" && answer.answers) {
@@ -339,8 +444,12 @@ export class OpenCodeRequests {
     }
     const delivery = this.#http
       .empty(pending.path + (body ? "/reply" : ""), body)
+      .then(() => this.#confirming.get(token)?.())
       .catch(this.#failed)
-      .finally(() => this.#deliveries.delete(delivery));
+      .finally(() => {
+        this.#confirming.delete(token);
+        this.#deliveries.delete(delivery);
+      });
     this.#deliveries.add(delivery);
   }
 }

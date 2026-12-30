@@ -49,6 +49,8 @@ import io.github.wilsonwan.whaleshark.protocol.FILE_NAMES
 import io.github.wilsonwan.whaleshark.protocol.FILE_VIEWS
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_ARCHIVE
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_COMMANDS
+import io.github.wilsonwan.whaleshark.protocol.FOLDER_CUSTOM_ICONS
+import io.github.wilsonwan.whaleshark.protocol.FOLDER_ORDER
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_PINS
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_REPOSITORIES
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_REVERT
@@ -129,6 +131,7 @@ import io.github.wilsonwan.whaleshark.protocol.QUOTE_PLACES
 import io.github.wilsonwan.whaleshark.protocol.READ_ALOUD
 import io.github.wilsonwan.whaleshark.protocol.REPLACE_SIDE_CHAT
 import io.github.wilsonwan.whaleshark.protocol.RESET_ID
+import io.github.wilsonwan.whaleshark.protocol.RESTART_AGENT
 import io.github.wilsonwan.whaleshark.protocol.RESTORE_PIN
 import io.github.wilsonwan.whaleshark.protocol.SAY_INSTEAD
 import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
@@ -141,6 +144,8 @@ import io.github.wilsonwan.whaleshark.protocol.SESSION_MOVE_HISTORY
 import io.github.wilsonwan.whaleshark.protocol.SESSION_MOVE_SETTINGS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_PORTS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_SEARCH
+import io.github.wilsonwan.whaleshark.protocol.SESSION_SERVERS
+import io.github.wilsonwan.whaleshark.protocol.SESSION_TITLE_INSTRUCTIONS
 import io.github.wilsonwan.whaleshark.protocol.SHARED_PROJECTS
 import io.github.wilsonwan.whaleshark.protocol.SIDE_CHATS
 import io.github.wilsonwan.whaleshark.protocol.SIDE_CHAT_KEYS
@@ -156,6 +161,7 @@ import io.github.wilsonwan.whaleshark.protocol.TerminalOutput
 import io.github.wilsonwan.whaleshark.protocol.USAGE_CHOICE
 import io.github.wilsonwan.whaleshark.protocol.VisualCheck
 import io.github.wilsonwan.whaleshark.protocol.VisualChecks
+import io.github.wilsonwan.whaleshark.protocol.WORKTREE_SETUP
 import io.github.wilsonwan.whaleshark.protocol.Webhooks
 import io.github.wilsonwan.whaleshark.protocol.readPage
 import io.github.wilsonwan.whaleshark.protocol.uploadAttachment
@@ -237,6 +243,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         GIT_PUSH_CHECKOUT,
         IMAGE_READ,
         SESSION_PORTS,
+        SESSION_SERVERS,
         PORT_STREAMS,
         PORT_FAMILY,
         SCHEDULES,
@@ -252,6 +259,8 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         MISSION_THREAD_NAMES,
         MISSION_NOTICES,
         MISSION_PAUSE,
+        io.github.wilsonwan.whaleshark.protocol.MISSION_LIMITS,
+        io.github.wilsonwan.whaleshark.protocol.MISSION_KEPT_FILES,
         MISSION_MESSAGES,
         MISSION_SUGGESTIONS,
         MISSION_NAMES,
@@ -259,6 +268,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         MCP_EDITS,
         MCP_COMMAND_STARTUP,
         START_ANEW,
+        RESTART_AGENT,
         COMPUTER_USE,
         AGENT_UPDATES,
         CUSTOM_ACP,
@@ -309,6 +319,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         USAGE_CHOICE,
         SCHEDULE_DELIVERY,
         GIT_TEXT_RULES,
+        SESSION_TITLE_INSTRUCTIONS,
         GITHUB_SIGN_IN,
         GITHUB_TOOL,
         "forge-confirmation",
@@ -330,10 +341,13 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         PROJECT_RELOCATION,
         SESSION_FOLDER_RECOVERY,
         PROJECT_CHOICES,
+        FOLDER_CUSTOM_ICONS,
         PROJECT_REMOVAL_COUNT,
         FOLDER_COMMANDS,
         COMMAND_PAGES,
+        WORKTREE_SETUP,
         FOLDER_PINS,
+        FOLDER_ORDER,
         FOLDER_ARCHIVE,
         SavedSettings.FEATURE,
         SavedSettings.KEPT_FILTERS,

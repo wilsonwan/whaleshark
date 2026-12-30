@@ -386,6 +386,8 @@ export function mergedSource(
     );
     let lastSessions: SourceState["sessions"] | undefined;
     let translatedSessions: SourceState["sessions"] = [];
+    let lastArchived: SourceState["archived"] | undefined;
+    let translatedArchived: SourceState["archived"];
     function readOwner(expected: ConnectionStatus) {
       if (!part?.ready() || connection(id) !== expected || part.source.getConnection() !== expected)
         return;
@@ -395,6 +397,16 @@ export function mergedSource(
         settings: data.settings,
         get projects() {
           return data.projects.map(part.translate.project);
+        },
+        get archived() {
+          if (lastArchived !== data.archived) {
+            lastArchived = data.archived;
+            translatedArchived = {
+              ...data.archived,
+              sessions: data.archived.sessions.map(part.translate.session),
+            };
+          }
+          return translatedArchived;
         },
         get sessions() {
           if (lastSessions !== data.sessions) {

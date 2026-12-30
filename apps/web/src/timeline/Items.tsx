@@ -356,6 +356,7 @@ export const TimelineEntry = memo(function TimelineEntry({
   reasoning = false,
   tight = false,
   inWork = false,
+  appOnly = false,
   target = false,
   quiet = false,
   closing = false,
@@ -373,6 +374,8 @@ export const TimelineEntry = memo(function TimelineEntry({
   tight?: boolean;
   /** Whether it is one of the steps under a work line. */
   inWork?: boolean;
+  /** Whether the tool line stands with the steps, leaving just its interactive card here. */
+  appOnly?: boolean;
   /** Marked as the place the person asked to go to. */
   target?: boolean;
   /** Whether a failed step starts closed. */
@@ -432,8 +435,8 @@ export const TimelineEntry = memo(function TimelineEntry({
           <FileActivity calls={[item as FileCall]} full={full} quiet={quiet} />
         ) : (
           <>
-            <ToolLine call={item as LineCall} full={full} quiet={quiet} />
-            {item.tool.kind === "other" && item.tool.app && (
+            {!appOnly && <ToolLine call={item as LineCall} full={full} quiet={quiet} />}
+            {!inWork && item.tool.kind === "other" && item.tool.app && (
               <McpApp key={item.tool.app} app={item.tool.app} name={item.tool.name} />
             )}
           </>

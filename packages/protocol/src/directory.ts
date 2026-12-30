@@ -1,13 +1,16 @@
 import { entityIdSchema, linkWordSchema, maxEntityIdLength, missionIdSchema } from "./names.ts";
+import { maxAwaySessionLength } from "./away-sessions.ts";
 import { sessionMoveSchema } from "./session-move.ts";
 import { mcpDirectorySchema } from "./mcp.ts";
 import { agentVariablesSchema } from "./agent-variables.ts";
 import { agentDetailsSchema } from "./agent-details.ts";
 import { agentIdSchema, agentText } from "./agent-identity.ts";
 import { savedCommandsSchema } from "./folder-commands.ts";
+import { folderMarkSchema } from "./folder-marks.ts";
 import { gitTextRulesSchema, gitTextStyleSchema, projectGitTextSchema } from "./git-text.ts";
 import { z } from "zod";
 import { titleApiSchema } from "./title-api.ts";
+import { titleInstructionsSchema } from "./title-instructions.ts";
 import { boundedText, jsonObject, safeCount } from "./messages.ts";
 import { maxPathLength } from "./paths.ts";
 import { maxModeIdLength, projectTrustReadSchema } from "./permissions.ts";
@@ -540,6 +543,14 @@ const threadSuggestionSchema = z.object({
   failed: z.literal(true).optional(),
 });
 
+/** The other computer of the person that a thread runs on, or ran on last. */
+export const threadPlaceSchema = z.object({
+  computer: serverIdSchema,
+  name: boundedText(maxMachineNameLength),
+  /** The session there. Null while it is not known whether it began. */
+  session: boundedText(maxAwaySessionLength).nullable(),
+});
+
 /** A thread of a mission: a part of its plan together with the session that works on it. */
 export const missionThreadSchema = z.object({
   mission: missionIdSchema,
@@ -548,8 +559,15 @@ export const missionThreadSchema = z.object({
   state: linkWordSchema,
   /** Since when it is in this state, in milliseconds since the epoch. */
   since: safeCount(),
-  /** Null before it has started or when its conversation was deleted. */
+  /** Null before it has started, when its conversation was deleted, or with `on`. */
   session: entityIdSchema.nullable(),
+  /** Present while it runs, or ran last, on another computer of the person. `session` is null then. */
+  on: threadPlaceSchema
+    .extend({
+      /** Present while that computer cannot be reached. */
+      unreachable: z.literal(true).optional(),
+    })
+    .optional(),
   /** Present only when removing this thread's folder deleted its conversation. */
   deletedWithFolder: z.literal(true).optional().catch(undefined),
   /** What a suggestion is about or why it could not start. The last note for a deleted conversation. */
@@ -644,11 +662,13 @@ export const entityKinds = {
          * while it has the one `projects.icon` finds, and from older servers.
          */
         icon: z.string().max(maxProjectIconLength).optional(),
+        folderMark: folderMarkSchema.optional().catch(undefined),
         /**
          * How its commits and pull requests are written, on all of the person's computers. Absent
          * while nobody chose it, and from older servers.
          */
         gitText: projectGitTextSchema.optional(),
+        titleInstructions: titleInstructionsSchema.optional(),
       }),
     ]),
   },
@@ -731,6 +751,10 @@ export const entityKinds = {
          * `working`. Absent while there is nothing, and from older servers.
          */
         background: z.array(sessionBackgroundSchema).max(maxBackgroundEntries).optional(),
+        /** A subagent is starting, running inside the agent or working on another computer. */
+        hasRunningSubagents: z.boolean().optional(),
+        /** A command may still be running before the agent lists it as background work. */
+        unconfirmedCommands: z.boolean().optional(),
         /** Whether there is something the user has not seen. Absent from older servers: read as false. */
         unread: z.boolean().optional(),
         unreadRevision: z.int().optional(),
@@ -785,6 +809,7 @@ export const entityKinds = {
       newSessionAgent: newSessionAgentSchema.nullable().optional(),
       /** Null while none is set. Absent from older servers. */
       titleWriter: titleWriterSchema.nullable().optional(),
+      titleInstructions: titleInstructionsSchema.optional(),
       titleApi: titleApiSchema.nullable().optional(),
       titleKeySet: z.boolean().optional(),
       /** The folder new worktrees go into, or null for the default. Absent from older servers. */
@@ -819,6 +844,7 @@ export const entityKinds = {
       worktreeSweep: z.boolean().optional(),
       worktreeIdleDays: z.int().min(1).max(365).optional(),
       allowPortForwardStreams: z.boolean().optional(),
+      discoverSessionPorts: z.boolean().optional(),
       agentSettingsAccess: agentSettingsAccessSchema.optional(),
       agentAnswerScope: agentAnswerScopeSchema.optional(),
       quickReplies: quickRepliesSchema.optional(),

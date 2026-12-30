@@ -64,7 +64,7 @@ export function userContent(
   sender?: string,
   quotes?: QuoteLink[],
   { forwarded, suggestion, names }: MessageMarks = {},
-): ItemContent {
+): Extract<ItemContent, { kind: "user" }> {
   return {
     kind: "user",
     ...(quotes && { quotes }),
@@ -253,7 +253,7 @@ export class Timeline {
     marks?: MessageMarks,
   ): void {
     const content = userContent(text, attachments, this.#sender, quotes, marks);
-    if (turn && content.kind === "user") content.turn = turn;
+    if (turn) content.turn = turn;
     const entry = this.#entry(undefined, content, now);
     if (id !== undefined) entry.id = id;
     this.#write([this.#version(entry, now)]);

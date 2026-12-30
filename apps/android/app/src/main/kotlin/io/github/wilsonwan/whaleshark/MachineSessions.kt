@@ -55,6 +55,7 @@ internal class MachineSessions(
     val folds: KeptFolds = KeptFolds(),
     keptCards: KeptCards = KeptCards(),
     val overviews: KeptOverviews = KeptOverviews(),
+    val keptPauses: KeptPauses = KeptPauses(),
 ) {
     /** What messages call this connection. */
     var name by mutableStateOf(name)
@@ -142,9 +143,16 @@ internal class MachineSessions(
 
     /** What the list shows until the server sent its own. */
     var last: KeptList? = null
+        set(value) {
+            field = value
+            icons.observe(shownDirectory())
+        }
 
     val connection
         get() = link.state.value as? Connected
+
+    var restartSupported by mutableStateOf(RESTART_AGENT in connection?.features.orEmpty())
+        private set
 
     val forge = ForgeNavigation(this)
     val archives = ArchivedSessions(this)
@@ -202,6 +210,14 @@ internal class MachineSessions(
     }
 
     private val composers = mutableStateMapOf<String, ComposerState>()
+
+    fun endTalk(mission: String, directory: DirectorySnapshot) {
+        for (controls in composers.values) {
+            if (directory.missionOf(controls.id)?.mission != mission) continue
+            for (owner in listOfNotNull(controls, controls.request?.instead)) owner.conversation
+                ?.endWithWords() ?: dictation.keepWords(owner)
+        }
+    }
 
     private val changeViews = mutableMapOf<String, SessionChanges>()
 
@@ -303,6 +319,7 @@ internal class MachineSessions(
         scope.launch {
             combine(selected, link.directory.snapshot, link.state, ::Triple).collect {
                 (id, snapshot, state) ->
+                if (state is Connected) restartSupported = RESTART_AGENT in state.features
                 drafts.forge.follow(link, machineId)
                 watching.observe()
                 links.observe()
@@ -319,6 +336,7 @@ internal class MachineSessions(
                 projects.observe()
                 val epoch = snapshot.cursor?.epoch
                 val shown = last?.until(snapshot) ?: snapshot
+                icons.observe(shown)
                 fun session(key: String) = shown.session(key)?.data as? EntityData.Session
                 fun waiting(row: EntityData.Session?) =
                     row?.request?.takeIf { row.state == SessionState.NEEDS_YOU }

@@ -45,7 +45,8 @@ internal fun List<ConversationRow>.withNews(opened: Set<String>): List<Conversat
             val start = index
             while (index < this@withNews.size) {
                 val row = this@withNews[index]
-                if (!row.isNews && row.part !in quietParts) break
+                if (!row.isNews && (row.part !in quietParts || row.stepMode != ReaderMode.BALANCED))
+                    break
                 index++
             }
             val within = this@withNews.subList(start, index).toList()
@@ -126,9 +127,8 @@ internal fun ThreadsLine(threads: ItemContent.Threads) {
 internal const val FOLDED_DAYS = "earlier"
 
 /**
- * Folds the days before [today] into one row, but never the last thing the person wrote and what
- * came after it. With [older] there are more messages that were not loaded. The rows from a place
- * on are what [near] makes of them.
+ * Folds what [foldedUntil] says of the days before [today] into one row. With [older] there are
+ * more messages that were not loaded. The rows from a place on are what [near] makes of them.
  */
 internal fun List<ConversationRow>.withFold(
     today: LocalDate,
@@ -150,11 +150,30 @@ internal fun List<ConversationRow>.withFold(
 
 private fun LocalDate.startsAt(zone: ZoneId) = atStartOfDay(zone).toInstant().toEpochMilli()
 
-/** The place of the first row that is not in the folded days. */
+/**
+ * The place of the first row that is not in the folded days. Without a row of [today] that is the
+ * last thing the person wrote, or the very first row. With one, it is the last thing the person
+ * wrote before today if no two neighbouring items from there up to and including the first of today
+ * are [LONG_PAUSE] or more apart. Otherwise it is the first row of today.
+ */
 internal fun List<ConversationRow>.foldedUntil(today: LocalDate, zone: ZoneId): Int {
     val start = today.startsAt(zone)
-    val ofToday = indexOfFirst { it.item.time >= start }
-    return if (ofToday < 0) maxOf(indexOfLast { it.isWrittenByPerson }, 0) else ofToday
+    val ofToday = indices.indexOfFirst { itemForDay(it).time >= start }
+    if (ofToday < 0) return maxOf(indexOfLast { it.isWrittenByPerson }, 0)
+    val written = take(ofToday).indexOfLast { it.isWrittenByPerson }
+    val goesOn = written >= 0 && !pausesBetween(written, ofToday, start)
+    return if (goesOn) written else ofToday
+}
+
+/**
+ * Whether two neighbouring items of the rows [from] to [to], up to the first from [start] on, are
+ * [LONG_PAUSE] or more apart. Rows without a time of their own repeat that of an item, or have
+ * none.
+ */
+private fun List<ConversationRow>.pausesBetween(from: Int, to: Int, start: Long): Boolean {
+    val within = subList(from, to + 1).flatMap { row -> row.steps + row.item } + itemForDay(to)
+    val (before, after) = within.map { it.time }.filter { it > 0 }.sorted().partition { it < start }
+    return (before + after.take(1)).zipWithNext().any { (one, next) -> next - one >= LONG_PAUSE }
 }
 
 private val ConversationRow.isWrittenByPerson

@@ -161,6 +161,20 @@ class ProjectSelectionTest : ProjectListFixture() {
     }
 
     @Test
+    fun oneArchivedProjectCanStillBeReadInItsSettings() = runTest {
+        open { withArchived() }
+        press("projects-filter")
+        press("projects-filter-ARCHIVED")
+        hold("old")
+        press("menu-1 selected")
+        press("project-settings")
+        tag("settings-archived").assertExists()
+        tag("settings-name").assertIsNotEnabled()
+        press("settings-close")
+        tag(row("old")).assertIsSelected()
+    }
+
+    @Test
     fun archivedProjectsAreBroughtBackAtOnce() = runTest {
         val fake = open { withArchived() }
         press("projects-filter")

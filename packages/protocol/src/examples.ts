@@ -5,6 +5,7 @@ import type { MessageType } from "./messages.ts";
 import type { CallName, EventName, MethodName } from "./methods.ts";
 import { nextTimes } from "./schedule-time.ts";
 import type { Schedule } from "./schedules.ts";
+import { worktreeSetupStopped } from "./worktrees.ts";
 
 const share = { session: "s1", generation: "0123456789abcdef0123456789abcdef" };
 const announce = {
@@ -1215,6 +1216,7 @@ const settings = (seq: number, defaultPermissionMode: string, defaultProjectTrus
     defaultProjectTrust,
     newSessionAgent: { agent: "fake", model: "fake-small", thinkingLevel: null, fast: false },
     titleWriter: { agent: "fake", model: "fake-large", thinkingLevel: "low" },
+    titleInstructions: "Use short titles without a full stop.",
     branchNaming: "prefix",
     branchInstructions: "",
     gitTextStyle: "repository",
@@ -1629,7 +1631,12 @@ const directoryChanged = [
     epoch,
     previous: 18,
     seq: 19,
-    entities: [session(19, sessionId, "done", 1765451100000, null, undefined, null)],
+    entities: [
+      session(19, sessionId, "done", 1765451100000, null, undefined, null, {
+        hasRunningSubagents: true,
+        unconfirmedCommands: true,
+      }),
+    ],
   },
   {
     epoch,
@@ -1763,7 +1770,7 @@ const directoryChanged = [
   },
 ];
 
-const forwardSetting = { allowPortForwardStreams: false };
+const forwardSetting = { allowPortForwardStreams: false, discoverSessionPorts: true };
 const machineSettings = settings(34, "ask", "trusted");
 const forwardChange = {
   epoch,
@@ -2151,6 +2158,20 @@ const failedThread = {
   about: "Git could not make the worktree.",
   suggestion: { card: null, failed: true },
 };
+const threadElsewhere = {
+  ...missionThread,
+  title: "Tests",
+  session: null,
+  on: {
+    computer: "7d1f0c52-3a84-4b6e-9f2d-5c8a1e6b0d94",
+    name: "Desk",
+    session: "0b5e9d3a-6c1f-4a7e-8d24-f19c3b7a5e60",
+  },
+};
+const threadOutOfReach = {
+  ...threadElsewhere,
+  on: { ...threadElsewhere.on, session: null, unreachable: true },
+};
 const resolvedThread = {
   ...missionThread,
   title: "Prices",
@@ -2406,7 +2427,19 @@ export const missionExamples = {
           session: null,
           archivedAt: 1766048470000,
         },
-        parts: [],
+        parts: [
+          {
+            id: suggestedThreadId,
+            title: threadElsewhere.title,
+            detail: "Run all tests.",
+            state: "done",
+            note: "",
+            session: null,
+            on: threadElsewhere.on,
+            pullRequests: [],
+            updatedAt: 1766048450000,
+          },
+        ],
         decisions: [],
         asks: [],
         files: [],
@@ -2739,12 +2772,14 @@ const missionDirectory = [
       },
     ],
   },
-  ...[suggestedWithCard, startingThread, failedThread].map((data, index) => ({
-    epoch,
-    previous: 46 + index,
-    seq: 47 + index,
-    entities: [{ kind: "mission-thread", id: suggestedThreadId, seq: 47 + index, data }],
-  })),
+  ...[suggestedWithCard, startingThread, failedThread, threadElsewhere, threadOutOfReach].map(
+    (data, index) => ({
+      epoch,
+      previous: 46 + index,
+      seq: 47 + index,
+      entities: [{ kind: "mission-thread", id: suggestedThreadId, seq: 47 + index, data }],
+    }),
+  ),
 ];
 const scheduleDirectory = [
   {
@@ -2808,6 +2843,7 @@ const scheduleDirectory = [
           startMode: "ask",
           icon: "public/logo.png",
           gitText: { style: "custom", rules: "Start every title with API:" },
+          titleInstructions: "Write in German.",
         },
       },
     ],
@@ -3133,6 +3169,13 @@ const projectsSetChoices = {
       gitText: { style: "custom", rules: "Start every title with API:\nIn English." },
     },
     { project: apiId, gitText: { style: "inherit", rules: "" } },
+    { project: apiId, titleInstructions: "Write in German.\nKeep the final punctuation." },
+    { project: apiId, titleInstructions: "" },
+    { project: apiId, icon: "", folderMark: { kind: "symbol", name: "map-pin", color: 0 } },
+    { project: apiId, icon: "", folderMark: { kind: "emoji", value: "👩🏽‍💻" } },
+    { project: apiId, icon: "", folderMark: { kind: "initials", value: "茶٣", color: 17 } },
+    { project: apiId, icon: "public/logo.png" },
+    { project: apiId, icon: null, folderMark: null },
   ],
   result: [{}],
 };
@@ -3744,6 +3787,7 @@ const sessionsSetModel = {
 };
 
 const sessionsCompact = { params: [{ session: sessionId }], result: [{}] };
+const sessionsRestartAgent = { params: [{ session: sessionId }], result: [{}] };
 
 const sessionsCommands = {
   params: [{ session: sessionId }],
@@ -3819,6 +3863,8 @@ const settingsUpdate = {
     { newSessionAgent: null },
     { titleWriter: { agent: "fake", model: "fake-large", thinkingLevel: "low" } },
     { titleWriter: null },
+    { titleInstructions: "Use uppercase.\nKeep names as written." },
+    { titleInstructions: "" },
     { branchPrefix: "" },
     { branchNaming: "semantic" },
     { branchNaming: "custom", branchInstructions: "Start with the issue number." },
@@ -6336,6 +6382,46 @@ const sessionsWorktree = {
   ],
 };
 
+const runningSetup = {
+  attempt: "setup-2",
+  command: { name: "Prepare", line: "make prepare" },
+  state: "running",
+  started: 1765450800000,
+  terminal: "term-1",
+  steps: [
+    { kind: "fetch", state: "skipped" },
+    { kind: "checkout", state: "succeeded", elapsedMs: 116 },
+    { kind: "copy", state: "succeeded", elapsedMs: 8 },
+    { kind: "submodules", state: "skipped" },
+    { kind: "setup", state: "running" },
+    { kind: "agent", state: "succeeded", elapsedMs: 381 },
+  ],
+};
+const sessionsWorktreeSetup = {
+  params: [{ session: sessionId }],
+  result: [{ setup: null }, { setup: runningSetup }],
+};
+const sessionsRetryWorktreeSetup = {
+  params: [{ session: sessionId, attempt: "setup-1" }],
+  result: [{ setup: runningSetup }],
+};
+const sessionsCancelWorktreeSetup = {
+  params: [{ session: sessionId, attempt: runningSetup.attempt }],
+  result: [
+    {
+      setup: {
+        ...runningSetup,
+        state: "cancelled",
+        ended: 1765450801000,
+        reason: worktreeSetupStopped,
+        steps: runningSetup.steps.map((step) =>
+          step.kind === "setup" ? { ...step, state: "cancelled", elapsedMs: 876 } : step,
+        ),
+      },
+    },
+  ],
+};
+
 const cleanCheck = {
   present: true,
   changed: { count: 0, paths: [] },
@@ -6547,6 +6633,7 @@ const titledTerminal = terminal({
   id: "t-8b7d3e50",
   name: "Terminal 2",
   title: "vim notes.md",
+  foreground: "vim",
   offset: 904,
 });
 const agentTerminal = terminal({
@@ -6899,8 +6986,21 @@ const portExamples = {
         ],
       },
       { ports: [] },
+      {
+        ports: [
+          {
+            port: 4321,
+            source: "terminal",
+            terminal: "t-4f2a9c1e",
+            program: "http.server",
+            stopToken: "listener-a",
+          },
+          { port: 8080, source: "agent", stopToken: "listener-b" },
+        ],
+      },
     ],
   },
+  "ports.stop": { params: [{ session: sessionId, stopToken: "listener-a" }], result: [{}] },
 };
 const shownDevices = [
   {
@@ -8247,6 +8347,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("images.read", 9400, imageExamples["images.read"].params),
     ...requests("media.read", 9420, imageExamples["media.read"].params),
     ...requests("ports.list", 9450, portExamples["ports.list"].params),
+    ...requests("ports.stop", 9455, portExamples["ports.stop"].params),
     ...Object.entries(deviceExamples).flatMap(([name, { params }], index) =>
       requests(name as MethodName, 31300 + index * 10, params),
     ),
@@ -8279,6 +8380,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("usage.report", 1370, usageReport.params),
     ...requests("usage.sources", 1380, usageSources.params),
     ...requests("sessions.worktree", 1100, sessionsWorktree.params),
+    ...requests("sessions.worktreeSetup", 7860, sessionsWorktreeSetup.params),
+    ...requests("sessions.retryWorktreeSetup", 7870, sessionsRetryWorktreeSetup.params),
+    ...requests("sessions.cancelWorktreeSetup", 7880, sessionsCancelWorktreeSetup.params),
     ...requests("worktrees.check", 1110, worktreesCheck.params),
     ...requests("worktrees.remove", 1120, worktreesRemove.params),
     ...requests("worktrees.cleanupPlan", 1125, cleanupPlan.params),
@@ -8294,6 +8398,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ),
     ...requests("sessions.moveToWorktree", 2050, moveToWorktree.params),
     ...requests("sessions.switchAgent", 3030, sessionsSwitchAgent.params),
+    ...requests("sessions.restartAgent", 3048, sessionsRestartAgent.params),
     ...Object.entries(pullWriteExamples).flatMap(([name, examples], index) =>
       requests(name as MethodName, 2960 + index * 10, examples.params),
     ),
@@ -8479,6 +8584,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(9400, imageExamples["images.read"].result),
     ...replies(9420, imageExamples["media.read"].result),
     ...replies(9450, portExamples["ports.list"].result),
+    ...replies(9455, portExamples["ports.stop"].result),
     ...Object.values(deviceExamples).flatMap(({ result }, index) =>
       replies(31300 + index * 10, result),
     ),
@@ -8525,6 +8631,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     refusal(1211, "page_removed", "This page was removed to make room."),
     ...attachmentRefusals,
     ...replies(1100, sessionsWorktree.result),
+    ...replies(7860, sessionsWorktreeSetup.result),
+    ...replies(7870, sessionsRetryWorktreeSetup.result),
+    ...replies(7880, sessionsCancelWorktreeSetup.result),
     ...replies(1110, worktreesCheck.result),
     ...replies(1120, worktreesRemove.result),
     ...replies(1125, cleanupPlan.result),
@@ -8608,6 +8717,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     refusal(3045, "timed_out", "The agent switch took too long. Try again."),
     refusal(3046, "agent_unavailable", "Whaleshark could not switch the agent. Try again."),
     refusal(3047, "invalid_params", "There is nothing to compact with this agent yet."),
+    ...replies(3048, sessionsRestartAgent.result),
+    refusal(3049, "session_busy", "Wait for the session to be idle before restarting the agent."),
     ...Object.values(pullWriteExamples).flatMap((examples, index) =>
       replies(2960 + index * 10, examples.result),
     ),
@@ -9736,6 +9847,9 @@ export const methodExamples: Record<
   "worktrees.bases": worktreesBases,
   "projects.setWorktreeSettings": projectsSetWorktreeSettings,
   "sessions.worktree": sessionsWorktree,
+  "sessions.worktreeSetup": sessionsWorktreeSetup,
+  "sessions.retryWorktreeSetup": sessionsRetryWorktreeSetup,
+  "sessions.cancelWorktreeSetup": sessionsCancelWorktreeSetup,
   "worktrees.check": worktreesCheck,
   "worktrees.remove": worktreesRemove,
   "worktrees.cleanupPlan": cleanupPlan,
@@ -9764,6 +9878,7 @@ export const methodExamples: Record<
   ...oauthExamples,
   "sessions.moveToWorktree": moveToWorktree,
   "sessions.switchAgent": sessionsSwitchAgent,
+  "sessions.restartAgent": sessionsRestartAgent,
   ...pullWriteExamples,
   ...webhookExamples,
   ...scheduleExamples,

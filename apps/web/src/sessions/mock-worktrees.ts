@@ -208,6 +208,10 @@ export function mockWorktrees(
     | "moveToWorktree"
     | "removeWorktree"
     | "worktreeDetails"
+    | "worktreeSetup"
+    | "retryWorktreeSetup"
+    | "cancelWorktreeSetup"
+    | "readTerminal"
   > = {
     cleanupPlan,
     cleanUp,
@@ -270,6 +274,10 @@ export function mockWorktrees(
         submodules: { count: 1, paths: ["vendor/theme"] },
       });
     },
+    worktreeSetup: async () => ok(null),
+    retryWorktreeSetup: async () => failed("No setup to retry."),
+    cancelWorktreeSetup: async () => failed("No setup to cancel."),
+    readTerminal: async () => ok([]),
     worktreeDetails: async (id) => {
       const session = find(id);
       if (!session?.worktree) return failed("No worktree.", "not_found");

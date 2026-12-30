@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Looper
 import android.view.KeyEvent
+import androidx.activity.ComponentDialog
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
@@ -50,6 +51,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 
 internal class ScriptedHubPhone : HubPhone {
     override var exempt = false
@@ -392,6 +394,13 @@ abstract class ShellFixture(
 
     internal fun systemBack() {
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+    }
+
+    internal fun dialogBack() {
+        compose.runOnUiThread {
+            val dialog = ShadowDialog.getShownDialogs().last { it.isShowing } as ComponentDialog
+            dialog.onBackPressedDispatcher.onBackPressed()
+        }
     }
 
     internal fun openSettings(page: String) {

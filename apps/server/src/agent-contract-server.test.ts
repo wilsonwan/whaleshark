@@ -430,9 +430,9 @@ describe("every agent", () => {
           (item) => item.kind === "request" && item.request === request!.request,
         );
         expect(answered).toMatchObject({ outcome: "answered", choice: { allows } });
-        expect((await items(session)).at(-1)).toMatchObject(
-          allows ? approval.allowed : approval.denied,
-        );
+        // An agent may show the call before it asks, or only after the answer.
+        const result = (await items(session)).findLast((item) => item.kind !== "request");
+        expect(result).toMatchObject(allows ? approval.allowed : approval.denied);
       }
     },
   );

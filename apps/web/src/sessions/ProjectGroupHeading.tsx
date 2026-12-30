@@ -1,8 +1,8 @@
-import { FolderPin, movedPin } from "../folder-pins";
-import { useSavedSetting } from "../saved-settings";
+import { FolderPin } from "../folder-pins";
+import type { FolderMove } from "./FolderMoves";
 import { PinMark } from "./SessionRow";
 import { Ellipsis } from "lucide-react";
-import type { ReactNode, RefObject, HTMLAttributes } from "react";
+import type { ReactNode, HTMLAttributes } from "react";
 import { ProjectIcon, showProject, useFolderArchive } from "../projects";
 import { openProjectSettings } from "../shell/overlays";
 import { IconButton } from "../ui/IconButton";
@@ -17,7 +17,7 @@ export function GroupHeading({
   children,
   end,
 }: {
-  drag?: HTMLAttributes<HTMLLIElement>;
+  drag?: HTMLAttributes<HTMLLIElement> | undefined;
   icon?: ReactNode;
   children: ReactNode;
   end?: ReactNode;
@@ -39,62 +39,24 @@ export function GroupHeading({
 export function ProjectGroupHeading({
   entry,
   pinKeys,
-  visiblePins,
-  dragged,
+  pinned,
+  move,
   machine,
 }: {
   entry: JoinedProject;
   pinKeys: string[] | undefined;
-  visiblePins: string[];
-  dragged: RefObject<string[] | null>;
+  pinned: boolean;
+  move: FolderMove | undefined;
   /** The computer's name, given when another project has the same name. */
   machine: string | undefined;
 }) {
-  const [pins, setPins] = useSavedSetting("sidebar.pinnedFolders");
-  const index = pinKeys ? visiblePins.indexOf(pinKeys[0]!) : -1;
-  const pinned = index >= 0;
   const root = useSource();
   const project = entry.projects[0]!;
   const source = root.forMachine?.(project.machine) ?? root;
   const archive = useFolderArchive(entry);
   const heading = (
     <GroupHeading
-      drag={
-        pinned && pinKeys
-          ? {
-              draggable: true,
-              onDragStart: () => {
-                dragged.current = pinKeys;
-              },
-              onDragOver: (event) => {
-                if (dragged.current && dragged.current[0] !== pinKeys[0]) event.preventDefault();
-              },
-              onDrop: (event) => {
-                if (!dragged.current) return;
-                event.preventDefault();
-                setPins(movedPin(pins, dragged.current, pinKeys[0]!));
-                dragged.current = null;
-              },
-              onDragEnd: () => {
-                dragged.current = null;
-              },
-              onKeyDown: (event) => {
-                if (
-                  !event.altKey ||
-                  event.ctrlKey ||
-                  event.metaKey ||
-                  event.shiftKey ||
-                  (event.key !== "ArrowUp" && event.key !== "ArrowDown")
-                )
-                  return;
-                event.preventDefault();
-                event.stopPropagation();
-                const target = visiblePins[index + (event.key === "ArrowUp" ? -1 : 1)];
-                if (target) setPins(movedPin(pins, pinKeys, target));
-              },
-            }
-          : undefined
-      }
+      drag={move?.drag}
       icon={<ProjectIcon project={project.id} name={entry.name} />}
       end={
         <>
@@ -121,6 +83,8 @@ export function ProjectGroupHeading({
       <button
         type="button"
         className="max-w-full truncate rounded-mark hover:text-primary"
+        aria-keyshortcuts={move ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
+        onKeyDown={move?.onKeyDown}
         onClick={() => showProject(entry.id)}
       >
         <bdi>{entry.name}</bdi>

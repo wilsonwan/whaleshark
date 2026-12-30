@@ -95,6 +95,7 @@ private const val ADD_LISTED = "add/"
 
 /** The page between sending the first message and the conversation. */
 private const val STARTING = "starting"
+
 private const val SETTINGS_LIST = "settings"
 
 private const val NO_WAY_THERE =
@@ -187,6 +188,7 @@ internal fun ShellScreen(shell: Shell) {
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var session by rememberSaveable { mutableStateOf<String?>(null) }
     var over by rememberSaveable { mutableStateOf<String?>(null) }
+    val settingsPlace = rememberSettingsPlace()
     var pages by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var subject by rememberSaveable { mutableStateOf<String?>(null) }
     val shownOnly =
@@ -321,7 +323,7 @@ internal fun ShellScreen(shell: Shell) {
                     ?.takeIf { it.substringBeforeLast('/') == machine.entry.id }
                     ?.let { OpenedOn.Overview(it.substringAfterLast('/')) }
             place != Place.SESSIONS || id == null || selected != machine.entry.id -> null
-            over == OVERVIEW || over == CHANGE_PROJECT || over == ADD_TO_PROJECT ->
+            over == OVERVIEW ->
                 machine.sessions?.shownDirectory()?.missionOf(id)?.let {
                     OpenedOn.Overview(it.mission)
                 }
@@ -335,6 +337,7 @@ internal fun ShellScreen(shell: Shell) {
         if (!of.isThread(id)) chatPlace = (on.place ?: on.reading)?.takeIf { it.session == id }
     }
     fun openFrom(on: OpenedOn?, machine: Machine, id: String) {
+        homeView.selection.close()
         val alreadyShown = selected == machine.entry.id && session == id && bare()
         threadFrom =
             machine.sessions?.shownDirectory()?.threadFrom(id, on, threadFrom) ?: ThreadFrom.CHAT
@@ -406,6 +409,7 @@ internal fun ShellScreen(shell: Shell) {
         over = machine.sessions?.visit(row, to)
     }
     fun go(next: Place) {
+        homeView.selection.close()
         pending = null
         if (next == place && next == Place.SESSIONS && pages.isEmpty()) homeView.toTop()
         leaveLinks()
@@ -429,6 +433,7 @@ internal fun ShellScreen(shell: Shell) {
         go(Place.USAGE)
     }
     fun show(vararg next: String, connection: String? = null) {
+        homeView.selection.close()
         pending = null
         if (connection != null) subject = connection
         composing = false
@@ -443,7 +448,10 @@ internal fun ShellScreen(shell: Shell) {
     fun machineOf(connection: String) = machines?.find { it.entry.id == connection }
     val lock = LocalAppLock.current
     fun answersPlaceKeys() =
-        activity?.covers == 0 && lock?.locked != true && homeView.search == null
+        activity?.covers == 0 &&
+            lock?.locked != true &&
+            homeView.search == null &&
+            !homeView.selection.selecting
     fun goToPlace(place: Int) {
         val at = homeView.places.getOrNull(place - 1)?.takeIf { answersPlaceKeys() } ?: return
         val machine = machineOf(at.connection) ?: return
@@ -645,6 +653,7 @@ internal fun ShellScreen(shell: Shell) {
     val back: () -> Unit = {
         pending = null
         when {
+            homeView.selection.selecting -> homeView.selection.close()
             page == "projects" && subjectMachine?.sessions?.projects?.back() == true -> Unit
             page != null -> pages = pages.dropLast(1)
             shownInProject()?.run { form != null || !behind } == true -> leaveAutomationPage()
@@ -663,7 +672,6 @@ internal fun ShellScreen(shell: Shell) {
                 place = Place.SESSIONS
             }
             over == TERMINAL_BROWSER -> over = TERMINAL
-            over == CHANGE_PROJECT -> over = OVERVIEW.takeUnless { fitsOverview }
             over != null && over == fromSearch -> backToSearch()
             over == OVERVIEW && !fitsOverview -> openChat()
             over != null && over != OVERVIEW -> over = null
@@ -688,6 +696,7 @@ internal fun ShellScreen(shell: Shell) {
     val app = activity?.application as? WhalesharkApp
     val forgeOverview = app?.forge ?: retain { ForgeOverview(MainScope(), null) }
     val prompts = retain { PromptKeeper() }
+    ReopenSettings(settingsPlace, currentMachine, selected, session, over) { over = it }
     CompositionLocalProvider(
         LocalPromptKeeper provides prompts,
         LocalPhoneSettings provides (app?.phone ?: LocalPhoneSettings.current),
@@ -698,6 +707,8 @@ internal fun ShellScreen(shell: Shell) {
         LocalSharers provides
             (app?.let { Sharers(it.shared, machines.orEmpty().size > 1) } ?: LocalSharers.current),
         LocalHub provides app?.hub,
+        LocalSettingsPlace provides settingsPlace,
+        LocalStartNotices provides activity?.let { startNotices(it) },
         LocalServers provides machines.orEmpty(),
         LocalAgentDetails provides machines.orEmpty().agentDetails(currentMachine ?: working),
         LocalConnectSpeech provides
@@ -909,8 +920,9 @@ internal fun ShellScreen(shell: Shell) {
                                     machineOf(destination)?.let { openSession(it, id) }
                             }
                         }
+                    val floating = remember { FloatingPlace() }
                     val sessionsMenu =
-                        rowMenu(sources) { id, row, to ->
+                        rowMenu(sources, floating = floating) { id, row, to ->
                             all.find { it.entry.id == id }?.let { openPlace(it, row, to) }
                         }
                     val withOverview =
@@ -1145,6 +1157,7 @@ internal fun ShellScreen(shell: Shell) {
                             key(showing.sessions) {
                                 ArchivePane(
                                     showing.source(),
+                                    homeView,
                                     sources.across(),
                                     all.size > 1,
                                     opened.takeIf { selected == showing.entry.id },
@@ -1623,7 +1636,6 @@ internal fun ShellScreen(shell: Shell) {
                             archived?.let { "archive/${it.entry.id}" },
                             opened?.takeIf { wide || !composing }?.let { "session/$selected/$it" },
                             TERMINAL.takeIf { over == TERMINAL_BROWSER },
-                            OVERVIEW.takeIf { over == CHANGE_PROJECT && !fitsOverview },
                             over.takeIf { !deviceBeside && !(it == OVERVIEW && fitsOverview) },
                         ) +
                             inProject
@@ -1651,7 +1663,6 @@ internal fun ShellScreen(shell: Shell) {
                                 }
                     val latestStack = rememberUpdatedState(stack)
                     val motion = remember { PageMotion() }
-                    val floating = remember { FloatingPlace() }
                     val fullScreenSessions = LocalPhoneSettings.current.fullScreenSessions
                     fun hasBar(route: String) =
                         !wide &&
@@ -2042,6 +2053,7 @@ internal fun ShellScreen(shell: Shell) {
                                                             if (
                                                                 wide &&
                                                                     currentStarter != null &&
+                                                                    !homeView.selection.selecting &&
                                                                     pending == null
                                                             )
                                                                 StartPane(
@@ -2112,9 +2124,7 @@ internal fun ShellScreen(shell: Shell) {
                                                                 },
                                                                 automatePages,
                                                             )
-                                                        route == OVERVIEW ||
-                                                            route == CHANGE_PROJECT ||
-                                                            route == ADD_TO_PROJECT ->
+                                                        route == OVERVIEW ->
                                                             ShownProject(
                                                                 route,
                                                                 projectAt().takeIf {
@@ -2400,7 +2410,7 @@ internal fun ShellScreen(shell: Shell) {
                                             },
                                     )
                                 FloatingLines(floating, if (barShown) barHeight * share else 0.dp) {
-                                    UndoLines(all.mapNotNull { it.sessions })
+                                    UndoLines(all.mapNotNull { it.sessions }, homeView)
                                 }
                             }
                         }
@@ -2410,6 +2420,11 @@ internal fun ShellScreen(shell: Shell) {
             val conversation = session
             if (currentMachine != null && conversation != null && bare())
                 SessionLinks(currentMachine, conversation) { openLink(currentMachine, it) }
+            if (settingsPlace.mission != null && all != null)
+                MissionSettingsSheet(
+                    settingsPlace,
+                    all.map { key(it.entry.id) { it.source() } },
+                )
             all?.find { it.entry.id == identified }?.let { IdentitySheet(it) { identified = null } }
             for (machine in all.orEmpty()) key(machine.entry.id) {
                 machine.sessions?.let {

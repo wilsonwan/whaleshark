@@ -2,15 +2,18 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
 import {
   type Entity,
+  folderCustomIconsFeature,
   letterIcon,
   folderArchiveFeature,
   folderPinsFeature,
   gitTextRulesFeature,
   projectChoicesFeature,
+  sessionTitleInstructionsFeature,
   sharedProjectsFeature,
 } from "@whaleshark/protocol";
-import { failed, type Project, ready, type Session } from "../sessions";
+import { failed, ok, type Project, ready, type Session } from "../sessions";
 import { currentView, getHistory, showView } from "../history";
+import { chooseScope } from "../settings";
 import {
   createMockSource,
   createWorkspace,
@@ -27,6 +30,7 @@ import {
   machine,
   onLocal,
   result,
+  sessionEntity,
 } from "../test/server";
 import { readSavedSetting } from "../saved-settings";
 import { openSettings } from "../shell";
@@ -85,6 +89,7 @@ describe("a page for a project", () => {
     expect(screen.queryByRole("button", { name: "Archive folder" })).toBeNull();
     expect(screen.getByRole("button", { name: "New session here" })).toBeTruthy();
     expect(screen.queryByText("Start Git here")).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Title instructions" })).toBeNull();
   });
   test("start Git in the project and replace the action with the first commit hint", async () => {
     const source = createMockSource({
@@ -209,6 +214,83 @@ describe("a page for a project", () => {
   });
 });
 
+describe("session titles in a folder", () => {
+  const field = () =>
+    screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Title instructions" });
+
+  test("Folder settings opens the current folder’s editor and saves back to its page", async () => {
+    const { user, menu, saved } = await start({ own: { titleInstructions: "Use German." } });
+    await menu("Folder settings");
+    const folders = within(await screen.findByRole("group", { name: "Folders" }));
+    const editor = folders.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Title instructions",
+    });
+    expect(editor.value).toBe("Use German.");
+    await user.clear(editor);
+    await user.tab();
+    await waitFor(() => expect(saved().titleInstructions).toBeUndefined());
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("group", { name: "Folders" })).toBeNull();
+    expect(field().value).toBe("");
+  });
+
+  test("even outside Git, blank follows the computer and blur saves only the folder override", async () => {
+    const source = createMockSource({
+      projects: [project("p1")],
+      sessions: [],
+      bases: { p1: null },
+    });
+    await source.updateSettings({ titleInstructions: "Use uppercase." });
+    const save = vi.spyOn(source, "setProjectChoices");
+    const { user } = renderApp({ source });
+    act(() => showView({ kind: "project", id: "p1" }));
+    expect(field().rows).toBe(4);
+    expect(field().value).toBe("");
+    expect(field().placeholder).toContain("German");
+    expect(screen.getByText(/Leave blank to follow the computer/)).toBeTruthy();
+    await user.type(field(), "Use German.{Enter}Keep punctuation.");
+    expect(save).not.toHaveBeenCalled();
+    await user.tab();
+    const titleInstructions = "Use German.\nKeep punctuation.";
+    expect(save).toHaveBeenCalledExactlyOnceWith("p1", { titleInstructions });
+    await waitFor(() =>
+      expect(source.getState()!.projects[0]!.titleInstructions).toBe(titleInstructions),
+    );
+    await user.clear(field());
+    await user.paste(" \n\t");
+    await user.tab();
+    expect(save).toHaveBeenLastCalledWith("p1", { titleInstructions: "" });
+    await waitFor(() => expect(field().value).toBe(""));
+    expect(source.getState()!.settings?.titleInstructions).toBe("Use uppercase.");
+    await act(
+      async () => void source.setProjectChoices("p1", { titleInstructions: "From another app." }),
+    );
+    expect(field().value).toBe("From another app.");
+  });
+
+  test("a complete rejected draft and its error stay out of the next folder", async () => {
+    const { source, user, page, saved } = await start({ own: { titleInstructions: "Original" } });
+    const save = vi.spyOn(source, "setProjectChoices");
+    const long = "é".repeat(1001);
+    await user.clear(field());
+    await user.paste(long);
+    await user.tab();
+    expect((await page.findByRole("alert")).textContent).toContain("2,000 UTF-8 bytes");
+    expect(field().value).toBe(long);
+    expect(save).not.toHaveBeenCalled();
+    save.mockResolvedValueOnce(failed("Cannot save the folder."));
+    await user.clear(field());
+    await user.paste("Use uppercase.");
+    await user.tab();
+    expect((await page.findByRole("alert")).textContent).toContain("Cannot save the folder.");
+    expect(field().value).toBe("Use uppercase.");
+    expect(saved().titleInstructions).toBe("Original");
+    act(() => showView({ kind: "project", id: "p2" }));
+    expect(field().value).toBe("");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
 describe("how commits and pull requests are written in the folder", () => {
   const style = () => screen.getByRole("combobox", { name: "Style" });
   const rules = () => screen.queryByRole<HTMLTextAreaElement>("textbox", { name: "Your rules" });
@@ -298,17 +380,29 @@ describe("the menu of the page", () => {
     const dialog = within(await screen.findByRole("dialog", { name: "Change icon" }));
     const found = await dialog.findByRole("button", { name: "logo.png" });
     expect(found.getAttribute("aria-pressed")).toBe("true");
-    await user.click(dialog.getByRole("button", { name: "web/icon.png" }));
+    expect(found.tabIndex).toBe(0);
+    await user.click(found);
+    await user.keyboard("{ArrowRight}{Enter}");
+    expect(dialog.getByRole("button", { name: "web/icon.png" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(saved().icon).toBeUndefined();
+    await user.click(dialog.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(saved().icon).toBe("web/icon.png"));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
     await menu("Change icon…");
     await user.click(await screen.findByRole("button", { name: "The first letter" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(saved().icon).toBe(letterIcon));
 
     await menu("Change icon…");
     await user.click(await screen.findByRole("button", { name: "logo.png" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(saved().icon).toBe("logo.png"));
+    await menu("Use automatic icon");
     await waitFor(() => expect(saved().icon).toBeUndefined());
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   test("says what to do when the project has no picture", async () => {
@@ -384,6 +478,182 @@ describe("the menu of the page", () => {
     expect(change).toHaveBeenCalledTimes(2);
     expect(saved().archived).toBe(true);
     expect(page.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("custom folder icons", () => {
+  const picker = () => within(screen.getByRole("dialog", { name: "Change icon" }));
+  const button = (name: string) => picker().getByRole<HTMLButtonElement>("button", { name });
+  const preview = () => document.querySelector("[data-icon-preview] [data-project-icon]")!;
+
+  test("a missing symbol shows a grey letter and can be replaced with a known one", async () => {
+    const folderMark = { kind: "symbol", name: "unavailable", color: 7 } as const;
+    const { user, menu, saved } = await start({ own: { folderMark, icon: "" } });
+    await menu("Change icon…");
+    expect(preview().getAttribute("data-letter")).toBe("S");
+    expect(button("Save").disabled).toBe(true);
+    await user.click(button("Folder"));
+    expect(preview().getAttribute("data-symbol")).toBe("folder");
+    await user.click(button("Save"));
+    expect(saved().folderMark).toEqual({ ...folderMark, name: "folder" });
+  });
+
+  test("search by keyword and select by keyboard, preview, cancel and reopen the saved symbol", async () => {
+    const folderMark = { kind: "symbol", name: "code", color: 4 } as const;
+    const { user, menu, saved, source } = await start({ own: { folderMark, icon: "" } });
+    const write = vi.spyOn(source, "setProjectChoices");
+    await menu("Change icon…");
+    expect(button("Code").getAttribute("aria-pressed")).toBe("true");
+    const colors = within(picker().getByRole("group", { name: "Colour" }));
+    expect(colors.getAllByRole("button")).toHaveLength(18);
+    expect(button("Pink").getAttribute("aria-pressed")).toBe("true");
+    await user.click(button("Blue"));
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(button("Olive").getAttribute("aria-pressed")).toBe("true");
+    await user.click(button("Folder"));
+    await user.keyboard("{ArrowDown}{ArrowDown}");
+    expect(document.activeElement).toBe(button("Screen"));
+    await user.keyboard("{ArrowUp}{ArrowRight}{Enter}");
+    expect(preview().getAttribute("data-symbol")).toBe("settings");
+    await user.click(button("Teal"));
+    const search = picker().getByRole("textbox", { name: "Search symbols" });
+    await user.type(search, "deployment{ArrowDown}");
+    expect(document.activeElement).toBe(button("Rocket"));
+    await user.keyboard(" ");
+    expect(preview().getAttribute("data-symbol")).toBe("rocket");
+    expect(saved().folderMark).toEqual(folderMark);
+    await user.keyboard("{Escape}");
+    expect(write).not.toHaveBeenCalled();
+    await menu("Change icon…");
+    expect(preview().getAttribute("data-symbol")).toBe("code");
+    await user.type(picker().getByRole("textbox", { name: "Search symbols" }), "map-pin{Enter}");
+    await user.click(button("Save"));
+    expect(saved().folderMark).toEqual({ kind: "symbol", name: "map-pin", color: 4 });
+    expect(saved().icon).toBe("");
+    expect(
+      document
+        .querySelector("h1")
+        ?.parentElement?.querySelector("[data-symbol]")
+        ?.getAttribute("data-symbol"),
+    ).toBe("map-pin");
+  });
+
+  test("only one emoji can be saved, and a refused save leaves it ready to retry", async () => {
+    const { source, user, menu, saved } = await start();
+    const write = vi
+      .spyOn(source, "setProjectChoices")
+      .mockResolvedValueOnce(failed("The disk is full."));
+    await menu("Change icon…");
+    await user.click(button("Emoji"));
+    const field = picker().getByRole<HTMLInputElement>("textbox", { name: "Emoji" });
+    await user.click(field);
+    for (const text of ["text", "🐱🐟", "👩‍".repeat(10) + "👩"]) {
+      await user.paste(text);
+      expect(picker().getByRole("alert").textContent).toContain("single emoji");
+      if (text.length > 10)
+        expect(picker().getByRole("alert").textContent).toContain("64 UTF-8 bytes");
+      expect(button("Save").disabled).toBe(true);
+      await user.clear(field);
+    }
+    await user.paste("👩🏽‍💻");
+    expect(preview().textContent).toBe("👩🏽‍💻");
+    await user.click(button("Save"));
+    expect(picker().getByRole("alert").textContent).toBe("The disk is full.");
+    expect(field.value).toBe("👩🏽‍💻");
+    expect(saved().folderMark).toBeUndefined();
+    await user.click(button("Save"));
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(saved().folderMark).toEqual({ kind: "emoji", value: "👩🏽‍💻" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await menu("Change icon…");
+    await user.click(button("🐱 Cat"));
+    expect(preview().textContent).toBe("🐱");
+    await user.click(button("Cancel"));
+    expect(saved().folderMark).toEqual({ kind: "emoji", value: "👩🏽‍💻" });
+  });
+
+  test("initials are suggested and editable, and one press resets just this folder", async () => {
+    const { source, user, menu, saved } = await start();
+    const other = { kind: "emoji", value: "🇨🇦" } as const;
+    await act(async () => {
+      await source.renameProject("p2", "shop-api");
+      await source.setProjectChoices("p2", { icon: "", folderMark: other });
+    });
+    const write = vi.spyOn(source, "setProjectChoices");
+    await menu("Change icon…");
+    await user.click(button("Initials"));
+    const field = picker().getByRole<HTMLInputElement>("textbox", { name: "Initials" });
+    expect(field.value).toBe("SW");
+    await user.type(field, "!");
+    expect(button("Save").disabled).toBe(true);
+    expect(picker().getByRole("alert").textContent).toContain("one or two");
+    await user.clear(field);
+    await user.paste("茶٣");
+    await user.click(button("Slate"));
+    expect(preview().textContent).toBe("茶٣");
+    await user.click(button("Save"));
+    expect(saved().folderMark).toEqual({ kind: "initials", value: "茶٣", color: 17 });
+    await menu("Use automatic icon");
+    expect(write).toHaveBeenLastCalledWith("p1", { icon: null, folderMark: null });
+    expect(saved().folderMark).toBeUndefined();
+    expect(saved().icon).toBeUndefined();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(source.getState()?.projects.find(({ id }) => id === "p2")?.folderMark).toEqual(other);
+  });
+
+  test("a refused reset stays on the page and can be tried again in one press", async () => {
+    const folderMark = { kind: "emoji", value: "🧭" } as const;
+    const { user, menu, source, saved } = await start({ own: { icon: "", folderMark } });
+    const write = vi
+      .spyOn(source, "setProjectChoices")
+      .mockResolvedValueOnce(failed("Please try later."));
+    await menu("Use automatic icon");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(saved().folderMark).toEqual(folderMark);
+    expect(screen.getByRole("alert").textContent).toBe("Please try later.");
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(write).toHaveBeenLastCalledWith("p1", { icon: null, folderMark: null });
+    expect(saved().icon).toBeUndefined();
+    expect(saved().folderMark).toBeUndefined();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  test("a saved picture stays in the preview when a duplicate takes its place in the list", async () => {
+    const logo = picture("public/logo.png");
+    const { user, menu, source, saved } = await start({
+      own: { icon: logo.path },
+      iconChoices: { p1: [logo] },
+    });
+    vi.spyOn(source, "listProjectIcons").mockResolvedValue(ok([{ ...logo, path: "logo.png" }]));
+    await menu("Change icon…");
+    expect(button("logo.png").getAttribute("aria-pressed")).toBe("false");
+    expect(picker().getByText(logo.path)).toBeTruthy();
+    expect(preview().getAttribute("src")).toBe(logo.url);
+    expect(button("Save").disabled).toBe(true);
+    await user.click(button("The first letter"));
+    expect(preview().getAttribute("data-letter")).toBe("S");
+    await user.click(button("Cancel"));
+    expect(saved().icon).toBe(logo.path);
+  });
+
+  test("a missing saved path remains selected for display and a failed search can be retried", async () => {
+    const { user, menu, source, saved } = await start({
+      own: { icon: "public/old.png" },
+      iconChoices: { p1: [picture("logo.png")] },
+    });
+    vi.spyOn(source, "listProjectIcons").mockResolvedValueOnce(failed("Cannot read the folder."));
+    await menu("Change icon…");
+    expect(picker().getByRole("alert").textContent).toBe("Cannot read the folder.");
+    await user.click(button("Initials"));
+    expect(button("Save").disabled).toBe(false);
+    await user.click(button("Pictures"));
+    await user.click(button("Try again"));
+    expect(button("logo.png").getAttribute("aria-pressed")).toBe("false");
+    expect(preview().getAttribute("data-letter")).toBe("S");
+    expect(picker().getByText("public/old.png")).toBeTruthy();
+    await user.click(button("Cancel"));
+    expect(saved().icon).toBe("public/old.png");
   });
 });
 
@@ -463,7 +733,19 @@ describe("on several computers", () => {
         machines.set([stopped, ...(await machines.part.list()).slice(1)]);
         office.setState(stopped.state);
       });
-    return { user, office, laptop, page, stopOffice };
+    const reconnectOffice = async () => {
+      const state = connectedState(2, "1", features);
+      await act(async () => {
+        machines.set([
+          localSummary(state, { name: "office" }),
+          ...(await machines.part.list()).slice(1),
+        ]);
+        office.setState(state);
+      });
+      await waitFor(() => expect(office.waiting()).toContain("directory.subscribe"));
+      await act(async () => office.subscribed(2, { ...reset, reset: false, entities: [] }));
+    };
+    return { user, office, laptop, page, stopOffice, reconnectOffice };
   }
 
   const supportsArchive = [sharedProjectsFeature, projectChoicesFeature, folderArchiveFeature];
@@ -544,6 +826,8 @@ describe("on several computers", () => {
     const icons = [{ path: "logo.png", version: "1", type: "image/png", data: "AAAA" }];
     await act(async () => office.replyTo("projects.icons", result({ icons })));
     await user.click(await screen.findByRole("button", { name: "The first letter" }));
+    expect(screen.queryByRole("button", { name: "Symbols" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => {
       expect(asked(office, "projects.setChoices")).toEqual([{ project: "a", icon: "" }]);
       expect(asked(laptop, "projects.setChoices")).toEqual([{ project: "b", icon: "" }]);
@@ -559,11 +843,289 @@ describe("on several computers", () => {
     const icons = [{ path: "logo.png", version: "1", type: "image/png", data: "AAAA" }];
     await act(async () => office.replyTo("projects.icons", result({ icons })));
     await user.click(await screen.findByRole("button", { name: "The first letter" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(asked(office, "projects.setChoices")).toHaveLength(1));
     expect(asked(laptop, "projects.setChoices")).toEqual([]);
   });
 
+  const customIcons = [sharedProjectsFeature, projectChoicesFeature, folderCustomIconsFeature];
+
+  test.each(["office", "laptop"])(
+    "the new session picker uses its computer's saved picture when it is missing on %s",
+    async (missing) => {
+      const features = [...customIcons, "project-icons"];
+      const { user, office, laptop, page } = await open(features, features, { icon: "logo.png" });
+      const image = { version: "1", type: "image/png", data: "AAAA" };
+      const url = "data:image/png;base64,AAAA";
+      const shown = (element: HTMLElement) => {
+        const icon = element.querySelector("[data-project-icon]")!;
+        return icon.getAttribute("src") ?? icon.getAttribute("data-letter");
+      };
+      await act(async () =>
+        office.replyTo("projects.icon", result({ icon: missing === "office" ? null : image })),
+      );
+      await user.click(page.getByRole("button", { name: "New session here" }));
+      const folder = () => screen.getByRole("combobox", { name: "Folder" });
+      expect(shown(folder())).toBe(missing === "office" ? "A" : url);
+      await user.click(screen.getByRole("combobox", { name: "Connection" }));
+      await user.click(await screen.findByRole("option", { name: "laptop" }));
+      expect(asked(laptop, "projects.icon")).toMatchObject([{ project: "b" }]);
+      await act(async () =>
+        laptop.replyTo("projects.icon", result({ icon: missing === "laptop" ? null : image })),
+      );
+      const expected = missing === "laptop" ? "A" : url;
+      expect(shown(folder())).toBe(expected);
+      await user.click(folder());
+      expect(shown(await screen.findByRole("option", { name: "atlas" }))).toBe(expected);
+    },
+  );
+
+  test("an open icon draft survives losing its last writable computer", async () => {
+    const { user, stopOffice, reconnectOffice } = await open([sharedProjectsFeature], customIcons);
+    const actions = screen.getByRole("button", { name: "Actions for atlas" });
+    await user.click(actions);
+    await user.click(await screen.findByRole("menuitem", { name: "Change icon…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Change icon" });
+    const picker = within(dialog);
+    await user.click(picker.getByRole("button", { name: "Initials" }));
+    const field = picker.getByRole<HTMLInputElement>("textbox", { name: "Initials" });
+    await user.clear(field);
+    await user.type(field, "Q7");
+    await stopOffice();
+    expect(await screen.findByText("Reconnect to save this icon.")).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Change icon" })).toBe(dialog);
+    expect(picker.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
+    await reconnectOffice();
+    expect((await picker.findByRole<HTMLInputElement>("textbox", { name: "Initials" })).value).toBe(
+      "Q7",
+    );
+    expect(picker.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(false);
+    await stopOffice();
+    await screen.findByText("Reconnect to save this icon.");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await user.click(actions);
+    expect(await screen.findByRole("menuitem", { name: "Folder settings" })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "Change icon…" })).toBeNull();
+  });
+
+  test("the folder menu waits for an automatic reset before accepting another icon", async () => {
+    const { user, office, laptop } = await open(customIcons, customIcons, { icon: "" });
+    const actions = screen.getByRole("button", { name: "Actions for atlas" });
+    await user.click(actions);
+    await user.click(await screen.findByRole("menuitem", { name: "Use automatic icon" }));
+    await user.click(actions);
+    expect(screen.queryByRole("menuitem", { name: "Change icon…" })).toBeNull();
+    for (const computer of [office, laptop]) {
+      expect(asked(computer, "projects.setChoices")).toHaveLength(1);
+      await act(async () => computer.replyTo("projects.setChoices", result({})));
+    }
+    await user.click(actions);
+    expect(await screen.findByRole("menuitem", { name: "Change icon…" })).toBeTruthy();
+  });
+
+  test("both folder headings follow an icon saved while the first computer is offline", async () => {
+    const { user, office, laptop, stopOffice } = await open(customIcons, customIcons, {
+      icon: "",
+      folderMark: { kind: "emoji", value: "🌱" },
+    });
+    await act(async () => {
+      laptop.changed(1, "e", 1, 2, [sessionEntity("work", 2, { project: "b" })]);
+    });
+    await user.click(screen.getByRole("button", { name: "Sort and filter" }));
+    const grouping = within(await screen.findByRole("group", { name: "Group by" }));
+    await user.click(grouping.getByRole("button", { name: "Folder" }));
+    await user.keyboard("{Escape}");
+    const icons = () =>
+      [1, 2].map(
+        (level) =>
+          screen
+            .getByRole("heading", { level, name: "atlas" })
+            .parentElement?.querySelector("[data-project-icon]")?.textContent,
+      );
+    await waitFor(() => expect(icons()).toEqual(["🌱", "🌱"]));
+    await stopOffice();
+    const main = within(screen.getByRole("main"));
+    await user.click(main.getByRole("button", { name: "Actions for atlas" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Change icon…" }));
+    const picker = within(await screen.findByRole("dialog", { name: "Change icon" }));
+    await user.click(picker.getByRole("button", { name: "Initials" }));
+    await user.click(picker.getByRole("button", { name: "Save" }));
+    const choice = { icon: "", folderMark: { kind: "initials", value: "AT", color: 0 } };
+    expect(asked(office, "projects.setChoices")).toEqual([]);
+    expect(asked(laptop, "projects.setChoices")).toEqual([{ project: "b", ...choice }]);
+    await act(async () => {
+      laptop.changed(1, "e", 2, 3, [{ ...entity("b", choice), seq: 3 }]);
+      laptop.replyTo("projects.setChoices", result({}));
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(icons()).toEqual(["AT", "AT"]));
+    await user.click(main.getByRole("button", { name: "Actions for atlas" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Folder settings" }));
+    const folders = await screen.findByRole("group", { name: "Folders" });
+    expect(folders.querySelector("[data-project-icon]")?.textContent).toBe("AT");
+    act(() => chooseScope("local"));
+    expect(folders.querySelector("[data-project-icon]")?.textContent).toBe("🌱");
+  });
+
+  test("one older write target keeps the picker on pictures and the letter", async () => {
+    const { user, office, laptop } = await open(undefined, customIcons);
+    await user.click(screen.getByRole("button", { name: "Actions for atlas" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Change icon…" }));
+    const picker = within(await screen.findByRole("dialog", { name: "Change icon" }));
+    expect(picker.queryByRole("button", { name: "Symbols" })).toBeNull();
+    expect(picker.getByRole("status").textContent).toContain("Looking for pictures");
+    await user.click(picker.getByRole("button", { name: "The first letter" }));
+    await user.click(picker.getByRole("button", { name: "Save" }));
+    expect(asked(office, "projects.setChoices")).toEqual([{ project: "a", icon: "" }]);
+    expect(asked(laptop, "projects.setChoices")).toEqual([{ project: "b", icon: "" }]);
+  });
+
+  test("a slow picture list does not block a mark, and a partial failure keeps the draft", async () => {
+    const { user, office, laptop } = await open(customIcons, customIcons);
+    await user.click(screen.getByRole("button", { name: "Actions for atlas" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Change icon…" }));
+    const picker = within(await screen.findByRole("dialog", { name: "Change icon" }));
+    expect(picker.getByRole("status").textContent).toContain("Looking for pictures");
+    await user.click(picker.getByRole("button", { name: "Initials" }));
+    await user.click(picker.getByRole("button", { name: "Rose" }));
+    await user.dblClick(picker.getByRole("button", { name: "Save" }));
+    const change = { icon: "", folderMark: { kind: "initials", value: "AT", color: 5 } };
+    expect(asked(office, "projects.setChoices")).toEqual([{ project: "a", ...change }]);
+    expect(asked(laptop, "projects.setChoices")).toEqual([{ project: "b", ...change }]);
+    await act(async () => {
+      office.replyTo("projects.setChoices", result({}));
+      laptop.replyTo("projects.setChoices", { outcome: "failure", reason: "connection_lost" });
+    });
+    expect(picker.getByRole("alert").textContent).toContain("laptop did not change");
+    await user.click(picker.getByRole("button", { name: "Save" }));
+    expect(asked(laptop, "projects.setChoices")).toEqual([{ project: "b", ...change }]);
+    await act(async () => {
+      office.replyTo("projects.setChoices", result({}));
+      laptop.replyTo("projects.setChoices", result({}));
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   const offered = [sharedProjectsFeature, projectChoicesFeature, gitTextRulesFeature];
+
+  async function openTitleSettings(officeSupports: boolean, scope: string | null = null) {
+    const features = [...offered, sessionTitleInstructionsFeature];
+    const { user, office, laptop, page } = await open(
+      features,
+      officeSupports ? features : offered,
+    );
+    expect(page.getByRole("textbox", { name: "Title instructions" })).toBeTruthy();
+    if (scope !== null) act(() => chooseScope(scope));
+    await user.click(screen.getByRole("button", { name: "Actions for atlas" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Folder settings" }));
+    const folders = within(await screen.findByRole("group", { name: "Folders" }));
+    return { user, office, laptop, folders };
+  }
+
+  test.each([true, false])(
+    "Folder settings has one shared editor when office supports title instructions: %s",
+    async (supported) => {
+      const { user, office, laptop, folders } = await openTitleSettings(supported);
+      await user.type(folders.getByRole("textbox", { name: "Title instructions" }), "Use German.");
+      await user.tab();
+      await waitFor(() => {
+        expect(asked(office, "projects.setChoices")).toEqual(
+          supported ? [{ project: "a", titleInstructions: "Use German." }] : [],
+        );
+        expect(asked(laptop, "projects.setChoices")).toEqual([
+          { project: "b", titleInstructions: "Use German." },
+        ]);
+      });
+    },
+  );
+
+  test("a joined folder keeps a refusal that arrives after its editor is collapsed", async () => {
+    const { user, office, laptop, folders } = await openTitleSettings(true);
+    const toggle = () => user.click(folders.getByRole("button", { name: /^atlas/ }));
+    const field = () =>
+      folders.getByRole<HTMLTextAreaElement>("textbox", { name: "Title instructions" });
+    await user.type(field(), "Use German.");
+    await toggle();
+    expect(folders.queryByRole("textbox", { name: "Title instructions" })).toBeNull();
+    await act(async () => {
+      office.replyTo("projects.setChoices", result({}));
+      laptop.replyTo("projects.setChoices", {
+        outcome: "error",
+        code: "not_allowed",
+        message: "Disk full.",
+      });
+    });
+    await toggle();
+    expect(field().value).toBe("Use German.");
+    expect(folders.getByRole("alert").textContent).toContain("laptop did not change: Disk full.");
+    await user.click(field());
+    await user.tab();
+    expect(asked(laptop, "projects.setChoices")).toEqual([
+      { project: "b", titleInstructions: "Use German." },
+    ]);
+    await act(async () => {
+      office.replyTo("projects.setChoices", result({}));
+      laptop.replyTo("projects.setChoices", result({}));
+    });
+    expect(folders.queryByRole("alert")).toBeNull();
+  });
+
+  test.each([
+    { scope: "local", both: false },
+    { scope: forgeId, both: false },
+    { scope: forgeId, both: true },
+  ])(
+    "Folder settings reveals the supporting laptop for scope $scope (both supported: $both)",
+    async ({ scope, both }) => {
+      const { user, office, laptop, folders } = await openTitleSettings(both, scope);
+      expect(screen.getByRole("combobox", { name: "Applies to" }).textContent).toContain("laptop");
+      await user.type(folders.getByRole("textbox", { name: "Title instructions" }), "Use German.");
+      await user.tab();
+      expect(asked(office, "projects.setChoices")).toEqual([]);
+      expect(asked(laptop, "projects.setChoices")).toEqual([
+        { project: "b", titleInstructions: "Use German." },
+      ]);
+    },
+  );
+
+  test("only the computer offering title instructions gets a folder override", async () => {
+    const { user, office, laptop, page } = await open(
+      [...offered, sessionTitleInstructionsFeature],
+      offered,
+    );
+    const field = page.getByRole<HTMLTextAreaElement>("textbox", { name: "Title instructions" });
+    await user.type(field, "Use German.");
+    await user.tab();
+    expect(asked(office, "projects.setChoices")).toEqual([]);
+    await waitFor(() =>
+      expect(asked(laptop, "projects.setChoices")).toEqual([
+        { project: "b", titleInstructions: "Use German." },
+      ]),
+    );
+    await act(async () =>
+      laptop.replyTo("projects.setChoices", { outcome: "failure", reason: "connection_lost" }),
+    );
+    expect((await page.findByRole("alert")).textContent).toContain("laptop did not change");
+    expect(field.value).toBe("Use German.");
+  });
+
+  test("a title draft for a joined folder does not move to another set of computers", async () => {
+    const features = [...offered, sessionTitleInstructionsFeature];
+    const { user, office, laptop, page, stopOffice } = await open(features, features, {
+      titleInstructions: "Saved",
+    });
+    const field = () =>
+      page.getByRole<HTMLTextAreaElement>("textbox", { name: "Title instructions" });
+    await user.type(field(), " draft");
+    expect(field().value).toBe("Saved draft");
+    await stopOffice();
+    expect(field().value).toBe("Saved");
+    await user.clear(field());
+    await user.tab();
+    expect(asked(office, "projects.setChoices")).toEqual([]);
+    expect(asked(laptop, "projects.setChoices")).toEqual([{ project: "b", titleInstructions: "" }]);
+  });
 
   test("a style goes to each computer that offers it, and one that refuses is named", async () => {
     const { user, office, laptop, page } = await open(offered, offered);

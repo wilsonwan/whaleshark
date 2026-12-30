@@ -212,8 +212,10 @@ function FileDiff({ change: given, before }: { change: FileChange; before?: Reac
 function ApprovalAsked({
   subject,
   before,
+  exactInput,
 }: {
   subject: ApprovalDetails["subject"];
+  exactInput?: boolean;
   /** Shown before the name of the first file of an edit. */
   before?: ReactNode;
 }) {
@@ -249,7 +251,11 @@ function ApprovalAsked({
             <Revealed text={subject.name} />
           </p>
           <RunsOnHub tool={subject.name} />
-          {subject.input === null ? null : <ToolInput input={subject.input} />}
+          {subject.input === null ? null : exactInput ? (
+            inputSays(subject.input)
+          ) : (
+            <ToolInput input={subject.input} />
+          )}
         </>
       );
   }
@@ -310,7 +316,7 @@ function ReachLine({
 }) {
   if (scopes.length === 1)
     return (
-      <p className="text-muted wrap-anywhere">
+      <p className="text-muted whitespace-pre-wrap wrap-anywhere">
         <Revealed text={words} />
       </p>
     );
@@ -318,6 +324,7 @@ function ReachLine({
     <div className="-ml-3.5 w-fit max-w-full [--control:transparent]">
       <Select
         aria-label="How far this reaches"
+        wrap
         items={scopes.map(({ words }) => ({ value: words, label: words }))}
         value={words}
         onValueChange={onChange}
@@ -341,7 +348,7 @@ function ApprovalAsk({
   instead: Draft | null;
 }) {
   const { careful, lasting, usual } = carefulFirst(details.choices);
-  const scopes = scopesOf(details.choices);
+  const scopes = scopesOf(details);
   const scope =
     scopes && (scopes.find(({ words }) => words === answering.read().scope) ?? scopes[0]!);
   const writing = isWriting(instead);
@@ -379,7 +386,14 @@ function ApprovalAsk({
         </p>
       ) : null}
       {reasonLast ? null : reason}
-      {message ? <MessageAsked details={details} /> : <ApprovalAsked subject={details.subject} />}
+      {message ? (
+        <MessageAsked details={details} />
+      ) : (
+        <ApprovalAsked
+          subject={details.subject}
+          exactInput={details.choices.some((choice) => choice.reach === "session" && choice.words)}
+        />
+      )}
       {reasonLast ? reason : null}
     </>,
     writing ? (
@@ -508,6 +522,7 @@ function FileRequest({
   onChange: (allowed: boolean) => void;
 }) {
   const { name, folder } = filesNamed(details);
+  const input = details.subject.kind === "tool" ? details.subject.input : null;
   const tick = { checked: allowed, disabled, onCheckedChange: onChange };
   const one = details.subject.kind === "edit" && details.subject.changes.length === 1;
   return (
@@ -525,6 +540,8 @@ function FileRequest({
           subject={details.subject}
           before={one ? <Checkbox {...tick} aria-label={`Allow ${name}`} /> : undefined}
         />
+      ) : input !== null && !namesOnly(input, details.reads) ? (
+        inputSays(input)
       ) : null}
       {reason ? (
         <p className="text-small whitespace-pre-line text-muted wrap-anywhere">
@@ -534,6 +551,14 @@ function FileRequest({
     </li>
   );
 }
+
+/** Whether the input of a read says no more than the name of its file. */
+const namesOnly = (input: string, file: string | undefined) =>
+  [
+    { file_path: file },
+    { action: "read", resources: [file] },
+    { action: "read", resources: [file], metadata: {} },
+  ].some((plain) => input === JSON.stringify(plain));
 
 /** Several requests about files, with a row for each. Those without a tick are refused. */
 function TogetherAsk({

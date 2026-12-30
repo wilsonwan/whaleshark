@@ -15,7 +15,7 @@ const turn = { model: null, effort: null };
 
 type Make = (seq: number) => TimelineItem;
 const asks: Make = (seq) => userItem(seq, "Ask", { turn });
-const steers: Make = (seq) => userItem(seq, "Also");
+const steers: Make = (seq) => userItem(seq, "Also", { continuesTurn: true });
 const says =
   (text: string): Make =>
   (seq) =>
@@ -126,7 +126,7 @@ const cases: Case[] = [
     name: "a message sent into the turn does not end it",
     items: [news(["A/a"]), says("One."), steers, says("Two.")],
     rows: ["One.", "Two.", "{A/a}"],
-    minimal: ["One.", "Two.", "{A/a}"],
+    minimal: ["Two.", "{A/a}"],
   },
   {
     name: "the threads that started with the message stay with it",

@@ -56,6 +56,14 @@ export function writeSavedSetting<Name extends SavedSettingName>(
     ownKept.change(wholeName(name, computer), value);
 }
 
+/** Keeps a value the app corrected by itself. Every change a person made since the last one wins. */
+export function correctSavedSetting<Name extends Exclude<SavedSettingName, PerComputerSettingName>>(
+  name: Name,
+  value: SavedSettingValue<Name>,
+) {
+  if (savedSettings[name].read(value) !== undefined) ownKept.correct(name, value);
+}
+
 /** Calls the listener after a change of any of the settings, for any computer. Returns a stop. */
 export function watchSavedSettings(
   names: readonly (SavedSettingName | "colourTheme")[],

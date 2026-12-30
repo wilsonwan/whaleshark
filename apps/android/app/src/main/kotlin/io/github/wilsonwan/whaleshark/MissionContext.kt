@@ -22,7 +22,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.retain.RetainedEffect
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.ui.Alignment
@@ -95,23 +97,10 @@ internal fun MissionContext(
     enabled: Boolean,
     refused: MissionProblem? = null,
 ) {
-    val adders = sessions.projects
-    val add = { folder: String -> draft.add(folder, folders) }
-    fun find() {
-        adders.closeAdder()
-        adders.add(opensSession = false, taken = add)
-    }
-    fun go(step: ContextStep) {
-        if (step == ContextStep.REPOSITORIES || step == ContextStep.FINDER) {
-            find()
-            if (adders.adder == null) return
-        }
-        draft.step = step
-    }
-    fun close() {
-        if (adders.adder?.taken != null) adders.closeAdder()
-        draft.step = null
-    }
+    val shown by rememberUpdatedState(folders)
+    val add = { folder: String -> draft.add(folder, shown) }
+    fun go(step: ContextStep) = draft.go(step, sessions, add)
+    fun close() = draft.close(sessions)
     RetainedEffect(draft, sessions) { onRetire { close() } }
     val plus = remember { FocusRequester() }
     fun toPlus() {
@@ -177,30 +166,88 @@ internal fun MissionContext(
             }
         }
     }
-    val adder = adders.adder?.takeIf { it.taken != null }
-    when (draft.step) {
+    FolderSteps(source, sessions, draft, projects.filter { it.id !in folders }, add)
+}
+
+private fun ContextPlace.go(step: ContextStep, sessions: MachineSessions, take: (String) -> Unit) {
+    if (step == ContextStep.REPOSITORIES || step == ContextStep.FINDER) {
+        val adders = sessions.projects
+        adders.closeAdder()
+        adders.add(opensSession = false, taken = take)
+        if (adders.adder == null) return
+    }
+    this.step = step
+}
+
+private fun ContextPlace.close(sessions: MachineSessions) {
+    val adders = sessions.projects
+    if (adders.adder?.taken != null) adders.closeAdder()
+    step = null
+}
+
+private val ContextStep.kind
+    get() = ContextKind.entries.first { it.step == this }
+
+@Composable
+internal fun AddMissionFolder(
+    source: HomeSource,
+    settings: MissionSettings,
+    others: List<ProjectChoice>,
+    enabled: Boolean,
+) {
+    val sessions = settings.machine
+    val place = settings.context
+    fun take(folder: String) {
+        place.step = null
+        settings.addFolder(folder)
+    }
+    RetainedEffect(place, sessions) { onRetire { place.close(sessions) } }
+    Box {
+        NavRow("Add a folder", "project-context", LineIcons.folderPlus, enabled = enabled) {
+            place.step = ContextStep.MENU
+        }
+        RoundMenu(enabled && place.step == ContextStep.MENU, { place.step = null }) {
+            for (step in listOf(ContextStep.FOLDERS, ContextStep.REPOSITORIES)) {
+                val kind = step.kind
+                MenuItem(
+                    kind.label,
+                    kind.icon,
+                    kind.tag,
+                    enabled = kind == ContextKind.FOLDER || source.connected != null,
+                ) {
+                    place.after = step
+                    if (place.agreed) place.go(step, sessions, ::take)
+                    else place.step = ContextStep.QUESTION
+                }
+            }
+        }
+    }
+    FolderSteps(source, sessions, place, others, ::take)
+}
+
+@Composable
+private fun FolderSteps(
+    source: HomeSource,
+    sessions: MachineSessions,
+    place: ContextPlace,
+    others: List<ProjectChoice>,
+    take: (String) -> Unit,
+) {
+    val adder = sessions.projects.adder?.takeIf { it.taken != null }
+    fun close() = place.close(sessions)
+    fun go(step: ContextStep) = place.go(step, sessions, take)
+    when (place.step) {
         ContextStep.QUESTION ->
-            FolderQuestion(
-                source.name,
-                ContextKind.entries.first { it.step == draft.after }.agrees,
-                ::close,
-            ) {
-                draft.agreed = true
-                go(draft.after)
+            FolderQuestion(source.name, place.after.kind.agrees, ::close) {
+                place.agreed = true
+                go(place.after)
             }
         ContextStep.FOLDERS ->
-            KnownFolders(
-                sessions,
-                projects.filter { it.id !in folders },
-                source,
-                ::close,
-                { go(ContextStep.FINDER) },
-                add,
-            )
+            KnownFolders(sessions, others, source, ::close, { go(ContextStep.FINDER) }, take)
         ContextStep.FINDER,
         ContextStep.REPOSITORIES ->
-            if (adder != null) AdderSheet(adder, source, sessions, draft.step, ::close)
-            else LaunchedEffect(draft.step) { draft.step = null }
+            if (adder != null) AdderSheet(adder, source, sessions, place.step, ::close)
+            else LaunchedEffect(place.step) { place.step = null }
         else -> Unit
     }
 }

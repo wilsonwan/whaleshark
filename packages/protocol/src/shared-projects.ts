@@ -6,6 +6,7 @@ import { folderNameSchema } from "./projects.ts";
 import { maxSavedSettingNameBytes, type SavedSetting } from "./settings-sync.ts";
 
 export const folderPinsFeature = "folder-pins";
+export const folderOrderFeature = "folder-order";
 export const sharedProjectsFeature = "shared-projects";
 
 /** What stands before the folder's name in the `sharedKey` of a project without an address. */
@@ -26,6 +27,7 @@ const projectLists: ReadonlySet<string> = new Set([
   followedLists.projectAgents,
   followedLists.projectIcons,
   followedLists.projectGitText,
+  followedLists.projectTitleText,
   followedLists.projectsApart,
 ]);
 
@@ -35,6 +37,7 @@ export type ProjectList =
   | "projectAgents"
   | "projectIcons"
   | "projectGitText"
+  | "projectTitleText"
   | "projectsApart";
 
 /** The key of the project that a shared setting belongs to, or undefined for any other setting. */

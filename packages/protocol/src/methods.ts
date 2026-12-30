@@ -259,6 +259,8 @@ import {
   projectsSetWorktreeSettingsResultSchema,
   sessionsWorktreeParamsSchema,
   sessionsWorktreeResultSchema,
+  sessionsWorktreeSetupResultSchema,
+  worktreeSetupActionSchema,
   worktreesBasesParamsSchema,
   worktreesBasesResultSchema,
   moveToWorktreeParamsSchema,
@@ -407,6 +409,8 @@ export const methods = {
     params: sessionsSwitchAgentParamsSchema,
     result: sessionsSwitchAgentResultSchema,
   },
+  /** Closes the idle agent. The next message resumes its conversation. */
+  "sessions.restartAgent": { params: oneSessionSchema, result: z.object({}) },
   "sessions.setMode": { params: sessionsSetModeParamsSchema, result: sessionsSetModeResultSchema },
   /** Switches a session's model and thinking level together. */
   "sessions.setModel": {
@@ -674,6 +678,18 @@ export const methods = {
   "sessions.worktree": {
     params: sessionsWorktreeParamsSchema,
     result: sessionsWorktreeResultSchema,
+  },
+  "sessions.worktreeSetup": {
+    params: sessionsWorktreeParamsSchema,
+    result: sessionsWorktreeSetupResultSchema,
+  },
+  "sessions.retryWorktreeSetup": {
+    params: worktreeSetupActionSchema,
+    result: sessionsWorktreeSetupResultSchema,
+  },
+  "sessions.cancelWorktreeSetup": {
+    params: worktreeSetupActionSchema,
+    result: sessionsWorktreeSetupResultSchema,
   },
   /** Checks what removing a session's worktree would lose, with a fingerprint for the removal. */
   "worktrees.check": { params: worktreesCheckParamsSchema, result: worktreesCheckResultSchema },

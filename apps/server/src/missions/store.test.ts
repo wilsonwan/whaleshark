@@ -23,7 +23,7 @@ test("the tables of threads, removed files and old parts come without a new data
     tables: db
       .prepare(
         `SELECT name, sql FROM sqlite_schema
-        WHERE tbl_name NOT IN ('mission_threads', 'mission_files_removed', 'mission_old_parts')
+        WHERE tbl_name NOT IN ('mission_threads', 'mission_away', 'mission_files_removed', 'mission_old_parts')
         ORDER BY name`,
       )
       .all(),

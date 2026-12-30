@@ -154,7 +154,9 @@ not what they are called. The receiver also sees the internet address the comput
   if you [allow that](#what-usage-reads-from-your-agents), about your plan limits.
 - **Short texts**, such as the title of a session, are written by a model as well. The text goes to
   the company of the session's agent, or to the one you choose in **Settings**, then **Sessions**, as
-  **Written by**. If you add or remove a key for **Model by API key**, the other apps connected
+  **Written by**. The writer receives your [title instructions](working-in-a-session.md#choose-how-sessions-are-named)
+  separately from the messages it uses to name a session. The instructions stay out of the
+  conversation. If you add or remove a key for **Model by API key**, the other apps connected
   to that computer show whether the key is set.
 - **Dictation**, if you choose **A cloud service**, sends your recordings to the company you choose.
   The computer you choose holds the key and sends them.

@@ -161,6 +161,10 @@ private fun FolderCard(
                     val tree = worktree.takeIf { allows && folder.starts && place?.git == true }
                     cards.answerFolder(ask, place?.path.takeIf { allows }, tree)
                 }
+                PausedNote(
+                    cards.machine.missions.pauses.of(cards.mission),
+                    Modifier.padding(start = 18.dp, end = 12.dp, bottom = 8.dp),
+                )
             },
             buttons = null,
         ) {

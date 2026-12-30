@@ -28,8 +28,10 @@ import io.github.wilsonwan.whaleshark.protocol.QUEUE_ACTION_REVISIONS
 import io.github.wilsonwan.whaleshark.protocol.QUICK_REPLIES
 import io.github.wilsonwan.whaleshark.protocol.QUOTE_PLACES
 import io.github.wilsonwan.whaleshark.protocol.QuoteLink
+import io.github.wilsonwan.whaleshark.protocol.RESTART_AGENT
 import io.github.wilsonwan.whaleshark.protocol.ReportRange
 import io.github.wilsonwan.whaleshark.protocol.RequestDetails
+import io.github.wilsonwan.whaleshark.protocol.SESSION_SERVERS
 import io.github.wilsonwan.whaleshark.protocol.SKILL_TEXT
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.protocol.SessionRequest
@@ -89,6 +91,7 @@ import io.github.wilsonwan.whaleshark.protocol.removeFavorite as favoriteRemove
 import io.github.wilsonwan.whaleshark.protocol.removeProject as projectRemove
 import io.github.wilsonwan.whaleshark.protocol.removeTitleKey
 import io.github.wilsonwan.whaleshark.protocol.renameSession
+import io.github.wilsonwan.whaleshark.protocol.restartAgent as agentRestart
 import io.github.wilsonwan.whaleshark.protocol.restorePage
 import io.github.wilsonwan.whaleshark.protocol.restoreQueuedMessage
 import io.github.wilsonwan.whaleshark.protocol.searchConversations as searchCall
@@ -105,6 +108,7 @@ import io.github.wilsonwan.whaleshark.protocol.snoozeSession
 import io.github.wilsonwan.whaleshark.protocol.spendReset as resetCall
 import io.github.wilsonwan.whaleshark.protocol.startSession
 import io.github.wilsonwan.whaleshark.protocol.stopBackground as backgroundStop
+import io.github.wilsonwan.whaleshark.protocol.stopPort as portStop
 import io.github.wilsonwan.whaleshark.protocol.stopSession
 import io.github.wilsonwan.whaleshark.protocol.stopSubagent as subagentStop
 import io.github.wilsonwan.whaleshark.protocol.suggestName
@@ -119,7 +123,9 @@ import io.github.wilsonwan.whaleshark.protocol.validAttachments
 import io.github.wilsonwan.whaleshark.protocol.validMessage
 import io.github.wilsonwan.whaleshark.protocol.validSecret
 import io.github.wilsonwan.whaleshark.protocol.watchPullRequest
+import io.github.wilsonwan.whaleshark.protocol.worktreeDetails as worktreeDetailsCall
 import io.github.wilsonwan.whaleshark.protocol.worktreeFolder as worktreeFolderCall
+import io.github.wilsonwan.whaleshark.protocol.worktreeSetup as worktreeSetupCall
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Failure
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Success
 import java.io.InputStream
@@ -565,8 +571,28 @@ class SessionActions(
     suspend fun ports(connection: Connected, session: String) =
         withContext(dispatcher) { client.call(listPorts(session), writeOn = connection) }
 
+    suspend fun stopPort(connection: Connected, session: String, stopToken: String) =
+        withContext(dispatcher) {
+            when {
+                client.online !== connection -> client.disconnected()
+                SESSION_SERVERS !in connection.features ->
+                    Failure("Update the server to stop local programs.")
+                else -> client.call(portStop(session, stopToken), writeOn = connection)
+            }
+        }
+
     suspend fun bases(connection: Connected, project: String) =
         withContext(dispatcher) { client.call(listBases(project), writeOn = connection) }
+
+    suspend fun worktreeSetup(connection: Connected, session: String) =
+        withContext(dispatcher) {
+            client.call(worktreeSetupCall(session), writeOn = connection)
+        }
+
+    suspend fun worktreeDetails(connection: Connected, session: String) =
+        withContext(dispatcher) {
+            client.call(worktreeDetailsCall(session), writeOn = connection)
+        }
 
     suspend fun worktreeFolder(connection: Connected, session: String) =
         withContext(dispatcher) {
@@ -907,6 +933,11 @@ class SessionActions(
 
         suspend fun switchAgent(session: String, agent: String, giveSummary: Boolean? = null) =
             client.call(agentSwitch(session, agent, giveSummary), writeOn = connection)
+
+        suspend fun restartAgent(session: String) =
+            if (RESTART_AGENT in connection.features)
+                client.call(agentRestart(session), writeOn = connection)
+            else Failure("This server cannot restart the agent.", "unsupported")
 
         suspend fun addFavorite(favorite: FavoriteModel) =
             client.call(favoriteAdd(favorite), writeOn = connection)

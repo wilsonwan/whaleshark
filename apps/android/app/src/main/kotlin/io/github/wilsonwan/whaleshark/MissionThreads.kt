@@ -8,6 +8,7 @@ import io.github.wilsonwan.whaleshark.protocol.MissionPart
 import io.github.wilsonwan.whaleshark.protocol.MissionThreadState
 import io.github.wilsonwan.whaleshark.protocol.PartState
 import io.github.wilsonwan.whaleshark.protocol.SessionState
+import io.github.wilsonwan.whaleshark.protocol.ThreadElsewhere
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 
 internal const val STOPPED_BY_PAUSE = "Stopped by the pause"
@@ -41,6 +42,7 @@ internal enum class ThreadState(val group: ThreadGroup) {
     SUGGESTED(ThreadGroup.SUGGESTED),
     RESOLVED(ThreadGroup.RESOLVED),
     ARCHIVED(ThreadGroup.ARCHIVED),
+    IN_ARCHIVED_PROJECT(ThreadGroup.ARCHIVED),
 }
 
 internal class ThreadSession(val id: String, val session: EntityData.Session) {
@@ -67,7 +69,13 @@ private val shownStates =
     )
 
 internal val EntityData.MissionThread.shownState
-    get() = shownStates.getValue(state)
+    get() =
+        if (on != null && state == MissionThreadState.ARCHIVED) ThreadState.IN_ARCHIVED_PROJECT
+        else shownStates.getValue(state)
+
+/** On which computer the thread runs, such as "On Desk". */
+internal val ThreadElsewhere.place
+    get() = "On ${name.oneLine()}${if (unreachable) ", which is away" else ""}"
 
 /** The thread [id] of the project [mission], as the server lists it now. */
 internal fun DirectorySnapshot.threadOf(mission: String, id: String) =
@@ -86,6 +94,9 @@ internal class MissionThread(
     private val listed: EntityData.MissionThread?,
     /** Whether a pause cut off its own session, which did nothing since. */
     private val isCutOff: Boolean = false,
+    /** The other computer that it runs on, or null for one that runs here. */
+    val on: ThreadElsewhere? = null,
+    inArchive: Boolean = false,
 ) {
     val id
         get() = part.id
@@ -110,8 +121,9 @@ internal class MissionThread(
     private val workedOut =
         when {
             own != null && (session == null || session.archivedAt != null) -> ThreadState.ARCHIVED
+            on != null && inArchive -> ThreadState.IN_ARCHIVED_PROJECT
             part.state == PartState.DONE && !works && asking.isEmpty() -> ThreadState.RESOLVED
-            own == null -> ThreadState.SUGGESTED
+            own == null && on == null -> ThreadState.SUGGESTED
             failed || asking.isNotEmpty() || asks.any { !it.look } -> ThreadState.WAITING
             works || stopsAtLimit || queues -> ThreadState.WORKING
             session?.pullRequest?.state == "open" || asks.isNotEmpty() -> ThreadState.REVIEW
@@ -135,7 +147,10 @@ internal class MissionThread(
         if (session?.pinnedAt != null && !state.group.folded) ThreadGroup.PINNED else state.group
 
     /** When it was last active, in milliseconds since the epoch. */
-    val active = session?.lastActivity?.takeIf { state != ThreadState.RESOLVED } ?: part.updatedAt
+    val active =
+        session?.lastActivity?.takeIf { state != ThreadState.RESOLVED }
+            ?: listed?.takeIf { it.on != null }?.since
+            ?: part.updatedAt
 
     /** Since when it waits for the person, or else when it was last active. */
     val since =
@@ -149,6 +164,12 @@ internal class MissionThread(
 
     /** What stands below its name, or null when there is nothing to say. */
     fun line(): Status? {
+        val place = on?.place ?: return ownLine()
+        val own = ownLine() ?: return Status(place, ColorTokens.textMuted)
+        return own.copy(words = "$place · ${own.words}")
+    }
+
+    private fun ownLine(): Status? {
         if (state == ThreadState.RESOLVED) return null
         val suggestion = listed?.suggestion
         if (state == ThreadState.QUEUED)
@@ -249,8 +270,9 @@ internal fun missionThreads(detail: MissionDetail, directory: DirectorySnapshot)
         detail.asks.groupBy { ask -> ask.part?.takeIf { it in parts } ?: partOf[ask.session] }
     val threads =
         detail.parts.map { part ->
-            val sessions = byPart[part.id].orEmpty()
             val listed = directory.threadOf(mission, part.id)
+            val on = if (listed != null) listed.on else part.on
+            val sessions = if (on == null) byPart[part.id].orEmpty() else emptyList()
             val own = if (listed != null) listed.session else part.session ?: sessions.own()?.id
             val session = own?.let(directory::session)?.data as? EntityData.Session
             MissionThread(
@@ -260,7 +282,9 @@ internal fun missionThreads(detail: MissionDetail, directory: DirectorySnapshot)
                 sessions,
                 asks[part.id].orEmpty(),
                 listed,
-                own in cutOff,
+                own in cutOff || on?.let { cutOff.any(it::isSession) } == true,
+                on,
+                detail.mission.archivedAt != null,
             )
         }
     val others =

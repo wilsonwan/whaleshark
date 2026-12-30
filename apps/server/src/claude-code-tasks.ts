@@ -103,8 +103,10 @@ export class ClaudeCodeTasks {
   }
 
   /** The key of the item of the task with this id. */
-  keyOf(id: string): string | undefined {
-    return this.#tasks.get(id)?.key;
+  keyOf(id: string, run?: string): string | undefined {
+    const task = this.#tasks.get(id);
+    if (run && task?.run && task.run !== run) return;
+    return task?.key;
   }
 
   hold(tool: string, show: () => void): boolean {

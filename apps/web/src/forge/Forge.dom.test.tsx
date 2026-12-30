@@ -1853,9 +1853,14 @@ describe("All folders", () => {
   test("projects of the same name on two connections are told apart by connection", async () => {
     const machines = fakeMachines([localSummary(), sshSummary(forgeId, "Build box")]);
     const store = createMachinesStore(machines.part);
-    const part = () =>
-      createMockSource({ projects: [project("p1", "shop")], sessions: [session("s1")] });
-    const merged = mergedSource(store, part);
+    const image = { path: "logo.png", url: "data:image/png;base64,AAAA" };
+    const shop = { ...project("p1", "shop"), sharedKey: "folder:shop", icon: image.path };
+    const merged = mergedSource(store, ({ id }) =>
+      createMockSource(
+        { projects: [shop], sessions: [session("s1")] },
+        { iconChoices: { p1: id === forgeId ? [image] : [] } },
+      ),
+    );
     const stop = store.start();
     const { user, unmount } = renderApp({ source: merged.root });
     try {
@@ -1864,6 +1869,12 @@ describe("All folders", () => {
       await user.click(await screen.findByRole("combobox", { name: "Folder" }));
       const names = (await screen.findAllByRole("option")).map((option) => option.textContent);
       expect(names).toEqual(["All folders", "shop · This computer", "shop · Build box"]);
+      await user.click(screen.getByRole("option", { name: "shop · This computer" }));
+      const folder = await screen.findByRole("combobox", { name: "Folder" });
+      expect(folder.querySelector("[data-letter]")?.getAttribute("data-letter")).toBe("S");
+      await user.click(folder);
+      const other = await screen.findByRole("option", { name: "shop · Build box" });
+      expect(other.querySelector("img")?.getAttribute("src")).toBe(image.url);
     } finally {
       unmount();
       stop();

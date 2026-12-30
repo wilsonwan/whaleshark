@@ -283,6 +283,7 @@ describe("the follow-up queue", () => {
       expect(context.items(id).at(-1)).toMatchObject({
         kind: "user",
         text: "Also this",
+        continuesTurn: true,
         time: clock.time,
       });
       expect(queueOf(context, id)).toEqual([]);
@@ -332,6 +333,7 @@ describe("the follow-up queue", () => {
       expect(context.last().turns).toEqual(["go", "steer"]);
       expect(queueOf(context, id).map(({ text }) => text)).toEqual(["follow-up"]);
       expect(userTexts(context, id)).toEqual(["go", "steer"]);
+      expect(context.items(id).at(-1)).not.toHaveProperty("continuesTurn");
     });
 
     test("a steer handed before a late mode switch closed the agent is a follow-up afterwards, never handed again, and runs once at the next normal end", async () => {

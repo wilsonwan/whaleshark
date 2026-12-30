@@ -3,6 +3,12 @@ import { createRequire } from "node:module";
 import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { MissionIcon } from "../packages/protocol/src/mission-icons.ts";
+import {
+  folderEmojiPattern,
+  folderMarkColors,
+  folderSymbolGroups,
+  maxFolderEmojiBytes,
+} from "../packages/protocol/src/folder-marks.ts";
 
 export type Shape = [tag: string, attributes: Record<string, string>];
 
@@ -283,6 +289,43 @@ export async function writeIcons(outPath: string) {
 }
 
 const text = (value: string) => JSON.stringify(value).replaceAll("$", "\\$");
+
+// The JVM used by the protocol has no Emoji or Emoji_Modifier_Base regex properties.
+function emojiClass(property: RegExp) {
+  const characters = [];
+  for (let code = 0; code <= 0x10ffff; code++) {
+    const character = String.fromCodePoint(code);
+    if (property.test(character)) characters.push(character);
+  }
+  return "[" + characters.join("") + "]";
+}
+
+export function folderIconsKotlin() {
+  const pattern = folderEmojiPattern.source
+    .replaceAll("\\p{Emoji}", emojiClass(/\p{Emoji}/u))
+    .replaceAll("\\p{Emoji_Modifier_Base}", emojiClass(/\p{Emoji_Modifier_Base}/u));
+  const color = (hex: string) => "0xff" + hex.slice(1) + "L";
+  return [
+    "package io.github.wilsonwan.whaleshark.protocol",
+    "",
+    `const val MAX_FOLDER_EMOJI_BYTES = ${maxFolderEmojiBytes}`,
+    `internal val folderEmojiPattern = Regex(${text(pattern)})`,
+    "val folderMarkColors = listOf(",
+    ...folderMarkColors.map(
+      ({ name, light, dark }) =>
+        `    FolderMarkColor(${text(name)}, ${color(light)}, ${color(dark)}),`,
+    ),
+    ")",
+    "val folderSymbolGroups = mapOf(",
+    ...folderSymbolGroups.flatMap(({ label, entries }) => [
+      `    ${text(label)} to listOf(`,
+      ...entries.map(({ name, emoji }) => `        FolderSymbol(${text(name)}, ${text(emoji)}),`),
+      "    ),",
+    ]),
+    ")",
+    "",
+  ].join("\n");
+}
 
 /** The line icons of projects as Kotlin source, with the shapes of each by its name in Lucide. */
 export function missionIconsKotlin(

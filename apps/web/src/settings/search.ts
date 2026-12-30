@@ -12,6 +12,9 @@ export interface SettingsItem {
   terms?: string;
   needsDeliveryChoice?: boolean;
   needsMergeArchive?: boolean;
+  needsServerDiscovery?: boolean;
+  needsServerForwarding?: boolean;
+  needsTitleInstructions?: boolean;
   /** The systems whose desktop app has it, when that is not every app and browser with the page. */
   systems?: Systems;
   /** The page it leads to, when that is not its row on `page`. */
@@ -52,6 +55,11 @@ export const settingsItems: readonly SettingsItem[] = [
     terms: "conversations session mode minimal balanced full progress tool calls",
   },
   { page: "general", name: "Expand reasoning", terms: "conversations session thinking summaries" },
+  {
+    page: "general",
+    name: "Open file links in",
+    terms: "conversations answers files dialog side pane viewer",
+  },
   {
     page: "general",
     name: "At the top",
@@ -151,6 +159,25 @@ export const settingsItems: readonly SettingsItem[] = [
     name: "Allow port forwarding",
     terms: "windows wsl browser open pages dev server",
   },
+  {
+    page: "windows",
+    name: "Find local servers",
+    terms: "browser discover program page localhost listening ports",
+    needsServerDiscovery: true,
+  },
+  {
+    page: "sessions",
+    name: "Find local servers",
+    terms: "browser discover program page localhost listening ports",
+    needsServerDiscovery: true,
+  },
+  {
+    page: "sessions",
+    name: "Allow port forwarding",
+    terms: "browser open pages dev server",
+    needsServerDiscovery: true,
+    needsServerForwarding: true,
+  },
   { page: "sessions", name: "Agent and model", terms: "default new sessions thinking level" },
   { page: "sessions", name: "Permissions", terms: "default permission mode" },
   {
@@ -183,6 +210,12 @@ export const settingsItems: readonly SettingsItem[] = [
     page: "sessions",
     name: "Written by",
     terms: "title writer titles branch names pull request dictation clean-up model API",
+  },
+  {
+    page: "sessions",
+    name: "Title instructions",
+    terms: "session titles language new title",
+    needsTitleInstructions: true,
   },
   {
     page: "sessions",
@@ -283,12 +316,21 @@ export function findSettings(
   system: DesktopPlatform | undefined,
   deliveryChoice = true,
   mergeArchive = true,
+  servers = { discovery: true, forwarding: false },
+  titleInstructions = true,
 ): SettingsItem[] {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return [];
   const pages = new Set(pagesOn(system).map((page) => page.id));
   return settingsItems.filter((item) => {
     if (item.needsMergeArchive && !mergeArchive) return false;
+    if (
+      item.needsServerDiscovery &&
+      (!servers.discovery || (item.page === "windows") !== (system === "windows"))
+    )
+      return false;
+    if (item.needsServerForwarding && !servers.forwarding) return false;
+    if (item.needsTitleInstructions && !titleInstructions) return false;
     if (item.needsDeliveryChoice && !deliveryChoice) return false;
     if (!pages.has(item.page) || !existsOn(item.systems, system)) return false;
     const text = `${item.name} ${item.terms ?? ""}`.toLowerCase();

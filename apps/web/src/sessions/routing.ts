@@ -109,6 +109,7 @@ export function routed(
     markUnread: (id) => entity(id, (s, key) => s.markUnread(key)),
     markSeen: (id) => entity(id, (s, key) => s.markSeen(key)),
     switchAgent: (id, ...args) => entity(id, (s, key) => s.switchAgent(key, ...args)),
+    restartAgent: (id) => entity(id, (s, key) => s.restartAgent(key)),
     listCommands: (id) => entity(id, (s, key) => s.listCommands(key)),
     startGit: (target) =>
       target.session !== undefined
@@ -137,6 +138,11 @@ export function routed(
         : outcome;
     },
     worktreeDetails: (id) => entity(id, (s, key) => s.worktreeDetails(key)),
+    worktreeSetup: (id) => entity(id, (s, key) => s.worktreeSetup(key)),
+    retryWorktreeSetup: (id, attempt) => entity(id, (s, key) => s.retryWorktreeSetup(key, attempt)),
+    cancelWorktreeSetup: (id, attempt) =>
+      entity(id, (s, key) => s.cancelWorktreeSetup(key, attempt)),
+    readTerminal: (id, terminal) => entity(id, (s, key) => s.readTerminal(key, terminal)),
     checkWorktree: (id) => entity(id, (s, key) => s.checkWorktree(key)),
     removeWorktree: (id, fingerprint, remove) =>
       entity(id, (s, key) => s.removeWorktree(key, fingerprint, remove)),
@@ -197,6 +203,7 @@ export function routed(
       }),
     stopBackground: (id, ...args) => entity(id, (s, key) => s.stopBackground(key, ...args)),
     listPorts: (id) => entity(id, (s, key) => s.listPorts(key)),
+    stopPort: (id, ...args) => entity(id, (s, key) => s.stopPort(key, ...args)),
     openSideChat: (id, replace, check) =>
       entity(id, async (s, key, { translate }) => {
         const target = replace && splitId(replace);

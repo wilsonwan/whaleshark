@@ -229,7 +229,7 @@ private class Spots(
     }
 
     private companion object {
-        val marks = setOf(RowPart.TIME, RowPart.NEW)
+        val marks = setOf(RowPart.TIME, RowPart.NEW, RowPart.MODEL)
         val summaries = setOf(RowPart.CHANGES, RowPart.LINKS, RowPart.MADE)
     }
 }
@@ -237,7 +237,8 @@ private class Spots(
 /** The last row that belongs to the news at [index]: what it opened to, or the sentence below. */
 private fun List<ConversationRow>.endOfNews(index: Int): Int {
     var end = index
-    if (this[index].opened)
+    if (this[index].leads) while (end + 1 < lastIndex && !this[end + 1].isSentence) end++
+    else if (this[index].opened)
         while (getOrNull(end + 1)?.let { it.isNews || it.part in quietParts } == true) end++
     return if (this[index].leads) endOfSentence(end + 1) else end
 }

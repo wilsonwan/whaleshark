@@ -1,5 +1,6 @@
 import {
   compareStamps,
+  folderOrderFeature,
   hubDevicesFeature,
   computerOfSetting,
   isForEveryDevice,
@@ -79,6 +80,7 @@ export function createSync(kept: Kept, storage: () => Storage) {
     #connection: number | undefined;
     #shares = false;
     #hasDevices = false;
+    #ordersFolders = false;
     #hubChange: string | undefined;
     /** Counts the exchanges begun, so that an answer to an earlier one is dropped. */
     #exchange = 0;
@@ -133,6 +135,7 @@ export function createSync(kept: Kept, storage: () => Storage) {
         this.#leave();
         this.#connection = state.connection;
         this.#hasDevices = state.features.includes(hubDevicesFeature);
+        this.#ordersFolders = state.features.includes(folderOrderFeature);
         this.#shares = state.features.includes(savedSettingsFeature);
         this.#retryMs = firstRetryMs;
         this.start();
@@ -167,8 +170,9 @@ export function createSync(kept: Kept, storage: () => Storage) {
         if (outcome.outcome !== "result") return this.#fail(outcome);
         if (outcome.connection !== this.#connection) return;
         this.#retryMs = firstRetryMs;
-        this.#meet(outcome.result.settings);
-        this.#hear(outcome.result.settings);
+        const settings = outcome.result.settings.filter(({ name }) => this.#supports(name));
+        this.#meet(settings);
+        this.#hear(settings);
         this.#heard = true;
         for (const name of kept.names()) this.offer(name);
         this.#send();
@@ -191,12 +195,19 @@ export function createSync(kept: Kept, storage: () => Storage) {
       publish();
     }
 
+    #supports(name: string) {
+      return (
+        this.#ordersFolders ||
+        (name !== "sidebar.folderOrder" && name !== "sidebar.folderOrderMode")
+      );
+    }
+
     #receive(event: ServerEventMessage) {
       if (!isOn() || !this.#shares) return;
       if (event.kind === "invalid") {
         if (this.#connection !== undefined) this.start();
       } else if (event.name === "savedSettings.changed" && event.connection === this.#connection)
-        this.#hear(event.data.settings);
+        this.#hear(event.data.settings.filter(({ name }) => this.#supports(name)));
     }
 
     /** Joins what the computer has from before it met any other with what the others have. */
@@ -241,7 +252,7 @@ export function createSync(kept: Kept, storage: () => Storage) {
 
     /** Lets a setting go out with the next message when the server does not have it as it is here. */
     offer(name: string) {
-      if (!this.#heard) return;
+      if (!this.#heard || !this.#supports(name)) return;
       const mine = kept.get(name);
       if (!mine || !isForEveryDevice(name, mine.value)) return;
       const has = this.#known(name);

@@ -113,6 +113,15 @@ internal data class HomeList(
         get() = waiting + recent + withoutFolder + earlier + snoozed
 }
 
+internal fun HomeList.displayed(inProject: Boolean, earlierOpen: Boolean, snoozedOpen: Boolean) =
+    buildList {
+        addAll(waiting)
+        addAll(recent)
+        if (!inProject) addAll(withoutFolder)
+        if (inProject || earlierOpen) addAll(earlier)
+        if (inProject || snoozedOpen) addAll(snoozed)
+    }
+
 private const val EARLIER_AFTER = 24 * 60 * 60 * 1000L
 
 private fun EntityData.Session.earlier(now: Long) =
@@ -174,5 +183,54 @@ internal fun homeList(
             .sortedWith(compareBy<HomeRow> { it.row.session.snoozedUntil }.then(byPlace))
             .withThoseBelow(),
         privateRows.withThoseBelow(),
+    )
+}
+
+internal class FolderSessions(
+    val folder: JoinedProject,
+    val recent: List<HomeRow>,
+    val earlier: List<HomeRow>,
+)
+
+internal class FolderSections(val groups: List<FolderSessions>, val other: HomeList)
+
+internal fun FolderSections.displayed(
+    inProject: Boolean,
+    earlierOpen: Boolean,
+    snoozedOpen: Boolean,
+    expanded: (FolderSessions) -> Boolean,
+): List<HomeRow> {
+    val grouped = groups.flatMap { if (expanded(it)) it.recent + it.earlier else it.recent }
+    return other
+        .copy(recent = grouped + other.recent)
+        .displayed(inProject, earlierOpen, snoozedOpen)
+}
+
+/** Keeps a session started by another in its starter's group, including across computers. */
+internal fun HomeList.byFolder(folders: List<JoinedProject>): FolderSections {
+    if (folders.isEmpty()) return FolderSections(emptyList(), this)
+    val at =
+        folders
+            .flatMap { folder ->
+                folder.places.map { (it.machine to it.project.id) to folder }
+            }
+            .toMap()
+    fun grouped(rows: List<HomeRow>): Map<JoinedProject?, List<HomeRow>> {
+        var current: JoinedProject? = null
+        return rows.groupBy { row ->
+            if (row.starter == null) current = at[row.connection to row.row.session.project]
+            current
+        }
+    }
+    val recentGroups = grouped(recent)
+    val earlierGroups = grouped(earlier)
+    val groups = folders.mapNotNull { folder ->
+        val shown = recentGroups[folder].orEmpty()
+        val quiet = earlierGroups[folder].orEmpty()
+        if (shown.isEmpty() && quiet.isEmpty()) null else FolderSessions(folder, shown, quiet)
+    }
+    return FolderSections(
+        groups,
+        copy(recent = recentGroups[null].orEmpty(), earlier = earlierGroups[null].orEmpty()),
     )
 }

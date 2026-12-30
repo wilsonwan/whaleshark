@@ -22,7 +22,9 @@ import { createMeasuring, endingOf } from "./measuring";
 import { noMachine } from "../desktop/server";
 import { reserveTransfer } from "../desktop";
 import { serverClones } from "./server-clones";
+import { terminalActivity } from "./terminal-activity";
 import type {
+  CommandChoice,
   Cursor,
   DirectoryChanged,
   Entity,
@@ -38,6 +40,8 @@ import type {
 import {
   checkedSessionActionsFeature,
   checkedReadsFeature,
+  worktreeSetupFeature,
+  terminalReadFeature,
   restorePinFeature,
   mcpAppsFeature,
   mcpCommandStartupFeature,
@@ -52,8 +56,10 @@ import {
   conversationSearchFeature,
   maxFoundSessions,
   missionConversationSearchFeature,
+  projectChoicesFeature,
   projectRemovalCountFeature,
   faviconFeature,
+  folderCustomIconsFeature,
   GrowingItems,
   iconTypes,
   isTitle,
@@ -63,7 +69,9 @@ import {
   forgeComparisonFeature,
   goingBackFeature,
   startAnewFeature,
+  restartAgentFeature,
   sessionMoveFeature,
+  sessionServersFeature,
   sessionMoveMethods,
   maxBranchHintCharacters,
   maxDataBytes,
@@ -77,6 +85,7 @@ import {
   usageChoiceFeature,
   deleteSessionWorktreeFeature,
   gitTextRulesFeature,
+  sessionTitleInstructionsFeature,
   settingsEntityId,
   type AppWork,
   messageKeysFeature,
@@ -243,6 +252,8 @@ function sessionOf(
     ...(data.wentBack && { wentBack: data.wentBack }),
     hold: data.hold ?? null,
     ...(data.background?.length && { background: data.background }),
+    ...(data.hasRunningSubagents && { hasRunningSubagents: true }),
+    ...(data.unconfirmedCommands && { unconfirmedCommands: true }),
     ...(data.line && { line: data.line }),
     ...(data.earlierAgents?.length && { earlierAgents: data.earlierAgents }),
     worktree: data.worktree ?? null,
@@ -379,6 +390,7 @@ const gitTextSettings = [
   "dropAgentCredit",
 ] as const;
 const updateForGitText = "Update the server to choose how commits and pull requests are written.";
+const updateForTitleInstructions = "Update the server to set instructions for session titles.";
 
 type SharedFields = {
   [
@@ -391,8 +403,10 @@ type SharedFields = {
       | "startAgent"
       | "startMode"
       | "icon"
+      | "folderMark"
       | "commands"
       | "gitText"
+      | "titleInstructions"
   ]?: Project[Name] | undefined;
 };
 
@@ -406,7 +420,9 @@ const sharing = ({
   startMode,
   commands,
   icon,
+  folderMark,
   gitText,
+  titleInstructions,
 }: SharedFields): Partial<Project> => ({
   ...(withoutFolder && { withoutFolder }),
   ...(archived && { archived }),
@@ -417,7 +433,9 @@ const sharing = ({
   ...(commands && { commands }),
   ...(startMode !== undefined && { startMode }),
   ...(icon !== undefined && { icon }),
+  ...(folderMark && { folderMark }),
   ...(gitText && { gitText }),
+  ...(titleInstructions && { titleInstructions }),
 });
 
 export function createServerSource(
@@ -522,7 +540,22 @@ export function createServerSource(
   const webhooks = serverWebhooks(ask, () => connection);
   const schedules = createSchedules(ask);
   const missions = createMissions(ask);
-  const icons = createProjectIcons((params) => ask("projects.icon", params));
+  const icons = createProjectIcons(
+    async (params) => {
+      const path = projects.get(params.project)?.icon;
+      if (!path || announces(folderCustomIconsFeature) || !announces(projectChoicesFeature))
+        return ask("projects.icon", params);
+      // Older servers can answer projects.icon with another picture when the chosen file is gone.
+      const reply = await ask("projects.icons", { project: params.project, types: params.types });
+      if (reply.outcome !== "result") return reply;
+      const icon = reply.result.icons.find((item) => item.path === path) ?? null;
+      return { outcome: "result", connection: reply.connection, result: { icon } };
+    },
+    (id) => {
+      const project = projects.get(id);
+      return project?.folderMark ?? project?.icon;
+    },
+  );
   const favorites = createFavorites(ask, browserKey(owner));
   const notifications = receiveNotifications(
     () => ask("notifications.subscribe", {}),
@@ -549,6 +582,18 @@ export function createServerSource(
     };
   }
 
+  const terminals = terminalActivity(server, (ids) => {
+    const changed: Session[] = [];
+    for (const id of ids) {
+      const before = sessions.get(id);
+      if (!before) continue;
+      const next = { ...before, terminals: terminals.forSession(id) };
+      sessions.set(id, next);
+      changed.push(next);
+    }
+    if (changed.length) report({ ...noChange, sessions: changed });
+  });
+
   function notifyConnection() {
     const next = currentStatus();
     schedules.sync(next);
@@ -557,6 +602,7 @@ export function createServerSource(
     favorites.sync(next);
     if (JSON.stringify(next) === JSON.stringify(status)) return;
     status = next;
+    terminals.sync(next);
     for (const listener of connectionListeners) listener();
   }
 
@@ -607,6 +653,8 @@ export function createServerSource(
     touch(entity.id);
     awaited = awaited.filter((id) => id !== entity.id);
     const session = withAutomation(sessionOf(entity, nameOf(entity.data.agent), state));
+    const records = terminals.forSession(session.id);
+    if (records) session.terminals = records;
     const before = sessions.get(session.id);
     if (JSON.stringify(before) === JSON.stringify(session)) return undefined;
     sessions.set(session.id, session);
@@ -684,7 +732,7 @@ export function createServerSource(
         if (JSON.stringify(before) === JSON.stringify(project)) continue;
         projects.set(project.id, project);
         changedProjects.push(project);
-        if (before && before.icon !== project.icon) icons.again(project.id);
+        icons.changed(project.id);
       } else if (entity.kind === "session") {
         const session = hold(entity, epoch);
         if (session) changedSessions.push(session);
@@ -694,6 +742,7 @@ export function createServerSource(
           defaultProjectTrust,
           newSessionAgent,
           titleWriter,
+          titleInstructions,
           titleApi,
           titleKeySet,
           worktreeFolder,
@@ -709,6 +758,7 @@ export function createServerSource(
           displayIcon,
           worktreeIdleDays,
           allowPortForwardStreams,
+          discoverSessionPorts,
           agentSettingsAccess,
           agentAnswerScope,
           subagentDepth,
@@ -736,6 +786,9 @@ export function createServerSource(
           defaultProjectTrust,
           ...(newSessionAgent !== undefined && { newSessionAgent }),
           ...(titleWriter !== undefined && { titleWriter }),
+          ...(announces(sessionTitleInstructionsFeature) && {
+            titleInstructions: titleInstructions ?? "",
+          }),
           ...(titleApi !== undefined && { titleApi }),
           ...(titleKeySet !== undefined && { titleKeySet }),
           ...(worktreeFolder !== undefined && { worktreeFolder }),
@@ -751,6 +804,8 @@ export function createServerSource(
           ...(displayIcon !== undefined && { displayIcon }),
           ...(worktreeIdleDays !== undefined && { worktreeIdleDays }),
           ...(allowPortForwardStreams !== undefined && { allowPortForwardStreams }),
+          ...(discoverSessionPorts !== undefined &&
+            lastFeatures?.includes(sessionServersFeature) && { discoverSessionPorts }),
           ...(agentSettingsAccess !== undefined && { agentSettingsAccess }),
           ...(agentAnswerScope !== undefined && { agentAnswerScope }),
           ...(subagentDepth !== undefined && { subagentDepth }),
@@ -1015,7 +1070,6 @@ export function createServerSource(
   function startOver() {
     clones.disconnect(true);
     notifications.reset();
-    icons.clear();
     listing = undefined;
     const removedProjects = [...projects.keys()];
     const removedSessions = [...sessions.keys()];
@@ -1025,6 +1079,7 @@ export function createServerSource(
     awaited = [];
     references.clear();
     reset([]);
+    icons.clear();
     connection = undefined;
     cursor = undefined;
     names = new Map();
@@ -1500,6 +1555,7 @@ export function createServerSource(
   function judge(event: ServerEventMessage) {
     if (connection === undefined) return;
     if (event.kind === "event" && event.connection !== connection) return;
+    terminals.event(event);
     if (event.kind === "event" && event.name === "clones.changed")
       return clones.changed(event.data.clones);
     if (
@@ -1583,6 +1639,7 @@ export function createServerSource(
       : (method === "skills.read" ||
             method === "sessions.continueCli" ||
             method === "sessions.switchAgent" ||
+            method === "sessions.restartAgent" ||
             method === "sessions.suggestName" ||
             method === "usage.report" ||
             method === "usage.limits" ||
@@ -1976,6 +2033,7 @@ export function createServerSource(
       connection = undefined;
       live = false;
       status = currentStatus();
+      terminals.sync(status);
       schedules.sync(status);
       missions.sync(status);
       icons.close();
@@ -2108,6 +2166,10 @@ export function createServerSource(
             () => undefined,
             modelCallTimeoutMs,
           ),
+    restartAgent: (session) =>
+      announces(restartAgentFeature)
+        ? call("sessions.restartAgent", { session }, done)
+        : Promise.resolve(failed("This server cannot restart the agent.", errorCode.unsupported)),
     listCommands: (session) => call("sessions.commands", { session }, (result) => result),
     listSkills: (agent, target) => call("skills.list", { agent, target }, (result) => result),
     readSkill: (agent, target, name) =>
@@ -2322,7 +2384,29 @@ export function createServerSource(
       return connectionCall("sessions.stopSubagent", params.data, done);
     },
     stopBackground: (session, id) => call("sessions.stopBackground", { session, id }, done),
-    listPorts: (session) => call("ports.list", { session }, ({ ports }) => ports),
+    async listPorts(session) {
+      if (settings?.discoverSessionPorts === false) return ok([]);
+      const on = connection;
+      if (!live || on === undefined) return failed(appFailures.not_connected);
+      const reply = await ask("ports.list", { session }, { connection: on });
+      if (!live || connection !== on || (reply.outcome === "result" && reply.connection !== on))
+        return failed(appFailures.connection_lost);
+      if (reply.outcome === "error") return failed(reply.message, reply.code);
+      return reply.outcome === "result"
+        ? ok(reply.result.ports)
+        : failed(appFailures[reply.reason]);
+    },
+    async stopPort(session, stopToken, on) {
+      if (!live || on !== connection) return failed(appFailures.connection_lost);
+      if (!announces(sessionServersFeature))
+        return failed("This server cannot stop listeners.", errorCode.unsupported);
+      if (settings?.discoverSessionPorts === false) return failed("Find local servers is off.");
+      const reply = await ask("ports.stop", { session, stopToken }, { connection: on });
+      if (!live || connection !== on || (reply.outcome === "result" && reply.connection !== on))
+        return failed(appFailures.connection_lost);
+      if (reply.outcome === "error") return failed(reply.message, reply.code);
+      return reply.outcome === "result" ? ok(undefined) : failed(appFailures[reply.reason]);
+    },
     sessionPoints: (session) =>
       announces(goingBackFeature)
         ? call("sessions.points", { session }, ({ points }) => points)
@@ -2400,10 +2484,25 @@ export function createServerSource(
     relocateProject: (project, path, confirm) =>
       call("projects.relocate", { project, path, ...(confirm && { confirm }) }, (result) => result),
     holdsSomethingToTrust: (project) => call("projects.toTrust", { project }, ({ holds }) => holds),
-    setProjectChoices: async (project, change) =>
-      change.gitText && !announces(gitTextRulesFeature)
-        ? failed(updateForGitText, errorCode.unsupported)
-        : call("projects.setChoices", { project, ...change }, () => undefined),
+    setProjectChoices: async (project, change) => {
+      if (change.gitText && !announces(gitTextRulesFeature))
+        return failed(updateForGitText, errorCode.unsupported);
+      if (change.titleInstructions !== undefined) {
+        if (!announces(sessionTitleInstructionsFeature))
+          return failed(updateForTitleInstructions, errorCode.unsupported);
+        const error = machineSettingsError({ titleInstructions: change.titleInstructions });
+        if (error) return failed(error, "invalid_params");
+      }
+      if (change.folderMark && !announces(folderCustomIconsFeature))
+        return failed("Update the server to choose a custom folder icon.", errorCode.unsupported);
+      const params = { project, ...change };
+      if (!announces(worktreeSetupFeature)) {
+        const manual = ({ setup: _, ...command }: CommandChoice) => command;
+        if (params.commands) params.commands = params.commands.map(manual);
+        if (params.expectedCommands) params.expectedCommands = params.expectedCommands.map(manual);
+      }
+      return call("projects.setChoices", params, done);
+    },
     listProjectIcons: (project) =>
       call("projects.icons", { project, types: [...iconTypes] }, ({ icons }) =>
         icons.map(({ path, type, data }) => ({ path, url: `data:${type};base64,${data}` })),
@@ -2449,6 +2548,22 @@ export function createServerSource(
       });
     },
     worktreeDetails: (session) => call("sessions.worktree", { session }, (result) => result),
+    worktreeSetup: async (session) =>
+      announces(worktreeSetupFeature)
+        ? call("sessions.worktreeSetup", { session }, ({ setup }) => setup)
+        : ok(null),
+    retryWorktreeSetup: async (session, attempt) =>
+      announces(worktreeSetupFeature)
+        ? call("sessions.retryWorktreeSetup", { session, attempt }, ({ setup }) => setup)
+        : failed("This server does not support worktree setup.", errorCode.unsupported),
+    cancelWorktreeSetup: async (session, attempt) =>
+      announces(worktreeSetupFeature)
+        ? call("sessions.cancelWorktreeSetup", { session, attempt }, ({ setup }) => setup)
+        : failed("This server does not support worktree setup.", errorCode.unsupported),
+    readTerminal: async (session, terminal) =>
+      announces(terminalReadFeature)
+        ? call("terminals.read", { target: { session }, terminal }, ({ lines }) => lines)
+        : failed("This server cannot read terminal output.", errorCode.unsupported),
     cleanupPlan,
     cleanUp: (selection) => call("worktrees.cleanUp", selection, (result) => result, 600_000),
     checkWorktree: (session) => call("worktrees.check", { session }, (result) => result, 75_000),
@@ -2489,10 +2604,17 @@ export function createServerSource(
         (!live || settings?.allowPortForwardStreams === undefined)
       )
         return failed("The port forwarding setting is unavailable.");
+      if (
+        "discoverSessionPorts" in change &&
+        (!live || !announces(sessionServersFeature) || settings?.discoverSessionPorts === undefined)
+      )
+        return failed("The local server setting is unavailable.");
       const error = machineSettingsError(change);
       const { changed, ...values } = change;
       if ("usageSources" in change && !announces(usageChoiceFeature))
         return failed("Update the server to choose what Usage reads.", errorCode.unsupported);
+      if ("titleInstructions" in change && !announces(sessionTitleInstructionsFeature))
+        return failed(updateForTitleInstructions, errorCode.unsupported);
       if (gitTextSettings.some((name) => name in change && settings?.[name] === undefined))
         return failed(updateForGitText, errorCode.unsupported);
       const feature = changed?.quickReplies ? changedQuickRepliesFeature : changedSettingsFeature;

@@ -9,6 +9,7 @@ const session = [
   "layout.bottom",
   "session.changes",
   "session.switchAgent",
+  "session.restartAgent",
   "palette.snooze",
   "thread.resolve",
   "session.archive",

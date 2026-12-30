@@ -4,6 +4,7 @@ import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.MissionPart
 import io.github.wilsonwan.whaleshark.protocol.MissionThreadState
 import io.github.wilsonwan.whaleshark.protocol.PartState
+import io.github.wilsonwan.whaleshark.protocol.ThreadElsewhere
 import io.github.wilsonwan.whaleshark.protocol.ThreadSuggestion
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -79,6 +80,20 @@ class SuggestionRowsTest {
                 .stands(starts = true, part = part(PartState.WORKING, "one")),
         )
         assertEquals(SuggestionStand.RESOLVED, none.stands(part = part(PartState.DONE)))
+    }
+
+    @Test
+    fun aThreadOnAnotherComputerHasStarted() {
+        val desk = ThreadElsewhere("desk", "Desk", null)
+        val none: EntityData.MissionThread? = null
+        for (state in MissionThreadState.entries) assertEquals(
+            SuggestionStand.STARTED,
+            thread(state, suggestion = null).copy(on = desk).stands(),
+        )
+        assertEquals(
+            SuggestionStand.STARTED,
+            none.stands(part = part(PartState.WORKING).copy(on = desk)),
+        )
     }
 
     @Test

@@ -63,8 +63,10 @@ sealed interface EntityData {
         val startAgent: NewSessionAgent? = null,
         val startMode: String? = null,
         val icon: String? = null,
+        val folderMark: FolderMark? = null,
         val commands: List<FolderCommand>? = null,
         val gitText: ProjectGitText? = null,
+        val titleInstructions: String? = null,
         val archived: Boolean = false,
         val folderMissing: Boolean? = null,
     ) : EntityData {
@@ -135,6 +137,8 @@ sealed interface EntityData {
         val plan: List<PlanStep> = emptyList(),
         /** When its snooze last ended by the clock. Null otherwise, and from older servers. */
         val wokeAt: Long? = null,
+        val hasRunningSubagents: Boolean = false,
+        val unconfirmedCommands: Boolean = false,
     ) : EntityData {
         override val kind: String
             get() = "session"
@@ -207,6 +211,7 @@ sealed interface EntityData {
         val worktreeIdleDays: Int? = null,
         /** Null for a server that forwards no ports. */
         val allowPortForwardStreams: Boolean? = null,
+        val discoverSessionPorts: Boolean? = null,
         val agentPreferences: Map<String, AgentPreference>? = null,
         /**
          * The settings with a value for this computer only, among those that follow the person.
@@ -221,6 +226,7 @@ sealed interface EntityData {
         val usageSources: Map<String, Boolean>? = null,
         /** What the person chose for agents by their ids. Null for an older server. */
         val agentDetails: Map<String, AgentDetail>? = null,
+        val titleInstructions: String? = null,
     ) : EntityData {
         override val kind: String
             get() = "settings"
@@ -319,6 +325,8 @@ sealed interface EntityData {
         val createdAt: Long,
         /** Null once it has started, and for one that was turned down or never suggested. */
         val suggestion: ThreadSuggestion? = null,
+        /** Set while it runs, or ran last, on another computer. [session] is null then. */
+        val on: ThreadElsewhere? = null,
     ) : EntityData {
         override val kind: String
             get() = "mission-thread"
@@ -481,6 +489,7 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                             readBounded(value, path, ProtocolLimits.MAX_MACHINE_NAME_LENGTH)
                         },
                     titleWriter = data.optional("titleWriter", ::readTitleWriter),
+                    titleInstructions = data.optional("titleInstructions", ::readTitleInstructions),
                     titleApi = data.nullable("titleApi", ::readTitleApi),
                     titleKeySet = data.optional("titleKeySet", ::readBoolean),
                     knowsNewSessionAgent = "newSessionAgent" in data.json,
@@ -517,6 +526,7 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                     updateAgents = data.optional("updateAgents", ::readBoolean),
                     allowPortForwardStreams =
                         data.optional("allowPortForwardStreams", ::readBoolean),
+                    discoverSessionPorts = data.optional("discoverSessionPorts", ::readBoolean),
                     worktreeIdleDays =
                         data.optional("worktreeIdleDays") { value, path ->
                             readCount(value, path)
@@ -575,24 +585,32 @@ internal fun readProject(data: Fields) =
         apart = data.optional("apart", ::readBoolean) == true,
         commands =
             data.optional("commands") { _, _ ->
-                data.list("commands", max = MAX_FOLDER_COMMANDS) {
-                    FolderCommand(
-                        it.text("name", 32),
-                        it.text("line", 1024),
-                        (it.json["page"] as? JsonPrimitive)
-                            ?.takeIf { page -> page.isString }
-                            ?.content
-                            ?.takeIf(::validCommandPage),
-                    )
-                }
+                data
+                    .list("commands", max = MAX_FOLDER_COMMANDS) {
+                        FolderCommand(
+                            it.text("name", 32),
+                            it.text("line", 1024),
+                            (it.json["page"] as? JsonPrimitive)
+                                ?.takeIf { page -> page.isString }
+                                ?.content
+                                ?.takeIf(::validCommandPage),
+                            it.optional("setup", ::readBoolean) == true,
+                        )
+                    }
+                    .also { commands ->
+                        if (commands.count { it.setup } > 1)
+                            invalid(data.at("commands"), "expected at most one setup command")
+                    }
             },
         gitText = data.optional("gitText", ::readProjectGitText),
+        titleInstructions = data.optional("titleInstructions", ::readTitleInstructions),
         startAgent = data.optional("startAgent", ::readNewSessionAgent),
         startMode =
             data.optional("startMode") { value, path ->
                 readText(value, path, ProtocolLimits.MAX_MODE_ID_LENGTH)
             },
         icon = data.optional("icon") { value, path -> readBounded(value, path, MAX_ICON_PATH) },
+        folderMark = data.optional("folderMark", ::readFolderMark),
     )
 
 internal fun readSession(data: Fields): EntityData.Session {
@@ -676,6 +694,8 @@ internal fun readSession(data: Fields): EntityData.Session {
         kept = data.json["kept"] == JsonPrimitive(true),
         mission = data.nullable("mission", ::readSessionMission),
         background = readBackground(data),
+        hasRunningSubagents = data.json["hasRunningSubagents"] == JsonPrimitive(true),
+        unconfirmedCommands = data.json["unconfirmedCommands"] == JsonPrimitive(true),
         limitAction =
             data.nullable("limitWait") { value, path ->
                 val action = Fields(readObject(value, path), path).string("action")

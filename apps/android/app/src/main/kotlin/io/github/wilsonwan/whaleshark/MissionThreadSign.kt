@@ -80,6 +80,7 @@ internal fun ThreadSign(
         ThreadState.QUEUED,
         ThreadState.SUGGESTED -> Canvas(sign) { ring(quiet) }
         ThreadState.RESOLVED,
+        ThreadState.IN_ARCHIVED_PROJECT,
         ThreadState.ARCHIVED ->
             Canvas(sign.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
                 drawCircle(quiet, radius + line / 2)

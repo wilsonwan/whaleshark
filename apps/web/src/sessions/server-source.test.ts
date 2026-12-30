@@ -3,8 +3,11 @@ import { describe, expect, test, vi } from "vite-plus/test";
 import {
   agentsListResultSchema,
   changedSettingsFeature,
+  folderCustomIconsFeature,
+  projectChoicesFeature,
   usageChoiceFeature,
   gitTextRulesFeature,
+  sessionTitleInstructionsFeature,
   settingsEntityId,
   queueActionRevisionsFeature,
   changedVariablesFeature,
@@ -24,6 +27,7 @@ import {
   result as resultOf,
   type FakeServer,
 } from "../test/server";
+import { terminalRecord } from "../test/terminals";
 import { chooseSource } from "./choose";
 import { noArchived, noCapabilities } from "./data";
 import { createMockSource } from "./mock";
@@ -800,6 +804,58 @@ const settingsEntity = (seq: number, mode = "full-access", trust = "ask"): Entit
     data: { defaultPermissionMode: mode, defaultProjectTrust: trust, titleWriter: null },
   }) as Entity;
 
+test("a terminal change during listing, a missed event and a disconnect update just the right session rows", async () => {
+  const { fake, source } = await liveSource({
+    state: connectedState(1, "1", ["session-servers"]),
+    entities: [sessionEntity("s1", 1), sessionEntity("s2", 1)],
+  });
+  const records = (id: string) =>
+    source.getState()?.sessions.find((session) => session.id === id)?.terminals;
+  const idle = terminalRecord();
+  const busy = terminalRecord({ foreground: "runner" });
+  const other = terminalRecord({ id: "other", target: { session: "s2" } });
+  fake.emit({ kind: "event", connection: 1, name: "terminals.changed", data: { terminal: busy } });
+  fake.emit({
+    kind: "event",
+    connection: 1,
+    name: "terminals.removed",
+    data: { terminal: "other" },
+  });
+  fake.replyTo("terminals.list", resultOf({ terminals: [idle, other] }));
+  await flush();
+  expect(records("s1")).toEqual([busy]);
+  expect(records("s2")).toBeUndefined();
+  fake.changed(1, "e1", 1, 2, [sessionEntity("s1", 2, { title: "Changed" })]);
+  expect(records("s1")).toEqual([busy]);
+  fake.emit({ kind: "invalid" });
+  fake.subscribed(1, { epoch: "e1", seq: 2, reset: false, entities: [] });
+  await flush();
+  fake.replyTo("terminals.list", resultOf({ terminals: [other] }));
+  await flush();
+  expect(records("s1")).toBeUndefined();
+  expect(records("s2")).toEqual([other]);
+  fake.setState({ state: "connecting", ...onLocal });
+  expect(records("s2")).toBeUndefined();
+  fake.emit({ kind: "event", connection: 1, name: "terminals.changed", data: { terminal: busy } });
+  expect(records("s1")).toBeUndefined();
+});
+
+test("an earlier connection and an older server cannot receive a listener stop", async () => {
+  const { fake, source } = await liveSource({ state: connectedState(1, "1", ["session-servers"]) });
+  expect((await source.stopPort("s1", "old", 2)).ok).toBe(false);
+  const pending = source.stopPort("s1", "issued", 1);
+  expect(fake.requests.find(({ method }) => method === "ports.stop")).toMatchObject({
+    params: { session: "s1", stopToken: "issued" },
+    options: { connection: 1 },
+  });
+  fake.setState({ state: "connecting", ...onLocal });
+  fake.replyTo("ports.stop", resultOf({}));
+  expect((await pending).ok).toBe(false);
+  const prior = await liveSource({ state: connectedState(1, "1", ["session-ports"]) });
+  expect((await prior.source.stopPort("s1", "issued", 1)).ok).toBe(false);
+  expect(prior.fake.waiting()).not.toContain("ports.stop");
+});
+
 describe("approvals through the directory", () => {
   const summary = (kind: string) => ({ id: "r1", kind, at: 5, seq: 7 });
 
@@ -1442,6 +1498,85 @@ describe("answering and the other actions", () => {
     await flush();
     const request = fake.requests.find(({ method }) => method === "settings.update");
     expect(request?.params).toEqual({ quickReplies });
+  });
+
+  test.each([true, false])(
+    "title instructions in the directory and the two writes, supported %s",
+    async (known) => {
+      const { fake, source } = await liveSource({
+        state: connectedState(1, "1", known ? [sessionTitleInstructionsFeature] : []),
+        entities: [
+          settingsEntity(1),
+          {
+            kind: "project",
+            id: "p1",
+            seq: 1,
+            data: {
+              name: "Atlas",
+              path: "/atlas",
+              ...(known && { titleInstructions: "Use German." }),
+            },
+          },
+        ],
+      });
+      expect(source.getState()?.settings?.titleInstructions).toBe(known ? "" : undefined);
+      expect(source.getState()?.projects[0]?.titleInstructions).toBe(
+        known ? "Use German." : undefined,
+      );
+      const changes = [
+        source.updateSettings({ titleInstructions: "Use uppercase." }),
+        source.setProjectChoices("p1", { titleInstructions: "" }),
+      ];
+      await flush();
+      const calls = fake.requests.filter(
+        ({ method }) => method === "settings.update" || method === "projects.setChoices",
+      );
+      expect(calls.map(({ params }) => params)).toEqual(
+        known
+          ? [{ titleInstructions: "Use uppercase." }, { project: "p1", titleInstructions: "" }]
+          : [],
+      );
+      if (known) {
+        fake.replyTo("settings.update", resultOf({}));
+        fake.replyTo("projects.setChoices", resultOf({}));
+      }
+      for (const result of await Promise.all(changes))
+        expect(result).toMatchObject(
+          known ? { ok: true } : { ok: false, failure: { code: "unsupported" } },
+        );
+    },
+  );
+
+  test("a mark needs the new feature but the letter and reset also work on older connections", async () => {
+    const mark = { kind: "symbol", name: "folder", color: 12 } as const;
+    for (const supports of [false, true]) {
+      const features = supports
+        ? [projectChoicesFeature, folderCustomIconsFeature]
+        : [projectChoicesFeature];
+      const { fake, source } = await liveSource({ state: connectedState(1, "0.0.0", features) });
+      const saved = { icon: "", folderMark: mark };
+      if (!supports) {
+        expect(await source.setProjectChoices("p1", saved)).toMatchObject({
+          ok: false,
+          failure: { code: "unsupported" },
+        });
+        expect(fake.waiting()).not.toContain("projects.setChoices");
+      }
+      for (const choice of [
+        ...(supports ? [saved] : []),
+        { icon: "logo.png" },
+        { icon: "" },
+        { icon: null, folderMark: null },
+      ]) {
+        const answer = source.setProjectChoices("p1", choice);
+        await flush();
+        expect(
+          fake.requests.find(({ method }) => method === "projects.setChoices")?.params,
+        ).toEqual({ project: "p1", ...choice });
+        fake.replyTo("projects.setChoices", resultOf({}));
+        expect(await answer).toEqual({ ok: true, value: undefined });
+      }
+    }
   });
 
   test("how commits and pull requests are written is sent only to a server that has it", async () => {

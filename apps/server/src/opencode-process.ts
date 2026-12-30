@@ -123,6 +123,7 @@ export async function startOpenCode(
     const timer = clock.setTimeout(() => reject(new Error(failed)), 20_000);
     try {
       const origin = await address;
+      open.processes.controlPort?.(child.pid as number, Number(new URL(origin).port || 80));
       http = new OpenCodeHttp(origin, password, open, clock);
       await http.ready(child.pid as number);
       open.log(

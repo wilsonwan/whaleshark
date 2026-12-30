@@ -160,6 +160,7 @@ export const followedSettings = {
   branchPrefix: whole,
   branchNaming: whole,
   branchInstructions: whole,
+  titleInstructions: whole,
   gitTextStyle: whole,
   gitTextRules: whole,
   pullRequestTemplate: whole,
@@ -208,6 +209,8 @@ export const followedLists = {
   projectIcons: "projectIcons",
   /** How its commits and pull requests are written, or false for nothing chosen, by the same key. */
   projectGitText: "projectGitText",
+  /** Session title instructions, or false to follow the computer, by the same key. */
+  projectTitleText: "projectTitleText",
   /** True for each `sharedKey` whose projects are different ones. */
   projectsApart: "projectsApart",
 } as const;

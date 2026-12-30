@@ -140,7 +140,16 @@ export function FileActivity({
   const waits = calls.some((call) => waiting.has(call.id));
   return (
     <article className="-mx-1.5 min-w-0 text-small">
-      <DisclosureButton {...trigger} arrow={false} className={stepRow}>
+      <DisclosureButton
+        {...trigger}
+        arrow={false}
+        className={stepRow}
+        aria-label={
+          first.status === "failed" && unique.length === 1
+            ? `${read ? "Read" : "Edit"} ${plainText(shown(unique[0]!))} failed`
+            : undefined
+        }
+      >
         <StepIcon kind={read ? "read" : "edit"} status={first.status} />
         {waits ? (
           <span className="shrink-0">{toolVerb(first.tool, "waiting")}</span>

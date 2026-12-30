@@ -17,10 +17,12 @@ import { plainText } from "../git/paths";
 import { PathText } from "../git/PathText";
 import { highlight, highlightedNow } from "../markdown";
 import { Button } from "../ui/Button";
+import { cx } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
 import { fileSize, lineHeight, type OpenFile } from "./document";
 import { failureText } from "./failure";
 import { useCopyContents } from "./copy-contents";
+import { readingArea } from "./reading-area";
 import { Shown, useFileView } from "./Shown";
 import { FileText } from "./FileText";
 import type { FilesStore } from "./store";
@@ -45,15 +47,19 @@ export function Lines({
   file,
   store,
   quotable,
+  inDialog = false,
   onEnd,
 }: {
   file: OpenFile;
   store: Pick<FilesStore, "more">;
   quotable: boolean;
+  inDialog?: boolean;
   /** Says whether the last line is in sight. */
   onEnd?: (isInSight: boolean) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const drawn = useRef<OpenFile>(undefined);
+  const left = useRef(0);
   const [height, setHeight] = useState(400);
   const [, redraw] = useState(0);
   const settling = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -88,8 +94,12 @@ export function Lines({
   }, []);
   useLayoutEffect(() => {
     const box = ref.current!;
-    if (box.scrollTop !== top) box.scrollTop = top;
-    box.scrollLeft = file.left;
+    // Writing a scroll position, even the same one, ends the browser's own smooth scrolling.
+    const isOther = drawn.current !== file;
+    drawn.current = file;
+    if ((isOther || file.placed?.scroll !== file.scroll) && box.scrollTop !== top)
+      box.scrollTop = top;
+    if (isOther || left.current !== file.left) box.scrollLeft = left.current = file.left;
     const moved = box.clientHeight ? box.scrollTop - top : 0;
     file.scroll = scroll + moved;
     file.placed = { scroll: file.scroll, top: top + moved };
@@ -105,14 +115,16 @@ export function Lines({
     <div
       ref={ref}
       data-file-lines=""
-      className="min-h-0 flex-1 overflow-auto overscroll-contain"
+      data-reading-area=""
+      {...(inDialog && readingArea(file.path))}
+      className="-outline-offset-2 min-h-0 flex-1 overflow-auto overscroll-contain"
       onScroll={(event) => {
         const box = event.currentTarget;
         const before = file.placed ?? { scroll, top };
         if (Math.abs(box.scrollTop - before.top) >= 1) file.follows = false;
         file.placed = placeAfter(before, box.scrollTop, extent, window.devicePixelRatio);
         file.scroll = file.placed.scroll;
-        file.left = box.scrollLeft;
+        file.left = left.current = box.scrollLeft;
         clearTimeout(settling.current);
         if (endsEarly(file.placed, extent)) return settle();
         if (boxHeight(extent) < extent.full) settling.current = setTimeout(settle, restAfter);
@@ -198,15 +210,17 @@ export function Viewer({
   store,
   session,
   Picture,
+  inDialog = false,
 }: {
   file: OpenFile;
   store: FilesStore;
   session: string;
   Picture: ComponentType<FilePictureProps>;
+  inDialog?: boolean;
 }) {
   const [copyFailed, setCopyFailed] = useState(false);
   const [isEndInSight, setEndInSight] = useState(false);
-  const { control, shown } = useFileView(file, store);
+  const { control, shown } = useFileView(file, store, !inDialog);
   const contents = useCopyContents(file, store);
   const isLines = file.kind === "text" && file.version !== undefined && !shown;
   const hasBar = isLines && !file.fitsInMemory;
@@ -214,7 +228,14 @@ export function Viewer({
   useLayoutEffect(() => {
     if (isOldPage) store.reload();
   }, [isOldPage, store]);
-  const hidden = file.kind === "text" ? null : <p className="px-2">{hiddenDiffText[file.kind]}</p>;
+  const hidden =
+    file.kind === "text" ? null : (
+      <p className="px-2">
+        {inDialog && file.kind === "binary"
+          ? "This binary file has no preview."
+          : hiddenDiffText[file.kind]}
+      </p>
+    );
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(file.path);
@@ -245,18 +266,30 @@ export function Viewer({
         otherwise={<RawFallback store={store} />}
       />
     ) : shown ? (
-      <Shown file={file} store={store} format={shown} quotable={isQuotable(file)} />
+      <Shown
+        file={file}
+        store={store}
+        format={shown}
+        quotable={isQuotable(file)}
+        inDialog={inDialog}
+      />
     ) : (
       <>
         {file.large ? <p className="px-2 text-muted">Too large to highlight</p> : null}
         {hasBar ? <LoadBar file={file} store={store} isEndInSight={isEndInSight} /> : null}
-        <Lines file={file} store={store} quotable={isQuotable(file)} onEnd={setEndInSight} />
+        <Lines
+          file={file}
+          store={store}
+          quotable={isQuotable(file)}
+          inDialog={inDialog}
+          onEnd={setEndInSight}
+        />
       </>
     );
   return (
     <section
       aria-label={plainText(file.path)}
-      data-file-viewer=""
+      data-file-viewer={inDialog ? undefined : ""}
       tabIndex={0}
       onKeyDown={(event) => {
         const to = isLines && !event.defaultPrevented && endKey(event);
@@ -265,10 +298,26 @@ export function Viewer({
         if (to === "last") store.toEnd();
         else store.toStart();
       }}
-      className="@container flex min-h-0 flex-[2] flex-col text-small"
+      className={cx(
+        "@container flex flex-[2] flex-col text-small",
+        inDialog ? "min-h-48" : "min-h-0",
+      )}
     >
-      <div className="action-row flex items-center gap-2 rounded-card bg-fill px-2 py-1">
-        <strong title={plainText(file.path)} className="min-w-0 flex-1 truncate">
+      <div
+        className={cx(
+          "action-row flex items-center gap-2 rounded-card bg-fill px-2 py-1",
+          inDialog && "flex-wrap",
+        )}
+      >
+        <strong
+          title={plainText(file.path)}
+          className={cx(
+            "min-w-0 flex-1",
+            inDialog
+              ? "max-h-24 overflow-auto select-text wrap-anywhere @max-[28rem]:basis-full"
+              : "truncate",
+          )}
+        >
           <PathText text={file.path} />
         </strong>
         {control}

@@ -6,6 +6,8 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.LineIcons
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 internal enum class RowAction(override val label: String, override val icon: ImageVector) :
@@ -72,6 +74,13 @@ internal fun EntityData.Session.choices(
     if (section == Section.ARCHIVED) add(RowAction.UNARCHIVE)
 }
 
+internal fun SessionRow.sameSession(other: SessionRow) =
+    id == other.id &&
+        owner == other.owner &&
+        session.created == other.session.created &&
+        session.project == other.session.project &&
+        session.parent == other.session.parent
+
 internal class RowTarget(
     val machine: MachineSessions,
     val connection: Connected,
@@ -88,6 +97,18 @@ internal class RowTarget(
     val suggests
         get() = machine.canSuggest(connection, row.session, apiReady)
 
+    fun directory(): DirectorySnapshot? {
+        if (machine.connection !== connection || !machine.scope.isActive) return null
+        return machine.link.directory.snapshot.value.takeIf { it.cursor?.epoch == epoch }
+    }
+
+    fun accepts(until: Long?, now: Long) =
+        if (until == UNTIL_WOKEN) manualWake
+        else
+            until != null &&
+                until in 0..MAX_SAFE_INTEGER &&
+                until - now in 1..ProtocolLimits.MAX_SNOOZE_MS
+
     var used = false
     var renameConflict = false
 }
@@ -101,6 +122,7 @@ internal class JustDone(
     val suggested: String?,
     val snoozed: List<SessionRow>,
     val until: Long?,
+    val connection: Connected? = null,
 ) {
     val order = nextDone()
 }
@@ -168,7 +190,7 @@ internal class RowActions(
     fun undo() {
         val last = done ?: return
         val back = last.action.undo ?: return
-        val connection = machine.connection ?: return
+        val connection = last.connection ?: return
         done = null
         val session = machine.link.directory.snapshot.value.session(last.row.id)?.data
         val section = (session as? EntityData.Session)?.section(now()) ?: return
@@ -180,6 +202,64 @@ internal class RowActions(
             until = last.until,
             undoing = last,
         )
+    }
+
+    suspend fun changeSelected(
+        target: RowTarget,
+        action: RowAction,
+        until: Long? = null,
+        restore: Long? = null,
+        ready: (DirectorySnapshot, SessionRow) -> Boolean,
+    ): SessionResult<Unit>? {
+        val id = target.row.id
+        if (target.machine !== machine || target.directory() == null || busy(id)) return null
+        pending[id] = Unit
+        try {
+            if (action == RowAction.UNREAD) machine.reads.cancelOpening(id)
+            return machine.actions.write(target.connection) {
+                val directory = target.directory() ?: return@write null
+                val current = directory.session(id)?.let(directory::sessionRow) ?: return@write null
+                val section = current.session.section(now())
+                val features = target.connection.features
+                if (
+                    !current.sameSession(target.row) ||
+                        machine.moving.busy(id) ||
+                        action !in current.choices(section) ||
+                        !ready(directory, current)
+                )
+                    return@write null
+                when (action) {
+                    RowAction.PIN -> pin(id, true, restore?.takeIf { RESTORE_PIN in features })
+                    RowAction.UNPIN -> pin(id, false)
+                    RowAction.UNREAD -> markUnread(id)
+                    RowAction.ARCHIVE -> archive(id, true)
+                    RowAction.UNARCHIVE -> {
+                        if (!current.groupReady(directory.subagents(id), machine)) return@write null
+                        archive(id, false)
+                    }
+                    RowAction.WAKE,
+                    RowAction.SNOOZE -> {
+                        if (action == RowAction.SNOOZE && !target.accepts(until, now()))
+                            return@write null
+                        send(
+                            snoozeSession(
+                                id,
+                                until,
+                                current.session.snoozedUntil,
+                                CHECKED_SESSION_ACTIONS in features,
+                            )
+                        )
+                    }
+                    else -> null
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return SessionResult.Failure("The action did not finish.")
+        } finally {
+            pending.remove(id)
+        }
     }
 
     fun choose(
@@ -196,10 +276,10 @@ internal class RowActions(
     ) {
         val id = target.row.id
         fun eligible(): Boolean {
-            if (target.machine !== machine || machine.connection !== target.connection) return false
-            val directory = machine.link.directory.snapshot.value
-            if (directory.cursor?.epoch != target.epoch) return false
+            if (target.machine !== machine) return false
+            val directory = target.directory() ?: return false
             val row = directory.session(id)?.let(directory::sessionRow) ?: return false
+            if (undoing != null && !target.row.sameSession(row)) return false
             val session = row.session
             val time = now()
             if (session.section(time) != target.section) return false
@@ -215,12 +295,7 @@ internal class RowActions(
                     !target.renameConflict && sessionTitle(title) != null
                 }
                 RowAction.SUGGEST -> session.title == target.row.session.title
-                RowAction.SNOOZE ->
-                    if (until == UNTIL_WOKEN) target.manualWake
-                    else
-                        until != null &&
-                            until in 0..MAX_SAFE_INTEGER &&
-                            until - time in 1..ProtocolLimits.MAX_SNOOZE_MS
+                RowAction.SNOOZE -> target.accepts(until, time)
                 else -> true
             }
         }
@@ -348,6 +423,7 @@ internal class RowActions(
                                 suggested,
                                 snoozed,
                                 until,
+                                target.connection,
                             )
                     else if (done?.row?.id == id) done = null
                 }

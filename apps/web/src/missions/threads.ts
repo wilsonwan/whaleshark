@@ -1,4 +1,11 @@
-import { type Mission, type MissionAsk, type MissionPart, partHasRun } from "@whaleshark/protocol";
+import {
+  awaySessionId,
+  type Mission,
+  type MissionAsk,
+  type MissionPart,
+  type MissionThread,
+  partHasRun,
+} from "@whaleshark/protocol";
 import { plainText } from "../git";
 import { families, hidesRequest, ownerOf, requestLabels, type Session, wordsOf } from "../sessions";
 
@@ -23,6 +30,10 @@ export interface Thread {
   /** The session it opens, by its id on the computer of the project. */
   session: string | null;
   deletedWithFolder?: true | undefined;
+  /** The name of the other computer that it runs on, or ran on last. `session` is null then. */
+  on: string | null;
+  /** Whether that computer cannot be reached now. */
+  isOutOfReach: boolean;
   /** What it says for itself in one line, or empty. */
   line: string;
   failed: boolean;
@@ -40,7 +51,7 @@ export interface Thread {
 }
 
 export const canOpenThread = (thread: Thread) =>
-  thread.session !== null || thread.state === "resolved";
+  thread.session !== null || (!thread.on && thread.state === "resolved");
 
 /** A thread as a server that knows threads names it. */
 export interface NamedThread {
@@ -53,6 +64,7 @@ export interface NamedThread {
   deletedWithFolder?: true | undefined;
   /** The reason for a suggestion or a failed start, or the note of a deleted conversation. */
   about: string;
+  on?: MissionThread["on"];
   createdAt: number;
 }
 
@@ -163,6 +175,7 @@ interface Facts {
   part: MissionPart | undefined;
   id: string | null;
   session: Session | undefined;
+  isElsewhere?: boolean;
   /** Its sessions that are not archived. */
   members: readonly Session[];
   /** What the coordinator asks about it, what it waits for first. */
@@ -185,15 +198,16 @@ function landingPull(session: Session | undefined) {
 
 function stateOf(facts: Facts): ThreadState {
   const { part, id, session, members, asked } = facts;
-  if (id === null && part && partHasRun(part.state)) {
+  if (id === null && !facts.isElsewhere && part && partHasRun(part.state)) {
     if (!facts.isAway && partIsStarting(part)) return needsAnswer(facts) ? "waiting" : "working";
     return "resolved";
   }
   const isDone = part?.state === "done";
-  if (facts.isAway) return isDone ? "resolved" : id === null ? "suggested" : "idle";
+  const hasStarted = id !== null || !!facts.isElsewhere;
+  if (facts.isAway) return isDone ? "resolved" : hasStarted ? "idle" : "suggested";
   if (id !== null && (session ? session.archivedAt !== null : facts.isRead)) return "archived";
   if (isDone && !members.some((row) => asks(row) || works(row))) return "resolved";
-  if (id === null) return "suggested";
+  if (!hasStarted) return "suggested";
   if (needsAnswer(facts) || (session !== undefined && failed(session))) return "waiting";
   if (members.some(works)) return "working";
   if (landingPull(session)) return "landing";
@@ -285,7 +299,7 @@ const isStopped = (state: ThreadState, session: Session | undefined) =>
 
 function lineOf(state: ThreadState, facts: Facts, about = "") {
   const { part, session, members, asked, isCutOff } = facts;
-  if (state === "resolved" && facts.id === null) return part?.note ?? about;
+  if (state === "resolved" && facts.id === null && !facts.isElsewhere) return part?.note ?? about;
   if (state === "resolved" || state === "archived") return "";
   if (state === "queued") return "Starts when there is room";
   if (state === "suggested") return about || reasonOf(part);
@@ -301,6 +315,13 @@ function lineOf(state: ThreadState, facts: Facts, about = "") {
     (pull && `Pull request #${pull.number}`) ||
     (session?.state === "stopped" ? "Stopped" : "")
   );
+}
+
+/** On which other computer a thread is, in front of what it says otherwise. */
+export function placedLine(on: NamedThread["on"], line: string) {
+  if (!on) return line;
+  const place = `On ${on.name}${on.unreachable ? ", which is away" : ""}`;
+  return line ? `${place} · ${line}` : place;
 }
 
 const earliest = (times: readonly (number | undefined)[]) => {
@@ -372,6 +393,10 @@ export function threadsOf(given: GivenThreads, before: readonly Thread[] = []): 
     const listed = named?.get(id);
     const own = listed && namedInPlan(listed, part);
     const opens = own ? own.session : (part?.session ?? null);
+    const on: NamedThread["on"] = own ? own.on : part?.on;
+    const stopped = on?.session
+      ? awaySessionId({ role: "for", computer: on.computer, session: on.session })
+      : opens;
     const session = opens === null ? undefined : directory.get(whole(opens));
     const marked = members.get(keyOf(machine, mission.id, id)) ?? none;
     const live =
@@ -384,20 +409,21 @@ export function threadsOf(given: GivenThreads, before: readonly Thread[] = []): 
       part,
       id: opens,
       session,
+      isElsewhere: on !== undefined,
       members: live,
       asked: inOrder.filter((ask) =>
         ask.part === null ? ask.session !== null && ids.has(whole(ask.session)) : ask.part === id,
       ),
       isRead: sessions !== undefined,
       isAway: mission.archivedAt !== null,
-      isCutOff: opens !== null && cutOff?.includes(opens),
+      isCutOff: stopped !== null && cutOff?.includes(stopped),
     };
     const waitingHere = own?.state === "working" && needsAnswer(facts);
     const state = waitingHere ? "waiting" : own ? knownState(own.state) : stateOf(facts);
     const hasFailed = session !== undefined && failed(session);
     const restarting = own?.state === "working" && hasFailed;
     const all = session ? [session, ...live] : live;
-    const changedAt = part?.updatedAt ?? own?.since ?? 0;
+    const changedAt = (own?.on ? own.since : part?.updatedAt) ?? own?.since ?? 0;
     const active = all.length ? Math.max(...all.map((row) => row.lastActivity)) : changedAt;
     const thread: Thread = {
       id,
@@ -405,7 +431,12 @@ export function threadsOf(given: GivenThreads, before: readonly Thread[] = []): 
       state,
       session: opens,
       deletedWithFolder: part ? part.deletedWithFolder : own?.deletedWithFolder,
-      line: restarting && !waitingHere ? "Getting started" : lineOf(state, facts, own?.about),
+      on: on?.name ?? null,
+      isOutOfReach: !!on?.unreachable,
+      line: placedLine(
+        on,
+        restarting && !waitingHere ? "Getting started" : lineOf(state, facts, own?.about),
+      ),
       failed: state !== "archived" && hasFailed && !restarting,
       stopped: isStopped(state, session),
       looks: state === "review" && !openPull(part),

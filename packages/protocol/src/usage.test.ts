@@ -86,6 +86,7 @@ test("the largest override list fits alongside the other settings", () => {
     branchInstructions: '"'.repeat(480),
     worktreeFolder: "/" + '"'.repeat(4095),
     allowPortForwardStreams: false,
+    discoverSessionPorts: false,
     agentSettingsAccess: "widened",
     agentAnswerScope: "started",
     subagentDepth: 8,

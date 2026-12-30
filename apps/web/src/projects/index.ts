@@ -16,7 +16,7 @@ export { cloneRepository, resetFollowedClones } from "./followed-clones";
 export { FoldersToAdd } from "./FoldersToAdd";
 export { FolderDialog } from "./FolderDialog";
 export { projectLetter } from "./letter";
-export { ProjectIcon } from "./ProjectIcon";
+export { FolderIcon, folderInk, JoinedProjectIcon, ProjectIcon } from "./ProjectIcon";
 export {
   offers,
   useOffersNewFolder,

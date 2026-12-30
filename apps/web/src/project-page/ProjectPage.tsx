@@ -2,6 +2,7 @@ import { FolderPin, useFolderOrder } from "../folder-pins";
 import { Ellipsis, PencilLine } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import type { ProjectView } from "../history";
+import { Button } from "../ui/Button";
 import {
   changeable,
   NameField,
@@ -20,14 +21,14 @@ import {
   useSource,
   useSourceState,
 } from "../sessions";
-import { SettingsGroup, SettingsRow } from "../settings";
+import { SettingsGroup, SettingsRow, TitleInstructionsRow } from "../settings";
 import { openProjectSettings, PageHeader } from "../shell";
 import { Badge } from "../ui/Badge";
 import { IconButton } from "../ui/IconButton";
 import { Menu, MenuItem } from "../ui/Menu";
 import { GitTextRows } from "./GitTextRows";
 import { IconDialog } from "./IconDialog";
-import { OnComputer, StartRows, useStartTargets } from "./StartRows";
+import { OnComputer, StartRows, useChooseAll, useStartTargets } from "./StartRows";
 
 interface ProjectPageProps {
   view: ProjectView;
@@ -66,6 +67,7 @@ function Page({ entry, sessions }: { entry: JoinedProject } & Pick<ProjectPagePr
         )}
         {sessions(entry)}
         <StartRows entry={entry} isAlone={isAlone} />
+        <TitleInstructionsRow targets={targets} />
         <GitTextRows entry={entry} />
         {archive.visible && (
           <SettingsGroup label="Folder archive">
@@ -94,14 +96,47 @@ function Page({ entry, sessions }: { entry: JoinedProject } & Pick<ProjectPagePr
   );
 }
 
-function Header({ entry }: { entry: JoinedProject }) {
-  const root = useSource();
-  const machines = useSourceState()?.machines;
-  const pinKeys = useFolderOrder().keys.get(entry.id);
-  const changeAll = useChangeAll(entry);
+function useFolderMenu(entry: JoinedProject) {
   const { renaming, setRenaming, startRename, actions, menuFocus } = useRenaming();
   const [open, setOpen] = useState(false);
   const [chooser] = useStartTargets(entry);
+  const [openingTarget, setOpeningTarget] = useState<typeof chooser>();
+  const show = (next: typeof open) => {
+    setOpeningTarget(next ? chooser : undefined);
+    setOpen(next);
+  };
+  return {
+    renaming,
+    setRenaming,
+    startRename,
+    actions,
+    menuFocus,
+    open,
+    setOpen: show,
+    chooser: chooser ?? openingTarget,
+  };
+}
+
+function Header({ entry }: { entry: JoinedProject }) {
+  const { renaming, setRenaming, startRename, actions, menuFocus, open, setOpen, chooser } =
+    useFolderMenu(entry);
+  const pinKeys = useFolderOrder().keys.get(entry.id);
+  const root = useSource();
+  const changeAll = useChangeAll(entry);
+  const machines = useSourceState()?.machines;
+  const { targets, chooseAll } = useChooseAll(entry);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
+  const reset = async () => {
+    if (resetting) return;
+    setResetting(true);
+    setResetError(null);
+    const outcome = await chooseAll({ icon: null, folderMark: null });
+    setResetting(false);
+    if (!outcome.ok) setResetError(outcome.failure.message);
+  };
+  const canReset = targets.some(({ project }) => project.icon !== undefined || project.folderMark);
   const first = entry.projects[0]!;
   const place =
     entry.projects.length > 1
@@ -111,6 +146,19 @@ function Header({ entry }: { entry: JoinedProject }) {
       : first.path;
   return (
     <>
+      {resetError && (
+        <div className="mx-auto flex w-full max-w-[712px] items-center gap-3 px-7.5 py-2">
+          <p
+            role="alert"
+            className="min-w-0 flex-1 text-small whitespace-pre-line text-error wrap-anywhere"
+          >
+            {resetError}
+          </p>
+          <Button size="small" onClick={() => void reset()}>
+            Try again
+          </Button>
+        </div>
+      )}
       <PageHeader
         belongsTo={
           <div className="flex min-w-0 items-center gap-2.5 px-1.5">
@@ -135,7 +183,14 @@ function Header({ entry }: { entry: JoinedProject }) {
       >
         <Menu
           align="end"
-          {...menuFocus}
+          open={menuOpen}
+          finalFocus={menuFocus.finalFocus}
+          onOpenChange={(show) => {
+            if (show && resetting) return;
+            setMenuOpen(show);
+            menuFocus.onOpenChange(show);
+            if (show) setResetError(null);
+          }}
           trigger={
             <IconButton
               ref={actions}
@@ -150,6 +205,13 @@ function Header({ entry }: { entry: JoinedProject }) {
             Rename
           </MenuItem>
           {chooser && <MenuItem onClick={() => setOpen(true)}>Change icon…</MenuItem>}
+          <MenuItem
+            hidden={!canReset}
+            disabled={!canReset || resetting}
+            onClick={() => void reset()}
+          >
+            Use automatic icon
+          </MenuItem>
           <MenuItem
             onClick={() => openProjectSettings(first.id, root.forMachine?.(first.machine) ?? root)}
           >

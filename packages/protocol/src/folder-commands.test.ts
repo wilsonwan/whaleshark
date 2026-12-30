@@ -114,3 +114,31 @@ test("a terminal starts without the page of its command", () => {
     line: "make dev",
   });
 });
+
+test("only one command can run at worktree creation in either list", () => {
+  const first = { name: "Install", line: "make install", setup: true };
+  const second = { name: "Build", line: "make build", setup: true };
+  const params = projectChoicesMethods["projects.setChoices"].params;
+  const project = "tools";
+  const commands = [first, { ...second, setup: false }];
+  expect(params.parse({ project, commands, expectedCommands: commands })).toEqual({
+    project,
+    commands,
+    expectedCommands: commands,
+  });
+  expect(params.safeParse({ project, commands: [first, second] }).success).toBe(false);
+  expect(params.safeParse({ project, commands, expectedCommands: [first, second] }).success).toBe(
+    false,
+  );
+  expect(params.safeParse({ project, commands: [{ ...first, setup: "false" }] }).success).toBe(
+    false,
+  );
+  expect(
+    terminalsCreateParamsSchema.parse({
+      target: { session: "s" },
+      cols: 80,
+      rows: 24,
+      command: first,
+    }).command,
+  ).toEqual({ name: first.name, line: first.line });
+});

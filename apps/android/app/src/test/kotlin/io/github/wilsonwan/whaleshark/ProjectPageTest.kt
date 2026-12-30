@@ -1,15 +1,25 @@
 package io.github.wilsonwan.whaleshark
 
 import android.graphics.Bitmap
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredHeight
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_ARCHIVE
+import io.github.wilsonwan.whaleshark.protocol.FOLDER_ORDER
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_PINS
+import io.github.wilsonwan.whaleshark.protocol.FolderMark
 import io.github.wilsonwan.whaleshark.protocol.GIT_TEXT_RULES
 import io.github.wilsonwan.whaleshark.protocol.LETTER_ICON
 import io.github.wilsonwan.whaleshark.protocol.MAX_FOLDER_COMMANDS
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_CHOICES
+import io.github.wilsonwan.whaleshark.protocol.SESSION_TITLE_INSTRUCTIONS
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import java.io.ByteArrayOutputStream
 import java.util.Base64
 import kotlinx.coroutines.test.TestScope
@@ -60,6 +70,67 @@ class ProjectPageTest : ComputersFixture() {
     }
 
     @Test
+    fun anUnpinnedFolderMovesAcrossAPinAndTheModeChoiceRemembersBothOrders() = runTest {
+        shown(
+            "laptop" to
+                listOf(
+                    atlas("a"),
+                    FakeMachine.project("b", "Beta"),
+                    FakeMachine.project("c", "Cafe"),
+                    FakeMachine.project("d", "Desk"),
+                    FakeMachine.settings(),
+                )
+        ) {
+            features = features + FOLDER_PINS + FOLDER_ORDER
+        }
+        val pins = listOf("project:d")
+        val key = "project:a\nshared:$SAME"
+        compose.runOnIdle { app.reading.setPins(pins) }
+        fromMenu("Atlas", "menu-Move up")
+        assertEquals("manual", app.reading.folderOrderMode)
+        assertEquals(listOf(key, "project:d", "project:b", "project:c"), app.reading.folderOrder)
+        press("menu-Atlas")
+        tag("menu-Move up").assertIsNotEnabled()
+        press("menu-Move down")
+        repeat(2) { fromMenu("Atlas", "menu-Move down") }
+        val moved = listOf("project:d", "project:b", "project:c", key)
+        assertEquals(moved, app.reading.folderOrder)
+        assertEquals(pins, app.reading.pinnedFolders)
+        press("menu-Atlas")
+        tag("menu-Move down").assertIsNotEnabled()
+        press("menu-Move up")
+        fromMenu("Atlas", "menu-Move down")
+        press("back")
+        fun top(id: String) = tag("project-row-$id").fetchSemanticsNode().positionInRoot.y
+        tag("folder-manual").assertIsSelected()
+        assertTrue(top("c") < top("a"))
+        press("folder-automatic")
+        assertTrue(top("d") < top("a") && top("a") < top("b"))
+        assertEquals(moved, app.reading.folderOrder)
+        press("folder-manual")
+        assertTrue(top("c") < top("a"))
+        assertEquals(pins, app.reading.pinnedFolders)
+    }
+
+    @Test
+    fun aMoveThatCannotFitKeepsThePreviousModeAndAllHiddenFolders() = runTest {
+        shown(
+            "laptop" to listOf(atlas("a"), FakeMachine.project("b", "Beta"), FakeMachine.settings())
+        ) {
+            features = features + FOLDER_ORDER
+        }
+        val full = List(1024) { "project:hidden$it" }
+        compose.runOnIdle {
+            assertTrue(app.reading.arrangeFolders(full))
+            app.reading.automaticFolders()
+        }
+        fromMenu("Atlas", "menu-Move down")
+        compose.onNodeWithText("The folder order is too large to save.").assertExists()
+        assertEquals("automatic", app.reading.folderOrderMode)
+        assertEquals(full, app.reading.folderOrder)
+    }
+
+    @Test
     fun theFolderMenuMovesPinsPastMissingFoldersAndKeepsThem() = runTest {
         shown(
             "laptop" to
@@ -74,7 +145,10 @@ class ProjectPageTest : ComputersFixture() {
         val other = "project:b"
         val missing = "project:missing"
         val atlas = "project:a\nshared:$SAME"
-        compose.runOnIdle { app.reading.setPins(listOf(other, missing)) }
+        compose.runOnIdle {
+            app.reading.arrangeFolders(listOf(missing, atlas, other))
+            app.reading.setPins(listOf(other, missing))
+        }
         fromMenu("Atlas", "pin-folder")
         assertEquals(listOf(other, missing, atlas), app.reading.pinnedFolders)
         press("menu-Atlas")
@@ -87,6 +161,9 @@ class ProjectPageTest : ComputersFixture() {
         assertEquals(listOf(other, atlas, missing), app.reading.pinnedFolders)
         fromMenu("Atlas", "pin-folder")
         assertEquals(listOf(other, missing), app.reading.pinnedFolders)
+        assertEquals(listOf(missing, atlas, other), app.reading.folderOrder)
+        press("back")
+        tag("folder-automatic").assertDoesNotExist()
     }
 
     private fun bases(commit: String? = "4f2a9c1", nested: Boolean = false) = buildJsonObject {
@@ -141,6 +218,54 @@ class ProjectPageTest : ComputersFixture() {
     }
 
     private val withPages = listOf("folder-commands", "command-pages")
+
+    @Test
+    fun setupTransfersOnSaveAndTheNewLineNeedsApproval() = runTest {
+        val page = "http://localhost:5173/"
+        val dev = JsonObject(dev(page) + ("setup" to JsonPrimitive(true)))
+        val laptop =
+            shown("laptop" to listOf(folder(dev))) {
+                    features = features + withPages + "worktree-setup"
+                }
+                .getValue("laptop")
+        scrollTo("command-0").assertTextContains("Setup")
+        open("add-command")
+        tag("command-setup").assertIsOff().assertIsNotEnabled()
+        tag("command-name").performTextInput("Install")
+        val line = "make install --prefix=local"
+        tag("command-line").performTextInput(line)
+        tag("command-preview").assertTextEquals(line)
+        tag("command-setup").performScrollTo().performClick()
+        compose.onNodeWithText("Saving will stop Dev from running automatically.").assertExists()
+        assertTrue(laptop.chosen().isEmpty())
+        tag("save-command").performScrollTo()
+        press("save-command")
+        val sent = laptop.chosen().single()
+        assertEquals(JsonArray(listOf(dev)), sent["expectedCommands"])
+        val manual = JsonObject(dev + ("setup" to JsonPrimitive(false)))
+        val install = JsonObject(command("Install", line) + ("setup" to JsonPrimitive(true)))
+        val requested = JsonObject(install + ("page" to JsonNull))
+        assertEquals(JsonArray(listOf(manual, requested)), sent["commands"])
+
+        laptop.change(folder(manual, install))
+        settle()
+        open("command-1")
+        tag("command-setup").assertIsOn()
+        tag("command-line").performTextReplacement("make new")
+        tag("command-setup").assertIsOff().performScrollTo().performClick()
+        tag("save-command").performScrollTo()
+        press("save-command")
+        val changed = laptop.chosen().last().getValue("commands").jsonArray.last().jsonObject
+        assertEquals(JsonPrimitive(true), changed["setup"])
+        assertEquals(JsonPrimitive("make new"), changed["line"])
+        open("command-1")
+        tag("command-setup").assertIsOn().performScrollTo().performClick()
+        tag("save-command").performScrollTo()
+        press("save-command")
+        val kept = laptop.chosen().last().getValue("commands").jsonArray.last().jsonObject
+        assertEquals(JsonPrimitive(false), kept["setup"])
+        assertEquals(changed["line"], kept["line"])
+    }
 
     @Test
     fun theAddressOfAPageIsSavedChangedAndTakenAway() = runTest {
@@ -206,6 +331,7 @@ class ProjectPageTest : ComputersFixture() {
                 .getValue("laptop")
         open("command-0")
         tag("command-page").assertDoesNotExist()
+        tag("command-setup").assertDoesNotExist()
         tag("command-line").performTextReplacement("make start")
         press("save-command")
         val change = laptop.chosen().single()
@@ -448,6 +574,107 @@ class ProjectPageTest : ComputersFixture() {
     }
 
     @Test
+    fun titleInstructionsOverrideAndReturnToTheComputerEvenWithoutGit() = runTest {
+        val laptop =
+            shown(
+                    "laptop" to
+                        listOf(
+                            atlas("a"),
+                            FakeMachine.settings(
+                                "titleInstructions" to JsonPrimitive("Use uppercase.")
+                            ),
+                        )
+                ) {
+                    features += SESSION_TITLE_INSTRUCTIONS
+                    failNext("worktrees.bases", "not_a_repository", "No Git")
+                }
+                .getValue("laptop")
+        val text = "Use German.\nNo full stop."
+        scrollTo("project-title-instructions").performTextInput(text)
+        settle()
+        compose
+            .onNodeWithText("Leave blank to follow the computer", substring = true)
+            .assertExists()
+        assertTrue(laptop.chosen().isEmpty())
+        open("project-title-instructions-save")
+        assertEquals(
+            buildJsonObject {
+                put("project", "a")
+                put("titleInstructions", text)
+            },
+            laptop.chosen().single(),
+        )
+        tag("project-title-instructions-save").assertDoesNotExist()
+        scrollTo("project-title-instructions").performTextReplacement("")
+        settle()
+        open("project-title-instructions-save")
+        assertEquals(JsonPrimitive(""), laptop.chosen().last()["titleInstructions"])
+        assertTrue(laptop.params("settings.update").isEmpty())
+    }
+
+    @Test
+    fun refusedTitleInstructionsStayVisibleOnlyInTheEditedFolder() = runTest {
+        val laptop =
+            shown(
+                    "laptop" to
+                        listOf(
+                            atlas("a"),
+                            FakeMachine.project("b", "Beta", "/code/b"),
+                            FakeMachine.settings(),
+                        )
+                ) {
+                    features += SESSION_TITLE_INSTRUCTIONS
+                }
+                .getValue("laptop")
+        val long = "é".repeat(1001)
+        scrollTo("project-title-instructions").performTextReplacement(long)
+        settle()
+        scrollTo("project-title-instructions-save").assertIsNotEnabled()
+        scrollTo("project-title-instructions").assert(hasText(long))
+        compose.onNodeWithText("2,000 UTF-8 bytes", substring = true).assertExists()
+        assertTrue(laptop.chosen().isEmpty())
+        laptop.failNext("projects.setChoices", "failed", "Folder update refused.")
+        scrollTo("project-title-instructions").performTextReplacement("My instructions.")
+        settle()
+        open("project-title-instructions-save")
+        tag("project-rows").performScrollToNode(hasText("Folder update refused."))
+        scrollTo("project-title-instructions").assert(hasText("My instructions."))
+        press("back")
+        press("project-row-b")
+        scrollTo("project-title-instructions").assert(hasText(""))
+        tag("project-title-instructions-save").assertDoesNotExist()
+        assertEquals(1, laptop.chosen().size)
+    }
+
+    @Test
+    fun clearingAJoinedFoldersTitleInstructionsCanBeRetried() = runTest {
+        fun folder(id: String) =
+            listOf(atlas(id) { put("titleInstructions", "Use German.") }, FakeMachine.settings())
+        val all =
+            shown("laptop" to folder("a"), "office" to folder("b")) {
+                features += SESSION_TITLE_INSTRUCTIONS
+            }
+        val office = all.getValue("office")
+        office.failNext("projects.setChoices", "failed", "Busy.")
+        scrollTo("project-title-instructions").performTextReplacement("")
+        settle()
+        open("project-title-instructions-save")
+        open("project-title-instructions-save")
+        assertEquals(
+            listOf(JsonPrimitive(""), JsonPrimitive("")),
+            office.chosen().map { it["titleInstructions"] },
+        )
+        tag("project-title-instructions-save").assertDoesNotExist()
+    }
+
+    @Test
+    fun titleInstructionsAreHiddenForAnOlderFolder() = runTest {
+        shown("laptop" to listOf(atlas("a"), FakeMachine.settings()))
+        scrollTo("project-trust").assertExists()
+        tag("project-title-instructions").assertDoesNotExist()
+    }
+
+    @Test
     fun theFolderHasItsOwnWayToWriteCommitsWhoseRulesStay() = runTest {
         val laptop =
             shown(
@@ -675,12 +902,265 @@ class ProjectPageTest : ComputersFixture() {
         }
         tag("icon-$LETTER_ICON").assertContentDescriptionEquals("The letter A")
         tag("icon-public/logo0.png").assertIsSelected()
+        tag("icon-symbols").assertDoesNotExist()
+        tag("save-icon").assertIsNotEnabled()
         tag("icon-$LETTER_ICON").performScrollTo().assertIsDisplayed()
         press("icon-$LETTER_ICON")
+        for (fake in all.values) assertTrue(fake.chosen().isEmpty())
+        tag("icon-preview").assertIsDisplayed()
+        tag("save-icon").assertIsDisplayed()
+        press("save-icon")
         for (fake in all.values) assertEquals(
             JsonPrimitive(LETTER_ICON),
             fake.chosen().single()["icon"],
         )
+    }
+
+    private fun FakeMachine.customIcons() {
+        offerCustomIcons()
+        answers("projects.icons") { buildJsonObject { putJsonArray("icons") {} } }
+    }
+
+    @Test
+    fun aSavedPictureStaysInThePreviewWhenOnlyItsDuplicateIsOffered() = runTest {
+        val picture = png(1)
+        val saved = atlas("a") { put("icon", "public/logo.png") }
+        shown("laptop" to listOf(saved)) {
+            customIcons()
+            projectIcons()
+            icons["a"] = Triple("v1", "image/png", picture)
+            answers("projects.icons") {
+                buildJsonObject {
+                    putJsonArray("icons") {
+                        addJsonObject {
+                            put("path", "logo.png")
+                            put("type", "image/png")
+                            put("data", picture)
+                        }
+                    }
+                }
+            }
+        }
+        fromMenu("Atlas", "change-icon")
+        tag("icon-logo.png").assertIsNotSelected()
+        tag("save-icon").assertIsNotEnabled()
+        val preview =
+            compose.onNode(
+                hasTestTag("project-image") and hasAnyAncestor(hasTestTag("icon-preview")),
+                useUnmergedTree = true,
+            )
+        preview.assertExists()
+        press("icon-$LETTER_ICON")
+        preview.assertDoesNotExist()
+        tag("save-icon").assertIsEnabled()
+    }
+
+    @Test
+    fun symbolSearchKeepsFocusWhenTheKeyboardShrinksTheCatalogue() =
+        typeAcrossResize(IconPart.SYMBOLS, "search-symbols", "roc", "ket")
+
+    @Test
+    fun emojiInputKeepsFocusWhenTheKeyboardShrinksTheCatalogue() =
+        typeAcrossResize(IconPart.EMOJI, "folder-emoji", "👍", "🏽")
+
+    private fun typeAcrossResize(part: IconPart, field: String, first: String, rest: String) {
+        val height = mutableStateOf(360.dp)
+        val draft = FolderIconDraft("Atlas", FolderIconChoice())
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                WhalesharkTheme {
+                    Box(Modifier.requiredHeight(height.value)) {
+                        FolderMarkPicker(draft, part, enabled = true, valid = true)
+                    }
+                }
+            }
+        }
+        tag(field).performClick().performTextInput(first)
+        tag(field).assertIsFocused()
+        compose.runOnIdle { height.value = 200.dp }
+        tag(field).assertIsFocused().performTextInput(rest)
+        tag(field).assertTextContains(first + rest)
+        compose.runOnIdle { height.value = 360.dp }
+        tag(field).assertIsFocused().assertTextContains(first + rest)
+    }
+
+    @Test
+    fun aMarkOpensOnItsSavedChoiceAndAnEditCanBeCancelled() = runTest {
+        val stored =
+            atlas("a") {
+                put("icon", LETTER_ICON)
+                putJsonObject("folderMark") {
+                    put("kind", "initials")
+                    put("color", 2)
+                    put("value", "A3")
+                }
+            }
+        val fake = shown("laptop" to listOf(stored)) { customIcons() }.getValue("laptop")
+        fromMenu("Atlas", "change-icon")
+        tag("icon-initials").assertIsSelected()
+        tag("folder-initials").assertTextContains("A3")
+        tag("icon-color-2").assertIsSelected().assertContentDescriptionEquals("Purple")
+        tag("folder-initials").performTextReplacement("bad")
+        tag("save-icon").assertIsNotEnabled()
+        tag("folder-initials").performTextReplacement("茶٣")
+        tag("save-icon").assertIsEnabled()
+        compose.onNodeWithText("茶٣ · Purple").assertExists()
+        press("icon-emoji")
+        tag("folder-emoji").performTextReplacement("ab")
+        tag("save-icon").assertIsNotEnabled()
+        tag("folder-emoji").performTextReplacement("🚀🚀")
+        tag("save-icon").assertIsNotEnabled()
+        tag("folder-emoji").performTextReplacement("👨🏾‍🚀")
+        tag("save-icon").assertIsEnabled()
+        tag("folder-emoji").performClick().performKeyInput { pressKey(Key.Escape) }
+        settle()
+        tag("save-icon").assertDoesNotExist()
+        assertTrue(fake.chosen().isEmpty())
+        fromMenu("Atlas", "change-icon")
+        tag("folder-initials").assertTextContains("A3")
+        press("cancel-icon")
+        assertTrue(fake.chosen().isEmpty())
+        fromMenu("Atlas", "automatic-icon")
+        tag("icon-preview").assertDoesNotExist()
+        val reset = fake.chosen().single()
+        assertEquals(JsonNull, reset["icon"])
+        assertEquals(JsonNull, reset["folderMark"])
+        press("menu-Atlas")
+        tag("automatic-icon").assertDoesNotExist()
+    }
+
+    @Test
+    fun aFailedResetCanBeRetriedAndLeavesTheOtherFolderBeginningWithAAlone() = runTest {
+        val amber =
+            FakeMachine.project("other", "Amber", "/amber").sessionData {
+                put("icon", LETTER_ICON)
+                putJsonObject("folderMark") {
+                    put("kind", "emoji")
+                    put("value", "🌱")
+                }
+            }
+        val fake = shown("laptop" to listOf(atlas("a"), amber)) { customIcons() }.getValue("laptop")
+        fromMenu("Atlas", "change-icon")
+        press("icon-initials")
+        tag("folder-initials").assertTextContains("AT")
+        tag("folder-initials").performTextReplacement("A7")
+        press("icon-color-1")
+        press("save-icon")
+        fun mark(id: String) = fake.directory.snapshot.value.project(id)?.folderMark
+        val atlas = FolderMark.Initials("A7", 1)
+        assertEquals(atlas, mark("a"))
+        assertEquals(FolderMark.Emoji("🌱"), mark("other"))
+        fake.failNext("projects.setChoices", "failed", "The disk is full.")
+        fromMenu("Atlas", "automatic-icon")
+        compose.onNodeWithText("The disk is full.").assertExists()
+        assertEquals(atlas, mark("a"))
+        press("retry-automatic-icon")
+        tag("retry-automatic-icon").assertDoesNotExist()
+        assertTrue(checkNotNull(fake.directory.snapshot.value.project("a")).iconChoice.automatic)
+        assertEquals(FolderMark.Emoji("🌱"), mark("other"))
+    }
+
+    @Test
+    fun aPictureFailureCanBeRetriedAndDoesNotStopSymbolSearchOrSave() = runTest {
+        val fake =
+            shown("laptop" to listOf(atlas("a"))) {
+                    customIcons()
+                    failNext("projects.icons", "busy", "Try later.")
+                }
+                .getValue("laptop")
+        fromMenu("Atlas", "change-icon")
+        compose.onNodeWithText("Try later.").assertExists()
+        tag("icon-$LETTER_ICON").assertIsEnabled()
+        press("retry-icons")
+        assertEquals(2, fake.params("projects.icons").size)
+        compose.onNodeWithText("There is no picture", substring = true).assertExists()
+        press("icon-symbols")
+        tag("search-symbols").performTextInput("launch")
+        tag("icon-color-6").assertContentDescriptionEquals("Red").performClick()
+        tag("mark-catalogue").performScrollToNode(hasTestTag("symbol-rocket"))
+        tag("symbol-rocket").assertContentDescriptionEquals("Rocket").performClick()
+        compose.onNodeWithText("Rocket · Red").assertExists()
+        assertTrue(fake.chosen().isEmpty())
+        val saving = fake.hold("projects.setChoices")
+        press("save-icon")
+        tag("save-icon").assertIsNotEnabled()
+        saving.complete(Unit)
+        settle()
+        tag("save-icon").assertDoesNotExist()
+        val sent = fake.chosen().single()
+        assertEquals(JsonPrimitive(LETTER_ICON), sent["icon"])
+        assertEquals(
+            buildJsonObject {
+                put("kind", "symbol")
+                put("name", "rocket")
+                put("color", 6)
+            },
+            sent["folderMark"],
+        )
+        fromMenu("Atlas", "change-icon")
+        tag("icon-symbols").assertIsSelected()
+        compose.onNodeWithText("Rocket · Red").assertExists()
+    }
+
+    @Test
+    fun anEmojiDraftSurvivesOneComputerRefusingAndCanBeRetried() = runTest {
+        val all =
+            shown("laptop" to listOf(atlas("a")), "office" to listOf(atlas("b"))) {
+                customIcons()
+            }
+        val office = all.getValue("office")
+        office.failNext("projects.setChoices", "failed", "The disk is full.")
+        fromMenu("Atlas", "change-icon")
+        press("icon-emoji")
+        tag("folder-emoji").performTextReplacement("🇳🇿")
+        press("save-icon")
+        compose.onNodeWithText("office did not change. The disk is full.").assertExists()
+        tag("folder-emoji").assertTextContains("🇳🇿")
+        tag("save-icon").assertIsEnabled()
+        press("save-icon")
+        tag("save-icon").assertDoesNotExist()
+        for (fake in all.values) {
+            val request = fake.chosen().last()
+            assertEquals(JsonPrimitive(LETTER_ICON), request["icon"])
+            assertEquals(JsonPrimitive("🇳🇿"), request.getValue("folderMark").jsonObject["value"])
+        }
+        assertEquals(2, office.chosen().size)
+    }
+
+    @Test
+    fun oneOlderComputerLeavesOnlyTheLetterAndPicturesAndTheBestPictureCanBeKept() = runTest {
+        val all =
+            shown("laptop" to listOf(atlas("a")), "office" to listOf(atlas("b"))) {
+                customIcons()
+                answers("projects.icons") {
+                    buildJsonObject {
+                        putJsonArray("icons") {
+                            addJsonObject {
+                                put("path", "public/logo.png")
+                                put("type", "image/png")
+                                put("data", png(1))
+                            }
+                        }
+                    }
+                }
+            }
+        val office = all.getValue("office")
+        office.drop()
+        office.offerCustomIcons(false)
+        office.connect()
+        settle()
+        fromMenu("Atlas", "change-icon")
+        tag("icon-symbols").assertDoesNotExist()
+        tag("icon-emoji").assertDoesNotExist()
+        tag("icon-initials").assertDoesNotExist()
+        tag("icon-public/logo.png").assertContentDescriptionEquals("public/logo.png")
+        press("icon-public/logo.png")
+        press("save-icon")
+        for (fake in all.values) {
+            val sent = fake.chosen().single()
+            assertEquals(setOf("project", "icon"), sent.keys)
+            assertEquals(JsonPrimitive("public/logo.png"), sent["icon"])
+        }
     }
 
     @Test

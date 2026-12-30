@@ -1,6 +1,7 @@
 import { Check, CircleMinus } from "lucide-react";
 import {
   allowedOf,
+  allowedForSession,
   endedTogetherWords,
   endedWords,
   filesNamed,
@@ -71,7 +72,13 @@ function Files({ asked }: { asked: readonly PlacedApproval[] }) {
               </span>
             ) : null}
             {allowed === null ? null : (
-              <span className="ml-auto text-muted">{allowed ? "Allowed" : "Denied"}</span>
+              <span className="ml-auto text-muted">
+                {allowedForSession(item)
+                  ? "Allowed for this session"
+                  : allowed
+                    ? "Allowed"
+                    : "Denied"}
+              </span>
             )}
           </li>
         );
@@ -103,7 +110,10 @@ export function RequestLine({ item }: { item: RequestItem }) {
   const row = (
     <>
       <Mark aria-hidden data-mark={state} className="size-3.5 shrink-0" />
-      <span className="min-w-0 truncate" title={words}>
+      <span
+        className={cx("min-w-0", allowedForSession(item) ? "wrap-anywhere" : "truncate")}
+        title={words}
+      >
         <Revealed
           text={joined.length ? endedWords(item) : answer ? words + " · " + answer : words}
         />

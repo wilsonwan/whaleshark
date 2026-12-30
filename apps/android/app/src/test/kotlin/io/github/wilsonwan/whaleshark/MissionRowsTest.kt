@@ -10,6 +10,7 @@ import io.github.wilsonwan.whaleshark.protocol.SessionState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 private const val SHOP = "shop"
@@ -26,7 +27,10 @@ class MissionRowsTest {
         needsYou: Long = 0,
         reached: Boolean = false,
         archivedAt: Long? = null,
-    ) = EntityData.Mission(title, "", reached, session, 0, 0, needsYou, 0, 1, at, archivedAt)
+        pausedAt: Long? = null,
+    ) =
+        EntityData.Mission(title, "", reached, session, 0, 0, needsYou, 0, 1, at, archivedAt)
+            .copy(pausedAt = pausedAt)
 
     private fun works(
         state: SessionState = SessionState.IDLE,
@@ -380,16 +384,17 @@ class MissionRowsTest {
         val unread = MissionChoice.UNREAD
         val rename = MissionChoice.RENAME
         val icon = MissionChoice.ICON
+        val settings = MissionChoice.SETTINGS
         val archive = MissionChoice.ARCHIVE
         class Case(val rows: List<MissionRow>, vararg val choices: MissionChoice)
         val cases =
             listOf(
-                Case(listOf(plain), pin, unread, rename, icon, archive),
-                Case(listOf(marked), unpin, read, rename, icon, archive),
+                Case(listOf(plain), pin, unread, rename, icon, settings, archive),
+                Case(listOf(marked), unpin, read, rename, icon, settings, archive),
                 Case(listOf(plain, marked), pin, read, archive),
                 Case(listOf(marked, marked.copy(unread = false)), unpin, read, archive),
                 Case(listOf(plain, plain), pin, unread, archive),
-                Case(listOf(archived), MissionChoice.BRING_BACK),
+                Case(listOf(archived), settings, MissionChoice.BRING_BACK),
                 Case(listOf(archived, archived), MissionChoice.BRING_BACK),
             )
         for (case in cases) assertEquals(case.choices.toList(), case.rows.choices())
@@ -413,5 +418,24 @@ class MissionRowsTest {
             assertEquals(case.pins, MissionChoice.UNREAD.able(case.rows))
             assertEquals(case.archives, MissionChoice.ARCHIVE.able(case.rows))
         }
+    }
+
+    @Test
+    fun aPausedProjectSaysSoInPlaceOfWhatItDoes() {
+        val works = "t" to works(SessionState.WORKING, part = "pay")
+        val chat = CHAT to works()
+        fun shop(mission: EntityData.Mission) = row(SHOP to mission, chat, works)
+        assertEquals(listOf("Paused"), shop(mission(pausedAt = 5)).line)
+        assertEquals(listOf("1 working"), shop(mission()).line)
+        assertEquals(
+            listOf("Paused", "Goal reached"),
+            shop(mission(reached = true, pausedAt = 5)).line,
+        )
+        val asks = shop(mission(needsYou = 2, pausedAt = 5))
+        assertEquals(2, asks.waits)
+        assertTrue(asks.label(now), asks.label(now).startsWith("Shop, 2 for you, paused"))
+        val old = shop(mission(pausedAt = 5, archivedAt = 6))
+        assertFalse(old.paused)
+        assertFalse("Paused" in old.line)
     }
 }

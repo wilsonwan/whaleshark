@@ -9,6 +9,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.protocol.SESSION_SERVERS
+import io.github.wilsonwan.whaleshark.protocol.SESSION_TITLE_INSTRUCTIONS
 import io.github.wilsonwan.whaleshark.protocol.SUGGEST_NAME
 import io.github.wilsonwan.whaleshark.protocol.SessionMethods
 import io.github.wilsonwan.whaleshark.saved.Setting
@@ -230,6 +232,34 @@ class SettingsScreenTest : ShellFixture() {
         settle()
         assertTrue(app.phone.waitForEnd)
         tag("working-messages").assertTextContains("Wait for the end")
+        tag("return-key").performScrollTo().assertTextContains("Send message").performClick()
+        tap("return-key-newline")
+        settle()
+        tag("return-key").assertTextContains("Insert new line")
+        assertEquals("newline", app.phone.returnKey)
+    }
+
+    @Test
+    fun returnAndOpeningAreAvailableOnThePhoneEvenWithAnOlderServer() = runTest {
+        val fake = connected()
+        tap("side-sheet-open")
+        tap("settings-open")
+        tap("settings-search-open")
+        tag("settings-search").performTextInput("Open at my last message")
+        tap("settings-new-sessions")
+        settle()
+        tag("open-at-last-message").performScrollTo().assertIsOff().performClick()
+        settle()
+        tag("open-at-last-message").assertIsOn()
+        assertTrue(app.phone.openAtLastMessage)
+        tag("return-key")
+            .performScrollTo()
+            .assertTextContains("physical keyboard", substring = true)
+            .performClick()
+        tap("return-key-newline")
+        settle()
+        assertEquals("newline", app.phone.returnKey)
+        assertTrue(fake.params("settings.update").isEmpty())
     }
 
     @Test
@@ -290,12 +320,36 @@ class SettingsScreenTest : ShellFixture() {
         val fake = connected(FakeMachine.settings("allowPortForwardStreams" to JsonPrimitive(true)))
         openSettings("new-sessions")
         settle()
+        tag("find-local-servers").assertDoesNotExist()
         tag("port-forwarding").performScrollTo().assertIsOn().performClick()
         settle()
         assertEquals(
             JsonObject(mapOf("allowPortForwardStreams" to JsonPrimitive(false))),
             fake.lastChange(),
         )
+    }
+
+    @Test
+    fun findingLocalServersChangesOnlyThisComputerSetting() = runTest {
+        val fake =
+            connected(
+                FakeMachine.settings(
+                    "allowPortForwardStreams" to JsonPrimitive(false),
+                    "discoverSessionPorts" to JsonPrimitive(true),
+                )
+            ) {
+                features += SESSION_SERVERS
+            }
+        openSettings("new-sessions")
+        settle()
+        tag("find-local-servers").performScrollTo().assertIsOn().performClick()
+        settle()
+        assertEquals(
+            JsonObject(mapOf("discoverSessionPorts" to JsonPrimitive(false))),
+            fake.lastChange(),
+        )
+        tag("find-local-servers").assertIsOff()
+        tag("port-forwarding").performScrollTo().assertIsOff()
     }
 
     @Test
@@ -345,6 +399,97 @@ class SettingsScreenTest : ShellFixture() {
         put("kind", kind)
         put("address", "https://models.example.com/v1")
         put("model", "swift")
+    }
+
+    @Test
+    fun searchFindsTitleInstructionsWhenTheComputerStartsOfferingThem() = runTest {
+        val fake = connected(FakeMachine.settings("titleWriter" to JsonNull))
+        tap("side-sheet-open")
+        tap("settings-open")
+        tap("settings-search-open")
+        tag("settings-search").performTextInput("title writer")
+        tag("settings-new-sessions").assertExists()
+        tag("settings-search").performTextReplacement("title instructions")
+        tag("settings-new-sessions").assertDoesNotExist()
+        fake.drop()
+        settle()
+        fake.features += SESSION_TITLE_INSTRUCTIONS
+        fake.connect()
+        settle()
+        tag("settings-new-sessions").assertExists()
+        tag("settings-search").performTextReplacement("title language")
+        tap("settings-new-sessions")
+        settle()
+        tag("title-instructions").performScrollTo().assertExists()
+    }
+
+    @Test
+    fun titleInstructionsAreMultilineAndOnlySaveOnRequest() = runTest {
+        val fake =
+            connected(FakeMachine.settings("titleWriter" to JsonNull)) {
+                features += SESSION_TITLE_INSTRUCTIONS
+            }
+        openSettings("new-sessions")
+        settle()
+        tag("title-writer").assertExists()
+        val text = "Use short German titles.\nKeep names."
+        tag("title-instructions").performScrollTo().performTextInput(text)
+        settle()
+        assertTrue(fake.params("settings.update").isEmpty())
+        tag("title-instructions-save").performScrollTo().performClick()
+        settle()
+        assertEquals(buildJsonObject { put("titleInstructions", text) }, fake.lastChange())
+        tag("title-instructions-save").assertDoesNotExist()
+        tag("title-instructions").performTextReplacement(" \t\n")
+        settle()
+        tag("title-instructions-save").performScrollTo().performClick()
+        settle()
+        assertEquals(JsonPrimitive(""), fake.lastChange()["titleInstructions"])
+        tag("title-instructions-save").assertDoesNotExist()
+        assertTrue(settingsMatches("title instructions").any { it.id == "new-sessions" })
+    }
+
+    @Test
+    fun theTitleDraftSurvivesValidationRotationAndARefusedSave() = runTest {
+        val fake =
+            connected(FakeMachine.settings("titleInstructions" to JsonPrimitive("Saved"))) {
+                features += SESSION_TITLE_INSTRUCTIONS
+            }
+        openSettings("new-sessions")
+        settle()
+        val long = "é".repeat(1001)
+        tag("title-instructions")
+            .performScrollTo()
+            .assert(hasText("Saved"))
+            .performTextReplacement(long)
+        settle()
+        tag("title-instructions-save").performScrollTo().assertIsNotEnabled()
+        text("2,000 UTF-8 bytes").assertExists()
+        tag("title-instructions").assert(hasText(long))
+        assertTrue(fake.params("settings.update").isEmpty())
+        val draft = "Use uppercase."
+        tag("title-instructions").performTextReplacement(draft)
+        compose.activityRule.scenario.recreate()
+        settle()
+        fake.failNext("settings.update", "failed", "Could not save the instructions.")
+        tag("title-instructions-save").performScrollTo().performClick()
+        settle()
+        text("Could not save the instructions.").assertExists()
+        tag("title-instructions").assert(hasText(draft))
+        tag("title-instructions-save").performScrollTo().performClick()
+        settle()
+        assertEquals(draft, "titleInstructions".isSent(fake))
+        tag("title-instructions-save").assertDoesNotExist()
+    }
+
+    @Test
+    fun theWriterOnAnOlderServerHasNoTitleInstructionsEditor() = runTest {
+        val fake = connected(FakeMachine.settings("titleWriter" to JsonNull))
+        openSettings("new-sessions")
+        settle()
+        tag("title-writer").assertExists()
+        tag("title-instructions").assertDoesNotExist()
+        assertTrue(fake.params("settings.update").isEmpty())
     }
 
     @Test

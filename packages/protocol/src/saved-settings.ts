@@ -276,6 +276,8 @@ export const savedSettings = {
   /** How long panels take to open and close, in milliseconds. */
   "panels.duration": onDevice(numberFrom({ min: 0, max: 400, whole: true }, 190)),
 
+  "sidebar.folderOrderMode": everywhere(oneOf(["automatic", "manual"], "automatic")),
+  "sidebar.folderOrder": everywhere(orderOf([], 1024, 512)),
   "sidebar.pinnedFolders": everywhere(orderOf([], 1024, 512)),
   /** The ids of missions. It orders only those that are pinned, which their sessions say. */
   "sidebar.projectOrder": everywhere(orderOf([], 1024)),
@@ -309,6 +311,7 @@ export const savedSettings = {
 
   "reader.mode": onDevice(oneOf(["Minimal", "Balanced", "Full"], "Balanced")),
   "reader.expandReasoning": onDevice(yesNo(false)),
+  "reader.fileLinks": onDevice(oneOf(["dialog", "pane"], "dialog")),
   "composer.returnKey": everywhere(oneOf(["send", "newline"], "send")),
   "composer.showSkillsInSlash": onDevice(yesNo(true)),
   /** Whether the summary of a session shows beside its conversation, where there is room. */
@@ -332,6 +335,7 @@ export const savedSettings = {
   "window.quitKey": onDevice(oneOf(["hold", "twice", "once"], "hold")),
 
   "sessions.waitForEnd": everywhere(yesNo(false)),
+  "sessions.openAtLastMessage": onDevice(yesNo(false)),
   /** What the snooze menus offer, besides a time of one's own. */
   "sessions.snoozeTimes": everywhere(
     snoozeTimes([

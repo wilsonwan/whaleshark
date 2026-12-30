@@ -1,4 +1,5 @@
 import { sentAttachments, deleteUnshared } from "./attachments/store.ts";
+import { keepAwayThreads } from "./computer-links/away-store.ts";
 import type { DatabaseSync } from "node:sqlite";
 import { errorCode } from "@whaleshark/protocol";
 import { MethodError } from "./method-error.ts";
@@ -97,6 +98,7 @@ export function deleteProjectRecords(
   const files = deleteRecords(db, ofProject, project, "folder");
   db.prepare("DELETE FROM worktrees WHERE project_id = ?").run(project);
   db.prepare("DELETE FROM settings WHERE name = 'folder-commands:' || ?").run(project);
+  db.prepare("DELETE FROM settings WHERE name = 'folder-mark:' || ?").run(project);
   db.prepare("DELETE FROM settings WHERE name = 'git-text:' || ?").run(project);
   db.prepare("DELETE FROM word_list_terms WHERE project_id = ?").run(project);
   db.prepare("DELETE FROM settings WHERE name = ?").run(projectIdentityKey(project));
@@ -210,6 +212,7 @@ function deleteRecords(
     SELECT 'mission-deletion:' || mission || '/' || part, ? FROM mission_sessions
     WHERE part IS NOT NULL AND session IN (${selected})
     ON CONFLICT(name) DO UPDATE SET value = excluded.value`).run(cause, key);
+  keepAwayThreads(db, selected, key);
   run(`DELETE FROM sessions WHERE id IN (${selected})`);
   return { attachments: deleteUnshared(db, [...sent, ...attachments]), pages };
 }

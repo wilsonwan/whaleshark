@@ -2,6 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { commandById, runCommand } from "../commands/registry";
 import { currentView, getHistory } from "../history/history";
+import { writeSavedSetting } from "../saved-settings";
 import { toggleSidebar } from "../layout/layout";
 import { ownRequestCard, requestCard } from "./navigation";
 import { createMachinesStore } from "../machines/store";
@@ -13,7 +14,7 @@ import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machine
 import { approvalRequest, questionRequest, secretRequest } from "../test/requests";
 import { chatCard, findChatCard } from "../test/cards";
 import { colourQuestion, friends, friendsAsked, missionId } from "../test/missions";
-import { createMockSource, needing, openItem, session, T0 } from "../test/sessions";
+import { createMockSource, needing, openItem, project, session, T0 } from "../test/sessions";
 
 const next = commandById("session.nextRequest");
 const button = () => screen.getByRole("button", { name: next.title });
@@ -156,6 +157,32 @@ test("send and go to next opens a request on another connected computer even wit
     expect(currentView(getHistory())).toEqual({ kind: "session", id: forgeId + "/same" }),
   );
   expect(here.send).toHaveBeenCalledTimes(1);
+});
+
+test("send and go to next follows manual folder positions for unread sessions", async () => {
+  const source = createAgentSource({
+    sessions: [
+      session("write"),
+      session("latest", { state: "done", unread: true, lastActivity: Date.now() }),
+      session("first", {
+        state: "done",
+        unread: true,
+        project: "p2",
+        lastActivity: Date.now() - 1000,
+      }),
+    ],
+    features: ["folder-order", "folder-pins"],
+  });
+  source.put({ projects: [project("p2")] });
+  writeSavedSetting("sidebar.grouping", "project");
+  writeSavedSetting("sidebar.folderOrderMode", "manual");
+  writeSavedSetting("sidebar.folderOrder", ["project:p2", "project:p1"]);
+  writeSavedSetting("sidebar.pinnedFolders", ["project:p1"]);
+  const { user } = renderApp({ source });
+  await openSession("write");
+  await user.type(screen.getByRole("textbox", { name: "Message" }), "Go");
+  await user.keyboard("{Control>}{Shift>}{Enter}{/Shift}{/Control}");
+  await waitFor(() => expect(currentView(getHistory())).toEqual({ kind: "session", id: "first" }));
 });
 
 test("send and go to next skips requests on a disconnected computer", async () => {

@@ -460,6 +460,10 @@ class SessionExamplesTest {
                                     fields["added"] ?: JsonPrimitive(false)
                                 value is EntityData.Session && it.name == "ultracode" ->
                                     fields["ultracode"] ?: JsonPrimitive(false)
+                                value is EntityData.Session &&
+                                    it.name in
+                                        listOf("hasRunningSubagents", "unconfirmedCommands") ->
+                                    fields[it.name] ?: JsonPrimitive(false)
                                 value is EntityData.Session && it.name == "plan" ->
                                     fields["plan"] ?: JsonArray(emptyList())
                                 (value is MoveChoice || value is MovePreview) &&
@@ -774,6 +778,16 @@ class SessionExamplesTest {
             "projects.setChoices" ->
                 when (p.keys - "project") {
                     setOf("icon") -> setProjectIcon(p.str("project"), p.str("icon"))
+                    setOf("titleInstructions") ->
+                        setProjectTitleInstructions(p.str("project"), p.str("titleInstructions"))
+                    setOf("icon", "folderMark") ->
+                        setProjectIcon(
+                            p.str("project"),
+                            p.getValue("icon").jsonPrimitive.contentOrNull,
+                            p.getValue("folderMark")
+                                .takeUnless { it == JsonNull }
+                                ?.let { checkNotNull(readFolderMark(it)) },
+                        )
                     setOf("gitText") -> {
                         val text = p.getValue("gitText").jsonObject
                         val style = GitTextStyle.of(text.str("style"))
@@ -973,6 +987,7 @@ class SessionExamplesTest {
                 }
             }
             "ports.list" -> listPorts(session())
+            "ports.stop" -> stopPort(session(), p.str("stopToken"))
             "media.read" -> {
                 val source = p.obj("source")
                 readMedia(
@@ -1019,6 +1034,7 @@ class SessionExamplesTest {
             "pages.restore" ->
                 restorePage(session(), p.str("page"), p.getValue("version").jsonPrimitive.long)
             "sessions.worktree" -> worktreeFolder(session())
+            "sessions.worktreeSetup" -> worktreeSetup(session())
             "sessions.cli" -> listCli()
             "sessions.continueCli" -> continueCli(p.str("id"))
             "sessions.start" ->
@@ -1119,6 +1135,7 @@ class SessionExamplesTest {
             "sessions.stopBackground" -> stopBackground(session(), p.str("id"))
             "sessions.setMode" -> setMode(session(), mode())
             "sessions.switchAgent" -> switchAgent(session(), p.str("agent"))
+            "sessions.restartAgent" -> restartAgent(session())
             "git.commits" -> gitCommits(p.obj("target").str("session"), p.num("offset").toInt())
             "git.baseFiles" -> gitBranchChanges(p.obj("target").str("session"))
             "git.stage" -> gitStage(target(), paths())
@@ -1429,9 +1446,11 @@ class SessionExamplesTest {
                 "files.find",
                 "files.locate",
                 "sessions.worktree",
+                "sessions.worktreeSetup",
                 "images.read",
                 "media.read",
                 "ports.list",
+                "ports.stop",
                 "agents.models",
                 "projects.setTrust",
                 "projects.setSecret",
@@ -1499,6 +1518,7 @@ class SessionExamplesTest {
                 "sessions.copy",
                 "sessions.setMode",
                 "sessions.switchAgent",
+                "sessions.restartAgent",
                 "git.init",
                 "git.status",
                 "git.diff",
@@ -1578,6 +1598,7 @@ class SessionExamplesTest {
                     is AcpResult -> compareFields(raw, result)
                     is CliListing -> compareFields(raw, result)
                     is DeletionCheck -> compareFields(raw, result)
+                    is WorktreeSetupResult -> compareFields(raw, result)
                     is DeleteResult -> compareFields(raw, result)
                     is DeviceList -> compareDevices(raw, result)
                     is RepositoryPage ->
@@ -2168,6 +2189,7 @@ class SessionExamplesTest {
                 "agents.setupRuns",
                 "agents.setupProviders",
                 "sessions.commands",
+                "sessions.worktreeSetup",
                 "skills.list",
                 "skills.read",
                 "files.list",
@@ -2397,6 +2419,7 @@ private val changeKeys =
         "defaultProjectTrust",
         "newSessionAgent",
         "titleWriter",
+        "titleInstructions",
         "titleApi",
         "projectsFolder",
         "branchPrefix",
@@ -2416,6 +2439,7 @@ private val changeKeys =
         "worktreeIdleDays",
         "updateByItself",
         "allowPortForwardStreams",
+        "discoverSessionPorts",
         "usageSources",
         "agentDetails",
         "changed",
@@ -2439,6 +2463,7 @@ private fun settingsChange(p: JsonObject): SettingsChange? {
                 ProjectTrust.entries.first { it.wire == wire }
             },
         titleWriter = p["titleWriter"]?.let { readTitleWriter(it, "titleWriter") },
+        titleInstructions = text("titleInstructions"),
         titleApi = p["titleApi"]?.let { readTitleApi(it, "titleApi") },
         clearTitleApi = p["titleApi"] == JsonNull,
         newSessionAgent =
@@ -2473,6 +2498,7 @@ private fun settingsChange(p: JsonObject): SettingsChange? {
         worktreeIdleDays = p["worktreeIdleDays"]?.jsonPrimitive?.int,
         updateByItself = flag("updateByItself"),
         allowPortForwardStreams = flag("allowPortForwardStreams"),
+        discoverSessionPorts = flag("discoverSessionPorts"),
         usageSources = p["usageSources"]?.jsonObject?.mapValues { it.value.jsonPrimitive.boolean },
         agentDetails = p["agentDetails"]?.let(::readAgentDetails),
         changed =

@@ -137,7 +137,7 @@ internal fun RequestPanel(
     @Composable
     fun Buttons() {
         if (request == null || live == null || !ask.known) return
-        Box(
+        Column(
             Modifier.fillMaxWidth().onSizeChanged {
                 answerHeight = with(density) { it.height.toDp() }
             }
@@ -149,6 +149,7 @@ internal fun RequestPanel(
                 Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                     RequestButtons(details, request, live, dispatch, ask.inProject)
                 }
+            PausedNote(request.pause, Modifier.padding(start = 18.dp, end = 12.dp, bottom = 8.dp))
         }
     }
     val colors = LocalWhalesharkColors.current
@@ -233,7 +234,8 @@ private fun RequestBody(
         Arrangement.spacedBy(12.dp),
     ) {
         if (request == null) Text(NEWER_REQUEST)
-        else if (files != null && ask.files.isNotEmpty()) FilesAsked(ask.files, files, joined)
+        else if (files != null && ask.files.isNotEmpty())
+            FilesAsked(ask.files, files, joined, request.able)
         else if (live != null) {
             if (read == null && request.failure == null) Text("Loading the request…")
             if (read is SessionResult.Failure) {
@@ -450,16 +452,16 @@ internal fun Modifier.requestScrollBar(scroll: ScrollState, color: Color) = draw
 
 /** What an approval is about, in full. Edits, which can be long, scroll in a box of their own. */
 @Composable
-private fun Subject(subject: ApprovalSubject) {
+private fun Subject(details: RequestDetails.Approval) {
     val box =
-        if (subject is Tool.Edit)
+        if (details.subject is Tool.Edit)
             Modifier.heightIn(max = tallestSubject).verticalScroll(rememberScrollState())
         else Modifier
     Column(
         Modifier.fillMaxWidth().testTag("request-subject").then(box),
         Arrangement.spacedBy(6.dp),
     ) {
-        RequestSubject(subject)
+        RequestSubject(details)
     }
 }
 
@@ -490,7 +492,7 @@ internal fun RequestBody(
         is RequestDetails.Approval if details.message != null -> MessageAsked(details)
         is RequestDetails.Approval -> {
             details.agentWords()?.let { Explained(it) }
-            Subject(details.subject)
+            Subject(details)
             (details.subject as? ApprovalSubject.ToolCall)?.let {
                 RunsOnHub(it.name, request.connection)
             }
@@ -516,7 +518,7 @@ internal fun RequestBody(
                     question,
                     index,
                     request.responses[index],
-                    !request.busy,
+                    request.able,
                     inProject,
                 ) {
                     request.update(index, it)
@@ -559,7 +561,7 @@ internal fun RequestButtons(
     dispatch: SecretDispatch,
     inProject: Boolean = false,
 ) {
-    val enabled = !request.busy
+    val enabled = request.able
     fun submit(answer: Answer) = request.answer(connection, answer)
     when (details) {
         is RequestDetails.Secret ->
@@ -574,17 +576,35 @@ internal fun RequestButtons(
         is RequestDetails.Approval -> Unit
         is RequestDetails.Trust ->
             ButtonPair {
-                AnswerButton("Don't trust", "refuse-folder", enabled) {
+                AnswerButton(
+                    "Don't trust",
+                    "refuse-folder",
+                    enabled,
+                    Modifier.markUnsent(request.unsent == "false"),
+                ) {
                     submit(Answer.Trust(false))
                 }
-                AnswerButton("Trust", "trust-folder", enabled, main = true) {
+                AnswerButton(
+                    "Trust",
+                    "trust-folder",
+                    enabled,
+                    Modifier.markUnsent(request.unsent == "true"),
+                    main = true,
+                ) {
                     submit(Answer.Trust(true))
                 }
             }
         is RequestDetails.Questions -> {
             val pressed = details.single?.takeIf { inProject }
             ButtonPair {
-                AnswerButton("Dismiss", "dismiss-request", enabled) { submit(Answer.Dismiss) }
+                AnswerButton(
+                    "Dismiss",
+                    "dismiss-request",
+                    enabled,
+                    Modifier.markUnsent(request.unsent == "dismiss"),
+                ) {
+                    submit(Answer.Dismiss)
+                }
                 if (pressed == null || request.takesWords(pressed))
                     SendAnswers(
                         details,
@@ -617,6 +637,7 @@ internal fun SendAnswers(
     val disabled =
         when {
             request.busy -> "Sending the answer."
+            !request.able -> "The project is paused."
             responses.any { it.written.attempted != null } -> "Correct the answers over the limit."
             request.waitingForFiles -> "Wait for uploads or remove failed attachments."
             !answer.matches(details) -> "Answer every question."
@@ -668,11 +689,11 @@ internal fun ApprovalAnswer(
     request: PendingRequest,
     connection: Connected,
 ) {
-    val enabled = !request.busy
+    val enabled = request.able
     val instead =
         request.instead.takeIf { SAY_INSTEAD in connection.features && !details.installsTools }
     val writing = instead?.writing == true
-    val reaches = remember(details) { details.choices.reaches() }
+    val reaches = remember(details) { details.choices.reaches(details.reason) }
     val reach = reaches?.let { all ->
         all.find { it.choice.id == request.reach } ?: all.first()
     }
@@ -696,7 +717,7 @@ internal fun ApprovalAnswer(
                     }
                 }
             } else
-                ApprovalButtons(details.choices, reach, enabled) {
+                ApprovalButtons(details.choices, reach, enabled, request.unsent) {
                     request.answer(connection, Answer.Approval(it.id))
                 }
         }
@@ -712,6 +733,7 @@ private fun ApprovalButtons(
     offered: List<ApprovalChoice>,
     reach: Reach?,
     enabled: Boolean,
+    unsent: String?,
     choose: (ApprovalChoice) -> Unit,
 ) {
     val choices =
@@ -739,9 +761,11 @@ private fun ApprovalButtons(
         val tag = "choice-${offered.indexOfFirst { it.id == choice.id }}"
         val named = modifier.semantics {
             contentDescription = name
+            if (choice.id == unsent) stateDescription = "Not sent"
             if (!choice.allows) traversalIndex = 1f
         }
         val words: @Composable RowScope.() -> Unit = {
+            if (choice.id == unsent) Text("Not sent · ")
             Text(
                 text,
                 Modifier.clearAndSetSemantics { this.text = text },
@@ -924,7 +948,7 @@ internal fun WrittenPart(
                         agent.files,
                         request to index,
                         request.photoDestination(index),
-                        { !request.busy && request.attachmentAgent() == agent },
+                        { request.able && request.attachmentAgent() == agent },
                         request.addingTo == index,
                         { request.addingTo = if (it) index else null },
                         picking = { active ->

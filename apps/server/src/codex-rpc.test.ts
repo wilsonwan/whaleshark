@@ -8,6 +8,7 @@ import {
   CodexEndedError,
   CodexRpc,
   CodexSilentError,
+  elicitation,
   maxErrorLength,
   maxPendingRequests,
   maxUnreadBytes,
@@ -46,6 +47,27 @@ async function failure(promise: Promise<unknown>): Promise<unknown> {
 }
 
 describe("the lines Codex writes", () => {
+  test("scrubbing escaped strings preserves exact numbers in tool requests", () => {
+    const received: string[] = [];
+    const rpc = new CodexRpc({
+      clean: plainText,
+      write: () => {},
+      unreadBytes: () => 0,
+      onNotification: () => {},
+      onRequest: (_id, _method, params) => {
+        received.push(JSON.stringify(params));
+        return true;
+      },
+      drop: () => {},
+      rawLog: () => {},
+      scrub: (line) => line.replaceAll("private", "[secret]"),
+      clock: new TestClock(),
+    });
+    const params = '{"name":"pri\\u0076ate","record":9007199254740993}';
+    rpc.push(`{"id":1,"method":"${elicitation}","params":${params}}\n`);
+    expect(received).toEqual(['{"name":"[secret]","record":9007199254740993}']);
+  });
+
   test("a line split across reads is one message", () => {
     const { rpc, notifications, drops } = setup();
     const line = '{"method":"turn/started","params":{"turn":{"id":"t1"}}}\n';

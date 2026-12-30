@@ -38,6 +38,7 @@ private val movingKinds =
     setOf(
         RowPart.TIME,
         RowPart.NEW,
+        RowPart.MODEL,
         RowPart.THREADS,
         RowPart.CARD,
         RowPart.MADE,

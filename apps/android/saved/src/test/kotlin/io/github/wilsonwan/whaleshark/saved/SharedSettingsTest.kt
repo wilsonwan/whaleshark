@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark.saved
 
+import io.github.wilsonwan.whaleshark.protocol.FOLDER_ORDER
 import io.github.wilsonwan.whaleshark.protocol.ForgeFilter
 import io.github.wilsonwan.whaleshark.protocol.SettingStamp
 import kotlin.time.Duration.Companion.days
@@ -115,6 +116,47 @@ class SharedSettingsTest {
     }
 
     @Test
+    fun manualPositionsAreDistinctAndMustFitAsOneValue() {
+        val order = Settings.folderOrder
+        assertEquals(listOf("b", "a"), order.read(texts("b", "a", "b"))?.value)
+        assertNull(Settings.folderOrderMode.read(text("latest")))
+        assertTrue(Settings.canOrder(List(1024) { "project:$it" }))
+        assertFalse(Settings.canOrder(List(1025) { "project:$it" }))
+        assertTrue(Settings.canOrder(listOf("x".repeat(512))))
+        assertFalse(Settings.canOrder(listOf("x".repeat(513))))
+        assertFalse(Settings.canOrder(List(64) { "$it" + "é".repeat(256) }))
+    }
+
+    @Test
+    fun onlyServersWithFolderOrderShareManualPositionsAndMode() = runTest {
+        val storage = MemoryStorage()
+        val phone = phone(storage)
+        val order = Settings.folderOrder
+        val mode = Settings.folderOrderMode
+        val kiln = computer().apply { features = features + FOLDER_ORDER }
+        val first = "project:a\nshared:folder:atlas"
+        kiln.savedSettings.keep(order.name, texts(first, "project:b"), NOW)
+        kiln.savedSettings.keep(mode.name, text("manual"), NOW)
+        meet(phone, "kiln", kiln)
+        val old = computer().apply { features = features - FOLDER_ORDER }
+        old.savedSettings.keep(mode.name, text("automatic"), NOW + 1000)
+        meet(phone, "old", old)
+        old.savedSettings.keep(order.name, texts("project:other"), NOW + 1000)
+        old.emit(old.savedSettings.changed(order.name))
+        quiet()
+        assertEquals("manual", phone[mode])
+        assertEquals(listOf(first, "project:b"), phone[order])
+        phone[order] = listOf("project:b", first)
+        phone[Settings.pinnedFolders] = listOf(first)
+        quiet()
+        assertEquals(texts("project:b", first), kiln.savedSettings[order.name])
+        assertEquals(listOf(mapOf("sidebar.pinnedFolders" to texts(first))), old.puts())
+        val restarted = phone(storage)
+        assertEquals("manual", restarted[mode])
+        assertEquals(listOf("project:b", first), restarted[order])
+    }
+
+    @Test
     fun aBrokenOrUnknownValueReadsAsTheDefaultAndStaysKept() = runTest {
         val storage =
             MemoryStorage()
@@ -204,6 +246,23 @@ class SharedSettingsTest {
         for ((name, value) in carried) assertEquals(value, kiln.savedSettings[name])
         assertEquals(listOf(carried.keys), kiln.puts().map { it.keys })
         assertEquals(emptyList<Any>(), forge.puts())
+    }
+
+    @Test
+    fun returnIsSharedButOpeningAtMyMessageStaysOnThisPhone() = runTest {
+        val phone = phone()
+        val kiln = computer()
+        meet(phone, "kiln", kiln)
+        phone[Settings.openAtLastMessage] = true
+        phone[Settings.returnKey] = "newline"
+        quiet()
+        assertEquals(listOf(mapOf("composer.returnKey" to text("newline"))), kiln.puts())
+        kiln.savedSettings.keep("sessions.openAtLastMessage", JsonPrimitive(false), NOW + 60_000)
+        kiln.savedSettings.keep("composer.returnKey", text("send"), NOW + 60_000)
+        kiln.emit(kiln.savedSettings.changed("sessions.openAtLastMessage", "composer.returnKey"))
+        runCurrent()
+        assertTrue(phone[Settings.openAtLastMessage])
+        assertEquals("send", phone[Settings.returnKey])
     }
 
     @Test

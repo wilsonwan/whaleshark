@@ -67,7 +67,10 @@ export class HostConnection {
   #nextId = 1;
   #lateCreate?: number;
   #lateShells = new Set<number>();
-  #lateCommands = new Map<number, { session: string | undefined; line: string }>();
+  #lateCommands = new Map<
+    number,
+    { session: string | undefined; line: string; onLate: (terminal: HostTerminal) => void }
+  >();
   #closed = false;
   #helloSeen = false;
   #muted = false;
@@ -170,9 +173,15 @@ export class HostConnection {
   /**
    * Sends a request, and resolves with its result. It rejects with a MethodError when the host
    * refuses it, answers nothing within 5 seconds (`terminals_unavailable`) or goes away first.
-   * `onReply` runs as the reply is read, before anything the host sent after it.
+   * `onReply` runs as the reply is read, before anything the host sent after it. `onLate` takes the
+   * terminal of a saved command that started after the request had failed, instead of `lateCommand`.
    */
-  request<R>(request: HostRequest, onReply?: (result: R) => void, deadline = Infinity): Promise<R> {
+  request<R>(
+    request: HostRequest,
+    onReply?: (result: R) => void,
+    deadline = Infinity,
+    onLate = (terminal: HostTerminal) => this.#events.lateCommand(terminal),
+  ): Promise<R> {
     if (this.#closed) return Promise.reject(unavailable("The terminal host ended."));
     const trackedCreate =
       request.op === "create" && (request.startedBy === "agent" || request.job !== undefined);
@@ -183,6 +192,7 @@ export class HostConnection {
       request.command && {
         session: request.target.session,
         line: request.command.line,
+        onLate,
       };
     if (
       command &&
@@ -279,7 +289,8 @@ export class HostConnection {
         this.#events.changed(message.terminal);
         continue;
       }
-      const command = this.#lateCommands.delete(message.id);
+      const command = this.#lateCommands.get(message.id);
+      this.#lateCommands.delete(message.id);
       if (command || this.#lateShells.delete(message.id) || message.id === this.#lateCreate) {
         if (message.id === this.#lateCreate) this.#lateCreate = undefined;
         if (
@@ -289,7 +300,7 @@ export class HostConnection {
           "terminal" in message.result
         ) {
           const terminal = parseHostTerminal(message.result.terminal);
-          if (command && terminal?.command) this.#events.lateCommand(terminal);
+          if (command && terminal?.command) command.onLate(terminal);
           else if (!command && terminal) {
             this.#send({ type: "request", id: this.#nextId++, op: "close", terminal: terminal.id });
           }

@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
@@ -31,6 +32,7 @@ const val MISSION_THREAD_NAMES = "mission-thread-names"
 const val MISSION_NOTICES = "mission-notices"
 const val MISSION_PAUSE = "mission-pause"
 const val MISSION_LIMITS = "mission-limits"
+const val MISSION_KEPT_FILES = "mission-kept-files"
 const val MISSION_MESSAGES = "mission-messages"
 const val MISSION_RESTART = "mission-restart"
 const val MISSION_SUGGESTIONS = "mission-suggestions"
@@ -205,6 +207,9 @@ enum class MissionOpening(val wire: String) {
     BEGINS("begins"),
 }
 
+/** A folder that was removed from the server, with the name it had last. */
+data class GoneFolder(val id: String, val name: String)
+
 /** All times are in milliseconds since the epoch. */
 data class Mission(
     val id: String,
@@ -232,6 +237,8 @@ data class Mission(
     val continueAfterLimit: Boolean? = null,
     /** Whether it writes to other missions and they to it. Null without [MISSION_MESSAGES]. */
     val projectMessages: Boolean? = null,
+    /** The folders of it that were removed since, which are not in those of the [plan]. */
+    val goneFolders: List<GoneFolder> = emptyList(),
 )
 
 /** A state this version does not know is read as [NEXT]. */
@@ -248,11 +255,24 @@ data class MissionPart(
     val state: PartState,
     val note: String,
     val session: String?,
+    /** The other computer that it was started on. [session] is null then. */
+    val on: ThreadElsewhere? = null,
     val pulls: List<Long>,
     val updatedAt: Long,
     /** What its agent is told to do. */
     val detail: String = "",
 )
+
+/** A part of the plan with a local session or none. */
+fun MissionPart(
+    id: String,
+    title: String,
+    state: PartState,
+    note: String,
+    session: String?,
+    pulls: List<Long>,
+    updatedAt: Long,
+) = MissionPart(id, title, state, note, session, null, pulls, updatedAt)
 
 data class MissionDecision(
     val id: String,
@@ -340,6 +360,21 @@ data class ThreadSuggestion(
     val starting: Boolean = false,
     val failed: Boolean = false,
 )
+
+/**
+ * The other computer that a thread runs on. [session] is its session there, or null while nobody
+ * knows whether it began. An [unreachable] computer cannot be reached now, and the thread goes on.
+ */
+data class ThreadElsewhere(
+    val computer: String,
+    val name: String,
+    val session: String?,
+    val unreachable: Boolean = false,
+) {
+    /** Whether the server of the project means the session of this thread by [id]. */
+    fun isSession(id: String) =
+        session != null && AwaySession.ofSender(id) == AwaySession(computer, session)
+}
 
 /** How a thread stands after a press. A state this version does not know is read as `IDLE`. */
 data class StartedThread(val id: String, val state: MissionThreadState)
@@ -451,6 +486,16 @@ private fun readSuggestion(value: JsonElement, path: String): ThreadSuggestion {
     )
 }
 
+private fun readElsewhere(value: JsonElement, path: String): ThreadElsewhere {
+    val f = Fields(readObject(value, path), path)
+    return ThreadElsewhere(
+        f.string("computer"),
+        f.text("name", Limits.MAX_MACHINE_NAME_LENGTH),
+        f.nullable("session") { session, at -> readText(session, at, MAX_AWAY_SESSION_LENGTH) },
+        f.optional("unreachable", ::readBoolean) ?: false,
+    )
+}
+
 private fun Fields.threadState(): MissionThreadState {
     val state = string("state")
     return MissionThreadState.entries.find { it.wire == state } ?: MissionThreadState.IDLE
@@ -495,6 +540,7 @@ internal fun readMissionThread(f: Fields) =
         f.nullable("resolvedBy", ::readString),
         f.count("createdAt"),
         f.optional("suggestion", ::readSuggestion),
+        f.optional("on", ::readElsewhere),
     )
 
 private fun Fields.agent(key: String): MissionAgent {
@@ -510,6 +556,21 @@ private fun Fields.standIn(): Set<StandIn> {
     val words = (json["standIn"] as? JsonArray).orEmpty().map { (it as? JsonPrimitive)?.content }
     return StandIn.entries.filter { it.wire in words }.toSet()
 }
+
+private fun Fields.goneFolders(): List<GoneFolder> =
+    try {
+        optional("goneFolders") { _, _ ->
+                list("goneFolders", max = MissionLimits.FOLDERS) {
+                    GoneFolder(
+                        entity(it.required("id"), it.at("id")),
+                        it.text("name", Limits.MAX_PROJECT_NAME_LENGTH),
+                    )
+                }
+            }
+            .orEmpty()
+    } catch (_: JsonReadException) {
+        emptyList()
+    }
 
 private fun Fields.opening() =
     optional("opening", ::readString)?.let { word ->
@@ -549,8 +610,9 @@ private fun readMission(f: Fields) =
         f.opening(),
         f.missionColor(),
         f.nullable("pausedAt", ::readCount),
-        f.optional("continueAfterLimit") { _, _ -> f.boolean("continueAfterLimit") },
+        (f.json["continueAfterLimit"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull,
         f.optional("projectMessages") { _, _ -> f.boolean("projectMessages") },
+        f.goneFolders(),
     )
 
 private fun readPart(f: Fields): MissionPart {
@@ -561,6 +623,7 @@ private fun readPart(f: Fields): MissionPart {
         PartState.entries.find { it.wire == state } ?: PartState.NEXT,
         f.bounded("note", MissionLimits.NOTE),
         f.nullable("session", ::entity),
+        f.optional("on", ::readElsewhere),
         f.listKept("pullRequests", MissionLimits.PULLS) { it.count("number") },
         f.count("updatedAt"),
         if ("detail" in f.json) f.bounded("detail", MissionLimits.DETAIL) else "",
@@ -768,9 +831,65 @@ object Missions {
             },
         )
 
-    /** Only for a server with [MISSION_NOTICES]. */
-    fun notify(id: String, notices: MissionNotices) =
-        SessionCall(updating, call(id) { put("notify", notices.wire) })
+    /**
+     * Only for a server with [MISSION_NOTICES]. [expected] is the word it had, which only a server
+     * with [MISSION_EDITS] takes, here and below.
+     */
+    fun notify(id: String, notices: MissionNotices, expected: String? = null) =
+        SessionCall(
+            updating,
+            call(id) {
+                put("notify", notices.wire)
+                if (expected != null) putJsonObject("ifUnchanged") { put("notify", expected) }
+            },
+        )
+
+    /**
+     * Sending the current folders again clears [Mission.goneFolders]. The server checks [expected]
+     * against the folders that remain.
+     */
+    fun folders(id: String, folders: List<String>, expected: List<String>? = null) =
+        SessionCall(
+            updating,
+            call(id) {
+                putFolders(folders)
+                if (expected != null) putJsonObject("ifUnchanged") { putFolders(expected) }
+            },
+        )
+
+    /** A first goal may have the very words that the server put there in its place. */
+    fun goal(id: String, goal: String, expected: String? = null) =
+        SessionCall(
+            updating,
+            call(id) {
+                put("goal", goal)
+                if (expected != null) putJsonObject("ifUnchanged") { put("goal", expected) }
+            },
+        )
+
+    fun worker(id: String, next: MissionAgent, expected: MissionAgent? = null) =
+        SessionCall(
+            updating,
+            call(id) {
+                put("worker", next.json())
+                if (expected != null)
+                    putJsonObject("ifUnchanged") { put("worker", expected.json()) }
+            },
+        )
+
+    /**
+     * Sets whether its sessions go on by themselves after a usage limit. Only for a server with
+     * [MISSION_LIMITS].
+     */
+    fun continueAfterLimit(id: String, continues: Boolean, expected: Boolean? = null) =
+        SessionCall(
+            updating,
+            call(id) {
+                put("continueAfterLimit", continues)
+                if (expected != null)
+                    putJsonObject("ifUnchanged") { put("continueAfterLimit", expected) }
+            },
+        )
 
     /**
      * Lets it write to other missions and they to it, or not. It fails with `conflict` when that
@@ -839,13 +958,24 @@ object Missions {
      * Changes only what is not null: the [icon], an emoji or empty for none, and the [color], the
      * word of a [MissionColor] or empty for none. Only a server with [MISSION_LOOKS] takes a color.
      */
-    fun look(id: String, icon: String? = null, color: String? = null) =
+    fun look(
+        id: String,
+        icon: String? = null,
+        color: String? = null,
+        expectedIcon: String? = null,
+        expectedColor: String? = null,
+    ) =
         SessionCall(
             updating,
             call(id) {
                 require(icon != null || color != null)
                 icon?.let { put("icon", it) }
                 color?.let { put("color", it) }
+                if (expectedIcon != null || expectedColor != null)
+                    putJsonObject("ifUnchanged") {
+                        if (icon != null) expectedIcon?.let { put("icon", it) }
+                        if (color != null) expectedColor?.let { put("color", it) }
+                    }
             },
         )
 

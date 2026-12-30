@@ -159,11 +159,28 @@ all with **Add everywhere**. Choose one computer at the top to add what your oth
 counts for all computers. Whether you trust the folder is decided on each computer. When you remove a
 folder, choose from which computers. It leaves Whaleshark, and stays on the disk.
 
-## The page of a folder
+## Arrange your folders
 
-Choose **Pin** in a folder’s menu to put it first wherever you choose a folder, or **Unpin** to put
-it back. Drag pinned folders in the sidebar or press **Alt+Up** or **Alt+Down** on a folder’s name,
-or on your phone choose **Move up** or **Move down** in its menu.
+In **Settings → Folders**, **Folder order** starts on **Automatic**. Pinned folders come first.
+Use **Pin** or **Unpin** in a folder’s menu to change which ones lead the list.
+
+Choose **Manual** to keep the current order, or just move a folder. You can move any folder, even
+one you haven’t pinned.
+
+- On desktop, group the sidebar by folder. Drag a heading over the top or bottom half of another
+  heading. The line shows where the folder and its sessions will go. Drop there, or press **Escape**
+  to cancel. With the folder name focused, **Alt+Up** or **Alt+Down** moves it one place.
+- In **Settings → Folders**, choose **Move up** or **Move down** in the folder’s menu. This works
+  even when the folder has no sessions.
+- On your phone, open **Folders** to choose the order. Open a folder and use **Move up** or
+  **Move down** in its menu. In Manual, the sessions list groups conversations by folder.
+
+Your order follows you across devices that share settings. New folders go at the end. A new
+message or session leaves the folder in place. Moving folders keeps your pins, including their
+order in the new session picker. Switch to **Automatic** to put pins first again. Switch back
+to **Manual** to use your saved order.
+
+## The page of a folder
 
 Each folder has a page with its sessions and **New session here**. To open it, press the name of the
 folder above a session, or choose **Go to folder…** in the command palette.
@@ -172,9 +189,32 @@ Under **New sessions here** you choose how sessions in this folder start: the ag
 permissions, whether they work in a new worktree, and whether agents may use the folder's own
 settings and hooks. Its name, its icon and **Remove folder…** are in the menu at the top.
 
-On several computers, the name, the icon, the agent and model, and the worktree are the same
-everywhere. Permissions and the folder's own settings and hooks stay with each computer. **Add**
-brings the folder to a computer that does not have it yet.
+Use [Title instructions](working-in-a-session.md#choose-how-sessions-are-named) to tell the
+writer how to name sessions in this folder. Leave it blank to use each computer’s instructions.
+
+Computers share the folder's name, icon, agent, model, worktree choice and title instructions.
+Permissions and the folder's own settings and hooks stay with each computer. **Add** brings the
+folder to a computer that does not have it yet.
+
+### Choose a folder icon
+
+Open the menu at the top of the folder page and choose **Change icon…**. The preview beside the
+folder name changes as you try each option.
+
+- In **Symbols**, search by name or keyword, choose a symbol and pick a colour.
+- In **Emoji**, pick a suggestion or type or paste one emoji. Flags and joined emoji work too.
+- In **Initials**, edit the suggested letters and choose a colour. You can use one or two letters
+  or digits.
+- In **Pictures**, choose a picture by its path in the folder, or choose the first letter. If the
+  picture disappears or a device cannot show it, that device shows the grey letter until it can
+  show the picture again. The picture files stay as they are.
+
+Press **Save** to use the icon on the connected computers that keep choices for this folder. If
+one refuses, you can try saving again. When a computer supports only pictures and the letter, the
+picker offers those two choices. **Cancel**, **Escape** or **Back** on the phone discards your edit.
+
+To go back to automatic selection, choose **Use automatic icon** in the folder menu. Each computer
+uses the best picture it finds for that device, or one grey letter if there is none.
 
 ## Start a session
 

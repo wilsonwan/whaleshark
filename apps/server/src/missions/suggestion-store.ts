@@ -14,7 +14,7 @@ import { startMessageSchema } from "./waiting-starts.ts";
 const flag = z.literal(true).optional().catch(undefined);
 const name = z.string().min(1).optional().catch(undefined);
 
-const startSchema = z.object({
+const choices = z.object({
   about: z
     .string()
     .transform((text) => Array.from(text).slice(0, maxSuggestionLineLength).join(""))
@@ -31,12 +31,20 @@ const startSchema = z.object({
   changed: flag,
   /** It is a part that the coordinator only planned, and not a suggestion. */
   planned: flag,
+  /** The coordinator goes on after the first end of it. */
+  wakeMe: flag,
+});
+
+const startSchema = choices.extend({
   /** The coordinator put it into the line, and the chat has its line already. */
   fromCoordinator: flag,
   /** What it begins with, in place of its task in the plan. */
   message: startMessageSchema.optional().catch(undefined),
-  /** The coordinator goes on after the first end of it. */
-  wakeMe: flag,
+  /** Only for a retry on another computer. With preview, the detail came from the task. */
+  awayRetry: z
+    .object({ task: z.string(), start: choices, preview: flag })
+    .optional()
+    .catch(undefined),
 });
 
 /** What is kept of a thread until it starts, beside its task. What is left out stays open. */

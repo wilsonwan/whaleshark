@@ -116,6 +116,21 @@ test("a trailing mark does not replace a written title", async () => {
   h.ended();
 });
 
+test("title instructions go to the isolated thread, away from the message", async () => {
+  const h = await setup();
+  const instructions = "Use uppercase.\nKeep punctuation.";
+  await expect(h.adapter.title!({ ...h.options, instructions })).resolves.toBe(
+    "Task Private question",
+  );
+  expect(h.reports()[3]).toMatchObject({
+    developerInstructions: expect.stringContaining(instructions),
+    ephemeral: true,
+    dynamicTools: [],
+  });
+  expect(h.logs).toEqual([]);
+  h.ended();
+});
+
 test.each(["branchName", "pullRequestText", "cleanUp"] as const)(
   "%s uses the requested model and level for the isolated turn",
   async (operation) => {

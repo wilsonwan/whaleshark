@@ -175,7 +175,8 @@ what there is to say:
 
 - **2 for you**: so many things wait for you. It stays until you answer them.
 - **3 working**: so many threads work or wait for room to start. **working** alone means that only
-  the coordinator does.
+  the coordinator does. **Paused** stands in its place while the project is
+  [paused](#pause-a-project-on-your-phone).
 - **Goal reached**, and the name of the computer when you have several.
 
 **New project** is the button at the lower right.
@@ -193,12 +194,14 @@ The button beside the magnifying glass chooses what the list shows: **All projec
 
 ### Pin, mark and select
 
-Hold a row to select it, and press others to add them. **Archive** and a menu with the rest stand at
-the top: **Pin**, **Mark as unread**, and for one project also **Rename**, **Icon and colour** and
-**Notifications**. The cross ends it. While rows are selected, no row moves.
+Hold a row to select it, and press others to add them. **Archive** and a menu stand at the top.
+The menu has **Pin**, **Mark as unread** and **Pause** or **Resume**. For one project it also has
+**Rename**, **Icon and colour**, **Notifications** and **Settings**. The cross ends the selection.
+While rows are selected, no row moves.
 
 For one project you can also swipe. To the right pins it or takes the pin away. To the left opens
-**Rename** and **Archive**. An archived project has only **Bring back**.
+**Rename** and **Archive**. On an archived project, swipe to **Bring back** or hold the row to open
+its **Settings** and read them.
 
 A pin and the blue dot belong to the chat with the coordinator, so they are the same on all your
 devices. If something does not work, a line above the list names the project and says why.
@@ -235,10 +238,14 @@ A project opens as a chat with its coordinator. You can write to it at any time.
 sessions are one grey line. Press it to read them. On your phone it reads, for example, "3 sessions
 reported · 2 parts merged".
 
-The chat shows what you and the coordinator say, not each step it takes. To see the steps too, turn on
-**Show the steps** in the menu of the chat. The choice is for the chats of all projects on that
-computer or phone. When something did not work and the coordinator did not get it done afterwards, a
-grey sentence says so, such as "A thread could not be started." Press it to see what happened.
+In **Balanced** and **Full**, turn on **Show the steps** in the chat menu to see the coordinator's
+steps. The choice applies to all project chats on that computer or phone. With the switch off, a
+grey sentence tells you about an unresolved problem, such as "A thread could not be started."
+Press it to see what happened.
+
+In **Minimal**, failed steps stay visible with the switch on or off. Press **Show steps** beside
+an answer to inspect just that turn. See
+[how to choose a view](working-in-a-session.md#choose-how-much-work-to-see).
 
 The chat also has a line for each thread that the coordinator starts or writes to. On a computer, the
 line shows how the thread stands now, and a press opens it. See
@@ -393,8 +400,9 @@ your phone, press **Overview** above the chat. That button also shows how many t
 - **Rules**: your rules, and what the coordinator remembers. You can change both, and you can also
   [ask for a changed rule in the chat](#what-you-write-in-the-chat). Threads that work hear of changed
   rules or a changed goal at once if their agent takes messages during a turn, and with their next turn
-  otherwise. On a computer, press the card **Rules** in **Context**, or open the
-  tab with **+**. The goal of a project without an end stands here too.
+  otherwise. On a computer, press the card **Rules** in **Context**, or open the tab with **+**. The
+  goal of a project without an end stands here too. On your phone, they are in the
+  [settings of the project](#the-settings-of-a-project-on-your-phone).
 - **Scheduled**: the [automations](pull-requests-and-automations.md#automations) of the project, such
   as a check of the dependencies each Monday: when each one runs next, and how it went last. An
   automation stands here when a session of the project made it or gets its messages. For work that
@@ -449,8 +457,8 @@ with the room for it.
 To find a thread by its name, press the magnifying glass above the list and type a part of the name. It
 also finds threads that are resolved or archived.
 
-On your phone, the goal and the progress stand at the top of **Rules**. Once the goal is reached,
-**Threads** begins with how that was checked and what could come next.
+On your phone, the goal and the progress stand above the threads. Press the goal to read or change it.
+Once it is reached, how that was checked and what could come next stand there too.
 
 The sessions of a project stand only inside it, not among your own sessions.
 
@@ -585,9 +593,9 @@ automation writes it. If the project had reached its goal, it is at work again.
 In a project without an end, an idle thread in which nothing happens for a week is resolved by itself.
 It then says "This thread was resolved after a week in which nothing happened." It stays open while
 it is pinned, has a draft pull request or a message in its queue, while an automation is on that will
-write into it, or when a pause of the project stopped it. A one-time automation that already ran does
-not keep it open. A message opens it again. The week begins anew when you resume the project, bring it
-back from the archive or take away its end.
+write into it, or when a pause of the project stopped it. So does one whose computer is away. A
+one-time automation that already ran does not keep it open. A message opens it again. The week begins
+anew when you resume the project, bring it back from the archive or take away its end.
 
 In a project with very many threads, the list leaves out those that were finished longest ago. You
 still reach them from the chat and the search.
@@ -641,6 +649,31 @@ To get the session back in your list, choose **Take out of the project** in the 
 You can do this while it works, after it was resolved and while the project is paused. The notice
 offers **Undo** for 8 seconds and **Open** to go to the session. If you are on its page, stay
 there and use the ordinary session menu. To move it to another project, take it out first.
+
+#### A thread on another computer
+
+A thread can run on [another of your computers](hub.md#let-your-computers-work-for-each-other), for
+example to run the tests on a faster one. Name the computer when you ask the coordinator for it. Its
+line in the list then begins with **On Desk**, with the name of that computer. It counts like any other
+thread, and the coordinator hears when it ends or asks something.
+
+- **What it knows there**: the goal, your rules, the beginning of what the coordinator remembers, and its
+  task. It works in the copy of the folder on that computer.
+- **What it does not know there**: the files of the project, the other notes of the coordinator, and work
+  that was not pushed. The coordinator cannot send it files either.
+- **To read it**, type its name in the search while the app is connected to that computer. A press in the
+  project opens no conversation. When it asks you something, the desktop app shows the card in the chat of
+  the project, as for any other thread.
+- **When that computer is away**, the line says **On Desk, which is away**. The work goes on there, and what
+  happened meanwhile arrives once the computer is back.
+- **When as many threads work as you allow**, it does not wait in line. Its task stays in the plan, and the
+  coordinator starts it once there is room.
+- **Pausing or archiving the project** stops it too. If the computer is away then, it is stopped once the
+  computer is back. In a pause, a question or a permission that waits for you there stays. If you answer it
+  on that computer before you press **Resume**, the thread stops after that, and can go on like the others
+  that the pause stopped.
+- **When you end the link** between the two computers, the coordinator hears nothing more of the thread.
+  What was done there stays there.
 
 #### The menu of a thread
 
@@ -722,8 +755,8 @@ its line is darker than the others.
   more** to see all of them.
 - **Above a message**: the message is about these threads. For one thread, the arrow behind the line
   shows what it reported. For several, the line says how many, such as **3 threads**. Press it for a
-  line for each thread, and then the reports. The steps of the coordinator stand there too while
-  **Show the steps** is on.
+  line for each thread, and then the reports. In **Balanced** and **Full**, the coordinator's steps
+  stand there too while **Show the steps** is on.
 - **By itself**: the coordinator said nothing about it. Reports then stand in one line, such as
   "3 threads reported · 2 parts merged".
 
@@ -914,11 +947,11 @@ card first.
 After 8 messages between two projects without a word from you in either chat, the next one is refused
 until you write again.
 
-To stop these messages, turn off **Messages with other projects** under **General** in the settings of
-the project. On your phone, choose **Change the project** and open **Models, limits and rules**. This
-project then sends no messages and gets none.
-Turning it off also forgets what you always allowed: turned on again, the first message asks you
-again. What was shared stays in both projects, even if you turn this off or archive one of them.
+To stop these messages, open the project settings. On your phone, press the name above the chat.
+Under **General**, turn off **Messages with other projects**. This project then sends no messages
+and gets none. Turning it off also forgets what you always allowed. If you turn it back on, the
+first message asks for permission again. What was shared stays in both projects, even if you turn
+this off or archive one of them.
 
 ### Answer in the chat on your phone
 
@@ -940,15 +973,15 @@ the thread.
   permissions, folders and secrets in the thread.
 
 While the computer is away, a card shows what waits, and you can answer when it is back. The cards of
-an archived project take no answers.
+an archived project take no answers, and those of a paused one only after you resume it.
 
 When several sessions wait for you, **Next request** also leads to the threads of your projects.
 
 ### Choose how much it notifies
 
-Open the menu of the project and choose **Notifications**, or that section of its settings. On your phone the menu is in the
-**Overview**, or in the list once you select the project. The choice is saved at once and counts on
-all your devices.
+Open the menu of the project and choose **Notifications**, or that section of its settings. If Android
+does not let the app notify you, the page on your phone says so, and **Allow** leads to where you can
+change that. The choice is saved at once and counts on all your devices.
 
 - **Everything**: also each time a thread ends a turn.
 - **Coordinator and what needs you**: the messages of the coordinator, and whatever waits for you.
@@ -1017,8 +1050,65 @@ While the project is archived, or its computer is away, you can read everything 
 it. Only how much an archived project notifies can still be chosen. A project that you did not open
 since the app started can be read once its computer is back.
 
-On your phone, choose **Usage** in the menu of the project to read the report and open a thread.
-Copying the report is available on a computer. **Change the project** holds the main settings.
+## The settings of a project on your phone
+
+Press the name above the chat or the overview, or choose **Settings** in the menu of the project.
+The settings open over what you were reading. Drag the top down to go back to the same place.
+
+At the top you can change the name, icon and colour, give the project a **Goal**, choose **Has no
+end** or **Pin** it. Below them are the **Rules**, the folders it **Works in**, the **Models**,
+how many sessions can work at once, the coordinator's **Memory** and
+[**Notifications**](#choose-how-much-it-notifies). Turn on **Go on by itself** if sessions that
+hit a usage limit should go on when it is over. At the end you can **Pause this project** or
+**Archive** it.
+
+Each choice is saved at once, on your other devices too. If the computer refuses it, the old value
+comes back and the reason stands below it. **Done** on the keyboard saves the name. So does leaving
+its field. You can still change the settings while the project is paused. While its computer is away
+or the project is archived, you can read the settings you already have. To silence an archived
+project, open the **Overview** menu and choose **Notifications**, then **Nothing**.
+
+Choose **Usage** in the **Overview** menu to read the report. In an active project, press a thread
+name to open it. To copy the report, use a computer.
+
+### The goal, the rules and the memory
+
+Press one of them to read all of it. Press into the text to change it. **Save** and **Discard** then
+stand below it. When you go back or close the settings, your text is saved too. If that is not
+possible, for example because it is too long, you are asked before anything is lost.
+
+When somebody changed the same text meanwhile, yours stays in the field. **Show it** opens the other
+text, and only **Save mine** writes over it.
+
+To take a file out of the memory, open it and choose **Remove** in its menu. **Undo** stands in its
+place until you close the settings. The computer keeps a copy. The first file, the index, stays.
+If the file went away while you were writing, you can copy your words or save the file again.
+
+### Folders
+
+The folder marked **The coordinator works here** stays. The menu of any other has **Remove from the
+project**. Nothing changes on the disk, and **Undo** puts the folder back. Below a folder with a Git
+repository you choose whether new sessions work in the folder or get their own worktree. That choice
+applies to every new session in this folder, including those outside the project.
+
+**Add a folder** offers a folder on the computer or a repository on GitHub. The first time, the page
+says what the threads may do in it before you choose.
+
+If a folder of the project was removed from Whaleshark, it stands here with a warning. **Choose
+another** puts a folder in its place. If there is still a folder to work in, **Leave it out**
+keeps just the remaining folders. The chat says when a folder is gone too.
+
+### Models
+
+Choose **Coordinator** to change its model as you would below its message box. Under **Threads**,
+choose the agent, model and effort for new threads. If open threads with the same agent have a
+different model or effort, the app asks whether to change those too. **Only new threads** leaves
+them as they are. **Open threads too** changes them even while they work. Their first answer on a
+new model uses more of your limit because it reads everything again. **Try again** retries only the
+threads that could not be changed.
+
+In every conversation on your phone, a quiet line such as "Large · High" stands where the model or
+its effort changed.
 
 ## Pause a project
 
@@ -1034,30 +1124,50 @@ once. It does not ask, as nothing is lost. Until you press **Resume**:
   finished work and put a card off for later.
 - You can still read everything, change the settings and archive the project.
 
-After that, up to two lines stand above the message box of the chat:
+After **Resume**, the chat on a computer shows up to two lines above the message box.
 
 - **The pause stopped 2 threads** names those that were cut off in the middle of an answer. Press a
   name to open the thread, or **Let them go on** for all of them. The cross puts the line away on this
   device until the next pause. A thread that was stopped says so in the list until it goes on.
 - **3 reports wait for the coordinator** means that threads ended while it could not hear of it. Press
-  **Go on** to tell it now, or write to it, which takes the reports along. This line also comes when
-  you stopped the coordinator yourself.
+  **Go on** to pass on the reports now. Sending the coordinator a message also passes them on.
+  This line also appears if you stopped the coordinator yourself.
 
-Use the computer to pause a project. On your phone, press **Resume** on a
+If a project is paused, you can also press **Resume** on your phone on a
 [card of suggested threads](#suggested-threads-on-your-phone) or in a suggestion’s task sheet.
+
+### Pause a project on your phone
+
+Choose **Pause** in the menu of the project or **Pause this project** at the end of its settings.
+You can also select several projects in the list and pause them together. **Resume** takes the
+place of the message box in each conversation. You can still read questions and open their threads.
+Your answers, drafts, files and queued messages stay. Dictation and voice conversations end,
+and what the phone heard goes into the message box.
+
+After **Resume**, work that was cut off waits for you. A line above the message box of the chat
+names what stopped. Press **Go on** there for all of it, or press the line and choose **Go on** for
+one session. You can also do that in the thread itself. The cross puts the line away on this phone
+until the next pause. The threads still say **Stopped by the pause**.
+
+The chat shows one line at a time. Next come any reports waiting for the coordinator, including
+when you stopped it yourself. Press **Let it read them** to pass them on. A warning about a folder
+that is gone comes last.
+
+### If an older phone app has no Pause button
+
+Update the phone app to get **Pause** in the project menu.
 
 ## When it is done
 
 When the goal is reached, the coordinator says how it checked that, and may suggest what could come
-next. Press a suggestion to go on with it. You can also save a new goal or turn on **Has no end**
-under **Memory** in the settings of the project, or with **Change the project** on your phone. The
-coordinator starts again without a message from you.
+next. Press a suggestion to go on with it. You can also save a new goal or turn on **Has no end** in
+the settings of the project. The coordinator starts again without a message from you.
 
 To put a project away, choose **Archive the project** in its menu, or **Archive** on your phone. The
 app asks first. Its sessions stop and go with it, an answer in progress is cut off, and the
 automations that they made stop. Nothing is deleted. Under **Projects**, open the archived project
-to read everything in it, such as its rules and memory under **Rules**, which is behind **+** on a
-computer. There, a bar stands in the place of the message box. Press **Bring back** to write, change
-the rules or answer questions again. That also turns on the automations that were on before. Times
-that passed in the meantime are not made up for. On your phone, the bar also stands in the chat of the
-project and in its threads.
+to read everything in it, such as its rules and memory. They are under **Rules**, which is behind
+**+** on a computer, and in the settings on your phone. A bar stands in the place of the message box.
+Press **Bring back** to write, change the rules or answer questions again. That also turns on the
+automations that were on before. Times that passed in the meantime are not made up for. On your phone,
+the bar also stands in the chat of the project and in its threads.

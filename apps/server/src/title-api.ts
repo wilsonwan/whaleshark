@@ -16,7 +16,7 @@ import {
   commitText,
   pullRequest,
   shortTextPrompt,
-  title,
+  titlePrompt,
   withAdded,
 } from "./session-title.ts";
 
@@ -194,19 +194,22 @@ export class TitleService {
     throw failure("The model API returned too many pages.");
   }
 
-  /** `added` is all that is said for a branch name, and stands after what is said for the others. */
+  /** `added` is the person's choice for a title, all the instructions for a branch, or extra rules for Git. */
   writer(operation: Operation, added: string) {
     const saved = this.#saved();
-    const system =
-      baseInstructions +
-      "\n" +
-      withAdded(
-        { title, branchName: "", pullRequestText: pullRequest, commitText, cleanUp }[operation],
-        added,
-      );
+    const instructions =
+      operation === "title"
+        ? titlePrompt(added)
+        : withAdded(
+            { branchName: "", pullRequestText: pullRequest, commitText, cleanUp }[operation],
+            added,
+          );
+    const system = baseInstructions + "\n" + instructions;
     return async (text: string, signal: AbortSignal) => {
       if (!saved || !matches(this.#saved(), saved)) throw failure(missing);
       const key = this.#access.readKey("title-api");
+      if (operation === "title" && key && added.includes(key))
+        throw failure("These instructions cannot go to the title writer.");
       const user = { role: "user", content: shortTextPrompt(text) };
       const anthropic = saved.kind === "anthropic";
       const body = JSON.stringify({

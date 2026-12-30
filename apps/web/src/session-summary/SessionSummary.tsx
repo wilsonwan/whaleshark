@@ -33,6 +33,7 @@ import {
   useAskedDetails,
   useLinkedItems,
   useOrigin,
+  useShowBeside,
   useSource,
   useFromSource,
 } from "../sessions";
@@ -56,7 +57,6 @@ import { Branch } from "./Branch";
 import { Line, LineButton } from "./Line";
 import { latestPlan, type Plan } from "./plan";
 import { openSteps, ToDo } from "./ToDo";
-import { useShowBeside } from "./show-beside";
 
 const name = "Session summary";
 /** How many rows a list on the card shows before it says how many more there are. */

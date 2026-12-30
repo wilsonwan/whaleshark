@@ -5,8 +5,10 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.PAUSED_REFUSAL
 import io.github.wilsonwan.whaleshark.sessions.SessionActions
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
+import io.github.wilsonwan.whaleshark.sessions.TimelineSnapshot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
@@ -182,6 +184,9 @@ internal class ComposerState(
         if (operation == Operation.SEND) machine.drafts.sending(key) else operation in pending
 
     private var error by mutableStateOf<String?>(null)
+    var choiceFailure by mutableStateOf<String?>(null)
+        private set
+
     override var failure: String?
         get() = error ?: held.failure ?: machine.drafts.warnings[key]
         set(value) {
@@ -302,6 +307,10 @@ internal class ComposerState(
     ): Boolean {
         val entry = editing
         if (sending || (entry != null) != (action == SendAction.SAVE)) return false
+        if (machine.missions.pauses.holding(id)?.holds == true) {
+            failure = PAUSED_REFUSAL
+            return false
+        }
         fun ready(row: EntityData.Session) =
             !row.move.blocksWriting &&
                 (entry != null ||
@@ -445,10 +454,56 @@ internal class ComposerState(
     private fun canRetry(row: EntityData.Session) =
         !row.running && row.archivedAt == null && !row.worktreeBlocked && !folderRecovery.blocked
 
-    /** Tells the agent to continue the turn that failed, and leaves the draft alone. */
-    fun carryOn(connection: Connected) {
-        write(connection, Operation.AGAIN, ::canRetry) {
-            send(id, GO_ON_TEXT)
+    private var resumed by mutableStateOf<String?>(null)
+
+    fun resumeEnd(
+        session: EntityData.Session,
+        snapshot: TimelineSnapshot?,
+        directory: DirectorySnapshot = machine.shownDirectory(),
+    ): String? {
+        if (
+            session.state != SessionState.STOPPED ||
+                !canRetry(session) ||
+                folderRecovery.repeat != null ||
+                session.request != null ||
+                session.hold != null ||
+                session.move.blocksWriting ||
+                machine.moving.starting(id) ||
+                directory.project(session.project)?.archived == true ||
+                !draft.empty ||
+                editing != null ||
+                replacing != null ||
+                reserved ||
+                sending ||
+                dictating ||
+                conversation != null ||
+                machine.goingBack(id).busy
+        )
+            return null
+        val project = directory.missionOf(id)?.let { directory.mission(it.mission) }
+        if (project?.pausedAt != null || project?.archivedAt != null) return null
+        return snapshot?.resumableEnd()?.takeUnless { it == resumed }
+    }
+
+    /** Continues a failed turn, or the stopped turn still shown by the Resume button. */
+    fun carryOn(connection: Connected, stopped: String? = null) {
+        fun history() = machine.timeline.value?.takeIf { it.session == id }?.snapshot?.value
+        fun allowed(session: EntityData.Session) =
+            if (stopped == null) canRetry(session) else resumeEnd(session, history()) == stopped
+        val after = history()?.items?.lastOrNull()?.seq ?: 0
+        write(
+            connection,
+            Operation.AGAIN,
+            ::allowed,
+            onSuccess = {
+                if (stopped != null) {
+                    resumed = stopped
+                    machine.unseen.sent(id)
+                    if (shown) sent = Sent(GO_ON_TEXT, after)
+                }
+            },
+        ) {
+            send(id, GO_ON_TEXT, delivery = if (stopped == null) null else Delivery.START)
         }
     }
 
@@ -595,23 +650,33 @@ internal class ComposerState(
         write(connection, Operation.MODE, ::offered) { setMode(id, mode) }
     }
 
-    fun changeModel(connection: Connected, shown: EntityData.Session, choice: ModelChoice) {
-        if (choice == shown.choice) return
+    fun changeModel(
+        connection: Connected,
+        shown: EntityData.Session,
+        choice: ModelChoice,
+        settled: ((SessionResult<Unit>?) -> Unit)? = null,
+    ) {
+        if (choice == shown.choice) {
+            settled?.invoke(SessionResult.Success(Unit))
+            return
+        }
         fun offered(session: EntityData.Session): Boolean {
             if (session.agent != shown.agent || session.choice != shown.choice) return false
             val models = machine.models.offered(connection, session.agent) ?: return false
             return choice.offeredBy(models)
         }
-        write(connection, Operation.MODEL, ::offered, agent = shown.agent) {
-            val kept = shown.fast && choice.model == shown.model
-            setModel(
-                id,
-                choice.model,
-                choice.level,
-                choice.fast.takeIf { it != kept },
-                choice.ultracode.takeIf { it != shown.ultracode },
-            )
-        }
+        val accepted =
+            write(connection, Operation.MODEL, ::offered, agent = shown.agent, settled = settled) {
+                val kept = shown.fast && choice.model == shown.model
+                setModel(
+                    id,
+                    choice.model,
+                    choice.level,
+                    choice.fast.takeIf { it != kept },
+                    choice.ultracode.takeIf { it != shown.ultracode },
+                )
+            }
+        if (!accepted) settled?.invoke(null)
     }
 
     /**
@@ -638,6 +703,40 @@ internal class ComposerState(
             switched = result is SessionResult.Success
             tooOldToSwitch = (result as? SessionResult.Failure)?.code == ErrorCodes.UNKNOWN_METHOD
             if (switched && other != null) setModel(id, other, null) else result
+        }
+    }
+
+    fun restartBlock(session: EntityData.Session, runningAway: Boolean = false): String? {
+        val directory = machine.shownDirectory()
+        val project = directory.missionOf(id)?.let { directory.mission(it.mission) }
+        return when {
+            session.archivedAt != null -> "Unarchive this session first."
+            project?.archivedAt != null -> "Unarchive this project first."
+            project?.pausedAt != null -> "Resume this project first."
+            session.move.blocksWriting || machine.moving.busy(id) -> "Wait for the move to finish."
+            session.request != null || session.state == SessionState.NEEDS_YOU ->
+                "Answer the open request first."
+            session.running || session.hold != null -> "Wait for the agent to finish."
+            session.unconfirmedCommands || session.runningBackground.isNotEmpty() ->
+                "Wait for background work to finish."
+            session.hasRunningSubagents ||
+                runningAway ||
+                directory.subagents(id).any {
+                    it.session.running || it.session.hasRunningSubagents
+                } -> "Wait for subagents to finish."
+            else -> null
+        }
+    }
+
+    fun restartAgent(connection: Connected, accepted: () -> Unit) {
+        write(
+            connection,
+            Operation.AGENT,
+            { RESTART_AGENT in connection.features && restartBlock(it) == null },
+            explain = { if (it.replyLost) it.displayMessage() else it.message },
+            onSuccess = accepted,
+        ) {
+            restartAgent(id)
         }
     }
 
@@ -711,6 +810,7 @@ internal class ComposerState(
         explain: (SessionResult.Failure) -> String = { it.displayMessage() },
         away: Boolean = false,
         onSuccess: () -> Unit = {},
+        settled: ((SessionResult<Unit>?) -> Unit)? = null,
         call: suspend SessionActions.Writes.() -> SessionResult<Unit>,
     ): Boolean {
         fun eligible(): Boolean {
@@ -728,10 +828,17 @@ internal class ComposerState(
             machine.drafts.beginSend(key)
         } else pending += operation
         if (operation == Operation.COMPACT) compactFailure = null
+        val choosing =
+            operation == Operation.MODEL ||
+                operation == Operation.AGENT ||
+                operation == Operation.MODE
+        if (choosing) choiceFailure = null
         failure = null
         machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            var outcome: SessionResult<Unit>? = null
             try {
                 val result = dispatch(connection, ::eligible, call = call)
+                outcome = result
                 if (result is SessionResult.Success) onSuccess()
                 if (result is SessionResult.Success && sent != null) {
                     session()?.let { machine.used(connection, it.agent, it.choice) }
@@ -751,8 +858,12 @@ internal class ComposerState(
                         return@launch
                     }
                     if (inDialog) compactFailure = result.displayMessage()
-                    if (!inDialog || result.replyLost)
-                        failure = if (sent != null) result.sendFailure(sent) else explain(result)
+                    if (!inDialog || result.replyLost) {
+                        val problem =
+                            if (sent != null) result.sendFailure(sent) else explain(result)
+                        failure = problem
+                        if (choosing) choiceFailure = problem
+                    }
                     if (action == SendAction.SAVE && editing != null) {
                         failedEdit = sent
                         machine.queue.refresh(this@ComposerState, connection)
@@ -764,6 +875,7 @@ internal class ComposerState(
             } finally {
                 if (operation == Operation.SEND) machine.drafts.finishSend(key)
                 else pending -= operation
+                settled?.invoke(outcome)
             }
         }
         return true

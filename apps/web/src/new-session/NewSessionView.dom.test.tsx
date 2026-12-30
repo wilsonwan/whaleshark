@@ -300,7 +300,14 @@ describe("the project picker", () => {
     );
   });
 
-  test("pinned folders come first, missing pins are skipped and the rest stay in order", async () => {
+  test("the picker still puts pins first and skips missing pins with a different manual sidebar order", async () => {
+    writeSavedSetting("sidebar.folderOrder", [
+      "project:p4",
+      "project:p1",
+      "project:p3",
+      "project:p2\nshared:folder:beta",
+    ]);
+    writeSavedSetting("sidebar.folderOrderMode", "manual");
     writeSavedSetting("sidebar.pinnedFolders", [
       "project:gone",
       "shared:folder:beta",

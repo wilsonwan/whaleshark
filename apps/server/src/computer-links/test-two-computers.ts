@@ -53,6 +53,8 @@ export function twoComputers({
     /** Whether the desk is of a version that does not tell of pull requests. */
     hidesPulls: false,
     deliverEarly: false,
+    /** Whether the desk is too old to take work. */
+    isOld: false,
     shares: true,
     lampIs: {} as Partial<Described>,
     deskIs: {} as Partial<Described>,
@@ -116,7 +118,7 @@ export function twoComputers({
     question: { tool: string; claim: unknown; input: unknown },
     signal?: AbortSignal,
   ): Promise<PeerAnswer> {
-    if (!link.isOpen) return { lost: "away" };
+    if (!link.isOpen || link.isOld) return { lost: "away" };
     const claim = link.claim ? link.claim(question.claim as Claim) : question.claim;
     const asked = onWire({ ...question, claim });
     link.asked.push(asked);
@@ -148,7 +150,7 @@ export function twoComputers({
                   message: link.isOpen ? undefined : "Desk is away. It tries again by itself.",
                   line: {
                     state: link.isOpen ? "open" : "unreachable",
-                    isOld: false,
+                    isOld: link.isOld,
                     ask: (question, _ms, signal) => ask(question, signal),
                     tellModes: (claims) => {
                       if (link.hearsModes) visitors.modes(lampId, onWire(claims));

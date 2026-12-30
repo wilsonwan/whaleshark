@@ -18,6 +18,7 @@ import {
   type PermissionResult,
   type Query,
   type SDKMessage,
+  type SDKSessionWritesLostMessage,
   type SpawnedProcess,
   type SpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk";
@@ -156,6 +157,19 @@ const backgroundStopMs = 3000;
  */
 const conversationGoneLine = "No conversation found with session ID:";
 const pointGoneText = "No message found with message.uuid of:";
+
+function saveWarning(message: SDKSessionWritesLostMessage): string | undefined {
+  if (!Array.isArray(message.lost)) return;
+  const parts = [];
+  if (message.lost.includes("transcript"))
+    parts.push("Claude Code could not save part of the conversation.");
+  if (message.lost.includes("global_config"))
+    parts.push("Claude Code could not save changes to its settings.");
+  if (!parts.length) return;
+  if (message.error_code === "ENOSPC") parts.push("The disk was full.");
+  if (message.error_code === "EDQUOT") parts.push("The disk quota was used up.");
+  return parts.join(" ");
+}
 
 const maxErrorLength = 2000;
 
@@ -435,11 +449,16 @@ class ClaudeCodeSession implements AdapterSession {
   #closing: Promise<void> | undefined;
   #loopEnded = false;
   #abandoned = false;
-  #conversation: string;
+  /** Undefined from a clear until a message names the conversation that follows. */
+  #conversation: string | undefined;
+  #cleared: string | undefined;
+  /** The reference that the server holds. */
+  #reference: string | undefined;
   #point: string | undefined;
   #referenceReported = false;
   #gone = false;
   #exitReported = false;
+  #exitNotice?: string;
   #finished: Promise<void>;
   #cancelsQueued: boolean | undefined;
   #steersAwaitingInit: (() => void)[] = [];
@@ -500,13 +519,16 @@ class ClaudeCodeSession implements AdapterSession {
     });
     // Claude Code reads CLAUDE_CODE_RESUME_INTERRUPTED_TURN to re-run an interrupted turn by itself.
     const { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: _rerun, ...environment } = open.env;
-    this.#conversation = open.reference ?? randomUUID();
+    const conversation = open.reference ?? randomUUID();
+    this.#conversation = conversation;
+    this.#reference = open.reference;
     const upTo = open.copyOf?.upTo;
     const copiedUpTo = upTo && "after" in upTo ? upTo.after : undefined;
     const level = open.thinkingLevel;
     const only = open.onlyTools && onlyToolsOptions(tools?.preAllowed ?? []);
     const options: Options = {
       ...((open.ultracode || open.fast || only) && {
+        settingsDelivery: "argv",
         settings: {
           ...(only && only.settings),
           ...(open.ultracode && { ultracode: true }),
@@ -522,10 +544,9 @@ class ClaudeCodeSession implements AdapterSession {
       ...(only && only.options),
       ...(tools && token !== undefined && toolOptions(tools.url, token)),
       canUseTool: (toolName, input, callOptions) => this.#ask(toolName, input, callOptions),
-      hooks:
-        only && !tools?.preAllowed.length
-          ? only.options.hooks
-          : { PreToolUse: [{ matcher: "Bash", hooks: [(input) => this.#commandComes(input)] }] },
+      hooks: only
+        ? only.options.hooks
+        : { PreToolUse: [{ matcher: "Bash", hooks: [(input) => this.#commandComes(input)] }] },
       disallowedTools: ["EnterPlanMode", "ExitPlanMode"],
       extraArgs: { "thinking-display": "summarized", ...(only && only.extraArgs) },
       systemPrompt: { type: "preset", preset: "claude_code" },
@@ -533,14 +554,14 @@ class ClaudeCodeSession implements AdapterSession {
       ...(level === null ? {} : { effort: level as EffortLevel }),
       ...(open.reference === undefined
         ? {
-            sessionId: this.#conversation,
+            sessionId: conversation,
             ...(open.copyOf && {
               resume: open.copyOf.reference,
               forkSession: true,
               ...(copiedUpTo && { resumeSessionAt: copiedUpTo }),
             }),
           }
-        : { resume: this.#conversation }),
+        : { resume: conversation }),
       spawnClaudeCodeProcess: (spawn) => this.#spawn(program, environment, spawn),
     };
     this.#query = query({ prompt: this.#input, options });
@@ -902,8 +923,11 @@ class ClaudeCodeSession implements AdapterSession {
     if (this.#open.onlyTools)
       return Promise.resolve({ behavior: "deny", message: "Only reading is possible here." });
     if (
-      preAllowed(this.#preAllowed, toolName, options.mcpServer) ||
-      (letsThrough(this.#mode) && preAllowed(this.#asksPerson, toolName, options.mcpServer))
+      !options.matchedAskRule &&
+      !options.autoModeUnchecked &&
+      !options.defaultToNo &&
+      (preAllowed(this.#preAllowed, toolName, options.mcpServer) ||
+        (letsThrough(this.#mode) && preAllowed(this.#asksPerson, toolName, options.mcpServer)))
     ) {
       return Promise.resolve({ behavior: "allow", updatedInput: input });
     }
@@ -1018,6 +1042,8 @@ class ClaudeCodeSession implements AdapterSession {
   }
 
   #startupFailed(reason: string, text: string): void {
+    if (reason === "resume_target_not_found" && text.startsWith(conversationGoneLine))
+      return this.#conversationGone();
     if (reason !== bypassRootReason || this.#mode !== "full-access") return;
     this.#report({ type: "mode-refused", mode: "full-access", text });
   }
@@ -1086,9 +1112,12 @@ class ClaudeCodeSession implements AdapterSession {
     this.#limits.close();
     this.#endPending();
     this.#input.end();
-    this.#query.close();
     await this.#agent?.close();
+    // Query.close() discards unread SDK messages, including a final session_writes_lost warning.
+    const drainOutput = this.#exit !== undefined;
+    if (!drainOutput) this.#query.close();
     await this.#finished;
+    if (drainOutput) this.#query.close();
     this.#output.flush();
   }
 
@@ -1124,7 +1153,12 @@ class ClaudeCodeSession implements AdapterSession {
   }
 
   #stderrLine(line: string): void {
-    if (this.#gone || !line.startsWith(conversationGoneLine)) return;
+    if (line.startsWith(conversationGoneLine)) this.#conversationGone();
+  }
+
+  #conversationGone(): void {
+    if (this.#gone) return;
+    this.#clearTurn();
     this.#report({ type: "conversation-gone" });
     this.#gone = true;
   }
@@ -1151,6 +1185,11 @@ class ClaudeCodeSession implements AdapterSession {
       let checkTools = this.#preAllowed !== undefined;
       for await (const message of this.#query) {
         if (this.#abandoned || this.#turnEndAtExit !== undefined) break;
+        if (message.type === "system" && message.subtype === "session_writes_lost") {
+          this.#exitNotice = saveWarning(message);
+          continue;
+        }
+        if (this.#closed) continue;
         if (message.type === "system" && message.subtype === "init")
           this.#servers?.check(message.mcp_servers);
         if (checkTools && message.type === "system" && message.subtype === "init") {
@@ -1182,7 +1221,23 @@ class ClaudeCodeSession implements AdapterSession {
 
   /** By its first main-thread stream event or reply, Claude Code has written the user's message to its transcript. */
   #reportTranscript(message: SDKMessage): void {
-    if (message.session_id !== this.#conversation) return;
+    if (message.type === "conversation_reset") {
+      // Its new_conversation_id only repeats its own uuid. The messages that follow carry the id
+      // of the transcript, some of them still that of the old one.
+      this.#cleared = this.#conversation ?? this.#cleared;
+      this.#conversation = undefined;
+      this.#point = undefined;
+      this.#referenceReported = false;
+      return;
+    }
+    if (this.#conversation === undefined && message.session_id !== this.#cleared)
+      this.#conversation = message.session_id;
+    if (this.#conversation === undefined || message.session_id !== this.#conversation) return;
+    if (message.type === "result") {
+      // The output of a clear has no reply, and is in the transcript by its result.
+      if (this.#cleared !== undefined && message.subtype === "success") this.#reportReference();
+      return;
+    }
     if (message.type === "system" && message.subtype === "compact_boundary") {
       if (!this.#open.copyOf || message.compact_metadata?.trigger !== "manual") return;
     } else if (
@@ -1190,10 +1245,7 @@ class ClaudeCodeSession implements AdapterSession {
       message.parent_tool_use_id != null
     )
       return;
-    if (!this.#referenceReported) {
-      this.#referenceReported = true;
-      this.#report({ type: "reference", reference: this.#conversation });
-    }
+    this.#reportReference();
     const uuid = this.#awaitingTranscript;
     if (
       uuid &&
@@ -1203,6 +1255,15 @@ class ClaudeCodeSession implements AdapterSession {
       this.#awaitingTranscript = undefined;
       this.#report({ type: "turn-accepted" });
     }
+  }
+
+  #reportReference(): void {
+    const reference = this.#conversation;
+    if (this.#referenceReported || reference === undefined) return;
+    const replaces = this.#cleared === undefined ? undefined : this.#reference;
+    this.#referenceReported = true;
+    this.#reference = reference;
+    this.#report({ type: "reference", reference, ...(replaces !== undefined && { replaces }) });
   }
 
   /**
@@ -1237,7 +1298,11 @@ class ClaudeCodeSession implements AdapterSession {
     this.#mapping.tasks.close();
     if (this.#turnRunning && this.#turnEndAtExit) this.#report(this.#turnEndAtExit);
     const exit = this.#exit ?? { code: null, signal: null };
-    this.#output.report({ type: "exited", ...exit });
+    this.#output.report({
+      type: "exited",
+      ...exit,
+      ...(this.#exitNotice && { notice: this.#exitNotice }),
+    });
   }
 
   #report(event: AdapterEvent): void {
@@ -1248,14 +1313,13 @@ class ClaudeCodeSession implements AdapterSession {
         this.#open.copyOf?.upTo &&
         event.error.includes(pointGoneText)
       ) {
-        this.#clearTurn();
-        this.#output.report({ type: "conversation-gone" });
-        this.#gone = true;
-        return;
+        return this.#conversationGone();
       }
       this.#reportPoint();
-      const limit = this.#limits.stop();
-      if (event.outcome === "failed" && limit) event = { ...event, limit };
+      if (event.outcome === "failed") {
+        const limit = this.#limits.stop(event.limit !== undefined);
+        if (limit) event = { ...event, limit };
+      }
       this.#clearTurn();
     }
     this.#output.report(event);

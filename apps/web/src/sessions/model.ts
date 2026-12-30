@@ -1,6 +1,7 @@
 import { displayTitle } from "./title";
 import type {
   AgentVariable,
+  FolderMark,
   SavedCommand,
   SessionSearch,
   LinksSummary,
@@ -12,6 +13,7 @@ import type {
   PullRequestSummary,
   SessionHold,
   SessionLine,
+  Terminal,
   WorktreeState,
 } from "@whaleshark/protocol";
 import type { ProjectTrust } from "../permissions";
@@ -52,8 +54,10 @@ export interface Project {
   commands?: SavedCommand[];
   /** How its commits and pull requests are written. Absent while the computer's settings count. */
   gitText?: ProjectGitText;
+  titleInstructions?: string;
   /** The picture chosen as its icon, by its path, or empty for its letter. */
   icon?: string;
+  folderMark?: FolderMark;
 }
 
 export {
@@ -144,6 +148,9 @@ interface SessionFields {
   hold: SessionHold | null;
   /** What its agent runs beside the conversation, and what ended last. Absent while there is none. */
   background?: readonly SessionBackground[];
+  terminals?: readonly Terminal[];
+  hasRunningSubagents?: boolean;
+  unconfirmedCommands?: boolean;
   /** What it does, asks or said last. Absent while there is nothing to say, and from older servers. */
   line?: SessionLine;
   /** The agents that ran it before, the latest first. Absent while there are none. */

@@ -41,6 +41,8 @@ internal interface Dictated {
     val reserved: Boolean
     val sending: Boolean
     val shown: Boolean
+    val canDictate: Boolean
+        get() = !reserved && !sending && draft.attempted == null
 
     /** The voice conversation running in this message box, or null. */
     var conversation: VoiceConversation?
@@ -162,6 +164,14 @@ internal class ComposerDictation(private val machine: MachineSessions) {
     fun stop(owner: Dictated) {
         if (waiting === owner) endWait()
         current(owner)?.recording?.stop()
+    }
+
+    /** Ends with the words in the draft, even if sending was already requested. */
+    fun keepWords(owner: Dictated) {
+        if (wished?.owner === owner) wished = null
+        closeFirstTalk(owner)
+        current(owner)?.send = null
+        stop(owner)
     }
 
     /**
@@ -480,12 +490,8 @@ internal class ComposerDictation(private val machine: MachineSessions) {
         }
     }
 
-    private fun eligible(owner: Dictated, connection: Connected): Boolean {
-        return owner.live(connection) != null &&
-            !owner.reserved &&
-            !owner.sending &&
-            owner.draft.attempted == null
-    }
+    private fun eligible(owner: Dictated, connection: Connected) =
+        owner.live(connection) != null && owner.canDictate
 
     private fun observeConnection(connection: Connected) {
         events?.cancel()

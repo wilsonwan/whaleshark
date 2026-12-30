@@ -14,7 +14,7 @@ const mention = (id: string) => ({ id, session: null, title: id });
 
 type Make = (seq: number, time: number) => TimelineItem;
 const asks: Make = (seq, time) => userItem(seq, "Ask", { turn, time });
-const steers: Make = (seq, time) => userItem(seq, "Also", { time });
+const steers: Make = (seq, time) => userItem(seq, "Also", { time, continuesTurn: true });
 const says =
   (text: string): Make =>
   (seq, time) =>
@@ -309,8 +309,22 @@ const cases: Case[] = [
   },
   {
     name: "an answer that another item ends while the coordinator works again",
+    items: [
+      asks,
+      says("One."),
+      card,
+      asks,
+      lists("A"),
+      (seq, time) => userItem(seq, "Also", { turn, time }),
+    ],
+    rows: ["Ask", "One.", "Ask", "Open: A", "(A)", "Also"],
+    loaded: { isActive: true },
+  },
+  {
+    name: "a card stays visible when steering leaves the update hidden",
     items: [asks, says("One."), card, asks, lists("A"), steers],
     rows: ["Ask", "One.", "Ask", "Open: A", "(A)", "Also"],
+    minimal: ["Ask", "One.", "(A)", "Ask", "Also"],
     loaded: { isActive: true },
   },
   {

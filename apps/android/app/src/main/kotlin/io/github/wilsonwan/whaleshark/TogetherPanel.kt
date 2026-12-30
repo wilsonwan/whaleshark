@@ -16,6 +16,11 @@ import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.theme.LineIcons
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 
 /** Brings a row into sight that joins the requests a card already shows. */
 internal class JoinedRows {
@@ -30,7 +35,12 @@ internal class JoinedRows {
 }
 
 @Composable
-internal fun FilesAsked(files: List<WaitingFile>, answers: TogetherAnswers, joined: JoinedRows) {
+internal fun FilesAsked(
+    files: List<WaitingFile>,
+    answers: TogetherAnswers,
+    joined: JoinedRows,
+    enabled: Boolean,
+) {
     val reasons = files.mapTo(LinkedHashSet()) { it.details.reason }
     if (reasons.size == 1) reasons.single()?.let { Explained(it) }
     Column {
@@ -42,7 +52,7 @@ internal fun FilesAsked(files: List<WaitingFile>, answers: TogetherAnswers, join
                     file.details,
                     index,
                     file.id !in answers.refused,
-                    answers.asking == null,
+                    enabled && answers.asking == null,
                     file.details.reason.takeIf { reasons.size > 1 },
                 ) {
                     answers.refused =
@@ -76,6 +86,9 @@ private fun FileAsked(
         Checkbox(allowed, null, enabled = enabled)
         NamedFile(named)
     }
+    (details.subject as? ApprovalSubject.ToolCall)?.input?.let { input ->
+        if (!namesOnly(input, details.reads)) Wrapped(input)
+    }
     val edit = details.subject as? Tool.Edit
     if (edit != null)
         Column(
@@ -89,6 +102,17 @@ private fun FileAsked(
             ConversationDiff(edit, named = edit.changes.size == 1)
         }
     if (reason != null) Box(Modifier.padding(bottom = 8.dp)) { Explained(reason) }
+}
+
+/** Whether the input of a read says no more than the name of its file. */
+private fun namesOnly(input: String, file: String?): Boolean {
+    val path = buildJsonObject { put("file_path", file) }
+    val resource = buildJsonObject {
+        put("action", "read")
+        putJsonArray("resources") { add(file) }
+    }
+    val withMetadata = JsonObject(resource + ("metadata" to JsonObject(emptyMap())))
+    return listOf(path, resource, withMetadata).any { it.toString() == input }
 }
 
 @Composable
@@ -105,7 +129,7 @@ internal fun FilesAnswer(
     connection: Connected,
     guard: AnswerGuard,
 ) {
-    val enabled = !request.busy
+    val enabled = request.able
     val instead = request.instead.takeIf { SAY_INSTEAD in connection.features }
     val writing = instead?.writing == true
     val reaches = remember(files) { sharedReaches(files.map { it.details }) }

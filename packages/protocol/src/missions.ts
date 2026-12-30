@@ -14,6 +14,7 @@ import {
   modelIdSchema,
   pullRequestSummarySchema,
   thinkingLevelIdSchema,
+  threadPlaceSchema,
 } from "./directory.ts";
 import { fileVersionSchema } from "./files.ts";
 import { boundedText, safeCount } from "./messages.ts";
@@ -284,8 +285,10 @@ export const missionPartSchema = z.object({
   state: z.string().regex(/^[a-z-]{1,32}$/),
   /** How it stands, in a few words of the coordinator. Empty for none. */
   note: freeText(missionLimits.note),
-  /** The session that works on it, or did last. */
+  /** Null before it has started, when its conversation was deleted, or with `on`. */
   session: entityIdSchema.nullable(),
+  /** Present once it was started on another computer of the person. */
+  on: threadPlaceSchema.optional(),
   /** For a working part without a session, whether the server is making one. Older servers omit it. */
   starting: z.boolean().optional().catch(undefined),
   /** Present only when removing a folder deleted this thread's conversation. */

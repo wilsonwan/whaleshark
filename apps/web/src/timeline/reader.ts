@@ -6,6 +6,8 @@ import {
   type ToolCall,
   type UserMessage,
 } from "./model";
+import { beginsTurn, endsTurn } from "./thread-notes";
+import { isWorkItem } from "./work";
 import type { ThreadNote } from "../missions";
 import type { EditCall } from "./EditCards";
 import type { RowMark } from "./marks";
@@ -65,17 +67,45 @@ function divider(before: UserMessage["turn"], after: UserMessage["turn"], names:
   ].join(" · ");
 }
 
-/** The last message of the agent before each message to it. A turn that still runs has none. */
-function closingAnswers(items: readonly TimelineItem[], active: boolean) {
-  const closing = new Set<TimelineItem>();
+export function opensMinimalTurn(item: TimelineItem | undefined) {
+  return beginsTurn(item) || (item?.kind === "user" && !item.continuesTurn);
+}
+
+export function continuesAnswer(before: TimelineItem | undefined, item: TimelineItem) {
+  return (
+    before?.kind === "agent" &&
+    item.kind === "agent" &&
+    before.author === item.author &&
+    before.model === item.model
+  );
+}
+
+function closingAnswers(
+  items: readonly TimelineItem[],
+  mode: Mode,
+  active: boolean,
+  rested: number,
+) {
+  const minimal = mode === "Minimal";
+  const closing = new Map<TimelineItem, "part" | "last">();
   let answer: TimelineItem | undefined;
   for (const item of items) {
+    if (minimal ? opensMinimalTurn(item) || endsTurn(item) : item.kind === "user") {
+      if (answer) closing.set(answer, "last");
+      answer = undefined;
+    }
     if (item.kind === "agent") answer = item;
-    if (item.kind !== "user") continue;
-    if (answer) closing.add(answer);
-    answer = undefined;
+    if (minimal && (item.kind === "tool" || item.kind === "thinking" || item.kind === "user"))
+      answer = undefined;
   }
-  if (answer && !active) closing.add(answer);
+  if (answer && (!active || (minimal && answer.seq <= rested))) closing.set(answer, "last");
+  if (minimal) {
+    for (let index = items.length - 1; index > 0; index--) {
+      const item = items[index]!;
+      const before = items[index - 1]!;
+      if (closing.has(item) && continuesAnswer(before, item)) closing.set(before, "part");
+    }
+  }
   return closing;
 }
 
@@ -88,27 +118,11 @@ export function readerRows(
   rested = -1,
 ) {
   const rows: ReaderRow[] = [];
-  const closing = closingAnswers(items, active);
+  const closing = closingAnswers(items, mode, active, rested);
   let previous: UserMessage["turn"];
   let lastModel: string | null = null;
   let tight = false;
   let edits: EditCall[] = [];
-  let lastAnswer: TimelineItem | undefined;
-  const finalAnswers = new Set<TimelineItem>();
-  for (const item of items) {
-    if (
-      startsTurn(item) ||
-      item.kind === "turn-end" ||
-      item.kind === "agent-switch" ||
-      item.kind === "session-move"
-    ) {
-      if (lastAnswer) finalAnswers.add(lastAnswer);
-      lastAnswer = undefined;
-    }
-    if (item.kind === "agent") lastAnswer = item;
-    if (item.kind === "tool" || item.kind === "thinking") lastAnswer = undefined;
-  }
-  if (lastAnswer && (!active || lastAnswer.seq <= rested)) finalAnswers.add(lastAnswer);
   function finish() {
     if (edits.length) rows.push({ kind: "changes", edits });
     edits = [];
@@ -127,11 +141,11 @@ export function readerRows(
       }
     }
     if (item.kind === "agent") {
-      if (mode === "Minimal" && item.id !== revealed && !finalAnswers.has(item)) continue;
+      if (mode === "Minimal" && item.id !== revealed && !closing.has(item)) continue;
       if (!previous && lastModel && item.model && lastModel !== item.model) label = item.model;
       if (item.model) lastModel = item.model;
     }
-    if (mode === "Minimal" && (item.kind === "thinking" || item.kind === "tool")) continue;
+    if (mode === "Minimal" && isWorkItem(item)) continue;
     if (item.kind === "tool" && (item.tool.kind === "edit" || item.tool.kind === "read")) {
       if (item.tool.kind === "edit" && item.status === "done") edits.push(item as EditCall);
       const last = rows.at(-1);
@@ -156,7 +170,7 @@ export function readerRows(
       item,
       tight: tight && line,
       divider: label,
-      ...(closing.has(item) && { closing: true }),
+      ...(closing.get(item) === "last" && { closing: true }),
     });
     tight = line;
     if (item.kind === "turn-end") finish();

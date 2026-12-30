@@ -19,14 +19,16 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 
-private const val VERSION = 4
+private const val VERSION = 5
 private const val WITHOUT_STARTERS = 1
 private const val WITH_MISSIONS = 3
 private const val WITH_FOLDER_PATHS = 4
 private const val PROJECT = 0
 private const val SESSION = 1
 private const val MISSION = 2
+private const val MARKED_PROJECT = 3
 private const val MAX_LIST_BYTES = 2 * 1024 * 1024
 private const val MAX_WORDS = 200
 private val WRITE_EVERY = 2.minutes
@@ -50,7 +52,16 @@ internal fun DirectorySnapshot.forTheList(): DirectorySnapshot {
             if (folder != null) {
                 val name = folder.name.words()
                 val path = if (names.getValue(name.oneLine()) > 1) hideKeys(folder.path) else ""
-                return@mapNotNull entity.copy(data = EntityData.Project(name, path, null))
+                return@mapNotNull entity.copy(
+                    data =
+                        EntityData.Project(
+                            name,
+                            path,
+                            null,
+                            icon = folder.folderMark?.let { LETTER_ICON },
+                            folderMark = folder.folderMark,
+                        )
+                )
             }
             val of = (entity.data as? EntityData.Session)?.let { ownerOf(entity.id) }
             val led = (of as? MissionOf)?.takeIf { it.part == null && it.session == entity.id }
@@ -208,9 +219,14 @@ private fun DataOutputStream.write(list: DirectorySnapshot) {
         writeBoolean(value != null)
         if (value != null) write(value)
     }
-    val withPaths =
-        list.entities.values.any { (it.data as? EntityData.Project)?.path?.isNotEmpty() == true }
-    writeInt(if (withPaths) VERSION else WITH_MISSIONS)
+    val folders = list.entities.values.asSequence().mapNotNull { it.data as? EntityData.Project }
+    val version =
+        when {
+            folders.any { it.folderMark != null } -> VERSION
+            folders.any { it.path.isNotEmpty() } -> WITH_FOLDER_PATHS
+            else -> WITH_MISSIONS
+        }
+    writeInt(version)
     writeInt(list.entities.size)
     for (entity in list.entities.values) {
         writeUTF(entity.id)
@@ -234,9 +250,11 @@ private fun DataOutputStream.write(list: DirectorySnapshot) {
                 }
                 else -> {
                     val folder = data as EntityData.Project
-                    writeByte(PROJECT)
+                    val mark = folder.folderMark
+                    writeByte(if (mark == null) PROJECT else MARKED_PROJECT)
                     writeUTF(folder.name)
-                    if (withPaths) writeUTF(folder.path)
+                    if (version >= WITH_FOLDER_PATHS) writeUTF(folder.path)
+                    if (mark != null) writeUTF(mark.json().toString())
                     continue
                 }
             }
@@ -286,17 +304,31 @@ private fun <T> DataInputStream.optional(read: () -> T) = if (readBoolean()) rea
 private fun DataInputStream.snapshot(version: Int): DirectorySnapshot {
     val count = readInt()
     require(count in 0..MAX_ENTITIES)
+    val lastKind =
+        when {
+            version < WITH_MISSIONS -> SESSION
+            version <= WITH_FOLDER_PATHS -> MISSION
+            else -> MARKED_PROJECT
+        }
     val entities =
         List(count) {
             val id = readUTF()
             val seq = readLong()
             val kind = readByte().toInt()
-            require(kind in PROJECT..if (version < WITH_MISSIONS) SESSION else MISSION)
+            require(kind in PROJECT..lastKind)
             val data =
-                if (kind == PROJECT) {
+                if (kind == PROJECT || kind == MARKED_PROJECT) {
                     val name = readUTF()
                     val path = if (version >= WITH_FOLDER_PATHS) readUTF() else ""
-                    EntityData.Project(name, path, null)
+                    if (kind == PROJECT) EntityData.Project(name, path, null)
+                    else
+                        EntityData.Project(
+                            name,
+                            path,
+                            null,
+                            icon = LETTER_ICON,
+                            folderMark = readFolderMark(Json.parseToJsonElement(readUTF())),
+                        )
                 } else if (kind == MISSION) mission()
                 else
                     EntityData.Session(

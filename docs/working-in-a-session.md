@@ -11,6 +11,28 @@ When the work moves on, choose **Suggest a new name** beside **Rename** in the s
 The usual writer names the session from the latest messages in one small request, and **Undo**
 puts the old name back.
 
+To use a session in a script, choose **Copy session ID** in its menu. You can also right-click
+its row on the desktop or press and hold the row on your phone. This copies just the ID, even if
+the session is archived or the computer is offline. Keep track of which computer it belongs to.
+
+## Choose how sessions are named
+
+Open **Settings** → **Sessions** → **Titles and branch names**. In **Title instructions**,
+try “Use short German titles without a full stop.” Press Enter for another line. On a computer,
+click outside the field to save. On your phone, tap **Save**. Each field holds up to 2,000
+UTF-8 bytes. If a change fails, you can correct the text and try again.
+
+For a different style in one folder, open **Settings** → **Folders** and select the folder’s
+name. Fill in **Title instructions**. On desktop, you can also edit this field on the folder
+page or choose **Folder settings** from its menu to open the same field in Settings.
+The folder’s instructions replace the computer’s. Clear the folder field to follow the
+computer again. Clear both fields to go back to the usual titles.
+
+The writer uses your instructions for the first message of a new session and when you choose
+**Suggest a new name**. Saving instructions leaves existing titles alone, including names you
+chose yourself. If the session’s agent can only name sessions on its own, choose a title writer
+under **Written by**. Until then, the first words of your message stay as the title.
+
 ## Continue from the command line
 
 On **New session**, choose the computer where you started the conversation. On your phone, tap
@@ -55,6 +77,10 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
 - On the desktop, Return sends the message and Shift+Return always starts a new line. To start a
   new line with Return, choose **Settings** → **Sessions** → **Return key** → **Starts a new line**
   and press Ctrl+Return (Cmd+Return on a Mac) to send.
+- On Android, **Settings → Sessions → Return key** applies to a physical keyboard, including
+  Enter on the number pad. Choose **Send message** (the default) or **Insert new line**.
+  Shift+Return starts a new line. Ctrl+Return or Meta+Return sends, using the same choice as
+  the button while the agent works. Return on the screen keyboard always starts a new line.
 - On the web and desktop, press Ctrl+Shift+Enter, or choose **Send and start another** from the menu
   beside Send, to start the session and write the next message at once. The folder, agent and other
   choices stay for it. A row under the box says what became of each message. One that could not
@@ -149,23 +175,75 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
   reconnect, Whaleshark checks or retries the message. If the server refuses it, your words
   go back in the message box.
 
+## Choose how much work to see
+
+On your phone, open **Settings → Appearance → What to show**. On the desktop or web, open
+**Settings → General → Conversations → What to show**. Each app remembers its own choice.
+You can change it offline. The conversation you have open and earlier messages use it right away.
+
+- **Minimal** keeps your messages, final answers and failed steps in view. You can still answer
+  questions and approve work. On the phone, one line shows how long the agent has been working
+  and its latest update.
+- **Balanced** shows progress updates and groups related steps. This is the default.
+- **Full** shows progress updates, tool calls and reasoning in order. Press a step to inspect
+  its details or output.
+
+In **Minimal**, press **Show steps** beside an answer to see the work for that turn, including
+successful calls and reasoning. If the agent stops without answering, look for **Show steps** at
+the end of the turn.
+
+When the server records that your correction joined a running turn, the steps before and after
+it open together. Older servers, earlier imports and some other sources lack that information.
+**Minimal** then starts a new turn at each of your messages to keep the previous answer visible.
+You may see an extra update and two **Show steps** controls around a correction.
+
+On the phone you can also tap the activity line while the agent works. Close the sheet on the phone
+or press **Hide steps** on the desktop to return to the shorter view.
+
 ## Read a long answer
 
-- The name of a file in an answer is a link when the file is in the folder. Press it to open the file,
-  at the line when the answer says one. A name that several files share stays plain, unless the answer
-  also writes the path of one of them.
+- The name of a file in an answer is a link when the file is in the folder. A name that several
+  files share stays plain unless the answer also gives the path of one of them.
+  On the desktop and web, click the link or press **Enter** or **Space** to read the file in a dialog
+  over the conversation. If the link names a line, the dialog highlights it. Press **Escape** or
+  **Close** to return to the link, keeping your place in **Changes** or **Files**.
+  Inside an HTML page the usual scrolling keys work, but **Escape** does not. Press **Tab** until you
+  reach **Close file**, or click **Close**.
+  Choose **Open in Files** to keep reading at the linked line in the side pane. Folder links open
+  there directly. To open files there by default, go to **Settings → General → Conversations**
+  and change **Open file links in** from **Dialog** to **Side pane**. This choice stays on this device.
 - If the desktop app cannot open a web or email link, choose **Copy address** to paste it into
   another app.
 - **Your message** takes you back to what you asked, when it has scrolled away.
   **Jump to latest** takes you to the end, and so does sending a message. If you’re reading older
   messages, new replies stay unread until you reach the end.
+- On Android, turn on **Settings → Sessions → Open at my last message** to start with the
+  last message you sent at the top and the answer below it. This takes effect the next time
+  you open a session on this phone. A search result, a link or a saved reading position takes
+  you straight there. If the phone can’t find your message, it shows the latest reply.
+- Choose **Your messages** in the open session’s menu to find something you wrote. The newest
+  20 come first, even if you’re reading an earlier part of the conversation. Choose **Show earlier
+  messages** for another 20. Pick a message to go to it. On your phone, **Back** closes the list
+  and keeps your place.
 - On the desktop, answers and Markdown files show formulas like `\(x^2\)` or `$x^2$` in a line
   and `\[x^2\]` or `$$x^2$$` on their own. **Copy** keeps the formula as the agent wrote it.
 - Under the last part of an answer you find **Copy**. On the desktop, point at that part to see it.
 - Press **Copy table** to paste a table into a spreadsheet or a document, or as Markdown into a text
   box. On the phone, hold a word in the table and choose **Copy table** for Markdown.
 
-When the agent has finished, choose **Start the agent anew** in the session menu to start fresh
+## Restart the agent
+
+After installing a skill, choose **Restart agent** in the open session’s menu. On the desktop
+you can also press **Ctrl+K** and search for **Restart agent**. Wait for confirmation, then send
+your next message. The agent reads its settings again and continues the same conversation.
+Your draft and queued messages stay in place.
+
+You need a connection to the computer that runs the session. Answer open requests and wait for
+the agent, its subagents on any computer, background work and moves to finish. If the session
+or its project is archived, bring it back first. If the agent cannot resume the conversation,
+the server leaves it open and you can keep talking to it. Older servers leave this choice out.
+
+Choose **Start the agent anew** in the session menu to start fresh
 with the next message, including one in the queue. Earlier messages stay above a line, and the
 agent gets a summary only if you choose **Give it a summary**.
 
@@ -318,6 +396,14 @@ Here is what Send does by default.
 | Correct it now                     | **Send now** | **Send now**                               |
 | Send a message when it is finished | Alt+Enter    | Hold **Send now**, then **Send when done** |
 | Stop it                            | **Stop**     | **Stop**                                   |
+
+After **Stop**, leave the message box empty and press the play button **Resume** to send
+“Continue where you stopped.” in the same session. Waiting messages keep their order. To give
+different instructions, write them in the box. Clear the box to bring **Resume** back.
+
+If a restart interrupted the agent, look for **Interrupted** and the explanation in the
+conversation. If the agent has already started again, there’s nothing to press. Otherwise,
+**Resume** is available once you’re connected. A paused project has its own controls.
 
 In **Settings → Sessions → Messages while the agent works**, choose **Wait for the end** or
 **Tell it at once** for Send and its keyboard shortcut. For the other choice, press Alt+Enter or
@@ -674,8 +760,40 @@ or an address on the session’s computer such as `localhost:5173/admin`. Leave 
   **Open page** shows it in the session’s **Browser**, and **Back** returns to the terminal. The phone
   cannot show pages with `https`, but it keeps such an address when you edit something else.
 
-Whaleshark waits for a program that works in the session’s folder. It cannot see a server
-elsewhere, such as one in a container. For that, press **Open anyway** once the server is up.
+Whaleshark waits for a server it can find in the session. For a page it cannot find, such as one
+in a container, press **Open anyway** once the server is up.
+
+## Find a running page or terminal
+
+Open the activity list above the message box on the desktop or phone. Choose a terminal by name
+to return to it. **Ready** means the shell is open, **Running** shows a command at work and
+**Ended** means the terminal has finished. On Linux the list follows the program in front of the
+shell. The phone also shows this below the terminal title. On the desktop a small terminal symbol
+on the session row lights up while a command runs.
+
+**Servers** shows addresses such as `localhost:4321`. The same choices appear in an empty
+**Browser**. Press the address to open the page. The list refreshes while it is open, even after
+the agent finishes its reply. The line below each address names the terminal or the agent and
+the program when known. **In the session folder** means a program works there but Whaleshark
+cannot tell who started it. You can open its page.
+
+On the desktop, choosing a terminal or page from a project chat or thread opens it in that
+session. **Back** returns to the project.
+
+To stop a server, point at its row or use Tab to reach the red square on the desktop. On the
+phone, tap **Stop** beside the address. One press asks the program to quit. Its other pages may
+disappear too. The terminal stays open with its output. If the program stays running, you can
+try again. Only a server that Whaleshark can identify and you can control has this button.
+If a program replaced the shell with `exec`, you can open its page, but stopping it would end
+the terminal, so there is no Stop button. An agent command has its own Stop button.
+
+In the computer’s settings, **Find local servers** looks for programs serving pages on that
+computer. Turn it off to clear the list and stop looking. Programs and open pages keep running,
+and you can still type an address. **Allow port forwarding** controls opening a page through the
+connection. Turn forwarding off and you can still find and stop servers.
+
+Finding and stopping servers requires a Linux host. On native macOS and Windows, enter the
+address yourself. An older server can still list ports and offer its usual agent command controls.
 
 ## Open a link in the terminal
 
@@ -726,8 +844,8 @@ press Escape to go back to the page.
 When the agent builds a web page, you can look at it on the phone while its program runs on the
 computer.
 
-1. In the menu of the session, choose **Browser**. It lists the ports of the programs that the session
-   started. Press one, or type an address such as `localhost:5173`.
+1. In the menu of the session, choose **Browser**. Press a listed address, or type one such as
+   `localhost:5173`.
 2. The buttons below the page go back, go forward, load it again and show it as wide as on a desktop.
 3. If something is wrong, press the camera. A picture of the page goes into the message box, and you
    write what to change.
@@ -953,6 +1071,42 @@ session.
 A worktree does not hold files that Git ignores, such as installed packages. In **Settings**, then
 **Folders**, you can name ignored files to copy.
 
+### Run a command in each new worktree
+
+In the folder’s settings on the desktop or phone, open **Commands**. Add or edit a command,
+read the whole line and turn on **Run when creating a worktree**. Choose **Save**. The command
+now has a **Setup** mark. Only one command per folder can have it. If you choose another,
+the editor names the command it will replace before you save.
+
+For example, you can run `npm install` to install packages. The command runs on the computer
+that holds the folder, after the files you chose have been copied. If your folder is part of a
+larger repository, the command runs in that same part of the new worktree. It runs once, even
+when a schedule starts the session. An agent that creates a worktree needs full access for
+setup to run. A saved page stays closed.
+
+**The agent can start before setup finishes.** Below your first message, **Preparing worktree**
+shows the steps, their times and the latest output. A dash marks a skipped step. Choose
+**Details** for the branch, base, working folder and exact command, or **Open terminal** for
+more output. You can keep writing or close the app. When setup succeeds and the agent has
+started, the card goes away. The terminal stays in the session until its place is needed: when
+a computer or session has no room for another terminal, the oldest finished setup terminal that
+nobody has open is closed. The card then says that the setup output is no longer kept.
+Cleaning up worktrees can offer one whose setup has finished, but not while a program that setup
+started still runs there.
+
+If setup fails, the worktree and your first message stay in place. Open **Details** to see what
+happened. On the desktop, choose **Edit commands** to correct the line. Changing the line
+turns the switch off, so read it and turn the switch back on before saving. **Retry** runs the
+currently approved command in the same worktree. If the terminal was lost, check what finished
+before retrying.
+
+On the desktop, **Cancel** stops setup. A service the command deliberately moved to the
+background may still be running. Check for it before choosing **Retry** so you don’t start a
+second copy. Neither action restarts the agent.
+
+To stop automatic setup for future worktrees, edit the marked command, turn the switch off
+and save. You can still run the command yourself from the terminal menu.
+
 ## Keep order
 
 On the desktop, Ctrl+K opens search by default. You can find a session, a project and its threads,
@@ -1028,12 +1182,50 @@ If the session has a worktree, the question shows its branch and folder. **Also 
 is there if nothing in it is changed and no other session uses it. A branch with commits that are
 nowhere else stays.
 
-When you act on several sessions, the sidebar shows which ones failed and why. It counts skipped
-sessions separately. If you choose **Mark as read**, replies that arrive after you press it stay
-unread. **Undo** reverses only the changes that succeeded and leaves newer pins and snoozes alone.
-
 In **Settings**, then **Sessions**, you can have the computer archive a session at once, a day or a
 week after all its pull requests have merged and work has stopped. This is off at first and leaves
 alone pinned sessions, sessions of a project and sessions you bring back and write in again.
 If you choose **Unarchive** after a merge, the session stays visible until another pull request
 merges, even if you only read it.
+
+### Act on several sessions at once
+
+On the desktop, point to the first row and hold down **Archive**, **Unarchive** in Archived or
+**Wake now** in Snoozed. Drag up or down in the same list. The action appears on each row it will
+affect. Drag back to shorten the range, then release to apply it. Escape cancels the drag. A click
+acts on one row. The conversation you have open stays open.
+
+To pick rows that are apart, Ctrl-click each one. Shift-click to select the range from the last
+row you picked. With the keyboard,
+press Ctrl+Space or Ctrl+Enter to add or remove the focused row, Shift+Up or Shift+Down to extend
+the range, and Ctrl+A to select the current list. Use Command in place of Ctrl on a Mac. Choose
+an action in the selection bar or open **More** for the full menu. Escape clears the selection.
+
+On Android, press and hold a row on Home and choose **Select**, or tap **Select sessions** at
+the top. Tap anywhere on a row to check or uncheck it. This keeps unread sessions unread and
+turns off swipes. **Select all** includes rows off screen, but leaves out closed groups, filtered
+rows and pages you haven't loaded. Use **Archive** or **Snooze** at the bottom. **More** has
+**Pin**, **Unpin**, **Mark as unread** and, when they apply, **Wake now** and **Unarchive**.
+You can also select rows in Archived sessions. Back closes a menu or picker first. Back from the
+list or **Close** clears your selection.
+
+When an action applies to only some of the rows, its number tells you how many. Pick one snooze
+time for all of them. **Until I wake it** appears when every computer involved supports it.
+Cancelling the picker or the archive question keeps your selection. Once you act, the list counts
+successes and skips separately and names any sessions that failed, with the reason. On the desktop,
+**Mark as read** leaves replies that arrived after you pressed it unread.
+
+Choose **Undo** within eight seconds to reverse the successful changes together, even across
+computers. Android allows longer if your accessibility settings ask for it. On the desktop you
+can also press Ctrl+Z or Command+Z with the focus in the list. Read and unread marks have no Undo.
+
+Archiving a parent takes its unarchived subagents with it. Undo brings the group back with its
+pins and any snoozes that haven't expired. It leaves separately archived subagents alone. It cannot bring
+back pull request watches. Undo after **Unarchive** includes subagents that came back with their
+parent, even from other archive pages. It can skip a parent if it cannot tell whether archiving
+it would also put away a subagent you restored separately.
+
+Undo after **Wake now** restores each previous snooze that still
+applies, including one without a timer. Older servers may place a restored pin at the top. If a
+computer disconnects, a snooze changes or a new subagent would be archived, Undo can skip that
+session and tell you what it couldn't restore.

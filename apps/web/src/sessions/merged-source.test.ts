@@ -129,6 +129,16 @@ test("whole ids allow opaque suffixes, reject malformed and mixed targets and ne
   expect(b).toHaveBeenLastCalledWith([]);
 });
 
+test("only the owner restarts its agent, even with the same session ID elsewhere", async () => {
+  const { source, parts } = await mock();
+  const localRestart = vi.spyOn(parts[0]!, "restartAgent");
+  const remoteRestart = vi.spyOn(parts[1]!, "restartAgent");
+  expect(await source.forMachine("local").restartAgent(key)).toEqual(failed(missingMachine));
+  expect(await source.forMachine(forgeId).restartAgent(key)).toEqual(ok(undefined));
+  expect(remoteRestart).toHaveBeenCalledExactlyOnceWith(raw);
+  expect(localRestart).not.toHaveBeenCalled();
+});
+
 test("manual snooze and wake affect only the computer that owns the row", async () => {
   const { source, parts } = await mock();
   const owner = source.forMachine(forgeId);
@@ -158,10 +168,15 @@ test("all session and project calls strip only the owning prefix", async () => {
     markUnread: [],
     markSeen: [],
     switchAgent: ["another"],
+    restartAgent: [],
     listCommands: [],
     listBases: [],
     setWorktreeSettings: [{}],
     worktreeDetails: [],
+    worktreeSetup: [],
+    retryWorktreeSetup: ["attempt"],
+    cancelWorktreeSetup: ["attempt"],
+    readTerminal: ["terminal"],
     checkWorktree: [],
     removeWorktree: ["snapshot", true],
     send: ["hello", "queue", ["file"]],

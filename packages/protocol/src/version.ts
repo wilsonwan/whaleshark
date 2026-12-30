@@ -1,4 +1,5 @@
 import { gitTextRulesFeature } from "./git-text.ts";
+import { sessionTitleInstructionsFeature } from "./title-instructions.ts";
 import { hubDevicesFeature } from "./hub-devices.ts";
 import { phoneSignOutFeature } from "./phones.ts";
 import { moveSettingsFeature, moveHistoryFeature, sessionMoveFeature } from "./session-move.ts";
@@ -43,7 +44,7 @@ import {
   missionUsageFeature,
 } from "./missions.ts";
 import { faviconFeature, imageReadFeature } from "./images.ts";
-import { sessionPortsFeature } from "./ports.ts";
+import { sessionPortsFeature, sessionServersFeature } from "./ports.ts";
 import type { Hello } from "./messages.ts";
 import { scheduleDeliveryFeature } from "./schedules.ts";
 import { skillsFeature, skillTextFeature } from "./commands.ts";
@@ -76,6 +77,7 @@ import {
 import { diagnosticsFeature } from "./diagnostics.ts";
 import { recordFeature } from "./record.ts";
 import { recordReceiverFeature } from "./record-receiver.ts";
+import { folderCustomIconsFeature } from "./folder-marks.ts";
 import { commandPagesFeature, folderCommandsFeature } from "./folder-commands.ts";
 import { folderArchiveFeature, projectRemovalCountFeature } from "./projects.ts";
 import { projectChoicesFeature } from "./project-choices.ts";
@@ -84,13 +86,14 @@ import {
   projectRelocationFeature,
   sessionFolderRecoveryFeature,
 } from "./project-places.ts";
-import { sharedProjectsFeature, folderPinsFeature } from "./shared-projects.ts";
+import { sharedProjectsFeature, folderPinsFeature, folderOrderFeature } from "./shared-projects.ts";
 import {
   deleteSessionFeature,
   privateFilesFeature,
   deleteSessionWorktreeFeature,
   keepRunsFeature,
   startAnewFeature,
+  restartAgentFeature,
   checkedSessionActionsFeature,
   checkedReadsFeature,
   restorePinFeature,
@@ -107,6 +110,7 @@ import { speechRecommendationFeature } from "./speech-recommendation.ts";
  * change that cannot be made by growth alone.
  */
 export const protocolMajor = 1;
+export const worktreeSetupFeature = "worktree-setup";
 export const agentUpdatesFeature = "agent-updates";
 export const acpDetailsFeature = "acp-details";
 export const customAcpFeature = "custom-acp";
@@ -236,6 +240,7 @@ export const supportedFeatures: readonly string[] = [
   hubMcpMovesFeature,
   hubDevicesFeature,
   computerLinksFeature,
+  sessionServersFeature,
   recordFeature,
   diagnosticsFeature,
   recordReceiverFeature,
@@ -258,6 +263,7 @@ export const supportedFeatures: readonly string[] = [
   quickRepliesFeature,
   replaceSideChatFeature,
   sideChatKeysFeature,
+  terminalReadFeature,
   queueEditsFeature,
   queueRevisionsFeature,
   queueActionRevisionsFeature,
@@ -297,10 +303,13 @@ export const supportedFeatures: readonly string[] = [
   skillsFeature,
   skillTextFeature,
   projectChoicesFeature,
+  folderCustomIconsFeature,
   projectRemovalCountFeature,
   folderCommandsFeature,
   commandPagesFeature,
+  worktreeSetupFeature,
   folderPinsFeature,
+  folderOrderFeature,
   folderArchiveFeature,
   goingBackFeature,
   guardedEditsFeature,
@@ -341,6 +350,7 @@ export const supportedFeatures: readonly string[] = [
   mcpEditsFeature,
   mcpCommandStartupFeature,
   startAnewFeature,
+  restartAgentFeature,
   computerUseFeature,
   agentUpdatesFeature,
   customAcpFeature,
@@ -352,6 +362,7 @@ export const supportedFeatures: readonly string[] = [
   usageChoiceFeature,
   scheduleDeliveryFeature,
   gitTextRulesFeature,
+  sessionTitleInstructionsFeature,
   browserOpenFeature,
 ];
 
@@ -422,6 +433,7 @@ export const androidAppName = "whaleshark-android";
  * `image-read`: it gives images of messages, files and changes with `images.read`.
  * `session-ports`: it lists the ports of a session's programs with `ports.list`, and a stream reaches
  * programs that listen on `::1` only.
+ * `session-servers`: it identifies session listeners and takes `ports.stop` for verified ones.
  * `record`: it takes what an app measured with `record.add`, and gives its record with
  * `record.export`.
  * `diagnostics`: it says what was slow or failed with `record.report`.
@@ -501,15 +513,19 @@ export const androidAppName = "whaleshark-android";
  * `skill-text`: it offers local skill instructions as editable text with `skills.read`.
  * `folder-commands`: saves commands with `projects.setChoices` and runs one with `terminals.create`.
  * `command-pages`: a saved command has the address of its page in `page`.
+ * `worktree-setup`: a folder can run one approved command in a new worktree and track its attempts.
  * `project-choices`: a project keeps the agent, model and permission mode of its new sessions and its
  * icon, with `projects.setChoices` and `projects.icons`.
+ * `folder-custom-icons`: a folder can have a coloured symbol, an emoji or initials in `folderMark`.
  * `project-removal-count`: `projects.remove` checks the confirmed session count.
  * `folder-archive`: `projects.setArchived` changes the live folder’s `archived` flag.
+ * `folder-order`: shared manual folder positions and the choice of ordering.
  * `folder-pins`: the order of pinned folders follows the person in `sidebar.pinnedFolders`.
  * `going-back`: it answers `sessions.points`, `sessions.goBack`, `sessions.undoGoBack` and
  * `sessions.copy`, and `sessions.send` takes `replaces`.
  * `guarded-edits`: `sessions.send` checks `replaceThrough` before replacing a message.
  * `start-anew`: `sessions.switchAgent` takes `giveSummary` to start the same agent anew.
+ * `restart-agent`: `sessions.restartAgent` closes the idle agent and keeps its conversation.
  * `session-move-settings`: it can negotiate Fast mode and Ultracode on moves.
  * `session-move-history`: it can compare Git histories for a manually selected project.
  * `session-move`: it can send and receive sessions over a computer link.
@@ -567,6 +583,8 @@ export const androidAppName = "whaleshark-android";
  * `git-text-rules`: commits and pull requests are written as the person says, with the settings
  * `gitTextStyle`, `gitTextRules`, `pullRequestTemplate` and `dropAgentCredit`, and with `gitText` in
  * `projects.setChoices` for one project.
+ * `session-title-instructions`: `titleInstructions` in `settings.update` and `projects.setChoices`
+ * guides automatic and requested session titles. A nonblank folder value replaces the computer's.
  * `browserPreview`: the desktop can share a page at a chosen size and colour scheme.
  * `browserFilm`: with `browserActions` also in use, it may ask the client to film the browser that is
  * shared for use, with the client method `browser.film`.
@@ -652,6 +670,7 @@ export const serverFeatures: readonly string[] = [
   hubReachFeature,
   imageReadFeature,
   sessionPortsFeature,
+  sessionServersFeature,
   recordFeature,
   diagnosticsFeature,
   queueEditsFeature,
@@ -711,10 +730,13 @@ export const serverFeatures: readonly string[] = [
   skillsFeature,
   skillTextFeature,
   projectChoicesFeature,
+  folderCustomIconsFeature,
   projectRemovalCountFeature,
   folderCommandsFeature,
   commandPagesFeature,
+  worktreeSetupFeature,
   folderPinsFeature,
+  folderOrderFeature,
   folderArchiveFeature,
   goingBackFeature,
   guardedEditsFeature,
@@ -755,6 +777,7 @@ export const serverFeatures: readonly string[] = [
   mcpEditsFeature,
   mcpCommandStartupFeature,
   startAnewFeature,
+  restartAgentFeature,
   computerUseFeature,
   agentUpdatesFeature,
   archiveAfterMergeFeature,
@@ -763,6 +786,7 @@ export const serverFeatures: readonly string[] = [
   usageChoiceFeature,
   scheduleDeliveryFeature,
   gitTextRulesFeature,
+  sessionTitleInstructionsFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

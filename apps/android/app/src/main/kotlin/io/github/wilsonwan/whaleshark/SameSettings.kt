@@ -216,6 +216,7 @@ private val FollowedSetting.words
             FollowedSetting.BRANCH_PREFIX -> "fixed word of branch names"
             FollowedSetting.BRANCH_NAMING -> "branch names"
             FollowedSetting.BRANCH_INSTRUCTIONS -> "rules for branch names"
+            FollowedSetting.TITLE_INSTRUCTIONS -> "instructions for session titles"
             FollowedSetting.GIT_TEXT_STYLE -> "style of commits and pull requests"
             FollowedSetting.GIT_TEXT_RULES -> "rules for commits and pull requests"
             FollowedSetting.PULL_REQUEST_TEMPLATE -> "using a pull request template"

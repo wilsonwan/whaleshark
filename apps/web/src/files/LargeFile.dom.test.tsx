@@ -4,7 +4,8 @@ import { errorCode } from "@whaleshark/protocol";
 import { failed, ok, type Outcome } from "../sessions";
 import { openSession, showGitTab } from "../test/git";
 import { connectedState } from "../test/server";
-import { session } from "../test/sessions";
+import { project, session } from "../test/sessions";
+import { agentItem } from "../test/timeline";
 import {
   click,
   deferred,
@@ -12,6 +13,7 @@ import {
   focusWindow,
   item,
   page,
+  setup,
   shortcut,
   start,
   type,
@@ -51,6 +53,149 @@ const numbered = (from: number, to: number) => {
 /** The beginning of a log that says it is 44 MB. */
 const beginning = page(numbered(1, 100), { next: limit, size });
 type Reply = Outcome<FilesReadResult>;
+
+test("a line link pages to the same marked source line in the dialog and in Files", async () => {
+  const first = numbered(1, 60);
+  const rest = numbered(61, 240);
+  const bytes = first.length + rest.length;
+  const { source, user, files } = setup(
+    { "notes.md": { text: "" } },
+    {
+      read: async (_session, _path, offset) =>
+        ok(
+          offset === 0
+            ? page(first, { next: first.length, size: bytes })
+            : page(rest, { start: offset, size: bytes }),
+        ),
+    },
+  );
+  await openSession("s1");
+  await act(async () => source.write("s1", agentItem(1, "See notes.md:135.")));
+  await user.click(await screen.findByRole("button", { name: "notes.md:135" }));
+  const expectPosition = () => {
+    const current = viewer("notes.md").querySelector('[aria-current="location"]');
+    expect(current).toBe(line(135));
+    expect(current?.textContent).toBe("row 135");
+    const top = (135 - 1) * 20;
+    expect(box().scrollTop).toBeGreaterThan(top - 400);
+    expect(box().scrollTop).toBeLessThanOrEqual(top);
+  };
+  const dialog = await screen.findByRole("dialog", { name: /notes\.md/ });
+  expectPosition();
+  await scroll(200);
+  await user.click(within(dialog).getByRole("button", { name: "Open in Files" }));
+  await waitFor(() => expect(document.activeElement).toBe(viewer("notes.md")));
+  expectPosition();
+  expect(files.read.mock.calls.map(([, , offset]) => offset)).toEqual([
+    0,
+    first.length,
+    0,
+    first.length,
+  ]);
+});
+
+test("closing a waiting dialog lets the next file open before the old read ends", async () => {
+  const { source, user, files } = setup({
+    "old.txt": { text: "" },
+    "new.txt": { text: "current" },
+  });
+  const late = deferred<Reply>();
+  files.read.mockReturnValueOnce(late.promise);
+  await openSession("s1");
+  await act(async () => source.write("s1", agentItem(1, "Read old.txt and new.txt.")));
+  await user.click(await screen.findByRole("button", { name: "old.txt" }));
+  const dialog = await screen.findByRole("dialog", { name: /old\.txt/ });
+  expect(within(dialog).getByLabelText("Loading")).toBeTruthy();
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("button", { name: "new.txt" }));
+  expect(viewer("new.txt").textContent).toContain("current");
+  await act(async () => late.resolve(ok(page("stale", { next: 5, size: 8 }))));
+  expect(viewer("new.txt").textContent).toContain("current");
+  expect(screen.queryByText("stale")).toBeNull();
+  expect(files.read).toHaveBeenCalledTimes(2);
+});
+
+test.each(["session", "computer", "worktree", "session folder"])(
+  "changing the %s discards the dialog and its unfinished read",
+  async (change) => {
+    const { source, user, files } = setup({ "log.txt": { text: "new" } });
+    const connection = vi.spyOn(source, "getConnection");
+    source.subscribeConnection = source.subscribe;
+    const late = deferred<Reply>();
+    files.read.mockReturnValueOnce(late.promise);
+    await openSession("s1");
+    await act(async () => source.write("s1", agentItem(1, "See log.txt:2.")));
+    await user.click(await screen.findByRole("button", { name: "log.txt:2" }));
+    const dialog = screen.getByRole("dialog", { name: /log\.txt/ });
+    expect(within(dialog).getByLabelText("Loading")).toBeTruthy();
+    if (change === "session") {
+      await openSession("s2");
+    } else if (change === "session folder") {
+      await act(async () => source.put({ projects: [project("p1", "p1", "/another/checkout")] }));
+    } else {
+      if (change === "computer") {
+        connection.mockReturnValue({
+          source: "server",
+          state: connectedState(0, "0.0.0", [], "other"),
+          machine: "other",
+          live: true,
+          tooOld: false,
+        });
+      }
+      const worktree = change === "worktree" ? { branch: "topic", state: "ready" as const } : null;
+      await act(async () => source.put({ sessions: [session("s1", { worktree }), session("s2")] }));
+    }
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await act(async () => late.resolve(ok(page("old\n", { next: 4, size: 8 }))));
+    expect(files.read).toHaveBeenCalledTimes(1);
+    expect(dialog.isConnected).toBe(false);
+    if (change === "worktree" || change === "session folder") {
+      await user.click(await screen.findByRole("button", { name: "log.txt:2" }));
+      expect(screen.getByRole("dialog").textContent).toContain(
+        change === "worktree" ? "/worktrees/s1" : "/another/checkout",
+      );
+      expect(viewer("log.txt").textContent).toContain("new");
+      expect(files.locate).toHaveBeenCalledTimes(2);
+    }
+  },
+);
+
+test("the dialog explains a line beyond the end of the file without marking another line", async () => {
+  const { source, user } = setup({ "short.txt": { text: "one\ntwo" } });
+  await openSession("s1");
+  await act(async () => source.write("s1", agentItem(1, "See short.txt:10.")));
+  await user.click(await screen.findByRole("button", { name: "short.txt:10" }));
+  const dialog = screen.getByRole("dialog", { name: /short\.txt/ });
+  expect(dialog.textContent).toContain("This line is beyond what can be shown here.");
+  expect(dialog.querySelector('[aria-current="location"]')).toBeNull();
+});
+
+test("loading the rest in the dialog leaves the pane's loaded lines and position intact", async () => {
+  const { source, user } = await start(
+    { "build.log": { text: "" } },
+    {
+      read: async (_session, _path, offset) =>
+        ok(offset ? page("end", { start: limit, size }) : beginning),
+    },
+  );
+  await click(item(/^build.log/));
+  await press("Load all");
+  await press("Last line");
+  const pane = viewer("build.log");
+  const position = box().scrollTop;
+  expect(pane.querySelector('[data-line="101"]')?.textContent).toBe("end");
+  await act(async () => source.write("s1", agentItem(1, "See build.log:101.")));
+  await user.click(await screen.findByRole("button", { name: "build.log:101" }));
+  const dialog = screen.getByRole("dialog");
+  expect(dialog.textContent).toContain("Line 101 is not loaded yet.");
+  await user.click(within(dialog).getByRole("button", { name: "Load all" }));
+  expect(dialog.querySelector('[aria-current="location"]')?.textContent).toBe("end");
+  await user.keyboard("{Escape}");
+  expect(viewer("build.log")).toBe(pane);
+  expect(words()).toBe("44 MB, 101 lines");
+  expect(box().scrollTop).toBe(position);
+  expect(line(101)?.textContent).toBe("end");
+});
 
 async function openLog(first: FilesReadResult = beginning) {
   const app = await start({ "build.log": { text: "" }, "other.txt": { text: "Other" } });
@@ -514,6 +659,39 @@ test("a link is still shown when the bar becomes lower and the browser moves the
   lowest = Infinity;
   await act(async () => held.resolve(ok(page(numbered(101, 2000), { start: limit, size }))));
   expect(line(1300)!.getAttribute("aria-current")).toBe("location");
+});
+
+test("reading on leaves the browser's own scrolling alone", async () => {
+  await openLog();
+  let top = 0;
+  const write = vi.fn((value: number) => {
+    top = value;
+  });
+  Object.defineProperties(box(), {
+    clientHeight: { value: 400 },
+    scrollTop: { get: () => top, set: write },
+    scrollLeft: { get: () => 0, set: write },
+  });
+  for (const next of [120, 260, 400]) {
+    top = next;
+    await act(async () => {
+      fireEvent.scroll(box());
+      top = next + 30;
+    });
+  }
+  expect(write).not.toHaveBeenCalled();
+  act(() => openFile("build.log", 90));
+  expect(write).toHaveBeenCalled();
+});
+
+test("a jump to the line in sight goes back to its start", async () => {
+  await openLog();
+  act(() => openFile("build.log", 60));
+  const { scrollTop } = box();
+  fireEvent.scroll(box(), { target: { scrollLeft: 300 } });
+  expect(box().scrollLeft).toBe(300);
+  act(() => openFile("build.log", 60));
+  expect([box().scrollTop, box().scrollLeft]).toEqual([scrollTop, 0]);
 });
 
 test("a link to a line beyond what the app holds says so", async () => {

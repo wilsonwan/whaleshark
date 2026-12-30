@@ -106,6 +106,7 @@ const silentTypes = new Set([
   "current_mode_update",
   "config_option_update",
   "session_info_update",
+  "token_usage",
   "usage_update",
   "compaction_update",
   "compaction_summary_chunk",

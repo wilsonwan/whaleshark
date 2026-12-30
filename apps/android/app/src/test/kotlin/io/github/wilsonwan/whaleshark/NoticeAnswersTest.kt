@@ -63,6 +63,7 @@ class NoticeAnswersTest {
     private suspend fun TestScope.open(
         count: Int = 1,
         main: ComposerRulesTest.PausableWorker? = null,
+        prepare: FakeMachine.() -> Unit = {},
     ) {
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         notices = app.watch.notices
@@ -71,6 +72,7 @@ class NoticeAnswersTest {
                 backgroundScope,
                 listOf(FakeMachine.project()) + (1..count).map { FakeMachine.session("s$it") },
             )
+        fake.prepare()
         fake.connect()
         worker = ComposerRulesTest.PausableWorker(StandardTestDispatcher(testScheduler))
         machine =
@@ -467,6 +469,56 @@ class NoticeAnswersTest {
         )
         assertEquals("Working", text())
         assertFalse(notice().extras.toString().contains(value.takeLast(20)))
+    }
+
+    private suspend fun TestScope.projectQuestion(main: ComposerRulesTest.PausableWorker? = null) {
+        open(main = main) {
+            missions(missions.add("shop", session = "s1"))
+            features += MISSION_PAUSE
+        }
+        fake.change(
+            FakeMachine.session("s1").sessionData {
+                putJsonObject("mission") { put("id", ScriptedMissions.id("shop")) }
+            }
+        )
+        ask(Turn.QUESTION)
+    }
+
+    @Test
+    fun aPauseAlreadyShownKeepsTheReplyWithoutTryingToSendIt() = runTest {
+        projectQuestion()
+        fake.change(fake.missions.add("shop", session = "s1", pausedAt = 10))
+        testScheduler.runCurrent()
+        notices.answer(reply("The blue one"))
+        testScheduler.runCurrent()
+        assertTrue(answers.isEmpty())
+        assertEquals(PAUSED_REFUSAL, text())
+        assertFalse(notice().extras.toString().contains("The blue one"))
+        val request = checkNotNull(machine.composerFor("s1", snapshot.cursor!!.epoch).request)
+        assertEquals("The blue one", request.responses.single().written.text)
+        assertEquals(1, machine.drafts.answers.writtenCount("m"))
+        assertEquals(
+            PAUSED_REFUSAL,
+            (machine.messageWay("s1", "comments") as MessageWay.Closed).why,
+        )
+    }
+
+    @Test
+    fun aPauseWhileTheQuestionIsCheckedKeepsTheReplyToo() = runTest {
+        val main = ComposerRulesTest.PausableWorker(StandardTestDispatcher(testScheduler))
+        projectQuestion(main)
+        main.paused = true
+        notices.answer(reply("By the beach"))
+        assertEquals("Sending…", text())
+        fake.change(fake.missions.add("shop", session = "s1", pausedAt = 11))
+        testScheduler.runCurrent()
+        main.resume()
+        testScheduler.runCurrent()
+        assertTrue(answers.isEmpty())
+        assertEquals(PAUSED_REFUSAL, text())
+        assertFalse(notice().extras.toString().contains("By the beach"))
+        val request = checkNotNull(machine.composerFor("s1", snapshot.cursor!!.epoch).request)
+        assertEquals("By the beach", request.responses.single().written.text)
     }
 
     @Test

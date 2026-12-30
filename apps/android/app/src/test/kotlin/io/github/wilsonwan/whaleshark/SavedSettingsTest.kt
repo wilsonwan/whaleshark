@@ -2,11 +2,13 @@ package io.github.wilsonwan.whaleshark
 
 import io.github.wilsonwan.whaleshark.protocol.cloudProviders
 import io.github.wilsonwan.whaleshark.saved.SettingNames
+import io.github.wilsonwan.whaleshark.saved.Settings
 import io.github.wilsonwan.whaleshark.saved.SnoozeDay
 import io.github.wilsonwan.whaleshark.saved.SnoozeTime
 import io.github.wilsonwan.whaleshark.theme.ChangeColours
 import java.time.LocalTime
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -21,6 +23,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 private val sharedSettings: JsonObject by lazy {
@@ -117,6 +120,8 @@ private val stateNames =
                 "changesStart" to setOf("changes.start"),
                 "askArchive" to setOf("ask.archive"),
                 "waitForEnd" to setOf("sessions.waitForEnd"),
+                "returnKey" to setOf("composer.returnKey"),
+                "openAtLastMessage" to setOf("sessions.openAtLastMessage"),
                 "showSkillsInSlash" to setOf("composer.showSkillsInSlash"),
                 "snoozeTimes" to setOf("sessions.snoozeTimes"),
                 "fetchBeforeWorktree" to setOf("newSession.fetchFirst"),
@@ -125,10 +130,13 @@ private val stateNames =
             ),
         ReadingSettings::class.java to
             mapOf(
+                "mode" to setOf("reader.mode"),
                 "messages" to setOf("messageTextSize"),
                 "code" to setOf("codeTextSize"),
                 "font" to emptySet(),
                 "pinnedFolders" to setOf("sidebar.pinnedFolders"),
+                "folderOrderMode" to setOf("sidebar.folderOrderMode"),
+                "folderOrder" to setOf("sidebar.folderOrder"),
                 "order" to setOf("sidebar.order"),
                 "hidden" to setOf("sidebar.forge", "sidebar.bots", "sidebar.automations"),
             ),
@@ -179,6 +187,8 @@ class SavedSettingsTest {
             mapOf(
                 "theme" to
                     compared(Theme.entries.associateWith { it.name.lowercase() }, phone.theme),
+                "reader.mode" to
+                    compared(ReaderMode.entries.associateWith { it.label }, reading.mode),
                 "messageTextSize" to compared(textSizes, reading.messages),
                 "codeTextSize" to compared(textSizes, reading.code),
                 "changes.colours" to
@@ -193,6 +203,9 @@ class SavedSettingsTest {
                     ),
                 "ask.archive" to compared(phone.askArchive),
                 "sessions.waitForEnd" to compared(phone.waitForEnd),
+                "composer.returnKey" to
+                    compared(returnKeys.associate { it.id to it.id }, phone.returnKey),
+                "sessions.openAtLastMessage" to compared(phone.openAtLastMessage),
                 "composer.showSkillsInSlash" to compared(phone.showSkillsInSlash),
                 "newSession.fetchFirst" to compared(phone.fetchBeforeWorktree),
                 "conversation.pause" to
@@ -222,6 +235,11 @@ class SavedSettingsTest {
                     ),
                 "readAloud.skipCode" to compared(aloud.skipCode),
                 "proofs.aloud" to compared(ProofSound().on),
+                "sidebar.folderOrderMode" to
+                    compared(
+                        listOf("automatic", "manual").associateWith { it },
+                        reading.folderOrderMode,
+                    ),
                 "sidebar.forge" to compared(Place.FORGE !in reading.hidden),
                 "sidebar.bots" to compared(Place.BOTS !in reading.hidden),
                 "sidebar.automations" to compared(Place.AUTOMATIONS !in reading.hidden),
@@ -234,7 +252,7 @@ class SavedSettingsTest {
         }
         assertEquals(
             "The settings compared one by one",
-            here - "sidebar.order" - "sidebar.pinnedFolders" - freeOfValues,
+            here - "sidebar.order" - "sidebar.pinnedFolders" - "sidebar.folderOrder" - freeOfValues,
             settings.keys,
         )
     }
@@ -279,10 +297,36 @@ class SavedSettingsTest {
     }
 
     @Test
+    fun openingAndReturnSurviveRestartAndReturnTracksSharedChanges() = runTest {
+        val app = RuntimeEnvironment.getApplication()
+        val storage = NewestFirst()
+        val first = PhoneSettings(backgroundScope, app, storage)
+        assertEquals(false, first.openAtLastMessage)
+        assertEquals("send", first.returnKey)
+        first.openAtLastMessage(true)
+        first.returnKey("newline")
+        storage.runAll()
+        val shared = sharedSettings(null, app)
+        val again = PhoneSettings(null, app, shared = shared)
+        again.load()
+        assertEquals(true, again.openAtLastMessage)
+        assertEquals("newline", again.returnKey)
+        shared[Settings.returnKey] = "send"
+        assertEquals("send", again.returnKey)
+        again.returnKey("newline")
+        assertEquals("newline", shared[Settings.returnKey])
+        assertEquals(true, shared[Settings.openAtLastMessage])
+    }
+
+    @Test
     fun thePlacesComeInTheSameOrder() {
         assertEquals(
             shared("sidebar.pinnedFolders")["names"]?.jsonArray?.toList(),
             reading.pinnedFolders.map(::JsonPrimitive),
+        )
+        assertEquals(
+            shared("sidebar.folderOrder")["names"]?.jsonArray?.toList(),
+            reading.folderOrder.map(::JsonPrimitive),
         )
         val order = reading.order.mapNotNull(sharedPlaces::get).map(::JsonPrimitive)
         assertEquals(shared("sidebar.order")["names"]?.jsonArray?.toList(), order)

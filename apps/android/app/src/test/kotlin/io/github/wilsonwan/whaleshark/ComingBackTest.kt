@@ -200,6 +200,30 @@ class ComingBackTest : ProjectChatFixture() {
     }
 
     @Test
+    fun aChatOverMidnightKeepsTheLastQuestionAndItsAnswer() = runTest {
+        val midnight =
+            LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val minute = HOUR / 60
+        back(
+            seen = null,
+            timeline =
+                listOf(
+                    ask(1, "Begin", midnight - 5 * HOUR),
+                    say(2, "It is on its way.", midnight - 5 * HOUR + minute),
+                    ask(3, "How far is it?", midnight - 25 * minute),
+                    say(4, "Almost there.", midnight - 24 * minute),
+                    say(5, "It is done.", midnight + 5 * minute),
+                ),
+        )
+        follows("earlier", "item-u3")
+        follows("item-u3", "item-a4")
+        follows("item-a4", "item-a5")
+        gone("item-u1")
+        go("earlier")
+        find("item-u1")
+    }
+
+    @Test
     fun anotherSessionKeepsItsLinesForDays() = runTest {
         seenPlaces.keep("m", "mine", 1)
         val rows = listOf(ask(1, "Begin", now - 48 * HOUR), say(2, "Yes.", now))

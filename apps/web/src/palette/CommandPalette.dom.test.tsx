@@ -291,6 +291,7 @@ describe("the palette before anything is typed", () => {
       "Terminal",
       "Show changes",
       "Switch agent…",
+      "Restart agent",
       "Snooze this session…",
       "Archive this session",
       "Hide or show the sidebar",

@@ -263,7 +263,7 @@ class MovingIntoProjectTest : ProjectChatFixture() {
         assertEquals(null, checkNotNull(sessions()).directoryRow("mine").session.mission)
         fake.moves.refusal = "project_paused" to "The project is paused."
         go("undo")
-        compose.onNodeWithText("The project is paused.", substring = true).assertExists()
+        compose.onNodeWithText("This project is paused.", substring = true).assertExists()
         fake.moves.refusal = null
         go("dismiss-project-problem")
         compose.onNodeWithContentDescription("Menu").performClick()

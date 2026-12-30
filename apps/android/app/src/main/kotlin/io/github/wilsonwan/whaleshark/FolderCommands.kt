@@ -8,12 +8,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.COMMAND_PAGES
 import io.github.wilsonwan.whaleshark.protocol.FolderCommand
 import io.github.wilsonwan.whaleshark.protocol.MAX_COMMAND_PAGE_LENGTH
 import io.github.wilsonwan.whaleshark.protocol.MAX_FOLDER_COMMANDS
+import io.github.wilsonwan.whaleshark.protocol.WORKTREE_SETUP
 import io.github.wilsonwan.whaleshark.protocol.readCommandPage
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
@@ -21,6 +23,17 @@ internal class CommandEdit(val original: FolderCommand?) {
     var failure by mutableStateOf<String?>(null)
     var name by mutableStateOf(original?.name.orEmpty())
     var line by mutableStateOf(original?.line.orEmpty())
+        private set
+
+    var setup by mutableStateOf(original?.setup == true)
+
+    fun changeLine(text: String) {
+        if (text != line && text.length <= 1024 && text.none(Char::isISOControl)) {
+            line = text
+            setup = false
+        }
+    }
+
     private val savedPage =
         original?.page?.let { (webAddress(it) as? WebAddress.Here)?.shown ?: it }
     var page by mutableStateOf(savedPage.orEmpty())
@@ -45,7 +58,7 @@ internal class CommandEdit(val original: FolderCommand?) {
                     read
                 }
             }
-        return FolderCommand(name.trim(), line, address)
+        return FolderCommand(name.trim(), line, address, setup)
     }
 }
 
@@ -54,6 +67,7 @@ private const val NOT_A_PAGE = "The page takes a port or an address on this sess
 @Composable
 internal fun FolderCommands(one: StartPlace, several: Boolean) {
     val commands = one.project.data.commands.orEmpty()
+    val setupSupported = WORKTREE_SETUP in one.connection.features
     val enabled = !one.projects.busy(one.project.id)
     val edits = one.projects.commandEdits
     val id = one.project.id
@@ -67,6 +81,7 @@ internal fun FolderCommands(one: StartPlace, several: Boolean) {
                 command.name.marked(),
                 "command-$index",
                 command.line.marked(),
+                value = if (setupSupported && command.setup) "Setup" else null,
                 enabled = enabled,
             ) {
                 edits[id] = CommandEdit(command)
@@ -107,7 +122,7 @@ internal fun FolderCommands(one: StartPlace, several: Boolean) {
                 )
                 OutlinedTextField(
                     line,
-                    { if (it.length <= 1024 && it.none(Char::isISOControl)) edit.line = it },
+                    edit::changeLine,
                     Modifier.fillMaxWidth().testTag("command-line"),
                     label = { Text("Command") },
                     enabled = enabled,
@@ -137,6 +152,8 @@ internal fun FolderCommands(one: StartPlace, several: Boolean) {
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                         singleLine = true,
                     )
+                if (setupSupported)
+                    SetupSwitch(edit, others.firstOrNull { it.setup }, enabled && !stale)
                 if (stale) MessageLine("This command changed or was removed.")
                 else edit.failure?.let { MessageLine(it) }
                 Row {
@@ -150,8 +167,12 @@ internal fun FolderCommands(one: StartPlace, several: Boolean) {
                     Spacer(Modifier.weight(1f))
                     Button(
                         onClick = {
-                            edit.command()?.let {
-                                save(others.toMutableList().apply { add(index, it) })
+                            edit.command()?.let { command ->
+                                val next =
+                                    if (setupSupported && command.setup)
+                                        others.map { it.copy(setup = false) }
+                                    else others
+                                save(next.toMutableList().apply { add(index, command) })
                             }
                         },
                         modifier = Modifier.testTag("save-command"),
@@ -169,4 +190,29 @@ internal fun FolderCommands(one: StartPlace, several: Boolean) {
             }
         }
     }
+}
+
+@Composable
+private fun SetupSwitch(edit: CommandEdit, previous: FolderCommand?, enabled: Boolean) {
+    if (edit.line.isNotEmpty())
+        Text(
+            edit.line.marked(),
+            Modifier.fillMaxWidth().testTag("command-preview"),
+            fontFamily = FontFamily.Monospace,
+            style = MaterialTheme.typography.bodySmall,
+        )
+    SwitchRow(
+        "Run when creating a worktree",
+        "command-setup",
+        edit.setup,
+        "Runs automatically on this computer in each new worktree, alongside the agent.",
+        enabled = enabled && edit.line.isNotBlank(),
+        side = 0.dp,
+    ) {
+        edit.setup = it
+    }
+    if (edit.setup && previous != null)
+        Caption("Saving will stop ${previous.name.marked()} from running automatically.")
+    if (!edit.setup && edit.original?.setup == true && edit.line != edit.original.line)
+        Caption("Turn this on again to approve the changed command.")
 }

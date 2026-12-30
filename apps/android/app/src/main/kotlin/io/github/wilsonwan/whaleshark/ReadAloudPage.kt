@@ -51,6 +51,7 @@ internal fun PickSheet(
     picks: List<PickEntry>,
     chosen: String?,
     close: () -> Unit,
+    top: (@Composable () -> Unit)? = null,
     choose: (String) -> Unit,
 ) =
     Sheet(title, close) {
@@ -58,6 +59,7 @@ internal fun PickSheet(
             Modifier.weight(1f, fill = false).selectableGroup().testTag("$tag-list"),
             contentPadding = PaddingValues(vertical = 8.dp),
         ) {
+            if (top != null) item("top") { top() }
             items(picks) { pick ->
                 Option(
                     pick.name,
@@ -86,7 +88,7 @@ internal fun PickRow(
 ) {
     var open by remember { mutableStateOf(false) }
     NavRow(title, tag, detail, value, picks.isNotEmpty()) { open = true }
-    if (open) PickSheet(title, tag, picks, chosen, { open = false }, choose)
+    if (open) PickSheet(title, tag, picks, chosen, { open = false }, choose = choose)
 }
 
 internal const val CONNECTING = "Connecting…"

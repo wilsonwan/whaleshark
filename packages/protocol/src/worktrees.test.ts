@@ -13,6 +13,8 @@ import {
   projectWorktreeSettingsSchema,
   worktreeBaseSchema,
   worktreeFolderSchema,
+  worktreeSetupActionSchema,
+  sessionsWorktreeSetupResultSchema,
   worktreesRemoveParamsSchema,
   worktreesRemoveResultSchema,
 } from "./worktrees.ts";
@@ -293,4 +295,32 @@ describe("worktrees.remove", () => {
     expect(worktreesRemoveResultSchema.safeParse({ removed: false }).success).toBe(false);
     expect(worktreesRemoveResultSchema.safeParse({ removed: false, check }).success).toBe(true);
   });
+});
+
+test("worktree setup actions identify the attempt and snapshots contain no terminal output", () => {
+  const session = "s";
+  expect(worktreeSetupActionSchema.safeParse({ session }).success).toBe(false);
+  expect(worktreeSetupActionSchema.safeParse({ session, attempt: "" }).success).toBe(false);
+  expect(worktreeSetupActionSchema.parse({ session, attempt: "a" })).toEqual({
+    session,
+    attempt: "a",
+  });
+  const setup = {
+    attempt: "a",
+    command: { name: "Build", line: "make" },
+    state: "failed",
+    started: 1000,
+    ended: 1043,
+    terminal: "term-1",
+    exitCode: 3,
+    steps: [
+      { kind: "setup", state: "failed", elapsedMs: 43 },
+      { kind: "agent", state: "pending" },
+    ],
+  };
+  const result = sessionsWorktreeSetupResultSchema;
+  expect(result.parse({ setup: { ...setup, output: "line" } })).toEqual({ setup });
+  expect(result.safeParse({ setup: { ...setup, terminal: "/" } }).success).toBe(false);
+  expect(result.safeParse({ setup: { ...setup, started: -1 } }).success).toBe(false);
+  expect(result.parse({ setup: null })).toEqual({ setup: null });
 });

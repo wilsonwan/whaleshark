@@ -52,6 +52,10 @@ internal fun PendingRequest.takesWords(question: Question) =
         (writes || question.options.isEmpty() || responses.singleOrNull()?.written?.empty == false)
 
 private const val ADVICE = "(recommended)"
+private const val NOT_SENT = "Not sent"
+
+internal fun Modifier.markUnsent(unsent: Boolean) =
+    if (unsent) semantics { stateDescription = NOT_SENT } else this
 
 /** What an app shows of the [label] of a choice, and whether the agent advises that choice. */
 internal class ChoiceWords(val label: String, val advised: Boolean) {
@@ -105,6 +109,8 @@ internal fun Choice(
     tag: String,
     enabled: Boolean,
     sending: Boolean,
+    /** Whether it was chosen, but could not be sent. */
+    unsent: Boolean = false,
     choose: () -> Unit,
 ) {
     val words = remember(label) { choiceWords(label) }
@@ -119,6 +125,7 @@ internal fun Choice(
             .semantics(mergeDescendants = true) {
                 contentDescription = listOfNotNull(words.spoken, more?.text).joinToString("\n")
                 if (sending) stateDescription = "Sending the answer."
+                else if (unsent) stateDescription = NOT_SENT
             }
             .padding(vertical = 8.dp),
         Arrangement.spacedBy(12.dp),
@@ -138,6 +145,13 @@ internal fun Choice(
                 )
         }
         if (sending) RunningMark(Modifier.testTag("sending"))
+        else if (unsent)
+            Text(
+                NOT_SENT,
+                Modifier.testTag("not-sent").clearAndSetSemantics {},
+                color = colors.error,
+                style = quietText,
+            )
     }
 }
 
@@ -153,11 +167,12 @@ internal fun SingleChoices(
     place: @Composable (field: @Composable (Modifier) -> Unit) -> Unit,
 ) = Column {
     val response = request?.responses?.singleOrNull()
-    val enabled = live != null && request?.busy == false && response != null
+    val enabled = live != null && request?.able == true && response != null
     for ((index, option) in question.options.withIndex()) {
         if (index > 0) HorizontalDivider()
         val sending = request?.picked == option.label
-        Choice(option.label, option.description, "pick-$index", enabled, sending) {
+        val unsent = request?.unsent == option.label
+        Choice(option.label, option.description, "pick-$index", enabled, sending, unsent) {
             if (request != null && live != null) request.pick(live, option.label)
         }
     }
@@ -165,7 +180,13 @@ internal fun SingleChoices(
     if (question.options.isNotEmpty()) HorizontalDivider()
     var wanted by remember { mutableStateOf(false) }
     if (question.options.isNotEmpty() && request?.takesWords(question) != true)
-        return@Column Choice("Write another answer", null, "write-answer", enabled, false) {
+        return@Column Choice(
+            "Write another answer",
+            null,
+            "write-answer",
+            enabled,
+            sending = false,
+        ) {
             request?.writes = true
             wanted = true
         }

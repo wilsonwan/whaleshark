@@ -63,6 +63,7 @@ describe("the defaults", () => {
       defaultProjectTrust: "ask",
       newSessionAgent: null,
       titleWriter: null,
+      titleInstructions: "",
       worktreeFolder: null,
       projectsFolder: null,
       branchPrefix: "whaleshark/",
@@ -81,6 +82,7 @@ describe("the defaults", () => {
       worktreeSweep: false,
       worktreeIdleDays: 14,
       allowPortForwardStreams: true,
+      discoverSessionPorts: true,
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
       agentPreferences: {},
@@ -125,6 +127,7 @@ describe("an update", () => {
       defaultProjectTrust: "trusted",
       newSessionAgent: null,
       titleWriter: null,
+      titleInstructions: "",
       worktreeFolder: null,
       projectsFolder: null,
       branchPrefix: "whaleshark/",
@@ -143,6 +146,7 @@ describe("an update", () => {
       worktreeSweep: false,
       worktreeIdleDays: 14,
       allowPortForwardStreams: true,
+      discoverSessionPorts: true,
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
       agentPreferences: {},
@@ -171,6 +175,7 @@ describe("an update", () => {
           defaultProjectTrust: "trusted",
           newSessionAgent: null,
           titleWriter: null,
+          titleInstructions: "",
           worktreeFolder: null,
           projectsFolder: null,
           branchPrefix: "whaleshark/",
@@ -189,6 +194,7 @@ describe("an update", () => {
           worktreeSweep: false,
           worktreeIdleDays: 14,
           allowPortForwardStreams: true,
+          discoverSessionPorts: true,
           agentSettingsAccess: "default",
           agentAnswerScope: "started",
           agentPreferences: {},
@@ -220,6 +226,7 @@ describe("an update", () => {
       defaultProjectTrust: "untrusted",
       newSessionAgent: null,
       titleWriter: null,
+      titleInstructions: "",
       worktreeFolder: null,
       projectsFolder: null,
       branchPrefix: "whaleshark/",
@@ -238,6 +245,7 @@ describe("an update", () => {
       worktreeSweep: false,
       worktreeIdleDays: 14,
       allowPortForwardStreams: true,
+      discoverSessionPorts: true,
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
       agentPreferences: {},
@@ -287,6 +295,7 @@ describe("an update", () => {
       defaultProjectTrust: "untrusted",
       newSessionAgent: null,
       titleWriter: null,
+      titleInstructions: "",
       worktreeFolder: null,
       projectsFolder: null,
       branchPrefix: "whaleshark/",
@@ -305,6 +314,7 @@ describe("an update", () => {
       worktreeSweep: false,
       worktreeIdleDays: 14,
       allowPortForwardStreams: true,
+      discoverSessionPorts: true,
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
       agentPreferences: {},
@@ -487,6 +497,39 @@ describe("the models an agent is limited to", () => {
   });
 });
 
+test("title instructions persist independently, stay private and clear on blank text", () => {
+  const { db, settings, logs, directory } = setup();
+  settings.load();
+  const titleInstructions = "🌊".repeat(499) + "\n\té";
+  settings.update("person", { titleInstructions });
+  expect(directory.get("settings", settingsEntityId)?.data.titleInstructions).toBe(
+    titleInstructions,
+  );
+  for (const invalid of [titleInstructions + "!", "a\r", "\u0085", "\0"])
+    expect(() => settings.update("person", { titleInstructions: invalid })).toThrow(
+      "Invalid settings",
+    );
+  expect(() => settings.read((text) => text, ["titleInstructions"])).toThrow("private");
+  expect(settings.read((text) => text).some(({ name }) => name === "titleInstructions")).toBe(
+    false,
+  );
+  settings.update("person", { gitTextRules: "Mention the ticket." });
+  expect(logs.join("\n")).not.toContain("🌊");
+  const later = setup(db).settings;
+  later.load();
+  expect(later.values.titleInstructions).toBe(titleInstructions);
+  for (const blank of [" \n\t ", ""]) {
+    later.update("person", { titleInstructions: "All caps." });
+    later.update("person", { titleInstructions: blank });
+    const again = setup(db).settings;
+    again.load();
+    expect(again.values).toMatchObject({
+      titleInstructions: "",
+      gitTextRules: "Mention the ticket.",
+    });
+  }
+});
+
 test("the rules for commits and pull requests are kept, and never stand in the log", () => {
   const { db, settings, logs } = setup();
   settings.load();
@@ -566,6 +609,32 @@ test.each([
       [name]: value,
     });
   }
+});
+
+test("discovery defaults on and persists on this computer independently from forwarding", () => {
+  const { db, settings } = setup();
+  settings.load();
+  expect(settings.values.discoverSessionPorts).toBe(true);
+  settings.update("person", { discoverSessionPorts: false });
+  expect(stored(db)).toEqual([{ name: "discoverSessionPorts", value: "false" }]);
+  const next = setup(db);
+  next.settings.load();
+  expect(next.directory.get("settings", "machine")?.data).toMatchObject({
+    discoverSessionPorts: false,
+    allowPortForwardStreams: true,
+  });
+  next.settings.update("person", { discoverSessionPorts: true, allowPortForwardStreams: false });
+  expect(next.settings.values).toMatchObject({
+    discoverSessionPorts: true,
+    allowPortForwardStreams: false,
+  });
+  db.prepare("UPDATE settings SET value = 'invalid' WHERE name = 'discoverSessionPorts'").run();
+  const bad = setup(db);
+  bad.settings.load();
+  expect(bad.settings.values.discoverSessionPorts).toBe(false);
+  expect(bad.logs).toContain(
+    "The stored discoverSessionPorts value is invalid, so discovery is off",
+  );
 });
 
 test("forwarding is on without a row and stores only a changed switch across loads", () => {

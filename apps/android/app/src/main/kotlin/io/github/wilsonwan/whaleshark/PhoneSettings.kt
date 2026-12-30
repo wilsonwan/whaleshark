@@ -127,6 +127,12 @@ internal class PhoneSettings(
     var waitForEnd by mutableStateOf(false)
         private set
 
+    var returnKey by mutableStateOf(shared[Settings.returnKey])
+        private set
+
+    var openAtLastMessage by mutableStateOf(shared[Settings.openAtLastMessage])
+        private set
+
     var showSkillsInSlash by mutableStateOf(shared[Settings.showSkillsInSlash])
         private set
 
@@ -171,6 +177,9 @@ internal class PhoneSettings(
                 Settings.theme.name -> showTheme()
                 Settings.askArchive.name -> askArchive = shared[Settings.askArchive]
                 Settings.waitForEnd.name -> waitForEnd = shared[Settings.waitForEnd]
+                Settings.returnKey.name -> returnKey = shared[Settings.returnKey]
+                Settings.openAtLastMessage.name ->
+                    openAtLastMessage = shared[Settings.openAtLastMessage]
                 Settings.showSkillsInSlash.name ->
                     showSkillsInSlash = shared[Settings.showSkillsInSlash]
                 Settings.snoozeTimes.name -> snoozeTimes = shared[Settings.snoozeTimes]
@@ -233,6 +242,14 @@ internal class PhoneSettings(
 
     fun waitForEnd(wait: Boolean) {
         shared[Settings.waitForEnd] = wait
+    }
+
+    fun returnKey(key: String) {
+        shared[Settings.returnKey] = key
+    }
+
+    fun openAtLastMessage(open: Boolean) {
+        shared[Settings.openAtLastMessage] = open
     }
 
     fun showSkillsInSlash(show: Boolean) {

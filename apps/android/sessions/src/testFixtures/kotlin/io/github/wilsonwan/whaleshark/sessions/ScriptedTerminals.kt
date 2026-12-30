@@ -77,12 +77,20 @@ class ScriptedTerminals(private val machine: FakeMachine) {
         rows[id] = JsonObject(rows.getValue(id) + values)
     }
 
-    fun add(id: String, name: String, title: String? = null, byAgent: Boolean = false) {
+    fun add(
+        id: String,
+        name: String,
+        title: String? = null,
+        byAgent: Boolean = false,
+        session: String = "s1",
+        foreground: String? = null,
+    ) {
         rows[id] = buildJsonObject {
             put("id", id)
-            putJsonObject("target") { put("session", "s1") }
+            putJsonObject("target") { put("session", session) }
             put("name", name)
             put("title", title)
+            if (foreground != null) put("foreground", foreground)
             put("folder", "/work/app")
             put("startedBy", if (byAgent) "agent" else "user")
             put("cols", 80)
@@ -102,6 +110,12 @@ class ScriptedTerminals(private val machine: FakeMachine) {
 
     /** Lets terminal [id] run the saved [command]. */
     fun runs(id: String, command: JsonObject) = change(id, "command" to command)
+
+    suspend fun foreground(id: String, name: String?) {
+        if (name == null) rows[id] = JsonObject(rows.getValue(id) - "foreground")
+        else change(id, "foreground" to JsonPrimitive(name))
+        tell(id)
+    }
 
     suspend fun exited(id: String, code: Int, command: JsonObject? = null) {
         if (command != null) change(id, "command" to command)

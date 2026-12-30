@@ -26,6 +26,13 @@ class SuggestionListTest : ConversationFixture() {
     private val first
         get() = tag("suggestion-0")
 
+    private fun insertNewLineOnReturn() {
+        val phone = PhoneSettings().apply { returnKey("newline") }
+        around = { content ->
+            CompositionLocalProvider(LocalPhoneSettings provides phone) { content() }
+        }
+    }
+
     private fun checkList(label: String) {
         await(hasTestTag("suggestion-0"))
         tag("suggestions")
@@ -223,6 +230,7 @@ class SuggestionListTest : ConversationFixture() {
 
     @Test
     fun tabPicksTheActiveCommandAndEnterStillInsertsANewline() = runTest {
+        insertNewLineOnReturn()
         val fake =
             open(0) {
                 capabilities("commands")
@@ -321,6 +329,7 @@ class SuggestionListTest : ConversationFixture() {
 
     @Test
     fun commandProgressBackAndAccessiblePickKeepEditingUntilSend() = runTest {
+        insertNewLineOnReturn()
         val fake =
             open(0) {
                 capabilities("commands")

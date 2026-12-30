@@ -618,6 +618,33 @@ class UnsentMessagesTest {
     }
 
     @Test
+    fun aMessageThatWaitedForAConnectionAlsoWaitsForTheProjectToResume() = runTest {
+        open(MESSAGE_KEYS, MISSIONS, MISSION_PAUSE)
+        machine.change(machine.missions.add("shop", session = "s"))
+        machine.change(
+            FakeMachine.session("s").sessionData {
+                putJsonObject("mission") { put("id", ScriptedMissions.id("shop")) }
+            }
+        )
+        rest()
+        away()
+        write("Send the invoice")
+        machine.change(machine.missions.add("shop", session = "s", pausedAt = 9))
+        back()
+        assertTrue(sends.isEmpty())
+        assertEquals(1, held.size)
+        controls.draft = Draft("Keep the receipt")
+        assertFalse(controls.send(owner.connection, controls.draft, "fake", SendAction.SEND))
+        assertEquals(PAUSED_REFUSAL, controls.failure)
+        assertEquals("Keep the receipt", controls.draft.text)
+        machine.change(machine.missions.add("shop", session = "s"))
+        rest()
+        assertEquals(listOf("Send the invoice"), texts())
+        assertTrue(held.isEmpty())
+        assertEquals("Keep the receipt", controls.draft.text)
+    }
+
+    @Test
     fun reconnectingDuringAnEditStillRequiresSavingBeforeDelivery() = runTest {
         open()
         away()

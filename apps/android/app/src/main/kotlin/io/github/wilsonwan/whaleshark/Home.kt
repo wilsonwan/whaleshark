@@ -36,6 +36,7 @@ import io.github.wilsonwan.whaleshark.protocol.SESSION_SEARCH
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.pageTitle
 import java.io.Serializable
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -65,6 +66,8 @@ internal data class HomeFilter(
 /** Kept above the list, which moves to another place in the window when the phone unfolds. */
 internal class HomeView(
     val listState: LazyListState,
+    val selection: SessionSelection,
+    val scope: CoroutineScope,
     earlier: MutableState<Boolean?>,
     snoozed: MutableState<Boolean>,
     search: MutableState<String?>,
@@ -98,6 +101,8 @@ internal class HomeView(
 @Composable
 internal fun rememberHomeView(): HomeView {
     val listState = rememberLazyListState()
+    val selection = retain { SessionSelection() }
+    val scope = rememberCoroutineScope()
     val earlier = rememberSaveable { mutableStateOf<Boolean?>(null) }
     val snoozed = rememberSaveable { mutableStateOf(false) }
     val search = rememberSaveable { mutableStateOf<String?>(null) }
@@ -105,7 +110,7 @@ internal fun rememberHomeView(): HomeView {
     val threads = rememberSaveable { mutableStateOf(false) }
     val places = retain { mutableStateOf(emptyList<SessionAt>()) }
     return remember(listState) {
-        HomeView(listState, earlier, snoozed, search, missions, threads, places)
+        HomeView(listState, selection, scope, earlier, snoozed, search, missions, threads, places)
     }
 }
 
@@ -198,7 +203,12 @@ internal fun HomePane(
     currentTime: () -> Long = System::currentTimeMillis,
 ) {
     val now = sessionClock(sources, currentTime)
-    val start = actions.start.takeIf { view.search == null || it?.opened == true || !typing() }
+    val selection = view.selection
+    val selecting = selection.selecting
+    val start =
+        actions.start.takeIf {
+            !selecting && (view.search == null || it?.opened == true || !typing())
+        }
     val composing = start?.opened == true
     val focus = LocalFocusManager.current
     val several = sources.size > 1
@@ -256,7 +266,7 @@ internal fun HomePane(
     val inside = index?.let { further.inside(shown, filter).map(it::placed) }.orEmpty()
     val nothing =
         if (index == null) list.all.isEmpty() && unsent.isEmpty()
-        else found.first == null && sessions.isEmpty() && inside.isEmpty()
+        else (selecting || found.first == null) && sessions.isEmpty() && inside.isEmpty()
     val byId = sources.associateBy { it.id }
     val onlyEarlier =
         list.waiting.isEmpty() &&
@@ -269,25 +279,48 @@ internal fun HomePane(
     }
     val showsEarlier = view.earlier ?: onlyEarlier
     val inProject = filter.project != null
+    val order =
+        if (search == null && !inProject && LocalReading.current.folderOrderMode == "manual")
+            rememberFolderOrder(homeProjects(sources, null), sources.mapNotNull { it.connected })
+        else null
+    val sections = remember(list, order) { list.byFolder(order?.folders.orEmpty()) }
+    val other = sections.other
+    var folds by rememberSaveable { mutableStateOf(emptyMap<String, Boolean>()) }
+    fun expanded(group: FolderSessions) = folds[group.folder.id] ?: showsEarlier
+    val displayed =
+        when {
+            words.isNotEmpty() -> sessions + inside.map { it.home }
+            search != null -> list.all
+            else -> sections.displayed(inProject, showsEarlier, view.snoozed, ::expanded)
+        }
     val places =
-        remember(list, showsEarlier, inProject) {
+        remember(sections, showsEarlier, inProject, folds) {
             val rows =
                 if (inProject) list.waiting + list.recent + list.earlier
                 else
                     list.waiting +
-                        list.recent +
+                        sections.groups.flatMap { group ->
+                            if (expanded(group)) group.recent + group.earlier else group.recent
+                        } +
+                        other.recent +
                         list.withoutFolder +
-                        if (showsEarlier) list.earlier else emptyList()
+                        if (showsEarlier) other.earlier else emptyList()
             rows.filter { it.starter == null }.map { it.at }
         }
     SideEffect { if (search == null) view.places = places }
     val numbers =
-        if (!numbered || search != null) emptyMap()
+        if (!numbered || search != null || selecting) emptyMap()
         else places.take(PLACES).withIndex().associate { (index, at) -> at to index + 1 }
     StayAtTop(
         view.listState,
-        unsent.firstOrNull()?.draftRowKey ?: found.first?.key ?: list.all.firstOrNull()?.key,
+        unsent.firstOrNull()?.draftRowKey
+            ?: found.first?.key
+            ?: list.waiting.firstOrNull()?.key
+            ?: sections.groups.firstOrNull()?.folder?.id
+            ?: list.all.firstOrNull()?.key,
     )
+    fun headerActions(vararg buttons: HeaderAction?) =
+        if (selecting) emptyList() else buttons.filterNotNull()
     val menu = actions.menu
     val swipes = rememberSwipes(view.listState)
     var filtering by rememberSaveable { mutableStateOf(false) }
@@ -298,7 +331,8 @@ internal fun HomePane(
         }
     TabPage(
         frame,
-        listOfNotNull(
+        headerActions(
+            if (!composing) selection.headerAction() else null,
             actions.newSession?.let {
                 HeaderAction(LineIcons.plus, "New session", "new-session", onClick = it)
             },
@@ -316,28 +350,42 @@ internal fun HomePane(
             else null,
         ),
         search =
-            search?.let {
-                HeaderSearch(
-                    it,
-                    "Search sessions",
-                    "session-search",
-                    { text ->
-                        view.search(text)
-                        view.listState.requestScrollToItem(0)
-                    },
-                    chips = {
-                        SearchChips(sources, filter) {
-                            actions.filter(it)
+            search
+                ?.takeUnless { selecting }
+                ?.let {
+                    HeaderSearch(
+                        it,
+                        "Search sessions",
+                        "session-search",
+                        { text ->
+                            view.search(text)
                             view.listState.requestScrollToItem(0)
-                        }
-                    },
-                ) {
-                    view.search(null)
-                }
-            },
+                        },
+                        chips = {
+                            selection.SearchAction()
+                            SearchChips(sources, filter) {
+                                actions.filter(it)
+                                view.listState.requestScrollToItem(0)
+                            }
+                        },
+                    ) {
+                        view.search(null)
+                    }
+                },
         refresh = actions.refresh,
-        bottom = start?.let { it.open },
+        bottom =
+            if (selecting)
+                ({
+                    SessionSelectionBar(selection, displayed, byId, now, view.scope)
+                })
+            else start?.let { it.open },
     ) {
+        LaunchedEffect(selecting) {
+            if (selecting) {
+                swipes.open = null
+                focus.clearFocus()
+            }
+        }
         Box(Modifier.weight(1f)) {
             Column(if (composing) Modifier.clearAndSetSemantics {} else Modifier) {
                 for (source in sources) key(source.id) {
@@ -372,6 +420,7 @@ internal fun HomePane(
                                         starter = row.starter,
                                         reason = row.reason,
                                         number = numbers[row.at].takeIf { row.starter == null },
+                                        selection = selection,
                                     ) {
                                         actions.open(source.id, it, null)
                                     }
@@ -395,12 +444,13 @@ internal fun HomePane(
                                 if (open) rows(rows)
                             }
                             if (words.isNotEmpty()) {
-                                missionResults(
-                                    found,
-                                    view,
-                                    MissionResults(byId, now, selected, several, menu, swipes),
-                                    actions,
-                                )
+                                if (!selecting)
+                                    missionResults(
+                                        found,
+                                        view,
+                                        MissionResults(byId, now, selected, several, menu, swipes),
+                                        actions,
+                                    )
                                 group("Sessions", sessions)
                                 if (inside.isNotEmpty())
                                     item(contentType = "section") {
@@ -417,6 +467,7 @@ internal fun HomePane(
                                         menu,
                                         found.place,
                                         swipes,
+                                        selection = selection,
                                     ) {
                                         actions.open(source.id, it, found.place)
                                     }
@@ -439,9 +490,33 @@ internal fun HomePane(
                                     group("Recent", list.recent + list.earlier)
                                     group("Snoozed", list.snoozed)
                                 } else {
-                                    group("Recent", list.recent)
+                                    val names =
+                                        sections.groups.groupingBy { it.folder.name }.eachCount()
+                                    for (section in sections.groups) {
+                                        val folder = section.folder
+                                        val name =
+                                            if (names.getValue(folder.name) == 1) folder.name
+                                            else
+                                                "${folder.name} · ${folder.computers(sources)} · ${folder.places.first().project.data.path.marked()}"
+                                        item(contentType = "section") {
+                                            SectionHeading(
+                                                name,
+                                                Modifier.testTag("session-folder-${folder.id}"),
+                                            )
+                                        }
+                                        rows(section.recent)
+                                        folded(
+                                            "Earlier",
+                                            "earlier-${folder.id}",
+                                            section.earlier,
+                                            expanded(section),
+                                        ) {
+                                            folds = folds + (folder.id to !expanded(section))
+                                        }
+                                    }
+                                    group("Recent", other.recent)
                                     group("Without a folder", list.withoutFolder)
-                                    folded("Earlier", "earlier", list.earlier, showsEarlier) {
+                                    folded("Earlier", "earlier", other.earlier, showsEarlier) {
                                         view.earlier = !showsEarlier
                                     }
                                     folded("Snoozed", "snoozed", list.snoozed, view.snoozed) {

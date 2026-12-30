@@ -289,6 +289,11 @@ test.each(["Chart a route", ""])(
                 startedAtMs: 1699999899500,
               },
               { type: "agentMessage", id: "internal", text: '::note{id="a"}' },
+              {
+                type: "userMessage",
+                id: "correction",
+                content: [{ type: "text", text: "Avoid the shoal" }],
+              },
               { type: "agentMessage", id: "a", text: "Sail east", createdAt: 1699999900 },
             ],
           },
@@ -345,6 +350,7 @@ test.each(["Chart a route", ""])(
         tool: { kind: "other", name: "Browser", summary: "Checked the route" },
         time: 1699999899500,
       },
+      { kind: "user", text: "Avoid the shoal", continuesTurn: true },
       { kind: "agent", text: "Sail east", time: 1699999900000 },
     ]);
     if (preview) {

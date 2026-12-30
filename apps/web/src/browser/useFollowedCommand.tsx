@@ -16,6 +16,8 @@ import type { Target } from "./desktop";
 import { followCommand } from "./follow-command";
 import { portOf } from "./forward-address";
 import { useOpenAddress } from "./open-port";
+import { useDiscovery } from "./ServerList";
+import { serverList } from "./server-list";
 
 const mostOtherPorts = 4;
 
@@ -41,7 +43,8 @@ export function useFollowedCommand(
   const page = useCommandPage(session.id);
   const start = page?.start;
   const browse = useOpenAddress(session);
-  const canOpen = !!browse;
+  const { enabled } = useDiscovery();
+  const canOpen = !!browse && enabled;
   const source = useSource();
   const terminals = useTerminals();
   const area = useRef<HTMLDivElement>(null);
@@ -62,7 +65,7 @@ export function useFollowedCommand(
   const follow = useEffectEvent((start: PageStart, connection: number) =>
     followCommand(session.id, start, {
       terminals: terminals.source(machine, connection, rawSession),
-      listPorts: () => source.listPorts(session.id),
+      listPorts: () => serverList(source, session.id, connection).look(),
       known: () => setSeen((before) => before ?? { start }),
       looked: (ports) => setSeen({ start, ports }),
       found: () => void open(start, start.address),
@@ -84,7 +87,7 @@ export function useFollowedCommand(
     };
   }, [start, canOpen, connection, session.id]);
 
-  if (!page || !browse) return undefined;
+  if (!page || !browse || !enabled) return undefined;
   const { state } = page;
   if (seen?.start !== page.start || (state.kind === "waiting" && !seen.ports))
     return { words: "", failed: false, buttons: null };

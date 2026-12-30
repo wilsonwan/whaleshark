@@ -30,6 +30,16 @@ data class SettingStamp(val at: Long, val count: Long, val by: String) : Compara
     /** Such a stamp counts as none, so that a wrong clock cannot win for longer than that. */
     fun tooFarAhead(now: Long) = at > now + MAX_AHEAD_MS
 
+    /**
+     * The stamp for a [value] that an app corrects by itself. It is newer than this one and older
+     * than every later change, also one made at the same time. Null when this one was corrected so
+     * often that it has no room for more. The same correction has the same stamp on every device.
+     */
+    fun corrected(value: JsonElement): SettingStamp? {
+        val hash = value.toString().hashCode().toUInt().toString(16).padStart(8, '0')
+        return copy(by = "$by-$hash").takeIf { maker.matches(it.by) }
+    }
+
     fun json() = buildJsonObject {
         put("at", at)
         put("count", count)
@@ -168,6 +178,7 @@ enum class FollowedSetting(val wire: String) {
     BRANCH_PREFIX("branchPrefix"),
     BRANCH_NAMING("branchNaming"),
     BRANCH_INSTRUCTIONS("branchInstructions"),
+    TITLE_INSTRUCTIONS("titleInstructions"),
     GIT_TEXT_STYLE("gitTextStyle"),
     GIT_TEXT_RULES("gitTextRules"),
     PULL_REQUEST_TEMPLATE("pullRequestTemplate"),

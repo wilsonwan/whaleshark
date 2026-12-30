@@ -175,7 +175,7 @@ private fun RulesSetting(
         RULES_LINES,
         problem != null,
         focus,
-        save,
+        save = save,
     )
 }
 

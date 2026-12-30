@@ -1,12 +1,13 @@
-import { FolderPin, useFolderOrder } from "../folder-pins";
+import { FolderPin, useFolderArrangement } from "../folder-pins";
 import { useRepository } from "../mcp/Repository";
 import { directorySummary, machinePlace } from "../connection";
 import { ConnectionIcon } from "../machines";
 import { useSeveralMachines } from "../machines/several";
-import { ProjectIcon } from "../projects/ProjectIcon";
+import { JoinedProjectIcon, ProjectIcon } from "../projects/ProjectIcon";
 import {
   BringingState,
   bringTo,
+  changeable,
   NameField,
   ProjectComputers,
   showProject,
@@ -20,7 +21,7 @@ import {
   RelocateFolder,
 } from "../projects";
 import { Clones } from "../projects/Clones";
-import { folderCommandsFeature } from "@whaleshark/protocol";
+import { folderCommandsFeature, sessionTitleInstructionsFeature } from "@whaleshark/protocol";
 import { ProjectCommands } from "./ProjectCommands";
 import { ProjectVariables } from "./ProjectVariables";
 import { ProjectWorktrees } from "./ProjectWorktrees";
@@ -28,6 +29,7 @@ import { Ellipsis, FolderPlus } from "lucide-react";
 import {
   Activity,
   type ReactElement,
+  type ReactNode,
   useEffect,
   useId,
   useLayoutEffect,
@@ -52,7 +54,9 @@ import { Menu, MenuCheckboxItem, MenuItem } from "../ui/Menu";
 import { DefaultProjectTrust } from "./MachineSetting";
 import { ProjectsFolder } from "./ProjectsFolder";
 import { chooseScope, ownScope, useScope } from "./scope";
-import { SettingsGroup, SettingsPageBody } from "./SettingsGroup";
+import { SegmentedControl } from "../ui/SegmentedControl";
+import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
+import { TitleInstructionsRow, titleTargets } from "./TitleInstructionsRow";
 
 function sessionCount(count: number) {
   if (count === 0) return "No sessions";
@@ -112,26 +116,40 @@ function folderPlace(row: ReactElement) {
 export function ProjectsPage() {
   const state = useSourceState();
   const source = useSource();
-  const { reveal, revealSource } = useOverlays();
+  const { reveal: requested, revealSource } = useOverlays();
   const several = useSeveralMachines();
   const added = state?.machines.find((row) => row.id === revealSource?.machineId);
   const obsolete =
     !!revealSource?.machineId && (!added || source.forMachine?.(added.id) !== revealSource);
   const { chosen } = useScope();
-  const { compare, keys } = useFolderOrder();
+  const arrangement = useFolderArrangement();
+  const {
+    compare,
+    pinned: { keys },
+  } = arrangement;
   const projects = (state?.projects ?? [])
     .filter((project) => !project.withoutFolder && (chosen === null || project.machine === chosen))
     .sort(
       (a, b) => compare(a, b) || a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
     );
   const all = joinProjects(state?.projects ?? []).toSorted(compare);
-  const entries =
-    several && chosen === null
-      ? all.toSorted(
-          (a, b) =>
-            compare(a, b) || a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
-        )
-      : null;
+  const sortedFolders = () =>
+    all.toSorted(
+      (a, b) => compare(a, b) || a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
+    );
+  const entries = several && chosen === null ? sortedFolders() : null;
+  const automatic = () =>
+    (entries ?? sortedFolders())
+      .toSorted((a, b) => Number(!!a.archived) - Number(!!b.archived))
+      .map(({ id }) => id);
+  const byProject = new Map(
+    all.flatMap((entry) => entry.projects.map((row) => [row.id, entry] as const)),
+  );
+  const folder = requested && chosen ? byProject.get(requested) : undefined;
+  const targets = folder ? titleTargets(changeable(source, state?.machines, folder)) : [];
+  const reveal =
+    (targets.find(({ project }) => project.machine === chosen) ?? targets[0])?.project.id ??
+    requested;
   const hidden = state?.projects.find(
     (project) => project.id === reveal && !projects.includes(project),
   )?.machine;
@@ -153,18 +171,46 @@ export function ProjectsPage() {
   const counts = new Map<string, number>();
   for (const row of ownSessions(state?.sessions))
     if (row.archivedAt === null) counts.set(row.project, (counts.get(row.project) ?? 0) + 1);
-  const byProject = new Map(
-    all.flatMap((entry) => entry.projects.map((row) => [row.id, entry] as const)),
-  );
+  const ids = (archived: boolean) =>
+    (entries ?? projects)
+      .filter((row) => !!(entries ? row.archived : byProject.get(row.id)?.archived) === archived)
+      .map((row) => row.id);
+  const shownFolders = ids(false);
+  const archivedFolders = ids(true);
+  const moves = (index: number, archived: boolean) => {
+    if (!arrangement.order) return null;
+    const visible = archived ? archivedFolders : shownFolders;
+    return (
+      <>
+        <MenuItem
+          disabled={index <= 0}
+          onClick={() => {
+            arrangement.move(visible, index, index - 1, automatic);
+          }}
+        >
+          Move up
+        </MenuItem>
+        <MenuItem
+          disabled={index >= visible.length - 1}
+          onClick={() => {
+            arrangement.move(visible, index, index + 1, automatic);
+          }}
+        >
+          Move down
+        </MenuItem>
+      </>
+    );
+  };
   const rows = (archived: boolean) =>
     entries
       ? entries
           .filter((entry) => !!entry.archived === archived)
-          .map((entry) => (
+          .map((entry, index) => (
             <JoinedRow
               key={entry.id}
               entry={entry}
               pinKeys={keys.get(entry.id)}
+              moves={moves(index, archived)}
               sessions={entry.projects.reduce((sum, { id }) => sum + (counts.get(id) ?? 0), 0)}
               isAlone={!all.some((other) => other !== entry && isOfOneName(entry, other))}
               isRevealed={entry.projects.some(({ id }) => id === reveal)}
@@ -172,7 +218,7 @@ export function ProjectsPage() {
           ))
       : projects
           .filter((project) => !!byProject.get(project.id)?.archived === archived)
-          .map((project) => (
+          .map((project, index) => (
             <SourceProvider
               key={project.id}
               source={source.forMachine?.(project.machine) ?? source}
@@ -181,8 +227,10 @@ export function ProjectsPage() {
                 entry={byProject.get(project.id)!}
                 project={project}
                 pinKeys={keys.get(project.id)}
+                moves={moves(index, archived)}
                 sessions={counts.get(project.id) ?? 0}
                 several={several}
+                isRevealed={project.id === reveal}
               />
             </SourceProvider>
           ));
@@ -210,6 +258,24 @@ export function ProjectsPage() {
       </SettingsGroup>
       <div ref={group} className="flex flex-col gap-5">
         <SettingsGroup title="Folders" actions={<AddProjectButton />}>
+          {arrangement.order && (
+            <SettingsRow
+              name="Folder order"
+              description="Automatic puts pinned folders first. Manual keeps folders where you put them."
+              control={(id) => (
+                <SegmentedControl
+                  aria-labelledby={id}
+                  options={[
+                    { value: "automatic", label: "Automatic" },
+                    { value: "manual", label: "Manual" },
+                  ]}
+                  value={arrangement.mode}
+                  onValueChange={(mode) => arrangement.choose(mode, automatic)}
+                />
+              )}
+              failure={arrangement.failure}
+            />
+          )}
           {projects.length === 0 && (
             <p className="px-3.5 py-1.5 text-small text-muted">No folders</p>
           )}
@@ -235,9 +301,16 @@ export function ProjectsPage() {
 const isOfOneName = (a: JoinedProject, b: JoinedProject) =>
   a.sharedKey !== undefined && a.sharedKey === b.sharedKey;
 
+function useFolderDetails(reveal: boolean) {
+  const [open, setOpen] = useState<boolean>();
+  if (reveal && !open) setOpen(true);
+  return { open: open ?? false, hasOpened: open !== undefined, toggle: () => setOpen(!open) };
+}
+
 /** A project with the computers it is on. What belongs to one computer opens below. */
 function JoinedRow({
   pinKeys,
+  moves,
   entry,
   sessions,
   isAlone,
@@ -245,14 +318,16 @@ function JoinedRow({
 }: {
   entry: JoinedProject;
   pinKeys: string[] | undefined;
+  moves: ReactNode;
   sessions: number;
   isAlone: boolean;
   isRevealed: boolean;
 }) {
+  const root = useSource();
+  const machines = useSourceState()?.machines;
   const computers = useComputers();
   const bringing = useBringing();
-  const [isOpen, setOpen] = useState(isRevealed);
-  if (isRevealed && !isOpen) setOpen(true);
+  const details = useFolderDetails(isRevealed);
   const archive = useFolderArchive(entry);
   const [failure, setFailure] = useState<string | null>(null);
   const { renaming, setRenaming, startRename, actions, menuFocus } = useRenaming();
@@ -285,10 +360,10 @@ function JoinedRow({
         ) : (
           <button
             type="button"
-            aria-expanded={isOpen}
+            aria-expanded={details.open}
             aria-controls={id}
             className="flex min-w-0 flex-1 flex-col rounded-row text-start"
-            onClick={() => setOpen(!isOpen)}
+            onClick={details.toggle}
           >
             <span className="max-w-full truncate text-ui font-medium">{entry.name}</span>
             <span className="max-w-full truncate text-small text-muted">
@@ -321,6 +396,7 @@ function JoinedRow({
         >
           <MenuItem onClick={() => showProject(entry.id)}>Open folder</MenuItem>
           <FolderPin pinKeys={pinKeys} />
+          {moves}
           <MenuItem disabled={renaming} onClick={startRename}>
             Rename
           </MenuItem>
@@ -338,8 +414,9 @@ function JoinedRow({
           {failure}
         </p>
       )}
-      <div id={id} hidden={!isOpen} className="ps-8.5 pb-1.5">
-        {isOpen && (
+      <div id={id} hidden={!details.open} className="ps-8.5 pb-1.5">
+        {details.hasOpened && <TitleInstructionsRow targets={changeable(root, machines, entry)} />}
+        {details.open && (
           <ProjectComputers
             entry={entry}
             row={(project) => (
@@ -390,7 +467,7 @@ function FromOtherComputers({
       <SourceProvider source={computer.source}>
         {offered.map(({ entry, coming }) => (
           <div key={entry.id} className="flex items-center gap-4 px-3.5 py-1.5">
-            <ProjectIcon project={entry.projects[0]!.id} name={entry.name} size="-mr-1 size-6" />
+            <JoinedProjectIcon entry={entry} size="-mr-1 size-6" />
             <div className="flex min-w-0 flex-1 flex-col">
               <span className="truncate text-ui font-medium">{entry.name}</span>
               <span className="truncate text-small text-muted">
@@ -418,15 +495,19 @@ function ProjectRow({
   entry,
   project,
   pinKeys,
+  moves,
   sessions = 0,
   several = false,
   ofEntry = false,
+  isRevealed = false,
 }: {
   entry: JoinedProject;
   project: Project;
   pinKeys?: string[] | undefined;
+  moves?: ReactNode;
   sessions?: number;
   several?: boolean;
+  isRevealed?: boolean;
   /** Whether it stands below its project, for one computer. */
   ofEntry?: boolean;
 }) {
@@ -434,6 +515,9 @@ function ProjectRow({
   const machine = useSourceState()?.machines.find((row) => row.id === project.machine);
   const repository = useRepository(project, machine?.name ?? project.machine);
   const offline = !!machine && directorySummary(machine).tone !== "connected";
+  const supportsTitles =
+    !offline && hasFeature(source.getConnection(), sessionTitleInstructionsFeature);
+  const titles = useFolderDetails(isRevealed);
   const [worktrees, showWorktrees] = useState(false);
   const [commands, showCommands] = useState(false);
   const supportsCommands = hasFeature(source.getConnection(), folderCommandsFeature);
@@ -448,7 +532,7 @@ function ProjectRow({
         {ofEntry ? (
           <ConnectionIcon machine={project.machine} className="size-4 text-muted" />
         ) : (
-          <ProjectIcon project={project.id} name={project.name} size="-mr-1 size-6" />
+          <ProjectIcon own project={project.id} name={project.name} size="-mr-1 size-6" />
         )}
         <div className="flex min-w-40 flex-1 flex-col">
           {renaming ? (
@@ -466,7 +550,18 @@ function ProjectRow({
             </span>
           ) : (
             <span id={nameId} className="min-w-0 truncate text-ui font-medium" title={project.name}>
-              <span className="truncate">{project.name}</span>
+              {supportsTitles ? (
+                <button
+                  type="button"
+                  className="max-w-full truncate rounded-row text-start hover:underline"
+                  aria-expanded={titles.open}
+                  onClick={titles.toggle}
+                >
+                  {project.name}
+                </button>
+              ) : (
+                <span className="truncate">{project.name}</span>
+              )}
               {machine && (several || offline) && (
                 <span className="text-muted">
                   {" · "}
@@ -514,6 +609,7 @@ function ProjectRow({
               <>
                 <MenuItem onClick={() => showProject(project.id)}>Open folder</MenuItem>
                 <FolderPin pinKeys={pinKeys} />
+                {moves}
                 <MenuItem disabled={renaming} onClick={startRename}>
                   Rename
                 </MenuItem>
@@ -546,6 +642,11 @@ function ProjectRow({
         </div>
       </div>
       {!ofEntry && archive.notice}
+      {titles.hasOpened && supportsTitles && (
+        <div hidden={!titles.open} className="mx-3.5">
+          <TitleInstructionsRow targets={[{ source, project }]} />
+        </div>
+      )}
       {worktrees && <ProjectWorktrees project={project.id} />}
       {commands && (
         <Activity mode={supportsCommands ? "visible" : "hidden"}>

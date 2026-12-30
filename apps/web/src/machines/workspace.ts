@@ -12,8 +12,10 @@ import {
   projectPlacesFeature,
   projectRelocationFeature,
   projectChoicesFeature,
+  folderCustomIconsFeature,
   folderCommandsFeature,
   folderPinsFeature,
+  folderOrderFeature,
   folderArchiveFeature,
   gitHubRepositoriesFeature,
   newFolderFeature,
@@ -31,6 +33,7 @@ import {
   sayInsteadFeature,
   usageChoiceFeature,
   gitTextRulesFeature,
+  sessionTitleInstructionsFeature,
 } from "@whaleshark/protocol";
 import { sampleBrowser } from "../browser/mock";
 import type { Desktop } from "../desktop/desktop";
@@ -106,6 +109,7 @@ function sampleConnection(id: string, name: string): MachineState {
       sayInsteadFeature,
       usageChoiceFeature,
       gitTextRulesFeature,
+      sessionTitleInstructionsFeature,
       newFolderFeature,
       firstCommitFeature,
       noFolderFeature,
@@ -117,8 +121,10 @@ function sampleConnection(id: string, name: string): MachineState {
       projectPlacesFeature,
       projectRelocationFeature,
       projectChoicesFeature,
+      folderCustomIconsFeature,
       folderCommandsFeature,
       folderPinsFeature,
+      folderOrderFeature,
       folderArchiveFeature,
       gitHubRepositoriesFeature,
       sharedProjectsFeature,

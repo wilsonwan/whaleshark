@@ -62,7 +62,13 @@ internal class SettingsTargets(
             .takeIf { it.isNotEmpty() }
             ?.let { SettingsTargets(it, all, several) }
 
-    private fun sharing(setting: FollowedSetting) = targets.filter { !all || !it.hasOwn(setting) }
+    fun supporting(feature: String): SettingsTargets? =
+        targets
+            .filter { feature in it.sessions.connection?.features.orEmpty() }
+            .takeIf { it.isNotEmpty() }
+            ?.let { SettingsTargets(it, all, several) }
+
+    fun sharing(setting: FollowedSetting) = targets.filter { !all || !it.hasOwn(setting) }
 
     /**
      * The settings that hold for a change of [setting], or null when every computer has its own.
@@ -76,6 +82,7 @@ internal class SettingsTargets(
             branchPrefix = shown(FollowedSetting.BRANCH_PREFIX).branchPrefix,
             branchNaming = shown(FollowedSetting.BRANCH_NAMING).branchNaming,
             branchInstructions = shown(FollowedSetting.BRANCH_INSTRUCTIONS).branchInstructions,
+            titleInstructions = shown(FollowedSetting.TITLE_INSTRUCTIONS).titleInstructions,
             gitTextStyle = shown(FollowedSetting.GIT_TEXT_STYLE).gitTextStyle,
             gitTextRules = shown(FollowedSetting.GIT_TEXT_RULES).gitTextRules,
             pullRequestTemplate = shown(FollowedSetting.PULL_REQUEST_TEMPLATE).pullRequestTemplate,

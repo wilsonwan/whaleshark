@@ -27,6 +27,14 @@ import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 private val side = Modifier.padding(horizontal = 20.dp)
 
+private fun folderMoves(index: Int, last: Int, move: (Int) -> Unit) =
+    listOf(
+        MenuEntry("Move up", LineIcons.arrowUp, enabled = index > 0) { move(index - 1) },
+        MenuEntry("Move down", LineIcons.arrowDown, enabled = index in 0 until last) {
+            move(index + 1)
+        },
+    )
+
 /** The page of the project that is open on [machine], with every computer that has it. */
 @Composable
 internal fun ProjectPage(
@@ -35,13 +43,15 @@ internal fun ProjectPage(
     project: JoinedProject,
     all: List<JoinedProject>,
     machines: List<Machine>,
+    order: FolderOrder?,
+    only: String?,
     back: () -> Unit,
 ) {
     val projects = machine.sessions?.projects ?: return
     val data = project.on(machine.entry.id)?.data ?: return
     val archive = project.folderArchive(machines)
     val connection = machine.state() as? Connected
-    val busy = projects.busy(sheet.id)
+    val busy = projects.busy(sheet.id) || sheet.savingIcon
     val enabled = connection != null && !busy
     val several = machines.size > 1
     fun failed(message: String) {
@@ -83,7 +93,7 @@ internal fun ProjectPage(
                     reading.setPins(next)
                 }
             )
-            if (pinned) {
+            if (pinned && order == null) {
                 val enabledPins =
                     all.filter { folder ->
                             folder.places.any { place ->
@@ -95,23 +105,26 @@ internal fun ProjectPage(
                         .toSet()
                 val visible = pins.filter { it in enabledPins }
                 val index = visible.indexOf(id)
-                fun move(target: Int) {
-                    val to = next.indexOf(visible[target]) + if (target > index) 1 else 0
-                    reading.setPins(next.toMutableList().apply { add(to, id) })
-                }
-                add(
-                    MenuEntry("Move up", LineIcons.arrowUp, enabled = index > 0) { move(index - 1) }
-                )
-                add(
-                    MenuEntry(
-                        "Move down",
-                        LineIcons.arrowDown,
-                        enabled = index < visible.lastIndex,
-                    ) {
-                        move(index + 1)
+                addAll(
+                    folderMoves(index, visible.lastIndex) { target ->
+                        val to = next.indexOf(visible[target]) + if (target > index) 1 else 0
+                        reading.setPins(next.toMutableList().apply { add(to, id) })
                     }
                 )
             }
+        }
+        if (order != null) {
+            val visible = all.filter {
+                it.archived == project.archived && (only == null || it.on(only) != null)
+            }
+            val index = visible.indexOf(project)
+            addAll(
+                folderMoves(index, visible.lastIndex) { to ->
+                    if (!reading.arrangeFolders(order.move(visible, index, to)))
+                        failed(ORDER_TOO_LARGE)
+                    else if (sheet.error == ORDER_TOO_LARGE) sheet.error = null
+                }
+            )
         }
         add(
             MenuEntry("Rename", LineIcons.pencil, enabled = enabled, tag = "rename-project") {
@@ -119,13 +132,27 @@ internal fun ProjectPage(
                 sheet.rename = Draft(data.name)
             }
         )
-        if (keeping.isNotEmpty())
+        if (keeping.isNotEmpty()) {
             add(
                 MenuEntry("Change icon…", LineIcons.image, enabled = enabled, tag = "change-icon") {
                     sheet.error = null
-                    sheet.choosing = StartPart.ICON
+                    sheet.resetIconFailure = null
+                    sheet.iconDraft =
+                        FolderIconDraft(data.name, keeping.first().project.data.iconChoice)
                 }
             )
+            if (keeping.any { !it.project.data.iconChoice.automatic })
+                add(
+                    MenuEntry(
+                        "Use automatic icon",
+                        LineIcons.rotateCcw,
+                        enabled = enabled,
+                        tag = "automatic-icon",
+                    ) {
+                        projects.setIcon(sheet, keeping, FolderIconChoice())
+                    }
+                )
+        }
         if (isJoinedByName)
             add(
                 MenuEntry(
@@ -161,7 +188,20 @@ internal fun ProjectPage(
         Modifier.testTag("project-page"),
         menu,
         detail = place?.let { { PlaceLine(it.marked(), null) } },
+        mark = { ProjectMark(machine.sessions, sheet.id, data.name, size = 22.dp) },
     ) {
+        sheet.resetIconFailure?.let { failure ->
+            Column(side) {
+                MessageLine(failure)
+                Action(
+                    "Try again",
+                    "retry-automatic-icon",
+                    enabled = enabled && keeping.isNotEmpty(),
+                ) {
+                    projects.setIcon(sheet, keeping, FolderIconChoice())
+                }
+            }
+        }
         LazyColumn(
             Modifier.weight(1f).imePadding().testTag("project-rows"),
             contentPadding = PaddingValues(vertical = 8.dp),
@@ -224,12 +264,10 @@ internal fun ProjectPage(
             if (several) item("computers") { Column { Computers(project, sheet, machines) } }
         }
     }
-    keeping.firstOrNull()?.let { lead ->
-        if (sheet.choosing == StartPart.ICON)
-            ProjectIconSheet(lead, { sheet.choosing = null }) { icon ->
-                sheet.error = null
-                for (one in keeping) one.projects.setIcon(one.project.id, icon, ::failed)
-            }
+    sheet.iconDraft?.let { draft ->
+        ProjectIconSheet(keeping, draft, sheet.savingIcon, { sheet.iconDraft = null }) {
+            projects.setIcon(sheet, keeping, it)
+        }
     }
 }
 

@@ -1,8 +1,14 @@
-import { ready } from "../sessions";
-import { readSavedSetting, writeSavedSetting } from "../saved-settings";
+import { failed, ready } from "../sessions";
+import {
+  readSavedSetting,
+  resetSavedSettings,
+  storedSetting,
+  writeSavedSetting,
+} from "../saved-settings";
 import {
   archiveAfterMergeFeature,
   savedSettingsFeature,
+  sessionTitleInstructionsFeature,
   settingsEntityId,
   type Entity,
 } from "@whaleshark/protocol";
@@ -14,6 +20,9 @@ import { createWorkspace } from "../machines/workspace";
 import { createMockSource, sampleSettings } from "../sessions/mock";
 import { openSettings, type SettingsPage } from "../shell/overlays";
 import { renderApp } from "../test/app";
+import { setup as withFiles } from "../test/files";
+import { openSession } from "../test/git";
+import { agentItem } from "../test/timeline";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
 import { connectedState, fakeServer, onLocal, result } from "../test/server";
 import { asksFirst } from "./confirmations";
@@ -365,6 +374,7 @@ describe("settings window", () => {
     ["default permission mode", "sessions/Permissions"],
     ["OpenRouter", "sessions/Model by API key"],
     ["title writer", "sessions/Written by"],
+    ["session title instructions", "sessions/Title instructions"],
     ["close terminal", "general/Before closing a terminal that is busy"],
   ])("another name, %s, finds the setting", (query, found) => {
     expect(findSettings(query, "linux").map((item) => `${item.page}/${item.name}`)).toContain(
@@ -423,6 +433,47 @@ describe("a window too narrow for the list beside the page", () => {
 });
 
 describe("General page", () => {
+  test("file links follow the device's destination on the next click and after reopening", async () => {
+    const { source, user, unmount } = withFiles({ "notes.txt": { text: "Notes" } });
+    await openSession("s1");
+    await act(async () => source.write("s1", agentItem(1, "See notes.txt.")));
+    const link = async () => {
+      const conversation = await screen.findByRole("region", { name: "Conversation" });
+      return within(conversation).findByRole("button", { name: "notes.txt" });
+    };
+    expect(findSettings("file links", undefined)).toContainEqual(
+      expect.objectContaining({ page: "general", name: "Open file links in" }),
+    );
+    const options = async () => {
+      act(() => openSettings("general"));
+      const conversations = await screen.findByRole("region", { name: "Conversations" });
+      return within(within(conversations).getByRole("group", { name: "Open file links in" }));
+    };
+    const choose = async (before: string, after: string) => {
+      const group = await options();
+      expect(group.getByRole("button", { name: before }).getAttribute("aria-pressed")).toBe("true");
+      await user.click(group.getByRole("button", { name: after }));
+      await user.keyboard("{Escape}");
+    };
+    await choose("Dialog", "Side pane");
+    await user.click(await link());
+    expect(await screen.findByRole("region", { name: "notes.txt" })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(storedSetting("reader.fileLinks")).toBe("pane");
+    await choose("Side pane", "Dialog");
+    await user.click(await link());
+    expect(await screen.findByRole("dialog", { name: /notes\.txt/ })).toBeTruthy();
+    await user.keyboard("{Escape}");
+    await choose("Dialog", "Side pane");
+    unmount();
+    resetSavedSettings();
+    renderApp();
+    const group = await options();
+    expect(group.getByRole("button", { name: "Side pane" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+  });
+
   test("in the desktop app, how Ctrl+Q quits is the last row of Ask first and says what it does", async () => {
     const quitKey = { set: vi.fn(), onHint: () => () => {} };
     const { user } = renderApp({ desktop: { platform: "linux", quitKey } });
@@ -834,6 +885,61 @@ describe("Notifications page", () => {
   });
 });
 
+describe("session title instructions", () => {
+  async function open() {
+    const source = createMockSource({ projects: [], sessions: [] });
+    const save = vi.spyOn(source, "updateSettings");
+    const { user } = renderApp({ source });
+    act(() => openSettings("sessions"));
+    const group = within(await screen.findByRole("region", { name: "Titles and branch names" }));
+    const field = group.getByRole<HTMLTextAreaElement>("textbox", { name: "Title instructions" });
+    return { user, field, save, group, source };
+  }
+
+  test("Enter adds a line, blur saves the whole choice and whitespace clears it", async () => {
+    const { user, field, save, group, source } = await open();
+    expect(field.rows).toBe(4);
+    expect(field.value).toBe("");
+    expect(field.placeholder).toContain("German");
+    expect(group.getByText(/new sessions and when you choose “Suggest a new name”/)).toBeTruthy();
+    await user.type(field, "Use German.{Enter}Keep punctuation.");
+    expect(save).not.toHaveBeenCalled();
+    await user.tab();
+    expect(save).toHaveBeenCalledExactlyOnceWith({
+      titleInstructions: "Use German.\nKeep punctuation.",
+      scope: "everywhere",
+    });
+    await user.clear(field);
+    await user.paste(" \n\t ");
+    await user.tab();
+    await waitFor(() => expect(field.value).toBe(""));
+    expect(save).toHaveBeenLastCalledWith({ titleInstructions: "", scope: "everywhere" });
+    await act(async () => void source.updateSettings({ titleInstructions: "From another app." }));
+    expect(field.value).toBe("From another app.");
+  });
+
+  test("validation and a server refusal both keep the complete draft for correction", async () => {
+    const { user, field, save, group } = await open();
+    const limit = "🌊".repeat(500);
+    await user.click(field);
+    await user.paste(limit + "!");
+    await user.tab();
+    expect((await group.findByRole("alert")).textContent).toContain("2,000 UTF-8 bytes");
+    expect(field.value).toBe(limit + "!");
+    expect(save).not.toHaveBeenCalled();
+    save.mockResolvedValueOnce(failed("Settings are busy."));
+    await user.clear(field);
+    await user.paste(limit);
+    await user.tab();
+    expect((await group.findByRole("alert")).textContent).toContain("Settings are busy.");
+    expect(field.value).toBe(limit);
+    await user.click(field);
+    await user.tab();
+    await waitFor(() => expect(group.queryByRole("alert")).toBeNull());
+    expect(save).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("Commits and PRs page", () => {
   async function page(settings = {}) {
     const source = createMockSource({
@@ -936,9 +1042,10 @@ describe("Applies to, with two connections", () => {
     desk = {} as Settings,
     harbor = {} as Settings | null,
     features = [] as string[],
+    deskFeatures = [] as string[],
     name = "desk",
   } = {}) {
-    const local = localSummary(connectedState(1), { name });
+    const local = localSummary(connectedState(1, undefined, deskFeatures), { name });
     const state = connectedState(1, "1", features, forgeId);
     const remote = sshSummary(forgeId, "harbor", undefined, { state });
     const machines = fakeMachines(harbor ? [local, remote] : [local]);
@@ -1104,6 +1211,128 @@ describe("Applies to, with two connections", () => {
     act(() => a.setState({ state: "connecting", ...onLocal }));
     await page("sessions", "Sessions");
     expect(await screen.findByText(/^This computer and harbor are not connected/)).toBeTruthy();
+  });
+
+  test("title instructions are hidden on an older computer and skipped on a shared write", async () => {
+    const { user, a, b } = await start({
+      features: [sessionTitleInstructionsFeature],
+      harbor: { titleInstructions: undefined, onlyHere: [] },
+    });
+    const sessions = await page("sessions", "Sessions");
+    const field = () =>
+      sessions.queryByRole<HTMLTextAreaElement>("textbox", { name: "Title instructions" });
+    expect(field()!.value).toBe("");
+    await user.type(field()!, "Uppercase");
+    await user.tab();
+    await waitFor(() =>
+      expect([updates(a), updates(b)]).toEqual([
+        [],
+        [{ titleInstructions: "Uppercase", scope: "everywhere" }],
+      ]),
+    );
+    await act(async () => b.replyTo("settings.update", result({})));
+    await choose(user, "desk");
+    expect(field()).toBeNull();
+    await user.click(screen.getByRole("searchbox"));
+    await user.paste("session title instructions");
+    expect(screen.getByText("No matching settings")).toBeTruthy();
+  });
+
+  test("different title instructions show both choices and a refused draft stays on its computer", async () => {
+    const features = [sessionTitleInstructionsFeature];
+    const { user, a, b } = await start({
+      desk: { titleInstructions: "Use German.", onlyHere: [] },
+      harbor: { titleInstructions: "Use uppercase.", onlyHere: [] },
+      deskFeatures: features,
+      features,
+    });
+    const sessions = await page("sessions", "Sessions");
+    const field = () =>
+      sessions.getByRole<HTMLTextAreaElement>("textbox", { name: "Title instructions" });
+    expect(field().placeholder).toBe("Mixed");
+    expect(sessions.getByText(/desk: Use German.*harbor: Use uppercase/)).toBeTruthy();
+    await choose(user, "desk");
+    expect(field().value).toBe("Use German.");
+    await user.clear(field());
+    await user.paste("Just one word");
+    await user.tab();
+    await waitFor(() =>
+      expect(updates(a)).toEqual([{ titleInstructions: "Just one word", scope: "here" }]),
+    );
+    await act(async () =>
+      a.replyTo("settings.update", { outcome: "failure", reason: "connection_lost" }),
+    );
+    expect(await sessions.findByRole("alert")).toBeTruthy();
+    expect(field().value).toBe("Just one word");
+    await choose(user, "harbor");
+    expect(field().value).toBe("Use uppercase.");
+    expect(sessions.queryByRole("alert")).toBeNull();
+    expect(updates(b)).toEqual([]);
+  });
+
+  test("a partial refusal keeps the shared title draft and identifies the computer", async () => {
+    const features = [sessionTitleInstructionsFeature];
+    const { user, a, b } = await start({
+      desk: { titleInstructions: "Use German.", onlyHere: [] },
+      harbor: { titleInstructions: "Use uppercase.", onlyHere: [] },
+      deskFeatures: features,
+      features,
+    });
+    const sessions = await page("sessions", "Sessions");
+    const field = sessions.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Title instructions",
+    });
+    const titleInstructions = "Use French.\nKeep names.";
+    await user.click(field);
+    await user.paste(titleInstructions);
+    await user.tab();
+    const shared = [{ titleInstructions, scope: "everywhere" }];
+    await waitFor(() => expect([updates(a), updates(b)]).toEqual([shared, shared]));
+    await act(async () => {
+      a.replyTo("settings.update", result({}));
+      b.replyTo("settings.update", { outcome: "error", code: "failed", message: "Busy." });
+    });
+    expect((await sessions.findByRole("alert")).textContent).toContain("harbor did not change");
+    expect(field.value).toBe(titleInstructions);
+  });
+
+  test("a clear can be retried on blur after only one computer accepted it", async () => {
+    const features = [sessionTitleInstructionsFeature];
+    const saved = { titleInstructions: "Use German.", onlyHere: [] };
+    const { user, a, b } = await start({
+      desk: saved,
+      harbor: saved,
+      deskFeatures: features,
+      features,
+    });
+    const sessions = await page("sessions", "Sessions");
+    const field = sessions.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Title instructions",
+    });
+    await user.clear(field);
+    await user.tab();
+    const clear = { titleInstructions: "", scope: "everywhere" };
+    await waitFor(() => expect([updates(a), updates(b)]).toEqual([[clear], [clear]]));
+    await act(async () => {
+      a.replyTo("settings.update", result({}));
+      a.changed(1, "e", 1, 2, entities(2, "desk", { ...base, ...saved, titleInstructions: "" }));
+      b.replyTo("settings.update", { outcome: "error", code: "failed", message: "Busy." });
+    });
+    expect((await sessions.findByRole("alert")).textContent).toContain("harbor did not change");
+    expect(sessions.getByText(/desk: No instructions.*harbor: Use German/)).toBeTruthy();
+    expect(field.value).toBe("");
+    expect(field.placeholder).not.toBe("Mixed");
+    expect(updates(b)).toEqual([]);
+    await user.click(field);
+    await user.tab();
+    await waitFor(() => expect(updates(b)).toEqual([clear]));
+    await act(async () => {
+      a.replyTo("settings.update", result({}));
+      b.replyTo("settings.update", result({}));
+      b.changed(1, "e", 1, 2, entities(2, "harbor", { ...base, ...saved, titleInstructions: "" }));
+    });
+    expect(sessions.queryByRole("alert")).toBeNull();
+    expect(field.placeholder).toContain("German");
   });
 
   test("only the chosen remote computer offers archiving after merge", async () => {

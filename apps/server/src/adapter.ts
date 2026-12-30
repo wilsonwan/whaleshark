@@ -167,6 +167,7 @@ type IsolatedTextOperation = (
 export interface TitleOptions extends CheckOptions {
   model?: string;
   thinkingLevel?: string;
+  instructions?: string;
   text: string;
   folder: string;
   processes: AgentProcessRecorder;
@@ -462,8 +463,8 @@ export interface AdapterSession {
   ): Promise<ModelSwitch>;
   /**
    * Ends the agent's process and frees what the session holds. It can be called at any time and
-   * more than once, never fails, and resolves once the process has ended. Items it
-   * reports before it first waits may still count, and nothing else it reports does.
+   * more than once, never fails, and resolves once the process has ended. Items it reports
+   * before it first waits and an exit notice before it resolves may still count.
    */
   close(): Promise<void>;
 }
@@ -599,10 +600,10 @@ export type AdapterEvent =
   | { type: "background-files"; running: boolean }
   /**
    * The reference by which the agent can find its conversation again: an opaque string of 1 to
-   * 1,024 characters, reported at most once per adapter session, and only once the agent has
-   * recorded the conversation. The server stores it and never sends it to a client.
+   * 1,024 characters, reported once the agent has recorded the conversation. A later report
+   * must name the reference it replaces. The server never sends either to a client.
    */
-  | { type: "reference"; reference: string }
+  | { type: "reference"; reference: string; replaces?: string }
   /**
    * Where the running turn is in the conversation: `before` is right before the turn's own message,
    * and `after` is behind all that the conversation holds by now. Only from an adapter that

@@ -78,7 +78,13 @@ internal data class CardFace(
 }
 
 /** What the person answered to an ask of the coordinator, until it is taken. */
-@Immutable internal class AskAnswer(val pressed: String?, val failure: String?)
+@Immutable
+internal class AskAnswer(
+    val pressed: String?,
+    val failure: String?,
+    /** What was pressed and could not be sent. */
+    val unsent: String? = null,
+)
 
 /** What the cards of all chats of one connection share while the app runs. */
 internal class CardBook(private val machine: MachineSessions, val kept: KeptCards) {
@@ -182,6 +188,10 @@ internal class ChatCards(
     var connection by mutableStateOf(machine.connection)
         private set
 
+    /** The connection for reading, even while a pause leaves no [connection] for answers. */
+    var reading by mutableStateOf(machine.connection)
+        private set
+
     var epoch by mutableStateOf<String?>(null)
         private set
 
@@ -281,7 +291,8 @@ internal class ChatCards(
         val directory = machine.shownDirectory()
         val live = machine.link.directory.snapshot.value.cursor != null
         val row = directory.mission(mission)
-        connection = machine.connection
+        reading = machine.connection
+        connection = reading.takeIf { row?.pausedAt == null }
         epoch = machine.link.directory.snapshot.value.cursor?.epoch
         val waiting = directory.waitingIn(mission)
         val active = row != null && row.archivedAt == null
@@ -469,9 +480,10 @@ internal class ChatCards(
     fun answer(ask: MissionAsk, text: String?, pressed: String?) {
         val desk = desk
         if (machine.connection == null || desk.busy || ask.id in answered) return
+        if (machine.missions.pauses.of(mission).holds) return
         val key = cardKey(null, ask.id)
         answers[key] = AskAnswer(pressed ?: "", null)
-        desk.answer(ask.id, text, { answers[key] = AskAnswer(null, it) }) {
+        desk.answer(ask.id, text, { answers[key] = AskAnswer(null, it, pressed) }) {
             answered += ask.id
             observe()
         }
@@ -552,7 +564,7 @@ internal fun rememberChatCards(
         delay(COUNT_SETTLES)
         cards.readsAsks = cards.mayHaveAsks
     }
-    val reads = cards.readsAsks && cards.connection != null
+    val reads = cards.readsAsks && cards.reading != null
     DisposableEffect(cards, reads) {
         val close = if (reads) machine.missions.open(mission) else null
         onDispose { close?.invoke() }

@@ -8,6 +8,7 @@ import {
   maxAttachmentNameLength,
   maxQueueEntryIdLength,
   queueEntryIdSchema,
+  readAwaySession,
   requestIdSchema,
   maxRequestIdLength,
   maxOptions,
@@ -242,6 +243,8 @@ export function tool<Input, Output>(entry: {
   needsTurn?: boolean;
   /** Throws when the session may not call it, also for another computer. */
   mayCall?: (server: Conversation, caller: string) => void;
+  /** Takes the computer in its input itself. */
+  choosesComputer?: boolean;
   run: (
     server: Conversation,
     caller: string,
@@ -284,7 +287,9 @@ export function tool<Input, Output>(entry: {
       try {
         activeSender({ [sender]: { session, signal } });
         entry.mayCall?.(server, session);
-        const away = server.computers?.take(entry.name, session, input, signal);
+        const away = entry.choosesComputer
+          ? undefined
+          : server.computers?.take(entry.name, session, input, signal);
         const outcome = away && (await away);
         if (outcome && !("settled" in outcome)) return outcome;
         if (outcome) {
@@ -295,7 +300,8 @@ export function tool<Input, Output>(entry: {
           input &&
           typeof input === "object" &&
           "computer" in input &&
-          input.computer !== undefined
+          input.computer !== undefined &&
+          !entry.choosesComputer
         )
           throw new ActionError(errorCode.unsupported, "No other computer can be used from here");
         if (
@@ -426,7 +432,7 @@ export const branchName = (bytes: number) =>
       if (Buffer.byteLength(value) > bytes)
         context.addIssue({ code: "too_big", origin: "string", maximum: bytes, inclusive: true });
     });
-const computerInput = textInput(maxMachineNameLength).optional();
+export const computerInput = textInput(maxMachineNameLength).optional();
 const startInput = z.strictObject({
   computer: computerInput,
   text: textInput(maxForwardedMessageLength).regex(/\S/u),
@@ -705,7 +711,7 @@ export async function startSession(
     input.title === undefined
       ? undefined
       : cutString(server.scrub(caller, input.title), maxTitleLength);
-  if (place) checkDepth(server, caller);
+  if (place || readAwaySession(caller)?.role === "from") checkDepth(server, caller);
   else if (!child) countStart(server, caller);
   if (!settings) throw new ActionError(errorCode.notFound, projectIdHint);
   server.adapter(agent);

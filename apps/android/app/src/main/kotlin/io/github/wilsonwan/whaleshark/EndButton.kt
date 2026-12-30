@@ -49,6 +49,7 @@ internal class Alternative(
 internal enum class EndLook {
     VOICE,
     SEND,
+    RESUME,
     STOP,
 }
 
@@ -69,6 +70,10 @@ internal class EndAction(
 ) {
     val enabled
         get() = disabled == null && !working
+
+    fun sendOnReturn() {
+        if (look == EndLook.SEND && enabled) act()
+    }
 }
 
 private class Press {
@@ -171,7 +176,11 @@ private fun Face(look: EndLook, working: Boolean, enabled: Boolean) {
         else ->
             Disc(enabled, size = 40.dp) {
                 Icon(
-                    if (look == EndLook.VOICE) LineIcons.audioLines else LineIcons.arrowUp,
+                    when (look) {
+                        EndLook.VOICE -> LineIcons.audioLines
+                        EndLook.RESUME -> LineIcons.play
+                        else -> LineIcons.arrowUp
+                    },
                     contentDescription = null,
                     Modifier.size(20.dp),
                 )

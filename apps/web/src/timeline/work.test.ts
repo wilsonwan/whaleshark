@@ -54,9 +54,9 @@ describe("a turn that the agent began itself", () => {
       row.kind === "entry" ? row.item : row.kind,
     );
 
-  test("leaves the answer before it in the shortest view", () => {
-    const items = [said(), run("ls"), said(), notice, said(), said()];
-    expect(shown(items, "Minimal")).toEqual([items[2], notice, items[5]]);
+  test("keeps the preceding answer and both parts of its own reply in the shortest view", () => {
+    const items = [said(), run("ls"), said(), notice, said(), run("pwd"), said(), said()];
+    expect(shown(items, "Minimal")).toEqual([items[2], notice, items[6], items[7]]);
   });
 
   test("comes after the changes of the turn before it", () => {

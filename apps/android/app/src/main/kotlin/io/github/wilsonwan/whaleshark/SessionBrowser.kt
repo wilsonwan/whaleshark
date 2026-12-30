@@ -12,6 +12,7 @@ import io.github.wilsonwan.whaleshark.protocol.PORT_FAMILY
 import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.SESSION_PORTS
+import io.github.wilsonwan.whaleshark.protocol.SESSION_SERVERS
 import io.github.wilsonwan.whaleshark.protocol.SessionPort
 import io.github.wilsonwan.whaleshark.protocol.SettingsChange
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
@@ -40,6 +41,8 @@ private fun Bitmap.encoded(): Pair<ByteArray, String> {
 
 /** The browser of a session. Its page stays open while the person looks at something else. */
 internal class SessionBrowser(private val machine: MachineSessions, private val session: String) {
+    val servers = SessionServers(machine, session)
+
     private val computer
         get() = machine.name.marked()
 
@@ -101,6 +104,8 @@ internal class SessionBrowser(private val machine: MachineSessions, private val 
     /** Runs while the browser is on the screen. */
     suspend fun follow(connection: Connected?): Unit = coroutineScope {
         if (needs != null) return@coroutineScope
+        ports = null
+        portsFailure = null
         launch { machine.link.directory.snapshot.collect { allowed = allows() } }
         if (connection == null) return@coroutineScope
         launch {
@@ -108,6 +113,11 @@ internal class SessionBrowser(private val machine: MachineSessions, private val 
                 .collect { problem ->
                     if (problem == PageProblem.AWAY && machine.connection === connection) reload()
                 }
+        }
+        if (SESSION_SERVERS in connection.features) {
+            snapshotFlow { page == null && opening == null }
+                .collectLatest { choosing -> if (choosing) servers.follow(connection) }
+            return@coroutineScope
         }
         if (!listsPorts(connection)) return@coroutineScope
         snapshotFlow { page == null && opening == null && allowed }
@@ -120,7 +130,7 @@ internal class SessionBrowser(private val machine: MachineSessions, private val 
     }
 
     private suspend fun look(connection: Connected) {
-        when (val found = machine.actions.ports(connection, session)) {
+        when (val found = servers.lookup(connection) ?: return) {
             is SessionResult.Success -> {
                 ports = found.value
                 portsFailure = null

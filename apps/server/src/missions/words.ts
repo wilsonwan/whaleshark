@@ -1,7 +1,12 @@
-import { missionIndexFile, type MissionAsk, type TimelineItem } from "@whaleshark/protocol";
+import {
+  missionIndexFile,
+  readAwaySession,
+  type MissionAsk,
+  type TimelineItem,
+} from "@whaleshark/protocol";
 import { cutString } from "../item-size.ts";
 import { isEnd } from "./hold.ts";
-import { instructions, whenDone } from "./instructions.ts";
+import { instructions, linkedThreadRule, whenDone } from "./instructions.ts";
 import { givenGoal, noGoal } from "./opening.ts";
 import { quietWords } from "./quiet-words.ts";
 import type { News, NewsKind, StoredMission, StoredPart } from "./store.ts";
@@ -86,12 +91,15 @@ export function newsBatch(news: readonly News[], about: (session: string) => Tel
   };
   for (const { kind, session, text } of news) {
     const teller = session === null ? undefined : about(session);
-    const line = session === null ? "Project update." : lineOf(kind, session);
+    const stoppedAway = kind === "stopped" && session !== null && readAwaySession(session);
+    const line =
+      (session === null ? "Project update." : lineOf(kind, session)) +
+      (stoppedAway ? " Go on with it only if that is right." : "");
     const full = teller?.isProject
       ? messageOf(teller, text)
       : !text
         ? line
-        : session !== null && bySession.includes(kind)
+        : session !== null && (bySession.includes(kind) || stoppedAway)
           ? `${line}\n${fence("report of an agent", unfenced(text))}`
           : `${line} ${text}`;
     length += 2 + full.length;
@@ -139,7 +147,18 @@ export interface MarkedPart extends StoredPart {
   isSuggestion?: boolean | undefined;
   /** The person moved a session of theirs in, which is this thread. */
   isMovedIn?: boolean | undefined;
+  /** The computer that its session is on, when it is another one. */
+  on?: OnComputer | undefined;
 }
+
+/** `session` is what the session tools here take, and null while nobody knows whether it began. */
+export interface OnComputer {
+  computer: string;
+  session: string | null;
+}
+
+const onWords = ({ computer, session }: OnComputer) =>
+  `on ${computer}, ${session === null ? "where nobody knows yet whether it began" : `session ${session}`}`;
 
 const maxNamed = 20;
 
@@ -243,6 +262,7 @@ const partLine = ({
   thread,
   note,
   session,
+  on,
   resolvedBy,
   isSuggestion,
   isMovedIn,
@@ -254,6 +274,7 @@ const partLine = ({
     ...(isMovedIn ? ["moved in by the person"] : []),
     ...(resolvedBy ? [resolvedWords[resolvedBy]] : []),
     ...(session ? [`session ${session}`] : []),
+    ...(on ? [onWords(on)] : []),
   ].join(", ")})${note ? `: ${note}` : ""}`;
 
 function speaker(item: TimelineItem) {
@@ -265,6 +286,7 @@ function speaker(item: TimelineItem) {
 
 /** What a coordinator has to know of the folders and files that its threads share. */
 const foldersAndFiles = [
+  linkedThreadRule,
   "- Threads that work in the same folder without worktrees share its files. Never let two of them write the same files: start the second one after the first, or say in both tasks which files are whose. A folder without Git has no worktrees.",
   "- The project keeps files for all its threads. mission_file lists, reads and adds them. A thread hears at its start which files there are. When it needs a later one, tell it the path.",
 ].join("\n");
@@ -331,6 +353,65 @@ export function coordinatorBrief(
   ].join("\n\n");
 }
 
+const othersInFolder =
+  "- Other sessions may work in this folder now. Change only the files that belong to your task, and tell the coordinator if you need one that belongs to another.";
+const lastMessage =
+  "- Write your last message for a person: what is there now, how you checked it, what you assumed and what is left. Use no ids and no names of tools.";
+const missingOrRefused =
+  "- When something is missing or was refused, say first what it is and how to fix it.";
+
+const subject = ({ title, detail }: Pick<StoredPart, "title" | "detail">) =>
+  fence("your subject", detail ? `${title}\n\n${detail}` : title);
+
+/** Below this, what is left of the memory says nothing. */
+const leastIndex = 200;
+
+/**
+ * The first message for a thread on another computer, which has none of the tools of a project. Only
+ * the memory is shortened to fit into `max` characters. Undefined when the rest does not fit.
+ */
+export function awayBrief({
+  mission,
+  index,
+  part,
+  task,
+  max,
+}: {
+  mission: Pick<StoredMission, "title" | "goal" | "standIn" | "rules">;
+  index: string;
+  part: Pick<StoredPart, "title" | "detail">;
+  task: string;
+  max: number;
+}): string | undefined {
+  const written = (memory: string) =>
+    [
+      `You work in a thread of a project in Whaleshark: “${mission.title}”. A coordinator, which is another agent on another computer, gave you its subject and reads your last message. Work on this subject, also when a follow-up comes.`,
+      [
+        "How it works:",
+        "- The project is on that other computer. Its files and the files of its memory are not here, and neither is work that was not pushed. When you need something that you cannot find, say what is missing instead of guessing.",
+        othersInFolder,
+        lastMessage,
+        missingOrRefused,
+      ].join("\n"),
+      goalOf("goal of the project", givenGoal(mission)),
+      fence("rules, written by the person", mission.rules),
+      memory,
+      subject({ ...part, detail: part.detail === task ? "" : part.detail }),
+      `Your task follows.\n\n${task}`,
+    ].join("\n\n");
+  const size = (text: string) => Array.from(text).length;
+  const label = `memory, ${missionIndexFile}`;
+  const whole = written(fence(label, index));
+  if (size(whole) <= max) return whole;
+  const shortened = `${label}, shortened to fit into this message`;
+  const room = max - size(written(fence(shortened, "x"))) + 1;
+  if (room >= leastIndex) return written(fence(shortened, cutString(index.trim(), room)));
+  const without = written(
+    "The project has a memory too. It was left out, as it did not fit into this message.",
+  );
+  return size(without) <= max ? without : undefined;
+}
+
 /** What a thread reads first. `isMovedIn` is for a session of the person that became one. */
 export function partBrief(
   around: Around & {
@@ -348,12 +429,12 @@ export function partBrief(
     [
       "How it works:",
       "- To tell the coordinator something before you are done, use mission_tell. Use it too when the person asks to remember something for the project. mission_read shows the project and its memory. If they are not listed, load them with find_tools.",
-      "- Other sessions may work in this folder now. Change only the files that belong to your task, and tell the coordinator if you need one that belongs to another.",
+      othersInFolder,
       "- If you need a folder beyond your own, tell the coordinator its full path and why, and end your turn. The person decides.",
       "- What can be seen, show with show_proof once it is done.",
       "- The project keeps files for all its sessions. mission_file lists and reads them. When you made a file that others may need later and that is not part of the code you commit, such as a document, a table or a picture, add it with mission_file and name it in your last message.",
-      "- Write your last message for a person: what is there now, how you checked it, what you assumed and what is left. Use no ids and no names of tools.",
-      "- When something is missing or was refused, say first what it is and how to fix it.",
+      lastMessage,
+      missingOrRefused,
       "- If you need an answer from the person to go on, ask with your question tool. If you have none, put the question at the very end of your last message. Never end with a question when you can finish without the answer.",
       "- When a small task is finished, you made and changed no file, and there is nothing else to look at, call mission_close, and then write your last message. A file is something to look at, also when it is committed or merged.",
       "- You cannot start other sessions. If the subject is too big, say so to the coordinator.",
@@ -365,9 +446,7 @@ export function partBrief(
     fence("rules, written by the person", mission.rules),
     memoryOf(around),
     ...(around.library ? [around.library] : []),
-    ...(part
-      ? [fence("your subject", part.detail ? `${part.title}\n\n${part.detail}` : part.title)]
-      : []),
+    ...(part ? [subject(part)] : []),
     isMovedIn ? "The new message follows." : "Your task follows.",
   ].join("\n\n");
 }

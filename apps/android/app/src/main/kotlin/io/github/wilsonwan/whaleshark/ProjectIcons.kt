@@ -7,6 +7,9 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -14,31 +17,81 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
-import io.github.wilsonwan.whaleshark.protocol.ProjectIconImage
+import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
+import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.FOLDER_CUSTOM_ICONS
+import io.github.wilsonwan.whaleshark.protocol.FolderMark
+import io.github.wilsonwan.whaleshark.protocol.LETTER_ICON
+import io.github.wilsonwan.whaleshark.protocol.PROJECT_CHOICES
 import io.github.wilsonwan.whaleshark.protocol.projectIconTypes
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.TimeMark
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
+internal data class FolderIconChoice(val path: String? = null, val mark: FolderMark? = null) {
+    val automatic
+        get() = path == null && mark == null
+}
+
+internal val EntityData.Project.iconChoice
+    get() = FolderIconChoice(icon, folderMark)
+
 /** The icons of the projects on one connection. A project's icon is asked for while it is shown. */
 @Stable
 internal class ProjectIcons(private val machine: MachineSessions) {
-    private class Held(val version: String, val image: ImageBitmap)
+    private class Held(val version: String?, val image: ImageBitmap)
 
-    private class Asked(val connection: Connected, val at: TimeMark)
+    private class Found(val version: String?, val data: ByteArray?)
 
+    private class Asked(val connection: Connected, val at: TimeMark, var loading: Boolean = true)
+
+    private var choices by mutableStateOf(emptyMap<String, FolderIconChoice>())
     private val images = mutableStateMapOf<String, Held>()
     private val asked = mutableMapOf<String, Asked>()
-    private val loading = mutableSetOf<String>()
     private val shown = mutableMapOf<String, Int>()
     private val gate = Semaphore(MAX_ASKING)
 
     fun image(project: String): ImageBitmap? = images[project]?.image
+
+    fun mark(project: String): FolderMark? = choices[project]?.mark
+
+    fun pictures(project: String, choice: FolderIconChoice) = flow {
+        val hide = show(project)
+        try {
+            val connections = machine.link.state.onEach { refresh(project) }
+            val pictures = snapshotFlow { image(project).takeIf { choices[project] == choice } }
+            emitAll(connections.combine(pictures) { _, picture -> picture })
+        } finally {
+            hide()
+        }
+    }
+
+    fun observe(snapshot: DirectorySnapshot) {
+        val previous = choices
+        val now = buildMap {
+            for (entity in snapshot.entities.values) {
+                val project = entity.data as? EntityData.Project ?: continue
+                put(entity.id, project.iconChoice)
+            }
+        }
+        if (previous == now) return
+        choices = now
+        for (id in previous.keys + now.keys) {
+            if (previous[id] == now[id]) continue
+            asked.remove(id)
+            images.remove(id)
+            if (id in shown && id in now) refresh(id)
+        }
+    }
 
     /** Keeps [project] among those shown until the returned call. */
     fun show(project: String): () -> Unit {
@@ -53,37 +106,60 @@ internal class ProjectIcons(private val machine: MachineSessions) {
     /** Asks for the icon when the connection changed since the last answer, or it is [age] old. */
     fun refresh(project: String, age: Duration = REFRESH_AFTER) {
         val connection = machine.connection ?: return
-        if (FEATURE !in connection.features || project in loading) return
+        val choice = choices[project] ?: return
+        if (FEATURE !in connection.features || choice.path == LETTER_ICON || choice.mark != null)
+            return
         val last = asked[project]
-        if (last != null && last.connection === connection && last.at.elapsedNow() < age) return
-        asked[project] = Asked(connection, machine.clock.markNow())
-        loading += project
+        if (
+            last != null &&
+                last.connection === connection &&
+                (last.loading || last.at.elapsedNow() < age)
+        )
+            return
+        val request = Asked(connection, machine.clock.markNow())
+        asked[project] = request
+        fun current() = asked[project] === request && machine.connection === connection
         machine.scope.launch {
             try {
-                val held = images[project]
-                val result = gate.withPermit {
-                    machine.actions.projectIcon(connection, project, held?.version)
-                }
-                if (machine.connection === connection && result is SessionResult.Success)
-                    take(project, held, result.value)
+                val found =
+                    gate.withPermit {
+                        if (!current()) return@launch
+                        find(connection, project, choice.path, images[project]?.version)
+                    } ?: return@launch
+                if (!current()) return@launch
+                val image = found.data?.let { withContext(machine.worker) { decodeIcon(it) } }
+                if (!current()) return@launch
+                if (image == null) images.remove(project)
+                else images[project] = Held(found.version, image)
+                trim()
             } finally {
-                loading -= project
+                request.loading = false
             }
         }
     }
 
-    /** Asks again for the icon of a project that got another one. */
-    fun changed(project: String) {
-        if (project in asked) refresh(project, Duration.ZERO)
-    }
-
-    private suspend fun take(project: String, held: Held?, icon: ProjectIconImage?) {
-        if (icon != null && icon.version == held?.version) return
-        val data = icon?.data?.takeIf { icon.type in projectIconTypes }
-        val image = data?.let { withContext(machine.worker) { decodeIcon(it) } }
-        if (icon == null || image == null) images.remove(project)
-        else images[project] = Held(icon.version, image)
-        trim()
+    private suspend fun find(
+        connection: Connected,
+        project: String,
+        path: String?,
+        version: String?,
+    ): Found? {
+        // Older servers can answer projects.icon with another picture when the chosen file is gone.
+        if (
+            path != null &&
+                FOLDER_CUSTOM_ICONS !in connection.features &&
+                PROJECT_CHOICES in connection.features
+        ) {
+            val offered = machine.actions.iconChoices(connection, project)
+            if (offered !is SessionResult.Success) return null
+            val picture = offered.value.find { it.path == path && it.type in projectIconTypes }
+            return Found(null, picture?.data)
+        }
+        val result = machine.actions.projectIcon(connection, project, version)
+        if (result !is SessionResult.Success) return null
+        val icon = result.value
+        if (icon != null && icon.version == version) return null
+        return Found(icon?.version, icon?.data?.takeIf { icon.type in projectIconTypes })
     }
 
     private fun trim() {
@@ -113,7 +189,6 @@ internal fun decodeIcon(bytes: ByteArray): ImageBitmap? {
     return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
 }
 
-/** The project's own icon from [sessions] where it has one, otherwise its lettered tile. */
 @Composable
 internal fun ProjectMark(
     sessions: MachineSessions?,
@@ -131,5 +206,11 @@ internal fun ProjectMark(
             onPauseOrDispose {}
         }
     }
-    ProjectIcon(name, modifier, size, project?.let { icons?.image(it) })
+    ProjectIcon(
+        name,
+        modifier,
+        size,
+        project?.let { icons?.image(it) },
+        project?.let { icons?.mark(it) },
+    )
 }

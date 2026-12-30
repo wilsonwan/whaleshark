@@ -58,6 +58,7 @@ internal fun suggestionStand(
     return when {
         card != null && taken -> SuggestionStand.TAKEN
         now?.session != null || part?.session != null -> SuggestionStand.STARTED
+        now?.on != null || part?.on != null -> SuggestionStand.STARTED
         starts -> SuggestionStand.STARTING
         state == MissionThreadState.QUEUED ->
             if (now?.suggestion.isStarting) SuggestionStand.STARTING else SuggestionStand.IN_LINE

@@ -57,12 +57,14 @@ internal fun ConversationItem(
     val item = row.item
     when (row.part) {
         RowPart.STEPS -> {
-            val tool = item.content.appTool
-            if (tool == null || visuals == null)
-                return StepsLine(row.steps, row.waiting) { open(row.key) }
+            if (row.stepMode == ReaderMode.MINIMAL) return TurnSteps(row) { open(row.key) }
             Column {
-                StepsLine(row.steps, row.waiting) { open(row.key) }
-                key(visuals, tool.app) { McpApp(visuals, tool, keepApp) }
+                if (row.stepMode == ReaderMode.FULL)
+                    StepRecord(item, item.id in row.waiting, onParsed)
+                else StepsLine(row.steps, row.waiting) { open(row.key) }
+                val tool = item.content.appTool
+                if (tool != null && visuals != null)
+                    key(visuals, tool.app) { McpApp(visuals, tool, keepApp) }
             }
             return
         }
@@ -76,6 +78,7 @@ internal fun ConversationItem(
         }
         RowPart.TIME -> return TimeLine(item.time)
         RowPart.NEW -> return NewLine()
+        RowPart.MODEL -> return ModelLine(row.words)
         RowPart.NEWS -> return NewsLine(row) { open(row.key) }
         RowPart.THREADS -> return SentLine(row) { open(row.key) }
         RowPart.EARLIER ->
@@ -85,6 +88,11 @@ internal fun ConversationItem(
         RowPart.MADE -> return ThreadFiles(row) { open(row.key) }
         RowPart.FAILED -> return FailedLine(row.words) { open(row.key) }
         RowPart.ITEM -> {
+            val tool = item.content.appTool
+            if (tool != null) {
+                if (visuals != null) key(visuals, tool.app) { McpApp(visuals, tool, keepApp) }
+                return
+            }
             val told = item.content as? ItemContent.User
             if (told?.news != null) return NewsText(told.text)
             if (told != null && row.words.isNotEmpty())
@@ -121,6 +129,7 @@ internal fun ConversationItem(
                         ThreadsBelow(row, threads) { open(row.key) }
                 }
             is ItemContent.Notice if content.endsThread -> Mark(LineIcons.circleCheck, content.text)
+            is ItemContent.Notice if content.tellsModel -> ModelLine(content.text)
             is ItemContent.Notice ->
                 Surface(
                     Modifier.fillMaxWidth(),
@@ -629,13 +638,17 @@ private fun Output(output: ToolOutput, onParsed: () -> Unit, short: Boolean = fa
 }
 
 @Composable
-internal fun RequestSubject(subject: ApprovalSubject) {
-    when (subject) {
+internal fun RequestSubject(details: RequestDetails.Approval) {
+    when (val subject = details.subject) {
         is ApprovalSubject.Command -> Wrapped(subject.command)
         is Tool.Edit -> ConversationDiff(subject)
         is ApprovalSubject.ToolCall -> {
             Revealed(subject.name)
-            subject.input?.let { ToolInput(it) }
+            subject.input?.let { input ->
+                if (details.choices.any { it.reach == ChoiceReach.SESSION && it.words != null })
+                    Wrapped(input)
+                else ToolInput(input)
+            }
         }
     }
 }
@@ -714,7 +727,11 @@ internal fun ItemContent.Request.result() =
         RequestOutcome.ANSWERED ->
             when (details) {
                 is RequestDetails.Approval ->
-                    if (checkNotNull(choice).allows) "Allowed" else "Denied"
+                    when {
+                        allowedForSession() -> "Allowed for this session"
+                        checkNotNull(choice).allows -> "Allowed"
+                        else -> "Denied"
+                    }
                 is RequestDetails.Trust -> if (trusted == true) "Trusted" else "Not trusted"
                 is RequestDetails.Secret -> "Provided"
                 is RequestDetails.Questions -> "Answered"
@@ -786,7 +803,7 @@ internal fun RecordSheet(
                 )
             if (details is RequestDetails.Approval) {
                 if (details.message != null) MessageWords(details)
-                else if (!details.installsTools) RequestSubject(details.subject)
+                else if (!details.installsTools) RequestSubject(details)
                 details.reason?.let { Revealed(it) }
             }
             actions()

@@ -6,8 +6,10 @@ import io.github.wilsonwan.whaleshark.protocol.BackgroundKind
 import io.github.wilsonwan.whaleshark.protocol.BackgroundOutcome
 import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_PORTS
+import io.github.wilsonwan.whaleshark.protocol.SESSION_SERVERS
 import io.github.wilsonwan.whaleshark.protocol.SessionBackground
 import io.github.wilsonwan.whaleshark.protocol.SessionPort
+import io.github.wilsonwan.whaleshark.protocol.TerminalRecord
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 
 /** Something that runs, or ran, beside the conversation. */
@@ -113,7 +115,7 @@ internal fun shownRows(before: List<BackgroundRow>, now: List<BackgroundRow>): L
 }
 
 /** The words of the pill, and whether something needs the person. */
-internal data class PillWords(val text: String, val asks: Boolean)
+internal data class PillWords(val text: String, val asks: Boolean, val quiet: Boolean = false)
 
 internal fun pillWords(rows: List<BackgroundRow>): PillWords? {
     val asking = rows.count { it.state == SubagentState.ASKS }
@@ -130,15 +132,23 @@ internal fun pillWords(rows: List<BackgroundRow>): PillWords? {
 @Stable
 internal class BackgroundBook(private val machine: MachineSessions, private val session: String) {
     val stops = Stops(machine)
+    val servers
+        get() = machine.browser(session).servers
+
+    fun choose(terminal: TerminalRecord) {
+        machine.shownTerminals[session] = terminal.id
+    }
 
     var rows by mutableStateOf<List<BackgroundRow>?>(null)
 
-    var ports by mutableStateOf<List<SessionPort>>(emptyList())
-        private set
+    private var listed by mutableStateOf<Pair<Connected, List<SessionPort>>?>(null)
+
+    fun ports(connection: Connected) = listed?.takeIf { it.first === connection }?.second.orEmpty()
 
     suspend fun lookForPorts(connection: Connected) {
-        val found = machine.actions.ports(connection, session)
-        if (found is SessionResult.Success) ports = found.value
+        listed = null
+        val found = servers.lookup(connection)
+        if (found is SessionResult.Success) listed = connection to found.value
     }
 
     fun openPort(port: Int) = machine.browser(session).go("$port")
@@ -154,9 +164,13 @@ internal class BackgroundShown(
     private val now: List<BackgroundRow>,
     private val subagents: SubagentsShown,
     val connection: Connected?,
+    private val toTerminal: () -> Unit,
     private val toBrowser: () -> Unit,
 ) {
-    val pill = pillWords(now)
+    val servers =
+        if (connection != null && SESSION_SERVERS in connection.features) book.servers else null
+    val pill =
+        pillWords(now) ?: servers?.let { PillWords("Terminals and servers", false, quiet = true) }
     val stops
         get() = book.stops
 
@@ -172,6 +186,12 @@ internal class BackgroundShown(
         book.rows = null
     }
 
+    fun show(terminal: TerminalRecord) {
+        book.choose(terminal)
+        close()
+        toTerminal()
+    }
+
     fun keep() {
         rows?.let { if (it != book.rows) book.rows = it }
     }
@@ -185,12 +205,13 @@ internal class BackgroundShown(
                 .map { it.key }
 
     suspend fun lookForPorts() {
-        if (connection != null && SESSION_PORTS in connection.features)
+        if (servers == null && connection != null && SESSION_PORTS in connection.features)
             book.lookForPorts(connection)
     }
 
     fun ports(row: BackgroundRow) =
-        if (row.goesOn) book.ports.filter { it.background == row.key }.map { it.port }
+        if (servers == null && connection != null && row.goesOn)
+            book.ports(connection).filter { it.background == row.key }.map { it.port }
         else emptyList()
 
     val opensPorts
@@ -220,10 +241,12 @@ internal fun rememberBackground(
     entries: List<SessionBackground>,
     subagents: SubagentsShown,
     connection: Connected?,
+    toTerminal: () -> Unit,
     toBrowser: () -> Unit,
 ): BackgroundShown {
     val book = remember(machine, session) { BackgroundBook(machine, session) }
     val browser by rememberUpdatedState(toBrowser)
+    val terminal by rememberUpdatedState(toTerminal)
     val shown =
         remember(book, entries, subagents, connection) {
             BackgroundShown(
@@ -231,12 +254,13 @@ internal fun rememberBackground(
                 backgroundRows(entries, subagents.background, subagents::title),
                 subagents,
                 connection,
+                { terminal() },
             ) {
                 browser()
             }
         }
     SideEffect { shown.keep() }
     val commands = shown.commands
-    LaunchedEffect(connection, commands) { if (commands.isNotEmpty()) shown.lookForPorts() }
+    LaunchedEffect(book, connection, commands) { if (commands.isNotEmpty()) shown.lookForPorts() }
     return shown
 }

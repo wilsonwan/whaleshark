@@ -45,7 +45,7 @@ export function FolderChoice({
   const found = text.trim() ? matchingByName(entries, text) : entries;
   const rows = found.slice(0, mostRows).map(({ id, name, shown }): ChoiceRow => ({
     key: id,
-    icon: <ProjectIcon project={id} name={name} />,
+    icon: <ProjectIcon own project={id} name={name} />,
     title: name,
     detail: shown,
     onChoose: () => onFolder(id),

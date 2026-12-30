@@ -255,6 +255,7 @@ object SessionMethods {
     val setModel = SessionMethod("sessions.setModel") { Unit }
     val compact = SessionMethod("sessions.compact") { Unit }
     val switchAgent = SessionMethod("sessions.switchAgent") { Unit }
+    val restartAgent = SessionMethod("sessions.restartAgent") { Unit }
     val gitInit = SessionMethod("git.init") { Unit }
     val gitStatus = SessionMethod("git.status", ::readGitStatus)
     val gitDiff = SessionMethod("git.diff", ::readGitDiff)
@@ -263,6 +264,7 @@ object SessionMethods {
     val readImage = SessionMethod("images.read", ::readImagePage)
     val readMedia = SessionMethod("media.read", ::readMediaPage)
     val listPorts = SessionMethod("ports.list", ::readPorts)
+    val stopPort = SessionMethod("ports.stop") { Unit }
     val usageReport = SessionMethod("usage.report", ::readUsageReport)
     val spendReset = SessionMethod("usage.spendReset", ::readAgentLimits)
     val usageLimits = SessionMethod("usage.limits", ::readUsageLimits)
@@ -284,6 +286,7 @@ object SessionMethods {
             )
         }
     val bases = SessionMethod("worktrees.bases", ::readBases)
+    val worktreeSetup = SessionMethod("sessions.worktreeSetup", ::readWorktreeSetup)
     val worktreeFolder =
         SessionMethod("sessions.worktree") { it.text("sessionFolder", Limits.MAX_PATH_LENGTH) }
     val upload = SessionMethod("attachments.upload") { readAttachment(it.fields("attachment")) }
@@ -561,6 +564,7 @@ object SessionMethods {
                 stopBackground,
                 setMode,
                 switchAgent,
+                restartAgent,
                 gitInit,
                 gitStatus,
                 gitDiff,
@@ -581,9 +585,11 @@ object SessionMethods {
                 GitWrites.startBranch,
                 GitWrites.writeMessage,
                 worktreeFolder,
+                worktreeSetup,
                 readImage,
                 readMedia,
                 listPorts,
+                stopPort,
                 usageReport,
                 usageLimits,
                 usageSources,
@@ -970,6 +976,9 @@ private fun pageParams(session: String, page: String, version: Long?) = buildJso
     put("page", page)
     version?.let { put("version", it) }
 }
+
+fun restartAgent(session: String) =
+    SessionCall(SessionMethods.restartAgent, buildJsonObject { put("session", entityId(session)) })
 
 fun switchAgent(session: String, agent: String, giveSummary: Boolean? = null) =
     SessionCall(

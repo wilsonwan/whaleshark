@@ -9,7 +9,7 @@ import { ConnectionIcon } from "../machines/ConnectionIcon";
 import type { MachinesStore } from "../machines/store";
 import { chooseTarget, newMachine, newSessionKey } from "../new-session";
 import { showProject } from "../projects";
-import { ProjectIcon } from "../projects/ProjectIcon";
+import { JoinedProjectIcon, ProjectIcon } from "../projects/ProjectIcon";
 import {
   joinProjects,
   canWaitForPerson,
@@ -146,7 +146,7 @@ export function projectPageGroups(state: SourceState | undefined): ChoiceGroup[]
       choices: joinProjects(state?.projects ?? []).map((entry) => ({
         key: `project-page:${entry.id}`,
         title: entry.name,
-        icon: <ProjectIcon project={entry.projects[0]!.id} name={entry.name} />,
+        icon: <JoinedProjectIcon entry={entry} />,
         run: () => showProject(entry.id),
       })),
     },

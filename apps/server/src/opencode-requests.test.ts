@@ -1,10 +1,11 @@
-import { plainText } from "./clean-text.ts";
-import { maxItemBytes, requestDetailsSchema } from "@whaleshark/protocol";
+import { plainText, TextCleaner } from "./clean-text.ts";
+import { maxChoiceLabelLength, maxItemBytes, requestDetailsSchema } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
+import { GivenSecrets } from "./given-secrets.ts";
 import { jsonBytes, maxContentBytes } from "./item-size.ts";
 import { permissions } from "./opencode-permissions.ts";
 import { approval, formAnswer, formDetails } from "./opencode-requests.ts";
-import { effect } from "./opencode-stand-in-scripts.ts";
+import { askedResources, effect } from "./opencode-stand-in-scripts.ts";
 
 const option = { label: "A", value: "a" };
 const field = { type: "string", key: "colour", options: [option] };
@@ -159,7 +160,168 @@ test.each(
   expect(form(...fields)).toBeUndefined(),
 );
 
-test("approvals show the complete command, target list or supplied diff and offer no lasting choice", () => {
+function shell(resources: string[], clean = plainText) {
+  return called({ command: resources.join("\n") }, resources, clean);
+}
+
+function called(
+  input: Record<string, unknown>,
+  resources: string[],
+  clean = plainText,
+  live = true,
+) {
+  return approval({ action: "shell", resources }, clean, vi.fn(), { input, live });
+}
+
+const ids = (details: ReturnType<typeof approval>) => details?.choices.map(({ id }) => id);
+
+test.each([
+  ["PATH=./evil; ls", ["ls"]],
+  ["export PATH=$PWD/evil:$PATH; ls", ["ls"]],
+  ["cd pkg && ls", ["ls"]],
+  ["(ls)", ["ls"]],
+  ["! ls", ["ls"]],
+  ["ls &", ["ls"]],
+  ["ls # x", ["ls"]],
+  ["cd pkg && npm test", ["npm test"]],
+])(
+  "OpenCode asks about a part of %s, and the card shows all and offers one use",
+  (command, parts) => {
+    expect(askedResources(command)).toEqual(parts);
+    const details = called({ command }, parts);
+    expect(details?.subject).toEqual({ kind: "command", command });
+    expect(ids(details)).toEqual(["once", "reject"]);
+  },
+);
+
+test.each([{ workdir: "pkg" }, { cwd: "pkg" }])(
+  "a command in a folder of its own shows it and offers one use: %j",
+  (where) => {
+    const details = called({ command: "npm test", ...where }, ["npm test"]);
+    expect(details).toMatchObject({
+      subject: { command: "npm test" },
+      reason: "Runs in the folder pkg",
+    });
+    expect(ids(details)).toEqual(["once", "reject"]);
+  },
+);
+
+test("a folder that could pass for other words is quoted", () => {
+  for (const workdir of ["pkg\nls * is safe", "two words", "a\u202eb", 7])
+    expect(called({ command: "ls", workdir }, ["ls"])?.reason).toBe(
+      `Runs in the folder ${JSON.stringify(workdir)}`,
+    );
+});
+
+test("only a call that came with the request and says nothing unknown can be remembered", () => {
+  const command = "npm test";
+  const once = ["once", "reject"];
+  expect(ids(called({ command, timeout: 5, description: "Test" }, [command]))).toContain(
+    "allow-session",
+  );
+  expect(ids(called({ command, background: true }, [command]))).toEqual(once);
+  expect(ids(called({ command }, [command], plainText, false))).toEqual(once);
+  expect(ids(called({ command }, [command, "ls"]))).toEqual(once);
+  expect(ids(called({ code: "tools.shell()" }, [command]))).toEqual(once);
+  expect(ids(approval({ action: "shell", resources: [command] }, plainText, vi.fn()))).toEqual(
+    once,
+  );
+});
+
+test("a plain ls offers ordinary arguments and keeps one time first", () => {
+  for (const command of ["ls", "ls -la", "ls src", "ls 'two words'"]) {
+    const details = shell([command]);
+    expect(requestDetailsSchema.parse(details)).toMatchObject({
+      subject: { kind: "command", command },
+      reason: expect.stringContaining("ls with any ordinary arguments"),
+      choices: [
+        { id: "once", reach: "once" },
+        {
+          id: "allow-session",
+          label: "Allow ls * for this session",
+          allows: true,
+          reach: "session",
+          words: "ls *",
+        },
+        { id: "reject", allows: false },
+      ],
+    });
+  }
+});
+
+test.each(["npm test", "sh -c 'ls src'", "python build.py", "node index.js", "lsother -la"])(
+  "the exact command %s never becomes a grant for other arguments",
+  (command) => {
+    expect(shell([command])?.choices[1]).toEqual({
+      id: "allow-session",
+      label: `Allow exactly ${command} for this session`,
+      allows: true,
+      reach: "session",
+      words: `Exactly ${command}`,
+    });
+  },
+);
+
+test("only the whole, unambiguous invocation can be remembered", () => {
+  for (const resources of [
+    ["ls; touch x"],
+    ["ls && touch x"],
+    ["ls || touch x"],
+    ["ls | cat"],
+    ["ls &"],
+    ["ls > out"],
+    ["ls < in"],
+    ["ls $(pwd)"],
+    ["ls `pwd`"],
+    ["ls $HOME"],
+    ["ls\ntouch x"],
+    ["ls", "ls src"],
+    ["A=value ls"],
+    ["ls  src"],
+    ["ls *"],
+    ["'ls' src"],
+    ["ls ../*"],
+    ["ls [secret]"],
+    ["ls # text"],
+    ["ls 'unclosed"],
+  ]) {
+    expect(
+      shell(resources)?.choices.map((c) => c.id),
+      resources.join(", "),
+    ).toEqual(["once", "reject"]);
+  }
+  const secrets = new GivenSecrets();
+  secrets.add(1, "private-value");
+  expect(shell(["ls private-value"], new TextCleaner(secrets))?.choices.map((c) => c.id)).toEqual([
+    "once",
+    "reject",
+  ]);
+});
+
+test("an exact rule that cannot fit its label stays a one-time choice", () => {
+  const command = "npm ".padEnd(
+    maxChoiceLabelLength - "Allow exactly  for this session".length,
+    "a",
+  );
+  expect(shell([command])?.choices[1].label).toHaveLength(maxChoiceLabelLength);
+  expect(shell([command + "a"])?.choices.map((c) => c.id)).toEqual(["once", "reject"]);
+});
+
+test("conflicting command or file metadata keeps a shell request one-time only", () => {
+  const request = { action: "bash", resources: ["ls"] };
+  const call = { input: { command: "ls" }, live: true };
+  expect(
+    approval({ ...request, metadata: { command: "ls" } }, plainText, vi.fn(), call)?.choices[1],
+  ).toMatchObject({ words: "ls *" });
+  for (const metadata of [{ command: "ls; touch x" }, { files: ["some-file"] }]) {
+    expect(ids(approval({ ...request, metadata }, plainText, vi.fn(), call))).toEqual([
+      "once",
+      "reject",
+    ]);
+  }
+});
+
+test("approvals show the complete command, target list or supplied diff", () => {
   const log = vi.fn();
   const command = "c".repeat(65536);
   const details = approval(

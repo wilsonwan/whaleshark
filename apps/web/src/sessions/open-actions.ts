@@ -15,7 +15,7 @@ interface Handler {
   */
   act: (
     id: string,
-    action: OpenSessionAction | "suggest",
+    action: OpenSessionAction | "suggest" | "wake" | "unarchive",
     until?: SnoozeUntil,
     invoker?: HTMLElement | null,
   ) => void;
@@ -52,7 +52,7 @@ export function actOnOpenSession(
 /** Acts on a session as its row menu does, showing the sidebar so its Undo can be reached. */
 export function actAsRow(
   id: string,
-  action: OpenSessionAction | "suggest",
+  action: OpenSessionAction | "suggest" | "wake" | "unarchive",
   until?: SnoozeUntil,
   invoker?: HTMLElement | null,
 ) {

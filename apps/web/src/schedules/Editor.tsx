@@ -410,13 +410,13 @@ export function Editor({
               placeholder="Choose a folder"
               icon={
                 chosenProject && (
-                  <ProjectIcon project={chosenProject.id} name={chosenProject.name} />
+                  <ProjectIcon own project={chosenProject.id} name={chosenProject.name} />
                 )
               }
               items={projects.map((p) => ({
                 value: p.id,
                 label: p.name,
-                icon: <ProjectIcon project={p.id} name={p.name} />,
+                icon: <ProjectIcon own project={p.id} name={p.name} />,
               }))}
               value={project ?? null}
               onValueChange={(project) =>

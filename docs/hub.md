@@ -200,7 +200,8 @@ the app is connected through the hub at that moment, it asks first and names the
 
 You can link your computers. An agent on one can then start sessions and subagents on another, follow
 them, and hear when they end. You ask for it in your own words, for example "run the tests on the desktop
-as well", and the agent chooses the computer.
+as well", and the agent chooses the computer. The coordinator of a project can
+[start a thread there](projects.md#a-thread-on-another-computer) too.
 
 Open **Settings**, then **Hub**, then **Computers on the hub**. Each computer has two switches under
 **Work on other computers**. Both are off until you switch them on:

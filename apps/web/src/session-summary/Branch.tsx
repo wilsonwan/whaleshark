@@ -2,11 +2,10 @@ import { Copy, Files, Folder, GitBranch } from "lucide-react";
 import { useRef, useState } from "react";
 import { PathText, plainText, useSessionFolderStatus } from "../git";
 import { showToolsTab, useToolsPaneBeside } from "../shell";
-import type { Session } from "../sessions";
+import { type Session, useShowBeside } from "../sessions";
 import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
 import { WorktreeItems } from "../worktrees";
 import { LineButton } from "./Line";
-import { useShowBeside } from "./show-beside";
 
 /** The branch a session works on. Press it for its folder and what can be done with it. */
 export function Branch({ session }: { session: Session }) {

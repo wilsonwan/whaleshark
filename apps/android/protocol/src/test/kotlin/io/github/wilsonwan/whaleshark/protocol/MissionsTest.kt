@@ -56,14 +56,20 @@ class MissionsTest {
         )
         assertEquals(MissionAgent("claudecode", "opus", "high"), read.mission.plan.coordinator)
         assertNull(read.mission.reached)
-        assertEquals(PartState.CHECKING, read.parts.single().state)
-        assertEquals(listOf(12L), read.parts.single().pulls)
+        val basket = read.parts.single()
+        assertEquals(PartState.CHECKING, basket.state)
+        assertEquals(listOf(12L), basket.pulls)
+        assertNull(basket.on)
         assertTrue(read.decisions.single().differs)
         assertEquals(listOf(false, true, false), read.asks.map { it.look })
         assertEquals(listOf("Yes", "Wait a week"), read.asks.first().choices)
         assertEquals(MISSION_INDEX, read.files.single().name)
 
-        val reached = detail(results("missions.get").last()).mission
+        val archived = detail(results("missions.get").last())
+        val tests = archived.parts.single()
+        assertEquals("Desk", tests.on?.name)
+        assertNull(tests.session)
+        val reached = archived.mission
         assertEquals(listOf("Pictures of the products"), reached.reached?.next)
         assertNull(reached.session)
         assertNotNull(reached.archivedAt)
@@ -141,6 +147,85 @@ class MissionsTest {
     }
 
     @Test
+    fun aFolderThatWasRemovedIsNamed() {
+        val method = Missions.rename(id, "Shop").method
+        val read =
+            method.result(results("missions.update").first { "goneFolders" in it.obj("mission") })
+        assertEquals(
+            listOf(GoneFolder(read.goneFolders.single().id, "Website")),
+            read.goneFolders,
+        )
+        assertFalse(read.goneFolders.single().id in read.plan.folders)
+        assertEquals(emptyList<GoneFolder>(), detail().mission.goneFolders)
+        fun changed(value: JsonElement) =
+            detail(whole.with("mission", whole.obj("mission").with("goneFolders", value)))
+                .mission
+                .goneFolders
+        assertEquals(emptyList<GoneFolder>(), changed(JsonNull))
+        assertEquals(emptyList<GoneFolder>(), changed(JsonPrimitive("web")))
+        val nameless = buildJsonObject { put("id", "f") }
+        assertEquals(emptyList<GoneFolder>(), changed(JsonArray(listOf(nameless))))
+    }
+
+    @Test
+    fun aFirstGoalCanHaveTheSameWordsAsTheTemporaryOne() {
+        val words = "Make a shop"
+        assertEquals(
+            buildJsonObject {
+                put("id", id)
+                put("goal", words)
+                putJsonObject("ifUnchanged") { put("goal", words) }
+            },
+            Missions.goal(id, words, words).params,
+        )
+        assertFalse("ifUnchanged" in Missions.goal(id, words).params)
+    }
+
+    @Test
+    fun applyingTheWorkerToOpenThreadsChecksTheProjectFirstEvenWhenItAlreadyMatches() {
+        val worker = MissionAgent("worker", "large", "high")
+        val call = Missions.worker(id, worker, worker)
+        val sent = call.params.getValue("worker")
+        assertEquals(JsonPrimitive("large"), sent.jsonObject["model"])
+        assertEquals(sent, call.params.getValue("ifUnchanged").jsonObject["worker"])
+        assertFalse("ifUnchanged" in Missions.worker(id, worker).params)
+    }
+
+    @Test
+    fun whetherItGoesOnAfterALimitIsSentAlone() {
+        val sent = params("missions.update")
+        assertTrue(Missions.continueAfterLimit(id, false, expected = true).params in sent)
+        assertEquals(
+            buildJsonObject {
+                put("id", id)
+                put("continueAfterLimit", true)
+            },
+            Missions.continueAfterLimit(id, true).params,
+        )
+        val read = Missions.rename(id, "S").method
+        val results = results("missions.update")
+        assertTrue(results.any { read.result(it).continueAfterLimit == false })
+        val old = JsonObject(results.first().obj("mission") - "continueAfterLimit")
+        assertNull(read.result(buildJsonObject { put("mission", old) }).continueAfterLimit)
+        for (broken in listOf(JsonNull, JsonPrimitive("true"), JsonPrimitive(1))) {
+            val result = whole.with("mission", old.with("continueAfterLimit", broken))
+            assertNull(detail(result).mission.continueAfterLimit)
+        }
+    }
+
+    @Test
+    fun theFoldersAreSentAlsoWhenTheyAreTheSame() {
+        assertEquals(
+            buildJsonObject {
+                put("id", id)
+                putJsonArray("folders") { add("a") }
+                putJsonObject("ifUnchanged") { putJsonArray("folders") { add("a") } }
+            },
+            Missions.folders(id, listOf("a"), listOf("a")).params,
+        )
+    }
+
+    @Test
     fun aProjectSaysWhatStandsInAndHowItBegan() {
         val method = Missions.create(detail().mission.plan).method
         val (older, named) = results("missions.create")
@@ -215,6 +300,26 @@ class MissionsTest {
     }
 
     @Test
+    fun aCoordinatorIsRestartedByItsProject() {
+        val call = Missions.restartCoordinator(id)
+        assertEquals("missions.restartCoordinator", call.method.name)
+        assertEquals(params("missions.restartCoordinator").single(), call.params)
+        call.method.result(results("missions.restartCoordinator").single())
+    }
+
+    @Test
+    fun aProjectSaysSinceWhenItsCoordinatorIsSilent() {
+        val data = directory.first { it.str("kind") == "mission" }.obj("data")
+        fun since(json: JsonObject) =
+            (entity("mission", json) as EntityData.Mission?)?.run { silentSince }
+        assertEquals(1766044800000, since(data.with("silentSince", JsonPrimitive(1766044800000))))
+        assertNull(since(data.with("silentSince", JsonNull)))
+        assertNotNull(entity("mission", JsonObject(data - "silentSince")))
+        assertNull(since(JsonObject(data - "silentSince")))
+        assertNull(entity("mission", data.with("silentSince", "long")))
+    }
+
+    @Test
     fun aPausedProjectSaysWhatWasCutOffAndHowMuchNewsWaits() {
         val data = directory.first { it.str("kind") == "mission" }.obj("data")
         fun read(json: JsonObject) = entity("mission", json) as EntityData.Mission?
@@ -261,26 +366,6 @@ class MissionsTest {
     }
 
     @Test
-    fun aCoordinatorIsRestartedByItsProject() {
-        val call = Missions.restartCoordinator(id)
-        assertEquals("missions.restartCoordinator", call.method.name)
-        assertEquals(params("missions.restartCoordinator").single(), call.params)
-        call.method.result(results("missions.restartCoordinator").single())
-    }
-
-    @Test
-    fun aProjectSaysSinceWhenItsCoordinatorIsSilent() {
-        val data = directory.first { it.str("kind") == "mission" }.obj("data")
-        fun since(json: JsonObject) =
-            (entity("mission", json) as EntityData.Mission?)?.run { silentSince }
-        assertEquals(1766044800000, since(data.with("silentSince", JsonPrimitive(1766044800000))))
-        assertNull(since(data.with("silentSince", JsonNull)))
-        assertNotNull(entity("mission", JsonObject(data - "silentSince")))
-        assertNull(since(JsonObject(data - "silentSince")))
-        assertNull(entity("mission", data.with("silentSince", "long")))
-    }
-
-    @Test
     fun aThreadSaysWhereItStands() {
         val sent = directory.filter { it.str("kind") == "mission-thread" }.map { it.obj("data") }
         val threads = sent.map { entity("mission-thread", it) }
@@ -315,6 +400,16 @@ class MissionsTest {
         assertEquals(MissionThreadState.ARCHIVED, turnedDown.state)
         assertNull(turnedDown.session)
         assertNull(turnedDown.resolvedAt)
+
+        val (away, outOfReach) = threads.takeLast(2).map { it as EntityData.MissionThread }
+        val desk = "7d1f0c52-3a84-4b6e-9f2d-5c8a1e6b0d94"
+        assertEquals(
+            ThreadElsewhere(desk, "Desk", "0b5e9d3a-6c1f-4a7e-8d24-f19c3b7a5e60"),
+            away.on,
+        )
+        assertEquals(MissionThreadState.WORKING, away.state)
+        assertNull(away.session)
+        assertEquals(ThreadElsewhere(desk, "Desk", null, unreachable = true), outOfReach.on)
 
         val landing = entity("mission-thread", sent.first().with("state", "landing"))
         assertEquals(MissionThreadState.LANDING, (landing as EntityData.MissionThread).state)
@@ -494,6 +589,9 @@ class MissionsTest {
             Missions.look(id, color = MissionColor.RED.wire).params,
         )
         assertThrows(IllegalArgumentException::class.java) { Missions.look(id) }
+        val checked =
+            Missions.look(id, color = "light-green", expectedIcon = "", expectedColor = "")
+        assertTrue(checked.params in sent)
     }
 
     @Test
@@ -743,6 +841,10 @@ class MissionsTest {
                 put("notify", "nothing")
             },
             Missions.notify(id, MissionNotices.NOTHING).params,
+        )
+        assertTrue(
+            Missions.notify(id, MissionNotices.ALL, "coordinator-and-needs-you").params in
+                params("missions.update")
         )
         assertEquals(
             listOf("all", "coordinator-and-needs-you", "coordinator", "needs-you", "nothing"),

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { agentRunning } from "../sessions/current";
 import {
   ready,
+  useRemoteSubagent,
   useSource,
   useFromSource,
   sameEntries,
@@ -159,6 +160,7 @@ export function useSubagents(session: Session) {
     ).reverse(),
     (item) => item.status === "running",
   );
+  useRemoteSubagent(session, tasks);
   return {
     children,
     tasks,

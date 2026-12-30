@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { lstatSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   errorCode,
   jobNameSchema,
@@ -17,11 +18,13 @@ import {
   type TerminalStartedBy,
 } from "@whaleshark/protocol";
 import type { AgentEnvironment } from "../agent-environment.ts";
-import { killProcessGroup } from "../agent-process.ts";
+import { killGraceMs, killProcessGroup } from "../agent-process.ts";
+import { programsOf, signalPrograms, type Program } from "../agent-programs.ts";
 import type { Transfers } from "../connection.ts";
 import { quote } from "../log.ts";
 import { MethodError } from "../method-error.ts";
 import { maxSocketPathBytes } from "../paths.ts";
+import { readProcess } from "../process-stat.ts";
 import type { SessionClock } from "../timeline.ts";
 import {
   HostConnection,
@@ -67,7 +70,9 @@ export type EventSender = <N extends EventName>(name: N, data: EventData<N>) => 
 export const unsupportedJobs = "This terminal host does not support jobs.";
 
 export interface TerminalsOptions {
+  launched?: (terminal: HostTerminal, pid: number, mark: string) => void;
   checkCreate?: (session: string, job: boolean, command?: FolderCommand) => void;
+  isSetup?: (terminal: string) => boolean;
   /** The data folder, by its real path. */
   dataDir: string;
   log: (line: string) => void;
@@ -122,6 +127,26 @@ type HostState =
   | { kind: "unavailable"; reason: string }
   | { kind: "stopped" };
 
+export async function closeSetupTerminal(
+  terminals: Pick<Terminals, "close" | "setupShell">,
+  id: string,
+) {
+  const marks = new Set([id]);
+  const shell = terminals.setupShell(id);
+  let programs = programsOf(marks, terminalVariable, shell ? [shell] : []);
+  await terminals.close(id);
+  const checkMs = 50;
+  for (let waited = 0; ; waited += checkMs) {
+    programs = programsOf(marks, terminalVariable, programs);
+    if (!programs.length) return;
+    if (waited >= 2 * killGraceMs)
+      throw new MethodError(errorCode.timedOut, "Some setup processes are still running.");
+    if (waited === 0) signalPrograms(programs, "SIGTERM");
+    else if (waited >= killGraceMs) signalPrograms(programs, "SIGKILL");
+    await delay(checkMs);
+  }
+}
+
 /**
  * The server's terminals: the ones its terminal host holds, and those lost with an earlier host,
  * with the connections attached to each.
@@ -133,6 +158,18 @@ export class Terminals {
 
   exitedAt(id: string) {
     return this.#entries.get(id)?.exitedAt;
+  }
+
+  isSetup(id: string): boolean {
+    return this.#options.isSetup?.(id) ?? false;
+  }
+
+  setupShell(id: string): Program | undefined {
+    const entry = this.#entries.get(id);
+    const pid = entry?.shellPid;
+    if (!pid || entry.terminal.state !== "running" || this.#host.kind !== "connected") return;
+    const shell = readProcess(pid);
+    if (shell?.parent === this.#host.pid && shell.group === pid) return { pid, ...shell };
   }
 
   #options: TerminalsOptions;
@@ -202,7 +239,7 @@ export class Terminals {
     const running = this.list().filter(({ state }) => state === "running");
     if (running.length === 0 || this.#host.kind !== "connected") return false;
     return (
-      running.some(({ job, command }) => job || command) ||
+      running.some(({ job, command, foreground }) => job || command || foreground) ||
       ((await runsProgram(this.#host.pid)) ?? true)
     );
   }
@@ -229,9 +266,10 @@ export class Terminals {
     signal?: AbortSignal,
     job?: string,
     command?: FolderCommand,
+    checkSetup?: (folder: string) => void,
   ): Promise<Terminal> {
     const created = this.#creating.then(() =>
-      this.#create(target, size, startedBy, signal, job, command),
+      this.#create(target, size, startedBy, signal, job, command, checkSetup),
     );
     const done = created.catch(() => {});
     this.#creating = done;
@@ -436,6 +474,7 @@ export class Terminals {
     signal?: AbortSignal,
     job?: string,
     command?: FolderCommand,
+    checkSetup?: (folder: string) => void,
   ): Promise<Terminal> {
     signal?.throwIfAborted();
     await this.settled();
@@ -459,6 +498,11 @@ export class Terminals {
       const running = ofTarget.find(
         ({ terminal }) => terminal.state === "running" && terminal.command?.line === command.line,
       );
+      if (running && checkSetup)
+        throw new MethodError(
+          errorCode.conflict,
+          "This command is already running in another terminal.",
+        );
       if (running) return this.#present(running.terminal);
     }
     if (job !== undefined) {
@@ -470,6 +514,20 @@ export class Terminals {
         );
       job = this.jobs?.name(target.session!, job) ?? job;
     }
+    const full =
+      ofTarget.length >= maxTerminalsPerTarget
+        ? ofTarget
+        : entries.length >= maxTerminals
+          ? entries
+          : [];
+    const finished = full.find(
+      ({ terminal, attachments }) =>
+        terminal.state !== "running" && attachments.size === 0 && this.isSetup(terminal.id),
+    );
+    if (finished) {
+      await this.close(finished.terminal.id);
+      return this.#create(target, size, startedBy, signal, job, command, checkSetup);
+    }
     if (startedBy === "agent" && ofTarget.length >= maxTerminalsPerTarget) {
       const oldest = ofTarget.find(
         ({ terminal }) => terminal.startedBy === "agent" && terminal.state === "exited",
@@ -477,7 +535,7 @@ export class Terminals {
       if (oldest) {
         await this.close(oldest.terminal.id);
         signal?.throwIfAborted();
-        return this.#create(target, size, startedBy, signal, job, command);
+        return this.#create(target, size, startedBy, signal, job, command, checkSetup);
       }
     }
     if (entries.length >= maxTerminals) {
@@ -495,6 +553,7 @@ export class Terminals {
     const names = new Set(ofTarget.map(({ terminal }) => terminal.name));
     let n = 1;
     while (names.has(`Terminal ${n}`)) n++;
+    checkSetup?.(folder);
     let entry: Entry | undefined;
     await connection.request<HostResults["create"]>(
       {
@@ -512,13 +571,16 @@ export class Terminals {
       },
       (result) => {
         const record = parseHostTerminal(result.terminal);
-        if (record !== undefined && record.job === job) entry = this.#add(record);
+        if (record !== undefined && record.job === job) entry = this.#keepTerminal(record);
       },
+      undefined,
+      checkSetup && ((record) => this.#closeLateSetup(record)),
     );
     if (entry === undefined) throw unavailable("The terminal host sent an invalid reply.");
     if (signal?.aborted) {
       if (entry.terminal.job) this.jobs?.cancel(entry.terminal.id);
-      await this.close(entry.terminal.id);
+      if (checkSetup) await closeSetupTerminal(this, entry.terminal.id);
+      else await this.close(entry.terminal.id);
       throw signal.reason;
     }
     this.#options.log(`Created terminal ${entry.terminal.id} for ${targetText(target)}`);
@@ -526,8 +588,16 @@ export class Terminals {
     return this.#present(entry.terminal);
   }
 
-  #add(record: HostTerminal): Entry {
-    const { shellPid, number, exitedAt, ...terminal } = record;
+  #closeLateSetup(record: HostTerminal): void {
+    this.#broadcast(this.#keepTerminal(record));
+    closeSetupTerminal(this, record.id).catch(() =>
+      this.#options.log(`Could not stop setup terminal ${record.id}, which started too late`),
+    );
+  }
+
+  #keepTerminal(record: HostTerminal): Entry {
+    const { shellPid, shellExecutable: _shell, number, exitedAt, launchMark, ...terminal } = record;
+    if (shellPid && launchMark) this.#options.launched?.(record, shellPid, launchMark);
     const entry: Entry = {
       shellPid,
       terminal,
@@ -557,12 +627,14 @@ export class Terminals {
       this.#detach(attachment);
       attachment.transfers.close(attachment.transfer);
     }
-    const { shellPid, number, exitedAt, ...terminal } = record;
+    const { shellPid, shellExecutable: _shell, number, exitedAt, launchMark, ...terminal } = record;
+    if (shellPid && launchMark) this.#options.launched?.(record, shellPid, launchMark);
     entry.exitedAt = exitedAt;
     entry.shellPid = shellPid;
     entry.number = number;
     this.#byNumber.set(number, entry);
     if (terminal.exit === undefined) delete entry.terminal.exit;
+    if (terminal.foreground === undefined) delete entry.terminal.foreground;
     Object.assign(entry.terminal, terminal, { job: entry.terminal.job });
     this.#waits.restart(terminal.id, terminal.offset);
     if (terminal.state === "exited") this.#saveScreen(entry);
@@ -585,9 +657,18 @@ export class Terminals {
 
   #update(entry: Entry, record: HostTerminal, now: boolean): void {
     if (this.#entries.get(record.id) !== entry) return;
-    const { shellPid: _pid, number: _, offset: __, exitedAt, ...fields } = record;
+    const {
+      shellPid: _pid,
+      shellExecutable: _shell,
+      number: _,
+      offset: __,
+      launchMark: _mark,
+      exitedAt,
+      ...fields
+    } = record;
     entry.exitedAt = exitedAt;
     if (fields.exit === undefined) delete entry.terminal.exit;
+    if (fields.foreground === undefined) delete entry.terminal.foreground;
     Object.assign(entry.terminal, fields, { job: entry.terminal.job });
     if (now) this.#broadcast(entry);
     else this.#broadcastLater(entry);
@@ -616,7 +697,7 @@ export class Terminals {
       hello: (hello, connection) => this.#connected(hello, connection, how),
       output: (number, data) => this.#output(number, data),
       changed: (record) => this.#changed(record),
-      lateCommand: (record) => this.#broadcast(this.#add(record)),
+      lateCommand: (record) => this.#broadcast(this.#keepTerminal(record)),
       closed: (connection) => this.#hostClosed(connection),
     };
   }
@@ -674,7 +755,7 @@ export class Terminals {
     this.#supportsJobs = hello.jobs === true;
     for (const record of hello.terminals) {
       const known = this.#entries.get(record.id);
-      if (known === undefined) this.#add(record);
+      if (known === undefined) this.#keepTerminal(record);
       else if (known.number === undefined) this.#revive(known, record);
     }
     if (this.jobs?.ready) this.jobs.reconcile();
@@ -1022,6 +1103,7 @@ export class Terminals {
     }
     for (const entry of unfinished) {
       entry.terminal.state = "lost";
+      delete entry.terminal.foreground;
       delete entry.terminal.exit;
       for (const attachment of entry.attachments) clearQueue(attachment);
       this.#options.log(

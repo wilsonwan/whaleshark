@@ -4,6 +4,7 @@ import { expect, test } from "vite-plus/test";
 import { renderApp } from "../test/app";
 import { connectedState } from "../test/server";
 import { needing, project, session, T0 } from "../test/sessions";
+import { pageSize, userItem } from "../test/timeline";
 import type { SubagentItem } from "../timeline";
 import { startersAcross } from "./across";
 import type { SourceMachine } from "./data";
@@ -126,13 +127,74 @@ function start({
     if (now.sessions !== last.sessions) last = { ...now, machines: rows };
     return last;
   };
-  return { ...renderApp({ source }), source };
+  return { ...renderApp({ source }), source, starter, child };
 }
 
 const row = (title: string) => {
   const list = screen.getByRole("list", { name: "Sessions" });
   return within(list).getByRole("button", { name: new RegExp(`^${title},`) });
 };
+
+test("a working session started on another computer leaves restart available", async () => {
+  const { user, source, child } = start({ items: [] });
+  act(() => source.put({ sessions: [{ ...child, state: "working", request: undefined }] }));
+  await user.click(row("Plan it"));
+  expect(within(row("Build the app")).getByText("Desk")).toBeTruthy();
+  await user.click(await screen.findByRole("button", { name: "Session menu" }));
+  const restart = await screen.findByRole("menuitem", { name: /Restart agent/ });
+  expect(restart.getAttribute("aria-disabled")).not.toBe("true");
+  await user.click(restart);
+  expect(await screen.findByText(/Your next message will restart the agent/)).toBeTruthy();
+});
+
+test.each(["list", "offline list", "conversation", "summary", "outside loaded history"])(
+  "restart follows the owning computer’s remote subagent report (%s)",
+  async (place) => {
+    const older = place === "outside loaded history";
+    const newer = older ? 550 : place === "summary" ? pageSize : 0;
+    const items = [run("r1"), ...Array.from({ length: newer }, (_, i) => userItem(i + 2))];
+    const { user, source, starter, child } = start({ items, isLive: place !== "offline list" });
+    if (place === "conversation" || place === "summary")
+      act(() => source.remove({ sessions: [child.id] }));
+    if (older) act(() => source.put({ sessions: [{ ...starter, hasRunningSubagents: true }] }));
+    if (place === "offline list" || older)
+      act(() => source.put({ sessions: [{ ...child, state: "working", request: undefined }] }));
+    await user.click(row("Plan it"));
+    if (older) {
+      expect(within(row("Build the app")).getByText("Desk")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Build the app, Running" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "1 running" })).toBeNull();
+    }
+    if (place === "offline list")
+      expect(within(row("Build the app")).getByTitle("Desk is not connected")).toBeTruthy();
+    if (place === "summary") {
+      await screen.findByRole("button", { name: "Build the app, Running" });
+      expect(screen.queryByRole("button", { name: "1 running" })).toBeNull();
+    }
+    await user.click(await screen.findByRole("button", { name: "Session menu" }));
+    const name = /Restart agent.*Wait for subagents to finish/;
+    const item = await screen.findByRole("menuitem", { name: /Restart agent/ });
+    expect(item.getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByRole("menuitem", { name })).toBe(item);
+    await user.keyboard("{Escape}");
+    await user.keyboard("{Control>}k{/Control}");
+    await user.type(await screen.findByRole("combobox"), ">restart agent");
+    const option = await screen.findByRole("option", { name });
+    expect(option.getAttribute("aria-disabled")).toBe("true");
+    if (place === "list" || older) {
+      act(() => source.put({ sessions: [{ ...child, state: "done", request: undefined }] }));
+      expect(screen.getByRole("option", { name }).getAttribute("aria-disabled")).toBe("true");
+    }
+    act(() => {
+      if (older) source.put({ sessions: [starter] });
+      else source.write(starter.id, run("r1", { status: "done", duration: 20 }));
+    });
+    const ready = await screen.findByRole("option", { name: "Restart agent" });
+    expect(ready.getAttribute("aria-disabled")).not.toBe("true");
+    await user.click(ready);
+    expect(await screen.findByText(/Your next message will restart the agent/)).toBeTruthy();
+  },
+);
 
 test("with two connections the starter follows the live one", () => {
   const child = translated(lamp).session(session("a", { startedBy: away(deskId, "b") }));

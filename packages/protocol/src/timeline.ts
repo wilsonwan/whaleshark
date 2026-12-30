@@ -207,6 +207,10 @@ export const approvalSubjectSchema = z.discriminatedUnion("kind", [
 /** What an approval `asks` about a command when the server cannot say safely what it does. */
 export const plainCommandWords = "Run this command?";
 
+/** A session choice with these words gives its full rule after the prefix on the first line of `reason`. */
+export const sessionRulesOnCard = "The rules shown on this card";
+export const sessionRulesPrefix = "Session rules: ";
+
 /** How far a yes reaches: this one time, the running turn, the session, or beyond it. */
 export const choiceReaches = ["once", "turn", "session", "always"] as const;
 export type ChoiceReach = (typeof choiceReaches)[number];
@@ -650,6 +654,8 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
       kind: z.literal("user"),
       quotes: quoteLinksSchema.optional(),
       turn: z.object({ model: z.string().nullable(), effort: z.string().nullable() }).optional(),
+      /** Present when the message joined a running turn. Older histories omit it. */
+      continuesTurn: z.literal(true).optional(),
       from: sessionAttributionSchema.optional(),
       automatic: z.enum(["limit-reset", "schedule", "job-ended", "watch"]).optional(),
       automaticId: z

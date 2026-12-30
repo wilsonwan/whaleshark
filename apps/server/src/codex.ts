@@ -381,6 +381,7 @@ class CodexSession implements AdapterSession {
       fail: (text) => this.#giveUp(text),
       log: open.log,
       asksPerson: (tool) => letsThrough(this.#mode) && !!tools?.asksPerson?.includes(tool),
+      mayRemember: () => !this.#open.onlyTools && letsThrough(this.#mode),
     });
     this.#limits = new CodexLimits(clock, {
       clean: open.clean,
@@ -578,6 +579,7 @@ class CodexSession implements AdapterSession {
     if (this.#turn) return { outcome: "failed", text: cannotSwitch };
     if (this.#lookingUp) return failed;
     if (!this.#thread) {
+      this.#requests.clearApprovals();
       this.#mode = mode;
       return { outcome: "switched" };
     }
@@ -600,6 +602,7 @@ class CodexSession implements AdapterSession {
         this.#giveUp(text);
         return { outcome: "refused", text };
       }
+      this.#requests.clearApprovals();
       this.#mode = mode;
       return { outcome: "switched" };
     } catch (error) {
@@ -1162,6 +1165,7 @@ class CodexSession implements AdapterSession {
   }
 
   #exited(exit: ProcessExit): void {
+    this.#requests.clearApprovals();
     this.#requests.end();
     this.#rpc.end();
     if (!this.#failure)

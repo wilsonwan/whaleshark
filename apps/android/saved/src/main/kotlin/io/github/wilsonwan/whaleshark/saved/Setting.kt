@@ -109,6 +109,8 @@ object Settings {
     val rawTsv = yesNo("files.tsv", false)
     val rawSvg = yesNo("files.svg", false)
     val showSkillsInSlash = yesNo("composer.showSkillsInSlash", true)
+    val openAtLastMessage = yesNo("sessions.openAtLastMessage", false)
+    val returnKey = word("composer.returnKey", "send", "send", "newline")
 
     val issueFilters = keptFilters("forge.issueFilters", ForgeTab.ISSUES)
     val pullRequestFilters = keptFilters("forge.pullRequestFilters", ForgeTab.PULLS)
@@ -151,12 +153,18 @@ object Settings {
 
     /** Reads as every name that is stored, also one unknown here, and then the names missing. */
     val sidebarOrder = order("sidebar.order", listOf("forge", "bots", "automations"))
+    val folderOrderMode = word("sidebar.folderOrderMode", "automatic", "automatic", "manual")
+    val folderOrder = order("sidebar.folderOrder", emptyList(), 1024, 512)
     val pinnedFolders = order("sidebar.pinnedFolders", emptyList(), 1024, 512)
 
-    fun canPin(pins: List<String>): Boolean {
-        val value = pinnedFolders.write(pins)
-        return pinnedFolders.read(value) != null && value.toString().toByteArray().size <= 32 * 1024
+    private fun fits(setting: Setting<List<String>>, keys: List<String>): Boolean {
+        val value = setting.write(keys)
+        return setting.read(value) != null && value.toString().toByteArray().size <= 32 * 1024
     }
+
+    fun canPin(pins: List<String>) = fits(pinnedFolders, pins)
+
+    fun canOrder(keys: List<String>) = fits(folderOrder, keys)
 
     val sidebarForge = yesNo("sidebar.forge", true)
     val sidebarBots = yesNo("sidebar.bots", true)
@@ -266,12 +274,15 @@ object Settings {
                 changesStart,
                 askArchive,
                 waitForEnd,
+                returnKey,
                 snoozeTimes,
                 issueFilters,
                 pullRequestFilters,
                 fetchFirst,
                 sidebarOrder,
                 pinnedFolders,
+                folderOrderMode,
+                folderOrder,
                 sidebarForge,
                 sidebarBots,
                 sidebarAutomations,
@@ -308,6 +319,7 @@ object SettingNames {
             "panels.duration",
             "reader.mode",
             "reader.expandReasoning",
+            "reader.fileLinks",
             "sidebar.width",
             "tools.width",
             "changes.wrap",
@@ -318,6 +330,7 @@ object SettingNames {
             Settings.rawTsv.name,
             Settings.rawSvg.name,
             Settings.showSkillsInSlash.name,
+            Settings.openAtLastMessage.name,
             "bottom.height",
             "forge.width",
             "automations.width",
@@ -367,7 +380,6 @@ object SettingNames {
                 "sidebar.sort",
                 "sidebar.foldAfter",
                 "sidebar.needsYouFirst",
-                "composer.returnKey",
                 "session.summary",
                 "forge.pullRequests",
                 "forge.issues",

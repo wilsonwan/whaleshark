@@ -39,8 +39,8 @@ const settle = () => act(() => vi.advanceTimersByTimeAsync(0));
 const quiet = () => act(() => vi.advanceTimersByTimeAsync(quietMs));
 
 /** Connects this app to a computer that keeps the settings given. */
-async function connect(settings: SavedSetting[], computer = kiln) {
-  const fake = fakeServer(connectedState(1, "0.0.0", features));
+async function connect(settings: SavedSetting[], computer = kiln, offered = features) {
+  const fake = fakeServer(connectedState(1, "0.0.0", offered));
   const leave = followSettings(computer, fake.server);
   await settle();
   fake.replyTo("savedSettings.subscribe", result({ settings }));
@@ -64,6 +64,48 @@ test("a folder order from one computer follows the person to another", async () 
   const other = await connect([], "studio");
   await quiet();
   expect(sent(other)).toEqual([[["sidebar.pinnedFolders", pins]]]);
+});
+
+test("a manual order follows changes from another device while a pins-only server keeps sharing pins", async () => {
+  const offered = [...features, "folder-order", "folder-pins"];
+  const order = "sidebar.folderOrder";
+  const mode = "sidebar.folderOrderMode";
+  const pins = "sidebar.pinnedFolders";
+  const ids = ["project:b\nshared:folder:notes", "project:a"];
+  const desktop = await connect([setting(order, ids), setting(mode, "manual")], kiln, offered);
+  const old = await connect([setting(mode, "automatic", now), setting(order, [], now)], "old", [
+    ...features,
+    "folder-pins",
+  ]);
+  const phone = await connect([], "phone", offered);
+  expect(sent(phone)).toEqual([
+    [
+      [order, ids],
+      [mode, "manual"],
+    ],
+  ]);
+  expect(sent(old)).toEqual([]);
+  const change = (server: Fake, update: SavedSetting) =>
+    server.emit({
+      kind: "event",
+      connection: 1,
+      name: "savedSettings.changed",
+      data: { settings: [update] },
+    });
+  change(old, setting(order, [], now + 2000));
+  change(old, setting(pins, ["project:a"]));
+  expect(readSavedSetting(order)).toEqual(ids);
+  expect(readSavedSetting(mode)).toBe("manual");
+  expect(readSavedSetting(pins)).toEqual(["project:a"]);
+  change(phone, setting(order, ids.toReversed(), now));
+  expect(readSavedSetting(order)).toEqual(ids.toReversed());
+  change(desktop, setting(order, ids, now - 1));
+  expect(readSavedSetting(order)).toEqual(ids.toReversed());
+  writeSavedSetting(mode, "automatic");
+  writeSavedSetting(pins, ["project:b"]);
+  await quiet();
+  expect(sent(old)).toEqual([[[pins, ["project:b"]]]]);
+  expect(sent(desktop).flat()).toContainEqual([order, ids.toReversed()]);
 });
 
 test("many steps of one setting go out as one message with the last", async () => {
@@ -104,16 +146,20 @@ test("conversation display stays in this app even when sharing settings", async 
   const server = await connect([
     setting("reader.mode", "Minimal"),
     setting("reader.expandReasoning", true),
+    setting("reader.fileLinks", "pane"),
   ]);
   expect(readSavedSetting("sameEverywhere")).toBe(true);
   expect(readSavedSetting("reader.mode")).toBe("Balanced");
   expect(readSavedSetting("reader.expandReasoning")).toBe(false);
+  expect(readSavedSetting("reader.fileLinks")).toBe("dialog");
   writeSavedSetting("reader.mode", "Full");
   writeSavedSetting("reader.expandReasoning", true);
+  writeSavedSetting("reader.fileLinks", "pane");
   writeSavedSetting("theme", "dark");
   await quiet();
   expect(stored("reader.mode")).toEqual({ value: "Full" });
   expect(stored("reader.expandReasoning")).toEqual({ value: true });
+  expect(stored("reader.fileLinks")).toEqual({ value: "pane" });
   expect(sent(server)).toEqual([[["theme", "dark"]]]);
 });
 

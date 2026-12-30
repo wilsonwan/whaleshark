@@ -71,6 +71,7 @@ const groups: readonly { name: string; names: Readonly<Record<string, string>> }
       "session.archive": "Archive the session",
       "session.stop": "Stop the agent",
       "session.switchAgent": "Switch agent",
+      "session.restartAgent": "Restart agent",
       "session.compact": "Compact the conversation",
       "session.moveToWorktree": "Move to a worktree",
       "session.cli": "Continue from the command line",

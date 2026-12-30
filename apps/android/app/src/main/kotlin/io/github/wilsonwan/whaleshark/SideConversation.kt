@@ -38,13 +38,6 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.launch
 
-private class SideRows(val snapshot: TimelineSnapshot, before: Set<String> = emptySet()) {
-    val rows = conversationRows(snapshot.items, before)
-    val keys = rows.mapTo(HashSet()) { it.key }
-    val working = working(snapshot.liveTurn ?: snapshot.items)
-    val asked = snapshot.items.lastOrNull { it.content is ItemContent.User }?.seq ?: 0L
-}
-
 /** The questions and answers of a side chat. It stays at its end while the person is there. */
 @Composable
 internal fun SideConversation(
@@ -56,27 +49,32 @@ internal fun SideConversation(
 ) {
     var marked by rememberMarkedAnswer(store)
     var wanted by chat::wanted
+    var lastRevealed by remember(store) { mutableStateOf<String?>(null) }
+    val revealed = wanted?.item ?: lastRevealed
+    val mode = LocalReading.current.mode
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val near = with(LocalDensity.current) { 48.dp.roundToPx() }
-    var page by remember(store) { mutableStateOf(SideRows(TimelineSnapshot())) }
+    var page by remember(store) { mutableStateOf(ConversationPage(TimelineSnapshot())) }
     var opened by rememberSaveable { mutableStateOf<String?>(null) }
     fun atEnd() = list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset <= near
-    LaunchedEffect(store, list) {
+    LaunchedEffect(store, list, mode) {
         store.snapshot
-            .runningFold(SideRows(TimelineSnapshot())) { before, next ->
-                SideRows(next, before.keys)
+            .runningFold(page) { before, next ->
+                ConversationPage(next, before.keys, mode, side = true)
             }
             .drop(1)
             .flowOn(Dispatchers.Default)
             .conflate()
             .collect { next ->
                 val newest = page.snapshot.items.lastOrNull()?.seq ?: 0L
+                val asked =
+                    next.snapshot.items.lastOrNull { it.content is ItemContent.User }?.seq ?: 0L
                 if (
                     wanted == null &&
                         page.snapshot.newerUntil == null &&
                         !next.snapshot.detached &&
-                        (atEnd() || next.asked > newest)
+                        (atEnd() || asked > newest)
                 )
                     list.requestScrollToItem(0)
                 page = next
@@ -97,7 +95,10 @@ internal fun SideConversation(
         )
             snapshotFlow { list.canScrollBackward }.collect { if (!it) store.loadNewer() }
     }
-    val rows = remember(page, works) { page.rows.shown(connected = false, works).asReversed() }
+    val rows =
+        remember(page, works, revealed) {
+            page.shown(connected = false, works = works, revealed = revealed).asReversed()
+        }
     val shownSnapshot by rememberUpdatedState(state)
     val shown by rememberUpdatedState(rows)
     val working by rememberUpdatedState(works)
@@ -110,6 +111,7 @@ internal fun SideConversation(
             val index = shown.indexOfFirst { it.isAnswer && it.holds(link.item) }
             if (index >= 0 && shownSnapshot.hasAnswer(link)) {
                 list.scrollToItem(index + if (working) 1 else 0)
+                lastRevealed = link.item
                 marked = link.item
             }
         } else if (store.snapshot.value.problem?.retry == TimelineRetry.PAGE) return@LaunchedEffect
@@ -140,18 +142,17 @@ internal fun SideConversation(
                 if (works)
                     item("working") {
                         val working = page.working
-                        val step = working?.step?.line(folder = folder)
                         val now = LocalServerNow.current
                         WorkingLine(
-                            remember(working, folder, now) {
-                                Working(
-                                    step?.title ?: working?.words ?: "Working",
+                            remember(working, page.mode, page.update, folder, now) {
+                                working.line(
+                                    page.mode,
+                                    page.update,
+                                    folder,
                                     working?.since ?: now(),
-                                    working?.stepSince,
-                                    endsWithPath = step?.endsWithPath == true,
                                 )
                             },
-                            open = null,
+                            open = page.steps?.let { { opened = it.key } },
                         )
                     }
                 items(
@@ -192,6 +193,6 @@ internal fun SideConversation(
                 }
             }
     }
-    val steps = opened?.let { key -> page.rows.find { it.key == key } }
+    val steps = opened?.let { page.opened(it, rows) }
     if (steps?.part == RowPart.STEPS) MessageText { StepsSheet(steps) { opened = null } }
 }

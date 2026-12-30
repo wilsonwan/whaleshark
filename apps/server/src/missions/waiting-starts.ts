@@ -24,13 +24,18 @@ export function onlyChoices(start: StoredStart): StoredStart {
     planned: _planned,
     fromCoordinator: _fromCoordinator,
     message: _message,
+    awayRetry: _awayRetry,
     wakeMe: _wakeMe,
     ...choices
   } = start;
   return choices;
 }
 
-export function withoutMessage({ message: _message, ...start }: StoredStart): StoredStart {
+export function withoutMessage({
+  message: _message,
+  awayRetry: _awayRetry,
+  ...start
+}: StoredStart): StoredStart {
   return start;
 }
 

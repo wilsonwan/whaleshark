@@ -8,6 +8,7 @@ import io.github.wilsonwan.whaleshark.protocol.AGENT_UPDATES
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.FollowedSetting
+import io.github.wilsonwan.whaleshark.protocol.SESSION_TITLE_INSTRUCTIONS
 import io.github.wilsonwan.whaleshark.protocol.SettingsChange
 import io.github.wilsonwan.whaleshark.protocol.TitleEndpoint
 import io.github.wilsonwan.whaleshark.protocol.followSharedSettings
@@ -60,6 +61,13 @@ internal class ServerSettings(private val machine: MachineSessions) {
         val titleWriter = change.titleWriter != null
         if (connection == null) {
             lastFailure = SaveFailure("Not connected to ${machine.name}.", titleWriter)
+            return
+        }
+        if (
+            change.titleInstructions != null && SESSION_TITLE_INSTRUCTIONS !in connection.features
+        ) {
+            lastFailure =
+                SaveFailure("Update the server to set instructions for session titles.", false)
             return
         }
         lastFailure = null

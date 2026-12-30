@@ -31,6 +31,7 @@ interface ItemFields {
 export interface UserMessage extends ItemFields {
   kind: "user";
   turn?: { model: string | null; effort: string | null };
+  continuesTurn?: true;
   automatic?: string;
   automaticId?: string;
   quotes?: QuoteLink[];

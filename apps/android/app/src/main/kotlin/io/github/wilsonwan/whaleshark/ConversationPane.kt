@@ -49,6 +49,12 @@ private val SessionRow.waitingRequest
     get() = session.request?.takeIf { session.state == SessionState.NEEDS_YOU }
 
 @Composable
+private fun projectPressOf(connection: String?, row: SessionRow?, mission: EntityData.Mission?) =
+    (row?.owner as? MissionOf)?.let { of ->
+        mission?.let { projectPress(connection, of.mission, it) }
+    }
+
+@Composable
 internal fun OpeningSession(
     machine: Machine,
     id: String,
@@ -84,7 +90,8 @@ internal fun OpeningSession(
                         row?.let {
                             { Place(row, place, machine.sessions, machine.shownDirectory()) }
                         },
-                    mark = mission?.let(::headerMark),
+                    mark = mission?.let { headerMark(it) },
+                    press = projectPressOf(machine.entry.id, row, mission),
                 ) {
                     val desk =
                         (row?.owner as? MissionOf)
@@ -287,6 +294,7 @@ private fun ConversationBody(
                 row.session.background.orEmpty(),
                 subagents,
                 connection,
+                { openPage?.invoke(TERMINAL) },
             ) {
                 openPage?.invoke(BROWSER)
             }
@@ -316,8 +324,9 @@ private fun ConversationBody(
     val steps = directory.steps(row)
     var stepsOpen by rememberSaveable { mutableStateOf(false) }
     val low = LocalWindowInfo.current.containerDpSize.height < lowForWriting
+    val working = row?.owner as? MissionOf
+    val pause = working?.let { sessions?.missions?.pauses?.of(it.mission) }
     val archivedProject = directory.archivedProjectOf(id)
-    val paused = row?.session?.mission?.let { directory.mission(it.id)?.pausedAt } != null
     val box: @Composable (Dp) -> Unit = { room ->
         val inCard = sessions?.cards?.chat?.takeIf { it.chat == id }?.writing != null
         if (!low || !inCard)
@@ -334,10 +343,6 @@ private fun ConversationBody(
                     MoveStatus(moving, id, move, connection, room) { menu = MenuStep.MOVE }
                 if (archivedProject != null && sessions != null)
                     ArchivedBar(sessions, archivedProject, connection != null)
-                else if (paused)
-                    Box(Modifier.fillMaxWidth().padding(20.dp).testTag("paused-bar")) {
-                        QuietWords("This project is paused. Resume it to send a message.")
-                    }
                 else if (
                     row != null &&
                         controls != null &&
@@ -369,7 +374,9 @@ private fun ConversationBody(
                             if (controls.answered && !asked && summary == null)
                                 NextPill(controls, nextRequest)
                             thread?.let { ThreadBar(sessions.missions.threads, it) }
-                            val ring = rememberUsageRing(sessions, row, openSession)
+                            val ring =
+                                if (pause?.holds == true) null
+                                else rememberUsageRing(sessions, row, openSession)
                             Composer(
                                 controls,
                                 session,
@@ -377,6 +384,8 @@ private fun ConversationBody(
                                 machine,
                                 state,
                                 room,
+                                pause,
+                                working?.let { { ProjectLine(sessions, directory, id, it) } },
                                 if (asked)
                                     Ask(
                                         answered ?: request,
@@ -436,8 +445,9 @@ private fun ConversationBody(
                     }
                 }
             },
+        press = projectPressOf(sessions?.machineId, row, mission),
         bottom = box,
-        mark = mission?.let(::headerMark),
+        mark = mission?.let { headerMark(it) },
     ) {
         if (stepsOpen)
             StepsCard(thread?.now?.title ?: row?.title.orEmpty(), steps, !connected) {
@@ -464,6 +474,9 @@ private fun ConversationBody(
                     { subagentsView = SubagentsView() }.takeIf { subagents?.found == true },
                     side?.let { { it.sheet.show() } },
                     archivedProject != null,
+                    subagents?.runs.orEmpty().any {
+                        it.content.on != null && it.state == SubagentState.RUNNING
+                    },
                 ),
             ) {
                 menu = null
@@ -583,7 +596,6 @@ private fun ConversationBody(
                     }
                 },
             device?.watch,
-            openPage?.let { open -> { open(ADD_TO_PROJECT) } },
         )
     }
 }
@@ -778,8 +790,8 @@ private fun ColumnScope.ConversationHistory(
     background: BackgroundShown?,
     subagents: SubagentLinks,
     watch: (() -> Unit)?,
-    addFolder: (() -> Unit)?,
 ) {
+    val settings = LocalSettingsPlace.current
     val store = sessions?.timeline?.collectAsState()?.value?.takeIf { it.session == id }
     // The same object while only its steps change, which the messages do not show.
     val session = row?.session?.copy(plan = emptyList()).let { remember(it) { it } }
@@ -793,7 +805,7 @@ private fun ColumnScope.ConversationHistory(
                 coordinates.mission,
                 directory.mission(coordinates.mission),
                 sessions.link.state.collectAsState().value as? MachineState.Connected,
-                addFolder,
+                addFolder = settings?.let { { it.openToAddFolder(sessions, coordinates.mission) } },
             )
     val fresh = beginning?.takeIf { it.fresh }?.shown
     val pill = background?.pill

@@ -36,6 +36,9 @@ data class NamedThread(val id: String, val name: String)
 private const val MAX_NAMED_THREADS = 20
 private const val MAX_THREAD_NAME = 210
 
+/** The model and the thinking level a turn runs on, each null for the default. */
+data class TurnModel(val model: String?, val effort: String?)
+
 sealed interface ItemContent {
     data object Unknown : ItemContent
 
@@ -51,12 +54,16 @@ sealed interface ItemContent {
         val quotes: List<QuoteLink> = emptyList(),
         /** Set when the coordinator of a project passed on what the person wrote. */
         val forwarded: Forwarded? = null,
-        /** Whether a turn starts here. Without it the message went into a running turn. */
+        /** Whether the message carries the settings for a new turn. */
         val startsTurn: Boolean = false,
         /** The threads of the project that the words name, in the order they first come. */
         val names: List<NamedThread> = emptyList(),
         /** Set in the first message of a thread that began as a suggestion. */
         val suggestion: StartedSuggestion? = null,
+        /** True for a message that joined a running turn. Older histories omit this mark. */
+        val continuesTurn: Boolean = false,
+        /** What the turn was started with, or null when that is not known. */
+        val turn: TurnModel? = null,
     ) : ItemContent
 
     data class Notice(
@@ -484,6 +491,16 @@ private fun readSubagent(f: Fields): ItemContent.Subagent {
     )
 }
 
+private fun Fields.turnModel(): TurnModel? =
+    try {
+        nullable("turn") { value, path ->
+            val turn = Fields(readObject(value, path), path)
+            TurnModel(turn.orNull("model", ::readString), turn.orNull("effort", ::readString))
+        }
+    } catch (_: JsonReadException) {
+        null
+    }
+
 private fun readContent(kind: String, f: Fields): ItemContent =
     when (kind) {
         "user" ->
@@ -539,6 +556,8 @@ private fun readContent(kind: String, f: Fields): ItemContent =
                         f.fields("suggestion").optional("changed", ::readBoolean) ?: false
                     )
                 },
+                f.optional("continuesTurn", ::readBoolean) ?: false,
+                f.turnModel(),
             )
         "notice" ->
             ItemContent.Notice(
@@ -553,7 +572,7 @@ private fun readContent(kind: String, f: Fields): ItemContent =
         "agent" ->
             ItemContent.Agent(
                 f.string("author"),
-                f.orNull("model", ::readString),
+                (f.json["model"] as? JsonPrimitive)?.takeIf { it.isString }?.content,
                 f.string("text"),
                 f.boolean("streaming"),
             )

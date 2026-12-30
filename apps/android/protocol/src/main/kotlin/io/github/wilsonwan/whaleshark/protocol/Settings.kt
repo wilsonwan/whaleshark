@@ -149,6 +149,7 @@ data class SettingsChange(
     val updateAgents: Boolean? = null,
     val worktreeIdleDays: Int? = null,
     val allowPortForwardStreams: Boolean? = null,
+    val discoverSessionPorts: Boolean? = null,
     /** Replaces every agent's preferences. */
     val agentPreferences: Map<String, AgentPreference>? = null,
     /** Replaces every agent's list. Only for a server that gives one. */
@@ -166,6 +167,7 @@ data class SettingsChange(
      * details of agents takes those too.
      */
     val changed: Map<String, List<String>>? = null,
+    val titleInstructions: String? = null,
 ) {
     internal fun json(): JsonObject = buildJsonObject {
         defaultPermissionMode?.let { put("defaultPermissionMode", it.wire) }
@@ -202,6 +204,7 @@ data class SettingsChange(
                 )
         }
         if (clearProjectsFolder) put("projectsFolder", JsonNull)
+        titleInstructions?.let { put("titleInstructions", it.titleInstructionsValue()) }
         projectsFolder?.let { put("projectsFolder", it) }
         branchPrefix?.let { put("branchPrefix", it) }
         branchNaming?.let { put("branchNaming", it.wire) }
@@ -221,6 +224,7 @@ data class SettingsChange(
         updateAgents?.let { put("updateAgents", it) }
         worktreeIdleDays?.let { put("worktreeIdleDays", it) }
         allowPortForwardStreams?.let { put("allowPortForwardStreams", it) }
+        discoverSessionPorts?.let { put("discoverSessionPorts", it) }
         agentPreferences?.let { put("agentPreferences", agentPreferencesJson(it)) }
         quickReplies?.let { put("quickReplies", switchesJson(it)) }
         usageSources?.let { put("usageSources", switchesJson(it)) }
@@ -243,6 +247,7 @@ fun changeSettings(change: SettingsChange): SessionCall<Unit> {
     change.projectsFolder?.let { require(validClientPath(it)) }
     change.worktreeIdleDays?.let { require(it in 1..365) }
     change.gitTextRules?.let { require(validGitTextRules(it)) }
+    change.titleInstructions?.let { require(validGitTextRules(it)) }
     change.newSessionAgent?.let { require(agentId.matches(it.agent)) }
     change.agentPreferences?.let(::checkAgentPreferences)
     change.onlyModels?.let(::checkOnlyModels)

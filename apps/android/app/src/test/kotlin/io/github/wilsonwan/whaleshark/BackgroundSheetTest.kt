@@ -2,8 +2,10 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_PORTS
+import io.github.wilsonwan.whaleshark.protocol.SESSION_SERVERS
 import io.github.wilsonwan.whaleshark.sessions.*
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
@@ -61,6 +63,93 @@ class BackgroundSheetTest : ConversationFixture() {
         text("2 running").assertExists()
         show(machine, entry(dev, "pnpm dev", "done"))
         tag("show-background").assertDoesNotExist()
+    }
+
+    @Test
+    fun theSheetNamesAnIdleShellAndFollowsItsForegroundWithoutCreatingOrAttaching() = runTest {
+        val machine =
+            open(1) {
+                features = listOf(SESSION_PORTS, SESSION_SERVERS, PORT_STREAMS)
+                terminals.offer()
+                terminals.add("a", "Terminal 2", title = "Shop", session = "s")
+                terminals.add("b", "Another session")
+                answers("ports.list") { buildJsonObject { putJsonArray("ports") {} } }
+                restart()
+            }
+        settle()
+        assertTrue(machine.calls.none { it.method == "ports.list" })
+        press("show-background")
+        settle()
+        tag("background-terminal-a")
+            .assertTextContains("Terminal 2")
+            .assertTextContains("Ready · Shop")
+        tag("background-terminal-b").assertDoesNotExist()
+        machine.terminals.foreground("a", "runner")
+        settle()
+        tag("background-terminal-a").assertTextContains("Running · runner")
+        press("background-terminal-a")
+        assertEquals("a", sessions.shownTerminals["s"])
+        tag("background-list").assertDoesNotExist()
+        machine.terminals.exited("a", 0)
+        settle()
+        press("show-background")
+        settle()
+        tag("background-terminal-a").assertTextContains("Ended", substring = true)
+        assertTrue(
+            machine.calls.none {
+                it.method in setOf("terminals.create", "terminals.attach", "terminals.close")
+            }
+        )
+    }
+
+    @Test
+    fun stoppingAServerLeavesTheSheetAndTheCommandAloneAndRefreshesAllPorts() = runTest {
+        var serving = true
+        val machine =
+            open(1) {
+                features = listOf(SESSION_PORTS, SESSION_SERVERS, PORT_STREAMS)
+                terminals.offer()
+                answers("ports.list") {
+                    buildJsonObject {
+                        putJsonArray("ports") {
+                            if (serving) {
+                                for (number in listOf(4321, 4322)) addJsonObject {
+                                    put("port", number)
+                                    put("program", "site")
+                                    put("source", "agent")
+                                    put("background", dev)
+                                    put("stopToken", "listener-$number")
+                                }
+                            }
+                        }
+                    }
+                }
+                answers("ports.stop") { JsonObject(emptyMap()) }
+                restart()
+            }
+        val held = machine.hold("ports.stop")
+        show(machine, entry(dev, "serve"))
+        press("show-background")
+        settle()
+        tag("port-4321").assertTextContains("localhost:4321").assertTextContains("Agent · site")
+        tag("stop-server-4321").assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        press("stop-server-4321")
+        settle()
+        tag("stop-server-4321").assertTextContains("Stopping…").assertIsNotEnabled()
+        tag("stop-$dev").assertIsEnabled()
+        assertEquals(
+            JsonPrimitive("listener-4321"),
+            machine.calls.single { it.method == "ports.stop" }.params.jsonObject["stopToken"],
+        )
+        serving = false
+        held.complete(Unit)
+        settle()
+        tag("port-4321").assertDoesNotExist()
+        tag("port-4322").assertDoesNotExist()
+        tag("server-status").assertTextContains("Pages will appear", substring = true)
+        tag("background-$dev").assertExists()
+        assertEquals(2, machine.calls.count { it.method == "ports.list" })
+        assertTrue(machine.calls.none { it.method == "sessions.stopBackground" })
     }
 
     @Test

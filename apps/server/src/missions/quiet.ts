@@ -6,6 +6,7 @@ import type { SessionClock } from "../timeline.ts";
 import { isPaused } from "./pause.ts";
 import type { MissionStore, PartSession, StoredMission } from "./store.ts";
 import type { Threads } from "./threads.ts";
+import type { AwayThreads } from "./away-threads.ts";
 
 export const quietWeekMs = 7 * 24 * 60 * 60_000;
 export const quietLookMs = 60 * 60_000;
@@ -27,6 +28,8 @@ export interface QuietFacts {
   isCutOff: boolean;
   hasQueuedMessage: boolean;
   hasAutomation: boolean;
+  /** Whether it is on another computer that cannot be reached, so that nobody knows. */
+  isOutOfReach: boolean;
 }
 
 /** Whether a mission resolves any of its threads by itself. */
@@ -49,7 +52,8 @@ export function isQuiet(facts: QuietFacts, now: number): boolean {
     !facts.hasDraft &&
     !facts.isCutOff &&
     !facts.hasQueuedMessage &&
-    !facts.hasAutomation
+    !facts.hasAutomation &&
+    !facts.isOutOfReach
   );
 }
 
@@ -63,6 +67,7 @@ interface Options {
   isBeingArchived: (mission: string) => boolean;
   isStarting: (mission: string, part: string) => boolean;
   isCutOff: (session: string) => boolean;
+  away: Pick<AwayThreads, "standing" | "cutOff">;
   resolve: (mission: string, parts: ReadonlySet<string>) => void;
 }
 
@@ -124,8 +129,11 @@ export class QuietWeeks {
       idle.map((part) => part.id),
     );
     const written = this.#written(sessions);
+    const elsewhere = this.#options.away.standing(id);
+    const cutElsewhere = this.#options.away.cutOff(id);
     const due = idle.filter((part) => {
       const own = sessions.filter((session) => session.part === part.id);
+      const away = elsewhere.get(part.id);
       return isQuiet(
         {
           mission,
@@ -139,12 +147,15 @@ export class QuietWeeks {
               lastActivity,
               this.#data(session)?.lastActivity ?? 0,
             ]),
+            ...(away ? [away.session.lastActivity] : []),
           ],
           isPinned: part.session !== null && this.#data(part.session)?.pinnedAt != null,
-          hasDraft: own.some((session) => session.hasDraft),
-          isCutOff: own.some(({ session }) => this.#options.isCutOff(session)),
+          hasDraft: !!away?.hasDraft || own.some((session) => session.hasDraft),
+          isCutOff:
+            cutElsewhere.has(part.id) || own.some(({ session }) => this.#options.isCutOff(session)),
           hasQueuedMessage: own.some(({ session }) => written.queued.has(session)),
           hasAutomation: own.some(({ session }) => written.automated.has(session)),
+          isOutOfReach: !!away?.awaitsConnection,
         },
         now,
       );

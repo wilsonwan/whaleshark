@@ -687,14 +687,14 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
                   placeholder="Choose a folder"
                   icon={
                     chosenProject && (
-                      <ProjectIcon project={chosenProject.id} name={chosenProject.name} />
+                      <ProjectIcon own project={chosenProject.id} name={chosenProject.name} />
                     )
                   }
                   items={[
                     ...projects.map((entry) => ({
                       value: entry.id,
                       label: entry.name,
-                      icon: <ProjectIcon project={entry.id} name={entry.name} />,
+                      icon: <ProjectIcon own project={entry.id} name={entry.name} />,
                     })),
                     {
                       value: addsProject,

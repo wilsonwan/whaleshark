@@ -19,14 +19,22 @@ private const val MAX_ICON_CHOICES = 12
 /** A picture at [path] in a project, that may be its icon. */
 class IconChoice(val path: String, val type: String, val data: ByteArray)
 
-internal fun readIconChoices(result: Fields) =
-    result.list("icons", max = MAX_ICON_CHOICES) {
-        IconChoice(
-            it.text("path", MAX_ICON_PATH),
-            it.text("type", MAX_ICON_TYPE),
-            readIconBytes(it.required("data"), it.at("data")),
-        )
+private fun iconPath(path: String) =
+    path.toByteArray().size <= MAX_ICON_PATH &&
+        path.none(Char::isISOControl) &&
+        path.split('/').none { it.isEmpty() || it == "." || it == ".." }
+
+internal fun readIconChoices(result: Fields): List<IconChoice> {
+    var left = ICON_BYTES
+    return result.list("icons", max = MAX_ICON_CHOICES) {
+        val path = it.text("path", MAX_ICON_PATH)
+        if (!iconPath(path)) invalid(it.at("path"), "expected a picture in the folder")
+        val bytes = readIconBytes(it.required("data"), it.at("data"))
+        left -= bytes.size
+        if (left < 0) invalid(it.at("data"), "expected at most 512 KiB of pictures")
+        IconChoice(path, it.text("type", MAX_ICON_TYPE), bytes)
     }
+}
 
 private const val MAX_ICON_TYPE = 64
 
@@ -41,14 +49,21 @@ fun iconChoices(project: String) =
     )
 
 const val FOLDER_COMMANDS = "folder-commands"
+const val WORKTREE_SETUP = "worktree-setup"
 const val MAX_FOLDER_COMMANDS = 20
 
 /** [page] is the full address of its page, or null when it has none. */
-data class FolderCommand(val name: String, val line: String, val page: String? = null) {
-    internal fun json(pages: Boolean = false) = buildJsonObject {
+data class FolderCommand(
+    val name: String,
+    val line: String,
+    val page: String? = null,
+    val setup: Boolean = false,
+) {
+    internal fun json(pages: Boolean = false, setupSupported: Boolean = false) = buildJsonObject {
         put("name", name)
         put("line", line)
         if (pages) put("page", page)
+        if (setupSupported) put("setup", setup)
     }
 }
 
@@ -58,10 +73,17 @@ fun setFolderCommands(
     commands: List<FolderCommand>,
     expectedCommands: List<FolderCommand>,
     pages: Boolean,
+    setupSupported: Boolean = false,
 ) =
     choose(project) {
-        putJsonArray("commands") { commands.forEach { add(it.json(pages)) } }
-        putJsonArray("expectedCommands") { expectedCommands.forEach { add(it.json(pages)) } }
+        if (setupSupported) {
+            require(commands.count { it.setup } <= 1)
+            require(expectedCommands.count { it.setup } <= 1)
+        }
+        putJsonArray("commands") { commands.forEach { add(it.json(pages, setupSupported)) } }
+        putJsonArray("expectedCommands") {
+            expectedCommands.forEach { add(it.json(pages, setupSupported)) }
+        }
     }
 
 internal fun choose(project: String, choice: JsonObjectBuilder.() -> Unit) =
@@ -85,8 +107,15 @@ fun setProjectMode(project: String, mode: PermissionMode?) =
         put("startMode", mode?.wire)
     }
 
-/** Sets the picture at a path in [project], or [LETTER_ICON]. Null takes the best picture. */
-fun setProjectIcon(project: String, icon: String?) = choose(project) { put("icon", icon) }
+/** A mark accompanies [LETTER_ICON]. A null path restores automatic selection. */
+fun setProjectIcon(project: String, icon: String?, folderMark: FolderMark? = null) =
+    choose(project) {
+        require(folderMark == null || icon == LETTER_ICON)
+        require(icon == null || icon == LETTER_ICON || iconPath(icon))
+        put("icon", icon)
+        if (folderMark != null) put("folderMark", folderMark.json())
+        else if (icon == null) put("folderMark", JsonNull)
+    }
 
 /** Whether new sessions of [project] work in a worktree unless the person says otherwise. */
 fun setWorktreeByDefault(project: String, worktree: Boolean) =

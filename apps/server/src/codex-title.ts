@@ -7,7 +7,7 @@ import { CodexRpc, isFields, type Fields } from "./codex-rpc.ts";
 import {
   shortTextPrompt,
   baseInstructions,
-  title,
+  titlePrompt,
   pullRequest,
   commitText,
   cleanUp,
@@ -46,7 +46,7 @@ export function codexWriter(
     return shortText(program, options, instructions, clock);
   }
   return {
-    title: (options) => write(options, title),
+    title: (options) => write(options, titlePrompt(options.instructions)),
     branchName: (options) => write(options, options.instructions),
     pullRequestText: (options) => write(options, withAdded(pullRequest, options.added)),
     commitText: (options) => write(options, withAdded(commitText, options.added)),

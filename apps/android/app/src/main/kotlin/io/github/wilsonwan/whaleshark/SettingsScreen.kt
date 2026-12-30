@@ -24,6 +24,7 @@ import io.github.wilsonwan.whaleshark.connection.PhoneKeys
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.ListedComputer
+import io.github.wilsonwan.whaleshark.protocol.SESSION_TITLE_INSTRUCTIONS
 import io.github.wilsonwan.whaleshark.protocol.SettingsChange
 import io.github.wilsonwan.whaleshark.setup.UpdateStage
 import io.github.wilsonwan.whaleshark.theme.LineIcons
@@ -131,7 +132,7 @@ internal val settingsEntries =
             "Sessions",
             "Agents",
             LineIcons.squarePen,
-            "new sessions agent model thinking level title writer written by titles model api key default permission mode permissions trust folder limit resets continue snooze until composer suggest next messages prompt prediction show skills in slash suggestions power keep awake",
+            "new sessions agent model thinking level title writer written by titles model api key default permission mode permissions trust folder limit resets continue snooze until composer suggest next messages prompt prediction show skills in slash suggestions power keep awake open at my last message answer return key enter physical keyboard send message insert new line",
         ),
         SettingsEntry(
             "worktrees",
@@ -228,15 +229,21 @@ internal val settingsEntries =
     )
 
 /** The entries whose words hold every word of [query], or the pages when it is blank. */
-internal fun settingsMatches(query: String, sharesSettings: Boolean = false): List<SettingsEntry> {
+internal fun settingsMatches(
+    query: String,
+    sharesSettings: Boolean = false,
+    titleInstructions: Boolean = true,
+): List<SettingsEntry> {
     val terms = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
     if (terms.isEmpty()) return settingsEntries.filter { !it.place && it.parent == null }
+    val sessionWords = buildString {
+        if (sharesSettings)
+            append(" messages while the agent works send wait for the end tell it at once")
+        if (titleInstructions) append(" title instructions language")
+    }
     return settingsEntries.filter { entry ->
-        val delivery =
-            if (sharesSettings && entry.id == "new-sessions")
-                "messages while the agent works send wait for the end tell it at once"
-            else ""
-        val text = "${entry.group} ${entry.title} ${entry.words} $delivery".lowercase()
+        val extra = if (entry.id == "new-sessions") sessionWords else ""
+        val text = "${entry.group} ${entry.title} ${entry.words}$extra".lowercase()
         terms.all { it in text }
     }
 }
@@ -270,10 +277,18 @@ internal fun SettingsScreen(
             },
     ) {
         val connected = connectedTargets(machines)
-        val sharesSettings =
-            if (machines.size > 1 && connected.offersAll()) connected.any { it.sharesSettings }
-            else machine?.settingsTarget()?.sharesSettings == true
-        val shown = settingsMatches(query.orEmpty(), sharesSettings)
+        val targets =
+            if (machines.size > 1 && connected.offersAll()) connected
+            else listOfNotNull(machine?.settingsTarget())
+        val shown =
+            settingsMatches(
+                query.orEmpty(),
+                sharesSettings = targets.any { it.sharesSettings },
+                titleInstructions =
+                    targets.any {
+                        SESSION_TITLE_INSTRUCTIONS in it.sessions.connection?.features.orEmpty()
+                    },
+            )
         LazyColumn(
             Modifier.weight(1f).testTag("settings-list"),
             contentPadding = PaddingValues(vertical = 12.dp),

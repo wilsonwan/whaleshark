@@ -409,6 +409,8 @@ export interface SessionsOptions {
   /** The name of a thread, by the id that an agent of the session gives for its project. */
   threadTitle?: (session: string, thread: string) => string | undefined;
   titleWriter?: () => TitleWriter | null | undefined;
+  titleInstructions?: (project: string) => string | undefined;
+  containsToken?: (text: string) => boolean;
   writerChecks?: Pick<AgentChecks, "get">;
   /** Whether an agent can start a session now. Rejects for one that is turned off. */
   agentReady?: AgentChecks["get"];
@@ -451,6 +453,7 @@ export interface SessionsOptions {
    */
   fail: (error: unknown) => void;
   processes: AgentProcessRecorder;
+  agentLaunched?: (session: string, pid: number, mark: string) => void;
   idleCloseMs: number;
   /** How long after a message to a coordinator its agent gets it at the earliest. */
   gatherMs?: number;
@@ -622,6 +625,7 @@ export class Sessions implements ToolSessions {
   #starts = new Map<string, number[]>();
   #failures = new Map<string, number>();
   #starting = new Set<ChildStart>();
+  #parentsWithRemoteSubagents = new Set<string>();
   #stopping = new Set<string>();
   /** Those of them that the pause of their project or a restart of its coordinator stops. */
   #pausing = new Set<string>();
@@ -688,6 +692,7 @@ export class Sessions implements ToolSessions {
     };
     check();
     this.#starting.add(start);
+    this.#showWork(this.#find(parent));
     this.onStandingChanged?.(parent);
     const release = () => {
       this.#endStart(start);
@@ -867,7 +872,10 @@ export class Sessions implements ToolSessions {
   #findAdapter(id: string) {
     return this.#options.adapters.find((adapter) => adapter.id === id);
   }
-  readonly #agentProcesses = new Map<number, { session: string; mark: string | undefined }>();
+  readonly #agentProcesses = new Map<
+    number,
+    { session: string; mark: string | undefined; controlPort?: number }
+  >();
   #sessions = new Map<string, Live>();
   #sideForks = new Set<{ agent: string; reference: string; done: Promise<void> }>();
   #heldArchived = new Map<string, Live>();
@@ -898,6 +906,18 @@ export class Sessions implements ToolSessions {
     const record = this.#store.session(id);
     if (!record) throw new MethodError(errorCode.notFound, "No such session");
     return record;
+  }
+
+  canRunWorktreeSetup(source: SentBy[typeof sender]) {
+    try {
+      this.#ceiling(source.session, "full-access", source.ceiling);
+      if (readAwaySession(source.session)) return true;
+      const limit = this.#turnCeiling(this.#get(source.session));
+      return !limit || limit === "full-access";
+    } catch (error) {
+      if (error instanceof MethodError) return false;
+      throw error;
+    }
   }
 
   creatorMode(id: string) {
@@ -1128,7 +1148,8 @@ export class Sessions implements ToolSessions {
    * running, then reads every stored session that is not archived and puts each in the directory,
    * in the order they started.
    */
-  load(): void {
+  load(parentsWithRemoteSubagents: readonly string[] = []): void {
+    this.#parentsWithRemoteSubagents = new Set(parentsWithRemoteSubagents);
     inTransaction(this.#options.db, () => this.#points.recoverCopies());
     const now = this.#clock.now();
     const due = this.#store.snoozesDue(now);
@@ -1373,13 +1394,23 @@ export class Sessions implements ToolSessions {
     }
   }
 
+  agentControlsPort(port: number) {
+    for (const agent of this.#agentProcesses.values()) if (agent.controlPort === port) return true;
+    return false;
+  }
+
   processesFor(session: string, started?: (pid: number) => void): AgentProcessRecorder {
     const recorder = this.#options.processes;
     return {
       add: (pid, mark) => {
         recorder.add(pid, mark);
         this.#agentProcesses.set(pid, { session, mark });
+        if (mark) this.#options.agentLaunched?.(session, pid, mark);
         started?.(pid);
+      },
+      controlPort: (pid, port) => {
+        const agent = this.#agentProcesses.get(pid);
+        if (agent?.session === session) agent.controlPort = port;
       },
       remove: (pid) => {
         this.#agentProcesses.delete(pid);
@@ -2043,8 +2074,9 @@ export class Sessions implements ToolSessions {
   }
 
   #writeTitle({ record: { id, agent, project } }: Live, text: string): void {
-    const writer = this.#writers.writer(agent, project, "title");
-    if (writer && writer.safe(text)) return this.#titles.add(id, text, this.#clock.now(), writer);
+    const writer = this.#writers.title(agent, project);
+    if (writer?.instructionsAllowed && writer.safe(text))
+      return this.#titles.add(id, text, this.#clock.now(), writer);
     const choice = this.#options.titleWriter?.();
     if (choice && choice !== "api" && !this.#findAdapter(choice.agent))
       this.#options.log(`The agent could not write the title of session ${id}`);
@@ -2349,12 +2381,18 @@ export class Sessions implements ToolSessions {
     const live = this.#get(session);
     const { agent, project } = live.record;
     this.#expectTitle(live, title);
-    const writer = this.#writers.writer(agent, project, "title");
+    const { renameVersion } = live;
+    const writer = this.#writers.title(agent, project);
     if (
       !writer ||
       (this.#options.titleWriter?.() === "api" && !this.#options.titleApi?.state().canWriteTitles)
     )
       throw new MethodError(errorCode.agentUnavailable, "No title writer is available.");
+    if (!writer.instructionsAllowed)
+      throw new MethodError(
+        errorCode.agentUnavailable,
+        "These instructions cannot go to the title writer.",
+      );
     const messages = { user: [] as string[], agent: [] as string[] };
     for (const { item } of this.#store.recentItems(session)) {
       if (item?.kind !== "user" && item?.kind !== "agent") continue;
@@ -2376,9 +2414,11 @@ export class Sessions implements ToolSessions {
     const answer = await this.#titles.suggest(text, this.#clock.now(), writer.title, writer.id);
     if (answer === undefined)
       throw new MethodError(errorCode.agentUnavailable, "The title writer did not answer.");
-    const next = agentTitle(live.secrets.scrub(answer));
-    if (!next || !sharesScripts(next, text) || !writer.safe(next))
+    const next = agentTitle(live.secrets.scrub(answer), writer.custom);
+    if (!next || (!writer.custom && !sharesScripts(next, text)) || !writer.safe(next))
       throw new MethodError(errorCode.agentUnavailable, "The writer gave no usable name.");
+    if (renameVersion !== live.renameVersion)
+      throw new MethodError(errorCode.sessionBusy, "The session name has changed.");
     this.rename({ session, title: next, expected: title }, "person");
     return { title: next };
   }
@@ -2402,6 +2442,7 @@ export class Sessions implements ToolSessions {
       if (isNew) this.#store.updateSession(next);
       return by === "person" ? this.#options.named?.(session, title) : undefined;
     });
+    live.renameVersion = (live.renameVersion ?? 0) + 1;
     if (isNew) {
       live.record = next;
       this.#put(live);
@@ -2724,14 +2765,13 @@ export class Sessions implements ToolSessions {
     );
   }
 
-  /**
-   * Called when a session starts or stops having something to go on with that its entity does not
-   * show: a queue that goes out by itself, or a subagent that is not a session on this computer.
-   */
+  /** Called when queue delivery or a subagent start, run or finish changes what can go on. */
   onStandingChanged?: (id: string) => void;
 
   #endStart(start: ChildStart): void {
-    if (this.#starting.delete(start)) this.onStandingChanged?.(start.parent);
+    if (!this.#starting.delete(start)) return;
+    this.#showWork(this.#find(start.parent));
+    this.onStandingChanged?.(start.parent);
   }
 
   *#tree(id: string) {
@@ -3742,13 +3782,51 @@ export class Sessions implements ToolSessions {
     for (const live of this.#sessions.values()) {
       if (!matches(live.record, live.adapter)) continue;
       if (live.adapter === undefined && live.opening === undefined) continue;
-      this.#reopen(live, reason);
+      void this.#reopen(live, reason);
     }
   }
 
   #reopen(live: Live, reason: string) {
-    if (live.turn === undefined) void this.#closeAgent(live, reason);
-    else live.closeAfterTurn ??= reason;
+    if (live.turn === undefined) return this.#closeAgent(live, reason);
+    live.closeAfterTurn ??= reason;
+  }
+
+  async restartIdleAgent({
+    session,
+  }: ParsedParams<"sessions.restartAgent">): Promise<Result<"sessions.restartAgent">> {
+    const live = this.#get(session);
+    if (live.record.archivedAt !== null || !this.#projectOf(live))
+      throw new MethodError(errorCode.sessionArchived, "Unarchive this session first.");
+    this.#options.workerCeiling?.(session);
+    this.#refuseProjectRemoval(live.record.project);
+    this.#refusePendingChange(session);
+    this.#refuseSource(live);
+    const move = this.#computerMoves.get(session);
+    const closing = this.#closing.get(session);
+    if (
+      (move && move.step !== "done" && move.step !== "failed") ||
+      turnRuns(live.record.state) ||
+      openRequests(live).length ||
+      live.replacing ||
+      this.hasRunningChildren(session) ||
+      (closing ? worksOrRuns(live) : this.#worksStill(live))
+    )
+      throw new MethodError(
+        errorCode.sessionBusy,
+        "Wait for the session to be idle before restarting the agent.",
+      );
+    if (live.adapter?.canResume === false)
+      throw new MethodError(
+        errorCode.unsupported,
+        "This agent cannot resume the conversation after a restart. It is still open.",
+      );
+    live.closingForRestart ??= live.adapter;
+    try {
+      await (closing ?? this.#reopen(live, "the person asked to restart it"));
+    } catch {
+      throw new MethodError(errorCode.agentUnavailable, "The agent could not close. Try again.");
+    }
+    return {};
   }
 
   get #files(): FolderFiles | undefined {
@@ -4396,7 +4474,6 @@ export class Sessions implements ToolSessions {
       switching: new Set(),
       stoppingSubagents: new Map(),
       closeAfterTurn: undefined,
-      takesOnlyItems: false,
       queue: [],
       secrets,
       pageCalls: new Map(),
@@ -5778,7 +5855,7 @@ export class Sessions implements ToolSessions {
           source ? "The agent could not switch model" : result.text,
         );
       if (result.outcome === "refused" && result.unlisted && adapter.canResume !== false) {
-        this.#reopen(live, "it did not know the model its session now uses");
+        void this.#reopen(live, "it did not know the model its session now uses");
       } else if (result.outcome === "refused") {
         throw change.refused(
           cutString(live.secrets.scrubCut(diagnostic(result.text)), maxAgentTextLength),
@@ -6064,7 +6141,9 @@ export class Sessions implements ToolSessions {
       if (this.#closed || live.turn !== turn) return;
     }
     if (live.adapter?.closing) void this.#closeWithLastItems(live);
-    const closing = this.#closing.get(live.record.id);
+    const closing =
+      this.#closing.get(live.record.id) ??
+      (live.closingForRestart && this.#closeWithLastItems(live));
     if (closing) {
       await turn.record.step("earlier_agent", () => closing.catch(() => {}));
       if (this.#closed || live.turn !== turn) return;
@@ -6085,6 +6164,7 @@ export class Sessions implements ToolSessions {
     turn.preparing = false;
     turn.untaken = opened && input;
     try {
+      if (live.closingForRestart) throw new Error("The previous agent could not close. Try again.");
       if (opened === undefined) {
         const generation = ++live.generation;
         live.referenceReported = false;
@@ -6248,6 +6328,7 @@ export class Sessions implements ToolSessions {
           return;
         }
         live.adapter = opened;
+        if (live.record.worktree) this.onAgentStart?.(id, "succeeded");
         if (!(await this.#gather(live, turn))) return;
       }
       if (live.turn !== turn) return;
@@ -6353,8 +6434,15 @@ export class Sessions implements ToolSessions {
   }
 
   #report(live: Live, generation: number, event: AdapterEvent): void {
+    const closing = generation === live.closingGeneration;
+    if (closing && event.type === "exited") {
+      const { notice } = event;
+      if (notice && !this.#closed && this.#sessions.get(live.record.id) === live)
+        this.#guard(() => this.#notice(live, live.secrets.scrub(notice)));
+      return;
+    }
     if (generation !== live.generation) return;
-    if (live.takesOnlyItems ? !itemEvents.has(event.type) : this.#closed) return;
+    if (closing ? !itemEvents.has(event.type) : this.#closed) return;
     this.#guard(() => this.#apply(live, event));
   }
 
@@ -6398,6 +6486,7 @@ export class Sessions implements ToolSessions {
         return this.#startOwnTurn(live, event.after);
       case "background-files":
         live.unconfirmedCommands = event.running;
+        this.#showWork(live);
         return this.#trackBackground(live);
       case "background":
         return this.#reportBackground(live, event.works);
@@ -6431,7 +6520,7 @@ export class Sessions implements ToolSessions {
         });
       }
       case "reference":
-        return this.#storeReference(live, event.reference);
+        return this.#storeReference(live, event.reference, event.replaces);
       case "point":
         if (turn) {
           turn.point = event.point;
@@ -6592,6 +6681,7 @@ export class Sessions implements ToolSessions {
           if (turn) turn.refused = refusedAfter(turn.refused, event);
           this.#logEnded(live.record.id, event.content);
           this.#showLine(live);
+          if (subagent) this.#showWork(live);
         }
         return;
       }
@@ -7034,8 +7124,8 @@ export class Sessions implements ToolSessions {
     this.#settle(live, turn.stop ? { kind: "stopped" } : { kind: "failed", error });
   }
 
-  #storeReference(live: Live, reference: unknown): void {
-    if (live.referenceReported)
+  #storeReference(live: Live, reference: unknown, replaces?: string): void {
+    if (replaces === undefined ? live.referenceReported : replaces !== live.record.reference)
       return this.#drop(live, "a second reference from one agent session");
     if (
       typeof reference !== "string" ||
@@ -7227,8 +7317,7 @@ export class Sessions implements ToolSessions {
 
   async #closeAgent(live: Live, reason: string): Promise<void> {
     this.#cancelIdle(live);
-    const adapter = live.adapter;
-    if (this.#closed || adapter === undefined) return;
+    if (this.#closed || (!live.adapter && !live.closingForRestart)) return;
     this.#options.log(`Closed the agent of session ${live.record.id}: ${reason}`);
     if (live.record.archivedAt === null)
       this.#noteEnded(live, `Ended what ran in the background, because ${reason}`);
@@ -7252,16 +7341,21 @@ export class Sessions implements ToolSessions {
 
   async #closeWithLastItems(live: Live): Promise<void> {
     const { id } = live.record;
-    const adapter = live.adapter;
-    if (!adapter) {
+    const closing = this.#closing.get(id);
+    const adapter = live.adapter ?? live.closingForRestart;
+    if (!adapter || closing) {
       this.#forgetAdapter(live);
-      return this.#closing.get(id);
+      return closing;
     }
-    live.takesOnlyItems = true;
+    live.closingGeneration = live.generation;
     try {
-      return this.#trackClose(id, adapter.close());
+      const closed = adapter.close().then(() => {
+        live.closingForRestart = undefined;
+      });
+      return this.#trackClose(id, closed).finally(() => {
+        live.closingGeneration = undefined;
+      });
     } finally {
-      live.takesOnlyItems = false;
       this.#forgetAdapter(live);
     }
   }
@@ -7295,6 +7389,7 @@ export class Sessions implements ToolSessions {
     for (const cancel of live.stoppingSubagents.values()) cancel();
     live.stoppingSubagents.clear();
     this.#guard(() => live.timeline.forgetSubagents(this.#clock.now()));
+    this.#showWork(live);
   }
 
   #recognised(live: Live, outcome: Extract<TurnOutcome, { kind: "failed" }>): TurnOutcome {
@@ -7317,6 +7412,7 @@ export class Sessions implements ToolSessions {
   #settle(live: Live, outcome: TurnOutcome, retry?: Turn["queuedMessage"]): void {
     const turn = live.turn;
     if (turn === undefined) return;
+    if (live.record.worktree && !live.adapter) this.onAgentStart?.(live.record.id, "failed");
     if (outcome.kind !== "done") this.#options.forgetBrief?.(live.record.id);
     if (outcome.kind === "failed")
       outcome = this.#recognised(live, { ...outcome, error: diagnostic(outcome.error) });
@@ -7711,8 +7807,16 @@ export class Sessions implements ToolSessions {
       this.#store.updateSession(next);
     });
     live.record = next;
-    this.#put(live);
     return shown;
+  }
+
+  /** Publishes the starter's state after the other computer's report has been stored. */
+  awayChanged(starter: string): void {
+    if (this.#options.away?.running(starter)) this.#parentsWithRemoteSubagents.add(starter);
+    else this.#parentsWithRemoteSubagents.delete(starter);
+    const live = this.#find(starter);
+    if (live) this.#put(live);
+    this.onStandingChanged?.(starter);
   }
 
   #push(child: string, parent: Live, { text, notice, id, reporter = "subagent" }: Report) {
@@ -8099,7 +8203,10 @@ export class Sessions implements ToolSessions {
       );
       this.#options.attachments.hold(turn, answeredFiles(refusalClosing));
       if (adapter.id === "opencode" && next.reference === undefined && !next.copyOf) {
-        if (this.#options.titleWriter?.())
+        if (
+          this.#options.titleWriter?.() ||
+          this.#options.titleInstructions?.(next.project)?.trim()
+        )
           turn.firstTitle = { title: from.title ?? firstTitle(input.text) };
         else if (from.title !== undefined)
           turn.firstTitle = { title: from.title, message: prefix(input.text, 2000) };
@@ -8114,9 +8221,11 @@ export class Sessions implements ToolSessions {
     live.turn = turn;
     live.suggestion = undefined;
     live.usageTurn = { seq: firstSeq, at: null, record: turn.record };
+    if (next.worktree && !live.adapter) this.onAgentStart?.(next.id, "running");
     if (cancelled && input.kind === "message" && input.automatic !== "limit-reset")
       this.#continues.schedule();
     this.#put(live);
+    if (starting) this.#showWork(this.#find(starting.parent));
     this.#options.sign?.(live.record.id);
     publishAsked?.();
     this.#endGoOnHold(live.record.id);
@@ -8579,6 +8688,7 @@ export class Sessions implements ToolSessions {
           this.#store.quoteLinks(id, text, links),
           { ...entry, names: turn.names.get(entry.id) },
         ),
+        continuesTurn: true,
         ...automaticInput(entry),
       },
       now,
@@ -8807,6 +8917,7 @@ export class Sessions implements ToolSessions {
   onPullsSaved?: (session: string, links: number[], ended: number[]) => void;
   onPullRemoved?: (link: number) => void;
   onStartedFrom?: (session: string) => void;
+  onAgentStart?: (session: string, state: "running" | "succeeded" | "failed") => void;
 
   #resetWatch(live: Live) {
     if (!live.record.links?.pulls) return;
@@ -8923,6 +9034,24 @@ export class Sessions implements ToolSessions {
     return removed;
   }
 
+  #hasRunningSubagents(live: Live): boolean {
+    for (const start of this.#starting) if (start.parent === live.record.id) return true;
+    return (
+      this.#parentsWithRemoteSubagents.has(live.record.id) || live.timeline.hasRunningSubagent()
+    );
+  }
+
+  #showWork(live: Live | undefined): void {
+    if (!live || this.#closed) return;
+    const shown = this.#options.directory.get("session", live.record.id)?.data;
+    if (
+      shown &&
+      (!!shown.hasRunningSubagents !== this.#hasRunningSubagents(live) ||
+        !!shown.unconfirmedCommands !== !!live.unconfirmedCommands)
+    )
+      this.#put(live);
+  }
+
   #data(live: Live): Session["data"] {
     const [oldest] = openRequests(live);
     if (live.line.shown === undefined) live.line.offer(this.#latestLine(live));
@@ -8944,6 +9073,8 @@ export class Sessions implements ToolSessions {
     if (mission) data.mission = mission;
     const { entries } = live.background;
     if (entries.length && live.record.archivedAt === null) data.background = entries;
+    if (this.#hasRunningSubagents(live)) data.hasRunningSubagents = true;
+    if (live.unconfirmedCommands) data.unconfirmedCommands = true;
     const { wentBack } = live.record;
     if (wentBack && !wentBack.sent)
       data.wentBack = { files: this.#files?.undoFiles(live.record.id, wentBack) !== undefined };

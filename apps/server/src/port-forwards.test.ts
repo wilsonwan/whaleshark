@@ -254,6 +254,22 @@ test("deadline, delayed callbacks, resets and connection loss release waits with
   expect(sockets).toHaveLength(5);
 });
 
+test("discovery can be turned off without dropping a forward or preventing a manual address", async () => {
+  const { open, start, client, sockets, connect } = setup();
+  const session = await start();
+  const live = open(session, 4321);
+  sockets[0].emit("connect");
+  expect(await live.result).toBe("ok");
+  await connect().client.call("settings.update", { discoverSessionPorts: false });
+  expect(await client.call("ports.list", { session })).toEqual({ ports: [] });
+  const manual = open(session, 8080);
+  sockets[1].emit("connect");
+  expect(await manual.result).toBe("ok");
+  expect(sockets[1].target).toMatchObject({ port: 8080 });
+  expect(live.destroyed()).toBe(0);
+  expect(sockets.some((socket) => socket.destroyed)).toBe(false);
+});
+
 test("a committed policy change cancels every client, rollback and unrelated changes preserve them", async () => {
   const { open, start, client, sockets, db, connect, events, logs } = setup();
   const session = await start();

@@ -375,6 +375,12 @@ describe("requests, modes, trust and settings", () => {
     expect(source.getState()!.settings).toEqual(asking);
     await source.updateSettings({ allowPortForwardStreams: false });
     expect(changes.at(-1)!.settings).toEqual({ ...asking, allowPortForwardStreams: false });
+    await source.updateSettings({ discoverSessionPorts: false });
+    expect(changes.at(-1)!.settings).toEqual({
+      ...asking,
+      allowPortForwardStreams: false,
+      discoverSessionPorts: false,
+    });
     const none = needingSource("approval", null).source;
     expect(none.getState()!.settings).toBeNull();
     expect(await none.updateSettings({ defaultPermissionMode: "ask" })).toMatchObject({

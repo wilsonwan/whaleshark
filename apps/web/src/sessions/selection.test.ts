@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vite-plus/test";
 import { hour, needing, session, T0 } from "../test/sessions";
-import { applicable, countSessions, rowsBetween } from "./selection";
+import { applicable, countSessions, coveredBy, rowsBetween } from "./selection";
 import { families } from "./subagents";
 
 const ids = (rows: readonly { id: string }[]) => rows.map((row) => row.id);
@@ -42,6 +42,56 @@ describe("applicable", () => {
 
   test("snoozes only rows of the Sessions list", () => {
     expect(of("snooze")).toEqual(["listed", "pinned", "working"]);
+  });
+
+  test("wakes only a current snooze and restores only archived sessions in either direction", () => {
+    const expired = session("expired", { snoozedUntil: T0 });
+    const waiting = needing("waiting", "approval", T0, { snoozedUntil: T0 + hour });
+    const all = [gone, asleep, expired, waiting, listed];
+    const tree = families(all);
+    for (const [start, end] of [
+      ["gone", "listed"],
+      ["listed", "gone"],
+    ]) {
+      const range = rowsBetween(ids(all), start, end).map((id) => tree.directory.get(id)!);
+      expect(ids(applicable("wake", range, tree, T0))).toEqual(["asleep"]);
+      expect(ids(applicable("unarchive", range, tree, T0))).toEqual(["gone"]);
+      expect(ids(applicable("snooze", range, tree, T0))).toEqual(["expired", "listed"]);
+    }
+  });
+
+  test("counts selected descendants once and leaves an independent archive alone", () => {
+    const root = session("root");
+    const child = session("child", { parent: root.id });
+    const grandchild = session("last", { parent: child.id });
+    const old = session("old", { parent: child.id, archivedAt: T0 });
+    const chosen = [grandchild, child, root, old];
+    const tree = families(chosen);
+    const targets = applicable("archive", chosen, tree, T0);
+    expect(targets).toEqual([root]);
+    expect(coveredBy(targets, tree, new Set(ids(chosen)))).toEqual(
+      new Set(["root", "child", "last"]),
+    );
+    expect(applicable("unarchive", chosen, tree, T0)).toEqual([old]);
+    expect(applicable("archive", chosen, tree, T0, (id) => id === "last")).toEqual([]);
+  });
+
+  test("an active hold below a session prevents archiving the family", () => {
+    const child = session("child", {
+      parent: listed.id,
+      hold: { reason: "Checking", until: T0 + hour },
+    });
+    expect(applicable("archive", [listed], families([listed, child]), T0)).toEqual([]);
+  });
+
+  test("a busy child blocks restoring its group but not an independent archive", () => {
+    const together = session("together", { parent: gone.id, archivedAt: T0 });
+    const earlier = session("earlier", { parent: gone.id, archivedAt: T0 - hour });
+    const tree = families([gone, together, earlier]);
+    const restore = (busy: string) =>
+      applicable("unarchive", [gone], tree, T0, (id) => id === busy);
+    expect(restore(together.id)).toEqual([]);
+    expect(restore(earlier.id)).toEqual([gone]);
   });
 
   test("archives no row whose agent runs or that is archived already", () => {

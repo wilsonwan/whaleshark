@@ -13,6 +13,7 @@ import {
   answerAttachmentsFeature,
   grownItemsFeature,
   quickRepliesFeature,
+  restartAgentFeature,
   usageChoiceFeature,
   quickReplyDefault,
   maxFilePageBytes,
@@ -95,7 +96,7 @@ import { join } from "node:path";
 import { Favicons } from "./favicons.ts";
 import { Images } from "./images.ts";
 import { computerReader } from "./computer-use.ts";
-import { listSessionPorts } from "./session-ports.ts";
+import { SessionServers } from "./session-ports.ts";
 import { gitTextRules } from "./git-text-rules.ts";
 import { GitReader } from "./git.ts";
 import { gitRunner, type RunGit } from "./git-run.ts";
@@ -143,6 +144,7 @@ import { ActionError, quickMessage, activeSender, maxQueued, Sessions } from "./
 import { heldWorktreeNames } from "./session-store.ts";
 import { SessionStore } from "./session-store.ts";
 import { SessionWorktrees } from "./session-worktrees.ts";
+import { WorktreeSetups } from "./worktree-setups.ts";
 import { MergeArchive } from "./merge-archive.ts";
 import { WorktreeCleanup } from "./worktree-cleanup.ts";
 import { WorktreeDeletion } from "./worktree-deletion.ts";
@@ -196,7 +198,7 @@ import { archivedSessionCount } from "./session-store.ts";
 import { Awake } from "./awake/awake.ts";
 import type { SleepBlock } from "./awake/sleep-block.ts";
 import { TerminalJobs } from "./terminals/jobs.ts";
-import { Terminals } from "./terminals/terminals.ts";
+import { closeSetupTerminal, Terminals } from "./terminals/terminals.ts";
 import { ConversationSearch } from "./search/search.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
 import type { ToolEntry } from "./tools/catalogue.ts";
@@ -462,6 +464,7 @@ function serverHandlers(
     log: parts.log,
     changed(params, before) {
       if (params.allowPortForwardStreams === false) forwards.cancel();
+      if (params.discoverSessionPorts === false) servers.clear();
       if (params.archiveAfterMerge !== undefined) mergeArchive.changed();
       if (params.worktreeSweep !== undefined) cleanup.settingsChanged();
       if (params.continueAfterLimit === false) sessions.cancelContinues();
@@ -795,7 +798,24 @@ function serverHandlers(
   });
   let sideChats: SideChats | undefined;
   let folderFiles: FolderFiles | undefined;
+  const servers: SessionServers = new SessionServers({
+    agents: join(parts.dataDir, agentRecordsFolder),
+    enabled: () => settings.values.discoverSessionPorts !== false,
+    folder: async (session) => {
+      await terminals.settled();
+      return gitTargets.folder({ session });
+    },
+    background: (session) => sessions.backgroundCommands(session),
+    controlPort: (port) => sessions.agentControlsPort(port),
+    checkControl(session) {
+      sessions.check(session);
+      sessions.checkComputerMove(session);
+      if (sessions.isArchived(session))
+        throw new MethodError(errorCode.sessionArchived, "This session is archived.");
+    },
+  });
   const sessions: Sessions = new Sessions({
+    agentLaunched: (session, pid, mark) => servers.launches.agent(session, pid, mark),
     removedAgent: (id) => custom.removedName(id),
     ownAgentName: ownName,
     restoreFolder: (id) => restorePrivateFolder(projects.get(id)),
@@ -817,6 +837,9 @@ function serverHandlers(
     toolTitle: (tool) => catalogue.entries.get(tool)?.title,
     threadTitle: (session, thread) => missions.threadTitle(session, thread),
     titleWriter: () => settings.values.titleWriter,
+    titleInstructions: (project) =>
+      projects.get(project)?.choices?.titleInstructions ?? settings.values.titleInstructions,
+    containsToken: (text) => parts.tools.containsToken(text),
     titleApi,
     gitText: (project) => gitTextRules(projects.get(project)?.choices?.gitText, settings.values),
     writerChecks: checks,
@@ -1153,8 +1176,38 @@ function serverHandlers(
     fail: parts.fail,
     dataDir: parts.dataDir,
   });
+  const shell = () => userShell(process.env, () => userInfo().shell ?? undefined);
+  const terminals = new Terminals({
+    launched: (terminal, pid, mark) => servers.launches.terminal(terminal, pid, mark),
+    dataDir: parts.dataDir,
+    log: parts.log,
+    clock: sessionClock,
+    checkCreate: (session, job, command) => sessions.checkTerminalCreation(session, job, command),
+    isSetup: (terminal) => worktreeSetups.ran(terminal),
+    folder: (target) => gitTargets.folder(target),
+    environment: () => environments.get(),
+    shell,
+    launch: () =>
+      hostLaunch({
+        serviceManager: options.serviceManager ?? false,
+        env: process.env,
+        dataDir: parts.dataDir,
+        nodePath: process.execPath,
+      }),
+  });
+  const worktreeSetups = new WorktreeSetups({
+    db: parts.db,
+    clock: sessionClock,
+    log: parts.log,
+    sessions,
+    terminals,
+    approved: (project) =>
+      projects.get(project)?.choices?.commands?.find((command) => command.setup),
+  });
+  sessions.onAgentStart = (session, state) => worktreeSetups.agent(session, state);
   const sessionWorktrees = new SessionWorktrees({
     moves,
+    setups: worktreeSetups,
     recovered: () => {
       schedules.resumeMoves(true);
       cleanup.start();
@@ -1168,23 +1221,6 @@ function serverHandlers(
     clock: sessionClock,
     log: parts.log,
     fail: parts.fail,
-  });
-  const shell = () => userShell(process.env, () => userInfo().shell ?? undefined);
-  const terminals = new Terminals({
-    dataDir: parts.dataDir,
-    log: parts.log,
-    clock: sessionClock,
-    checkCreate: (session, job, command) => sessions.checkTerminalCreation(session, job, command),
-    folder: (target) => gitTargets.folder(target),
-    environment: () => environments.get(),
-    shell,
-    launch: () =>
-      hostLaunch({
-        serviceManager: options.serviceManager ?? false,
-        env: process.env,
-        dataDir: parts.dataDir,
-        nodePath: process.execPath,
-      }),
   });
   const notes = new DeviceNotes(parts.dataDir, parts.log);
   const devices = new Devices({
@@ -1256,6 +1292,7 @@ function serverHandlers(
   });
   parts.onStop(() => worktreeDeletion.close());
   const cleanup = new WorktreeCleanup({
+    setups: worktreeSetups,
     cleanPrivateFolders: () =>
       cleanPrivateFolders(
         parts.db,
@@ -1489,7 +1526,8 @@ function serverHandlers(
   projects.load();
   shared.start();
   projectVariables.prune();
-  sessions.load();
+  const awayStore = new AwayStore(parts.db);
+  sessions.load(awayStore.startersWithWorkingChildren());
   const guest = (id: string) => guests?.hearsGuests(id) ?? false;
   const choose: MovePackingOptions["choose"] = async (wanted, refreshed) => {
     try {
@@ -1585,6 +1623,7 @@ function serverHandlers(
     sessions.usage.stop();
     usageHistory.close();
     jobs.stop();
+    worktreeSetups.stop();
     terminals.stop();
     await Promise.all([readers, sessions.close(), missions.close(), chats.close(), logs.close()]);
     rawLog.close();
@@ -1667,7 +1706,7 @@ function serverHandlers(
     }),
   );
   const work: LinkedWork = {
-    store: new AwayStore(parts.db),
+    store: awayStore,
     conversation: toolConversation,
     sessions: () => sessions,
     toolSessions: () => sessions,
@@ -1681,6 +1720,7 @@ function serverHandlers(
     repository: async (target) => (await git.status({ target })).repository,
     remote: (project) => readRemoteName(project, { runGit, clock: sessionClock }),
     hearsGuests: (session) => guests?.hearsGuests(session) ?? false,
+    threads: missions.away,
     describe: async () => {
       await shared.ready();
       const { agents } = await toolConversation().agents();
@@ -2031,6 +2071,11 @@ function serverHandlers(
       refuseTurnedOff(params.agent);
       return sessions.switchAgent(params, checks);
     },
+    "sessions.restartAgent": (params, call) => {
+      if (!call.features?.includes(restartAgentFeature))
+        throw new MethodError(errorCode.unsupported, "This connection cannot restart an agent.");
+      return sessions.restartIdleAgent(params);
+    },
     "sessions.setMode": (params) => {
       missions.checkMode(params);
       return sessions.setMode(params);
@@ -2357,12 +2402,7 @@ function serverHandlers(
       const { size, bytes } = await attachments.readPart(source.attachment, offset, length);
       return { size, version: source.attachment, data: bytes.toString("base64") };
     },
-    "ports.list": async ({ session }) => {
-      const { path } = await gitTargets.workingFolder({ session });
-      const agents = join(parts.dataDir, agentRecordsFolder);
-      const background = sessions.backgroundCommands(session);
-      return { ports: await listSessionPorts({ folder: path, agents, background }) };
-    },
+    ...servers.handlers,
     ...recordHandlers(parts.dataDir, receiver),
     ...skillsHandlers({
       commands: (session, agent) =>
@@ -2383,6 +2423,9 @@ function serverHandlers(
     "worktrees.bases": (params) => worktrees.bases(params),
     "sessions.moveToWorktree": (params) => sessionWorktrees.move(params),
     "sessions.worktree": (params) => sessionWorktrees.details(params),
+    "sessions.worktreeSetup": (params) => worktreeSetups.read(params),
+    "sessions.retryWorktreeSetup": (params) => worktreeSetups.retry(params),
+    "sessions.cancelWorktreeSetup": (params) => worktreeSetups.cancel(params),
     "worktrees.check": (params) => sessionWorktrees.check(params),
     "worktrees.remove": (params) => sessionWorktrees.remove(params),
     "worktrees.cleanupPlan": () => cleanup.plan(),
@@ -2480,7 +2523,11 @@ async function closeSessionTerminals(
 ): Promise<void> {
   await terminals.settleSession(session);
   for (const terminal of terminals.list({ session })) {
-    await terminals.close(terminal.id, removal).catch((error: unknown) => {
+    const closing =
+      terminal.state === "running" && terminals.isSetup(terminal.id)
+        ? closeSetupTerminal(terminals, terminal.id)
+        : terminals.close(terminal.id, removal);
+    await closing.catch((error: unknown) => {
       log(
         `Cannot close terminal ${terminal.id} of session ${session}: ${error instanceof Error ? error.message : String(error)}`,
       );

@@ -38,6 +38,30 @@ class WorktreesTest {
             listOf(folder, "$folder/services/api"),
             found.map(SessionMethods.worktreeFolder::result),
         )
+        val details = worktreeDetails("s").method.result(found.last())
+        assertEquals("ws/session", details.branch)
+        assertEquals(Base.Remote("origin", "main"), details.base)
+        assertEquals("9e8d7c6", details.commit.take(7))
+        assertEquals("$folder/services/api", details.sessionFolder)
+    }
+
+    @Test
+    fun setupMayBeAbsentAndUsesTheSavedSnapshotAndTerminal() {
+        val examples =
+            ExportedExamples.root.obj("methods").obj("sessions.worktreeSetup").objects("result")
+        val method = worktreeSetup("s").method
+        assertEquals(null, method.result(examples.first()).setup)
+        val raw = examples.last()
+        val setup = checkNotNull(method.result(raw).setup)
+        assertEquals(WorktreeSetupState.RUNNING, setup.state)
+        assertEquals(WorktreeCommand("Prepare", "make prepare"), setup.command)
+        assertEquals("term-1", setup.terminal)
+        assertEquals(116L, setup.steps.single { it.kind == WorktreeStepKind.CHECKOUT }.elapsedMs)
+        for ((key, bad) in listOf("terminal" to "bad id", "state" to "mystery")) {
+            assertThrows(JsonReadException::class.java) {
+                method.result(raw.with("setup", raw.obj("setup").with(key, bad)))
+            }
+        }
     }
 
     @Test

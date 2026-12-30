@@ -139,7 +139,7 @@ function Facts({
       {project && name && (
         <DetailSection title="Folder">
           <span className={line}>
-            <ProjectIcon project={project} name={name} />
+            <ProjectIcon own project={project} name={name} />
             <span className="min-w-0 truncate">
               <Revealed text={name} controls />
             </span>

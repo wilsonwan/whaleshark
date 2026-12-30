@@ -144,6 +144,10 @@ class ExamplesTest {
             val expected = entity.getValue("data").jsonObject
             assertEquals(expected.string("defaultPermissionMode"), data.defaultPermissionMode)
             assertEquals(expected.string("defaultProjectTrust"), data.defaultProjectTrust.wire)
+            assertEquals(
+                expected["discoverSessionPorts"],
+                data.discoverSessionPorts?.let { JsonPrimitive(it) },
+            )
         }
     }
 

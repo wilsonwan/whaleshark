@@ -171,6 +171,20 @@ test("a computer renamed while storage is full keeps its new name", () => {
   expect(createKept(() => localStorage).get(name)?.value).toBe("server");
 });
 
+test("the folder sequence survives a restart and is independent of a later pin edit", () => {
+  const positions = ["project:c", "project:b\nshared:folder:notes", "project:offline"];
+  writeSavedSetting("sidebar.folderOrder", positions);
+  writeSavedSetting("sidebar.folderOrderMode", "manual");
+  resetSavedSettings();
+  writeSavedSetting("sidebar.pinnedFolders", ["project:b"]);
+  expect(readSavedSetting("sidebar.folderOrder")).toEqual(positions);
+  expect(readSavedSetting("sidebar.folderOrderMode")).toBe("manual");
+  writeSavedSetting("sidebar.folderOrderMode", "automatic");
+  resetSavedSettings();
+  expect(readSavedSetting("sidebar.folderOrderMode")).toBe("automatic");
+  expect(readSavedSetting("sidebar.folderOrder")).toEqual(positions);
+});
+
 test("shortcuts survive a restart outside the keys earlier versions sync and follow other windows", () => {
   const choices = { "layout.sidebar": "Ctrl+J", "session.new": null };
   writeSavedSetting("keyboard.shortcuts", choices);

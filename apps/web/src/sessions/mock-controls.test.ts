@@ -235,7 +235,10 @@ describe("a steered message", () => {
     expect(await queued()).toHaveLength(1);
 
     await vi.advanceTimersByTimeAsync(1);
-    expect(texts(await timeline())).toEqual(["Go", "left"]);
+    const messages = await timeline();
+    expect(texts(messages)).toEqual(["Go", "left"]);
+    expect(messages[0]).not.toHaveProperty("continuesTurn");
+    expect(messages[1]).toMatchObject({ kind: "user", continuesTurn: true });
     expect(await queued()).toEqual([]);
     expect(entry().queue.count).toBe(0);
 

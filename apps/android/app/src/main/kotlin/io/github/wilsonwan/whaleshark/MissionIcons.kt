@@ -128,10 +128,14 @@ internal fun MissionMark(icon: String, color: MissionColor?, size: Dp) {
     }
 }
 
-/** Stands before the name of a project at the top of its pages. */
-internal fun headerMark(mission: EntityData.Mission): @Composable () -> Unit =
+/**
+ * Stands before the name of a project at the top of its pages, or null where the name needs the
+ * room.
+ */
+@Composable
+internal fun headerMark(mission: EntityData.Mission): (@Composable () -> Unit)? =
     headerMark(MissionLooks(mission.icon, mission.color))
 
-internal fun headerMark(looks: MissionLooks): @Composable () -> Unit = {
-    MissionMark(looks.icon, looks.color, 20.dp)
-}
+@Composable
+internal fun headerMark(looks: MissionLooks): (@Composable () -> Unit)? =
+    if (tightHeader()) null else ({ MissionMark(looks.icon, looks.color, 20.dp) })

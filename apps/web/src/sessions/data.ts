@@ -34,6 +34,7 @@ import type {
   Attachment,
   Page,
   FilesFindResult,
+  FolderMark,
   GitFolders,
   GitTarget,
   SessionsCommandsResult,
@@ -77,6 +78,7 @@ export interface MachineSettings {
   defaultProjectTrust: ProjectTrust;
   newSessionAgent?: NewSessionAgent | null;
   titleWriter?: TitleWriter | null;
+  titleInstructions?: string;
   titleApi?: TitleApi | null;
   titleKeySet?: boolean;
   worktreeFolder?: string | null;
@@ -99,6 +101,7 @@ export interface MachineSettings {
   continueAfterLimit?: boolean;
   snoozeUntilLimit?: boolean;
   allowPortForwardStreams?: boolean;
+  discoverSessionPorts?: boolean;
   agentPreferences?: AgentPreferences;
   /** Absent from a server that cannot limit an agent to some models. */
   onlyModels?: OnlyModels;
@@ -123,6 +126,7 @@ export type Base = Bases["default"];
 export type WorktreeDefaults = Bases["defaults"];
 export type MoveResult = Omit<Result<"sessions.moveToWorktree">, "session"> & { session: Session };
 export type WorktreeDetails = Result<"sessions.worktree">;
+type SetupResult = Promise<Outcome<Result<"sessions.worktreeSetup">["setup"]>>;
 export type WorktreeCheck = Result<"worktrees.check">;
 export type CleanupPlan = Result<"worktrees.cleanupPlan"> & {
   names?: ReadonlyMap<string, Pick<Session, "title" | "project">>;
@@ -151,12 +155,14 @@ export type SettingsChange = {
   | { keepAwake: boolean }
   | { keepRecord: boolean }
   | { allowPortForwardStreams: boolean }
+  | { discoverSessionPorts: boolean }
   | { worktreeIdleDays: number }
   | { worktreeSweep: boolean }
   | { updateByItself: boolean }
   | { updateAgents: boolean }
   | { newSessionAgent: NewSessionAgent | null }
   | { titleWriter: TitleWriter | null }
+  | { titleInstructions: string }
   | { titleApi: TitleApi | null }
   | { agentPreferences: AgentPreferences; onlyModels?: OnlyModels; agentDetails?: AgentDetails }
   | { agentDetails: AgentDetails }
@@ -546,7 +552,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   /** Read the owning machine before an action, without publishing the next merged frame. */
   readOwner?: (
     connection: ConnectionStatus,
-  ) => Pick<SourceState, "sessions" | "settings" | "projects"> | undefined;
+  ) => Pick<SourceState, "sessions" | "settings" | "projects" | "archived"> | undefined;
   close?: () => void;
   getClones: (...args: T) => CloneSnapshot;
   subscribeClones: (...args: [...T, listener: () => void]) => () => void;
@@ -563,6 +569,10 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   ) => Promise<Outcome<void>>;
   moveToWorktree: (session: string, branch?: string) => Promise<Outcome<MoveResult>>;
   worktreeDetails: (session: string) => Promise<Outcome<WorktreeDetails>>;
+  worktreeSetup: (session: string) => SetupResult;
+  retryWorktreeSetup: (session: string, attempt: string) => SetupResult;
+  cancelWorktreeSetup: (session: string, attempt: string) => SetupResult;
+  readTerminal: (session: string, terminal: string) => Promise<Outcome<string[]>>;
   cleanupPlan: (...args: [...T, signal?: AbortSignal]) => Promise<Outcome<CleanupPlan>>;
   cleanUp: (
     ...args: [...T, selection: Params<"worktrees.cleanUp">]
@@ -577,8 +587,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   getState: () => SourceState | undefined;
   /** Calls the listener after each change. Returns an unsubscribe. */
   subscribe: (listener: (change: SourceChange) => void) => () => void;
-  /** The project's icon as a `data:` URL, or null when none is known. */
-  projectIcon: (project: string) => string | null;
+  /** A mark, a picture as a `data:` URL, or null for the folder's letter. */
+  projectIcon: (project: string) => FolderMark | string | null;
   /** Keeps the icon current while it is shown, and calls the listener after each change. */
   watchProjectIcon: (project: string, listener: () => void) => () => void;
   getConnection: () => ConnectionStatus;
@@ -652,6 +662,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   showReference: (id: string, settled?: () => void) => () => void;
 
   switchAgent: (session: string, agent: string, giveSummary?: boolean) => Promise<Outcome<void>>;
+  restartAgent: (session: string) => Promise<Outcome<void>>;
   listCommands: (session: string) => Promise<Outcome<SessionsCommandsResult>>;
   /** The skills of the person and of the project, also before the agent has started. */
   listSkills: (agent: string, target: GitTarget) => Promise<Outcome<SkillsListResult>>;
@@ -765,6 +776,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   stopBackground: (session: string, id: string) => Promise<Outcome<void>>;
   /** The ports that the programs of the session's folder listen on. */
   listPorts: (session: string) => Promise<Outcome<readonly SessionPort[]>>;
+  stopPort: (session: string, stopToken: string, connection: number) => Promise<Outcome<void>>;
   /**
     The session's side chat, made when there is none, with its agent readied for the next
     question. Replacement succeeds only if `replace` matches the current chat's id. Use the

@@ -251,13 +251,20 @@ describe("choosing an icon", () => {
     expect(await offered()).toHaveLength(maxIconChoices);
   });
 
-  test("the chosen one is given, and without it here the best of the others", async () => {
+  test("a missing, broken or unsupported choice never shows another picture", async () => {
     write("public/icon.png", png(128));
     write("logo.svg", svg());
     chosen = "logo.svg";
     expect((await given())?.toString()).toBe(svg());
-    expect(await given({ types: ["image/png"] })).toEqual(png(128));
+    expect(await given({ types: ["image/png"] })).toBeNull();
     rmSync(join(project, "logo.svg"));
+    expect(await given()).toBeNull();
+    write("logo.svg", "not a picture");
+    expect(await given()).toBeNull();
+    expect((await offered()).map(({ path }) => path)).toEqual(["public/icon.png"]);
+    write("logo.svg", svg("0 0 3 3"));
+    expect((await given())?.toString()).toBe(svg("0 0 3 3"));
+    chosen = undefined;
     expect(await given()).toEqual(png(128));
   });
 
@@ -273,8 +280,10 @@ describe("choosing an icon", () => {
     write("icon.png", png(128));
     for (const path of ["../secret.png", join(root, "secret.png"), "private/drawing.png"]) {
       chosen = path;
-      expect(await given()).toEqual(png(128));
+      expect(await given()).toBeNull();
     }
+    chosen = undefined;
+    expect(await given()).toEqual(png(128));
   });
 });
 

@@ -278,6 +278,12 @@ internal class VoiceConversation(
         finish()
     }
 
+    /** Ends and sends nothing. What was heard so far is written into the message box. */
+    fun endWithWords() {
+        keepsWords = true
+        end()
+    }
+
     /** Ends because its message box left the screen or the connection went. */
     fun left() =
         when {
@@ -295,12 +301,13 @@ internal class VoiceConversation(
     }
 
     private var finished = false
+    private var keepsWords = false
 
     private fun finish() {
         if (finished) return
         finished = true
         note?.let { owner.failure = it }
-        dictation.cancel(owner)
+        if (keepsWords) dictation.keepWords(owner) else dictation.cancel(owner)
         speaker.stop()
         speaker.close()
         if (owner.conversation === this) owner.conversation = null

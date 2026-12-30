@@ -13,6 +13,7 @@ import { sampleDiagnostics } from "../diagnostics";
 import { families, runningBelow } from "./subagents";
 import { mockUsage, sampleUsageSources } from "../usage/mock-usage";
 import { canRun } from "../new-session/choose";
+import { restartBlock } from "./agent-restart";
 import { noSwitchMode, switchBlock, switchMode } from "./agent-switch";
 import { mockClones } from "./mock-clones";
 import { mockRepositories, type MockRepositories } from "./mock-repositories";
@@ -327,12 +328,14 @@ export const sampleSettings: MachineSettings = {
   subagentsRunning: 4,
   subagentDepth: 4,
   allowPortForwardStreams: true,
+  discoverSessionPorts: true,
   updateAgents: false,
   defaultPermissionMode: "full-access",
   projectsFolder: null,
   defaultProjectTrust: "ask",
   newSessionAgent: null,
   titleWriter: null,
+  titleInstructions: "",
   titleApi: null,
   worktreeFolder: null,
   branchPrefix: "whaleshark/",
@@ -755,6 +758,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         id: `${context.prefix}message`,
         kind: "user",
         text: steer.text,
+        continuesTurn: true,
         ...(steer.from && { from: steer.from }),
         ...(steer.attachments && { attachments: steer.attachments }),
         time: Date.now(),
@@ -1982,12 +1986,16 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   }: SettingsChange): Promise<Outcome<void>> {
     if (
       !state.settings ||
-      ("allowPortForwardStreams" in change && state.settings.allowPortForwardStreams === undefined)
+      ("allowPortForwardStreams" in change &&
+        state.settings.allowPortForwardStreams === undefined) ||
+      ("discoverSessionPorts" in change && state.settings.discoverSessionPorts === undefined)
     ) {
       return Promise.resolve(failed("The server does not keep settings, so they cannot change"));
     }
     const error = machineSettingsError(change);
     if (error) return Promise.resolve(failed(error, "invalid_params"));
+    if ("titleInstructions" in change && !change.titleInstructions.trim())
+      change.titleInstructions = "";
     if (
       "titleApi" in change &&
       (!change.titleApi ||
@@ -2236,6 +2244,12 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     restoreQueued,
     listModels,
     switchAgent,
+    restartAgent: (id) => {
+      const session = findAny(id);
+      if (!session) return noSuchSession(id);
+      const reason = restartBlock(session, state.sessions, missions);
+      return reason ? refusal(reason, errorCode.sessionBusy) : done;
+    },
     setModel,
     compact,
     stop,
@@ -2249,6 +2263,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       return change(entry, { background });
     },
     listPorts: async () => ok([]),
+    stopPort: async () => failed("There is no server running here."),
     async stopSubagent(session, item) {
       if (!sessionsStopSubagentParamsSchema.safeParse({ session, item }).success)
         return failed("Invalid session or subagent item.", errorCode.invalidParams);
@@ -2423,10 +2438,14 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     },
     favicon: () => Promise.resolve(ok(null)),
     projectIcon: (id) => {
-      const chosen = state.projects.find((project) => project.id === id)?.icon;
+      const project = state.projects.find((project) => project.id === id);
+      if (project?.folderMark) return project.folderMark;
+      const chosen = project?.icon;
       if (chosen === letterIcon) return null;
-      const picture = options.iconChoices?.[id]?.find(({ path }) => path === chosen);
-      return picture?.url ?? options.projectIcons?.[id] ?? null;
+      const pictures = options.iconChoices?.[id];
+      return chosen === undefined
+        ? (options.projectIcons?.[id] ?? pictures?.[0]?.url ?? null)
+        : (pictures?.find(({ path }) => path === chosen)?.url ?? null);
     },
     watchProjectIcon(id, listener) {
       const changed = ({ projects }: SourceChange) => {
@@ -2438,7 +2457,10 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       };
     },
     listProjectIcons: (id) => Promise.resolve(ok(options.iconChoices?.[id] ?? [])),
-    setProjectChoices(id, { startAgent, startMode, icon, commands, gitText }) {
+    setProjectChoices(
+      id,
+      { startAgent, startMode, icon, folderMark, commands, gitText, titleInstructions },
+    ) {
       const project = state.projects.find((candidate) => candidate.id === id);
       if (!project)
         return Promise.resolve(
@@ -2446,18 +2468,27 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         );
       const next = { ...project };
       if (commands)
-        next.commands = commands.map(({ name, line, page }) => ({
+        next.commands = commands.map(({ name, line, page, setup }) => ({
           name,
           line,
+          ...(setup && { setup }),
           ...(page && { page }),
         }));
       if (gitText) next.gitText = gitText;
+      if (titleInstructions !== undefined) {
+        const error = machineSettingsError({ titleInstructions });
+        if (error) return Promise.resolve(failed(error, "invalid_params"));
+        if (titleInstructions.trim()) next.titleInstructions = titleInstructions;
+        else delete next.titleInstructions;
+      }
       if (startAgent) next.startAgent = startAgent;
       else if (startAgent === null) delete next.startAgent;
       if (startMode) next.startMode = startMode;
       else if (startMode === null) delete next.startMode;
       if (typeof icon === "string") next.icon = icon;
       else if (icon === null) delete next.icon;
+      if (folderMark) next.folderMark = folderMark;
+      else if (icon !== undefined || folderMark === null) delete next.folderMark;
       publish({ projects: [next] });
       return done;
     },

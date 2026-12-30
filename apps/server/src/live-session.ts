@@ -216,12 +216,14 @@ type RecordedUsageTurn = UsageTurn & { record: TurnRecord };
 
 export interface Live {
   removedPin?: number;
+  renameVersion?: number;
   /** The message on its way that takes the place of an earlier one. */
   replacing?: { key?: string; done: Promise<Record<string, never>> };
   record: SessionRecord;
   timeline: Timeline;
   feed: TimelineFeed;
   adapter?: AdapterSession;
+  closingForRestart?: Pick<AdapterSession, "close">;
   opening?: { done: Promise<AdapterSession | undefined>; cancel: () => void };
   generation: number;
   /** The process of the agent that was opened last. */
@@ -266,7 +268,7 @@ export interface Live {
   needsNoTrust?: boolean;
   /** Why the agent closes when its turn ends, if it does. */
   closeAfterTurn: string | undefined;
-  takesOnlyItems: boolean;
+  closingGeneration?: number;
   queue: QueuedEntry[];
   unwrittenContext?: { figure: SessionContext; timer: unknown };
   hold?: SessionHold & { timer: unknown; adapterGeneration: number };

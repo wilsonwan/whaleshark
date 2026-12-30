@@ -4,6 +4,7 @@ import {
   maxCommandPageLength,
   maxFolderCommands,
   readCommandPage,
+  worktreeSetupFeature,
   type CommandChoice,
   type SavedCommand,
 } from "@whaleshark/protocol";
@@ -11,6 +12,8 @@ import { useId, useState } from "react";
 import { hasFeature, useSource, type Project } from "../sessions";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
+import { Switch } from "../ui/Switch";
+import { Revealed } from "../ui/Revealed";
 
 const notAPage = "The page takes a port or an address on this session’s computer.";
 
@@ -21,20 +24,35 @@ interface Draft {
   name: string;
   line: string;
   page: string;
+  setup: boolean;
   original?: SavedCommand;
 }
 
-export function ProjectCommands({ project, offline }: { project: Project; offline: boolean }) {
+export function ProjectCommands({
+  project,
+  offline,
+  onSaved,
+}: {
+  project: Project;
+  offline: boolean;
+  onSaved?: () => void;
+}) {
   const source = useSource();
   const rows = project.commands ?? [];
   const hasPages = hasFeature(source.getConnection(), commandPagesFeature);
+  const hasSetup = hasFeature(source.getConnection(), worktreeSetupFeature);
+  const approved = rows.find((row) => row.setup);
   const hint = useId();
   const [draft, edit] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, fail] = useState<string | null>(null);
   const locked = busy || offline;
-  const choiceOf = ({ name, line, page = null }: CommandChoice): CommandChoice =>
-    hasPages ? { name, line, page } : { name, line };
+  const choiceOf = ({ name, line, page = null, setup = false }: CommandChoice): CommandChoice => ({
+    name,
+    line,
+    ...(hasPages && { page }),
+    ...(hasSetup && { setup }),
+  });
   async function save(commands: CommandChoice[]) {
     if (locked) return;
     setBusy(true);
@@ -44,7 +62,10 @@ export function ProjectCommands({ project, offline }: { project: Project; offlin
     });
     setBusy(false);
     fail(result.ok ? null : result.failure.message);
-    if (result.ok) edit(null);
+    if (result.ok) {
+      edit(null);
+      onSaved?.();
+    }
   }
   return (
     <section aria-label="Commands" className="flex flex-col gap-2 px-3.5 pb-3">
@@ -52,8 +73,15 @@ export function ProjectCommands({ project, offline }: { project: Project; offlin
       {rows.map((row) => (
         <div key={row.name} className="flex items-center gap-2">
           <div className="flex min-w-0 flex-1 flex-col wrap-anywhere">
-            <span className="text-ui">{row.name}</span>
-            <code className="font-code text-code text-muted">{row.line}</code>
+            <span className="flex flex-wrap items-center gap-1.5 text-ui">
+              <Revealed text={row.name} />
+              {hasSetup && row.setup && (
+                <span className="rounded bg-accent-soft px-1.5 text-small text-accent">Setup</span>
+              )}
+            </span>
+            <code className="font-code text-code whitespace-pre-wrap text-muted">
+              <Revealed text={row.line} controls ignorables />
+            </code>
             {hasPages && row.page && (
               <span className="text-small text-muted">{shortPage(row.page)}</span>
             )}
@@ -62,7 +90,14 @@ export function ProjectCommands({ project, offline }: { project: Project; offlin
             size="small"
             aria-label={"Edit " + row.name}
             disabled={locked || !!draft}
-            onClick={() => edit({ ...row, page: shortPage(row.page), original: row })}
+            onClick={() =>
+              edit({
+                ...row,
+                page: shortPage(row.page),
+                setup: hasSetup && !!row.setup,
+                original: row,
+              })
+            }
           >
             Edit
           </Button>
@@ -84,13 +119,21 @@ export function ProjectCommands({ project, offline }: { project: Project; offlin
             event.preventDefault();
             const page = readCommandPage(draft.page);
             if (hasPages && draft.page.trim() && !page) return fail(notAPage);
-            const command = { name: draft.name.trim(), line: draft.line, page };
-            const next: CommandChoice[] = [...rows];
-            const index = next.findIndex(
-              ({ name, line, page }) =>
+            const command = {
+              name: draft.name.trim(),
+              line: draft.line,
+              page,
+              setup: hasSetup && draft.setup,
+            };
+            const index = rows.findIndex(
+              ({ name, line, page, setup }) =>
                 name === draft.original?.name &&
                 line === draft.original.line &&
-                page === draft.original.page,
+                page === draft.original.page &&
+                (!hasSetup || !!setup === !!draft.original.setup),
+            );
+            const next: CommandChoice[] = rows.map((row) =>
+              command.setup && row.setup ? { ...row, setup: false } : row,
             );
             if (!draft.original) next.push(command);
             else if (index === -1) return fail("This command changed or was removed.");
@@ -119,7 +162,7 @@ export function ProjectCommands({ project, offline }: { project: Project; offlin
             className="min-w-40 flex-1"
             mono
             value={draft.line}
-            onChange={(e) => edit({ ...draft, line: e.target.value })}
+            onChange={(e) => edit({ ...draft, line: e.target.value, setup: false })}
           />
           {hasPages && (
             <div className="flex w-full flex-col gap-1">
@@ -144,6 +187,34 @@ export function ProjectCommands({ project, offline }: { project: Project; offlin
               </p>
             </div>
           )}
+          {hasSetup && (
+            <div className="flex w-full min-w-0 flex-col items-start gap-1.5">
+              {draft.line && (
+                <code className="w-full font-code text-code wrap-anywhere whitespace-pre-wrap">
+                  <Revealed text={draft.line} controls ignorables />
+                </code>
+              )}
+              <Switch
+                label="Run when creating a worktree"
+                checked={draft.setup}
+                disabled={locked || !draft.line.trim()}
+                onCheckedChange={(setup) => edit({ ...draft, setup })}
+              />
+              <p className="text-small text-muted">
+                Runs automatically on this computer in each new worktree, alongside the agent.
+              </p>
+              {draft.setup && approved && approved.name !== draft.original?.name && (
+                <p className="text-small wrap-anywhere" role="status">
+                  Saving will stop <Revealed text={approved.name} /> from running automatically.
+                </p>
+              )}
+              {!draft.setup && draft.original?.setup && draft.original.line !== draft.line && (
+                <p className="text-small" role="status">
+                  Turn this on again to approve the changed command.
+                </p>
+              )}
+            </div>
+          )}
           <Button type="submit" disabled={locked}>
             Save
           </Button>
@@ -164,7 +235,7 @@ export function ProjectCommands({ project, offline }: { project: Project; offlin
           <Button
             className="self-start"
             disabled={locked}
-            onClick={() => edit({ name: "", line: "", page: "" })}
+            onClick={() => edit({ name: "", line: "", page: "", setup: false })}
           >
             Add command
           </Button>

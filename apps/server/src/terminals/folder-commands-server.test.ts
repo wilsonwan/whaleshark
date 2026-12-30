@@ -48,6 +48,7 @@ test("adopting an older host keeps its terminals but hides folder commands", asy
     { id: "existing", state: "running" },
   ]);
   expect((await client.ready).features).not.toContain("folder-commands");
+  expect((await client.ready).features).not.toContain("worktree-setup");
 }, 60000);
 
 test("an archived session cannot start a saved command", async () => {
@@ -215,4 +216,49 @@ test("the address of a page outlives a restart and clients that do not know it",
   });
   await save([withNull, changed], [{ ...test, page: null }, { ...renamed, page }, changed, copy]);
   expect(await saved()).toEqual([renamed, { ...changed, page: docsPage }]);
+}, 60000);
+
+test("setup follows explicit approval and survives only unchanged commands on older clients", async () => {
+  const server = await startTerminalServer();
+  const owner = await terminalClient();
+  expect((await owner.client.ready).features).toContain("worktree-setup");
+  const project = await addProject(owner, folder);
+  const dev = { name: "Dev", line: "make dev" };
+  const page = "http://localhost:3000/";
+  const install = { name: "Install", line: "make install" };
+  const approved = { ...dev, page, setup: true };
+  const older = await connect(undefined, "worktree-setup");
+  const oldSave = (commands: (typeof dev)[], expectedCommands: (typeof dev)[]) =>
+    older.client.call("projects.setChoices", { project, commands, expectedCommands });
+  const choices = (
+    commands: Params<"projects.setChoices">["commands"],
+    expectedCommands?: Params<"projects.setChoices">["expectedCommands"],
+  ) => owner.client.call("projects.setChoices", { project, commands, expectedCommands });
+  const saved = async () => (await entityData(await connect(), "project", project)).commands;
+  await choices([approved, install]);
+  expect(await saved()).toEqual([approved, install]);
+  await oldSave([install, dev], [dev, install]);
+  expect(await saved()).toEqual([install, approved]);
+  const switched = { ...install, setup: true };
+  await choices([switched, dev], [{ ...install, setup: false }, approved]);
+  expect(await saved()).toEqual([switched, { ...dev, page }]);
+  expect(await refusal(choices([dev], [install, approved]))).toMatchObject({ code: "conflict" });
+  expect(await refusal(choices([dev], [{ ...install, setup: false }, dev]))).toMatchObject({
+    code: "conflict",
+  });
+  await choices([{ ...install, setup: false }, dev], [switched, dev]);
+  expect(await saved()).toEqual([install, { ...dev, page }]);
+
+  await choices([install, approved]);
+  const edited = { ...dev, line: "make other" };
+  await oldSave([install, edited], [install, dev]);
+  expect(await saved()).toEqual([install, { ...edited, page }]);
+  await choices([install, approved]);
+  const renamed = { ...dev, name: "Run" };
+  await oldSave([install, renamed], [install, dev]);
+  expect(await saved()).toEqual([install, { ...renamed, page }]);
+  await choices([switched, renamed]);
+  await stop(server);
+  await startTerminalServer();
+  expect(await saved()).toEqual([switched, { ...renamed, page }]);
 }, 60000);

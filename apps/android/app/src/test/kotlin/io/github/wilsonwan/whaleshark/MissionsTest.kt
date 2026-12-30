@@ -12,6 +12,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.MISSION_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.MISSION_SUGGESTIONS
 import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
@@ -115,6 +116,7 @@ class MissionsTest : ShellFixture() {
                 ),
                 mapOf("chat" to timeline),
             )
+        fake.features += MISSION_NOTICES
         fake.prepare()
         fake.connect()
         supply(fake)
@@ -133,6 +135,11 @@ class MissionsTest : ShellFixture() {
 
     private fun TestScope.overview() =
         go("place-MISSIONS", "project-${id("shop")}", "project-overview")
+
+    private fun TestScope.memory() {
+        tag("settings-list").performScrollToNode(hasTestTag("settings-file-index.md"))
+        go("settings-file-index.md")
+    }
 
     private fun scrollTo(name: String) =
         tag("overview-list").performScrollToNode(hasTestTag(name)).let { tag(name) }
@@ -195,7 +202,7 @@ class MissionsTest : ShellFixture() {
         tag("overview-THREADS")
             .assertIsSelected()
             .assertContentDescriptionEquals("Threads, 2 for you")
-        tag("project-progress").assertDoesNotExist()
+        tag("project-progress").assertTextEquals("1 of 3 threads done")
         systemBack()
         settle()
         tag("overview").assertDoesNotExist()
@@ -334,8 +341,8 @@ class MissionsTest : ShellFixture() {
         scrollTo("threads-$group").assert(hasText("${group.title} · $count"))
 
     private fun above(first: String, second: String) {
-        val top = tag(first).fetchSemanticsNode().boundsInRoot
-        assertTrue(top.bottom <= tag(second).fetchSemanticsNode().boundsInRoot.top)
+        val top = tag(first).getUnclippedBoundsInRoot()
+        assertTrue(top.bottom <= tag(second).getUnclippedBoundsInRoot().top)
     }
 
     @Test
@@ -646,7 +653,7 @@ class MissionsTest : ShellFixture() {
                 WhalesharkTheme {
                     key(shown) {
                         val source = machine.copy(sessions = sessions).source()
-                        MissionOverview(source, id(shown), MissionDoors(null, {}, null, null))
+                        MissionOverview(source, id(shown), MissionDoors(null, {}, null))
                     }
                 }
             }
@@ -766,9 +773,8 @@ class MissionsTest : ShellFixture() {
         scrollTo("thread-${id("w30")}")
         val list = tag("overview-list").getBoundsInRoot().top
         val first = names.first { name ->
-            val shown = compose.onAllNodesWithTag("thread-${id(name)}")
-            shown.fetchSemanticsNodes().isNotEmpty() &&
-                tag("thread-${id(name)}").getBoundsInRoot().top >= list
+            val shown = compose.onAllNodesWithTag("thread-${id(name)}").fetchSemanticsNodes()
+            shown.any { it.positionInRoot.y >= it.layoutInfo.density.run { list.toPx() } }
         }
         val hidden = names[names.indexOf(first) - 1]
         val top = tag("thread-${id(first)}").getBoundsInRoot().top
@@ -878,7 +884,7 @@ class MissionsTest : ShellFixture() {
     }
 
     @Test
-    fun theGoalStandsWithTheRulesAndWhatCameOfItWithTheThreads() = runTest {
+    fun theGoalAndWhatCameOfItStandAboveTheThreads() = runTest {
         open {
             missions(
                 shopOf(
@@ -896,23 +902,27 @@ class MissionsTest : ShellFixture() {
         compose.onNodeWithText("Goal reached").assertExists()
         compose.onNodeWithText("Ordered a kite.").assertExists()
         compose.onNodeWithText("No threads yet", substring = true).assertExists()
-        compose.onNodeWithText("People can order in the new shop.").assertDoesNotExist()
-        go("overview-RULES")
-        compose.onNodeWithText("Goal reached").assertDoesNotExist()
         compose.onNodeWithText("People can order in the new shop.").assertExists()
+        above("overview-goal", "overview-THREADS")
+        go("overview-DECISIONS")
+        compose.onNodeWithText("Goal reached").assertDoesNotExist()
+        compose.onNodeWithText("People can order in the new shop.").assertDoesNotExist()
         go("overview-THREADS", "project-next-0")
         tag("overview").assertDoesNotExist()
         tag("message").assertTextContains("Go on with this: Sell reefs")
     }
 
     @Test
-    fun theRulesBeginWithTheGoalAndTheProgress() = runTest {
+    fun theThreadsBeginWithTheGoalAndTheProgressAndAPressOpensTheGoal() = runTest {
         open()
         overview()
-        go("overview-RULES")
-        compose.onNodeWithText("People can order in the new shop.").assertExists()
         tag("project-progress").assertTextEquals("1 of 3 threads done")
-        above("project-progress", "text-rules")
+        above("overview-goal", "project-progress")
+        above("project-progress", "overview-THREADS")
+        go("overview-goal")
+        tag("text-field").assertTextContains("People can order in the new shop.")
+        go("settings-back", "settings-close")
+        tag("overview").assertExists()
     }
 
     @Test
@@ -962,12 +972,15 @@ class MissionsTest : ShellFixture() {
     fun aMemoryRefreshKeepsTheDraftAndItsOriginalTime() = runTest {
         val fake = open()
         overview()
-        go("overview-RULES")
-        scrollTo("change-index.md").performClick()
+        go("title-press")
+        memory()
+        tag("text-field").performTextReplacement("My draft")
         settle()
-        scrollTo("edit-index.md").performTextReplacement("My draft")
         val original =
             fake.missions.detail("shop")!!["files"]!!.jsonArray.single().jsonObject["updatedAt"]
+        val reply = fake.hold("missions.writeFile")
+        fake.failNext("missions.writeFile", "conflict", "The file changed.")
+        go("save-text")
         fake.change(
             fake.missions.add(
                 "shop",
@@ -977,37 +990,43 @@ class MissionsTest : ShellFixture() {
                 files = mapOf("index.md" to "New memory"),
             )
         )
+        reply.complete(Unit)
         settle()
         assertEquals(2, fake.params("missions.readFile").size)
-        tag("edit-index.md").assertTextContains("My draft")
-        scrollTo("save-index.md").performClick()
-        settle()
+        tag("text-field").assertTextContains("My draft")
+        tag("save-text").assertIsNotEnabled()
+        tag("changed-elsewhere").assertExists()
         assertEquals(original, fake.params("missions.writeFile").single()["ifUpdatedAt"])
+        val latest =
+            fake.missions.detail("shop")!!["files"]!!.jsonArray.single().jsonObject["updatedAt"]
+        go("save-mine")
+        assertEquals(latest, fake.params("missions.writeFile").last()["ifUpdatedAt"])
     }
 
     @Test
     fun savingMemoryKeepsLaterWordsAndUsesTheSavedTime() = runTest {
         val fake = open()
         overview()
-        go("overview-RULES")
-        scrollTo("change-index.md").performClick()
-        settle()
+        go("title-press")
+        memory()
         val refresh = fake.hold("missions.readFile")
         val gate = fake.hold("missions.writeFile")
-        scrollTo("edit-index.md").performTextReplacement("One")
-        scrollTo("save-index.md").performClick()
-        settle()
-        scrollTo("edit-index.md").performTextReplacement("One more")
+        tag("text-field").performTextReplacement("One")
+        go("save-text")
+        tag("text-field").performTextReplacement("One more")
         gate.complete(Unit)
         settle()
         val saved =
             fake.missions.detail("shop")!!["files"]!!.jsonArray.single().jsonObject["updatedAt"]
-        scrollTo("edit-index.md").assertTextContains("One more")
-        scrollTo("save-index.md").assertIsNotEnabled()
+        tag("text-field").assertTextContains("One more")
+        tag("save-text").assertIsNotEnabled()
+        assertEquals(2, fake.params("missions.readFile").size)
+        assertEquals(1, fake.params("missions.writeFile").size)
         refresh.complete(Unit)
         settle()
-        scrollTo("save-index.md").performClick()
-        settle()
+        tag("save-text").assertIsEnabled()
+        go("save-text")
+        assertEquals(2, fake.params("missions.writeFile").size)
         assertEquals(saved, fake.params("missions.writeFile").last()["ifUpdatedAt"])
     }
 
@@ -1015,17 +1034,15 @@ class MissionsTest : ShellFixture() {
     fun savingRulesKeepsLaterWords() = runTest {
         val fake = open()
         overview()
-        go("overview-RULES")
-        scrollTo("change-rules").performClick()
-        settle()
+        go("title-press", "settings-rules")
         val gate = fake.hold("missions.update")
-        tag("edit-rules").performTextReplacement("One")
-        go("save-rules")
-        tag("edit-rules").performTextReplacement("One more")
+        tag("text-field").performTextReplacement("One")
+        go("save-text")
+        tag("text-field").performTextReplacement("One more")
         gate.complete(Unit)
         settle()
-        tag("edit-rules").assertTextContains("One more")
-        go("save-rules")
+        tag("text-field").assertTextContains("One more")
+        go("save-text")
         assertEquals(2, fake.params("missions.update").size)
     }
 
@@ -1033,44 +1050,38 @@ class MissionsTest : ShellFixture() {
     fun editingRulesKeepsTheDraftWhenAnotherDeviceChangesThem() = runTest {
         val fake = open()
         overview()
-        go("overview-RULES")
-        scrollTo("change-rules").performClick()
-        settle()
-        tag("edit-rules").performTextReplacement("My draft")
+        go("title-press", "settings-rules")
+        tag("text-field").performTextReplacement("My draft")
         fake.change(fake.missions.add("shop", session = "chat", rules = "New rules"))
         settle()
-        go("save-rules")
+        tag("save-text").assertIsNotEnabled()
         assertTrue(fake.params("missions.update").isEmpty())
-        tag("edit-rules").assertTextContains("My draft")
-        scrollTo("project-problem").assertExists()
+        tag("text-field").assertTextContains("My draft")
+        tag("changed-elsewhere").assertExists()
     }
 
     @Test
     fun rulesAndMemoryAreReadAndChanged() = runTest {
         val fake = open()
         overview()
-        go("overview-RULES")
-        compose.onNodeWithText("- Ask before a release.").assertExists()
-        scrollTo("text-index.md")
-        compose.onNodeWithText("The shop sells kites.").assertExists()
-        scrollTo("change-rules").performClick()
-        settle()
-        tag("edit-rules").performTextReplacement("- Never on a Friday.")
-        go("save-rules")
+        go("title-press", "settings-rules")
+        tag("text-field").assertTextContains("- Ask before a release.")
+        tag("text-field").performTextReplacement("- Never on a Friday.")
+        go("save-text")
         val change = fake.params("missions.update").single()
         assertEquals(setOf("id", "rules"), change.keys)
-        tag("edit-rules").assertDoesNotExist()
-        compose.onNodeWithText("- Never on a Friday.").assertExists()
-        scrollTo("change-index.md").performClick()
-        settle()
-        scrollTo("edit-index.md").performTextReplacement("The shop sells reefs.")
-        scrollTo("save-index.md").performClick()
-        settle()
+        tag("save-text").assertDoesNotExist()
+        go("settings-back")
+        memory()
+        tag("text-field").assertTextContains("The shop sells kites.")
+        tag("text-field").performTextReplacement("The shop sells reefs.")
+        go("settings-back")
         assertEquals(
             JsonPrimitive("The shop sells reefs."),
             fake.params("missions.writeFile").single()["text"],
         )
-        compose.onNodeWithText("The shop sells reefs.").assertExists()
+        memory()
+        tag("text-field").assertTextContains("The shop sells reefs.")
     }
 
     @Test
@@ -1241,22 +1252,6 @@ class MissionsTest : ShellFixture() {
             JsonArray(listOf(JsonPrimitive("p"))),
             fake.params("missions.create").single()["folders"],
         )
-    }
-
-    @Test
-    fun theLastFolderCanBeTakenOutWhileAProjectIsChanged() = runTest {
-        open()
-        val machine = shell.machines.value!!.single()
-        compose.runOnUiThread {
-            compose.activity.setContent {
-                WhalesharkTheme { ChangeMission(machine.source(), id("shop")) {} }
-            }
-        }
-        settle()
-        go("project-folder-out-p")
-        tag("project-folder-p").assertDoesNotExist()
-        go("project-context", "project-add-folder", "project-folder-agree", "project-in-p")
-        tag("project-folder-p").assertExists()
     }
 
     @Test
@@ -1461,6 +1456,18 @@ class MissionsTest : ShellFixture() {
     }
 
     @Test
+    fun theOverviewOffersSettingsWithoutLevelsEvenIfTheProjectHasOne() = runTest {
+        open {
+            shop()
+            features -= MISSION_NOTICES
+        }
+        overview()
+        projectMenu()
+        tag("project-settings").assertIsEnabled()
+        tag("project-notices").assertDoesNotExist()
+    }
+
+    @Test
     fun aLevelOfALaterServerIsNoneOfTheChoices() = runTest {
         open { shop(notify = "at-night") }
         overview()
@@ -1473,7 +1480,12 @@ class MissionsTest : ShellFixture() {
     fun anArchivedProjectCanStillBeMadeQuiet() = runTest {
         val fake = open { shop(archivedAt = now) }
         go("place-MISSIONS", "projects-archived", "project-${id("shop")}", "project-overview")
-        chooseNotices("nothing")
+        projectMenu()
+        tag("project-settings").assertIsEnabled()
+        tag("project-pause").assertDoesNotExist()
+        tag("project-resume").assertDoesNotExist()
+        tag("project-notices").assertIsEnabled()
+        go("project-notices", "notices-nothing")
         assertEquals(JsonPrimitive("nothing"), fake.params("missions.update").single()["notify"])
     }
 

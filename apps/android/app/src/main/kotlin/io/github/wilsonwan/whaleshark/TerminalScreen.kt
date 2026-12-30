@@ -107,8 +107,14 @@ internal fun TerminalRoute(
         if (connection != null && FOLDER_COMMANDS in connection.features && row?.archivedAt == null)
             project?.commands.orEmpty()
         else emptyList()
+    val settings = sessions.serverSettings.current
     val page =
-        if (connection != null && connection.features.containsAll(pageFeatures))
+        if (
+            connection != null &&
+                connection.features.containsAll(pageFeatures) &&
+                settings?.discoverSessionPorts != false &&
+                settings?.allowPortForwardStreams != false
+        )
             terminals.shown?.record?.page(commands)
         else null
     LaunchedEffect(terminals, page, active, connection, lifecycle) {
@@ -194,7 +200,9 @@ internal fun TerminalScreen(
                     HeaderAction("tabs") { TerminalTabs(terminals, shown?.record, inline = true) }
                 )
             else emptyList(),
-        detail = { TerminalPlace(place) },
+        detail = {
+            TerminalPlace(listOfNotNull(shown?.record?.activity, place).joinToString(" · "))
+        },
         bottom =
             if (runs)
                 ({ room ->

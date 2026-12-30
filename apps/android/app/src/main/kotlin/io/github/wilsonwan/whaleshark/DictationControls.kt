@@ -86,9 +86,7 @@ internal fun Dictate(owner: Dictated, connection: Connected, activate: (() -> Un
     val label = if (owner.dictating) "Finish dictation" else "Dictate"
     val enabled =
         !access.asking &&
-            !owner.reserved &&
-            !owner.sending &&
-            owner.draft.attempted == null &&
+            owner.canDictate &&
             (!controller.busy || owner.dictating) &&
             attempt?.finishing != true
     fun press() {

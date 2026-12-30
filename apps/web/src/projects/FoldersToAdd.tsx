@@ -17,7 +17,7 @@ import { Revealed } from "../ui/Revealed";
 import { type Bringing, bringTo, useBringing, wayToBring } from "./bringing";
 import { BringingState } from "./BringingState";
 import type { FoundFolder } from "./git-folder-search";
-import { ProjectIcon } from "./ProjectIcon";
+import { JoinedProjectIcon } from "./ProjectIcon";
 import { useProjectPlaces } from "./project-places";
 
 const shownAtFirst = 5;
@@ -177,7 +177,7 @@ function ProjectOfOthers({
     .map(({ name }) => name);
   return (
     <FolderToAdd
-      icon={<ProjectIcon project={entry.projects[0]!.id} name={entry.name} size="size-6" />}
+      icon={<JoinedProjectIcon entry={entry} size="size-6" />}
       name={entry.name}
       detail={entry.address ?? names?.join(", ")}
     >

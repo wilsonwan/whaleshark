@@ -48,13 +48,14 @@ export function toolFailure(applied: boolean | undefined, servers: unknown): str
   if (applied !== true) return "servers not applied";
   const server = serverEntries(servers).find((entry) => entry.name === "whaleshark");
   if (!server) return "server missing";
-  if (server.status === "failed" || server.status === "needs-auth") return server.status;
+  if (server.status === "failed" || server.status === "needs-auth" || server.status === "disabled")
+    return server.status;
   if (server.source === "user") return "a server from the user configuration took its place";
   if (server.source !== "dynamic") return "the server did not come from Whaleshark";
   return undefined;
 }
 
-// SDK 0.3.353 ends the session before the first prompt if initialize omits this flag,
+// SDK 0.3.358 ends the session before the first prompt if initialize omits this flag,
 // although SDKControlInitializeResponse defines absence as not applied.
 export function initializationLine(message: unknown, line: string): string {
   if (

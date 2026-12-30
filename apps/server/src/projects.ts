@@ -16,8 +16,12 @@ import {
   copyIgnoredSchema,
   type ProjectGitText,
   projectGitTextSchema,
+  titleInstructionsSchema,
   defaultCopyIgnored,
   errorCode,
+  folderMarkSchema,
+  type FolderMark,
+  letterIcon,
   maxAgentVariables,
   maxPathLength,
   maxProjectNameLength,
@@ -85,7 +89,9 @@ export interface ProjectChoices {
   startAgent?: NewSessionAgent;
   startMode?: PermissionMode;
   icon?: string;
+  folderMark?: FolderMark;
   gitText?: ProjectGitText;
+  titleInstructions?: string;
 }
 
 export type StoredProject = Pick<Project, "id" | "name" | "path"> & {
@@ -122,7 +128,9 @@ export class Projects {
         `SELECT id, name, path, trust, env, start_agent, start_mode, icon,
           (SELECT value FROM settings WHERE name = 'folder-archived:' || projects.id) AS archived,
           (SELECT value FROM settings WHERE name = 'folder-commands:' || projects.id) AS commands,
-          (SELECT value FROM settings WHERE name = 'git-text:' || projects.id) AS git_text
+          (SELECT value FROM settings WHERE name = 'folder-mark:' || projects.id) AS folder_mark,
+          (SELECT value FROM settings WHERE name = 'git-text:' || projects.id) AS git_text,
+          (SELECT value FROM settings WHERE name = 'title-instructions:' || projects.id) AS title_instructions
           FROM projects WHERE removed_at IS NULL ORDER BY rowid`,
       )
       .all();
@@ -430,12 +438,17 @@ export class Projects {
     const choices = withoutNull({
       ...current.choices,
       ...sent,
-      ...(commands && { commands: withPages(commands, saved) }),
+      ...(sent.icon !== undefined && { folderMark: sent.folderMark }),
+      ...(commands && { commands: savedChoices(commands, saved) }),
     });
     if (isDeepStrictEqual(choices, current.choices ?? {})) return current;
     this.#transaction((db) => {
       if (commands !== undefined) keepValue(db, "folder-commands:" + id, choices.commands);
+      if (sent.icon !== undefined || sent.folderMark !== undefined)
+        keepValue(db, "folder-mark:" + id, choices.folderMark);
       if (sent.gitText !== undefined) keepValue(db, "git-text:" + id, choices.gitText);
+      if (sent.titleInstructions !== undefined)
+        keepValue(db, "title-instructions:" + id, choices.titleInstructions ?? "");
       db.prepare("UPDATE projects SET start_agent = ?, start_mode = ?, icon = ? WHERE id = ?").run(
         choices.startAgent ? JSON.stringify(choices.startAgent) : null,
         choices.startMode ?? null,
@@ -555,8 +568,8 @@ function projectData({
 }
 
 /** A row of the settings with this name, or none for a value that is not there. */
-function keepValue(db: DatabaseSync, name: string, value: object | true | undefined) {
-  if (value)
+function keepValue(db: DatabaseSync, name: string, value: object | string | true | undefined) {
+  if (value !== undefined)
     db.prepare("INSERT OR REPLACE INTO settings(name, value) VALUES (?, ?)").run(
       name,
       JSON.stringify(value),
@@ -571,7 +584,9 @@ function withoutNull({
   startAgent,
   startMode,
   icon,
+  folderMark,
   gitText,
+  titleInstructions,
 }: {
   [Name in keyof ProjectChoices]?: ProjectChoices[Name] | null | undefined;
 }): ProjectChoices {
@@ -580,34 +595,40 @@ function withoutNull({
     ...(startAgent && { startAgent }),
     ...(startMode && { startMode }),
     ...(typeof icon === "string" && { icon }),
+    ...(icon === letterIcon && folderMark && { folderMark }),
     ...(gitText && !isNoGitText(gitText) && { gitText }),
+    ...(titleInstructions?.trim() && { titleInstructions }),
   };
 }
 
-/** Compares the page only of the commands that were sent with one, or with null. */
 function sameCommands(saved: readonly SavedCommand[], expected: readonly CommandChoice[]) {
   return (
     saved.length === expected.length &&
-    saved.every(({ name, line, page = null }, i) => {
+    saved.every(({ name, line, page = null, setup = false }, i) => {
       const other = expected[i]!;
       return (
         name === other.name &&
         line === other.line &&
-        (other.page === undefined || other.page === page)
+        (other.page === undefined || other.page === page) &&
+        (other.setup === undefined || other.setup === setup)
       );
     })
   );
 }
 
 /** The commands to save. One that was sent without `page` keeps the page it had, also when renamed. */
-function withPages(sent: readonly CommandChoice[], saved: readonly SavedCommand[]) {
+function savedChoices(sent: readonly CommandChoice[], saved: readonly SavedCommand[]) {
   const names = new Set(sent.map(({ name }) => name));
-  return sent.map(({ name, line, page }): SavedCommand => {
+  const approved = sent.some((command) => command.setup)
+    ? undefined
+    : saved.find((command) => command.setup);
+  return sent.map(({ name, line, page, setup }): SavedCommand => {
     const before =
       saved.find((command) => command.name === name) ??
       saved.find((command) => command.line === line && !names.has(command.name));
     const kept = page === undefined ? before?.page : page;
-    return { name, line, ...(kept && { page: kept }) };
+    const run = setup ?? (approved?.name === name && approved.line === line);
+    return { name, line, ...(kept && { page: kept }), ...(run && { setup: true }) };
   });
 }
 
@@ -618,7 +639,9 @@ function storedChoices(row: Record<string, unknown>): ProjectChoices {
     startAgent: newSessionAgentUpdateSchema.safeParse(parseJson(row.start_agent)).data,
     startMode: permissionModeSchema.safeParse(row.start_mode).data,
     icon: projectIconSchema.safeParse(row.icon).data,
+    folderMark: folderMarkSchema.safeParse(parseJson(row.folder_mark)).data,
     gitText: projectGitTextSchema.safeParse(parseJson(row.git_text)).data,
+    titleInstructions: titleInstructionsSchema.safeParse(parseJson(row.title_instructions)).data,
   });
 }
 

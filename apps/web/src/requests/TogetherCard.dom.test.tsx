@@ -5,7 +5,7 @@ import { failed, type Session } from "../sessions";
 import { createMockSource, renderApp, showView, type MockOptions } from "../test/app";
 import { approvalRequest } from "../test/requests";
 import { needing, openItem, project, session } from "../test/sessions";
-import { requestClosedText, type ApprovalDetails } from "./model";
+import { approvalChoices, requestClosedText, type ApprovalDetails } from "./model";
 
 const quietAgent: MockOptions = { agent: { reply: () => [], followUp: () => [] } };
 
@@ -102,6 +102,74 @@ test("files that wait together have one card with a row and a tick each, and one
   ]);
 });
 
+test("grouped reads keep each full input beside its file and the shared rule in the picker", async () => {
+  const inputs = [
+    { file_path: "/notes/a.txt", offset: 12, limit: 7 },
+    { file_path: "/notes/b.pdf", pages: "4-6" },
+  ];
+  const rule = "Read(/notes/" + "nested/".repeat(16) + "**)";
+  const choices = approvalChoices([
+    { id: "once", label: "Allow once", allows: true, reach: "once" },
+    {
+      id: "session",
+      label: "Allow for this session",
+      allows: true,
+      reach: "session",
+      words: "The rules shown on this card",
+    },
+    { id: "deny", label: "Deny", allows: false },
+  ]);
+  const { user, answer } = await opened(
+    ...inputs.map((input, index) =>
+      reading(`r${index}`, input.file_path, {
+        choices,
+        reason: `Session rules: ${rule}`,
+        subject: { kind: "tool", name: "Read", input: JSON.stringify(input) },
+      }),
+    ),
+  );
+  const region = await card("Read 2 files outside the folder?");
+  const rows = within(region).getAllByRole("listitem");
+  expect(rows.map((row) => row.querySelector("pre")?.textContent)).toEqual(
+    inputs.map((input) => JSON.stringify(input)),
+  );
+  const line = within(region).getByRole("combobox");
+  await user.click(line);
+  const full = "For the rest of this session: " + rule;
+  await user.click(await screen.findByRole("option", { name: full }));
+  expect(line.textContent).toBe(full);
+  expect(answer).not.toHaveBeenCalled();
+  await user.click(button("Allow 2 for now"));
+  expect(answer.mock.calls.map(([, , given]) => given)).toEqual([
+    { kind: "approval", choice: "session" },
+    { kind: "approval", choice: "session" },
+  ]);
+});
+
+test("grouped reads leave out an input that only names the file", async () => {
+  const paths = ["/notes/a.txt", "/notes/b.txt", "/notes/c.txt", "/notes/d.txt"];
+  const inputs = [
+    { action: "read", resources: [paths[0]] },
+    { action: "read", resources: [paths[1]], metadata: {} },
+    { file_path: paths[2] },
+    { file_path: paths[3], limit: 7 },
+  ];
+  await opened(
+    ...inputs.map((input, index) =>
+      reading(`r${index}`, paths[index]!, {
+        subject: { kind: "tool", name: "read", input: JSON.stringify(input) },
+      }),
+    ),
+  );
+  const rows = within(await card("Read 4 files outside the folder?")).getAllByRole("listitem");
+  expect(rows.map((row) => row.querySelector("pre")?.textContent)).toEqual([
+    undefined,
+    undefined,
+    undefined,
+    JSON.stringify(inputs[3]),
+  ]);
+});
+
 test("without a tick there is nothing to allow, and Deny refuses all", async () => {
   const { user, answer } = await opened(zod, next);
   const region = await card("Read 2 files outside the folder?");
@@ -127,6 +195,10 @@ test("edits show every change, and the reach goes to each", async () => {
     { kind: "approval", choice: "session" },
     { kind: "approval", choice: "session" },
   ]);
+  await user.click(
+    await screen.findByRole("button", { name: "You allowed editing 2 files for this session" }),
+  );
+  expect(screen.getAllByText("Allowed for this session")).toHaveLength(2);
 });
 
 test("commands keep a card each", async () => {

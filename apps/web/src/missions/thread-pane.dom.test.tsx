@@ -701,6 +701,45 @@ describe("before there is something to read", () => {
     expect(view()).toEqual(list);
   });
 
+  test.each([
+    ["working", undefined, "This thread runs on Desk.", /On Desk$/],
+    ["idle", undefined, "This thread runs on Desk.", /On Desk$/],
+    [
+      "working",
+      true,
+      "Desk cannot be reached now. The thread goes on there.",
+      /On Desk, which is away$/,
+    ],
+  ] as const)("%s on another computer, away %s", async (state, unreachable, words, line) => {
+    const { sample, mission } = friends();
+    const on = {
+      computer: "3f1c2a90-7b64-4d15-9e02-5a8b6c7d1e2f",
+      name: "Desk",
+      session: "there",
+      ...(unreachable && { unreachable }),
+    };
+    const named = { [idOf("guide")]: { state, session: null, about: "", on } };
+    const source = createMockSource(sample, { missions: [{ ...mission, named }] });
+    await open({ source });
+    expect(row("guide").textContent).toMatch(line);
+    cleanup();
+    await open({ source, at: threadPlace("guide") });
+    expect(await thread().findByText(words)).toBeTruthy();
+    expect(screen.queryByText(/has not started yet/)).toBeNull();
+  });
+
+  test("in an archived project it says where it ran", async () => {
+    const source = sourceOf((mission) => {
+      mission.mission.archivedAt = Date.now();
+      Object.assign(partIn(mission, "guide"), {
+        state: "working",
+        on: { computer: "3f1c2a90-7b64-4d15-9e02-5a8b6c7d1e2f", name: "Desk", session: "there" },
+      });
+    });
+    await open({ source, at: threadPlace("guide") });
+    expect(await thread().findByText("This thread ran on Desk.")).toBeTruthy();
+  });
+
   test("a computer that is away says so, and a held conversation stays", async () => {
     const source = sourceOf((mission) => {
       partIn(mission, "laptop").session = "unknown";

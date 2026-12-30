@@ -26,6 +26,11 @@ export interface CopyResult {
   limit: CopyLimit | null;
 }
 
+interface CopyReport extends CopyResult {
+  /** Includes unreadable paths beyond the list of skipped files. */
+  unreadable?: number;
+}
+
 /**
  * Which of the given paths (relative to the folder the walk started in, `/`-joined, as bytes) Git
  * ignores. Called with at most 1,000 paths at a time. Returns the ignored ones as
@@ -435,7 +440,7 @@ class Copier implements Sink {
     this.#deadline = new Deadline(options.clock, options.clock.now() + copyTimeLimitMs);
   }
 
-  async run(): Promise<CopyResult> {
+  async run(): Promise<CopyReport> {
     let limit: CopyLimit | null = null;
     let root: OpenFolder | undefined;
     try {
@@ -467,6 +472,7 @@ class Copier implements Sink {
       bytes: this.#bytes,
       skipped: this.#skipped,
       skippedCount: this.#skippedCount,
+      ...(this.#unreadable && { unreadable: this.#unreadable }),
       limit,
     };
   }
@@ -684,7 +690,7 @@ export async function copyIgnored(options: {
   entries: readonly string[];
   /** Asks Git in the project's repository; paths are relative to `source`. */
   ignored: IgnoredPaths;
-}): Promise<CopyResult> {
+}): Promise<CopyReport> {
   return new Copier(options).run();
 }
 

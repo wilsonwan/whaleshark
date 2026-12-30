@@ -79,6 +79,13 @@ export const titleWriter: Setting<TitleWriter | null> = {
   same: sameAgentModelAndLevel,
 };
 
+export const titleInstructions: Setting<string> = {
+  id: "titleInstructions",
+  read: (settings) => settings.titleInstructions,
+  change: (value) => ({ titleInstructions: value }),
+  show: (value) => value || "No instructions",
+};
+
 export const newSessionAgent: Setting<NewSessionAgent | null> = {
   id: "newSessionAgent",
   read: (settings) => settings.newSessionAgent,
@@ -214,6 +221,7 @@ export const promptSuggestions = flag("promptSuggestions");
 export const keepAwake = flag("keepAwake");
 export const keepRecord = flag("keepRecord");
 export const allowPortForwardStreams = flag("allowPortForwardStreams");
+export const discoverSessionPorts = flag("discoverSessionPorts");
 export const subagentDepth = count("subagentDepth");
 export const subagentsRunning = count("subagentsRunning");
 export const subagentFailures = count("subagentFailures");

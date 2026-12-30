@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
@@ -19,6 +20,27 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 class StartComposerTest : ComputersFixture() {
+    @Test
+    fun physicalReturnCanStartASessionOnlyWithASendableMessage() = runTest {
+        val fake = openList()
+        tap("new-session")
+        flush()
+        val field = tag("message").performClick()
+        field.performKeyInput { pressKey(Key.Enter) }
+        flush()
+        assertTrue(fake.params("sessions.start").isEmpty())
+        field.performTextInput("Review the plan")
+        tag("start").assertIsEnabled()
+        field.performKeyInput { pressKey(Key.Enter) }
+        flush()
+        awaitTag("conversation")
+        assertEquals(1, fake.params("sessions.start").size)
+        assertEquals(
+            JsonPrimitive("Review the plan"),
+            fake.params("sessions.send").single()["text"],
+        )
+    }
+
     @Test
     @Config(qualifiers = "w800dp-h400dp")
     fun addStaysOpenWhenTheUnfocusedBoxBecomesCompact() = runTest {

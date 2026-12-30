@@ -4,7 +4,7 @@ import {
   partHasRun,
   type ThreadMention,
 } from "@whaleshark/protocol";
-import { partIsStarting } from "./threads";
+import { partIsStarting, placedLine, type Thread } from "./threads";
 
 /** An item of the chat with threads that a person can start. It never changes. */
 export interface SuggestedItem {
@@ -30,13 +30,20 @@ export type Standing =
   | "gone"
   | "unknown";
 
+type CardThread = Pick<MissionThread, "state" | "session" | "title" | "about" | "suggestion"> & {
+  on?: MissionThread["on"] | Thread["on"];
+};
+
 /** What is known of a suggested thread now. */
 export interface Known {
-  /** What the directory says, or the resolved thread from the project. */
-  named?: Pick<MissionThread, "state" | "session" | "title" | "about" | "suggestion"> | undefined;
+  /** A directory entry, or a resolved thread with its formatted line in `about`. */
+  named?: CardThread | undefined;
   /** What the plan says of it. */
   part?:
-    | Pick<MissionPart, "session" | "state" | "title" | "note" | "starting" | "deletedWithFolder">
+    | Pick<
+        MissionPart,
+        "session" | "on" | "state" | "title" | "note" | "starting" | "deletedWithFolder"
+      >
     | undefined;
   /** When the plan that was read last had changed, in milliseconds since the epoch. */
   readAt?: number | undefined;
@@ -53,8 +60,11 @@ export interface CardPage {
   hasNewer: boolean;
 }
 
-export const sessionOf = ({ named, part }: Pick<Known, "named" | "part">) =>
-  named?.session ?? part?.session ?? null;
+const placeOf = ({ named, part }: Known) => named?.on ?? part?.on;
+
+/** Whether it has a session, here or on another computer. */
+export const hasStarted = (known: Known) =>
+  (known.named?.session ?? known.part?.session ?? placeOf(known) ?? null) !== null;
 
 function isElsewhere(thread: string, { named }: Known, { item, namedLater, hasNewer }: CardPage) {
   const card = named?.suggestion?.card ?? null;
@@ -65,7 +75,7 @@ function isElsewhere(thread: string, { named }: Known, { item, namedLater, hasNe
 export function standingOf(thread: string, known: Known, page: CardPage): Standing {
   const { named, part, readAt, isStarting } = known;
   if (isElsewhere(thread, known, page)) return "elsewhere";
-  if (sessionOf(known) !== null) return "started";
+  if (hasStarted(known)) return "started";
   if (isStarting) return "starting";
   if (named?.state === "queued") return named.suggestion?.starting ? "starting" : "waiting";
   if (named?.state === "archived") return "put-away";
@@ -91,9 +101,12 @@ const lines: Partial<Record<Standing, string>> = {
 };
 
 /** The line below the title. */
-export function lineOf(standing: Standing, { named, part }: Known, mention: ThreadMention) {
+export function lineOf(standing: Standing, known: Known, mention: ThreadMention) {
+  const { named, part } = known;
   if (standing === "resolved") return (part?.note ?? named?.about) || "Resolved";
-  return lines[standing] ?? (named?.about || mention.about || "");
+  const on = placeOf(known);
+  if (typeof on === "string") return [named?.about, lines[standing]].filter(Boolean).join(" · ");
+  return placedLine(on, lines[standing] ?? (named?.about || mention.about || ""));
 }
 
 export const titleOf = ({ named, part }: Known, mention: ThreadMention) =>

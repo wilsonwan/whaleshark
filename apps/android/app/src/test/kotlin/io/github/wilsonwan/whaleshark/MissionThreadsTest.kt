@@ -454,6 +454,68 @@ class MissionThreadsTest {
             )
 
     @Test
+    fun aThreadOnAnotherComputerSaysWhichFirst() {
+        val desk = ThreadElsewhere("7d1f0c52-3a84-4b6e-9f2d-5c8a1e6b0d94", "Desk", "there")
+        fun elsewhere(state: MissionThreadState, on: ThreadElsewhere = desk) =
+            listed(state, session = null).let { (id, data) -> id to data.copy(on = on) }
+
+        fun thread(
+            state: MissionThreadState,
+            note: String = "",
+            on: ThreadElsewhere = desk,
+            asks: List<MissionAsk> = emptyList(),
+        ) =
+            thread(
+                part(session = null, note = note),
+                elsewhere(state, on),
+                asks = asks,
+            )
+        val works = thread(MissionThreadState.WORKING, note = "Testing")
+        assertEquals(WORKING, works.group)
+        assertEquals("On Desk · Testing", works.line()?.words)
+        assertEquals("Now, working, On Desk · Testing, 16 h ago", works.label(now))
+        assertEquals("On Desk", thread(MissionThreadState.IDLE).line()?.words)
+        assertEquals("On Desk", thread(MissionThreadState.RESOLVED, note = "Merged").line()?.words)
+        val archived = thread(MissionThreadState.ARCHIVED, note = "Tests passed")
+        assertEquals(ARCHIVED, archived.group)
+        assertEquals("On Desk · Tests passed", archived.line()?.words)
+        val away = desk.copy(unreachable = true)
+        assertEquals(
+            "On Desk, which is away",
+            thread(MissionThreadState.WORKING, on = away).line()?.words,
+        )
+        val shop = SHOP to mission().copy(cutOff = listOf("away-for:${desk.computer}:there"))
+        val rests = elsewhere(MissionThreadState.IDLE)
+        assertEquals(
+            "On Desk · Stopped by the pause",
+            thread(part(session = null), rests, shop).line()?.words,
+        )
+        val asked = listOf(ask("why", part = "pay"))
+        assertTrue(thread(MissionThreadState.WAITING, asks = asked).keepsAsks)
+        val face = ThreadFace("Now", ThreadState.WORKING, place = "On Desk")
+        assertEquals("Started the thread Now, working, On Desk", face.heard(STARTED))
+    }
+
+    @Test
+    fun inAnArchivedProjectThePlanSaysWhereAThreadRan() {
+        val desk = ThreadElsewhere("7d1f0c52-3a84-4b6e-9f2d-5c8a1e6b0d94", "Desk", "there")
+        val ran = part(session = null).copy(on = desk)
+        val open = detail(listOf(ran, part("tea", session = null)))
+        val archived = open.copy(mission = open.mission.copy(archivedAt = 5))
+        val (there, never) = missionThreads(archived, snapshot()).threads
+        assertEquals(ARCHIVED, there.group)
+        assertEquals("On Desk", there.line()?.words)
+        assertEquals(SUGGESTED, never.group)
+        assertEquals(IDLE, thread(ran).group)
+
+        val local = own(works(SessionState.WORKING))
+        val fromPlan = missionThreads(archived, snapshot(local)).threads.first()
+        assertEquals(ARCHIVED, fromPlan.group)
+        assertNull(fromPlan.own)
+        assertEquals(IDLE, thread(ran, local).group)
+    }
+
+    @Test
     fun whatTheServerSaysOfAThreadIsFirst() {
         val rests = own(works(SessionState.DONE))
         val groups =

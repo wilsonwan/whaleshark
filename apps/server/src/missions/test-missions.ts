@@ -19,6 +19,7 @@ const methodNames = {
   "settings.update": 1,
   "missions.update": 1,
   "missions.pause": 1,
+  "missions.goOn": 1,
   "missions.get": 1,
   "missions.threads": 1,
   "missions.usage": 1,
@@ -71,8 +72,11 @@ export const definition = {
   worker: { ...agent, model: "small" },
 };
 
-export function setup(options: Parameters<typeof sessionSetup>[0] = {}) {
-  const h = sessionSetup(options);
+export const setup = (options: Parameters<typeof sessionSetup>[0] = {}) =>
+  withMissions(sessionSetup(options));
+
+/** What tests of a project do with a server that has a client. */
+export function withMissions(h: ReturnType<typeof sessionSetup>) {
   let last = 0;
   const request = async <M extends MissionMethod>(
     method: M,
@@ -164,7 +168,12 @@ export function holdNextSession(h: Harness) {
   return settled;
 }
 
-export async function launchPart(h: Harness, chief: string, part: string, input: object = {}) {
+export async function launchPart(
+  h: Harness,
+  chief: string,
+  part: string | undefined,
+  input: object = {},
+) {
   const { session } = await h.result<{ session: { id: string } }>(
     "mission_start_session",
     { part, text: "Build it", ...input },

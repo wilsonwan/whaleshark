@@ -5,6 +5,7 @@ import { useFastClock } from "../test/fast-clock";
 import { createMockSource, type MockSource } from "../sessions/mock";
 import { failed } from "../sessions";
 import { openSettings } from "../shell/overlays";
+import { readSavedSetting, writeSavedSetting } from "../saved-settings";
 import { renderApp } from "../test/app";
 import { deferred } from "../test/agents";
 import { project, session } from "../test/sessions";
@@ -37,6 +38,103 @@ describe("Projects page", () => {
     within(group).getByRole("combobox", { name: "Default folder trust" });
 
   describe("Projects page", () => {
+    test("Manual captures the folders in view, including empty folders, and remembers their positions through Automatic", async () => {
+      const archive = { ...project("e", "Extra"), archived: true as const };
+      const source = createMockSource({
+        projects: [project("a", "Alpha"), project("b", "Beta"), project("z", "Zebra"), archive],
+        sessions: [],
+      });
+      writeSavedSetting("sidebar.pinnedFolders", ["project:z"]);
+      const { user } = renderApp({ source });
+      const dialog = await showProjects();
+      const ids = () =>
+        [
+          ...within(dialog)
+            .getByRole("region", { name: "Folders" })
+            .querySelectorAll<HTMLElement>("[data-project-id]"),
+        ].map((row) => row.dataset.projectId);
+      const choose = (name: string) => user.click(within(dialog).getByRole("button", { name }));
+      expect(ids()).toEqual(["z", "a", "b"]);
+      await choose("Manual");
+      expect(readSavedSetting("sidebar.folderOrderMode")).toBe("manual");
+      expect(readSavedSetting("sidebar.folderOrder")).toEqual([
+        "project:z",
+        "project:a",
+        "project:b",
+        "project:e",
+      ]);
+      await choose("Actions for Alpha");
+      await user.click(await screen.findByRole("menuitem", { name: "Move up" }));
+      expect(ids()).toEqual(["a", "z", "b"]);
+      await choose("Actions for Alpha");
+      expect(
+        (await screen.findByRole("menuitem", { name: "Move up" })).getAttribute("aria-disabled"),
+      ).toBe("true");
+      await user.keyboard("{Escape}");
+      await choose("Automatic");
+      expect(ids()).toEqual(["z", "a", "b"]);
+      await choose("Manual");
+      expect(ids()).toEqual(["a", "z", "b"]);
+      act(() =>
+        source.put({
+          projects: [
+            project("a", "Zulu"),
+            project("e", "Extra"),
+            project("d", "Apple"),
+            project("c", "Apple"),
+          ],
+        }),
+      );
+      expect(ids()).toEqual(["a", "z", "b", "e", "c", "d"]);
+      act(() => source.put({ projects: [project("b", "Beta"), { ...archive, id: "z" }] }));
+      await choose("Actions for Zulu");
+      await user.click(await screen.findByRole("menuitem", { name: "Move down" }));
+      expect(ids()).toEqual(["b", "a", "e", "c", "d"]);
+      act(() => source.put({ projects: [project("z", "Zebra")] }));
+      expect(ids()).toEqual(["b", "z", "a", "e", "c", "d"]);
+      expect(readSavedSetting("sidebar.pinnedFolders")).toEqual(["project:z"]);
+    });
+
+    test("the menu starts manual ordering and shows a phone's change immediately", async () => {
+      const source = createMockSource({
+        projects: [project("a", "Alpha"), project("b", "Beta")],
+        sessions: [],
+      });
+      const { user } = renderApp({ source });
+      const dialog = await showProjects();
+      const first = () => dialog.querySelector<HTMLElement>("[data-project-id]")?.dataset.projectId;
+      await user.click(within(dialog).getByRole("button", { name: "Actions for Beta" }));
+      expect(
+        (await screen.findByRole("menuitem", { name: "Move down" })).getAttribute("aria-disabled"),
+      ).toBe("true");
+      await user.click(await screen.findByRole("menuitem", { name: "Move up" }));
+      expect(readSavedSetting("sidebar.folderOrderMode")).toBe("manual");
+      expect(first()).toBe("b");
+      act(() => writeSavedSetting("sidebar.folderOrder", ["project:a", "project:b"]));
+      expect(first()).toBe("a");
+    });
+
+    test("a folder key that is too long prevents both choosing Manual and moving a row", async () => {
+      const source = createMockSource({
+        projects: [project("a", "Atlas"), { ...project("b", "Beta"), sharedKey: "x".repeat(512) }],
+        sessions: [],
+      });
+      const { user } = renderApp({ source });
+      const dialog = await showProjects();
+      await user.click(within(dialog).getByRole("button", { name: "Manual" }));
+      const error = () =>
+        expect(within(dialog).getByRole("alert").textContent).toBe(
+          "The folder order is too large to save.",
+        );
+      error();
+      expect(readSavedSetting("sidebar.folderOrderMode")).toBe("automatic");
+      await user.click(within(dialog).getByRole("button", { name: "Actions for Atlas" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Move down" }));
+      error();
+      expect(readSavedSetting("sidebar.folderOrderMode")).toBe("automatic");
+      expect(readSavedSetting("sidebar.folderOrder")).toEqual([]);
+    });
+
     test("a pin in folder settings takes precedence over the name until unpinned", async () => {
       const source = createMockSource({
         projects: [project("a", "Alpha"), project("z", "Zebra")],
@@ -135,6 +233,45 @@ describe("Projects page", () => {
       return { user, source, dialog, open };
     }
 
+    test("choosing a folder reveals its title instructions in Settings", async () => {
+      const { user, source, dialog } = await openAlpha();
+      const row = within(rowOf(dialog, "Alpha"));
+      const save = vi.spyOn(source, "setProjectChoices");
+      await user.click(row.getByRole("button", { name: "Alpha" }));
+      const field = row.getByRole<HTMLTextAreaElement>("textbox", { name: "Title instructions" });
+      expect(field.rows).toBe(4);
+      await user.type(field, "Use German.{Enter}Keep punctuation.");
+      expect(save).not.toHaveBeenCalled();
+      await user.tab();
+      expect(save).toHaveBeenCalledExactlyOnceWith("a", {
+        titleInstructions: "Use German.\nKeep punctuation.",
+      });
+    });
+
+    test("a collapsed folder keeps a rejected title draft and its explanation", async () => {
+      const { user, source, dialog } = await openAlpha();
+      const row = within(rowOf(dialog, "Alpha"));
+      const save = vi.spyOn(source, "setProjectChoices");
+      const toggle = () => user.click(row.getByRole("button", { name: "Alpha" }));
+      const field = () =>
+        row.getByRole<HTMLTextAreaElement>("textbox", { name: "Title instructions" });
+      await toggle();
+      const long = "é".repeat(1001);
+      await user.click(field());
+      await user.paste(long);
+      await toggle();
+      expect(row.queryByRole("textbox", { name: "Title instructions" })).toBeNull();
+      expect(save).not.toHaveBeenCalled();
+      await toggle();
+      expect(field().value).toBe(long);
+      expect(row.getByRole("alert").textContent).toContain("2,000 UTF-8 bytes");
+      await user.clear(field());
+      await user.type(field(), "Use German.");
+      await user.tab();
+      expect(save).toHaveBeenCalledExactlyOnceWith("a", { titleInstructions: "Use German." });
+      expect(row.queryByRole("alert")).toBeNull();
+    });
+
     test("shows and hides a panel, and a check stands beside what shows", async () => {
       const { user, dialog, open } = await openAlpha();
       await open();
@@ -207,10 +344,10 @@ describe("Projects page", () => {
       act(() => source.put({ projects: [{ ...project("a", "Alpha"), commands: [test] }] }));
       await press("Save");
       expect(save).toHaveBeenLastCalledWith("a", {
-        expectedCommands: [{ ...test, page: null }],
+        expectedCommands: [{ ...test, setup: false, page: null }],
         commands: [
-          { ...test, page: null },
-          { name: "Build", line: "make", page: null },
+          { ...test, setup: false, page: null },
+          { name: "Build", line: "make", setup: false, page: null },
         ],
       });
     });
@@ -235,7 +372,7 @@ describe("Projects page", () => {
       await press("Save");
       expect(save).toHaveBeenCalledWith("a", {
         expectedCommands: [],
-        commands: [{ name: "Build", line: "make", page: null }],
+        commands: [{ name: "Build", line: "make", setup: false, page: null }],
       });
     });
 
@@ -269,7 +406,7 @@ describe("Projects page", () => {
       await press("Save");
       expect(save).toHaveBeenCalledWith("a", {
         expectedCommands: [],
-        commands: [{ name: "Build", line: "make", page: null }],
+        commands: [{ name: "Build", line: "make", setup: false, page: null }],
       });
       await press("Edit Build");
       await user.type(panel.getByLabelText("Command"), " all");
@@ -277,7 +414,7 @@ describe("Projects page", () => {
       expect(await panel.findByText("make all")).toBeTruthy();
       await press("Remove Build");
       expect(save).toHaveBeenLastCalledWith("a", {
-        expectedCommands: [{ name: "Build", line: "make all", page: null }],
+        expectedCommands: [{ name: "Build", line: "make all", setup: false, page: null }],
         commands: [],
       });
     });
@@ -289,7 +426,7 @@ describe("Projects page", () => {
       await user.type(panel.getByLabelText("Command"), "make dev");
       await user.type(field(), "5173");
       await press("Save");
-      const dev = { name: "Dev", line: "make dev", page: "http://localhost:5173/" };
+      const dev = { name: "Dev", line: "make dev", setup: false, page: "http://localhost:5173/" };
       expect(save).toHaveBeenLastCalledWith("a", { expectedCommands: [], commands: [dev] });
       expect(await panel.findByText("localhost:5173")).toBeTruthy();
 
@@ -313,7 +450,7 @@ describe("Projects page", () => {
 
     test("a page that changed elsewhere while the form was open is not overwritten", async () => {
       const { source, user, panel, press, save } = await openCommands();
-      const dev = { name: "Dev", line: "make dev", page: "http://localhost:5173/" };
+      const dev = { name: "Dev", line: "make dev", setup: false, page: "http://localhost:5173/" };
       const put = (...commands: SavedCommand[]) =>
         act(() => source.put({ projects: [{ ...project("a", "Alpha"), commands }] }));
       put(dev);
@@ -329,14 +466,14 @@ describe("Projects page", () => {
       await press("Cancel");
       await press("Edit Dev");
       const docs = { name: "Docs", line: "make docs" };
-      put(newer, { ...docs, page: "http://localhost:4000/" });
+      put(newer, { ...docs, setup: false, page: "http://localhost:4000/" });
       await user.type(panel.getByLabelText("Command"), " all");
       await press("Save");
       expect(save).toHaveBeenLastCalledWith("a", {
-        expectedCommands: [newer, { ...docs, page: "http://localhost:4000/" }],
+        expectedCommands: [newer, { ...docs, setup: false, page: "http://localhost:4000/" }],
         commands: [
           { ...newer, line: "make dev all" },
-          { ...docs, page: "http://localhost:4000/" },
+          { ...docs, setup: false, page: "http://localhost:4000/" },
         ],
       });
     });
@@ -361,6 +498,50 @@ describe("Projects page", () => {
       expect(panel.queryByRole("alert")).toBeNull();
     });
 
+    test("review the whole line, transfer setup on Save and approve edits separately", async () => {
+      const { source, user, panel, press, save } = await openCommands();
+      const dev = { name: "Dev", line: "make dev", page: "http://localhost:5173/", setup: true };
+      act(() => source.put({ projects: [{ ...project("a", "Alpha"), commands: [dev] }] }));
+      expect(panel.getByText("Setup")).toBeTruthy();
+      await press("Add command");
+      const toggle = () => panel.getByRole("switch", { name: "Run when creating a worktree" });
+      expect(toggle().getAttribute("aria-checked")).toBe("false");
+      await user.type(panel.getByLabelText("Name"), "Install");
+      const line = "make install --prefix=local";
+      await user.type(panel.getByLabelText("Command"), line);
+      expect(panel.getByText(line).tagName).toBe("CODE");
+      await user.click(toggle());
+      expect(panel.getByText(/stop Dev from running automatically/)).toBeTruthy();
+      expect(save).not.toHaveBeenCalled();
+      await press("Save");
+      const manual = { ...dev, setup: false };
+      const install = { name: "Install", line, page: null, setup: true };
+      expect(save).toHaveBeenLastCalledWith("a", {
+        expectedCommands: [dev],
+        commands: [manual, install],
+      });
+      await press("Edit Install");
+      expect(toggle().getAttribute("aria-checked")).toBe("true");
+      await user.type(panel.getByLabelText("Command"), " all");
+      expect(toggle().getAttribute("aria-checked")).toBe("false");
+      expect(panel.getByText(/approve the changed command/)).toBeTruthy();
+      await user.click(toggle());
+      await press("Save");
+      const changed = { ...install, line: line + " all" };
+      expect(save).toHaveBeenLastCalledWith("a", {
+        expectedCommands: [manual, install],
+        commands: [manual, changed],
+      });
+      await press("Edit Install");
+      await user.click(toggle());
+      await press("Save");
+      expect(save).toHaveBeenLastCalledWith("a", {
+        expectedCommands: [manual, changed],
+        commands: [manual, { ...changed, setup: false }],
+      });
+      await waitFor(() => expect(panel.queryByText("Setup")).toBeNull());
+    });
+
     test("without command-pages there is no page, and none is sent", async () => {
       const { source, user, panel, press, save } = await openCommands();
       vi.spyOn(source, "getConnection").mockReturnValue({
@@ -376,6 +557,7 @@ describe("Projects page", () => {
       expect(panel.queryByText("localhost:5173")).toBeNull();
       await press("Edit Dev");
       expect(panel.queryByLabelText("Page")).toBeNull();
+      expect(panel.queryByRole("switch")).toBeNull();
       await user.type(panel.getByLabelText("Command"), " all");
       await press("Save");
       expect(save).toHaveBeenLastCalledWith("a", {
@@ -1032,11 +1214,57 @@ describe("Windows page", () => {
       }) as const;
     const toggle = () => screen.getByRole("switch", { name: "Allow port forwarding" });
 
+    test("a Linux desktop shows both computer switches when the server offers streams and discovery", async () => {
+      const published = {
+        ...setting(true),
+        data: { ...setting(true).data, discoverSessionPorts: false },
+      };
+      const { source } = await liveSource({
+        entities: [published],
+        state: connectedState(1, "1", ["session-servers", "portForwardStreams"]),
+      });
+      renderApp({ source, desktop: { platform: "linux" } });
+      act(() => openSettings("sessions"));
+      const discovery = await screen.findByRole("switch", { name: "Find local servers" });
+      expect(discovery.getAttribute("aria-checked")).toBe("false");
+      expect(toggle().getAttribute("aria-checked")).toBe("true");
+    });
+
+    test("Find local servers requires the feature and follows its own computer setting", async () => {
+      const published = {
+        ...setting(false),
+        data: { ...setting(false).data, discoverSessionPorts: true },
+      };
+      const { source, fake } = await liveSource({
+        entities: [published],
+        state: connectedState(1, "1", ["session-servers"]),
+      });
+      const { user } = renderApp({ source, desktop: { platform: "windows" } });
+      act(() => openSettings("windows"));
+      const discovery = await screen.findByRole("switch", { name: "Find local servers" });
+      expect(discovery.getAttribute("aria-checked")).toBe("true");
+      expect(toggle().getAttribute("aria-checked")).toBe("false");
+      await user.click(discovery);
+      expect(fake.requests.find((r) => r.method === "settings.update")?.params).toEqual({
+        discoverSessionPorts: false,
+      });
+      await act(async () => fake.replyTo("settings.update", result({})));
+      await act(async () =>
+        fake.changed(1, "e1", 1, 2, [
+          { ...published, seq: 2, data: { ...published.data, discoverSessionPorts: false } },
+        ]),
+      );
+      expect(discovery.getAttribute("aria-checked")).toBe("false");
+      expect(toggle().getAttribute("aria-checked")).toBe("false");
+    });
+
     test("the named machine accepts Space only when its directory publishes a policy, and remains authoritative", async () => {
       const { source, fake } = await liveSource({ entities: [setting()] });
       const { user } = renderApp({ source, desktop: { platform: "windows" } });
       act(() => openSettings("windows"));
       await screen.findByRole("group", { name: "Windows" });
+      expect(screen.queryByRole("switch", { name: "Find local servers" })).toBeNull();
+      expect((await source.updateSettings({ discoverSessionPorts: true })).ok).toBe(false);
       expect(toggle().hasAttribute("data-disabled")).toBe(true);
       await user.click(toggle());
       expect((await source.updateSettings({ allowPortForwardStreams: true })).ok).toBe(false);

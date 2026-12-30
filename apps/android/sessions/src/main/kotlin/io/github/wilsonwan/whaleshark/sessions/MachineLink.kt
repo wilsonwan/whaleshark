@@ -114,6 +114,8 @@ sealed interface SessionResult<out T> {
     ) : SessionResult<Nothing>
 }
 
+const val PAUSED_REFUSAL = "This project is paused. Resume it to go on."
+
 internal class SessionClient(val link: MachineLink, private val machine: () -> String) {
     val online
         get() = link.state.value as? MachineState.Connected
@@ -218,12 +220,11 @@ internal class SessionClient(val link: MachineLink, private val machine: () -> S
                                 error.code == ErrorCodes.GIT_FAILED ->
                                 serverText(error.message, ProtocolLimits.MAX_FRAME_LENGTH)
                             method in ForgeWrites.methods -> forgeMessage(error.message)
+                            error.code == ErrorCodes.PROJECT_PAUSED -> PAUSED_REFUSAL
                             method != SessionMethods.answer ->
                                 cutMessage(serverText(error.message)).replace('\n', ' ')
                             error.code == ErrorCodes.REQUEST_CLOSED ->
                                 "This request was already answered or has ended."
-                            error.code == ErrorCodes.PROJECT_PAUSED ->
-                                "This project is paused. Resume it to go on."
                             else -> "The answer could not be sent."
                         }
                     SessionResult.Failure(message, error.code)

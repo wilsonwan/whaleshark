@@ -1,5 +1,6 @@
 export { ConversationProject, OriginLine, useOrigin } from "./Origin";
 export { connectionId } from "./connection-id";
+export { terminalWorking } from "./terminal-activity";
 export {
   ConversationSession,
   conversationOf,
@@ -92,6 +93,13 @@ export { machineSettingsError } from "./worktree-actions";
 export { putBack, type Removed, removedFrom } from "./queue-order";
 export { arrivedAt, showAnswer, openSessionAt, useShownPlace } from "./shown-place";
 export { HeaderTitle } from "./HeaderTitle";
+export {
+  restartAction,
+  restartAgent,
+  SessionFeedback,
+  useAgentRestarts,
+  useRemoteSubagent,
+} from "./SessionFeedback";
 export { TitleField } from "./TitleField";
 export { useNameWriter } from "./name-writer";
 export { forwarding } from "./forwarding";
@@ -164,6 +172,7 @@ export {
   shownAs,
   placeVisit,
 } from "./open";
+export { useShowBeside } from "./show-beside";
 export { clearOpeningRead, readMark, watchVisible, wasOpenedUnread } from "./opening";
 export {
   leaveThread,

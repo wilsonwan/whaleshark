@@ -82,6 +82,7 @@ describe("compatibility", () => {
       "hub-reach",
       "image-read",
       "session-ports",
+      "session-servers",
       "record",
       "diagnostics",
       "queue-edits",
@@ -141,10 +142,13 @@ describe("compatibility", () => {
       "skills",
       "skill-text",
       "project-choices",
+      "folder-custom-icons",
       "project-removal-count",
       "folder-commands",
       "command-pages",
+      "worktree-setup",
       "folder-pins",
+      "folder-order",
       "folder-archive",
       "going-back",
       "guarded-edits",
@@ -185,6 +189,7 @@ describe("compatibility", () => {
       "mcp-edits",
       "mcp-command-startup",
       "start-anew",
+      "restart-agent",
       "computer-use",
       "agent-updates",
       "archive-after-merge",
@@ -193,6 +198,7 @@ describe("compatibility", () => {
       "usage-choice",
       "schedule-delivery",
       "git-text-rules",
+      "session-title-instructions",
     ]);
   });
 

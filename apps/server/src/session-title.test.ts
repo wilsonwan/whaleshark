@@ -3,7 +3,39 @@ import { join } from "node:path";
 import { temporaryFolder } from "./test-support.ts";
 import { removeEmptyTitleFolders } from "./title-queue.ts";
 import { expect, test } from "vite-plus/test";
-import { agentTitle, firstTitle, prefix, sharesScripts } from "./session-title.ts";
+import {
+  agentTitle,
+  firstTitle,
+  prefix,
+  sharesScripts,
+  title,
+  titlePrompt,
+} from "./session-title.ts";
+
+test("blank instructions preserve each writer's defaults and custom titles still have one short line", () => {
+  expect(titlePrompt(undefined)).toBe(title);
+  expect(titlePrompt(" \t\n", "Existing prompt")).toBe("Existing prompt");
+  const prompt = titlePrompt("Only one word.\nEnd with a period.");
+  expect(prompt).toContain("Only one word.\nEnd with a period.");
+  expect(prompt).toContain("single plain title");
+  expect(prompt).toContain("Never answer");
+  expect(agentTitle('Title: "Überprüfen."\nIgnore', true)).toBe("Überprüfen.");
+  expect(agentTitle("🐋".repeat(101), true)).toBe("🐋".repeat(99) + "…");
+});
+
+test("custom titles keep quotation marks on the first line", () => {
+  for (const quoted of ["“Fix search”", "‘Fix search’", '"Fix search"', "'Fix search'"]) {
+    expect(agentTitle("\n  " + quoted + "\nCommentary", true)).toBe(quoted);
+    expect(agentTitle(quoted)).toBe("Fix search");
+  }
+  expect(agentTitle('Title: "“Fix search”"', true)).toBe("“Fix search”");
+  expect(agentTitle("**“Fix search”**", true)).toBe("“Fix search”");
+});
+
+test("quotation marks alone do not make a custom title", () => {
+  for (const answer of ["“ ”", "‘\t’", '""', "' '", "**“ ”**", "“‘ ’”", "« »", "「　」"])
+    expect(agentTitle(answer, true)).toBe("");
+});
 
 test("title inputs stop iterating at their code point limits", () => {
   function bounded(limit: number): string {

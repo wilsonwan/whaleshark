@@ -35,8 +35,8 @@ interface HistoryRead {
 }
 
 /**
- * What the server knows of working threads and those without a session. A thread is at work
- * before its session is made, and before that session begins.
+ * What the server knows of working threads and those without a local session, including threads
+ * on another computer. A thread can be at work before its session is made.
  */
 function namedByServer(
   threads: Entities,
@@ -52,7 +52,8 @@ function namedByServer(
     const linked = sessions.get(id);
     const listed = !linked && (state === "suggested" || state === "queued" || state === "resolved");
     const waiting = linked === null && state === "waiting";
-    if (state === "working" || (session === null && (listed || waiting))) named.set(id, thread);
+    if (thread.on || state === "working" || (session === null && (listed || waiting)))
+      named.set(id, thread);
   }
   for (const [id, thread] of history)
     if (!sessions.has(id) && !threads.has(id)) named.set(id, thread);
