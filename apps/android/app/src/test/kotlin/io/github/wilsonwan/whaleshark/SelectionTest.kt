@@ -367,16 +367,33 @@ class SelectionTest : ConversationFixture() {
         tag("excerpt-0").assertTextEquals("When exactly? · Shipping")
         tag("message").assertTextContains("Message")
         assertTrue(fake.params("sessions.send").isEmpty())
+    }
+
+    @Test
+    fun theSheetOfAddedWordsClosesWhenNothingWasHeard() = runTest {
+        shadowOf(compose.activity.application)
+            .grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+        val fake = askAboutShipping {
+            drop()
+            features = listOf(QUOTE_PLACES, "dictation")
+            connect()
+        }
+        val mic = TestMicrophone()
+        sessions.microphone = mic
         tag("excerpt-0").performClick()
         settle()
+        val field = tag("comment")
+        field.performTextInput("When?")
         field.pressDictate()
         settle()
+        assertEquals(1, mic.starts)
         tag("close-sheet").performClick()
         settle()
+        field.assertExists()
         fake.ended()
         settle()
         field.assertDoesNotExist()
-        tag("excerpt-0").assertTextEquals("When exactly? · Shipping")
+        tag("excerpt-0").assertTextEquals("When? · Shipping")
     }
 
     @Test
