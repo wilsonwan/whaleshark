@@ -56,15 +56,15 @@ function toolRule(
   clean: TextCleaner,
 ) {
   if (server === "whaleshark" || !isFields(_meta)) return;
-  const { persist } = _meta;
-  if (persist !== undefined && (!Array.isArray(persist) || !persist.includes("session"))) return;
+  const { persist, ...about } = _meta;
+  if (persist !== "session" && !(Array.isArray(persist) && persist.includes("session"))) return;
   if (![server, tool].every((name) => /^[\p{L}\p{N}_.:/+-]+$/u.test(name))) return;
   const words = `${tool} from ${server} with these exact inputs`;
   const choice = sessionChoice(`Allow ${words} for this session`, words, clean);
   if (!choice || !unchanged(JSON.stringify(input), clean)) return;
   let visible = true;
   const identity = JSON.stringify(
-    [server, tool, input, cwd, environmentId],
+    [server, tool, input, cwd, environmentId, about],
     (key, value: unknown) => {
       if (!unchanged(key, clean) || (typeof value === "string" && !unchanged(value, clean)))
         visible = false;

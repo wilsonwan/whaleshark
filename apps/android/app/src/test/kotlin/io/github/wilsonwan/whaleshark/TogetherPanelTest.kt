@@ -171,6 +171,31 @@ class TogetherPanelTest : ConversationFixture() {
     }
 
     @Test
+    fun groupedReadsLeaveOutAnInputThatOnlyNamesTheFile() = runTest {
+        val machine = open(0)
+        val inputs =
+            listOf(
+                """{"action":"read","resources":["/notes/1.txt"]}""",
+                """{"action":"read","resources":["/notes/2.txt"],"metadata":{}}""",
+                """{"file_path":"/notes/3.txt"}""",
+                """{"file_path":"/notes/4.txt","limit":7}""",
+            )
+        for ((index, input) in inputs.withIndex()) machine.ask(index + 1) {
+            put("reads", "/notes/${index + 1}.txt")
+            putJsonObject("subject") {
+                put("kind", "tool")
+                put("name", "read")
+                put("input", input)
+            }
+        }
+        machine.needs(1)
+        settle()
+        tag("allow-files").assertTextContains("Allow 4")
+        for (input in inputs.dropLast(1)) text(input).assertDoesNotExist()
+        text(inputs.last()).assertExists()
+    }
+
+    @Test
     fun denyRefusesAllAndNoTickLeavesNothingToAllow() = runTest {
         val machine = reads(2)
         for (row in 0..1) tag("file-$row").performClick()

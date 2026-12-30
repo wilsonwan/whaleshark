@@ -491,11 +491,24 @@ test("a session answer accepts only subsequent identical external calls and send
     external({ ...args, fields: { done: false, numbers: [1, 2] } }),
     external({ ...args, extra: true }),
     { ...same, _meta: { ...same._meta, persist: [] } },
+    { ...same, _meta: { ...same._meta, persist: undefined } },
+    { ...same, _meta: { ...same._meta, connector_id: "another-account" } },
+    { ...same, cwd: "/elsewhere" },
+    { ...same, environmentId: "remote" },
   ];
   changes.forEach((params, i) => h.ask(elicitation, { ...params, turnId: "next" }, i + 5));
   expect(h.open()).toHaveLength(2 + changes.length);
   expect(h.sent).toHaveLength(4);
   expect(h.errors).toEqual([]);
+});
+
+test("a call that Codex lets a session remember by one word is remembered", () => {
+  const h = setup();
+  const call = { ...toolCall, _meta: { ...toolCall._meta, persist: "session" } };
+  h.ask(elicitation, call);
+  h.answer(remember);
+  h.ask(elicitation, call, 2);
+  expect(h.sent.map(({ id }) => id)).toEqual([1, 2]);
 });
 
 test.each(["withdrawal", "failed delivery", "interruption", "changed mode", "new thread"])(
@@ -531,6 +544,8 @@ test("a hidden input, a long rule and a request for a person can only be allowed
     { ...toolCall, serverName: "x".repeat(80) },
     { ...toolCall, serverName: "whaleshark" },
     { ...toolCall, _meta: { ...toolCall._meta, persist: ["always"] } },
+    { ...toolCall, _meta: { ...toolCall._meta, persist: "always" } },
+    { ...toolCall, _meta: { ...toolCall._meta, persist: undefined } },
   ]) {
     const h = setup(false, undefined, new TextCleaner(secrets));
     h.ask(elicitation, params);

@@ -540,7 +540,7 @@ function FileRequest({
           subject={details.subject}
           before={one ? <Checkbox {...tick} aria-label={`Allow ${name}`} /> : undefined}
         />
-      ) : input !== null && input !== JSON.stringify({ file_path: details.reads }) ? (
+      ) : input !== null && !namesOnly(input, details.reads) ? (
         inputSays(input)
       ) : null}
       {reason ? (
@@ -551,6 +551,14 @@ function FileRequest({
     </li>
   );
 }
+
+/** Whether the input of a read says no more than the name of its file. */
+const namesOnly = (input: string, file: string | undefined) =>
+  [
+    { file_path: file },
+    { action: "read", resources: [file] },
+    { action: "read", resources: [file], metadata: {} },
+  ].some((plain) => input === JSON.stringify(plain));
 
 /** Several requests about files, with a row for each. Those without a tick are refused. */
 function TogetherAsk({
