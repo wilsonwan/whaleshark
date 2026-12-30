@@ -54,6 +54,10 @@ export function cleanPage(html: string): string {
 
 const quoted = (text: string) => text.replaceAll("&", "&amp;").replaceAll('"', "&quot;");
 
+export function pageDocument(page: string): string {
+  return startOf(pagePolicy) + page;
+}
+
 /**
  * The document for a frame with an empty `sandbox` that holds a page, which need not be clean, in
  * a second such frame. The policy of the outer one stops the inner one from going anywhere: without
@@ -61,5 +65,5 @@ const quoted = (text: string) => text.replaceAll("&", "&amp;").replaceAll('"', "
  * `srcdoc` also obeys the policies of what it is in, so the outer one allows what the page may have.
  */
 export function closedFrame(page: string): string {
-  return `${startOf(holderPolicy)}<style>html,body{height:100%;margin:0;overflow:hidden}iframe{display:block;width:100%;height:100%;border:0;background:white;color-scheme:light}</style><iframe sandbox="" aria-label="Page" srcdoc="${quoted(startOf(pagePolicy) + page)}"></iframe>`;
+  return `${startOf(holderPolicy)}<style>html,body{height:100%;margin:0;overflow:hidden}iframe{display:block;width:100%;height:100%;border:0;background:white;color-scheme:light}</style><iframe sandbox="" aria-label="Page" srcdoc="${quoted(pageDocument(page))}"></iframe>`;
 }
