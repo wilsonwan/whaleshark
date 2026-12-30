@@ -231,6 +231,34 @@ class SettingsScreenTest : ShellFixture() {
         settle()
         assertTrue(app.phone.waitForEnd)
         tag("working-messages").assertTextContains("Wait for the end")
+        tag("return-key").performScrollTo().assertTextContains("Send message").performClick()
+        tap("return-key-newline")
+        settle()
+        tag("return-key").assertTextContains("Insert new line")
+        assertEquals("newline", app.phone.returnKey)
+    }
+
+    @Test
+    fun returnAndOpeningAreAvailableOnThePhoneEvenWithAnOlderServer() = runTest {
+        val fake = connected()
+        tap("side-sheet-open")
+        tap("settings-open")
+        tap("settings-search-open")
+        tag("settings-search").performTextInput("Open at my last message")
+        tap("settings-new-sessions")
+        settle()
+        tag("open-at-last-message").performScrollTo().assertIsOff().performClick()
+        settle()
+        tag("open-at-last-message").assertIsOn()
+        assertTrue(app.phone.openAtLastMessage)
+        tag("return-key")
+            .performScrollTo()
+            .assertTextContains("physical keyboard", substring = true)
+            .performClick()
+        tap("return-key-newline")
+        settle()
+        assertEquals("newline", app.phone.returnKey)
+        assertTrue(fake.params("settings.update").isEmpty())
     }
 
     @Test

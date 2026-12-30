@@ -150,6 +150,7 @@ function Conversation({
   const inPlaceOfComposer = given ?? (isLocked && <PausedBar session={session.id} />);
   const conversing = useConversationSession() === session.id;
   const timeline = useRef<TimelineHandle>(null);
+  const [stoppedEnd, setStoppedEnd] = useState<string>();
   const said = useRequestArrivals(session);
   const source = useSource();
   useListAgentsWhenShown(source, session.id);
@@ -168,6 +169,7 @@ function Conversation({
           key={session.id}
           session={session}
           handle={timeline}
+          onStoppedChange={setStoppedEnd}
           foldsEarlier={isChat}
           keepsPlace={as !== "page"}
           visible={visible}
@@ -198,6 +200,7 @@ function Conversation({
                       usageRing={as !== "page" && <UsageRing session={session} />}
                       answer={answer}
                       timeline={timeline}
+                      stoppedEnd={stoppedEnd}
                       FolderDialog={FolderDialog}
                       addsAlso={folder.item}
                       onSent={() => {

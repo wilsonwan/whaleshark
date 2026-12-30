@@ -7,6 +7,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionActions
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
+import io.github.wilsonwan.whaleshark.sessions.TimelineSnapshot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
@@ -445,10 +446,56 @@ internal class ComposerState(
     private fun canRetry(row: EntityData.Session) =
         !row.running && row.archivedAt == null && !row.worktreeBlocked && !folderRecovery.blocked
 
-    /** Tells the agent to continue the turn that failed, and leaves the draft alone. */
-    fun carryOn(connection: Connected) {
-        write(connection, Operation.AGAIN, ::canRetry) {
-            send(id, GO_ON_TEXT)
+    private var resumed by mutableStateOf<String?>(null)
+
+    fun resumeEnd(
+        session: EntityData.Session,
+        snapshot: TimelineSnapshot?,
+        directory: DirectorySnapshot = machine.shownDirectory(),
+    ): String? {
+        if (
+            session.state != SessionState.STOPPED ||
+                !canRetry(session) ||
+                folderRecovery.repeat != null ||
+                session.request != null ||
+                session.hold != null ||
+                session.move.blocksWriting ||
+                machine.moving.starting(id) ||
+                directory.project(session.project)?.archived == true ||
+                !draft.empty ||
+                editing != null ||
+                replacing != null ||
+                reserved ||
+                sending ||
+                dictating ||
+                conversation != null ||
+                machine.goingBack(id).busy
+        )
+            return null
+        val project = directory.missionOf(id)?.let { directory.mission(it.mission) }
+        if (project?.pausedAt != null || project?.archivedAt != null) return null
+        return snapshot?.resumableEnd()?.takeUnless { it == resumed }
+    }
+
+    /** Continues a failed turn, or the stopped turn still shown by the Resume button. */
+    fun carryOn(connection: Connected, stopped: String? = null) {
+        fun history() = machine.timeline.value?.takeIf { it.session == id }?.snapshot?.value
+        fun allowed(session: EntityData.Session) =
+            if (stopped == null) canRetry(session) else resumeEnd(session, history()) == stopped
+        val after = history()?.items?.lastOrNull()?.seq ?: 0
+        write(
+            connection,
+            Operation.AGAIN,
+            ::allowed,
+            onSuccess = {
+                if (stopped != null) {
+                    resumed = stopped
+                    machine.unseen.sent(id)
+                    if (shown) sent = Sent(GO_ON_TEXT, after)
+                }
+            },
+        ) {
+            send(id, GO_ON_TEXT, delivery = if (stopped == null) null else Delivery.START)
         }
     }
 

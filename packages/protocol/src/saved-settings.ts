@@ -332,6 +332,7 @@ export const savedSettings = {
   "window.quitKey": onDevice(oneOf(["hold", "twice", "once"], "hold")),
 
   "sessions.waitForEnd": everywhere(yesNo(false)),
+  "sessions.openAtLastMessage": onDevice(yesNo(false)),
   /** What the snooze menus offer, besides a time of one's own. */
   "sessions.snoozeTimes": everywhere(
     snoozeTimes([

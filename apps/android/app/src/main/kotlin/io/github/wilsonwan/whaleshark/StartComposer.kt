@@ -268,6 +268,26 @@ internal fun StartComposer(
             form.failure?.let { MessageLine(it) }
         }
         form.conversation?.let { ConversationBar(it) }
+        val sendEnd =
+            EndAction(
+                EndLook.SEND,
+                "Start",
+                "start",
+                disabled =
+                    when {
+                        form.sendsWhenWritten -> "Writing the last words, then starting."
+                        listening -> blocked
+                        else -> disabled
+                    },
+                effect = "end dictation and start the session".takeIf { listening },
+                working = busy || form.sendsWhenWritten,
+            ) {
+                when {
+                    form.dictating -> sessions.dictation.finishAndSend(form) { beginWritten() }
+                    options -> start(choices)
+                    else -> actions.open()
+                }
+            }
         MessageBox(
             form,
             START,
@@ -284,6 +304,7 @@ internal fun StartComposer(
             launcher = !options,
             dictate = dictation,
             busy = busy,
+            onReturn = sendEnd::sendOnReturn,
             focus = focus,
             left = close,
             share = share,
@@ -297,26 +318,6 @@ internal fun StartComposer(
                 ModelButton(agentChoices, form.modelSheet, share = it)
             },
         ) {
-            val sendEnd =
-                EndAction(
-                    EndLook.SEND,
-                    "Start",
-                    "start",
-                    disabled =
-                        when {
-                            form.sendsWhenWritten -> "Writing the last words, then starting."
-                            listening -> blocked
-                            else -> disabled
-                        },
-                    effect = "end dictation and start the session".takeIf { listening },
-                    working = busy || form.sendsWhenWritten,
-                ) {
-                    when {
-                        form.dictating -> sessions.dictation.finishAndSend(form) { beginWritten() }
-                        options -> start(choices)
-                        else -> actions.open()
-                    }
-                }
             when {
                 talking && form.dictating -> Unit
                 talking || busy || listening || !empty || dictation == null -> EndButton(sendEnd)

@@ -109,6 +109,8 @@ object Settings {
     val rawTsv = yesNo("files.tsv", false)
     val rawSvg = yesNo("files.svg", false)
     val showSkillsInSlash = yesNo("composer.showSkillsInSlash", true)
+    val openAtLastMessage = yesNo("sessions.openAtLastMessage", false)
+    val returnKey = word("composer.returnKey", "send", "send", "newline")
 
     val issueFilters = keptFilters("forge.issueFilters", ForgeTab.ISSUES)
     val pullRequestFilters = keptFilters("forge.pullRequestFilters", ForgeTab.PULLS)
@@ -266,6 +268,7 @@ object Settings {
                 changesStart,
                 askArchive,
                 waitForEnd,
+                returnKey,
                 snoozeTimes,
                 issueFilters,
                 pullRequestFilters,
@@ -318,6 +321,7 @@ object SettingNames {
             Settings.rawTsv.name,
             Settings.rawSvg.name,
             Settings.showSkillsInSlash.name,
+            Settings.openAtLastMessage.name,
             "bottom.height",
             "forge.width",
             "automations.width",
@@ -367,7 +371,6 @@ object SettingNames {
                 "sidebar.sort",
                 "sidebar.foldAfter",
                 "sidebar.needsYouFirst",
-                "composer.returnKey",
                 "session.summary",
                 "forge.pullRequests",
                 "forge.issues",

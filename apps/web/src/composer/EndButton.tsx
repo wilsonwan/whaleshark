@@ -1,5 +1,5 @@
 import { Button as BaseButton } from "@base-ui/react/button";
-import { ArrowUp, AudioLines, LoaderCircle, Square } from "lucide-react";
+import { ArrowUp, AudioLines, LoaderCircle, Play, Square } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { cx } from "../ui/classes";
 import { KeyHint } from "../ui/KeyHint";
@@ -9,6 +9,7 @@ export type SendLabel = "Answer" | "Resume" | "Send" | "Send now" | "Send when d
 
 export type EndAction =
   | { kind: "voice" }
+  | { kind: "resume"; pending: boolean }
   | { kind: "stop"; label: string }
   | {
       kind: "send";
@@ -54,6 +55,7 @@ function Icon({ shown, children }: { shown: boolean; children: ReactNode }) {
 
 function hintOf(action: EndAction, sendKey: string): ReactNode {
   if (action.kind === "voice") return voiceLabel;
+  if (action.kind === "resume") return "Resume";
   if (action.kind === "stop") return action.label;
   const { label = "Send", reason, hint } = action;
   if (reason) return reason;
@@ -128,16 +130,23 @@ export function EndButton({
     else onPress(meant.kind);
   };
   const send = action.kind === "send" ? action : undefined;
+  const resuming = action.kind === "resume" && action.pending;
+  const working = !!send?.working || resuming;
   const label =
-    action.kind === "voice" ? voiceLabel : (send?.working ?? action.label ?? ("Send" as const));
+    action.kind === "voice"
+      ? voiceLabel
+      : action.kind === "resume"
+        ? "Resume"
+        : (send?.working ?? action.label ?? ("Send" as const));
+  const showLabel = action.kind === "send" && label === "Resume";
   return (
     <Tooltip content={hintOf(action, sendKey)}>
       <BaseButton
         data-end-button={action.kind}
         aria-label={label}
-        aria-busy={!!send?.working}
+        aria-busy={working}
         aria-description={send?.reason ?? send?.hint}
-        disabled={!!(send?.disabled || send?.reason || send?.working)}
+        disabled={!!(send?.disabled || send?.reason || working)}
         focusableWhenDisabled={!!send?.reason}
         onPointerDown={({ button }) => {
           if (button !== 0) return;
@@ -148,11 +157,11 @@ export function EndButton({
         className={cx(
           "grid size-8 shrink-0 place-items-center rounded-full transition-[color,background-color,opacity] data-disabled:cursor-default [&_svg]:size-4 [&_svg]:stroke-[2]",
           look(action),
-          label === "Resume" && "w-auto px-3 text-small font-medium",
+          showLabel && "w-auto px-3 text-small font-medium",
         )}
       >
-        {label === "Resume" && <span className="col-start-1 row-start-1">{label}</span>}
-        <Icon shown={!!send && !send.working && label !== "Resume"}>
+        {showLabel && <span className="col-start-1 row-start-1">{label}</span>}
+        <Icon shown={!!send && !send.working && !showLabel}>
           <ArrowUp />
         </Icon>
         <Icon shown={action.kind === "voice"}>
@@ -161,8 +170,11 @@ export function EndButton({
         <Icon shown={action.kind === "stop"}>
           <Square className="size-3! fill-current" />
         </Icon>
-        <Icon shown={!!send?.working}>
-          <LoaderCircle className={cx(send?.working && "motion-safe:animate-spin")} />
+        <Icon shown={action.kind === "resume" && !resuming}>
+          <Play className="fill-current" />
+        </Icon>
+        <Icon shown={working}>
+          <LoaderCircle className={cx(working && "motion-safe:animate-spin")} />
         </Icon>
       </BaseButton>
     </Tooltip>

@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
@@ -46,6 +47,221 @@ internal fun questionRecord(sample: Int, seq: Int, session: String?) =
     }
 
 class ConversationTest : ConversationFixture() {
+    private fun openingAtQuestion(enabled: Boolean = true): PhoneSettings {
+        val phone = PhoneSettings().apply { openAtLastMessage(enabled) }
+        around = { content ->
+            CompositionLocalProvider(LocalPhoneSettings provides phone) { content() }
+        }
+        return phone
+    }
+
+    private fun answerPart(index: Int) =
+        row(index).changed {
+            put("id", "a$index")
+            put("kind", "agent")
+            put("author", "Agent")
+            put("model", "part-$index")
+            put("streaming", false)
+            put("text", "Answer $index")
+        }
+
+    private fun longConversation(index: Int) =
+        when (index) {
+            2,
+            7 -> row(index)
+            80 -> row(index).changed { put("automatic", "limit-reset") }
+            else -> answerPart(index)
+        }
+
+    @Test
+    fun openingAtTheLastQuestionLoadsSeveralPagesAndKeepsTheAnswerUnreadUntilTheEnd() = runTest {
+        openingAtQuestion()
+        visible.value = false
+        val fake =
+            open(124, ::longConversation) {
+                change(conversation().sessionData { put("unread", true) })
+                setQueue("s", listOf(queued(text = "Follow up")))
+            }
+        checkNotNull(sessions.composer).draft = Draft("Not sent yet")
+        visible.value = true
+        repeat(6) { settle() }
+        await(hasText("message 7"))
+        text("message 7").assertIsDisplayed()
+        text("Answer 8").assertIsDisplayed()
+        assertEquals(SessionPlace("s", "u7", 7, 0), sessions.reading)
+        assertEquals(
+            listOf(75, 25),
+            fake.params("timeline.fetch").map { it.getValue("before").jsonPrimitive.int },
+        )
+        assertTrue(fake.params("sessions.markRead").isEmpty())
+        compose.onNodeWithTag("message").assertTextContains("Not sent yet")
+        assertEquals(1, fake.waiting("s").size)
+        jump().assertIsDisplayed().performClick()
+        settle()
+        await(hasText("Answer 124"))
+        settle()
+        assertEquals(listOf(markRead("s", 124).params), fake.params("sessions.markRead"))
+        jump().assertDoesNotExist()
+    }
+
+    @Test
+    fun theDefaultShowsTheEndAndChangingItOnlyAffectsTheNextOpen() = runTest {
+        val phone = openingAtQuestion(false)
+        val fake = open(124, ::longConversation)
+        await(hasText("Answer 124"))
+        compose.runOnIdle { phone.openAtLastMessage(true) }
+        settle()
+        text("Answer 124").assertIsDisplayed()
+        assertTrue(fake.params("timeline.fetch").isEmpty())
+        compose.runOnIdle { owner.value = Any() }
+        repeat(6) { settle() }
+        await(hasText("message 7"))
+        assertEquals(SessionPlace("s", "u7", 7, 0), sessions.reading)
+    }
+
+    @Test
+    fun reopeningAfterAVoiceMessageShowsMyQuestionUntilISpeakAgain() = runTest {
+        openingAtQuestion()
+        open(45, ::longConversation)
+        repeat(3) { settle() }
+        await(hasText("message 7"))
+        val controls = checkNotNull(sessions.composer)
+        compose.runOnIdle { controls.spokenSent++ }
+        settle()
+        text("Answer 45").assertIsDisplayed()
+        sessions.selected.value = null
+        settle()
+        sessions.selected.value = "s"
+        repeat(3) { settle() }
+        await(hasText("message 7"))
+        assertEquals(SessionPlace("s", "u7", 7, 0), sessions.reading)
+        compose.runOnIdle { controls.spokenSent++ }
+        settle()
+        text("Answer 45").assertIsDisplayed()
+    }
+
+    @Test
+    fun noPersonalMessageLeavesTheLatestAnswerInView() = runTest {
+        openingAtQuestion()
+        val fake = open(72, ::answerPart)
+        repeat(5) { settle() }
+        await(hasText("Answer 72"))
+        text("Answer 72").assertIsDisplayed()
+        assertEquals(1, fake.params("timeline.fetch").size)
+        jump().assertDoesNotExist()
+    }
+
+    @Test
+    fun aFailedPageLeavesTheLatestContentAndTheUsualRetry() = runTest {
+        openingAtQuestion()
+        val fake =
+            open(124, ::longConversation) {
+                failNext("timeline.fetch", "busy", "Could not read this page.")
+            }
+        repeat(4) { settle() }
+        await(hasText("Could not read this page."))
+        text("Answer 124").assertIsDisplayed()
+        compose.onNodeWithTag("retry-timeline").assertIsEnabled()
+        assertEquals(1, fake.params("timeline.fetch").size)
+        jump().assertDoesNotExist()
+    }
+
+    @Test
+    fun aSearchHitAndARestoredOffsetBothWinOverTheOpeningChoice() = runTest {
+        openingAtQuestion()
+        visible.value = false
+        open(124, ::longConversation)
+        sessions.place = SessionPlace("s", "a55", 55)
+        visible.value = true
+        repeat(6) { settle() }
+        await(hasText("Answer 55"))
+        assertEquals(SessionPlace("s", "a55", 55, 0), sessions.reading)
+        text("message 7").assertDoesNotExist()
+        val saved = SessionPlace("s", "a37", 37, 8)
+        compose.runOnIdle {
+            sessions.place = saved
+            owner.value = Any()
+        }
+        repeat(6) { settle() }
+        assertEquals(saved, sessions.reading)
+        assertNull(sessions.place)
+    }
+
+    @Test
+    fun scrollingFocusAndIncomingTextKeepMyPlaceUntilISend() = runTest {
+        openingAtQuestion()
+        val machine = open(45, ::longConversation)
+        repeat(3) { settle() }
+        await(hasText("message 7"))
+        timeline.performScrollToKey("a20")
+        settle()
+        val at = text("Answer 20").assertIsDisplayed().getUnclippedBoundsInRoot().top
+        compose.onNodeWithTag("message").performClick().performTextInput("Next question")
+        machine.publish("s", answerPart(46))
+        settle()
+        await(hasContentDescription("Jump to latest, 1 new"))
+        assertEquals(at, text("Answer 20").getUnclippedBoundsInRoot().top)
+        text("message 7").assertIsNotDisplayed()
+        compose.onNodeWithTag("send").performClick()
+        settle()
+        await(hasText("Next question"))
+        text("Answer 46").assertIsDisplayed()
+        compose.onNodeWithTag("jump-latest").assertDoesNotExist()
+    }
+
+    @Test
+    fun movingAwayDuringAPageReadCancelsTheOpeningJump() = runTest {
+        openingAtQuestion()
+        lateinit var gate: CompletableDeferred<Unit>
+        val fake = open(85, ::longConversation) { gate = hold("timeline.fetch") }
+        repeat(3) { settle() }
+        await(hasText("Answer 85"))
+        timeline.performScrollToKey("a55")
+        settle()
+        val at = SessionPlace("s", "a55", 55, 0)
+        assertEquals(at, sessions.reading)
+        gate.complete(Unit)
+        repeat(5) { settle() }
+        assertEquals(1, fake.params("timeline.fetch").size)
+        assertEquals(at, sessions.reading)
+        text("Answer 55").assertIsDisplayed()
+        text("message 7").assertIsNotDisplayed()
+    }
+
+    @Test
+    fun startingToWriteWhileLookingForTheQuestionCancelsTheJump() = runTest {
+        openingAtQuestion()
+        lateinit var gate: CompletableDeferred<Unit>
+        open(85, ::longConversation) { gate = hold("timeline.fetch") }
+        repeat(3) { settle() }
+        await(hasText("Answer 85"))
+        val field = compose.onNodeWithTag("message")
+        field.performClick().performTextInput("Another")
+        settle()
+        gate.complete(Unit)
+        repeat(5) { settle() }
+        field.assertIsFocused().assertTextContains("Another")
+        text("Answer 85").assertIsDisplayed()
+        jump().assertDoesNotExist()
+    }
+
+    @Test
+    fun aNewAnswerDuringThePageReadKeepsTheLatestContentInView() = runTest {
+        openingAtQuestion()
+        lateinit var gate: CompletableDeferred<Unit>
+        val fake = open(124, ::longConversation) { gate = hold("timeline.fetch") }
+        repeat(3) { settle() }
+        await(hasText("Answer 124"))
+        fake.publish("s", answerPart(125))
+        settle()
+        await(hasText("Answer 125"))
+        gate.complete(Unit)
+        repeat(5) { settle() }
+        assertEquals(1, fake.params("timeline.fetch").size)
+        text("Answer 125").assertIsDisplayed()
+        jump().assertDoesNotExist()
+    }
+
     private fun show(content: @Composable () -> Unit) {
         val activity = compose.activity
         compose.runOnUiThread {

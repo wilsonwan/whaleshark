@@ -29,6 +29,24 @@ export function useSendAgain() {
 
 const work = new Set<TimelineItem["kind"]>(["agent", "thinking", "tool", "subagent"]);
 
+function latestEnd(items: readonly TimelineItem[]) {
+  const end = items.findLast(
+    (item) =>
+      item.kind !== "request" &&
+      item.kind !== "threads" &&
+      (item.kind !== "notice" || startsTurn(item)),
+  );
+  if (end?.kind !== "turn-end") return;
+  if (items.some((item) => item.kind === "request" && item.outcome === "open")) return;
+  return end;
+}
+
+export function resumableEnd(items: readonly TimelineItem[]) {
+  const end = latestEnd(items);
+  if (end?.outcome === "interrupted" || (end?.outcome === "stopped" && end.stoppedBy !== "pause"))
+    return end.id;
+}
+
 /**
  * Null unless the conversation ends with a failed turn. A turn in which the agent did something, or
  * that it began itself, is told to continue; any other gets its message again. Null too when the
@@ -41,14 +59,8 @@ export function sendAgain(
   canGoOn: boolean,
 ): SendAgain | null {
   if (session.archivedAt !== null || session.state === "needs-you") return null;
-  const end = items.findLast(
-    (item) =>
-      item.kind !== "request" &&
-      item.kind !== "threads" &&
-      (item.kind !== "notice" || startsTurn(item)),
-  );
-  if (end?.kind !== "turn-end" || end.outcome !== "failed") return null;
-  if (items.some((item) => item.kind === "request" && item.outcome === "open")) return null;
+  const end = latestEnd(items);
+  if (end?.outcome !== "failed") return null;
   const start = items.findLastIndex(startsTurn);
   const first = items[start];
   const message = first?.kind === "user" ? first : undefined;

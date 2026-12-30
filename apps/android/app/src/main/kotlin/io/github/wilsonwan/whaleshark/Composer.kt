@@ -175,7 +175,7 @@ internal fun Composer(
     }
     fun sendEnd(action: SendAction) =
         EndAction(
-            EndLook.SEND,
+            if (resume) EndLook.RESUME else EndLook.SEND,
             if (resume) "Resume" else action.label,
             "send",
             disabled =
@@ -248,10 +248,27 @@ internal fun Composer(
             disabled = offline ?: "Stopping the agent.".takeIf { stopping },
             act = stop,
         )
+    val resumeEnd =
+        if (session.state == SessionState.STOPPED && connection != null && ask == null) {
+            val store = controls.machine.timeline.collectAsState().value
+            val history = store?.takeIf { it.session == controls.id }?.snapshot?.collectAsState()
+            val directory by controls.machine.link.directory.snapshot.collectAsState()
+            controls.resumeEnd(session, history?.value, directory)?.let { stopped ->
+                EndAction(
+                    EndLook.RESUME,
+                    "Resume",
+                    "resume",
+                    working = controls.busy(Operation.AGAIN),
+                ) {
+                    controls.carryOn(connection, stopped)
+                }
+            }
+        } else null
     val end =
         when {
             talking && controls.dictating -> null
             session.running && (action == null || !draft.sendable && !listening) -> stopEnd
+            resumeEnd != null -> resumeEnd
             action == null || talking && !something -> null
             resume || blocked || something || listening || editing || speech == null ->
                 sendEnd(action)
@@ -345,11 +362,7 @@ internal fun Composer(
                     busy = sending || reserved,
                     prediction = prediction,
                     projectFolder = projectFolder,
-                    onReturn =
-                        end?.takeIf {
-                                action?.delivery != null && it.look == EndLook.SEND && it.enabled
-                            }
-                            ?.act,
+                    onReturn = if (editing || end == null) null else end::sendOnReturn,
                     middle = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             ModelButton(
@@ -364,7 +377,7 @@ internal fun Composer(
                 ) {
                     val writing = !talking && !controls.dictating
                     if (session.running && writing && end?.look == EndLook.SEND) EndButton(stopEnd)
-                    if (resume && end?.look == EndLook.SEND)
+                    if (resume && end?.look == EndLook.RESUME)
                         Action(
                             end.label,
                             end.tag,

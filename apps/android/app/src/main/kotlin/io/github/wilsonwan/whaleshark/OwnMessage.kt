@@ -32,13 +32,33 @@ import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.sessions.TimelineSnapshot
 import io.github.wilsonwan.whaleshark.sessions.TimelineStore
 import io.github.wilsonwan.whaleshark.theme.LineIcons
+import kotlinx.coroutines.flow.first
 
-private val ConversationRow.message
-    get() = if (part == RowPart.ITEM) item.content as? ItemContent.User else null
+private val ItemContent.isOwnMessage
+    get() = this is ItemContent.User && from == null && automatic == null && news == null
 
 /** The places of the messages the person typed: not those of another session or of Whaleshark. */
 internal fun List<ConversationRow>.ownMessages(): List<Int> = indices.filter { place ->
-    this[place].message?.let { it.from == null && it.automatic == null && it.news == null } == true
+    this[place].part == RowPart.ITEM && this[place].item.content.isOwnMessage
+}
+
+/** Searches contiguous pages from the latest one, stopping if the live conversation changes. */
+internal suspend fun TimelineStore.lastOwnMessage(): SessionPlace? {
+    var page = snapshot.first {
+        it.problem != null ||
+            (it.current || it.detached) && !it.restoringHistory && !it.loadingOlder
+    }
+    val cursor = page.cursor ?: return null
+    while (page.cursor == cursor && (page.current || page.detached) && page.problem == null) {
+        val boundary = page.pageBoundary ?: return null
+        val message = page.items.lastOrNull { it.seq >= boundary && it.content.isOwnMessage }
+        if (message != null) return SessionPlace(session, message.id, message.seq)
+        if (!page.older) return null
+        loadOlder()
+        page = snapshot.first { !it.loadingOlder }
+        if ((page.pageBoundary ?: return null) >= boundary) return null
+    }
+    return null
 }
 
 /**

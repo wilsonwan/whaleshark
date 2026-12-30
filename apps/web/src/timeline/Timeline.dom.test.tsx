@@ -2388,6 +2388,85 @@ describe("the timeline in the app", () => {
       expect(bounds.contains(retry)).toBe(false);
     });
 
+    test("Resume uses the ordinary start request on a server with no optional features", async () => {
+      const { fake, source } = await liveSource({
+        state: connectedState(1, "0.0.0", []),
+        entities: [sessionEntity("a", 1, { state: "stopped" })],
+      });
+      onTestFinished(() => source.close());
+      renderApp({ source });
+      const region = await open();
+      const stopped = {
+        id: "end",
+        seq: 2,
+        rev: 2,
+        time: T0,
+        kind: "turn-end",
+        outcome: "interrupted",
+      };
+      await act(async () => {
+        fake.replyTo(
+          "timeline.subscribe",
+          result({
+            epoch: "e",
+            seq: 2,
+            reset: true,
+            older: false,
+            items: [userItem(1), stopped],
+          }),
+        );
+      });
+      await nextFrame();
+      expect(within(region).getByText("Interrupted")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+      const text = "Continue where you stopped.";
+      expect(
+        fake.requests
+          .filter(({ method }) => method === "sessions.send")
+          .map(({ params }) => params),
+      ).toEqual([{ session: "a", text }]);
+      await act(async () => {
+        fake.replyTo("sessions.send", result({}));
+        fake.emit({
+          kind: "event",
+          connection: 1,
+          name: "timeline.changed",
+          data: {
+            session: "a",
+            epoch: "e",
+            previous: 2,
+            seq: 3,
+            items: [{ id: "u3", kind: "user", seq: 3, rev: 3, time: T0, text }],
+          },
+        });
+      });
+      await nextFrame();
+      expect(within(region).getByText(text)).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
+    });
+
+    test("a jump into detached history hides Resume until the live conversation returns", async () => {
+      const stopped = session("a", { state: "stopped" });
+      const { source } = setUp({
+        sessions: [stopped],
+        items: [
+          ...Array.from({ length: 200 }, (_, i) => userDraft("u" + (i + 1))),
+          { id: "end", time: T0, kind: "turn-end", outcome: "stopped" },
+        ],
+      });
+      const region = await open();
+      fakeScroll(region, { scrollHeight: 3000, clientHeight: 500 });
+      const resume = () => screen.queryByRole("button", { name: "Resume" });
+      expect(resume()).toBeTruthy();
+      act(() => openSessionAt(source, stopped, 1));
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+      expect(within(region).getByText("u1")).toBeTruthy();
+      expect(resume()).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Jump to latest" }));
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+      expect(resume()).toBeTruthy();
+    });
+
     test("leaving a conversation cancels a failed search jump", async () => {
       const { source } = setUp({
         sessions: [session("a"), session("b")],

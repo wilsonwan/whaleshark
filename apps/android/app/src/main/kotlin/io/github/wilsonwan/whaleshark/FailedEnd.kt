@@ -59,6 +59,17 @@ internal fun TimelineSnapshot.lastTurnItem(): TimelineItem? {
     return last
 }
 
+internal fun TimelineSnapshot.resumableEnd(): String? {
+    if (!current || openRequests.isNotEmpty()) return null
+    val last = lastTurnItem() ?: return null
+    val end = last.content as ItemContent.TurnEnd
+    return when (end.outcome) {
+        TurnOutcome.INTERRUPTED -> last.id
+        TurnOutcome.STOPPED -> last.id.takeUnless { end.stoppedBy == ItemContent.StoppedBy.PAUSE }
+        else -> null
+    }
+}
+
 internal fun TimelineSnapshot.failedEnd(): FailedEnd? {
     val last = lastTurnItem() ?: return null
     if ((last.content as? ItemContent.TurnEnd)?.canRepeat != true) return null
