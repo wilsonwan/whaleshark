@@ -15,7 +15,7 @@ const quoted = /'([A-Za-z0-9 _./:@+,=()#?-]*)'|"([A-Za-z0-9 _./:@+,=()#'?-]*)"/y
 const inShell = /^(?:\/(?:usr\/)?bin\/)?(?:bash|zsh|sh) -l?c '([^']*)'$/;
 
 /** The words of one plain command. Undefined for anything a shell could read in another way. */
-function wordsOf(command: string): Word[] | undefined {
+export function wordsOf(command: string): Word[] | undefined {
   const words: Word[] = [];
   for (let at = 0; ; at++) {
     bare.lastIndex = quoted.lastIndex = at;

@@ -1,6 +1,7 @@
 import { writeSync } from "node:fs";
 import { LineSplitter } from "./agent-process.ts";
 import type { TextCleaner } from "./clean-text.ts";
+import { isRawJSON, parseExactly } from "./hub/exact-json.ts";
 import type { SessionClock } from "./timeline.ts";
 
 /** In bytes of UTF-8. */
@@ -49,7 +50,17 @@ export type RpcId = number | string;
 export type Fields = Readonly<Record<string, unknown>>;
 
 export function isFields(value: unknown): value is Fields {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+  return typeof value === "object" && value !== null && !Array.isArray(value) && !isRawJSON(value);
+}
+
+/** Keeps tool numbers as written. An unreadable request has no fields, so it is cancelled. */
+export function elicitationFields(text: string): Fields {
+  try {
+    const fields = parseExactly(text);
+    return isFields(fields) ? fields : {};
+  } catch {
+    return {};
+  }
 }
 
 /** The message is Codex's own. */
@@ -227,7 +238,7 @@ export class CodexRpc {
       const scrub = this.#options.scrub;
       if (scrub) {
         if (line.includes("\\u")) {
-          line = JSON.stringify(JSON.parse(line), (_, value: unknown) =>
+          line = JSON.stringify(parseExactly(line), (_, value: unknown) =>
             typeof value === "string" ? scrub(value) : value,
           );
         }
@@ -312,8 +323,8 @@ export class CodexRpc {
     if (typeof method === "string") {
       if (id === undefined) this.#options.onNotification(method, message.params);
       else if (valid) {
-        if (!this.#options.onRequest?.(structuredClone(id), method, message.params))
-          this.#refuse(id);
+        const request = method === elicitation ? elicitationFields(line).params : message.params;
+        if (!this.#options.onRequest?.(structuredClone(id), method, request)) this.#refuse(id);
       } else if (incoming) {
         this.#options.drop("a request from Codex without a usable id");
         this.#options.onInvalidRequest?.();

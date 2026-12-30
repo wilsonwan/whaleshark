@@ -19,7 +19,9 @@ import {
 
 type Sink = Pick<AdapterOpenOptions, "report" | "log" | "drop" | "clean">;
 type Group = "text" | "reasoning";
-type ToolCall = { name: string; tool: Tool; plan: AdapterEvent | null };
+/** The input as OpenCode gave it. `live` says that it came with the call, not from the history. */
+export type ShellCall = { input: Fields; live: boolean };
+type ToolCall = { name: string; tool: Tool; plan: AdapterEvent | null; shell?: ShellCall };
 type TextPart = {
   text: string;
   bytes: number;
@@ -134,6 +136,13 @@ export class OpenCodeTurn {
     if (source.messageID === undefined) this.#declined.add(source.id);
     else if (typeof source.messageID === "string" && source.messageID.length <= 1024)
       this.#declined.add(toolKey(source.messageID, source.id));
+  }
+
+  /** The running shell call that a permission names as its source. */
+  shellCall(source?: Fields): ShellCall | undefined {
+    if (typeof source?.id !== "string" || typeof source.messageID !== "string") return;
+    const call = this.#open.get(JSON.stringify([source.messageID, "tool", source.id]));
+    return call && "tool" in call ? call.shell : undefined;
   }
 
   readonly compactions: OpenCodeCompactions;
@@ -343,7 +352,7 @@ export class OpenCodeTurn {
     if (typeof data.executed !== "boolean")
       return this.#sink.drop("an invalid OpenCode tool event");
     if (type === "session.tool.called") {
-      return this.#running(key, this.#call(call.name, fields(data.input)));
+      return this.#running(key, this.#call(call.name, fields(data.input), true));
     }
     this.#result(key, call, type === "session.tool.success", data);
   }
@@ -358,11 +367,12 @@ export class OpenCodeTurn {
     if (success && call.plan) this.#sink.report(call.plan);
   }
 
-  #call(name: string, input: Fields | undefined): ToolCall {
+  #call(name: string, input: Fields | undefined, live = false): ToolCall {
     return {
       name,
       tool: startTool(name, input, this.#sink.clean),
       plan: name === "todowrite" ? todoWritePlan(input) : null,
+      ...(input && (name === "shell" || name === "bash") && { shell: { input, live } }),
     };
   }
 

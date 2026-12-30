@@ -234,6 +234,7 @@ export class CodexMapping {
   }
 
   threadOpened(id: string, model: unknown): void {
+    this.#sink.requests?.clearApprovals();
     this.#thread = id;
     this.#model =
       typeof model === "string" && model !== "" ? ownCopy(this.#sink.clean.cut(model)) : null;
@@ -800,7 +801,7 @@ export class CodexMapping {
     if (end === undefined) {
       return this.#sink.drop("a turn's end from Codex with an unknown status");
     }
-    this.#sink.requests?.complete();
+    this.#sink.requests?.complete(end.outcome === "done");
     if (this.#waitingForReply) {
       this.#pendingEnd ??= end;
       return;

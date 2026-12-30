@@ -4,7 +4,12 @@ type Reviver = (
   value: unknown,
   context?: { source?: string },
 ) => unknown;
-const { rawJSON } = JSON as unknown as { rawJSON: (text: string) => unknown };
+const { rawJSON, isRawJSON } = JSON as unknown as {
+  rawJSON: (text: string) => unknown;
+  isRawJSON: (value: unknown) => boolean;
+};
+
+export { isRawJSON };
 
 const keepNumber: Reviver = (_key, value, context) =>
   typeof value === "number" && context?.source !== undefined && String(value) !== context.source

@@ -320,6 +320,142 @@ describe("how far a yes reaches", () => {
     { id: "deny", label: "Deny", allows: false },
   ]);
 
+  test("a rule stays visible until the final press, which sends only its ID", async () => {
+    const asks = "List the files?";
+    const rule = {
+      id: "allow-session",
+      label: "Allow ls * for this session",
+      allows: true,
+      reach: "session",
+      words: "ls *",
+    } as const;
+    const choices = approvalChoices([rule, reaching[0]!, reaching[3]!]);
+    const reason = "ls * covers ls with any ordinary arguments.";
+    const request = approvalRequest("r1", {
+      asks,
+      reason,
+      subject: { kind: "command", command: "ls -la" },
+      choices,
+    });
+    const { user, source } = start([asking(request)]);
+    const answer = vi.spyOn(source, "answer");
+    await open();
+    const region = card(asks);
+    expect(within(region).getByText("ls -la")).toBeTruthy();
+    expect(within(region).getByText(reason)).toBeTruthy();
+    const line = within(region).getByRole("combobox");
+    expect(line.textContent).toBe("Only this time");
+    await user.click(line);
+    const words = "For the rest of this session: ls *";
+    await user.click(await screen.findByRole("option", { name: words }));
+    expect(line.textContent).toBe(words);
+    expect(answer).not.toHaveBeenCalled();
+    await user.click(within(region).getByRole("button", { name: "Allow for now" }));
+    expect(answer).toHaveBeenCalledExactlyOnceWith("a", "r1", {
+      kind: "approval",
+      choice: "allow-session",
+    });
+    expect(await screen.findByText(/Allow ls \* for this session/)).toBeTruthy();
+    ask(source, asking({ ...request, id: "r2" }));
+    await waitFor(() =>
+      expect(within(card(asks)).getByRole("combobox").textContent).toBe("Only this time"),
+    );
+  });
+
+  test("the full tool input and a wrapping rule are visible together", async () => {
+    const asks = "Create a ticket?";
+    const input = '{"title":"Fix","fields":{"number":"2","assigned":false}}';
+    const words = "create from " + "tickets".repeat(4) + " with these exact inputs";
+    const choices = approvalChoices([
+      { id: "allow-once", label: "Allow once", allows: true, reach: "once" },
+      {
+        id: "allow-session",
+        label: `Allow ${words} for this session`,
+        allows: true,
+        reach: "session",
+        words,
+      },
+      { id: "deny", label: "Deny", allows: false },
+    ]);
+    const { user } = start([
+      asking(
+        approvalRequest("r1", {
+          asks,
+          choices,
+          subject: { kind: "tool", name: "tickets".repeat(4) + ".create", input },
+        }),
+      ),
+    ]);
+    await open();
+    const region = card(asks);
+    const actual = within(region).getByText(input);
+    expect(actual.closest("details:not([open])")).toBeNull();
+    const line = within(region).getByRole("combobox");
+    await user.click(line);
+    const full = "For the rest of this session: " + words;
+    const option = await screen.findByRole("option", { name: full });
+    expect(option.querySelector(".wrap-anywhere")?.textContent).toBe(full);
+    await user.click(option);
+    expect(line.querySelector(".wrap-anywhere")?.textContent).toBe(full);
+    expect(region.contains(actual)).toBe(true);
+  });
+
+  test("a long native rule stays in the picker and selected value outside the scrolling command", async () => {
+    const rule = "Bash(" + "nested/".repeat(20) + "build:*)";
+    const choices = approvalChoices([
+      reaching[0]!,
+      { ...reaching[1]!, words: "The rules shown on this card" },
+      reaching[3]!,
+    ]);
+    const { user, source } = start([
+      asking(
+        approvalRequest("r1", {
+          asks,
+          choices,
+          reason: `Session rules: ${rule}\nBuild the project`,
+          subject: { kind: "command", command: "nested/".repeat(20) + "build" },
+        }),
+      ),
+    ]);
+    const answer = vi.spyOn(source, "answer");
+    await open();
+    const region = card(asks);
+    const line = within(region).getByRole("combobox");
+    expect(line.closest("[data-card-body]")).toBeNull();
+    await user.click(line);
+    const full = "For the rest of this session: " + rule;
+    const option = await screen.findByRole("option", { name: full });
+    expect(option.querySelector(".wrap-anywhere")?.textContent).toBe(full);
+    await user.click(option);
+    expect(line.querySelector(".wrap-anywhere")?.textContent).toBe(full);
+    expect(answer).not.toHaveBeenCalled();
+    await user.click(within(region).getByRole("button", { name: "Allow for now" }));
+    expect(answer).toHaveBeenCalledExactlyOnceWith("a", "r1", {
+      kind: "approval",
+      choice: "session",
+    });
+  });
+
+  test("older labels keep the short default and a duration alone is never repeated", async () => {
+    const choices = approvalChoices([
+      { id: "old", label: "Allow once", allows: true },
+      { id: "old-session", label: "Allow for this session", allows: true },
+      { id: "no", label: "Deny", allows: false },
+    ]);
+    const { user, source } = start([asking(approvalRequest("r1", { asks, choices }))]);
+    const answer = vi.spyOn(source, "answer");
+    await open();
+    const line = within(card(asks)).getByRole("combobox");
+    expect(line.textContent).toBe("Only this time");
+    await user.click(line);
+    await user.click(await screen.findByRole("option", { name: "For the rest of this session" }));
+    await user.click(within(card(asks)).getByRole("button", { name: "Allow for now" }));
+    expect(answer).toHaveBeenCalledExactlyOnceWith("a", "r1", {
+      kind: "approval",
+      choice: "old-session",
+    });
+  });
+
   test("asks in the words of the server, lists only what the agent offers, and the button says what was picked", async () => {
     const { user, source } = start([asking(approvalRequest("r1", { asks, choices: reaching }))]);
     const answer = vi.spyOn(source, "answer");

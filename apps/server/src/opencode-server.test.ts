@@ -115,6 +115,7 @@ async function ask(client: ProtocolClient, session: string, text: string, count 
 }
 
 const allow: Answer = { kind: "approval", choice: "once" };
+const remember: Answer = { kind: "approval", choice: "allow-session" };
 const deny: Answer = { kind: "approval", choice: "reject" };
 const dismiss: Answer = { kind: "question", answers: null };
 
@@ -257,6 +258,7 @@ describe("on one server", () => {
       kind: "approval",
       title: "shell",
       asks: "Run this command?",
+      more: "This may show only a part of the command",
       reason: null,
       subject: { kind: "command", command: "echo test" },
       choices: [
@@ -310,6 +312,91 @@ describe("on one server", () => {
         ],
       },
     });
+  });
+
+  test("another client in this session can repeat ls, but a new session and a mode change ask again", async () => {
+    const { client, session } = await conversation("ask");
+    const [first] = await ask(client, session, "ask-shell ls -la");
+    expect(first.details).toMatchObject({
+      choices: [{ id: "once" }, { id: "allow-session", words: "ls *" }, { id: "reject" }],
+    });
+    await answer(client, session, first.request, remember);
+    await waitForState(client, session, "done");
+    const other = await connect();
+    expect(await turn(other, session, "ask-shell ls src")).toBe("done");
+    expect(replies(session)).toEqual([
+      { id: "per_test", reply: "once" },
+      { id: "per_test", reply: "once" },
+    ]);
+    const items = known(await timeline(other, session));
+    expect(items.filter((item) => item.kind === "request")).toMatchObject([
+      { outcome: "answered", choice: { label: "Allow ls * for this session" } },
+    ]);
+    const item = items.findLast((entry) => entry.kind === "user")!.id;
+    const { session: copy } = await other.client.call("sessions.copy", { session, item });
+    const fresh = await conversation("ask");
+    for (const id of [copy, fresh.session]) {
+      const [separate] = await ask(other, id, "ask-shell ls src");
+      const from = other.events.length;
+      await answer(other, id, separate.request, deny);
+      await waitForState(other, id, "done", from);
+    }
+    await other.client.call("sessions.setMode", { session, mode: "accept-edits" });
+    const [again] = await ask(other, session, "ask-shell ls src");
+    const from = other.events.length;
+    await answer(other, session, again.request, deny);
+    await waitForState(other, session, "done", from);
+  });
+
+  test("refusals, other executables, compound commands and other package scripts still need an answer", async () => {
+    const { client, session } = await conversation("ask");
+    async function decide(command: string, choice: Answer) {
+      const [request] = await ask(client, session, "ask-shell " + command);
+      const from = client.events.length;
+      await answer(client, session, request.request, choice);
+      await waitForState(client, session, "done", from);
+    }
+    await decide("ls -la", deny);
+    await decide("ls src", remember);
+    for (const command of [
+      "PATH=./evil; ls",
+      "export PATH=$PWD/evil:$PATH; ls",
+      "cd pkg && ls",
+      '{"command":"ls","workdir":"pkg"}',
+    ])
+      await decide(command, deny);
+    await decide("ls; touch x", deny);
+    await decide("ls && touch x", deny);
+    await decide("lsother src", deny);
+    await decide("npm test", remember);
+    expect(await turn(client, session, "ask-shell npm test")).toBe("done");
+    await decide("cd pkg && npm test", deny);
+    await decide('{"command":"npm test","workdir":"pkg"}', deny);
+    await decide("npm test -- extra", deny);
+    await decide("npm run build", deny);
+    expect(replies(session).map(({ reply }) => reply)).toEqual([
+      "reject",
+      "once",
+      ...Array.from({ length: 7 }, () => "reject"),
+      "once",
+      "once",
+      ...Array.from({ length: 4 }, () => "reject"),
+    ]);
+  });
+
+  test("a new project denial still takes effect after a session approval", async () => {
+    const { client, session } = await conversation("ask");
+    const [first] = await ask(client, session, "ask-shell ls -la");
+    await answer(client, session, first.request, remember);
+    await waitForState(client, session, "done");
+    const path = join(folder, "opencode.json");
+    const permissions = [{ action: "shell", resource: "ls private", effect: "deny" }];
+    onTestFinished(() => rmSync(path, { force: true }));
+    writeFileSync(path, JSON.stringify({ permissions }));
+    expect(await turn(client, session, "ask-shell ls private")).toBe("done");
+    expect((await timeline(client, session)).at(-1)).toMatchObject({ text: "Denied" });
+    expect(replies(session)).toEqual([{ id: "per_test", reply: "once" }]);
+    expect(readFileSync(path, "utf8")).toBe(JSON.stringify({ permissions }));
   });
 
   test("a live switch leaves the current request open and changes the next action", async () => {

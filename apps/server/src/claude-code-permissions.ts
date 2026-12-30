@@ -7,6 +7,7 @@ import type {
   SettingSource,
 } from "@anthropic-ai/claude-agent-sdk";
 import {
+  maxChoiceLabelLength,
   maxOptionDescriptionLength,
   maxOptions,
   maxQuestionHeaderLength,
@@ -15,6 +16,8 @@ import {
   maxRequestReasonLength,
   maxRequestTitleLength,
   maxToolNameLength,
+  sessionRulesOnCard,
+  sessionRulesPrefix,
   type Answer,
   type DiffLine,
   type FileChange,
@@ -25,6 +28,7 @@ import {
 import type { ModeSwitch } from "./adapter.ts";
 import { maxContentBytes } from "./item-size.ts";
 import { fitsText, type TextCleaner } from "./clean-text.ts";
+import { unchanged } from "./session-approval.ts";
 
 export type Approval = Extract<RequestDetails, { kind: "approval" }>;
 export type Questions = Extract<RequestDetails, { kind: "question" }>;
@@ -174,17 +178,18 @@ export function describeCall(
     }
     return describeQuestions(fields, questions, clean);
   }
-  const suggestions = offeredSuggestions(options);
+  const session = sessionRules(options, clean);
   const name = toolName === "" ? unnamedTool : toolName;
   const choices: Approval["choices"] = [
     { id: allowOnceId, label: allowOnceLabel, allows: true, reach: "once" },
   ];
-  if (suggestions !== undefined) {
+  if (session) {
     choices.push({
       id: allowSessionId,
       label: allowSessionLabel,
       allows: true,
       reach: "session",
+      words: session.words,
     });
   }
   choices.push({ id: denyId, label: denyLabel, allows: false });
@@ -194,7 +199,7 @@ export function describeCall(
       filled(options.title) ? options.title : (titles.get(name) ?? defaultTitle),
       maxRequestTitleLength,
     ),
-    reason: reasonOf(options, clean),
+    reason: session?.reason ?? reasonOf(options, clean),
     subject: subjectOf(name, fields, files, clean),
     choices,
   };
@@ -214,7 +219,7 @@ export function describeCall(
   return {
     ...(replacesFile && { replacesFile: true as const }),
     details: fitted,
-    call: { kind: "approval", input: fields, suggestions },
+    call: { kind: "approval", input: fields, suggestions: session?.suggestions },
     ...(fields.dangerouslyDisableSandbox === true && { more: "Runs outside the sandbox" }),
   };
 }
@@ -232,6 +237,56 @@ function offeredSuggestions(options: CallOptions): PermissionUpdate[] | undefine
     (update) => isObject(update) && handedBackTypes.has(String(update.type)),
   );
   return kept.length === 0 ? undefined : kept.slice(0, maxSuggestions);
+}
+
+function rulePart(value: unknown, clean: TextCleaner) {
+  if (!filled(value) || /\p{Cc}/u.test(value) || !unchanged(value, clean)) return;
+  return /[\s(),·"\\]/u.test(value) ? JSON.stringify(value) : value;
+}
+
+function sessionRules(options: CallOptions, clean: TextCleaner) {
+  const suggestions = offeredSuggestions(options);
+  if (!suggestions) return;
+  const parts: string[] = [];
+  for (const update of suggestions) {
+    if (update.type === "setMode") return;
+    if (update.type === "addDirectories" || update.type === "removeDirectories") {
+      const verb = update.type === "addDirectories" ? "Add" : "Remove";
+      if (!Array.isArray(update.directories) || !update.directories.length) return;
+      for (const folder of update.directories) {
+        const path = rulePart(folder, clean);
+        if (!path) return;
+        parts.push(`${verb} folder ${path}`);
+      }
+      continue;
+    }
+    if (!Array.isArray(update.rules) || !update.rules.length) return;
+    const names: string[] = [];
+    for (const rule of update.rules) {
+      const name = rulePart(rule?.toolName, clean);
+      if (!name) return;
+      if (rule.ruleContent === undefined) names.push(name);
+      else {
+        const content = rulePart(rule.ruleContent, clean);
+        if (!content) return;
+        names.push(`${name}(${content})`);
+      }
+    }
+    const rules = names.join(", ");
+    if (update.type === "addRules" && update.behavior === "allow") parts.push(rules);
+    else if (update.type === "replaceRules")
+      parts.push(`Replace ${update.behavior} rules with ${rules}`);
+    else
+      parts.push(
+        `${update.type === "addRules" ? "Add" : "Remove"} ${update.behavior} rules for ${rules}`,
+      );
+  }
+  const words = parts.join(" · ");
+  if (/\p{Cc}/u.test(words) || !unchanged(words, clean)) return;
+  if (fitsText(words, maxChoiceLabelLength)) return { suggestions, words };
+  const reason = [sessionRulesPrefix + words, reasonOf(options, clean)].filter(Boolean).join("\n");
+  if (fitsText(reason, maxRequestReasonLength))
+    return { suggestions, words: sessionRulesOnCard, reason };
 }
 
 function reasonOf(options: CallOptions, clean: TextCleaner): string | null {

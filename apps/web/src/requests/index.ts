@@ -33,6 +33,7 @@ export { settleTime } from "./settle";
 export { ChoiceRows, choiceWords, markChoice, TakenChoices } from "./ChoiceRows";
 export {
   allowedOf,
+  allowedForSession,
   endedTogetherWords,
   closedTogether,
   filesNamed,

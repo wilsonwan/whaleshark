@@ -24,6 +24,7 @@ import {
   type PermissionMode,
 } from "@whaleshark/protocol";
 import { maxTurnRequests, OpenCodeRequests } from "./opencode-requests.ts";
+import { SessionApprovals } from "./session-approval.ts";
 import { OpenCodeMcp, toolActions } from "./opencode-mcp.ts";
 import { onlyToolsRules, permissions, type Rule } from "./opencode-permissions.ts";
 import { onlyToolsProblem } from "./opencode-only-tools.ts";
@@ -294,6 +295,7 @@ export class OpenCodeSession {
   #closed = false;
   #late = 0;
   #replyEvents = new Map<string, number>();
+  readonly #approvals = new SessionApprovals();
   #mode: PermissionMode;
   #loweredRules?: Rule[];
   #released?: Promise<void>;
@@ -423,6 +425,7 @@ export class OpenCodeSession {
       if (this.closed) return { outcome: "failed", text: lostTouch };
       const stopped = this.#id !== undefined && (await this.#replaceAll(this.#id, mode));
       if (this.closed) return { outcome: "failed", text: lostTouch };
+      if (mode !== this.#mode) this.#approvals.clear();
       this.#mode = mode;
       return { outcome: "switched", ...(stopped && { notice: childrenStopped }) };
     } catch (error) {
@@ -741,6 +744,9 @@ export class OpenCodeSession {
     }
     if (this.#failure && !turn.stopping)
       event = { type: "turn-ended", outcome: "failed", error: this.#failure };
+    this.#released = this.#released?.then(() =>
+      this.#approvals.finish(event.outcome === "done" && !turn.stopping && !this.closed),
+    );
     this.#turn = undefined;
     if (this.#settled) void this.#released?.then(this.#settled);
     this.#server.http.report(event);
@@ -779,8 +785,17 @@ export class OpenCodeSession {
         text === undefined,
       ),
     };
-    turn.requests = new OpenCodeRequests(this.#open, this.#server.http, turn.mapping, (error) =>
-      this.#fail(error, turn),
+    turn.requests = new OpenCodeRequests(
+      this.#open,
+      this.#server.http,
+      turn.mapping,
+      (error) => this.#fail(error, turn),
+      () =>
+        !this.#open.onlyTools &&
+        !this.#switching &&
+        (this.#mode === "ask" || this.#mode === "accept-edits")
+          ? this.#approvals
+          : undefined,
     );
     this.#turn = turn;
     try {
@@ -1357,6 +1372,7 @@ export class OpenCodeSession {
   }
 
   exited(exit: ProcessExit): void {
+    this.#approvals.clear();
     this.#mcp.close();
     this.#models.updated();
     this.#closed = true;
@@ -1386,6 +1402,7 @@ export class OpenCodeSession {
   }
 
   async #close(): Promise<void> {
+    this.#approvals.clear();
     this.#mcp.close();
     if (this.#turn && !this.#closed && !this.#turn.stopping) {
       const waiting = this.#waitSettled();

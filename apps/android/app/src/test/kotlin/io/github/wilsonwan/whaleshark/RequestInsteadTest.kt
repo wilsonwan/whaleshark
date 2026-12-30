@@ -84,6 +84,80 @@ class RequestInsteadTest : ConversationFixture() {
     }
 
     @Test
+    fun aSessionRuleAndTheExactToolInputAreVisibleBeforeSendingOnlyTheChoice() = runTest {
+        val input = """{"title":"Fix","fields":{"number":"2","assigned":false}}"""
+        val words = "create from tickets with these exact inputs"
+        val scope = "For the rest of this session: $words"
+        val machine = ask {
+            put("title", "Use create from tickets?")
+            put("asks", "Use this tool?")
+            putJsonObject("subject") {
+                put("kind", "tool")
+                put("name", "tickets.create")
+                put("input", input)
+            }
+            putJsonArray("choices") {
+                addJsonObject {
+                    put("id", "allow-session")
+                    put("label", "Allow $words for this session")
+                    put("allows", true)
+                    put("reach", "session")
+                    put("words", words)
+                }
+                addJsonObject {
+                    put("id", "allow-once")
+                    put("label", "Allow once")
+                    put("allows", true)
+                    put("reach", "once")
+                }
+                addJsonObject {
+                    put("id", "deny")
+                    put("label", "Deny")
+                    put("allows", false)
+                }
+            }
+        }
+        text(input).assertExists()
+        tag("reach").assert(hasStateDescription("Only this time")).performClick()
+        settle()
+        tag("reach-1").assertTextContains(scope).performClick()
+        settle()
+        tag("reach").assert(hasStateDescription(scope))
+        text(input).assertExists()
+        assertTrue(machine.answers().isEmpty())
+        tag("choice-0").assertTextContains("Allow for now").performClick()
+        settle()
+        assertEquals(
+            buildJsonObject {
+                put("kind", "approval")
+                put("choice", "allow-session")
+            },
+            machine.answers().single(),
+        )
+    }
+
+    @Test
+    fun aLongNativeRuleStaysInThePickerAndTheSelection() = runTest {
+        val rule = "Bash(" + "nested/".repeat(20) + "build:*)"
+        val scope = "For the rest of this session: $rule"
+        val choices = example(371).getValue("details").jsonObject.getValue("choices").jsonArray
+        val machine = ask {
+            put("reason", "Session rules: $rule\nBuild the project")
+            putJsonArray("choices") {
+                add(choices.first())
+                add(choices[2].jsonObject.changed { put("words", "The rules shown on this card") })
+                add(choices.last())
+            }
+        }
+        tag("reach").assert(hasStateDescription("Only this time")).performClick()
+        settle()
+        tag("reach-1").assertTextContains(scope).performClick()
+        settle()
+        tag("reach").assert(hasStateDescription(scope))
+        assertTrue(machine.answers().isEmpty())
+    }
+
+    @Test
     fun wordsTurnTheButtonsIntoSendAndRefuse() = runTest {
         val machine = ask()
         tag("instead").performTextInput("  ")

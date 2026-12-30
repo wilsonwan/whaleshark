@@ -314,7 +314,13 @@ describe("the choices", () => {
     const { choices } = approval(describe1("Bash", {}, { suggestions: [rule] }));
     expect(choices).toEqual([
       { id: "allow-once", label: "Allow once", allows: true, reach: "once" },
-      { id: "allow-session", label: "Allow for this session", allows: true, reach: "session" },
+      {
+        id: "allow-session",
+        label: "Allow for this session",
+        allows: true,
+        reach: "session",
+        words: "Bash(echo:*)",
+      },
       { id: "deny", label: "Deny", allows: false },
     ]);
   });
@@ -352,7 +358,14 @@ describe("an answer to an approval", () => {
       destination: "projectSettings",
     };
     const suggestions = [mode, { ...rule }, unknownUpdate, directories];
-    const { call } = describe1("Bash", input, { suggestions });
+    const { call, details } = describe1("Bash", input, { suggestions });
+    expect(details).toMatchObject({
+      choices: [
+        { id: allowOnceId },
+        { words: "Bash(echo:*) · Add folder /tmp/more" },
+        { id: denyId },
+      ],
+    });
     const { result, refused } = resultOf(call, { kind: "approval", choice: allowSessionId });
     expect(result).toEqual({
       behavior: "allow",
@@ -365,6 +378,45 @@ describe("an answer to an approval", () => {
     expect(refused).toBe(false);
     expect(JSON.stringify(result)).not.toMatch(/userSettings|projectSettings|localSettings/);
     expect(suggestions[1]?.destination).toBe("localSettings");
+  });
+
+  test("a long native rule stays whole on the card and keeps its session destination", () => {
+    const ruleContent = "src/" + "nested/".repeat(20) + "*";
+    const suggestion = { ...rule, rules: [{ toolName: "Read", ruleContent }] };
+    const described = describe1("Read", { file_path: "src/a" }, { suggestions: [suggestion] });
+    const { choices, reason } = approval(described);
+    expect(choices[1]).toMatchObject({ id: allowSessionId, words: "The rules shown on this card" });
+    expect(reason).toContain(`Read(${ruleContent})`);
+    expect(
+      resultOf(described.call, { kind: "approval", choice: allowSessionId }).result,
+    ).toMatchObject({ updatedPermissions: [{ ...suggestion, destination: "session" }] });
+  });
+
+  test("punctuation in a native rule cannot turn it into several rules on the card", () => {
+    const shown = (...contents: string[]) => {
+      const rules = contents.map((ruleContent) => ({ toolName: "Read", ruleContent }));
+      const described = describe1(
+        "Read",
+        { file_path: "a" },
+        { suggestions: [{ ...rule, rules }] },
+      );
+      const answer = resultOf(described.call, { kind: "approval", choice: allowSessionId });
+      expect(answer.result).toMatchObject({ updatedPermissions: [{ rules }] });
+      return approval(described).choices[1]?.words;
+    };
+    expect(shown("a", "b")).toBe("Read(a), Read(b)");
+    expect(shown("a), Read(b")).toBe('Read("a), Read(b")');
+    expect(shown("a) · Read(b")).toBe('Read("a) · Read(b")');
+    expect(shown('"a), Read(b"')).not.toBe(shown("a), Read(b"));
+  });
+
+  test("native tool names and folder paths cannot stand for other updates", () => {
+    const suggestions: PermissionUpdate[] = [
+      { ...rule, rules: [{ toolName: "Read(a)" }] },
+      { type: "addDirectories", directories: ["src · Add folder test"], destination: "session" },
+    ];
+    const { choices } = approval(describe1("Read", {}, { suggestions }));
+    expect(choices[1]?.words).toBe('"Read(a)" · Add folder "src · Add folder test"');
   });
 
   test("deny, or an answer that does not fit the call, denies with the message and refuses the call, and never throws", () => {
