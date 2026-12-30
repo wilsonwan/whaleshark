@@ -14,7 +14,7 @@ import { machineOf } from "../composer/drafts";
 import type { Excerpt } from "../composer";
 import { connectionSummary, UpdateAfter } from "../connection";
 import { plainText } from "../git/paths";
-import { beginCommandPage, useOpenAddress } from "../browser";
+import { beginCommandPage, useDiscovery, useOpenAddress } from "../browser";
 import { currentView, useHistory } from "../history";
 import {
   connectionId,
@@ -87,7 +87,9 @@ function SessionTerminals({
   const list = useMemo(() => terminalList(raw, context.selection(id)), [context, id, raw]);
   useSyncExternalStore(list.subscribe, list.snapshot);
   const archived = session.archivedAt !== null;
-  const canOpenPages = !!useOpenAddress(session) && hasFeature(status, commandPagesFeature);
+  const discovery = useDiscovery();
+  const canOpenPages =
+    !!useOpenAddress(session) && discovery.enabled && hasFeature(status, commandPagesFeature);
   const saved = useSourceState()?.projects.find(({ id }) => id === session.project)?.commands;
   useLayoutEffect(() => {
     context.selection(id).started = (command, terminal) => {

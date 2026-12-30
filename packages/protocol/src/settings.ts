@@ -92,6 +92,7 @@ export type SettingsValues = {
   worktreeIdleDays?: number;
   priceOverrides?: PriceRow[];
   allowPortForwardStreams?: boolean;
+  discoverSessionPorts?: boolean;
   updateAgents?: boolean;
   agentSettingsAccess?: z.output<typeof agentSettingsAccessSchema>;
   agentAnswerScope?: z.output<typeof agentAnswerScopeSchema>;
@@ -172,6 +173,7 @@ export const settingsUpdateParamsSchema = z
     worktreeSweep: z.boolean().optional(),
     worktreeIdleDays: z.int().min(1).max(365).optional(),
     allowPortForwardStreams: z.boolean().optional(),
+    discoverSessionPorts: z.boolean().optional(),
     updateAgents: z.boolean().optional(),
     agentSettingsAccess: agentSettingsAccessSchema.optional(),
     agentAnswerScope: agentAnswerScopeSchema.optional(),
@@ -219,6 +221,7 @@ export const settingsUpdateParamsSchema = z
       params.displayName !== undefined ||
       params.displayIcon !== undefined ||
       params.allowPortForwardStreams !== undefined ||
+      params.discoverSessionPorts !== undefined ||
       params.updateAgents !== undefined ||
       params.agentSettingsAccess !== undefined ||
       params.agentAnswerScope !== undefined ||

@@ -19,6 +19,8 @@ import {
   type AgentEnvironment,
 } from "./agent-environment.ts";
 import { phoneVariable } from "./attach.ts";
+import { agentVariable } from "./agent-programs.ts";
+import { terminalLaunchVariable, terminalVariable } from "./terminals/host-protocol.ts";
 import { TestClock } from "./test-sessions.ts";
 
 let folder: string;
@@ -125,7 +127,13 @@ describe("readLoginShellEnvironment", () => {
   });
 
   test("the variables Claude Code sets and the id of a phone are gone", async () => {
-    const names = [...inheritedAgentVariables, phoneVariable];
+    const names = [
+      ...inheritedAgentVariables,
+      phoneVariable,
+      agentVariable,
+      terminalVariable,
+      terminalLaunchVariable,
+    ];
     const set = Object.fromEntries(names.map((name) => [name, "1"]));
     const environment = await readWith(shell(runShell), { ...set, KEPT: "yes" });
     for (const name of names) expect(environment).not.toHaveProperty(name);

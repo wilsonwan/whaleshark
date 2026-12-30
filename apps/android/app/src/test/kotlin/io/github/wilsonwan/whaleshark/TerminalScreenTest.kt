@@ -8,6 +8,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_PORTS
+import io.github.wilsonwan.whaleshark.protocol.SESSION_SERVERS
 import io.github.wilsonwan.whaleshark.protocol.TerminalSize
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedTerminals
@@ -152,6 +153,46 @@ class TerminalScreenTest : ShellFixture() {
         settle()
         assertTrue(drawing.closed)
         assertEquals(emptyMap<String, Long>(), terminals.attached)
+    }
+
+    @Test
+    fun activityReturnsToTheChosenRunningCommandAndFollowsItBackToThePrompt() = runTest {
+        fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.features += listOf(SESSION_SERVERS, SESSION_PORTS, PORT_STREAMS)
+        terminals = fake.terminals
+        terminals.offer()
+        terminals.add("a", "Terminal 1", title = "Shell")
+        terminals.add("b", "Terminal 2", foreground = "runner")
+        fake.answers("ports.list") { buildJsonObject { putJsonArray("ports") {} } }
+        openList(fake)
+        tap("session-s1")
+        loaded("show-background")
+        tap("show-background")
+        settle()
+        tag("background-terminal-a").assertTextContains("Ready · Shell")
+        tag("background-terminal-b").assertTextContains("Running · runner")
+        tap("background-terminal-b")
+        settle()
+        tag("terminal-b").assertIsSelected()
+        tag("terminal-place").assertTextContains("Running · runner", substring = true)
+        assertEquals(setOf("b"), terminals.attached.keys)
+        tap("back")
+        settle()
+        tap("show-background")
+        settle()
+        tap("background-terminal-b")
+        settle()
+        tag("terminal-place").assertTextContains("Running · runner", substring = true)
+        terminals.foreground("b", null)
+        settle()
+        tag("terminal-place").assertTextContains("Ready", substring = true)
+        tag("key-Tab").assertIsEnabled()
+        terminals.exited("b", 0)
+        settle()
+        tag("terminal-place").assertTextContains("Ended", substring = true)
+        assertTrue(fake.params("terminals.create").isEmpty())
+        assertTrue(fake.params("terminals.close").isEmpty())
     }
 
     private fun TestScope.showKeyboard(statusBar: Int = 0) {
@@ -847,6 +888,7 @@ class TerminalScreenTest : ShellFixture() {
     @Test
     fun theLineWaitsForThePageAndOpensItInTheBrowser() = runTest {
         enterWithPage()
+        tag("terminal-place").assertTextContains("Running · make dev", substring = true)
         compose.onNodeWithText("Waiting for localhost:5173.").assertIsDisplayed()
         assertEquals(1, looks)
         ports = listOf(3000)
@@ -878,6 +920,19 @@ class TerminalScreenTest : ShellFixture() {
         settle()
         tag("terminal-page").assertDoesNotExist()
         compose.onNodeWithText("Process exited with code 3").assertExists()
+    }
+
+    @Test
+    fun turningDiscoveryOffStopsTheSavedPageLookupWithoutEndingTheCommand() = runTest {
+        enterWithPage(features = pageFeatures + SESSION_SERVERS)
+        assertEquals(1, looks)
+        fake.change(FakeMachine.settings("discoverSessionPorts" to JsonPrimitive(false)))
+        settle()
+        tag("terminal-page").assertDoesNotExist()
+        tag("terminal-place").assertTextContains("Running · make dev", substring = true)
+        after(10)
+        assertEquals(1, looks)
+        assertTrue(fake.params("terminals.close").isEmpty())
     }
 
     @Test

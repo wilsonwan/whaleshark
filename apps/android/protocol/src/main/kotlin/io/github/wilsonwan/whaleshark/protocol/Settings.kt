@@ -149,6 +149,7 @@ data class SettingsChange(
     val updateAgents: Boolean? = null,
     val worktreeIdleDays: Int? = null,
     val allowPortForwardStreams: Boolean? = null,
+    val discoverSessionPorts: Boolean? = null,
     /** Replaces every agent's preferences. */
     val agentPreferences: Map<String, AgentPreference>? = null,
     /** Replaces every agent's list. Only for a server that gives one. */
@@ -221,6 +222,7 @@ data class SettingsChange(
         updateAgents?.let { put("updateAgents", it) }
         worktreeIdleDays?.let { put("worktreeIdleDays", it) }
         allowPortForwardStreams?.let { put("allowPortForwardStreams", it) }
+        discoverSessionPorts?.let { put("discoverSessionPorts", it) }
         agentPreferences?.let { put("agentPreferences", agentPreferencesJson(it)) }
         quickReplies?.let { put("quickReplies", switchesJson(it)) }
         usageSources?.let { put("usageSources", switchesJson(it)) }

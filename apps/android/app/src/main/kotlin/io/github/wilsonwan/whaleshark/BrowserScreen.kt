@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -59,6 +60,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.connection.PageOrigin
 import io.github.wilsonwan.whaleshark.connection.PageProblem
+import io.github.wilsonwan.whaleshark.protocol.SESSION_SERVERS
 import io.github.wilsonwan.whaleshark.protocol.hideKeys
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
@@ -411,6 +413,27 @@ private fun ColumnScope.Start(
     val failure = browser.portsFailure
     when {
         connection == null -> Stopped("Not connected to $name.")
+        SESSION_SERVERS in connection.features ->
+            LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+                if (browser.tooOld(connection))
+                    item {
+                        Caption("Update the server to open pages on the phone.", Modifier.rowRoom())
+                    }
+                else if (!browser.allowed)
+                    item {
+                        Column(Modifier.rowRoom().padding(vertical = 8.dp)) {
+                            Caption("Port forwarding is off on $name.")
+                            Action(
+                                "Allow port forwarding",
+                                "browser-allow",
+                                enabled = !sessions.serverSettings.saving,
+                                onClick = browser::allow,
+                            )
+                            sessions.serverSettings.failure?.let { MessageLine(it.marked()) }
+                        }
+                    }
+                serverRows(browser.servers, "browser-port-") { port -> browser.go("$port") }
+            }
         browser.tooOld(connection) ->
             NeedsNewerServer(
                 LineIcons.globe,

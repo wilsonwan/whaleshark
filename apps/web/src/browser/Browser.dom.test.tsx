@@ -1531,6 +1531,33 @@ test("marking a phone preview keeps its shape and ends when the page rotates", a
   expect(button("Focus browser").disabled).toBe(false);
 });
 
+test.each(["cancel", "timeout"])(
+  "a late directory reply cannot create a forward after %s",
+  async (end) => {
+    const directory = deferred<Snapshot>();
+    const off = vi.fn();
+    const browser = {
+      act: vi.fn(async () => row.id),
+      list: () => directory.promise,
+      onChange: () => off,
+    };
+    const controller = new AbortController();
+    const loading = forwardAddress(
+      browser,
+      target,
+      1,
+      new URL("http://localhost"),
+      controller.signal,
+    );
+    if (end === "cancel") controller.abort();
+    else await vi.advanceTimersByTimeAsync(30_000);
+    directory.resolve(snapshot);
+    expect(await loading).toBeUndefined();
+    expect(browser.act).not.toHaveBeenCalled();
+    expect(off).toHaveBeenCalledOnce();
+  },
+);
+
 test("a terminal address waits for its session's forward and keeps the rest of the URL", async () => {
   const off = vi.fn();
   let change = () => {};
@@ -1542,14 +1569,16 @@ test("a terminal address waits for its session's forward and keeps the rest of t
       return off;
     },
   };
-  browser.list.mockResolvedValueOnce({
+  const starting: Snapshot = {
     ...snapshot,
     rows: [{ ...row, state: "starting", local: null, generation: null }],
-  });
+  };
+  browser.list.mockResolvedValueOnce({ ...snapshot, rows: [] }).mockResolvedValueOnce(starting);
   const url = new URL("http://127.0.0.1/cart?a=1#top");
   const controller = new AbortController();
   const loading = forwardAddress(browser, target, 1, url, controller.signal);
-  await waitFor(() => expect(browser.list).toHaveBeenCalledWith(target));
+  await waitFor(() => expect(browser.list).toHaveBeenCalledTimes(2));
+  expect(browser.list).toHaveBeenCalledWith(target);
   expect(browser.act).toHaveBeenCalledWith(target, {
     action: "create",
     remote: 80,
@@ -1561,12 +1590,10 @@ test("a terminal address waits for its session's forward and keeps the rest of t
   expect(off).toHaveBeenCalledOnce();
   browser.list.mockResolvedValueOnce({ ...snapshot, connection: 2 });
   expect(await forwardAddress(browser, target, 1, url, controller.signal)).toBeUndefined();
-  browser.list.mockResolvedValueOnce({
-    ...snapshot,
-    rows: [{ ...row, state: "starting", local: null, generation: null }],
-  });
+  expect(browser.act).toHaveBeenCalledOnce();
+  browser.list.mockClear().mockResolvedValueOnce(snapshot).mockResolvedValueOnce(starting);
   const pending = forwardAddress(browser, target, 1, url, controller.signal);
-  await waitFor(() => expect(browser.list).toHaveBeenCalledTimes(4));
+  await waitFor(() => expect(browser.list).toHaveBeenCalledTimes(2));
   controller.abort();
   expect(await pending).toBeUndefined();
   expect(off).toHaveBeenCalledTimes(3);

@@ -674,8 +674,40 @@ or an address on the session’s computer such as `localhost:5173/admin`. Leave 
   **Open page** shows it in the session’s **Browser**, and **Back** returns to the terminal. The phone
   cannot show pages with `https`, but it keeps such an address when you edit something else.
 
-Whaleshark waits for a program that works in the session’s folder. It cannot see a server
-elsewhere, such as one in a container. For that, press **Open anyway** once the server is up.
+Whaleshark waits for a server it can find in the session. For a page it cannot find, such as one
+in a container, press **Open anyway** once the server is up.
+
+## Find a running page or terminal
+
+Open the activity list above the message box on the desktop or phone. Choose a terminal by name
+to return to it. **Ready** means the shell is open, **Running** shows a command at work and
+**Ended** means the terminal has finished. On Linux the list follows the program in front of the
+shell. The phone also shows this below the terminal title. On the desktop a small terminal symbol
+on the session row lights up while a command runs.
+
+**Servers** shows addresses such as `localhost:4321`. The same choices appear in an empty
+**Browser**. Press the address to open the page. The list refreshes while it is open, even after
+the agent finishes its reply. The line below each address names the terminal or the agent and
+the program when known. **In the session folder** means a program works there but Whaleshark
+cannot tell who started it. You can open its page.
+
+On the desktop, choosing a terminal or page from a project chat or thread opens it in that
+session. **Back** returns to the project.
+
+To stop a server, point at its row or use Tab to reach the red square on the desktop. On the
+phone, tap **Stop** beside the address. One press asks the program to quit. Its other pages may
+disappear too. The terminal stays open with its output. If the program stays running, you can
+try again. Only a server that Whaleshark can identify and you can control has this button.
+If a program replaced the shell with `exec`, you can open its page, but stopping it would end
+the terminal, so there is no Stop button. An agent command has its own Stop button.
+
+In the computer’s settings, **Find local servers** looks for programs serving pages on that
+computer. Turn it off to clear the list and stop looking. Programs and open pages keep running,
+and you can still type an address. **Allow port forwarding** controls opening a page through the
+connection. Turn forwarding off and you can still find and stop servers.
+
+Finding and stopping servers requires a Linux host. On native macOS and Windows, enter the
+address yourself. An older server can still list ports and offer its usual agent command controls.
 
 ## Open a link in the terminal
 
@@ -726,8 +758,8 @@ press Escape to go back to the page.
 When the agent builds a web page, you can look at it on the phone while its program runs on the
 computer.
 
-1. In the menu of the session, choose **Browser**. It lists the ports of the programs that the session
-   started. Press one, or type an address such as `localhost:5173`.
+1. In the menu of the session, choose **Browser**. Press a listed address, or type one such as
+   `localhost:5173`.
 2. The buttons below the page go back, go forward, load it again and show it as wide as on a desktop.
 3. If something is wrong, press the camera. A picture of the page goes into the message box, and you
    write what to change.

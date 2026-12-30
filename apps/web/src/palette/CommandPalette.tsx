@@ -1,4 +1,4 @@
-import { useDeliveryChoice, useMergeArchive } from "../settings";
+import { useDeliveryChoice, useMergeArchive, useServerDiscovery } from "../settings";
 import {
   useFolderCommands,
   startTerminal,
@@ -404,6 +404,7 @@ export function CommandPalette() {
   const { platform } = useDesktop();
   const deliveryChoice = useDeliveryChoice();
   const mergeArchive = useMergeArchive();
+  const serverDiscovery = useServerDiscovery();
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [step, setStep] = useState<Step | null>(null);
@@ -660,9 +661,13 @@ export function CommandPalette() {
         .map((name) => automationChoice(state, name))
         .filter((choice) => choiceMatches(choice, text));
       if (named.length) found.push({ value: "Automations", items: choiceItems(named) });
-      const settings = findSettings(text, platform, deliveryChoice, mergeArchive).map(
-        settingChoice,
-      );
+      const settings = findSettings(
+        text,
+        platform,
+        deliveryChoice,
+        mergeArchive,
+        serverDiscovery,
+      ).map(settingChoice);
       if (settings.length) found.push({ value: "Settings", items: choiceItems(settings) });
     }
     const allShown = commandsOnly && !text ? new Set(["Commands"]) : expandedGroups;

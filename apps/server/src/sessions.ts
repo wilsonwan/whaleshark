@@ -451,6 +451,7 @@ export interface SessionsOptions {
    */
   fail: (error: unknown) => void;
   processes: AgentProcessRecorder;
+  agentLaunched?: (session: string, pid: number, mark: string) => void;
   idleCloseMs: number;
   /** How long after a message to a coordinator its agent gets it at the earliest. */
   gatherMs?: number;
@@ -867,7 +868,10 @@ export class Sessions implements ToolSessions {
   #findAdapter(id: string) {
     return this.#options.adapters.find((adapter) => adapter.id === id);
   }
-  readonly #agentProcesses = new Map<number, { session: string; mark: string | undefined }>();
+  readonly #agentProcesses = new Map<
+    number,
+    { session: string; mark: string | undefined; controlPort?: number }
+  >();
   #sessions = new Map<string, Live>();
   #sideForks = new Set<{ agent: string; reference: string; done: Promise<void> }>();
   #heldArchived = new Map<string, Live>();
@@ -1373,13 +1377,23 @@ export class Sessions implements ToolSessions {
     }
   }
 
+  agentControlsPort(port: number) {
+    for (const agent of this.#agentProcesses.values()) if (agent.controlPort === port) return true;
+    return false;
+  }
+
   processesFor(session: string, started?: (pid: number) => void): AgentProcessRecorder {
     const recorder = this.#options.processes;
     return {
       add: (pid, mark) => {
         recorder.add(pid, mark);
         this.#agentProcesses.set(pid, { session, mark });
+        if (mark) this.#options.agentLaunched?.(session, pid, mark);
         started?.(pid);
+      },
+      controlPort: (pid, port) => {
+        const agent = this.#agentProcesses.get(pid);
+        if (agent?.session === session) agent.controlPort = port;
       },
       remove: (pid) => {
         this.#agentProcesses.delete(pid);

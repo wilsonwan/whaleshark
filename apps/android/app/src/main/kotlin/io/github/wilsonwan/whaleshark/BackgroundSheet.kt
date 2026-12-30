@@ -16,6 +16,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
@@ -36,7 +39,8 @@ internal fun BackgroundPill(words: PillWords, modifier: Modifier, open: () -> Un
             .clickable(role = Role.Button, onClick = open)
             .testTag("show-background")
             .semantics(mergeDescendants = true) {
-                contentDescription = "${words.text} in the background, show"
+                contentDescription =
+                    if (words.quiet) words.text else "${words.text} in the background, show"
             },
         contentAlignment = Alignment.Center,
     ) {
@@ -47,15 +51,18 @@ internal fun BackgroundPill(words: PillWords, modifier: Modifier, open: () -> Un
             Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
             Alignment.CenterVertically,
         ) {
-            Box(
-                Modifier.size(7.dp)
-                    .background(
-                        tokens[
-                            if (words.asks) ColorTokens.statusApprBadgeFg
-                            else ColorTokens.statusWorking],
-                        CircleShape,
-                    )
-            )
+            if (words.quiet)
+                Icon(LineIcons.terminal, contentDescription = null, Modifier.size(16.dp))
+            else
+                Box(
+                    Modifier.size(7.dp)
+                        .background(
+                            tokens[
+                                if (words.asks) ColorTokens.statusApprBadgeFg
+                                else ColorTokens.statusWorking],
+                            CircleShape,
+                        )
+                )
             Text(
                 words.text,
                 color = colors.onSurfaceVariant,
@@ -69,6 +76,13 @@ internal fun BackgroundPill(words: PillWords, modifier: Modifier, open: () -> Un
 @Composable
 internal fun BackgroundSheet(shown: BackgroundShown, openSubagent: (Subagent) -> Unit) {
     val rows = shown.rows ?: return
+    val servers = shown.servers
+    val connection = shown.connection
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(servers, connection, lifecycle) {
+        if (servers != null && connection != null)
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { servers.follow(connection) }
+    }
     val now by
         produceState(System.currentTimeMillis()) {
             while (true) {
@@ -88,11 +102,40 @@ internal fun BackgroundSheet(shown: BackgroundShown, openSubagent: (Subagent) ->
             Modifier.weight(1f, fill = false).testTag("background-list"),
             contentPadding = PaddingValues(top = 8.dp, bottom = 20.dp),
         ) {
+            if (servers != null) {
+                if (servers.terminals.isNotEmpty()) item { Group("Terminals") }
+                items(servers.terminals, key = { "terminal-${it.id}" }) { terminal ->
+                    SheetRow(
+                        terminal.name,
+                        "background-terminal-${terminal.id}",
+                        opens { shown.show(terminal) },
+                        plain = true,
+                        detail = terminal.activity,
+                        detailLines = 2,
+                        icon = {
+                            Icon(
+                                LineIcons.terminal,
+                                contentDescription = null,
+                                Modifier.size(20.dp),
+                            )
+                        },
+                    )
+                }
+                servers.terminalFailure?.let { message ->
+                    item { Box(Modifier.rowRoom()) { MessageLine(message) } }
+                }
+                if (rows.isNotEmpty()) item { Group("Agent activity") }
+            }
             items(rows, { it.key }) { row ->
                 BackgroundLine(row, shown, { now }) {
                     shown.close()
                     openSubagent(it)
                 }
+            }
+            if (servers != null) {
+                if (servers.enabled && !servers.canOpen && !servers.ports.isNullOrEmpty())
+                    item { Caption("Port forwarding is off.", Modifier.rowRoom()) }
+                serverRows(servers, "port-", shown::openPort)
             }
         }
     }

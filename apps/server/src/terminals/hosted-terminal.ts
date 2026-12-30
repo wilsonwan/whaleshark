@@ -1,4 +1,5 @@
 import { bestEffort } from "../best-effort.ts";
+import { realpathSync } from "node:fs";
 import { constants } from "node:os";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import headless from "@xterm/headless";
@@ -6,6 +7,7 @@ import { spawn, type IPty } from "node-pty";
 import { maxTerminalFrameBytes, maxTerminalSnapshotBytes } from "@whaleshark/protocol";
 import { killGraceMs, killProcessGroup } from "../agent-process.ts";
 import type { SessionClock } from "../timeline.ts";
+import { foregroundProgram } from "./foreground.ts";
 import { maxReadLines, type HostTerminal, type ReadResult } from "./host-protocol.ts";
 import { PtyInput } from "./pty-input.ts";
 import { terminalTitle } from "./title.ts";
@@ -31,7 +33,7 @@ export interface HostedTerminalOptions {
   clock: SessionClock;
   /** Output the headless terminal has read, in order. */
   onOutput: (terminal: HostedTerminal) => void;
-  /** The title changed, or the shell exited and its output is all read. */
+  /** The title or foreground program changed, or the shell exited and its output is all read. */
   onChanged: (terminal: HostedTerminal) => void;
 }
 
@@ -48,6 +50,7 @@ export class HostedTerminal {
   #outboxBytes = 0;
   #unacked = 0;
   #killTimer: unknown;
+  #foregroundTimer: unknown;
   #closed = false;
 
   constructor(options: HostedTerminalOptions) {
@@ -81,6 +84,26 @@ export class HostedTerminal {
     this.#input = new PtyInput((pty as unknown as { _fd: number })._fd, options.clock);
     pty.onData((data) => this.#read(data as unknown as Uint8Array));
     pty.onExit(({ exitCode, signal }) => this.#exited(exitCode, signal ?? 0));
+    if (process.platform === "linux" && this.record.target.session && !this.record.command) {
+      bestEffort(() => {
+        this.record.shellExecutable = realpathSync(options.shell);
+      });
+      this.#followForeground(pty);
+    }
+  }
+
+  #followForeground(pty: IPty) {
+    this.#foregroundTimer = this.#options.clock.setTimeout(() => {
+      void foregroundProgram(pty.pid, "/proc", this.record.shellExecutable).then((name) => {
+        if (this.#pty !== pty || this.#foregroundTimer === undefined) return;
+        if (this.record.foreground !== name) {
+          if (name) this.record.foreground = name;
+          else delete this.record.foreground;
+          this.#options.onChanged(this);
+        }
+        this.#followForeground(pty);
+      });
+    }, 750);
   }
 
   get pid(): number | undefined {
@@ -224,6 +247,7 @@ export class HostedTerminal {
    * `SIGKILL` after `killGraceMs`.
    */
   close(): void {
+    this.#options.clock.clearTimeout(this.#foregroundTimer);
     const pty = this.#pty;
     this.#pty = undefined;
     this.#closed = true;
@@ -241,9 +265,10 @@ export class HostedTerminal {
     this.#killTimer = this.#options.clock.setTimeout(() => killProcessGroup(group), killGraceMs);
   }
 
-  /** Clears the timer of a close. */
   stopTimers(): void {
     this.#options.clock.clearTimeout(this.#killTimer);
+    this.#options.clock.clearTimeout(this.#foregroundTimer);
+    this.#foregroundTimer = undefined;
   }
 
   #read(data: Uint8Array): void {
@@ -268,6 +293,8 @@ export class HostedTerminal {
     this.#screen.write("", () => {
       if (this.#closed) return;
       this.#pty = undefined;
+      this.#options.clock.clearTimeout(this.#foregroundTimer);
+      delete this.record.foreground;
       this.record.state = "exited";
       this.record.exit =
         signal === 0

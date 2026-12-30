@@ -82,6 +82,7 @@ describe("compatibility", () => {
       "hub-reach",
       "image-read",
       "session-ports",
+      "session-servers",
       "record",
       "diagnostics",
       "queue-edits",

@@ -75,6 +75,7 @@ export const defaultSettings: SettingsValues = {
   pullRequestTemplate: true,
   dropAgentCredit: false,
   allowPortForwardStreams: true,
+  discoverSessionPorts: true,
   agentSettingsAccess: "default",
   agentAnswerScope: "started",
   agentPreferences: {},
@@ -119,6 +120,7 @@ const valueSchemas: { [Name in keyof SettingsValues]-?: ValueSchema<SettingsValu
   worktreeSweep: z.boolean(),
   worktreeIdleDays: z.int().min(1).max(365),
   allowPortForwardStreams: z.boolean(),
+  discoverSessionPorts: z.boolean(),
   agentSettingsAccess: agentSettingsAccessSchema,
   agentAnswerScope: agentAnswerScopeSchema,
   agentPreferences: agentPreferencesSchema,
@@ -188,6 +190,7 @@ const settingAccess: Record<Name, Rule> = {
   agentSettingsAccess: { access: "person", confirm: false },
   agentAnswerScope: { access: "person", confirm: false },
   allowPortForwardStreams: { access: "person", confirm: false },
+  discoverSessionPorts: { access: "person", confirm: false },
   agentPreferences: { access: "person", confirm: false },
   onlyModels: { access: "person", confirm: false },
   agentDetails: { access: "person", confirm: false },
@@ -304,14 +307,14 @@ export class Settings {
   }
 
   /**
-   * An invalid value disables forwarding. Other invalid settings get their default.
+   * Invalid discovery and forwarding switches are off. Other invalid settings get their default.
    * A row of a name this server does not know is left alone.
    */
   load(): void {
     const { db, log } = this.#options;
     const rows = db
       .prepare(
-        `SELECT name, CASE WHEN name IN ('priceOverrides','allowPortForwardStreams') AND octet_length(value) > ?
+        `SELECT name, CASE WHEN name IN ('priceOverrides','allowPortForwardStreams','discoverSessionPorts') AND octet_length(value) > ?
            THEN NULL ELSE value END AS value
          FROM settings WHERE name IN (${names.map(() => "?").join(", ")})`,
       )
@@ -323,6 +326,9 @@ export class Settings {
       if (value === undefined && name === "allowPortForwardStreams") {
         values[name] = false;
         log("The stored allowPortForwardStreams value is invalid, so port forwarding is off");
+      } else if (value === undefined && name === "discoverSessionPorts") {
+        values[name] = false;
+        log("The stored discoverSessionPorts value is invalid, so discovery is off");
       } else if (value === undefined) {
         log(
           `The stored setting ${name} holds a value this server does not know, so it uses the default`,

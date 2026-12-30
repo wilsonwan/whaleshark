@@ -81,6 +81,7 @@ describe("the defaults", () => {
       worktreeSweep: false,
       worktreeIdleDays: 14,
       allowPortForwardStreams: true,
+      discoverSessionPorts: true,
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
       agentPreferences: {},
@@ -143,6 +144,7 @@ describe("an update", () => {
       worktreeSweep: false,
       worktreeIdleDays: 14,
       allowPortForwardStreams: true,
+      discoverSessionPorts: true,
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
       agentPreferences: {},
@@ -189,6 +191,7 @@ describe("an update", () => {
           worktreeSweep: false,
           worktreeIdleDays: 14,
           allowPortForwardStreams: true,
+          discoverSessionPorts: true,
           agentSettingsAccess: "default",
           agentAnswerScope: "started",
           agentPreferences: {},
@@ -238,6 +241,7 @@ describe("an update", () => {
       worktreeSweep: false,
       worktreeIdleDays: 14,
       allowPortForwardStreams: true,
+      discoverSessionPorts: true,
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
       agentPreferences: {},
@@ -305,6 +309,7 @@ describe("an update", () => {
       worktreeSweep: false,
       worktreeIdleDays: 14,
       allowPortForwardStreams: true,
+      discoverSessionPorts: true,
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
       agentPreferences: {},
@@ -566,6 +571,32 @@ test.each([
       [name]: value,
     });
   }
+});
+
+test("discovery defaults on and persists on this computer independently from forwarding", () => {
+  const { db, settings } = setup();
+  settings.load();
+  expect(settings.values.discoverSessionPorts).toBe(true);
+  settings.update("person", { discoverSessionPorts: false });
+  expect(stored(db)).toEqual([{ name: "discoverSessionPorts", value: "false" }]);
+  const next = setup(db);
+  next.settings.load();
+  expect(next.directory.get("settings", "machine")?.data).toMatchObject({
+    discoverSessionPorts: false,
+    allowPortForwardStreams: true,
+  });
+  next.settings.update("person", { discoverSessionPorts: true, allowPortForwardStreams: false });
+  expect(next.settings.values).toMatchObject({
+    discoverSessionPorts: true,
+    allowPortForwardStreams: false,
+  });
+  db.prepare("UPDATE settings SET value = 'invalid' WHERE name = 'discoverSessionPorts'").run();
+  const bad = setup(db);
+  bad.settings.load();
+  expect(bad.settings.values.discoverSessionPorts).toBe(false);
+  expect(bad.logs).toContain(
+    "The stored discoverSessionPorts value is invalid, so discovery is off",
+  );
 });
 
 test("forwarding is on without a row and stores only a changed switch across loads", () => {

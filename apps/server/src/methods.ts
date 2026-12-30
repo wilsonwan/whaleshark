@@ -95,7 +95,7 @@ import { join } from "node:path";
 import { Favicons } from "./favicons.ts";
 import { Images } from "./images.ts";
 import { computerReader } from "./computer-use.ts";
-import { listSessionPorts } from "./session-ports.ts";
+import { SessionServers } from "./session-ports.ts";
 import { gitTextRules } from "./git-text-rules.ts";
 import { GitReader } from "./git.ts";
 import { gitRunner, type RunGit } from "./git-run.ts";
@@ -462,6 +462,7 @@ function serverHandlers(
     log: parts.log,
     changed(params, before) {
       if (params.allowPortForwardStreams === false) forwards.cancel();
+      if (params.discoverSessionPorts === false) servers.clear();
       if (params.archiveAfterMerge !== undefined) mergeArchive.changed();
       if (params.worktreeSweep !== undefined) cleanup.settingsChanged();
       if (params.continueAfterLimit === false) sessions.cancelContinues();
@@ -795,7 +796,24 @@ function serverHandlers(
   });
   let sideChats: SideChats | undefined;
   let folderFiles: FolderFiles | undefined;
+  const servers: SessionServers = new SessionServers({
+    agents: join(parts.dataDir, agentRecordsFolder),
+    enabled: () => settings.values.discoverSessionPorts !== false,
+    folder: async (session) => {
+      await terminals.settled();
+      return gitTargets.folder({ session });
+    },
+    background: (session) => sessions.backgroundCommands(session),
+    controlPort: (port) => sessions.agentControlsPort(port),
+    checkControl(session) {
+      sessions.check(session);
+      sessions.checkComputerMove(session);
+      if (sessions.isArchived(session))
+        throw new MethodError(errorCode.sessionArchived, "This session is archived.");
+    },
+  });
   const sessions: Sessions = new Sessions({
+    agentLaunched: (session, pid, mark) => servers.launches.agent(session, pid, mark),
     removedAgent: (id) => custom.removedName(id),
     ownAgentName: ownName,
     restoreFolder: (id) => restorePrivateFolder(projects.get(id)),
@@ -1171,6 +1189,7 @@ function serverHandlers(
   });
   const shell = () => userShell(process.env, () => userInfo().shell ?? undefined);
   const terminals = new Terminals({
+    launched: (terminal, pid, mark) => servers.launches.terminal(terminal, pid, mark),
     dataDir: parts.dataDir,
     log: parts.log,
     clock: sessionClock,
@@ -2357,12 +2376,7 @@ function serverHandlers(
       const { size, bytes } = await attachments.readPart(source.attachment, offset, length);
       return { size, version: source.attachment, data: bytes.toString("base64") };
     },
-    "ports.list": async ({ session }) => {
-      const { path } = await gitTargets.workingFolder({ session });
-      const agents = join(parts.dataDir, agentRecordsFolder);
-      const background = sessions.backgroundCommands(session);
-      return { ports: await listSessionPorts({ folder: path, agents, background }) };
-    },
+    ...servers.handlers,
     ...recordHandlers(parts.dataDir, receiver),
     ...skillsHandlers({
       commands: (session, agent) =>

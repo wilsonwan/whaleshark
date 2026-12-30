@@ -73,6 +73,35 @@ test("a single setting can be on fewer systems than its page", () => {
   expect(on("check updates")).toEqual([]);
 });
 
+test("desktop settings find the local server switch on the computer's page", async () => {
+  const { user, source } = renderApp({ desktop: { platform: "linux" } });
+  act(() => openSettings("sessions"));
+  const toggle = await screen.findByRole("switch", { name: "Find local servers" });
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  await user.click(toggle);
+  await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("false"));
+  expect(source.getState()!.settings?.allowPortForwardStreams).toBe(true);
+  for (const system of ["windows", "linux", "macos"] as const) {
+    expect(findSettings("find local servers", system).map(({ page }) => page)).toEqual([
+      system === "windows" ? "windows" : "sessions",
+    ]);
+    expect(
+      findSettings("find local servers", system, true, true, {
+        discovery: false,
+        forwarding: false,
+      }),
+    ).toEqual([]);
+  }
+});
+
+test("a remembered setting stays hidden when no connected computer supports discovery", async () => {
+  const { source } = start("linux");
+  act(() => openSettings("sessions"));
+  await screen.findByRole("group", { name: "Sessions" });
+  expect(source.getState()!.machines[0]?.settings?.discoverSessionPorts).toBe(true);
+  expect(screen.queryByRole("switch", { name: "Find local servers" })).toBeNull();
+});
+
 test("the settings of Windows are found by the names people know it by", () => {
   const on = (query: string) => findSettings(query, "windows").map((item) => item.name);
   const all = ["Keep running in the background", "Uninstall Whaleshark", "Allow port forwarding"];

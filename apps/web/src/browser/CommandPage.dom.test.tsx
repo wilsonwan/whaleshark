@@ -1,16 +1,18 @@
-import type { SessionPort, Terminal } from "@whaleshark/protocol";
+import { missionsFeature, type SessionPort, type Terminal } from "@whaleshark/protocol";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { readDesktop, type DesktopServer, type RequestOutcome } from "../desktop";
-import { showView } from "../history";
-import { getLayout } from "../layout";
+import { currentView, getHistory, goBack, showView } from "../history";
+import { getLayout, updateLayout } from "../layout";
 import { showToolsTab } from "../shell";
 import { createWorkspace, renderApp } from "../test/app";
 import { machinesConnected } from "../test/connections";
 import { useFastClock } from "../test/fast-clock";
 import { fakeMachines, forgeId, localSummary, sshState, sshSummary } from "../test/machines";
+import { friends, missionId } from "../test/missions";
 import { agent, connectedState, fakeServer, machine, result, sessionEntity } from "../test/server";
 import { deferred } from "../test/agents";
+import { terminalRecord } from "../test/terminals";
 import { restoreRealTimers } from "../test/timers";
 import type { View } from "./desktop";
 
@@ -40,6 +42,7 @@ afterEach(() => {
 });
 
 const pages = ["folder-commands", "command-pages", "session-ports", "portForwardStreams"];
+const servers = [...pages, "session-servers"];
 const dev = { name: "Dev", line: "make dev" };
 const docs = { name: "Docs", line: "make docs" };
 const check = { name: "Check", line: "make check" };
@@ -58,6 +61,7 @@ function computer(id: string, features: string[]) {
   let made = 0;
   let refusal: string | undefined;
   const looks = vi.fn();
+  let lookupProblem: string | undefined;
   const held: Promise<void>[] = [];
   const changed = (terminal: Terminal) => {
     terminals = [...terminals.filter((t) => t.id !== terminal.id), terminal];
@@ -67,7 +71,9 @@ function computer(id: string, features: string[]) {
     const target = params.target as { session: string };
     switch (method) {
       case "terminals.list":
-        return { terminals: terminals.filter((t) => t.target.session === target.session) };
+        return {
+          terminals: terminals.filter((t) => !target || t.target.session === target.session),
+        };
       case "terminals.create": {
         if (refusal) return refusal;
         const command = params.command as typeof dev;
@@ -117,10 +123,12 @@ function computer(id: string, features: string[]) {
         return {};
       case "terminals.resize":
         return { terminal: terminals.find((t) => t.id === params.terminal) };
-      case "ports.list":
+      case "ports.list": {
         looks();
+        const found = ports;
         await Promise.all(held);
-        return { ports };
+        return lookupProblem ?? { ports: found };
+      }
     }
   }
   const server: DesktopServer = {
@@ -144,6 +152,7 @@ function computer(id: string, features: string[]) {
     started: () => made,
     refuse: (message?: string) => (refusal = message),
     holdPorts: (until: Promise<void>) => void held.push(until),
+    problem: (message?: string) => (lookupProblem = message),
     listen: (...next: SessionPort[]) => (ports = next),
     end: (patch: Partial<Terminal> = { state: "exited", exit: { code: 3, signal: null } }) => {
       const terminal = terminals.find((t) => t.id === "t" + made)!;
@@ -181,6 +190,13 @@ async function start({ on = forgeId, browser = true, features = pages, width = 1
   const machines = fakeMachines([local, remote]);
   machines.part.server = (id) => (id === "local" ? here.server : there.server);
   let view: (view: unknown) => void = () => {};
+  const listeners = new Set<(revision: number) => void>();
+  let revision = 1;
+  let syncing = false;
+  function notifyBrowser() {
+    revision++;
+    for (const listener of listeners) listener(revision);
+  }
   const forwards: { id: number; remote: number; family?: number }[] = [];
   const loads: string[] = [];
   let refusesLoads = false;
@@ -201,10 +217,12 @@ async function start({ on = forgeId, browser = true, features = pages, width = 1
     );
   const request = vi.fn(async (call: Record<string, unknown>): Promise<unknown> => {
     if (call.action === "create") {
+      if (syncing) return;
       const { remote, family } = call as { remote: number; family?: number };
       const known = forwards.find((one) => one.remote === remote && one.family === family);
       if (known) return known.id;
       forwards.push({ id: forwards.length + 1, remote, family });
+      notifyBrowser();
       return forwards.length;
     }
     if (call.action === "list")
@@ -213,9 +231,9 @@ async function start({ on = forgeId, browser = true, features = pages, width = 1
         session: call.session,
         route: call.route,
         name: "Forge",
-        revision: 1,
+        revision,
         connection: there.connection,
-        reason: null,
+        reason: syncing ? "syncing" : null,
         limit: null,
         windows: false,
         rows: forwards.map(({ id, remote, family }) => ({
@@ -238,7 +256,10 @@ async function start({ on = forgeId, browser = true, features = pages, width = 1
     ...readDesktop({
       browser: browser && {
         request,
-        onChange: () => () => {},
+        onChange(listener: (revision: number) => void) {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
         onView: (listener: typeof view) => {
           view = listener;
           return () => {};
@@ -281,6 +302,10 @@ async function start({ on = forgeId, browser = true, features = pages, width = 1
     open,
     run,
     request,
+    setBrowserSyncing: (pending: boolean) => {
+      syncing = pending;
+      notifyBrowser();
+    },
     refuseLoads: (refuse: boolean) => (refusesLoads = refuse),
     connect: async (connected: boolean) => {
       if (connected) there.reconnect();
@@ -674,4 +699,336 @@ test("the terminal keeps the focus where the tools lie over the conversation", a
   await run("Dev");
   await waitFor(() => expect(words()).toBe(waiting));
   await terminalFocused();
+});
+
+const page = {
+  port: 4321,
+  source: "terminal",
+  terminal: "t1",
+  program: "http.server",
+  stopToken: "page",
+} as const;
+const browserTab = async () => act(async () => showToolsTab("browser"));
+
+async function projectActivity(
+  session: string,
+  { bottom = false, job = false, reconnect = false } = {},
+) {
+  const app = await start({ features: [...servers, missionsFeature] });
+  const { there, user } = app;
+  if (reconnect) {
+    await app.connect(false);
+    await app.connect(true);
+    app.setBrowserSyncing(true);
+  }
+  const detail = friends().mission;
+  const part = { ...detail.parts![0]!, session: "s2" };
+  const mission = { ...detail.mission, session: "s1" };
+  const place = {
+    kind: "mission",
+    id: missionId,
+    machine: forgeId,
+    ...(session === "s2" && { thread: part.id }),
+  } as const;
+  await act(async () => {
+    there.fake.changed(there.connection, "e", 1, 2, [
+      {
+        kind: "mission",
+        id: missionId,
+        seq: 2,
+        data: { ...mission, done: 1, total: 1, needsYou: 0, newDecisions: 0 },
+      },
+      sessionEntity("s1", 2, { mission: { id: missionId } }),
+      sessionEntity("s2", 2, { mission: { id: missionId, part: part.id } }),
+    ]);
+    there.changed(terminalRecord({ target: { session } }));
+    there.changed(
+      terminalRecord({
+        target: { session },
+        id: "t2",
+        name: "Preview",
+        ...(job && { job: "Web", startedBy: "agent" }),
+      }),
+    );
+    there.listen(page);
+  });
+  await act(async () => showView(place));
+  if (bottom) act(() => updateLayout((state) => ({ ...state, bottom: true })));
+  await waitFor(() => expect(there.fake.waiting()).toContain("missions.get"));
+  await act(async () =>
+    there.fake.replyTo(
+      "missions.get",
+      result({ ...detail, mission, parts: [part], files: [] }, there.connection),
+    ),
+  );
+  const id = forgeId + "/" + session;
+  const conversation = document.querySelector<HTMLElement>(`[data-conversation="${id}"]`)!;
+  await user.click(
+    await within(conversation).findByRole("button", {
+      name: job ? "1 running" : "Terminals and servers",
+    }),
+  );
+  const dialog = within(await screen.findByRole("dialog", { name: "Running in the background" }));
+  return { ...app, dialog, place, id };
+}
+
+test.each([
+  { session: "s1", bottom: false, job: false },
+  { session: "s2", bottom: true, job: false },
+  { session: "s2", bottom: false, job: true },
+])(
+  "project activity opens the selected terminal on its session page ($session, bottom $bottom, job $job)",
+  async ({ session, bottom, job }) => {
+    const { user, dialog, id, place } = await projectActivity(session, { bottom, job });
+    await user.click(await dialog.findByRole("button", { name: /Preview/ }));
+    expect(currentView(getHistory())).toEqual({ kind: "session", id });
+    expect(getLayout().state.bottom).toBe(true);
+    expect(await screen.findByRole("tab", { name: /^Preview/, selected: true })).toBeTruthy();
+    act(goBack);
+    expect(currentView(getHistory())).toEqual(place);
+  },
+);
+
+test.each(["s1", "s2"])(
+  "project activity opens a forwarded page in its own session (%s)",
+  async (session) => {
+    const { user, dialog, id, place, request, loads } = await projectActivity(session);
+    await user.click(await dialog.findByRole("button", { name: "localhost:4321" }));
+    expect(currentView(getHistory())).toEqual({ kind: "session", id });
+    expect(await screen.findByRole("tab", { name: "Browser", selected: true })).toBeTruthy();
+    await waitFor(() => expect(loads).toEqual(["http://127.0.0.1:40001/"]));
+    expect(request).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "load", machine: forgeId, session }),
+    );
+    act(goBack);
+    expect(currentView(getHistory())).toEqual(place);
+  },
+);
+
+test("after reconnecting, project activity waits for the desktop directory before forwarding", async () => {
+  const { user, dialog, id, place, request, loads, setBrowserSyncing } = await projectActivity(
+    "s2",
+    {
+      reconnect: true,
+    },
+  );
+  const target = { machine: forgeId, session: "s2", route: 1 };
+  await user.click(await dialog.findByRole("button", { name: "localhost:4321" }));
+  expect(request).toHaveBeenCalledWith({ ...target, action: "list" });
+  expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ action: "create" }));
+  expect(dialog.queryByText("Could not open the page.")).toBeNull();
+  expect(currentView(getHistory())).toEqual(place);
+  await act(async () => {
+    setBrowserSyncing(true);
+    setBrowserSyncing(false);
+  });
+  await waitFor(() => expect(loads).toEqual(["http://127.0.0.1:40001/"]));
+  expect(request.mock.calls.filter(([call]) => call.action === "create")).toEqual([
+    [{ ...target, action: "create", connection: 2, remote: 4321 }],
+  ]);
+  expect(currentView(getHistory())).toEqual({ kind: "session", id });
+});
+
+test("selecting an address in activity opens the forwarded page, with a retry if loading fails", async () => {
+  const { user, there, loads, request, refuseLoads } = await start({ features: servers });
+  there.listen({ port: 4321, program: "shop" });
+  refuseLoads(true);
+  await user.click(button("Servers"));
+  const dialog = within(await screen.findByRole("dialog", { name: "Running in the background" }));
+  const address = await dialog.findByRole("button", { name: "localhost:4321" });
+  await user.click(address);
+  expect(await dialog.findByText("Could not open the page.")).toBeTruthy();
+  expect(loads).toEqual([]);
+  refuseLoads(false);
+  await user.click(address);
+  await waitFor(() => expect(loads).toEqual(["http://127.0.0.1:40001/"]));
+  expect(request).toHaveBeenCalledWith(
+    expect.objectContaining({ action: "create", connection: 1, remote: 4321 }),
+  );
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Running in the background" })).toBeNull(),
+  );
+  expect(there.fake.waiting()).not.toContain("ports.stop");
+});
+
+test("a scan started before discovery was switched off cannot restore the old rows", async () => {
+  const { there } = await start({ features: servers });
+  const lookup = deferred<void>();
+  there.listen(page);
+  there.holdPorts(lookup.promise);
+  await browserTab();
+  expect(there.looks).toHaveBeenCalledTimes(1);
+  act(() =>
+    there.fake.changed(1, "e", 1, 2, [
+      {
+        kind: "settings",
+        id: "machine",
+        seq: 2,
+        data: {
+          defaultPermissionMode: "ask",
+          defaultProjectTrust: "ask",
+          discoverSessionPorts: false,
+        },
+      },
+    ]),
+  );
+  lookup.resolve();
+  await tick(10_000);
+  expect(pane().getByText("Find local servers is off.")).toBeTruthy();
+  expect(pane().queryByText("localhost:4321")).toBeNull();
+  expect(there.looks).toHaveBeenCalledTimes(1);
+});
+
+test("the empty browser lists a terminal server and an unrelated folder match and opens through the forward", async () => {
+  const { user, there, loads, request, shown } = await start({ features: servers });
+  act(() => there.changed(terminalRecord({ name: "Terminal 2", foreground: "runner" })));
+  await browserTab();
+  await pane().findByText(/Pages will appear/);
+  expect(address()).toBeTruthy();
+  there.listen(page, { port: 5555, program: "docs" });
+  await tick(3000);
+  expect(pane().getByText("Terminal 2 · http.server")).toBeTruthy();
+  expect(pane().getByText("In the session folder · docs")).toBeTruthy();
+  expect(pane().queryByRole("button", { name: "Stop localhost:5555" })).toBeNull();
+  await user.click(pane().getByRole("button", { name: "localhost:4321" }));
+  await waitFor(() => expect(loads).toEqual(["http://127.0.0.1:40001/"]));
+  expect(request).toHaveBeenCalledWith(
+    expect.objectContaining({ action: "create", remote: 4321, connection: 1 }),
+  );
+  shown({ state: "loaded" });
+  expect(pane().queryByRole("region", { name: "Servers" })).toBeNull();
+  there.looks.mockClear();
+  await tick(10_000);
+  expect(there.looks).not.toHaveBeenCalled();
+});
+
+test("a session terminal is reachable from activity with its running command after switching sessions", async () => {
+  const { user, there, open } = await start({ features: servers });
+  act(() => {
+    there.changed(terminalRecord({ id: "two", name: "Terminal 2", foreground: "runner" }));
+    there.changed(terminalRecord({ title: "shop" }));
+  });
+  await open("s2");
+  await open("s1");
+  await user.click(await screen.findByRole("button", { name: "1 running" }));
+  const activity = within(screen.getByRole("dialog", { name: "Running in the background" }));
+  expect(activity.getByRole("button", { name: /Terminal 1 Ready · shop/ })).toBeTruthy();
+  await user.click(activity.getByRole("button", { name: /Terminal 2 Running · runner/ }));
+  await act(() => vi.dynamicImportSettled());
+  expect(await screen.findByRole("tab", { name: "Terminal 2", selected: true })).toBeTruthy();
+  expect(there.started()).toBe(0);
+});
+
+test("activity and the empty browser share one lookup and one stop that refreshes every closed port", async () => {
+  const { user, there, loads } = await start({ features: servers });
+  const lookup = deferred<void>();
+  there.listen(page, { ...page, port: 4322, stopToken: "second" });
+  there.holdPorts(lookup.promise);
+  await browserTab();
+  await user.click(button("Servers"));
+  await tick(9000);
+  expect(there.looks).toHaveBeenCalledTimes(1);
+  lookup.resolve();
+  await tick(0);
+  const dialog = within(screen.getByRole("dialog", { name: "Running in the background" }));
+  const stop = dialog.getByRole("button", { name: "Stop localhost:4321" });
+  stop.focus();
+  await user.keyboard(" ");
+  expect(dialog.getByText("Stopping…")).toBeTruthy();
+  expect(pane().getByText("Stopping…")).toBeTruthy();
+  expect(there.fake.requests.filter(({ method }) => method === "ports.stop")).toMatchObject([
+    { params: { session: "s1", stopToken: "page" }, options: { connection: 1 } },
+  ]);
+  there.listen();
+  await act(async () => there.fake.replyTo("ports.stop", result({})));
+  expect(dialog.queryByText(/localhost:432/)).toBeNull();
+  expect(pane().queryByText(/localhost:432/)).toBeNull();
+  expect(there.looks).toHaveBeenCalledTimes(2);
+  expect(loads).toEqual([]);
+});
+
+test("forwarding off leaves Stop available and discovery off clears rows without disabling manual entry", async () => {
+  const { user, there, loads, run } = await start({ features: servers });
+  const settings = (seq: number, forward: boolean, discover: boolean) =>
+    act(() =>
+      there.fake.changed(1, "e", seq - 1, seq, [
+        {
+          kind: "settings",
+          id: "machine",
+          seq,
+          data: {
+            defaultPermissionMode: "ask",
+            defaultProjectTrust: "ask",
+            allowPortForwardStreams: forward,
+            discoverSessionPorts: discover,
+          },
+        },
+      ]),
+    );
+  settings(2, false, true);
+  there.listen(page);
+  await browserTab();
+  await waitFor(() =>
+    expect(pane().getByRole("button", { name: "localhost:4321" }).hasAttribute("disabled")).toBe(
+      true,
+    ),
+  );
+  expect(pane().getByRole("button", { name: "Stop localhost:4321" }).hasAttribute("disabled")).toBe(
+    false,
+  );
+  settings(3, true, false);
+  expect(await pane().findByText("Find local servers is off.")).toBeTruthy();
+  expect(pane().queryByText("localhost:4321")).toBeNull();
+  there.looks.mockClear();
+  await run("Dev");
+  await tick(10_000);
+  expect(there.looks).not.toHaveBeenCalled();
+  await user.type(address(), "3000{Enter}");
+  await waitFor(() => expect(loads).toEqual(["3000"]));
+  settings(4, true, true);
+  await pane().findByText("localhost:4321");
+});
+
+test("a failed lookup can be retried, and a late lookup is discarded after leaving the session", async () => {
+  const { user, there, open } = await start({ features: servers });
+  there.problem("lookup failed");
+  await browserTab();
+  expect(await pane().findByText(/Could not look up local servers/)).toBeTruthy();
+  there.problem();
+  const lookup = deferred<void>();
+  there.holdPorts(lookup.promise);
+  there.listen(page);
+  await user.click(pane().getByRole("button", { name: "Retry" }));
+  there.listen({ port: 1234, source: "agent" });
+  await open("s2");
+  await browserTab();
+  lookup.resolve();
+  await tick(0);
+  expect(pane().queryByText("localhost:4321")).toBeNull();
+  expect(pane().getByText("localhost:1234")).toBeTruthy();
+});
+
+test("a previous connection's late listener cannot supply a stop on a new connection", async () => {
+  const { there, connect } = await start({ features: servers });
+  const lookup = deferred<void>();
+  there.holdPorts(lookup.promise);
+  there.listen(page);
+  await browserTab();
+  await connect(false);
+  there.listen({ port: 1234 });
+  await connect(true);
+  lookup.resolve();
+  await pane().findByText("localhost:1234");
+  expect(pane().queryByText("localhost:4321")).toBeNull();
+  expect(pane().queryByRole("button", { name: /Stop localhost/ })).toBeNull();
+});
+
+test("the older browser keeps manual address entry without advertising listener stops", async () => {
+  const { user, there, loads } = await start();
+  there.listen(page);
+  await browserTab();
+  expect(pane().queryByRole("region", { name: "Servers" })).toBeNull();
+  await user.type(address(), "4321{Enter}");
+  await waitFor(() => expect(loads).toEqual(["4321"]));
+  expect(there.looks).not.toHaveBeenCalled();
 });

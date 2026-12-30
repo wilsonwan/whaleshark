@@ -1763,7 +1763,7 @@ const directoryChanged = [
   },
 ];
 
-const forwardSetting = { allowPortForwardStreams: false };
+const forwardSetting = { allowPortForwardStreams: false, discoverSessionPorts: true };
 const machineSettings = settings(34, "ask", "trusted");
 const forwardChange = {
   epoch,
@@ -6547,6 +6547,7 @@ const titledTerminal = terminal({
   id: "t-8b7d3e50",
   name: "Terminal 2",
   title: "vim notes.md",
+  foreground: "vim",
   offset: 904,
 });
 const agentTerminal = terminal({
@@ -6899,8 +6900,21 @@ const portExamples = {
         ],
       },
       { ports: [] },
+      {
+        ports: [
+          {
+            port: 4321,
+            source: "terminal",
+            terminal: "t-4f2a9c1e",
+            program: "http.server",
+            stopToken: "listener-a",
+          },
+          { port: 8080, source: "agent", stopToken: "listener-b" },
+        ],
+      },
     ],
   },
+  "ports.stop": { params: [{ session: sessionId, stopToken: "listener-a" }], result: [{}] },
 };
 const shownDevices = [
   {
@@ -8247,6 +8261,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("images.read", 9400, imageExamples["images.read"].params),
     ...requests("media.read", 9420, imageExamples["media.read"].params),
     ...requests("ports.list", 9450, portExamples["ports.list"].params),
+    ...requests("ports.stop", 9455, portExamples["ports.stop"].params),
     ...Object.entries(deviceExamples).flatMap(([name, { params }], index) =>
       requests(name as MethodName, 31300 + index * 10, params),
     ),
@@ -8479,6 +8494,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(9400, imageExamples["images.read"].result),
     ...replies(9420, imageExamples["media.read"].result),
     ...replies(9450, portExamples["ports.list"].result),
+    ...replies(9455, portExamples["ports.stop"].result),
     ...Object.values(deviceExamples).flatMap(({ result }, index) =>
       replies(31300 + index * 10, result),
     ),

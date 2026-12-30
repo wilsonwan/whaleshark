@@ -30,6 +30,7 @@ import io.github.wilsonwan.whaleshark.protocol.QUOTE_PLACES
 import io.github.wilsonwan.whaleshark.protocol.QuoteLink
 import io.github.wilsonwan.whaleshark.protocol.ReportRange
 import io.github.wilsonwan.whaleshark.protocol.RequestDetails
+import io.github.wilsonwan.whaleshark.protocol.SESSION_SERVERS
 import io.github.wilsonwan.whaleshark.protocol.SKILL_TEXT
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.protocol.SessionRequest
@@ -105,6 +106,7 @@ import io.github.wilsonwan.whaleshark.protocol.snoozeSession
 import io.github.wilsonwan.whaleshark.protocol.spendReset as resetCall
 import io.github.wilsonwan.whaleshark.protocol.startSession
 import io.github.wilsonwan.whaleshark.protocol.stopBackground as backgroundStop
+import io.github.wilsonwan.whaleshark.protocol.stopPort as portStop
 import io.github.wilsonwan.whaleshark.protocol.stopSession
 import io.github.wilsonwan.whaleshark.protocol.stopSubagent as subagentStop
 import io.github.wilsonwan.whaleshark.protocol.suggestName
@@ -564,6 +566,16 @@ class SessionActions(
     /** The ports that programs of [session] listen on. */
     suspend fun ports(connection: Connected, session: String) =
         withContext(dispatcher) { client.call(listPorts(session), writeOn = connection) }
+
+    suspend fun stopPort(connection: Connected, session: String, stopToken: String) =
+        withContext(dispatcher) {
+            when {
+                client.online !== connection -> client.disconnected()
+                SESSION_SERVERS !in connection.features ->
+                    Failure("Update the server to stop local programs.")
+                else -> client.call(portStop(session, stopToken), writeOn = connection)
+            }
+        }
 
     suspend fun bases(connection: Connected, project: String) =
         withContext(dispatcher) { client.call(listBases(project), writeOn = connection) }

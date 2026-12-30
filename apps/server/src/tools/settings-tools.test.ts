@@ -54,6 +54,7 @@ const privateNames = [
   "agentSettingsAccess",
   "agentAnswerScope",
   "allowPortForwardStreams",
+  "discoverSessionPorts",
   "agentPreferences",
   "updateByItself",
   "updateAgents",

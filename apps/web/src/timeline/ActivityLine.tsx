@@ -34,8 +34,9 @@ export function ActivityLine({
   onShow: (steps: readonly StepRow[], open: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const background = useBackground(session, items, stop, open, () => setOpen(false));
-  const jobs = useJobs(session.id);
+  const leave = () => setOpen(false);
+  const jobs = useJobs(session, leave);
+  const background = useBackground(session, items, stop, open, leave, jobs?.records);
   const connection = useConnection();
   const machine = useMachineName(session.machine);
   const offline = connection.source === "server" && !connection.live;
@@ -43,7 +44,7 @@ export function ActivityLine({
   const activity = activityOf(steps);
   const count = (background?.running ?? 0) + (jobs?.count ?? 0);
   const details =
-    steps.length > 0 || !!background || !!jobs || (open && session.state === "working");
+    steps.length > 0 || !!background || !!jobs?.count || (open && session.state === "working");
   useEffect(() => {
     if (!details) setOpen(false);
   }, [details]);
@@ -67,7 +68,7 @@ export function ActivityLine({
     count > 0 ? (
       count + " running"
     ) : (
-      "Nothing runs now"
+      (background?.label ?? "Nothing runs now")
     )
   ) : null;
   if (!words) return null;

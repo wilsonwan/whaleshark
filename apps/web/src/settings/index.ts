@@ -20,6 +20,7 @@ export { SharedOrOnlyHere } from "./OnlyHere";
 export {
   useDeliveryChoice,
   useMergeArchive,
+  useServerDiscovery,
   chooseScope,
   type SettingsTarget,
   useEveryTarget,

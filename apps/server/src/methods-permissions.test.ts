@@ -66,6 +66,21 @@ function connected(options: { trust?: ProjectTrust; offered?: readonly OfferedMo
   return { call, start, directory, agent, checks, logs, db, client };
 }
 
+test("a client without session-servers cannot stop a listener and respects discovery being off", async () => {
+  const { call, start } = connected();
+  const session = await start();
+  expect(await call("ports.stop", { session, stopToken: "unknown" })).toMatchObject({
+    error: { code: "unsupported" },
+  });
+  expect(await call("ports.stop", { session, stopToken: "unknown", pid: 42 })).toMatchObject({
+    error: { code: "invalid_params" },
+  });
+  expect(await call("settings.update", { discoverSessionPorts: false })).toMatchObject({
+    result: {},
+  });
+  expect(await call("ports.list", { session })).toMatchObject({ result: { ports: [] } });
+});
+
 describe("sessions.start with a mode", () => {
   test("a mode the agent does not offer is refused before the agent is checked", async () => {
     const { call, checks } = connected({ offered: [{ mode: "ask", enforcedBy: "agent" }] });
@@ -143,6 +158,7 @@ describe("settings.update", () => {
       worktreeSweep: false,
       worktreeIdleDays: 14,
       allowPortForwardStreams: true,
+      discoverSessionPorts: true,
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
       agentPreferences: {},
@@ -184,6 +200,7 @@ describe("settings.update", () => {
       worktreeSweep: false,
       worktreeIdleDays: 14,
       allowPortForwardStreams: true,
+      discoverSessionPorts: true,
       agentSettingsAccess: "default",
       agentAnswerScope: "started",
       agentPreferences: {},

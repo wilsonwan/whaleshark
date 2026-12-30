@@ -29,6 +29,7 @@ internal val announcedFeatures =
         "git-push-checkout",
         "image-read",
         "session-ports",
+        "session-servers",
         "portForwardStreams",
         "portForwardFamily",
         "schedule-checks",

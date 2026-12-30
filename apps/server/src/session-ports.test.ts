@@ -3,8 +3,20 @@ import { once } from "node:events";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { errorCode, maxSessionPorts } from "@whaleshark/protocol";
+import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
 import { listeningPorts, listSessionPorts, programName } from "./session-ports.ts";
+import { folder as projectFolder, refusal } from "./test-session-server.ts";
+import { withTimeout } from "./test-support.ts";
+import { listeningPort } from "./test-processes.ts";
+import {
+  addProject,
+  createTerminal,
+  input,
+  startTerminalServer,
+  terminalClient,
+  useTerminalServers,
+} from "./terminals/test-terminal-server.ts";
 
 let home: string;
 beforeEach(() => {
@@ -69,6 +81,11 @@ test("a program is named by what it runs", () => {
   expect(name("/work/target/debug/shop", "serve")).toBe("shop");
   expect(name("next-server (v16.1.0)")).toBe("next-server");
   expect(name("node")).toBe("node");
+  expect(name("node", "-e", "private()", "argument")).toBe("node");
+  expect(name("sh", "-c", "private")).toBe("sh");
+  expect(name("python3", "-c", "private")).toBe("python3");
+  expect(name("node", "--require", "private", "server.js")).toBe("node");
+  expect(name("a".repeat(63) + "🐋x")).toBe("a".repeat(63) + "🐋");
   expect(name("a\u001b[31m" + "b".repeat(100))).toBe("a[31m" + "b".repeat(59));
   expect(programName("")).toBeUndefined();
 });
@@ -92,6 +109,16 @@ test("it lists the ports of programs that work in the folder, once each and by n
   ]);
 });
 
+test("an unsorted set of listeners yields only the first fifty ports in order", async () => {
+  const { folder, proc, agents, tables, process } = search();
+  const inodes = Array.from({ length: 55 }, (_, i) => 55 - i);
+  tables(table(...inodes.map((id) => row(`0100007F:${(8000 + id).toString(16)}`, id))));
+  process(12, folder, ["web"], ...inodes);
+  expect((await listSessionPorts({ folder, agents, proc })).map(({ port }) => port)).toEqual(
+    Array.from({ length: maxSessionPorts }, (_, i) => 8001 + i),
+  );
+});
+
 test("a computer without /proc has no ports to offer", async () => {
   const { folder, agents } = search();
   expect(await listSessionPorts({ folder, agents, proc: join(home, "none") })).toEqual([]);
@@ -107,12 +134,115 @@ test.runIf(process.platform === "linux")("it finds a program that really listens
   );
   const child = spawn(process.execPath, ["shop.cjs"], { cwd: folder });
   try {
-    const [port] = await once(child.stdout, "data");
-    expect(await listSessionPorts({ folder: link, agents })).toEqual([
-      { port: Number(port), program: "shop" },
-    ]);
+    const port = await listeningPort(child);
+    expect(await listSessionPorts({ folder: link, agents })).toEqual([{ port, program: "shop" }]);
   } finally {
-    child.kill("SIGKILL");
-    await once(child, "exit");
+    if (child.kill("SIGKILL")) await once(child, "exit");
   }
+});
+
+describe.runIf(process.platform === "linux")("servers in a session terminal", () => {
+  useTerminalServers();
+
+  test("stopping a listener through its runner leaves the prompt, output and other work intact", async () => {
+    await startTerminalServer({ SHELL: "/bin/bash", WHALESHARK_TERMINAL_HOST: "detached" });
+    const client = await terminalClient();
+    const api = client.client;
+    const project = await addProject(client, projectFolder);
+    const start = async () =>
+      (await api.call("sessions.start", { project, agent: "fake" })).session.id;
+    const session = await start();
+    const second = await start();
+    const list = async (id = session) => (await api.call("ports.list", { session: id })).ports;
+    await api.call("terminals.list", { watch: true });
+    const terminal = await createTerminal(client, { session });
+    expect(terminal).not.toHaveProperty("shellPid");
+    expect(terminal).not.toHaveProperty("shellExecutable");
+    expect(terminal).not.toHaveProperty("launchMark");
+    await api.call("terminals.attach", { terminal: terminal.id, transfer: 1 });
+    writeFileSync(
+      join(projectFolder, "runner.cjs"),
+      'require("node:child_process").spawnSync(process.execPath, ["page.cjs"], {stdio:"inherit"});',
+    );
+    writeFileSync(
+      join(projectFolder, "page.cjs"),
+      `
+      const {createServer} = require("node:net");
+      createServer().listen(4321, "127.0.0.1", () => {
+        createServer().listen(0, "127.0.0.1", () => console.log("Serving two pages"));
+      });
+    `,
+    );
+    expect(await list()).toEqual([]);
+    await input(
+      client,
+      terminal.id,
+      `sleep 120 & other=$!; ${JSON.stringify(process.execPath)} runner.cjs\r`,
+    );
+    await client.waitForText(1, "Serving two pages");
+    await expect
+      .poll(() => list(), { timeout: 10_000 })
+      .toMatchObject([
+        {
+          port: 4321,
+          program: "page",
+          source: "terminal",
+          terminal: terminal.id,
+          stopToken: expect.any(String),
+        },
+        {
+          program: "page",
+          source: "terminal",
+          terminal: terminal.id,
+          stopToken: expect.any(String),
+        },
+      ]);
+    await client.waitForEvent(
+      "terminals.changed",
+      ({ terminal: t }) => t.id === terminal.id && t.foreground === "runner",
+    );
+    expect(await list(second)).toEqual([]);
+    await api.call("settings.update", { discoverSessionPorts: false });
+    expect(await list()).toEqual([]);
+    await api.call("settings.update", {
+      discoverSessionPorts: true,
+      allowPortForwardStreams: false,
+    });
+    const stopToken = (await list()).find((row) => row.port === 4321)!.stopToken!;
+    await withTimeout(
+      api
+        .call("ports.stop", { session, stopToken })
+        .then(() => list())
+        .then((ports) => {
+          expect(ports).toEqual([]);
+        }),
+      2000,
+      "both ports to close",
+    );
+    expect((await refusal(api.call("ports.stop", { session, stopToken }))).code).toBe(
+      errorCode.changed,
+    );
+    await input(client, terminal.id, 'kill -0 "$other" && printf "shell-%s\\n" alive\r');
+    await client.waitForText(1, "shell-alive");
+    expect(client.text(1)).toContain("Serving two pages");
+    await expect
+      .poll(async () => {
+        const { terminals } = await api.call("terminals.list", { target: { session } });
+        return terminals.map(({ id, state, foreground }) => ({ id, state, foreground }));
+      })
+      .toEqual([{ id: terminal.id, state: "running", foreground: undefined }]);
+    await input(client, terminal.id, `exec ${JSON.stringify(process.execPath)} page.cjs\r`);
+    await client.waitForEvent(
+      "terminals.changed",
+      ({ terminal: t }) => t.id === terminal.id && t.foreground === "page",
+    );
+    const page = { program: "page", source: "terminal", terminal: terminal.id };
+    await expect
+      .poll(() => list(), { timeout: 10_000 })
+      .toEqual([
+        { ...page, port: 4321 },
+        { ...page, port: expect.any(Number) },
+      ]);
+    expect(await list(second)).toEqual([]);
+  }, 60_000);
 });

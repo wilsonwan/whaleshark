@@ -26,7 +26,13 @@ import { initAppearance } from "../theme";
 import { resetKeptPlaces } from "../timeline";
 import { setupUser } from "./fast-clock";
 
-export { createMockDictationSource, sampleDictation, createMockGitSource, createMockSource };
+export {
+  createMockDictationSource,
+  sampleDictation,
+  createMockGitSource,
+  createMockSource,
+  createMockTerminalSource,
+};
 export { file, folder, repo, type FolderTree, type TreeFolder } from "../sessions/mock";
 export {
   sampleAgents,

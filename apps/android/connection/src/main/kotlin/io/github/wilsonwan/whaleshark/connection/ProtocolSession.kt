@@ -141,6 +141,7 @@ import io.github.wilsonwan.whaleshark.protocol.SESSION_MOVE_HISTORY
 import io.github.wilsonwan.whaleshark.protocol.SESSION_MOVE_SETTINGS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_PORTS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_SEARCH
+import io.github.wilsonwan.whaleshark.protocol.SESSION_SERVERS
 import io.github.wilsonwan.whaleshark.protocol.SHARED_PROJECTS
 import io.github.wilsonwan.whaleshark.protocol.SIDE_CHATS
 import io.github.wilsonwan.whaleshark.protocol.SIDE_CHAT_KEYS
@@ -237,6 +238,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         GIT_PUSH_CHECKOUT,
         IMAGE_READ,
         SESSION_PORTS,
+        SESSION_SERVERS,
         PORT_STREAMS,
         PORT_FAMILY,
         SCHEDULES,

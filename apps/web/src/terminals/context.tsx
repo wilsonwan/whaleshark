@@ -177,7 +177,8 @@ export function showTerminal(id: string) {
     current.shown.select(id);
   } else if (opened && current) {
     current.selection(viewKey(machineOf(opened.source.getConnection()), opened.session.id)).id = id;
-    showTerminals();
+    if (getLayout().state.bottom) requestFocus();
+    else showTerminals();
   }
 }
 export function newTerminal() {

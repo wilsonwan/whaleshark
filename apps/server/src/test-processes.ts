@@ -1,4 +1,20 @@
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
+
+/** A listener prints its chosen port on startup. Report an early exit instead of waiting for data forever. */
+export function listeningPort(child: ChildProcessWithoutNullStreams) {
+  return new Promise<number>((resolve, reject) => {
+    let reason = "";
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+      reason += chunk;
+    });
+    child.stdout.once("data", (port: Buffer) => resolve(Number(port)));
+    child.once("error", reject);
+    child.once("close", (code, signal) =>
+      reject(new Error(`Listener exited (${signal ?? code}) before reporting its port. ${reason}`)),
+    );
+  });
+}
 
 /**
  * The pids of the processes whose environment or command line holds `marker`, such as a test's

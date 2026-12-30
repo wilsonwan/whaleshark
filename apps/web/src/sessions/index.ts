@@ -1,5 +1,6 @@
 export { ConversationProject, OriginLine, useOrigin } from "./Origin";
 export { connectionId } from "./connection-id";
+export { terminalWorking } from "./terminal-activity";
 export {
   ConversationSession,
   conversationOf,
@@ -164,6 +165,7 @@ export {
   shownAs,
   placeVisit,
 } from "./open";
+export { useShowBeside } from "./show-beside";
 export { clearOpeningRead, readMark, watchVisible, wasOpenedUnread } from "./opening";
 export {
   leaveThread,
