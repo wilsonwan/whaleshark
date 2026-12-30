@@ -142,6 +142,10 @@ internal class MachineSessions(
 
     /** What the list shows until the server sent its own. */
     var last: KeptList? = null
+        set(value) {
+            field = value
+            icons.observe(shownDirectory())
+        }
 
     val connection
         get() = link.state.value as? Connected
@@ -323,6 +327,7 @@ internal class MachineSessions(
                 projects.observe()
                 val epoch = snapshot.cursor?.epoch
                 val shown = last?.until(snapshot) ?: snapshot
+                icons.observe(shown)
                 fun session(key: String) = shown.session(key)?.data as? EntityData.Session
                 fun waiting(row: EntityData.Session?) =
                     row?.request?.takeIf { row.state == SessionState.NEEDS_YOU }

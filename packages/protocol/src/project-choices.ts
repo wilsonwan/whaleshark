@@ -1,4 +1,5 @@
 import { commandChoicesSchema } from "./folder-commands.ts";
+import { folderMarkSchema } from "./folder-marks.ts";
 import { projectGitTextSchema } from "./git-text.ts";
 import { titleInstructionsSchema } from "./title-instructions.ts";
 import { z } from "zod";
@@ -21,6 +22,9 @@ export const projectChoicesFeature = "project-choices";
 /** The most pictures `projects.icons` gives. */
 export const maxIconChoices = 12;
 
+/** The bytes that all pictures of one `projects.icons` have together at most. */
+export const maxIconChoicesBytes = maxIconBytes;
+
 /** What stands for the project's letter in the place of a picture's path. */
 export const letterIcon = "";
 
@@ -39,7 +43,18 @@ export const projectIconSchema = z
     "expected a path inside the folder",
   );
 
-const icon = projectsIconResultSchema.shape.icon.unwrap().required();
+const picture = projectsIconResultSchema.shape.icon.unwrap().extend({
+  path: projectIconSchema.min(1),
+  data: z
+    .base64()
+    .min(1)
+    .max(4 * Math.ceil(maxIconChoicesBytes / 3)),
+});
+
+function decodedBytes(data: string) {
+  const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
+  return (data.length / 4) * 3 - padding;
+}
 
 export const projectChoicesMethods = {
   /**
@@ -56,19 +71,25 @@ export const projectChoicesMethods = {
         startAgent: newSessionAgentUpdateSchema.nullable().optional(),
         startMode: permissionModeSchema.nullable().optional(),
         icon: projectIconSchema.nullable().optional(),
+        folderMark: folderMarkSchema.nullable().optional(),
         /** Requires `git-text-rules`. */
         gitText: projectGitTextSchema.optional(),
         titleInstructions: titleInstructionsSchema.optional(),
       })
       .refine(
-        ({ startAgent, startMode, icon, commands, gitText, titleInstructions }) =>
+        ({ startAgent, startMode, icon, folderMark, commands, gitText, titleInstructions }) =>
           commands !== undefined ||
           startAgent !== undefined ||
           startMode !== undefined ||
           icon !== undefined ||
+          folderMark !== undefined ||
           gitText !== undefined ||
           titleInstructions !== undefined,
         "expected at least one choice",
+      )
+      .refine(
+        ({ icon, folderMark }) => folderMark == null || icon === letterIcon,
+        "expected an empty icon path with a folder mark",
       ),
     result: z.object({}),
   },
@@ -80,11 +101,13 @@ export const projectChoicesMethods = {
     params: projectsIconParamsSchema.omit({ version: true }),
     result: z.object({
       icons: z
-        .array(icon.extend({ path: z.string().max(maxProjectIconLength) }))
-        .max(maxIconChoices),
+        .array(picture)
+        .max(maxIconChoices)
+        .refine(
+          (icons) =>
+            icons.reduce((total, { data }) => total + decodedBytes(data), 0) <= maxIconChoicesBytes,
+          "expected at most 512 KiB of pictures",
+        ),
     }),
   },
 };
-
-/** The bytes that all pictures of one `projects.icons` have together at most. */
-export const maxIconChoicesBytes = maxIconBytes;

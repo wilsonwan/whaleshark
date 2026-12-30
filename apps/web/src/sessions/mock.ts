@@ -2438,10 +2438,14 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     },
     favicon: () => Promise.resolve(ok(null)),
     projectIcon: (id) => {
-      const chosen = state.projects.find((project) => project.id === id)?.icon;
+      const project = state.projects.find((project) => project.id === id);
+      if (project?.folderMark) return project.folderMark;
+      const chosen = project?.icon;
       if (chosen === letterIcon) return null;
-      const picture = options.iconChoices?.[id]?.find(({ path }) => path === chosen);
-      return picture?.url ?? options.projectIcons?.[id] ?? null;
+      const pictures = options.iconChoices?.[id];
+      return chosen === undefined
+        ? (options.projectIcons?.[id] ?? pictures?.[0]?.url ?? null)
+        : (pictures?.find(({ path }) => path === chosen)?.url ?? null);
     },
     watchProjectIcon(id, listener) {
       const changed = ({ projects }: SourceChange) => {
@@ -2453,7 +2457,10 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       };
     },
     listProjectIcons: (id) => Promise.resolve(ok(options.iconChoices?.[id] ?? [])),
-    setProjectChoices(id, { startAgent, startMode, icon, commands, gitText, titleInstructions }) {
+    setProjectChoices(
+      id,
+      { startAgent, startMode, icon, folderMark, commands, gitText, titleInstructions },
+    ) {
       const project = state.projects.find((candidate) => candidate.id === id);
       if (!project)
         return Promise.resolve(
@@ -2479,6 +2486,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       else if (startMode === null) delete next.startMode;
       if (typeof icon === "string") next.icon = icon;
       else if (icon === null) delete next.icon;
+      if (folderMark) next.folderMark = folderMark;
+      else if (icon !== undefined || folderMark === null) delete next.folderMark;
       publish({ projects: [next] });
       return done;
     },

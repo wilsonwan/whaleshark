@@ -113,6 +113,52 @@ class KeptListsTest {
     }
 
     @Test
+    fun folderMarksReturnWithTheListWithoutKeepingPicturePaths() {
+        val marks =
+            listOf(
+                FolderMark.Symbol("rocket", 3),
+                FolderMark.Emoji("🍋"),
+                FolderMark.Initials("茶2", 8),
+            )
+        val project = EntityData.Project("Atlas", "/work", null)
+        val kept =
+            list(
+                    "picture" to project.copy(icon = "images/icon.png"),
+                    *marks
+                        .mapIndexed { index, mark ->
+                            "mark$index" to project.copy(icon = LETTER_ICON, folderMark = mark)
+                        }
+                        .toTypedArray(),
+                )
+                .forTheList()
+        lists.write("m", kept)
+        val read = checkNotNull(lists.read("m"))
+        assertEquals(kept, read)
+        assertNull(read.project("picture")?.icon)
+        marks.forEachIndexed { index, mark ->
+            assertEquals(mark, read.project("mark$index")?.folderMark)
+        }
+    }
+
+    @Test
+    fun aMarkedFolderKeepsItsMarkWhenItNoLongerNeedsAPath() {
+        val marked =
+            EntityData.Project(
+                "Demo",
+                "/$KEY/demo",
+                null,
+                icon = LETTER_ICON,
+                folderMark = FolderMark.Emoji("🍋"),
+            )
+        lists.write("m", list("other" to marked).forTheList())
+        assertEquals(marked.copy(path = hideKeys(marked.path)), lists.read("m")?.project("other"))
+
+        val renamed = marked.copy(name = "Atlas")
+        lists.write("m", list("other" to renamed).forTheList())
+        assertEquals(renamed.copy(path = ""), lists.read("m")?.project("other"))
+    }
+
+    @Test
     fun onlyAStarterOnAnotherComputerIsKept() {
         val away = "away-from:8c3d5e7f-1a2b-4c3d-8e9f-a0b1c2d3e4f5:s"
         val kept =
@@ -126,7 +172,7 @@ class KeptListsTest {
     @Test
     fun aListOfAnEarlierVersionIsStillRead() {
         val kept = list("a" to session("First")).forTheList()
-        for ((version, missing) in listOf(1 to 2, 2 to 1)) {
+        for ((version, missing) in listOf(1 to 2, 2 to 1, 3 to 0)) {
             lists.write("m", kept)
             val file = files().single()
             val old = file.readBytes().dropLast(missing).toByteArray()

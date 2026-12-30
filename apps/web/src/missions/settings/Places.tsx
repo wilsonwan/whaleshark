@@ -302,7 +302,7 @@ function FolderSelect({
       items={folders.map(({ id, name }) => ({
         value: id,
         label: name,
-        icon: <ProjectIcon project={id} name={name} />,
+        icon: <ProjectIcon own project={id} name={name} />,
       }))}
       value={null}
       onValueChange={onChoose}
@@ -343,7 +343,7 @@ function FolderRow({
         <FolderName
           name={name}
           path={row?.path ?? ""}
-          icon={<ProjectIcon project={whole} name={name} />}
+          icon={<ProjectIcon own project={whole} name={name} />}
         />
         {isChief ? (
           <span className="shrink-0 text-small text-muted">The coordinator works here</span>

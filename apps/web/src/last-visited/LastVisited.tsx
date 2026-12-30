@@ -66,7 +66,7 @@ function Visit({
       onPointerMove={onPointerMove}
       onClick={onOpen}
     >
-      <ProjectIcon project={session.project} name={folder} size="size-5" />
+      <ProjectIcon own project={session.project} name={folder} size="size-5" />
       <span className="flex min-w-0 flex-1 flex-col">
         <span
           className={cx(

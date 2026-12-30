@@ -41,7 +41,7 @@ internal fun ProjectPage(
     val data = project.on(machine.entry.id)?.data ?: return
     val archive = project.folderArchive(machines)
     val connection = machine.state() as? Connected
-    val busy = projects.busy(sheet.id)
+    val busy = projects.busy(sheet.id) || sheet.savingIcon
     val enabled = connection != null && !busy
     val several = machines.size > 1
     fun failed(message: String) {
@@ -119,13 +119,27 @@ internal fun ProjectPage(
                 sheet.rename = Draft(data.name)
             }
         )
-        if (keeping.isNotEmpty())
+        if (keeping.isNotEmpty()) {
             add(
                 MenuEntry("Change icon…", LineIcons.image, enabled = enabled, tag = "change-icon") {
                     sheet.error = null
-                    sheet.choosing = StartPart.ICON
+                    sheet.resetIconFailure = null
+                    sheet.iconDraft =
+                        FolderIconDraft(data.name, keeping.first().project.data.iconChoice)
                 }
             )
+            if (keeping.any { !it.project.data.iconChoice.automatic })
+                add(
+                    MenuEntry(
+                        "Use automatic icon",
+                        LineIcons.rotateCcw,
+                        enabled = enabled,
+                        tag = "automatic-icon",
+                    ) {
+                        projects.setIcon(sheet, keeping, FolderIconChoice())
+                    }
+                )
+        }
         if (isJoinedByName)
             add(
                 MenuEntry(
@@ -161,7 +175,20 @@ internal fun ProjectPage(
         Modifier.testTag("project-page"),
         menu,
         detail = place?.let { { PlaceLine(it.marked(), null) } },
+        mark = { ProjectMark(machine.sessions, sheet.id, data.name, size = 22.dp) },
     ) {
+        sheet.resetIconFailure?.let { failure ->
+            Column(side) {
+                MessageLine(failure)
+                Action(
+                    "Try again",
+                    "retry-automatic-icon",
+                    enabled = enabled && keeping.isNotEmpty(),
+                ) {
+                    projects.setIcon(sheet, keeping, FolderIconChoice())
+                }
+            }
+        }
         LazyColumn(
             Modifier.weight(1f).imePadding().testTag("project-rows"),
             contentPadding = PaddingValues(vertical = 8.dp),
@@ -224,12 +251,10 @@ internal fun ProjectPage(
             if (several) item("computers") { Column { Computers(project, sheet, machines) } }
         }
     }
-    keeping.firstOrNull()?.let { lead ->
-        if (sheet.choosing == StartPart.ICON)
-            ProjectIconSheet(lead, { sheet.choosing = null }) { icon ->
-                sheet.error = null
-                for (one in keeping) one.projects.setIcon(one.project.id, icon, ::failed)
-            }
+    sheet.iconDraft?.let { draft ->
+        ProjectIconSheet(keeping, draft, sheet.savingIcon, { sheet.iconDraft = null }) {
+            projects.setIcon(sheet, keeping, it)
+        }
     }
 }
 

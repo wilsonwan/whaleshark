@@ -31,17 +31,18 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
 }
 
-abstract class ExportProtocolExamples : DefaultTask() {
+abstract class ExportProtocolFile : DefaultTask() {
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val sources: ConfigurableFileCollection
     @get:Internal abstract val script: RegularFileProperty
+    @get:Input abstract val fileName: Property<String>
     @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
     @get:Inject abstract val exec: ExecOperations
 
     @TaskAction
     fun export() {
-        val output = outputDirectory.get().file("protocol-examples.json").asFile
+        val output = outputDirectory.get().file(fileName.get()).asFile
         exec.exec { commandLine("node", script.get().asFile.path, output.path) }
     }
 }
@@ -49,8 +50,9 @@ abstract class ExportProtocolExamples : DefaultTask() {
 val repository = rootProject.layout.projectDirectory.dir("../..")
 
 val exportProtocolExamples =
-    tasks.register<ExportProtocolExamples>("exportProtocolExamples") {
+    tasks.register<ExportProtocolFile>("exportProtocolExamples") {
         dependsOn(":checkNodeVersion")
+        fileName = "protocol-examples.json"
         script = repository.file("scripts/android-protocol-examples.ts")
         sources.from(
             repository.dir("packages/protocol/src").asFileTree.matching {
@@ -66,3 +68,19 @@ val exportProtocolExamples =
     }
 
 sourceSets { test { resources.srcDir(exportProtocolExamples) } }
+
+val exportFolderIcons =
+    tasks.register<ExportProtocolFile>("exportFolderIcons") {
+        dependsOn(":checkNodeVersion")
+        fileName = "FolderIconCatalogue.kt"
+        script = repository.file("scripts/android-folder-icons.ts")
+        sources.from(
+            script,
+            repository.file("scripts/android-icons-convert.ts"),
+            repository.file("packages/protocol/src/folder-marks.ts"),
+            repository.file("packages/protocol/src/mission-icons.ts"),
+        )
+        outputDirectory = layout.buildDirectory.dir("generated/sources/folderIcons")
+    }
+
+kotlin.sourceSets { main { kotlin.srcDir(exportFolderIcons) } }

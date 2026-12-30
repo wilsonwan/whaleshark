@@ -3,7 +3,7 @@ import { useRepository } from "../mcp/Repository";
 import { directorySummary, machinePlace } from "../connection";
 import { ConnectionIcon } from "../machines";
 import { useSeveralMachines } from "../machines/several";
-import { ProjectIcon } from "../projects/ProjectIcon";
+import { JoinedProjectIcon, ProjectIcon } from "../projects/ProjectIcon";
 import {
   BringingState,
   bringTo,
@@ -406,7 +406,7 @@ function FromOtherComputers({
       <SourceProvider source={computer.source}>
         {offered.map(({ entry, coming }) => (
           <div key={entry.id} className="flex items-center gap-4 px-3.5 py-1.5">
-            <ProjectIcon project={entry.projects[0]!.id} name={entry.name} size="-mr-1 size-6" />
+            <JoinedProjectIcon entry={entry} size="-mr-1 size-6" />
             <div className="flex min-w-0 flex-1 flex-col">
               <span className="truncate text-ui font-medium">{entry.name}</span>
               <span className="truncate text-small text-muted">
@@ -469,7 +469,7 @@ function ProjectRow({
         {ofEntry ? (
           <ConnectionIcon machine={project.machine} className="size-4 text-muted" />
         ) : (
-          <ProjectIcon project={project.id} name={project.name} size="-mr-1 size-6" />
+          <ProjectIcon own project={project.id} name={project.name} size="-mr-1 size-6" />
         )}
         <div className="flex min-w-40 flex-1 flex-col">
           {renaming ? (

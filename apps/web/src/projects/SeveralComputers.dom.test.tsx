@@ -122,6 +122,15 @@ async function start({
 const asked = (fake: FakeServer, method: string) =>
   fake.requests.filter((request) => request.method === method).map(({ params }) => params);
 
+test("the folder list shows the mark of a folder that lives only on the laptop", async () => {
+  const { page } = await start({
+    laptop: [
+      project("p1", "atlas", { ...atlas, icon: "", folderMark: { kind: "emoji", value: "🌐" } }),
+    ],
+  });
+  expect(page.getByText("🌐")).toBeTruthy();
+});
+
 test("a project on two computers is one entry that names them, and shows its address", async () => {
   const { page, open } = await start({
     office: [project("p1", "atlas", atlas), project("p2", "alone")],
@@ -370,13 +379,14 @@ test("a partial restore keeps its error and a one-press retry in the active list
 test("a computer offers the projects of the others, one by one or all", async () => {
   const { user, laptop, page } = await start({
     office: [
-      project("p1", "atlas", atlas),
+      project("p1", "atlas", { ...atlas, icon: "", folderMark: { kind: "emoji", value: "🌍" } }),
       project("p2", "notes", { sharedKey: "folder:notes" }),
       project("p3", "alone"),
     ],
   });
   act(() => chooseScope(forgeId));
   const offers = within(await page.findByRole("region", { name: "On your other computers" }));
+  expect(offers.getByText("🌍")).toBeTruthy();
   expect(offers.getAllByRole("button").map(({ textContent }) => textContent)).toEqual([
     "Add all",
     "Add",

@@ -77,6 +77,7 @@ import {
 import { diagnosticsFeature } from "./diagnostics.ts";
 import { recordFeature } from "./record.ts";
 import { recordReceiverFeature } from "./record-receiver.ts";
+import { folderCustomIconsFeature } from "./folder-marks.ts";
 import { commandPagesFeature, folderCommandsFeature } from "./folder-commands.ts";
 import { folderArchiveFeature, projectRemovalCountFeature } from "./projects.ts";
 import { projectChoicesFeature } from "./project-choices.ts";
@@ -300,6 +301,7 @@ export const supportedFeatures: readonly string[] = [
   skillsFeature,
   skillTextFeature,
   projectChoicesFeature,
+  folderCustomIconsFeature,
   projectRemovalCountFeature,
   folderCommandsFeature,
   commandPagesFeature,
@@ -509,6 +511,7 @@ export const androidAppName = "whaleshark-android";
  * `command-pages`: a saved command has the address of its page in `page`.
  * `project-choices`: a project keeps the agent, model and permission mode of its new sessions and its
  * icon, with `projects.setChoices` and `projects.icons`.
+ * `folder-custom-icons`: a folder can have a coloured symbol, an emoji or initials in `folderMark`.
  * `project-removal-count`: `projects.remove` checks the confirmed session count.
  * `folder-archive`: `projects.setArchived` changes the live folder’s `archived` flag.
  * `folder-pins`: the order of pinned folders follows the person in `sidebar.pinnedFolders`.
@@ -721,6 +724,7 @@ export const serverFeatures: readonly string[] = [
   skillsFeature,
   skillTextFeature,
   projectChoicesFeature,
+  folderCustomIconsFeature,
   projectRemovalCountFeature,
   folderCommandsFeature,
   commandPagesFeature,

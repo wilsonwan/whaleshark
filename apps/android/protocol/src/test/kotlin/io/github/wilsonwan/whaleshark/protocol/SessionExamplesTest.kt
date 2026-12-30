@@ -780,6 +780,14 @@ class SessionExamplesTest {
                     setOf("icon") -> setProjectIcon(p.str("project"), p.str("icon"))
                     setOf("titleInstructions") ->
                         setProjectTitleInstructions(p.str("project"), p.str("titleInstructions"))
+                    setOf("icon", "folderMark") ->
+                        setProjectIcon(
+                            p.str("project"),
+                            p.getValue("icon").jsonPrimitive.contentOrNull,
+                            p.getValue("folderMark")
+                                .takeUnless { it == JsonNull }
+                                ?.let { checkNotNull(readFolderMark(it)) },
+                        )
                     setOf("gitText") -> {
                         val text = p.getValue("gitText").jsonObject
                         val style = GitTextStyle.of(text.str("style"))

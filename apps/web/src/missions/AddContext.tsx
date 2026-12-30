@@ -241,7 +241,7 @@ export function AddContext({
             const name = projects.find((project) => project.id === id)?.name ?? "Unknown folder";
             return (
               <li key={id} className="flex min-h-8.5 items-center gap-2.5">
-                <ProjectIcon project={id} name={name} />
+                <ProjectIcon own project={id} name={name} />
                 <span className="min-w-0 flex-1 truncate">{name}</span>
                 {id !== filledIn && (
                   <IconButton

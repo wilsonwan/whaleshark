@@ -5,6 +5,7 @@ import { agentVariablesSchema } from "./agent-variables.ts";
 import { agentDetailsSchema } from "./agent-details.ts";
 import { agentIdSchema, agentText } from "./agent-identity.ts";
 import { savedCommandsSchema } from "./folder-commands.ts";
+import { folderMarkSchema } from "./folder-marks.ts";
 import { gitTextRulesSchema, gitTextStyleSchema, projectGitTextSchema } from "./git-text.ts";
 import { z } from "zod";
 import { titleApiSchema } from "./title-api.ts";
@@ -645,6 +646,7 @@ export const entityKinds = {
          * while it has the one `projects.icon` finds, and from older servers.
          */
         icon: z.string().max(maxProjectIconLength).optional(),
+        folderMark: folderMarkSchema.optional().catch(undefined),
         /**
          * How its commits and pull requests are written, on all of the person's computers. Absent
          * while nobody chose it, and from older servers.

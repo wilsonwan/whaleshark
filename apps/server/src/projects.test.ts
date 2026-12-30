@@ -223,20 +223,156 @@ describe("projects", () => {
   });
 });
 
-describe("a project's trust", () => {
-  const load = (db: ReturnType<typeof memoryDatabase>) => {
+function load(db: ReturnType<typeof memoryDatabase>) {
+  const directory = new Directory();
+  const projects = new Projects({
+    db,
+    directory,
+    log: () => {},
+    limit: maxProjects,
+    defaultTrust: () => "ask",
+  });
+  projects.load();
+  return { directory, projects };
+}
+
+describe("folder icon choices", () => {
+  const folderMark = { kind: "symbol", name: "rocket", color: 5 } as const;
+
+  test("connected clients see icon choices in both directions and rejected writes change nothing", async ({
+    onTestFinished,
+  }) => {
+    const { db, projects } = setup();
+    const { id: project } = projects.add("/nonexistent/atlas");
     const directory = new Directory();
-    const projects = new Projects({
+    const stops: (() => Promise<void>)[] = [];
+    const handlers = setupHandlers({
       db,
       directory,
-      log: () => {},
-      limit: maxProjects,
-      defaultTrust: () => "ask",
+      runGit: async () => ({ code: 128, stdout: Buffer.alloc(0), cut: false, stderr: "" }),
+      onStop: (stop) => stops.push(stop),
     });
-    projects.load();
-    return { directory, projects };
-  };
+    const desktop = setupConnection({ directory, handlers });
+    const phone = setupConnection({ directory, handlers });
+    const older = setupConnection({ directory, handlers });
+    onTestFinished(async () => {
+      desktop.connection.closed();
+      phone.connection.closed();
+      older.connection.closed();
+      for (const stop of stops) await stop();
+      db.close();
+    });
+    for (const client of [desktop, phone]) {
+      client.hello(["project-choices", "folder-custom-icons"]);
+      client.request(1, "directory.subscribe", {});
+      expect(await client.reply(1)).toMatchObject({ result: { reset: true } });
+    }
+    const emoji = { kind: "emoji", value: "👩🏽‍💻" };
+    const initials = { kind: "initials", value: "A٣", color: 17 };
+    let id = 1;
+    for (const [from, to] of [
+      [desktop, phone],
+      [phone, desktop],
+    ]) {
+      for (const choice of [
+        { icon: "", folderMark },
+        { icon: "logo.png" },
+        { icon: "", folderMark: emoji },
+        { icon: "" },
+        { icon: "", folderMark: initials },
+      ]) {
+        const before = to.sent.length;
+        from.request(++id, "projects.setChoices", { project, ...choice });
+        expect(await from.reply(id)).toMatchObject({ result: {} });
+        if (!("folderMark" in choice))
+          expect(directory.get("project", project)?.data).not.toHaveProperty("folderMark");
+        expect(to.sent.slice(before)).toContainEqual(
+          expect.objectContaining({
+            type: "event",
+            name: "directory.changed",
+            data: expect.objectContaining({
+              entities: [
+                expect.objectContaining({ id: project, data: expect.objectContaining(choice) }),
+              ],
+            }),
+          }),
+        );
+      }
+    }
+    const before = directory.seq;
+    for (const invalid of [
+      { ...folderMark, name: "unknown" },
+      { ...folderMark, color: -1 },
+      { ...initials, value: "ABC" },
+      { ...emoji, value: "hello" },
+      { ...emoji, value: "🌿🌿" },
+    ]) {
+      phone.request(++id, "projects.setChoices", { project, icon: "", folderMark: invalid });
+      expect(await phone.reply(id)).toMatchObject({ error: { code: "invalid_params" } });
+    }
+    expect(directory.seq).toBe(before);
+    expect(load(db).projects.get(project)?.choices).toEqual({ icon: "", folderMark: initials });
+    older.hello(["project-choices"]);
+    older.request(1, "projects.setChoices", { project, icon: "" });
+    expect(await older.reply(1)).toMatchObject({ result: {} });
+    expect(load(db).projects.get(project)?.choices).toEqual({ icon: "" });
+    expect(directory.get("project", project)?.data).not.toHaveProperty("folderMark");
+    desktop.request(++id, "projects.setChoices", { project, icon: null, folderMark: null });
+    expect(await desktop.reply(id)).toMatchObject({ result: {} });
+    expect(load(db).projects.get(project)?.choices).toEqual({});
+    expect(directory.get("project", project)?.data).not.toHaveProperty("icon");
+    expect(directory.get("project", project)?.data).not.toHaveProperty("folderMark");
+  });
 
+  test("a restart keeps each choice and a legacy icon write clears only the mark", () => {
+    const { db, projects, changes } = setup();
+    const { id: project } = projects.add("/code/api");
+    const commands = [{ name: "Test", line: "make test" }];
+    const gitText = { style: "custom", rules: "Include the issue number" } as const;
+    projects.setChoices({ project, commands, startMode: "ask", gitText });
+    projects.setChoices({ project, icon: "", folderMark });
+    expect(changes).toHaveLength(3);
+    projects.setChoices({ project, startMode: "full-access" });
+    const other = { commands, gitText, startMode: "full-access" };
+    const loaded = load(db);
+    expect(loaded.directory.get("project", project)?.data).toMatchObject({
+      ...other,
+      icon: "",
+      folderMark,
+    });
+    for (const icon of ["public/logo.png", "", null]) {
+      loaded.projects.setChoices({ project, icon: "", folderMark });
+      loaded.projects.setChoices({ project, icon });
+      const again = load(db);
+      expect(again.projects.get(project)?.choices).toEqual({
+        ...other,
+        ...(icon !== null && { icon }),
+      });
+      expect(again.directory.get("project", project)?.data).not.toHaveProperty("folderMark");
+    }
+  });
+
+  test("the mark and the path change in one transaction and a bad stored value leaves the letter", () => {
+    const { db, projects, directory } = setup();
+    const { id: project } = projects.add("/code/app");
+    projects.setChoices({ project, icon: "", folderMark });
+    db.exec(
+      "CREATE TEMP TRIGGER refuse BEFORE UPDATE ON projects BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+    );
+    expect(() => projects.setChoices({ project, icon: null, folderMark: null })).toThrow(
+      /disk full/,
+    );
+    expect(directory.seq).toBe(2);
+    expect(load(db).projects.get(project)?.choices).toEqual({ icon: "", folderMark });
+    db.prepare("UPDATE settings SET value = ? WHERE name = ?").run(
+      JSON.stringify({ kind: "unknown" }),
+      "folder-mark:" + project,
+    );
+    expect(load(db).projects.get(project)?.choices).toEqual({ icon: "" });
+  });
+});
+
+describe("a project's trust", () => {
   test.each<ProjectTrust>(["ask", "trusted", "untrusted"])(
     "an add gives the project the default trust %s, stores it and shows it",
     (trust) => {

@@ -214,6 +214,7 @@ describe("client connection", () => {
           "skills",
           "skill-text",
           "project-choices",
+          "folder-custom-icons",
           "project-removal-count",
           "folder-commands",
           "command-pages",

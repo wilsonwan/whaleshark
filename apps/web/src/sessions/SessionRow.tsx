@@ -193,6 +193,7 @@ function SentenceLine({ session, sidebar, folder }: RowLookProps) {
     <span className="flex h-4.5 w-full items-center gap-1.75 text-small">
       {folder !== undefined && (
         <ProjectIcon
+          own
           project={session.project}
           name={folder}
           size="size-3.5"

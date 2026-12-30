@@ -1411,7 +1411,9 @@ class FakeMachine(
                 val chosen = params - "project"
                 change(
                     old.updated {
-                        val data = old.getValue("data").jsonObject - chosen.keys
+                        val replaced =
+                            if ("icon" in chosen) chosen.keys + "folderMark" else chosen.keys
+                        val data = old.getValue("data").jsonObject - replaced
                         put("data", JsonObject(data + chosen.filterValues { it != JsonNull }))
                     }
                 )

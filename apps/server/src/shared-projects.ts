@@ -9,7 +9,10 @@ import {
   folderKey,
   folderNameSchema,
   folderOfKey,
+  folderMarkSchema,
+  type FolderMark,
   followedLists,
+  letterIcon,
   type NewSessionAgent,
   newSessionAgentUpdateSchema,
   type ProjectGitText,
@@ -35,6 +38,9 @@ import type { SessionClock } from "./timeline.ts";
 const readAgainMs = 60_000;
 /** An app waits this long at most, so that it seldom sees a project alone that is on others too. */
 const startWaitMs = 1000;
+
+const sharedIcon = ({ choices }: StoredProject): string | FolderMark | false =>
+  choices?.folderMark ?? choices?.icon ?? false;
 
 interface Options {
   projects: Projects;
@@ -94,13 +100,22 @@ export class SharedProjects {
       use: (value, { id }) =>
         void projects.setChoices({ project: id, startAgent: value === false ? null : value }),
     };
-    const icon: SharedValue<string | false> = {
+    const icon: SharedValue<string | FolderMark | false> = {
       list: followedLists.projectIcons,
-      read: (kept) => (kept === false ? kept : projectIconSchema.safeParse(kept).data),
-      here: ({ choices }) => choices?.icon ?? false,
+      read: (kept) =>
+        kept === false
+          ? kept
+          : typeof kept === "string"
+            ? projectIconSchema.safeParse(kept).data
+            : folderMarkSchema.safeParse(kept).data,
+      here: sharedIcon,
       isOwnDefault: (value) => value === false,
       use: (value, { id }) =>
-        void projects.setChoices({ project: id, icon: value === false ? null : value }),
+        void projects.setChoices(
+          typeof value === "object"
+            ? { project: id, icon: letterIcon, folderMark: value }
+            : { project: id, icon: value === false ? null : value },
+        ),
     };
     const gitText: SharedValue<ProjectGitText | false> = {
       list: followedLists.projectGitText,
@@ -226,8 +241,8 @@ export class SharedProjects {
     const project = this.#options.projects.setChoices(params);
     if (params.startAgent !== undefined)
       this.#give(followedLists.projectAgents, project, params.startAgent ?? false);
-    if (params.icon !== undefined)
-      this.#give(followedLists.projectIcons, project, params.icon ?? false);
+    if (params.icon !== undefined || params.folderMark !== undefined)
+      this.#give(followedLists.projectIcons, project, sharedIcon(project));
     if (params.gitText !== undefined)
       this.#give(followedLists.projectGitText, project, project.choices?.gitText ?? false);
     if (params.titleInstructions !== undefined)

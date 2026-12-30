@@ -311,7 +311,7 @@ function ItemContent({
       {item.kind === "inside" && item.chat ? (
         <MissionIcon icon={item.chat.icon} color={item.chat.color} />
       ) : (
-        <ProjectIcon project={session.project} name={item.project} />
+        <ProjectIcon own project={session.project} name={item.project} />
       )}
       <span className="flex min-w-0 flex-1 flex-col">
         <span className={cx("truncate", !title && "text-muted")}>

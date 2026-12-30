@@ -19,6 +19,9 @@ import {
   titleInstructionsSchema,
   defaultCopyIgnored,
   errorCode,
+  folderMarkSchema,
+  type FolderMark,
+  letterIcon,
   maxAgentVariables,
   maxPathLength,
   maxProjectNameLength,
@@ -86,6 +89,7 @@ export interface ProjectChoices {
   startAgent?: NewSessionAgent;
   startMode?: PermissionMode;
   icon?: string;
+  folderMark?: FolderMark;
   gitText?: ProjectGitText;
   titleInstructions?: string;
 }
@@ -124,6 +128,7 @@ export class Projects {
         `SELECT id, name, path, trust, env, start_agent, start_mode, icon,
           (SELECT value FROM settings WHERE name = 'folder-archived:' || projects.id) AS archived,
           (SELECT value FROM settings WHERE name = 'folder-commands:' || projects.id) AS commands,
+          (SELECT value FROM settings WHERE name = 'folder-mark:' || projects.id) AS folder_mark,
           (SELECT value FROM settings WHERE name = 'git-text:' || projects.id) AS git_text,
           (SELECT value FROM settings WHERE name = 'title-instructions:' || projects.id) AS title_instructions
           FROM projects WHERE removed_at IS NULL ORDER BY rowid`,
@@ -433,11 +438,14 @@ export class Projects {
     const choices = withoutNull({
       ...current.choices,
       ...sent,
+      ...(sent.icon !== undefined && { folderMark: sent.folderMark }),
       ...(commands && { commands: withPages(commands, saved) }),
     });
     if (isDeepStrictEqual(choices, current.choices ?? {})) return current;
     this.#transaction((db) => {
       if (commands !== undefined) keepValue(db, "folder-commands:" + id, choices.commands);
+      if (sent.icon !== undefined || sent.folderMark !== undefined)
+        keepValue(db, "folder-mark:" + id, choices.folderMark);
       if (sent.gitText !== undefined) keepValue(db, "git-text:" + id, choices.gitText);
       if (sent.titleInstructions !== undefined)
         keepValue(db, "title-instructions:" + id, choices.titleInstructions ?? "");
@@ -576,6 +584,7 @@ function withoutNull({
   startAgent,
   startMode,
   icon,
+  folderMark,
   gitText,
   titleInstructions,
 }: {
@@ -586,6 +595,7 @@ function withoutNull({
     ...(startAgent && { startAgent }),
     ...(startMode && { startMode }),
     ...(typeof icon === "string" && { icon }),
+    ...(icon === letterIcon && folderMark && { folderMark }),
     ...(gitText && !isNoGitText(gitText) && { gitText }),
     ...(titleInstructions?.trim() && { titleInstructions }),
   };
@@ -625,6 +635,7 @@ function storedChoices(row: Record<string, unknown>): ProjectChoices {
     startAgent: newSessionAgentUpdateSchema.safeParse(parseJson(row.start_agent)).data,
     startMode: permissionModeSchema.safeParse(row.start_mode).data,
     icon: projectIconSchema.safeParse(row.icon).data,
+    folderMark: folderMarkSchema.safeParse(parseJson(row.folder_mark)).data,
     gitText: projectGitTextSchema.safeParse(parseJson(row.git_text)).data,
     titleInstructions: titleInstructionsSchema.safeParse(parseJson(row.title_instructions)).data,
   });

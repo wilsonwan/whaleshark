@@ -3142,6 +3142,11 @@ const projectsSetChoices = {
     { project: apiId, gitText: { style: "inherit", rules: "" } },
     { project: apiId, titleInstructions: "Write in German.\nKeep the final punctuation." },
     { project: apiId, titleInstructions: "" },
+    { project: apiId, icon: "", folderMark: { kind: "symbol", name: "map-pin", color: 0 } },
+    { project: apiId, icon: "", folderMark: { kind: "emoji", value: "👩🏽‍💻" } },
+    { project: apiId, icon: "", folderMark: { kind: "initials", value: "茶٣", color: 17 } },
+    { project: apiId, icon: "public/logo.png" },
+    { project: apiId, icon: null, folderMark: null },
   ],
   result: [{}],
 };
