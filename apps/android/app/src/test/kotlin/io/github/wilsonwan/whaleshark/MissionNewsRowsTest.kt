@@ -199,4 +199,23 @@ class MissionNewsRowsTest {
         val timeless = rows(*evening, *question) + unknown + rows(told(6).after(5))
         assertEquals("ITEM i3", timeless.folded().shown()[1])
     }
+
+    @Test
+    fun inMinimalTheAnswerCountsForAPauseOverMidnight() {
+        val step = item(4, ItemContent.Thinking("Compare", false)).after(-10)
+        val work =
+            ConversationRow(
+                step,
+                key = "work",
+                part = RowPart.STEPS,
+                stepMode = ReaderMode.MINIMAL,
+                steps = listOf(step),
+            )
+        fun shown(minutes: Int) =
+            (rows(*evening, wrote(3).after(-25)) + work + rows(answered(5).after(minutes)))
+                .folded()
+                .shown()
+        assertEquals(listOf("EARLIER earlier", "ITEM i3", "STEPS work", "ITEM i5"), shown(5))
+        assertEquals(listOf("EARLIER earlier", "STEPS work", "ITEM i5"), shown(50))
+    }
 }

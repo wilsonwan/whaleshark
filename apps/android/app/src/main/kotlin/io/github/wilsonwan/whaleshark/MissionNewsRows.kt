@@ -167,7 +167,8 @@ internal fun List<ConversationRow>.foldedUntil(today: LocalDate, zone: ZoneId): 
 
 /**
  * Whether two neighbouring items of the rows [from] to [to], up to the first from [start] on, are
- * [LONG_PAUSE] or more apart. Rows without a time of their own repeat that of an item, or have none.
+ * [LONG_PAUSE] or more apart. Rows without a time of their own repeat that of an item, or have
+ * none.
  */
 private fun List<ConversationRow>.pausesBetween(from: Int, to: Int, start: Long): Boolean {
     val within = subList(from, to + 1).flatMap { row -> row.steps + row.item } + itemForDay(to)
