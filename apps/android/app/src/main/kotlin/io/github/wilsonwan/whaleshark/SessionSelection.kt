@@ -117,7 +117,7 @@ internal class SessionSelection {
 
 internal class SessionBranches(directory: DirectorySnapshot) {
     private val children = mutableMapOf<String, MutableList<SessionRow>>()
-    val unresolved = mutableSetOf<String>()
+    val unresolved = mutableMapOf<String, String?>()
 
     init {
         for (entity in directory.entities.values) {
@@ -128,7 +128,7 @@ internal class SessionBranches(directory: DirectorySnapshot) {
                 session.archivedAt == null &&
                     (above == null || directory.session(above.last()) == null)
             )
-                unresolved += entity.id
+                unresolved[entity.id] = above?.last()
             val row = directory.sessionRow(entity) ?: continue
             for (parent in above.orEmpty()) children.getOrPut(parent) { mutableListOf() }.add(row)
         }

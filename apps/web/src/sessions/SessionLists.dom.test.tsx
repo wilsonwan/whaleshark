@@ -596,6 +596,31 @@ describe("the Archived drawer", () => {
     expect(source.getState()?.sessions).toEqual([]);
   });
 
+  test("Undo rearchives both siblings when their parent is outside the loaded page", async () => {
+    writeSavedSetting("ask.archive", false);
+    const source = drawerOnly([
+      session("a", { parent: "root", archivedAt: T0 }),
+      session("b", { parent: "root", archivedAt: T0 }),
+      ...archivedSessions(mockArchivedPageSize),
+      session("root", { archivedAt: T0 - day }),
+    ]);
+    const { user } = renderApp({ source });
+    const archive = vi.spyOn(source, "archive");
+    await user.click(drawer()!);
+    await waitFor(() => expect(archivedTitles()).toHaveLength(mockArchivedPageSize));
+    for (const title of ["Session a", "Session b"])
+      fireEvent.keyDown(row(title), { key: "Enter", ctrlKey: true });
+    const bar = within(screen.getByRole("toolbar", { name: "Selected sessions" }));
+    await user.click(bar.getByRole("button", { name: "Unarchive" }));
+    await screen.findByText("2 sessions unarchived");
+    const restored = source.getState()!;
+    expect(restored.sessions.map((row) => row.id).sort()).toEqual(["a", "b"]);
+    expect(restored.archived.sessions.some((row) => row.id === "root")).toBe(false);
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(source.getState()?.sessions).toEqual([]));
+    expect(archive.mock.calls.map(([id]) => id).sort()).toEqual(["a", "b"]);
+  });
+
   test("Undo skips a parent when a separately restored grandchild has an unloaded parent", async () => {
     writeSavedSetting("ask.archive", false);
     const source = drawerOnly([

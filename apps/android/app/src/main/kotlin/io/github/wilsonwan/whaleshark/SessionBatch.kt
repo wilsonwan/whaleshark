@@ -25,7 +25,13 @@ private fun DirectorySnapshot.sameBranch(
     if (root.session.running || root.session.hold != null) return false
     val branches = SessionBranches(this)
     val known = expected.associateBy { it.id }
-    if (undo && branches.unresolved.any { it != root.id && it !in known }) return false
+    if (undo) {
+        val missing = branches.unresolved[root.id]
+        for ((id, ancestor) in branches.unresolved) {
+            if (id == root.id || id in known) continue
+            if (missing == null || ancestor != missing) return false
+        }
+    }
     val active = branches.below(root.id).filter { it.session.archivedAt == null }
     return active.size == known.size &&
         active.all {

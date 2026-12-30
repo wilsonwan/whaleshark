@@ -157,8 +157,10 @@ function sameActiveBranch(tree: Families, id: string, expected: readonly Session
   const known = new Map(expected.map((row) => [row.id, row]));
   const machine = tree.directory.get(id)!.machine;
   if (undo && tree.unresolved.has(machine)) {
+    const missing = tree.paths.get(id)?.missing;
     for (const [key, path] of tree.paths) {
       if (!path.broken || known.has(key)) continue;
+      if (missing !== undefined && path.missing === missing) continue;
       const row = tree.directory.get(key)!;
       if (row.machine === machine && row.archivedAt === null) return false;
     }

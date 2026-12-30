@@ -566,6 +566,29 @@ class RowActionsTest {
     }
 
     @Test
+    fun undoRearchivesBothSiblingsWhenTheirParentIsNotLoaded() = runTest {
+        start()
+        for (id in listOf("s", "b")) {
+            fake.change(
+                FakeMachine.session(id).sessionData {
+                    put("parent", "root")
+                    put("archivedAt", 100)
+                }
+            )
+        }
+        val result = submit(pick("s", "b").batch(RowAction.UNARCHIVE))
+        assertEquals("2 sessions unarchived", result.text)
+        assertNull(directory.session("root"))
+        assertEquals(Section.SESSIONS, target("s").section)
+        assertEquals(Section.SESSIONS, target("b").section)
+        undo(result)
+        assertEquals(Section.ARCHIVED, target("s").section)
+        assertEquals(Section.ARCHIVED, target("b").section)
+        assertEquals(4, fake.params("sessions.archive").size)
+        assertNull(selection.result)
+    }
+
+    @Test
     fun undoSkipsAParentWhenARestoredGrandchildHasAnUnloadedParent() = runTest {
         start()
         fake.archive("s")
