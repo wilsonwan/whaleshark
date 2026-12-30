@@ -2,6 +2,7 @@ import { matchSession } from "@whaleshark/protocol";
 import {
   families,
   type MissionRow,
+  type Missions,
   type MissionThreadRow,
   ownerOf,
   queryWords,
@@ -10,7 +11,7 @@ import {
 } from "../sessions";
 import { linkedProject } from "../markdown";
 import { fold } from "../ui/FoundName";
-import { namedLook, type Thread } from "./threads";
+import { namedInPlan, namedLook, type NamedThread, type Thread } from "./threads";
 import { keyOf, waitingAway } from "./use";
 
 export const foundThreadLimit = 10;
@@ -20,6 +21,7 @@ export interface MissionShelf {
   machine: string;
   rows: ReadonlyMap<string, MissionRow>;
   threads: ReadonlyMap<string, MissionThreadRow>;
+  store?: Pick<Missions, "known">;
 }
 
 export interface KnownMission {
@@ -158,7 +160,7 @@ export function indexMissions(given: GivenToSearch): MissionIndex {
 
   const threads: ReadThread[] = [];
   const working = new Map<string, ReadThread>();
-  function add(mission: ReadMission, id: string, named: MissionThreadRow | undefined) {
+  function add(mission: ReadMission, id: string, named: NamedThread | undefined) {
     const latest = newest.get(`${mission.key}/${id}`);
     const opens = named?.session ? whole(mission.machine, named.session) : (latest?.id ?? null);
     const session = opens === null ? undefined : tree.directory.get(opens);
@@ -187,12 +189,16 @@ export function indexMissions(given: GivenToSearch): MissionIndex {
     if (opens !== null) working.set(opens, thread);
   }
   const named = new Set<string>();
-  for (const { machine, threads: rows } of shelves)
+  for (const { machine, threads: rows, store } of shelves)
     for (const [id, row] of rows) {
       const mission = missions.get(keyOf(machine, row.mission));
       if (!mission) continue;
       named.add(`${mission.key}/${id}`);
-      add(mission, id, row);
+      const part =
+        row.state === "suggested"
+          ? store?.known(row.mission)?.parts.find((part) => part.id === id)
+          : undefined;
+      add(mission, id, namedInPlan(row, part));
     }
   for (const [key, session] of newest)
     if (!named.has(key)) add(homes.get(session.id)!, session.mission!.part!, undefined);

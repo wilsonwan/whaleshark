@@ -128,7 +128,8 @@ if (args[0] === "--version") {
           clearInterval(released);
           answer("Run the tests");
         }, 10);
-      } else if (mode !== "hang") answer(" Run the tests\\n");
+      } else if (mode === "mark") answer('::note{id="ignore"}');
+      else if (mode !== "hang") answer(" Run the tests\\n");
     }
     else if (method === "thread/sample/cancel") send({ id, result: {} });
     else if (method === "model/list") {
@@ -431,6 +432,20 @@ describe("open", () => {
     return { session, events: given.events, logs: given.logs, drops: given.drops, raw: given.raw };
   }
 
+  test("the turn starts only when Codex confirms turn/start", async () => {
+    const h = harness();
+    const release = join(root, "release");
+    const { session, events } = await open(h, { FAKE_TURN_WAIT: release });
+    await session.startTurn("Go on", []);
+    const started = vi.fn();
+    session.whenTurnStarts?.(started);
+    await vi.waitFor(() => expect(h.received().map((m) => m.method)).toContain("turn/start"), wait);
+    expect(started).not.toHaveBeenCalled();
+    writeFileSync(release, "");
+    await vi.waitFor(() => expect(events.at(-1)?.type).toBe("turn-ended"), wait);
+    expect(started).toHaveBeenCalledTimes(1);
+  });
+
   test("a child command between turns protects files until it ends", async () => {
     const release = join(root, "release");
     const { session, events, raw } = await open(harness(), {
@@ -516,6 +531,19 @@ describe("open", () => {
           },
         },
       ]);
+    });
+
+    test("a standalone mark is never offered as the next prompt", async () => {
+      const { session, events } = await open(
+        harness(),
+        { FAKE_SAMPLE: "mark" },
+        { promptSuggestions: true },
+      );
+      await session.startTurn("hello", []);
+      await vi.waitFor(
+        () => expect(suggestions(events)).toEqual([{ type: "prompt-suggestion", text: "" }]),
+        wait,
+      );
     });
 
     test("a sample still running after 45 seconds is cancelled and gives nothing", async () => {
@@ -676,6 +704,8 @@ describe("open", () => {
   });
 
   describe("the process", () => {
+    const guidance = expect.stringContaining("opening the ChatGPT app on that computer may help");
+
     test("is sent nothing until the first turn, which sends the handshake, a thread and the turn, in that order", async () => {
       const h = harness();
       const { session, events } = await open(h);
@@ -711,6 +741,7 @@ describe("open", () => {
           id: 4,
           method: "thread/start",
           params: {
+            developerInstructions: guidance,
             approvalPolicy: "never",
             approvalsReviewer: "user",
             config: { "features.default_mode_request_user_input": true },
@@ -737,6 +768,29 @@ describe("open", () => {
           },
         },
       ]);
+    });
+
+    test("the browser advice follows the person's instructions without logging them", async () => {
+      const h = harness();
+      const configured = "Keep the project glossary private.";
+      const { session, events, raw } = await open(h, {
+        FAKE_CONFIG: JSON.stringify({ developer_instructions: configured }),
+      });
+      await session.startTurn("Hello", []);
+      await vi.waitFor(() => expect(events.at(-1)?.type).toBe("turn-ended"), wait);
+      expect(h.received().find((entry) => entry.method === "thread/start")).toMatchObject({
+        params: {
+          developerInstructions: expect.stringContaining(
+            configured + "\n\nYour own browser control",
+          ),
+          config: { "features.default_mode_request_user_input": true },
+        },
+      });
+      expect(raw.join("")).not.toContain(configured);
+      expect(h.received().at(-1)).toMatchObject({
+        method: "turn/start",
+        params: { input: [{ type: "text", text: "Hello" }] },
+      });
     });
 
     test("a turn with nothing chosen runs at the level the person set in Codex's configuration", async () => {
@@ -787,6 +841,7 @@ describe("open", () => {
         id: 6,
         method: "thread/resume",
         params: {
+          developerInstructions: guidance,
           threadId: "old-thread",
           model: "model-1",
           approvalPolicy: "never",
@@ -814,6 +869,7 @@ describe("open", () => {
       const received = h.received();
       expect(received.find((message) => message.method === "thread/fork")).toMatchObject({
         params: {
+          developerInstructions: guidance,
           threadId: "old-thread",
           model: "model-1",
           approvalPolicy: "never",

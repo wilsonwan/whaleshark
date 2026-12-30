@@ -80,7 +80,8 @@ internal fun ConversationItem(
         RowPart.THREADS -> return SentLine(row) { open(row.key) }
         RowPart.EARLIER ->
             return QuietLine(row.words, FOLDED_DAYS, hidden = false) { open(row.key) }
-        RowPart.CARD -> return
+        RowPart.CARD,
+        RowPart.SUGGESTED -> return
         RowPart.MADE -> return ThreadFiles(row) { open(row.key) }
         RowPart.FAILED -> return FailedLine(row.words) { open(row.key) }
         RowPart.ITEM -> {
@@ -137,10 +138,13 @@ internal fun ConversationItem(
             is ItemContent.TurnEnd if content.canRepeat -> failed(content)
             is ItemContent.TurnEnd -> {
                 val words =
-                    if (content.byPause) STOPPED_BY_PAUSE
-                    else
-                        content.outcome.name.lowercase().replaceFirstChar(Char::uppercase) +
-                            (content.error?.let { "\n$it" } ?: "")
+                    when (content.stoppedBy) {
+                        ItemContent.StoppedBy.PAUSE -> STOPPED_BY_PAUSE
+                        ItemContent.StoppedBy.RESTART -> CUT_OFF_BY_RESTART
+                        null ->
+                            content.outcome.name.lowercase().replaceFirstChar(Char::uppercase) +
+                                (content.error?.let { "\n$it" } ?: "")
+                    }
                 val failed = content.outcome == TurnOutcome.FAILED
                 Mark(
                     if (failed) LineIcons.circleAlert else LineIcons.circleStop,

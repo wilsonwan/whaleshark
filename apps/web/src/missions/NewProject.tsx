@@ -1,4 +1,4 @@
-import { Activity, useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { seenView, useHistory } from "../history";
 import { newMachine } from "../new-session";
 import { closeNewProject, setCanStartProject, useNewProjectOpen } from "../shell";
@@ -26,16 +26,15 @@ export function NewProject() {
   }
   if (!isOpen || machine === undefined) return null;
   return (
-    <Activity mode={isSettings && !beganInSettings ? "hidden" : "visible"}>
-      <NewMission
-        machine={machine}
-        machines={machines}
-        onComputer={(id) => {
-          choose(id);
-          setMachine(id);
-        }}
-        onClose={closeNewProject}
-      />
-    </Activity>
+    <NewMission
+      isHidden={isSettings && !beganInSettings}
+      machine={machine}
+      machines={machines}
+      onComputer={(id) => {
+        choose(id);
+        setMachine(id);
+      }}
+      onClose={closeNewProject}
+    />
   );
 }

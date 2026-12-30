@@ -16,6 +16,7 @@ const announce = {
   result: [{}, {}, {}],
 };
 const cancel = [{ id: 2 }];
+const release = [share];
 const filmEnded = {
   params: [
     { transfer: 2147483650, reason: "asked" },
@@ -61,6 +62,10 @@ export const clientMethodExamples = {
     ],
   },
   "browser.film": { params: [{ ...share, transfer: 2147483650 }], result: [{}] },
+  "browser.open": {
+    params: [{ ...share, page: "8".repeat(32), url: "http://localhost:5050/preview" }],
+    result: [{ url: "http://127.0.0.1:5050/preview", title: "Preview" }],
+  },
   "browser.act": {
     params: [
       { ...share, input: { document: documentHandle, action: "click", ref: elementHandle } },
@@ -258,6 +263,7 @@ const phoneHostKey = "AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ
 const phoneLists = [
   { phones: [] },
   {
+    currentId: null,
     phones: [
       {
         id: phoneId,
@@ -276,6 +282,7 @@ const phoneLists = [
     ],
   },
   {
+    currentId: phoneId,
     phones: [
       {
         id: phoneId,
@@ -285,11 +292,13 @@ const phoneLists = [
         connected: true,
         key: phonePublicKey,
         device: "phone",
+        byHub: true,
       },
     ],
     byHand: [
       { id: 1, name: "Pixel 11", key: phonePublicKey },
       { id: 2, name: "Phone" },
+      { id: 3, name: "Spare laptop", device: "computer" as const },
     ],
   },
 ];
@@ -360,6 +369,13 @@ const phoneExamples = {
   "phones.remove": {
     params: [{ id: phoneId }],
     result: [{ keyElsewhere: false }, { keyElsewhere: true }],
+  },
+  "phones.signOutOthers": {
+    params: [{}],
+    result: [
+      { removed: 0, keyElsewhere: false, keptByHub: 0 },
+      { removed: 2, keyElsewhere: true, keptByHub: 1 },
+    ],
   },
   "phones.ask": {
     params: [{ pairing: phoneId, key: phonePublicKey, name: "Pixel 11" }],
@@ -2322,6 +2338,7 @@ export const missionExamples = {
         folders: [apiId],
         coordinator: missionWorker,
         worker: missionWorker,
+        files: 12,
       },
       { title: "Kites", icon: "", coordinator: missionWorker, worker: missionWorker },
     ],
@@ -2427,8 +2444,16 @@ export const missionExamples = {
             title: "Basket",
             session: otherSessionId,
             models: [
-              { agent: "claudecode", model: "sonnet" },
-              { agent: "claudecode", model: "haiku" },
+              {
+                agent: "claudecode",
+                model: "sonnet",
+                tokens: { input: 1500, output: 800, cacheRead: 40000, cacheWrite: 3000 },
+              },
+              {
+                agent: "claudecode",
+                model: "haiku",
+                tokens: { input: 500, output: 200, cacheRead: 6000, cacheWrite: 0 },
+              },
             ],
           },
           { ...pricesShare, id: resolvedThreadId, title: "Prices", session: sessionId },
@@ -2454,7 +2479,13 @@ export const missionExamples = {
             id: suggestedThreadId,
             title: "Pictures",
             session: null,
-            models: [{ agent: "claudecode", model: "sonnet" }],
+            models: [
+              {
+                agent: "claudecode",
+                model: "sonnet",
+                tokens: { input: "9007199254740992", output: 4, cacheRead: 0, cacheWrite: 0 },
+              },
+            ],
           },
         ],
         others: null,
@@ -2533,6 +2564,7 @@ export const missionExamples = {
     result: [{}],
   },
   "missions.tellNews": { params: [missionKey], result: [{}] },
+  "missions.restartCoordinator": { params: [missionKey], result: [{}] },
   "missions.answer": {
     params: [
       { ...missionKey, ask: missionAsk.id, text: "Yes" },
@@ -2647,6 +2679,7 @@ const missionDirectory = [
           pausedAt: 1766048470000,
           cutOff: [sessionId, otherSessionId],
           newsWaiting: 3,
+          silentSince: null,
         },
       },
     ],
@@ -3062,6 +3095,10 @@ const forgeRepository = {
       },
     },
   ],
+};
+const continueWithoutFolder = {
+  params: [{ session: sessionId, project: apiId }],
+  result: [{ project: "bed16b9a-f7fc-4014-883d-0cb59b6f8aae" }],
 };
 const projectsMissing = {
   params: [{ project: apiId }],
@@ -5104,6 +5141,7 @@ export const itemExamples: readonly unknown[] = [
   { ...envelope(28), kind: "turn-end", outcome: "stopped" },
   { ...envelope(29), kind: "turn-end", outcome: "interrupted" },
   { ...envelope(377), kind: "turn-end", outcome: "stopped", stoppedBy: "pause" },
+  { ...envelope(378), kind: "turn-end", outcome: "stopped", stoppedBy: "restart" },
   {
     ...envelope(31),
     kind: "turn-end",
@@ -8012,7 +8050,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     {
       type: "hello",
       protocol: 1,
-      features: ["clientRequests", "browserActions", "browserFilm"],
+      features: ["clientRequests", "browserActions", "browserFilm", "browserOpen"],
       app: { name: "desktop", version: "1" },
     },
     {
@@ -8038,6 +8076,12 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
   request: [
     ...requests("browser.announce", 3400, announce.params),
     ...requests("browser.filmEnded", 3410, filmEnded.params),
+    {
+      type: "request",
+      method: "browser.open",
+      id: 6,
+      params: clientMethodExamples["browser.open"].params[0],
+    },
     {
       type: "request",
       method: "browser.read",
@@ -8088,6 +8132,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("projects.places", 8301, projectsPlaces.params),
     ...requests("forge.repository", 8311, forgeRepository.params),
     ...requests("projects.toTrust", 8321, projectsToTrust.params),
+    ...requests("sessions.continueWithoutFolder", 98221, continueWithoutFolder.params),
     ...requests("projects.missing", 98211, projectsMissing.params),
     ...requests("projects.relocate", 98201, projectsRelocate.params),
     ...requests("projects.setChoices", 8322, projectsSetChoices.params),
@@ -8292,9 +8337,14 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(3400, announce.result),
     ...replies(3410, filmEnded.result),
     ...replies(3, clientMethodExamples["browser.act"].result),
+    ...replies(6, clientMethodExamples["browser.open"].result),
     ...replies(1, clientMethodExamples["browser.read"].result),
     ...replies(4, clientMethodExamples["visual.check"].result),
-    refusal(2, "browser_not_shared", "Ask the person to open Browser and share."),
+    refusal(
+      2,
+      "browser_not_shared",
+      "Use browser_open for your own page. Ask for sharing only to use the person’s page.",
+    ),
     refusal(3, "browser_unavailable", "The browser is unavailable."),
     ...Object.values(mcpExamples).flatMap((examples, index) =>
       replies(1500 + index * 10, examples.result),
@@ -8322,6 +8372,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(8301, projectsPlaces.result),
     ...replies(8311, forgeRepository.result),
     ...replies(8321, projectsToTrust.result),
+    ...replies(98221, continueWithoutFolder.result),
     ...replies(98211, projectsMissing.result),
     ...replies(98201, projectsRelocate.result),
     ...replies(8322, projectsSetChoices.result),
@@ -8607,6 +8658,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
   ],
   event: [
     ...cancel.map((data) => ({ type: "event", name: "browser.cancel", data })),
+    ...release.map((data) => ({ type: "event", name: "browser.release", data })),
     ...endFilm.map((data) => ({ type: "event", name: "browser.endFilm", data })),
     ...moveDirectory.map((data) => ({ type: "event", name: "directory.changed", data })),
     ...directoryChanged.map((data) => ({ type: "event", name: "directory.changed", data })),
@@ -8667,6 +8719,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     { type: "bye", reason: "hello_timeout", message: "No hello arrived within 30 seconds" },
     { type: "bye", reason: "busy", message: "The server already has 256 connections" },
     { type: "bye", reason: "stopping", message: "The server is stopping" },
+    { type: "bye", reason: "pairing_ended", message: "This device's pairing has ended." },
   ],
 };
 
@@ -9451,6 +9504,7 @@ export const methodExamples: Record<
   "projects.places": projectsPlaces,
   "forge.repository": forgeRepository,
   "projects.toTrust": projectsToTrust,
+  "sessions.continueWithoutFolder": continueWithoutFolder,
   "projects.missing": projectsMissing,
   "projects.relocate": projectsRelocate,
   "projects.setChoices": projectsSetChoices,
@@ -9718,6 +9772,7 @@ export const methodExamples: Record<
 
 export const eventExamples: Record<EventName, readonly unknown[]> = {
   "browser.cancel": cancel,
+  "browser.release": release,
   "browser.endFilm": endFilm,
   "directory.changed": [
     ...directoryChanged,

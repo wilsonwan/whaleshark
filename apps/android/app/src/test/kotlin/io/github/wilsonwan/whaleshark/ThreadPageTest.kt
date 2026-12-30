@@ -13,6 +13,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
+import io.github.wilsonwan.whaleshark.protocol.MISSION_MOVES
 import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_EDITS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_NAMES
 import io.github.wilsonwan.whaleshark.protocol.PlanStep
@@ -142,6 +143,14 @@ class ThreadPageTest : ProjectChatFixture() {
         tag("undo").performClick()
         settle()
         assertEquals(listOf(true, false), changes(fake))
+    }
+
+    @Test
+    fun takeOutStandsBetweenPinAndResolveWhenTheServerOffersMoves() = runTest {
+        page("idle", features = both + MISSION_MOVES)
+        openMenu()
+        assertTrue(top("thread-PIN") < top("thread-TAKE_OUT"))
+        assertTrue(top("thread-TAKE_OUT") < top("thread-RESOLVE"))
     }
 
     @Test

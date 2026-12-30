@@ -49,8 +49,8 @@ const charactersPerWord = 6;
 const shortestSentenceMs = 1_000;
 
 /**
- * What ended a recording before the agent did. For the browser: the person pressed stop, it is
- * shared no more, the desktop app is gone, or it gave no more pictures.
+ * A browser film can end when the person stops it, access to either kind of page ends,
+ * the desktop app disconnects or the browser gives no more pictures.
  */
 export type RecordingEnd =
   | "time"
@@ -59,6 +59,7 @@ export type RecordingEnd =
   | "turn"
   | "person"
   | "share"
+  | "agent-page"
   | "app"
   | "browser";
 
@@ -210,7 +211,7 @@ export class Recordings {
     return { device: filmed!, before };
   }
 
-  /** The same for the browser that a person shares, which `film` begins to film. */
+  /** The same for the browser page the agent can use, which `film` begins to film. */
   async startBrowser(
     session: string,
     film: (target: BrowserFilmTarget) => Promise<Filmed>,
@@ -228,7 +229,7 @@ export class Recordings {
     return this.#start(
       session,
       (target) => film({ ...target, stoppedByPerson }),
-      "The browser sent no picture of its page. It sends none while the person does not see the page.",
+      "The browser sent no picture of its page. A page the person shared must stay visible to them during filming.",
       signal,
     );
   }

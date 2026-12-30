@@ -283,7 +283,8 @@ internal fun MissionRoute(
         if (place.makes) shown.draft = actions.draft
         return NewMission(sources, shown.draft, actions.back, !place.makes) { connection, plan ->
             place.ask(connection)
-            sources.find { it.id == connection }?.sessions?.missions?.start(plan)
+            val book = sources.find { it.id == connection }?.sessions?.missions
+            book?.start(plan, shown.draft.files.picks)
         }
     }
     if (isAutomationInProject(route)) return actions.automation(route)

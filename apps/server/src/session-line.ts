@@ -1,7 +1,7 @@
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import type { SessionLine } from "@whaleshark/protocol";
 import { answerText, failureText, type Scrub } from "./session-line-text.ts";
-import type { SessionRecord } from "./session-store.ts";
+import { lastAnswerQuery, lastVisibleMessage, type SessionRecord } from "./session-store.ts";
 import type { SessionClock } from "./timeline.ts";
 
 /** The shortest time between two changes of a step's text. */
@@ -56,11 +56,7 @@ export class LineFeed {
   }
 }
 
-export const lastAnswerQuery = `
-  SELECT substr(json_extract(body, '$.text'), 1, 4000) AS text FROM timeline_items
-  WHERE session_id = ? AND json_extract(body, '$.kind') = 'agent'
-    AND trim(json_extract(body, '$.text'), char(9, 10, 13, 32)) <> ''
-  ORDER BY seq DESC LIMIT 1`;
+export { lastAnswerQuery };
 
 /** Reads the line of a session that neither works nor waits from the end of its stored timeline. */
 export class RestingLines {
@@ -87,7 +83,7 @@ export class RestingLines {
       const error = limit ? "Reached the usage limit" : this.#text(this.#failure, id);
       return { kind: "answer", text: failureText(error, scrub) };
     }
-    const text = answerText(this.#text(this.#answer, id), scrub);
+    const text = answerText(lastVisibleMessage(this.#answer, id)?.text ?? "", scrub);
     return text === "" ? null : { kind: "answer", text };
   }
 

@@ -1,5 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
+import android.os.SystemClock
+import android.view.InputDevice
 import android.view.MotionEvent
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.test.*
@@ -56,4 +58,43 @@ internal fun ComposeTestRule.closeMenu() {
     val outside = MotionEvent.obtain(0, 0, MotionEvent.ACTION_OUTSIDE, 0f, 0f, 0)
     runOnUiThread { root.view.rootView.dispatchTouchEvent(outside) }
     onNode(isPopup()).assertDoesNotExist()
+}
+
+internal fun ComposeTestRule.touch(node: SemanticsNodeInteraction, flags: Int) {
+    val target = node.fetchSemanticsNode()
+    val view = (target.root as ViewRootForTest).view
+    val finger = MotionEvent.PointerProperties().apply { id = 0 }
+    val place =
+        MotionEvent.PointerCoords().apply {
+            x = target.boundsInWindow.center.x
+            y = target.boundsInWindow.center.y
+            pressure = 1f
+            size = 1f
+        }
+    val start = SystemClock.uptimeMillis()
+    runOnUiThread {
+        for ((index, action) in
+            listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP).withIndex()) {
+            val event =
+                MotionEvent.obtain(
+                    start,
+                    start + index * 20,
+                    action,
+                    1,
+                    arrayOf(finger),
+                    arrayOf(place),
+                    0,
+                    0,
+                    1f,
+                    1f,
+                    0,
+                    0,
+                    InputDevice.SOURCE_TOUCHSCREEN,
+                    flags,
+                )
+            view.dispatchTouchEvent(event)
+            event.recycle()
+        }
+    }
+    waitForIdle()
 }

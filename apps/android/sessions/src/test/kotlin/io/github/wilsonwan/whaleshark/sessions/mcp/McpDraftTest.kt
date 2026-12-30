@@ -78,6 +78,18 @@ class McpDraftTest {
     }
 
     @Test
+    fun missingAndOffAreTheSameProgramAndStartupDoesNotChangeAccess() {
+        val command = McpTransport.Program("watch")
+        val draft = server(command).draft()
+        assertTrue(command.sameSettings(command.copy(startWithSession = false)))
+        val on = draft.copy(enabled = false, startWithSession = true).definition()
+        assertEquals(false, on.enabled)
+        assertEquals(command.copy(startWithSession = true), on.transport)
+        assertEquals(true, server(on.transport).draft().startWithSession)
+        assertEquals(false, command.sameSettings(on.transport))
+    }
+
+    @Test
     fun problemsNameTheirInput() {
         fun wrong(draft: McpDraft) = draft.problems().inputs.keys
         assertEquals(setOf(McpInput.NAME, McpInput.ADDRESS), wrong(McpDraft()))

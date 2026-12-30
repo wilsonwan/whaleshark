@@ -5,7 +5,9 @@ import {
   browserCancel,
   browserDeadlineMs,
   browserFailure,
+  browserRelease,
   BrowserReadError,
+  checkedBrowserOpenResult,
   checkedBrowserResult,
   clientMethods,
   maxBrowserCalls,
@@ -13,6 +15,8 @@ import {
   type BrowserActParams,
   type BrowserActResult,
   type BrowserFilmParams,
+  type BrowserOpenParams,
+  type BrowserOpenResult,
   type BrowserReadParams,
   type BrowserReadResult,
 } from "./client-methods.ts";
@@ -40,9 +44,12 @@ import {
   type Result,
 } from "./methods.ts";
 import { MessageReader } from "./reader.ts";
+import { missionRestartFeature } from "./missions.ts";
 import { hubReachFeature } from "./hub.ts";
 import { grownItemsFeature } from "./grown-items.ts";
 import {
+  browserOpenFeature,
+  browserOpenInUse,
   cancelUploadFeature,
   compatible,
   featuresInUse,
@@ -120,6 +127,10 @@ export type KnownEvent = {
 
 export interface ClientOptions {
   browserPreview?: boolean;
+  browserOpen?: {
+    open(params: BrowserOpenParams, signal: AbortSignal): Promise<BrowserOpenResult>;
+    release(params: Pick<BrowserOpenParams, "session" | "generation">): void;
+  };
   browserAct?(params: BrowserActParams, signal: AbortSignal): Promise<BrowserActResult>;
   browserRead?(params: BrowserReadParams, signal: AbortSignal): Promise<BrowserReadResult>;
   /** Counts only together with `browserAct`. */
@@ -192,6 +203,14 @@ interface PendingCall {
   reject(error: CallError): void;
 }
 
+const announcedFeatures = supportedFeatures.filter((name) => name !== missionRestartFeature);
+
+function clientFeatures(client: Hello, server: Hello) {
+  const features = featuresInUse(client, server);
+  if (server.features.includes(missionRestartFeature)) features.push(missionRestartFeature);
+  return features;
+}
+
 /**
  * It holds no socket: a caller that wants a time limit sets one, and closes the connection when
  * it runs out. `open` sends the preamble and the hello at once. `ready` resolves with the
@@ -237,18 +256,23 @@ export class ClientConnection {
       onData: options.onData?.bind(options),
       onStream: (frame) => this.#agreed() && !!this.#streams?.receive(frame),
     });
+    const features = announcedFeatures.filter(
+      (name) =>
+        name !== browserOpenFeature ||
+        !!(options.browserOpen && options.browserAct && options.browserRead && unsentBytes),
+    );
     this.hello = {
       type: "hello",
       protocol: protocolMajor,
       features: this.#streams
         ? [
-            ...supportedFeatures,
+            ...features,
             "portForwardStreams",
             portForwardFamilyFeature,
             phoneDoorFeature,
             hubReachFeature,
           ]
-        : [...supportedFeatures],
+        : features,
       app: { name: options.app.name, version: options.app.version },
     };
     if (options.browserRead && unsentBytes) {
@@ -290,7 +314,7 @@ export class ClientConnection {
     this.#opened = true;
     this.#write(preamble);
     this.#send(this.hello);
-    if (this.#serverHello) this.#features = featuresInUse(this.hello, this.#serverHello);
+    if (this.#serverHello) this.#features = clientFeatures(this.hello, this.#serverHello);
   }
 
   /** Only while `features` holds `phoneDoor`. */
@@ -577,7 +601,7 @@ export class ClientConnection {
         return this.#finish({ kind: "incompatible", serverHello: message });
       }
       this.#reader.helloAccepted();
-      if (this.#opened) this.#features = featuresInUse(this.hello, message);
+      if (this.#opened) this.#features = clientFeatures(this.hello, message);
       this.#resolveReady(message);
       return;
     }
@@ -647,6 +671,16 @@ export class ClientConnection {
           if (parsed.success) this.#options.browserFilm?.end(parsed.data.transfer);
           return;
         }
+        if (message.name === "browser.release") {
+          if (
+            this.#reader.lastMessageBytes > maxBrowserMessageBytes ||
+            !browserOpenInUse(this.#features)
+          )
+            return;
+          const parsed = browserRelease.data.safeParse(message.data);
+          if (parsed.success) this.#options.browserOpen?.release(parsed.data);
+          return;
+        }
         const schema = eventDataSchema(message.name);
         if (!schema) return;
         const parsed = schema.safeParse(message.data);
@@ -696,7 +730,12 @@ export class ClientConnection {
     let run: (
       signal: AbortSignal,
     ) => Promise<
-      BrowserReadResult | BrowserActResult | VisualCheckResult | Record<string, never> | undefined
+      | BrowserReadResult
+      | BrowserOpenResult
+      | BrowserActResult
+      | VisualCheckResult
+      | Record<string, never>
+      | undefined
     >;
     if (visual) {
       const parsed = clientMethods[method].params.safeParse(params);
@@ -706,6 +745,14 @@ export class ClientConnection {
         clientMethods[method].result.safeParse(
           await this.#options.visualCheck?.(parsed.data, signal),
         ).data;
+    } else if (method === "browser.open") {
+      const browser = this.#options.browserOpen;
+      if (!browser || !browserOpenInUse(this.#features)) return fail("unsupported");
+      const parsed = clientMethods[method].params.safeParse(params);
+      if (!parsed.success) return fail(errorCode.invalidParams);
+      session = parsed.data.session;
+      run = async (signal) =>
+        checkedBrowserOpenResult(await browser.open(parsed.data, signal), parsed.data.url);
     } else if (method === "browser.act") {
       if (!actions) return fail("unsupported");
       const parsed = clientMethods[method].params.safeParse(params);

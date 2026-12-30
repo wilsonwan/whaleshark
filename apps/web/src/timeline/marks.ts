@@ -10,7 +10,8 @@ export interface RowMark {
   isNew?: true;
 }
 
-const pause = 60 * 60 * 1000;
+/** The silence, in milliseconds, after which a conversation starts again. */
+export const pause = 60 * 60 * 1000;
 
 const isMessage = (item: TimelineItem) => item.kind === "user" || isSentence(item);
 

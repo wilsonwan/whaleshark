@@ -110,6 +110,12 @@ test("the queue gives Codex an empty private folder and its writer environment; 
   h.ended();
 });
 
+test("a trailing mark does not replace a written title", async () => {
+  const h = await setup("after-title");
+  await expect(h.adapter.title!(h.options)).resolves.toBe("Task Private question");
+  h.ended();
+});
+
 test.each(["branchName", "pullRequestText", "cleanUp"] as const)(
   "%s uses the requested model and level for the isolated turn",
   async (operation) => {
@@ -178,6 +184,7 @@ test.each(["unlisted", "unsupported", "missing", "unsafe", "saved", "substitute"
 );
 
 test.each([
+  "mark",
   "tool",
   "command",
   "command-approval",

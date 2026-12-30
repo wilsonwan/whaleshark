@@ -11,7 +11,9 @@ import io.github.wilsonwan.whaleshark.protocol.AppInfo
 import io.github.wilsonwan.whaleshark.protocol.Bye
 import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
 import io.github.wilsonwan.whaleshark.protocol.Hello
+import io.github.wilsonwan.whaleshark.protocol.MISSION_LIBRARY
 import io.github.wilsonwan.whaleshark.protocol.MISSION_LOOKS
+import io.github.wilsonwan.whaleshark.protocol.MISSION_RESTART
 import io.github.wilsonwan.whaleshark.protocol.Reply
 import io.github.wilsonwan.whaleshark.protocol.ReplyError
 import kotlin.time.Duration.Companion.days
@@ -116,14 +118,27 @@ class MachineStateTest {
     }
 
     @Test
-    fun theColoursOfProjectsNeedOnlyTheServer() = phoneTest { phone ->
+    fun theColoursAndFilesOfProjectsNeedOnlyTheServer() = phoneTest { phone ->
         phone.server.greeting =
-            (phone.server.greeting as Hello).copy(features = listOf(MISSION_LOOKS))
+            (phone.server.greeting as Hello).copy(features = listOf(MISSION_LOOKS, MISSION_LIBRARY))
         val machine = phone.machine()
         machine.start()
         phone.attach(phone.next())
         val state = machine.reaches<MachineState.Connected>()
         assertTrue(state.missionLooks)
+        assertTrue(state.missionLibrary)
+        assertEquals(emptyList<String>(), state.features)
+    }
+
+    @Test
+    fun onlyTheServerAnnouncesCoordinatorRestart() = phoneTest { phone ->
+        phone.server.greeting =
+            (phone.server.greeting as Hello).copy(features = listOf(MISSION_RESTART))
+        val machine = phone.machine()
+        machine.start()
+        phone.attach(phone.next())
+        val state = machine.reaches<MachineState.Connected>()
+        assertTrue(state.missionRestart)
         assertEquals(emptyList<String>(), state.features)
     }
 
@@ -286,6 +301,27 @@ class MachineStateTest {
             phone.settle()
             assertTrue(machine.state.value is MachineState.Failed)
         }
+    }
+
+    @Test
+    fun aPairingThatEndedWaitsForThePersonAndCanConnectAgain() = phoneTest { phone ->
+        val machine = phone.machine(HOME, TAILNET)
+        machine.start()
+        phone.attach(phone.next())
+        machine.reaches<MachineState.Connected>()
+        phone.link.send(Bye("pairing_ended", "Access ended."))
+        machine.reaches<MachineState.NeedsPerson>()
+        assertEquals(
+            MachineState.NeedsPerson(NeedsPersonReason.KeyNotKnown, pairingEnded = true),
+            machine.state.value,
+        )
+        machine.networkChanged()
+        machine.foreground()
+        delay(1.days)
+        phone.noAttempt()
+        machine.connect()
+        phone.attach(phone.next())
+        machine.reaches<MachineState.Connected>()
     }
 
     @Test

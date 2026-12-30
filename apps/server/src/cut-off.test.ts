@@ -1,6 +1,11 @@
-import { maxMessageLength } from "@whaleshark/protocol";
+import { maxHandoverLength, maxMessageLength } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
+import { acpInput } from "./acp-input.ts";
 import { cutOffNotice, cutOffPrompt, lastTurn } from "./cut-off.ts";
+import { togetherNote } from "./missions/together.ts";
+import { openCodeInput } from "./opencode-input.ts";
+import { piInput } from "./pi-input.ts";
+import { conversationHooks } from "./test-acp-hooks.ts";
 
 const command = (text: string) => ({ kind: "command", text });
 
@@ -48,6 +53,36 @@ test("what the agent had asked is named as neither allowed nor refused", () => {
     expect(text).toMatch(/then go on\.\n\nWhat you had asked .* nothing was allowed or refused\./);
 });
 
+test("a restart by the person is told as one, and the chat says it in one line", () => {
+  const cut = {
+    works: [command("pnpm test")],
+    turn: "goes-on",
+    asked: true,
+    byPerson: true,
+  } as const;
+  expect(cutOffNotice(cut)).toBe("The coordinator was restarted and goes on.");
+  const prompt = cutOffPrompt(cut, "Two");
+  expect(cutOffPrompt({ ...cut, again: true }, "Two")).toBe(prompt);
+  expect(prompt).toMatch(
+    /The person restarted you in the middle of the last turn\. Look at what is already done .* then go on\./,
+  );
+  expect(prompt).toContain("Ask again if you still need it.");
+  expect(prompt).toContain("the command “pnpm test”");
+  expect(prompt).toMatch(/not have reached you:\n\nTwo$/);
+  expect(prompt).not.toContain("Whaleshark restarted");
+});
+
+test("a turn that a restart of the coordinator ended is no answer, and one that a stop ended is", () => {
+  const message = { kind: "user", text: "Two" };
+  const end = { kind: "turn-end", outcome: "stopped" };
+  expect(lastTurn([message, { ...end, stoppedBy: "restart" }])).toEqual({
+    asked: false,
+    message: { text: "Two", attachments: [] },
+  });
+  for (const stop of [end, { ...end, stoppedBy: "pause" }])
+    expect(lastTurn([message, stop])).toEqual({ asked: false });
+});
+
 test("a message is given again only when the agent did nothing with it", () => {
   const end = { kind: "turn-end", outcome: "interrupted" };
   const first = [{ kind: "user", text: "One" }, { kind: "agent", text: "Yes" }, end];
@@ -69,6 +104,32 @@ test("a message is given again only when the agent did nothing with it", () => {
   expect(cutOffPrompt({ works: [], turn: "goes-on" }, "Two")).toMatch(
     /not have reached you:\n\nTwo$/,
   );
+});
+
+test.each(["single", "combined"])("a full %s message fits on restart", async (kind) => {
+  const cut = { works: [], turn: "goes-on", byPerson: true } as const;
+  const join = kind === "combined" ? `\n\n${togetherNote}\n\nA\n\n` : "A";
+  const words = "🐋".repeat(maxMessageLength - 4) + join + "End";
+  const text = cutOffPrompt(cut, words);
+  const context = { handover: 0, notes: text.length - words.length + join.length - 1 };
+  const pi = (prompt: string) => piInput("id", "prompt", prompt, [], false, context);
+  const open = (prompt: string) => openCodeInput("id", prompt, [], undefined, false, context);
+  const acp = (prompt: string) =>
+    acpInput(conversationHooks, { image: false }, "id", () => 1, prompt, [], undefined, context);
+  expect(pi(text).message).toBe(text);
+  expect(open(text)).toEqual({ id: "id", text });
+  expect((await acp(text)).prompt).toEqual([{ type: "text", text }]);
+  expect(() => pi(text + "!")).toThrow();
+  expect(() => open(text + "!")).toThrow();
+  await expect(acp(text + "!")).rejects.toThrow();
+  expect(() => piInput("id", "prompt", text, [], false)).toThrow();
+  expect(() => piInput("id", "steer", text, [], false, context)).toThrow();
+  const tooLong = maxHandoverLength + 1;
+  for (const extra of [
+    { handover: 0, notes: tooLong },
+    { handover: tooLong, notes: 0 },
+  ])
+    expect(() => openCodeInput("id", text, [], undefined, false, extra)).toThrow();
 });
 
 test("a long message is cut so that the next one still fits beside it", () => {

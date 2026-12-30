@@ -161,7 +161,15 @@ export class CodexRpc {
         reject(new CodexSilentError(`Codex did not answer ${method} in time`));
       }, timeoutMs);
       this.#pending.set(id, { method, resolve, reject, timer, onResult });
-      this.#send(line, sent && (() => sent(id)));
+      const logged =
+        params.developerInstructions === undefined
+          ? line
+          : JSON.stringify({
+              id,
+              method,
+              params: { ...params, developerInstructions: "[instructions]" },
+            });
+      this.#send(line, sent && (() => sent(id)), logged);
     });
   }
 
@@ -206,8 +214,8 @@ export class CodexRpc {
     }
   }
 
-  #send(line: string, beforeWrite?: () => void): void {
-    const logged = this.#options.scrub?.(line) ?? line;
+  #send(line: string, beforeWrite?: () => void, logLine = line): void {
+    const logged = this.#options.scrub?.(logLine) ?? logLine;
     this.#options.rawLog(`sent: ${logged.replaceAll("Bearer [secret]", "Bearer [token]")}`);
     this.#options.write(`${line}\n`, beforeWrite);
   }

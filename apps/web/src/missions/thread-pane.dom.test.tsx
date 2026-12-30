@@ -1,10 +1,11 @@
-import type { MissionPart } from "@whaleshark/protocol";
+import { missionLimits, type MissionPart, type Params } from "@whaleshark/protocol";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, test } from "vite-plus/test";
+import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { requestCard } from "../requests";
 import { resetProjectPanes } from "../layout";
 import {
   currentConversation,
+  MissionError,
   openPlaceKey,
   openSessionAt,
   showSession,
@@ -21,6 +22,7 @@ import {
   toggleSidebar,
 } from "../test/app";
 import { friends, missionId } from "../test/missions";
+import { held, interceptHistory } from "../test/project-threads";
 import { useFastClock } from "../test/fast-clock";
 import { createMockSource, onComputer, session } from "../test/sessions";
 import { isSessionVisible } from "../notifications";
@@ -338,9 +340,343 @@ describe("the thread is visible", () => {
   });
 });
 
+describe("a finished thread whose conversation was deleted", () => {
+  const title = "Invite a friend by link";
+  const note = "The invitation link works";
+  const generic = "This thread’s conversation was deleted.";
+  const removed =
+    "This thread’s conversation was deleted when its folder was removed from Whaleshark.";
+  const folder = { id: "p3", name: "Invitations", path: "/work/invitations" };
+  const data = {
+    mission: missionId,
+    title,
+    state: "resolved",
+    session: null,
+    about: note,
+    since: 2,
+    createdAt: 1,
+    origin: "coordinator",
+    resolvedAt: null,
+    resolvedBy: null,
+  } as const;
+
+  function deleted(cause: "folder" | "session" | "unknown") {
+    return sourceOf((mission, sample) => {
+      const part = partIn(mission, "invite");
+      part.session = null;
+      part.note = note;
+      if (cause === "folder") part.deletedWithFolder = true;
+      if (cause !== "session") mission.mission.goneFolders = [folder];
+      mission.named = {
+        [part.id]:
+          cause === "unknown"
+            ? {
+                state: "suggested",
+                about: "Try starting again",
+                suggestion: { card: null, failed: true },
+              }
+            : { state: "resolved", about: note },
+      };
+      sample.sessions = sample.sessions.filter(({ id }) => id !== "invite");
+      mission.library = [
+        {
+          path: "invite.txt",
+          content: "Welcome",
+          session: "invite",
+          thread: { id: part.id, title },
+        },
+      ];
+    });
+  }
+
+  async function checkPane(words: string) {
+    const opened = thread(/^Thread: Invite a friend by link$/);
+    expect(await opened.findByText(words)).toBeTruthy();
+    expect(view()).toEqual(threadPlace("invite"));
+    expect(opened.queryByText(/not started|Try starting again/)).toBeNull();
+    expect(opened.queryByRole("textbox")).toBeNull();
+    expect(opened.getAllByRole("button")).toEqual([button("Back to the threads")]);
+  }
+
+  function lineInChat() {
+    const line = within(conversation("chat")!).getByRole("button", {
+      name: /Invite a friend by link, Resolved/,
+    });
+    expect(line.querySelector('[data-sign="resolved"]')).toBeTruthy();
+    expect(line.getAttribute("aria-description")).toContain(note);
+    return line;
+  }
+
+  test.each(["folder", "session"] as const)(
+    "after removing a %s, the row, chat and files still open",
+    async (cause) => {
+      const { user } = await open({ source: deleted(cause) });
+      const words = cause === "folder" ? removed : generic;
+      await user.click(button(/^Resolved/));
+      const entry = row("invite");
+      expect(entry.closest("section")?.getAttribute("aria-label")).toBe("Resolved");
+      expect(entry.querySelector('[data-sign="resolved"]')).toBeTruthy();
+      expect(entry.textContent).toContain(note);
+      await user.click(entry);
+      await checkPane(words);
+      await user.click(button("Back to the threads"));
+      await waitFor(() => expect(focused()).toBe(row("invite")));
+      await user.click(lineInChat());
+      await checkPane(words);
+      await user.click(button("Back to the threads"));
+      await user.click(tab(/^Context/));
+      const file = await inPane().findByRole("button", {
+        name: /^invite\.txt, Invite a friend by link/,
+      });
+      await user.click(file);
+      expect(await screen.findByRole("dialog", { name: "invite.txt" })).toBeTruthy();
+    },
+  );
+
+  test("a chat line from an older server opens the part without blaming another folder", async () => {
+    const { user } = await open({ source: deleted("unknown") });
+    await user.click(lineInChat());
+    await checkPane(generic);
+    await user.click(button("Back to the threads"));
+    expect(view()).toEqual(list);
+  });
+
+  function fillPlan(mission: Mission) {
+    const later = partIn(mission, "done1");
+    for (let i = 0; mission.parts!.length < 180; i++)
+      mission.parts!.push({ ...later, id: idOf(`later-${i}`), session: `kept-${i}` });
+  }
+
+  function outsidePlan(from: "chat" | "pane" | "list" = "chat") {
+    const id = idOf("invite");
+    const source = sourceOf((mission, sample) => {
+      mission.parts = mission.parts!.filter((part) => part.id !== id);
+      sample.sessions = sample.sessions.filter((session) => session.id !== "invite");
+      if (from !== "chat")
+        sample.timelines.chat = sample.timelines.chat.filter((item) => item.kind !== "threads");
+      if (from === "list") fillPlan(mission);
+    });
+    return { source, id };
+  }
+
+  test("a chat line still opens a resolved thread that made room in the plan", async () => {
+    const { source, id } = outsidePlan();
+    source.missions!.apply([{ kind: "mission-thread", id, seq: 1000, data }]);
+    const { user } = await open({ source });
+    await user.click(lineInChat());
+    await checkPane(generic);
+    await user.click(button("Back to the threads"));
+    await user.click(button(/^Resolved/));
+    await user.click(inPane().getByRole("button", { name: /^Show more/ }));
+    expect(row("invite").textContent).toContain(note);
+    await user.click(row("invite"));
+    await checkPane(generic);
+  });
+
+  function inHistory(from: "chat" | "pane" | "list") {
+    const { source, id } = outsidePlan(from);
+    const store = source.missions!;
+    const last = held();
+    const page = vi.fn(async ({ before }: Params<"missions.threads">) => {
+      if (before === undefined) {
+        const threads = Array.from({ length: missionLimits.threads }, (_, i) => ({
+          ...data,
+          id: idOf(`later-${i}`),
+          session: `kept-${i}`,
+        }));
+        return { threads, next: 42 };
+      }
+      await last.wait;
+      return { threads: [{ ...data, id }], next: null };
+    });
+    interceptHistory(source, page);
+    return { source, store, id, page, last };
+  }
+
+  async function openWhileReading(user: ReturnType<typeof renderApp>["user"]) {
+    await user.click(
+      within(conversation("chat")!).getByRole("button", { name: /Invite a friend by link/ }),
+    );
+    expect(view()).toEqual(threadPlace("invite"));
+    expect(await thread().findByText("Loading the thread…")).toBeTruthy();
+  }
+
+  test("after restart a chat line finds a deleted thread beyond the plan and directory", async () => {
+    const { source, store, id, page, last } = inHistory("chat");
+    const { user } = await open({ source });
+    expect(store.snapshot().threads.has(id)).toBe(false);
+    expect(page).toHaveBeenCalledWith({ id: missionId, before: 42 });
+    await openWhileReading(user);
+    await act(async () => last.release());
+    await screen.findByText(generic);
+    await checkPane(generic);
+    await user.click(button("Back to the threads"));
+    await user.click(lineInChat());
+    await checkPane(generic);
+    await user.click(button("Back to the threads"));
+    await user.click(button(/^Resolved/));
+    await user.click(inPane().getByRole("button", { name: /^Show more/ }));
+    expect(row("invite").textContent).toContain(note);
+    expect(page).toHaveBeenCalledTimes(2);
+  });
+
+  test("opening an older thread by id keeps a fresher directory reply", async () => {
+    const { source, store, id, page, last } = inHistory("pane");
+    await open({ source, at: threadPlace("invite") });
+    await waitFor(() => expect(page).toHaveBeenCalledWith({ id: missionId, before: 42 }));
+    expect(thread().getByText("Loading the thread…")).toBeTruthy();
+    const newer = { ...data, title: "A new invitation" };
+    act(() => store.apply([{ kind: "mission-thread", id, seq: 1001, data: newer }]));
+    await act(async () => last.release());
+    expect(thread(/^Thread: A new invitation$/).getByText(generic)).toBeTruthy();
+    expect(view()).toEqual(threadPlace("invite"));
+  });
+
+  test("a failed page keeps the thread open and retries from that page", async () => {
+    const { source, page, last } = inHistory("chat");
+    page.mockResolvedValueOnce({ threads: [], next: 42 }).mockImplementationOnce(async () => {
+      await last.wait;
+      throw new MissionError("Could not read the page.");
+    });
+    const { user } = await open({ source });
+    await openWhileReading(user);
+    await act(async () => last.release());
+    expect(view()).toEqual(threadPlace("invite"));
+    expect(thread().getByText("Loading the thread…")).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    await checkPane(generic);
+    expect(page.mock.calls.map(([params]) => params.before)).toEqual([undefined, 42, 42]);
+    lineInChat();
+  });
+
+  test("a thread known only from history follows changes to its last note", async () => {
+    const { source, id } = outsidePlan();
+    let about = note;
+    interceptHistory(source, async () => ({ threads: [{ ...data, id, about }], next: null }));
+    await open({ source });
+    const line = lineInChat();
+    about = "The invitation link is ready to share";
+    await act(async () => {
+      await source.missions!.call("missions.update", { id: missionId, title: "Ready for friends" });
+    });
+    expect(line.getAttribute("aria-description")).toContain(about);
+  });
+
+  test("a full plan lists the deleted thread even without its chat line", async () => {
+    const { source, last } = inHistory("list");
+    last.release();
+    const { user } = await open({ source });
+    await user.click(button(/^Resolved/));
+    await user.click(inPane().getByRole("button", { name: /^Show more/ }));
+    expect(row("invite")?.textContent).toContain(note);
+    await user.click(row("invite"));
+    await checkPane(generic);
+  });
+
+  test("a failed later page keeps the rows already found and stops retrying on close", async () => {
+    const { source, id } = outsidePlan("list");
+    const page = vi.fn(async ({ before }: Params<"missions.threads">) => {
+      if (before !== undefined) throw new MissionError("Could not read the next page.");
+      return { threads: [{ ...data, id }], next: 42 };
+    });
+    interceptHistory(source, page);
+    const { user } = await open({ source });
+    await user.click(button(/^Resolved/));
+    await user.click(inPane().getByRole("button", { name: /^Show more/ }));
+    expect(row("invite")?.textContent).toContain(note);
+    cleanup();
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(page).toHaveBeenCalledTimes(2);
+  });
+
+  test.each(["after", "during"])(
+    "a thread deleted %s the history read keeps its tick when it leaves a full plan",
+    async (when) => {
+      const { mission, sample } = friends();
+      const invite = partIn(mission, "invite");
+      invite.state = "done";
+      fillPlan(mission);
+      const source = createMockSource(sample, { missions: [mission] });
+      const store = source.missions!;
+      const first = held();
+      const refreshed = held();
+      if (when === "after") first.release();
+      const page = vi.fn(async () => {
+        const session = mission.parts!.includes(invite) ? invite.session : null;
+        await (session ? first : refreshed).wait;
+        return { threads: [{ ...data, id: invite.id, session }], next: null };
+      });
+      interceptHistory(source, page);
+      const { user } = await open({ source });
+      expect(store.snapshot().threads.has(invite.id)).toBe(false);
+      expect(page).toHaveBeenCalledOnce();
+      act(() => source.remove({ sessions: ["invite"] }));
+      expect(page).toHaveBeenCalledOnce();
+      const parts = mission.parts!;
+      parts.splice(parts.indexOf(invite), 1);
+      parts.push({ ...partIn(mission, "guide"), id: idOf("new") });
+      await act(async () => {
+        await store.call("missions.update", { id: missionId, title: "Ready for friends" });
+      });
+      expect(store.known(missionId)!.parts.some(({ id }) => id === invite.id)).toBe(false);
+      expect(page).toHaveBeenCalledTimes(2);
+      await openWhileReading(user);
+      await act(async () => refreshed.release());
+      await act(async () => first.release());
+      await checkPane(generic);
+      await user.click(button("Back to the threads"));
+      lineInChat();
+      await user.click(button(/^Resolved/));
+      await user.click(inPane().getByRole("button", { name: /^Show more/ }));
+      expect(row("invite").textContent).toContain(note);
+      expect(page).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  test("an archived project can tell from the plan alone", async () => {
+    const source = sourceOf((mission, sample) => {
+      mission.mission.archivedAt = Date.now();
+      partIn(mission, "invite").session = null;
+      sample.sessions = sample.sessions.filter(({ id }) => id !== "invite");
+    });
+    await open({ source, at: threadPlace("invite") });
+    await checkPane(generic);
+  });
+
+  test("search uses the known plan when an older server calls it a suggestion", async () => {
+    const { user } = await open({ source: deleted("unknown") });
+    await user.keyboard("{Control>}k{/Control}");
+    const field = await screen.findByRole("combobox", { name: /^Search/ });
+    await waitFor(() => expect(focused()).toBe(field));
+    await user.paste(title);
+    const result = await screen.findByRole("option", { name: /Invite a friend by link/ });
+    expect(result.querySelector('[data-sign="resolved"]')).toBeTruthy();
+    await user.click(result);
+    await checkPane(generic);
+  });
+});
+
 describe("before there is something to read", () => {
+  test.each(["working", "waiting", "missing"] as const)(
+    "a start in progress stays visible when its directory row is %s",
+    async (state) => {
+      const source = sourceOf((mission) => {
+        const part = partIn(mission, "guide");
+        part.state = "working";
+        part.note = "Getting started";
+        if (state !== "missing") mission.named = { [part.id]: { state } };
+      });
+      await open({ source });
+      const sign = state === "missing" ? "working" : state;
+      expect(row("guide").querySelector(`[data-sign="${sign}"]`)).toBeTruthy();
+      act(() => showView(threadPlace("guide")));
+      expect(await thread().findByText("Getting started")).toBeTruthy();
+      expect(thread().queryByText(/conversation was deleted|has not started/)).toBeNull();
+    },
+  );
+
   const states: [string, string, (mission: Mission) => void, RegExp][] = [
-    ["a thread without a session", "guide", () => {}, /^This thread has not started yet\.$/],
+    ["a genuine suggestion", "guide", () => {}, /^This thread has not started yet\.$/],
     [
       "a thread that says why it waits",
       "guide",

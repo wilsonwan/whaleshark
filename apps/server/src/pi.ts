@@ -249,7 +249,9 @@ async function startPi(
     get closing() {
       return closing !== undefined;
     },
-    startTurn: (text, attachments) => conversation.start(text, attachments),
+    startTurn: (text, attachments, _messageStart, restartContext) =>
+      conversation.start(text, attachments, restartContext),
+    whenTurnStarts: (started) => conversation.whenTurnStarts(started),
     interrupt: () => conversation.interrupt(),
     steer: (key, text, attachments) => conversation.steer(key, text, attachments),
     answer: (key, answer) => conversation.answer(key, answer),

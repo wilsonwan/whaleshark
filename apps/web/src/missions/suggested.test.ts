@@ -27,7 +27,12 @@ const named = (state: string, fields: object = {}) => ({
   suggestion: { card: "card" },
   ...fields,
 });
-const part = (state = "next", session: string | null = null) => ({ state, session, title: "Plan" });
+const part = (state = "next", session: string | null = null) => ({
+  state,
+  session,
+  title: "Plan",
+  note: "",
+});
 const later = page({ namedLater: new Set(["a"]) });
 
 const cases: [string, Omit<Known, "isStarting"> & { isStarting?: true }, Standing, CardPage?][] = [
@@ -69,7 +74,36 @@ const cases: [string, Omit<Known, "isStarting"> & { isStarting?: true }, Standin
   ["a thread in the line", { named: named("queued") }, "waiting"],
   ["a thread that was put away", { named: named("archived") }, "put-away"],
   ["a thread that was resolved", { named: named("resolved") }, "resolved"],
+  [
+    "a start that only the plan knows",
+    { part: { ...part("working"), note: "Getting started" } },
+    "starting",
+  ],
+  [
+    "a saved start note with an older server's explicit suggestion",
+    { part: { ...part("working"), note: "Getting started" }, named: named("suggested") },
+    "resolved",
+  ],
+  [
+    "a confirmed start before the directory catches up",
+    { part: { ...part("working"), starting: true }, named: named("suggested") },
+    "starting",
+  ],
   ["the same as the plan has it", { part: part("done") }, "resolved"],
+  ["a deleted conversation in the plan", { part: part("checking") }, "resolved"],
+  [
+    "a deleted conversation that an older server calls a failed start",
+    {
+      part: part("working"),
+      named: named("suggested", { suggestion: { card: "card", failed: true } }),
+    },
+    "resolved",
+  ],
+  [
+    "a start in progress before the session exists",
+    { part: part("working"), named: named("working") },
+    "unknown",
+  ],
   [
     "a start that failed",
     { named: named("suggested", { suggestion: { card: "card", failed: true } }) },

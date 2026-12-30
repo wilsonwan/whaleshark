@@ -189,7 +189,7 @@ private class Spots(
         return rows
             .indexOfFirst { it.part == RowPart.ITEM && it.holds(id) }
             .takeIf { it >= 0 }
-            ?.let { Spot(rows.pastFiles(it)) }
+            ?.let { Spot(rows.endOfSentence(it)) }
     }
 
     private fun standing(at: Long): Spot? {
@@ -209,12 +209,18 @@ private class Spots(
             while (index < rows.size) {
                 while (index < rows.lastIndex && rows[index].part in marks) index++
                 val row = rows[index]
-                val led = row.lines.mapNotNull { written[it.item] }.minOrNull()
-                val began =
-                    if (row.part == RowPart.NEWS || led == null) row.begins
-                    else minOf(led, row.begins)
+                var began = row.begins
                 if (row.part == RowPart.NEWS) index = rows.endOfNews(index)
-                else if (row.part == RowPart.THREADS && index < rows.lastIndex) index++
+                else {
+                    for (line in row.lines) written[line.item]?.let { began = minOf(began, it) }
+                    if (row.part == RowPart.THREADS && index < rows.lastIndex) index++
+                    val end = rows.endOfSentence(index)
+                    for (below in index + 1..end) {
+                        val card = rows[below]
+                        if (card.isMovedCard) began = minOf(began, card.item.time)
+                    }
+                    index = end
+                }
                 while (rows.getOrNull(index + 1)?.part in summaries) index++
                 add(Block(index, began))
                 index++
@@ -233,12 +239,21 @@ private fun List<ConversationRow>.endOfNews(index: Int): Int {
     var end = index
     if (this[index].opened)
         while (getOrNull(end + 1)?.let { it.isNews || it.part in quietParts } == true) end++
-    return if (this[index].leads) pastFiles(end + 1) else end
+    return if (this[index].leads) endOfSentence(end + 1) else end
 }
 
-/** The row with the files of the sentence at [index], or that row itself without any. */
-private fun List<ConversationRow>.pastFiles(index: Int) =
-    if (getOrNull(index + 1)?.part == RowPart.MADE) index + 1 else index
+/**
+ * The last row of what hangs below the sentence at [index], which is its files and then the
+ * suggestions made with it, or the sentence itself.
+ */
+private fun List<ConversationRow>.endOfSentence(index: Int): Int {
+    var end = if (getOrNull(index + 1)?.part == RowPart.MADE) index + 1 else index
+    while (true) {
+        val next = if (getOrNull(end + 1)?.part == RowPart.NEW) end + 2 else end + 1
+        if (getOrNull(next)?.isMovedCard != true) return end
+        end = next
+    }
+}
 
 /** When the first thing in the row began. */
 private val ConversationRow.begins

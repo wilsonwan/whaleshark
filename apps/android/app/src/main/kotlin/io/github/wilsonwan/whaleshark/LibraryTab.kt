@@ -601,7 +601,7 @@ private fun AddingLines(desk: LibraryDesk, sessions: MachineSessions) {
 }
 
 @Composable
-private fun AddingLine(
+internal fun AddingLine(
     label: String,
     tag: String,
     leave: () -> Unit,

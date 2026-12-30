@@ -16,6 +16,7 @@ import {
 import { openById } from "./act";
 import {
   canTick,
+  canUndoResolution,
   isAtProject,
   isResolved,
   membersOf,
@@ -34,7 +35,7 @@ export type ActPlace = "row" | "open" | "page";
 /** The longest that the app takes to know what the server has answered already. */
 const knownMs = 2000;
 
-function whenKnown({ board, store }: ThreadDesk, isKnown: () => boolean) {
+export function whenKnown({ board, store }: ThreadDesk, isKnown: () => boolean) {
   return new Promise<void>((resolve) => {
     if (isKnown()) return resolve();
     const end = () => {
@@ -50,7 +51,8 @@ function whenKnown({ board, store }: ThreadDesk, isKnown: () => boolean) {
   });
 }
 
-const nameOf = ({ board }: ThreadDesk, id: string) => plainText(board.thread(id)?.title ?? "");
+export const nameOf = ({ board }: ThreadDesk, id: string) =>
+  plainText(board.thread(id)?.title ?? "");
 
 const inPlace = (
   desk: ThreadDesk,
@@ -75,7 +77,7 @@ const refusalOf = (problem: unknown): Refusal => ({
 });
 
 /** Does one thing at a time with a thread. Gives what went wrong, and null when it was done. */
-async function act(
+export async function act(
   desk: ThreadDesk,
   id: string,
   work: () => Promise<unknown>,
@@ -93,7 +95,7 @@ async function act(
 }
 
 /** Tells what went wrong, or takes back what an earlier action told. True when it was done. */
-function settle(desk: ThreadDesk, title: string, result: Awaited<ReturnType<typeof act>>) {
+export function settle(desk: ThreadDesk, title: string, result: Awaited<ReturnType<typeof act>>) {
   if (result === "busy") return false;
   desk.change({ troubles: result ? [{ title, text: result.text }] : [] });
   return result === null;
@@ -111,17 +113,19 @@ async function setResolved(desk: ThreadDesk, id: string, resolved: boolean) {
 
 let notices = 0;
 type Told<One> = One extends { key: number } ? Omit<One, "key"> : never;
-const tell = (desk: ThreadDesk, notice: Told<ThreadNotice>) => {
-  if (isAtProject(desk)) desk.change({ notice: { ...notice, key: ++notices }, isHeld: false });
+/** Tells what was done, on the page of the project unless `isElsewhere`. */
+export const tell = (desk: ThreadDesk, notice: Told<ThreadNotice>, isElsewhere = false) => {
+  if (isElsewhere || isAtProject(desk))
+    desk.change({ notice: { ...notice, key: ++notices }, isHeld: false });
 };
 
 /** Whether the person left the focus at `from`, or it was lost with what had it. */
-function isUnmoved(from: Element | null) {
+export function isUnmoved(from: Element | null) {
   const now = document.activeElement;
   return !now || now === document.body || now === from || !!now.closest('[role="menu"]');
 }
 
-const isListShown = ({ project }: ThreadDesk) => {
+export const isListShown = ({ project }: ThreadDesk) => {
   const view = currentView(getHistory());
   return (
     view.kind === "mission" &&
@@ -131,13 +135,13 @@ const isListShown = ({ project }: ThreadDesk) => {
   );
 };
 
-const isOpen = ({ project }: ThreadDesk, id: string) => {
+export const isOpen = ({ project }: ThreadDesk, id: string) => {
   const view = currentView(getHistory());
   return view.kind === "mission" && view.thread === id && projectKey(view) === project;
 };
 
 /** The rows after a thread in the list, and then those before it, the nearest first. */
-function around(rows: readonly string[], id: string) {
+export function around(rows: readonly string[], id: string) {
   const at = rows.indexOf(id);
   return at < 0 ? [] : [...rows.slice(at + 1), ...rows.slice(0, at).reverse()];
 }
@@ -190,7 +194,7 @@ export const toggleResolved = (desk: ThreadDesk, id: string, at: ActPlace, from:
   (desk.board.thread(id)?.state === "resolved" ? reopen : resolve)(desk, id, at, from);
 
 /** Takes back what the notice tells of. The focus goes to the row of its first thread. */
-export async function undo(desk: ThreadDesk, notice: ThreadNotice) {
+export async function undo(desk: ThreadDesk, notice: Exclude<ThreadNotice, { kind: "left" }>) {
   const from = document.activeElement;
   const troubles: Trouble[] = [];
   const first = notice.kind === "resolved" ? notice.threads[0]!.id : notice.thread;
@@ -205,7 +209,7 @@ export async function undo(desk: ThreadDesk, notice: ThreadNotice) {
     if (!settle(desk, plainText(name), result)) return;
   } else {
     for (const { id, title } of notice.threads) {
-      if (!isResolved(desk, id)) continue;
+      if (!canUndoResolution(desk, id)) continue;
       desk.leaving.delete(id);
       const result = await act(desk, id, () => setResolved(desk, id, false));
       if (result === null || result === "busy") continue;

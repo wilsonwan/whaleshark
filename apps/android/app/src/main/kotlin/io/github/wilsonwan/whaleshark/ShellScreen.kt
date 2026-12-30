@@ -49,7 +49,7 @@ import kotlinx.coroutines.MainScope
 
 @Composable
 internal fun Confirm(message: String, label: String, dismiss: () -> Unit, confirm: () -> Unit) =
-    Confirm(message, label, dismiss, problem = null, confirm)
+    Confirm(message, label, dismiss, problem = null, confirm = confirm)
 
 /** While there is a [problem], it is said and [confirm] is off. */
 @Composable
@@ -58,6 +58,8 @@ internal fun Confirm(
     label: String,
     dismiss: () -> Unit,
     problem: String?,
+    look: Look = Look.FILLED,
+    cancel: String = "Cancel",
     confirm: () -> Unit,
 ) {
     CoverConversation()
@@ -74,11 +76,11 @@ internal fun Confirm(
                 label,
                 "confirm",
                 enabled = problem == null,
-                look = Look.FILLED,
+                look = look,
                 onClick = confirm,
             )
         },
-        dismissButton = { Action("Cancel", "cancel", onClick = dismiss) },
+        dismissButton = { Action(cancel, "cancel", onClick = dismiss) },
     )
 }
 
@@ -1453,14 +1455,15 @@ internal fun ShellScreen(shell: Shell) {
                         lastProject = ownProject
                         chatPlace = null
                     }
+                    val missionDraft =
+                        retain(missions.makes) {
+                            MissionDraft(originalComputer = sources.find { it.takesMissions }?.id)
+                        }
+                    RetainedEffect(missionDraft) { onRetire { missionDraft.files.stop() } }
                     val missionActions =
                         MissionActions(
                             missionList,
-                            retain(missions.makes) {
-                                MissionDraft(
-                                    originalComputer = sources.find { it.takesMissions }?.id
-                                )
-                            },
+                            missionDraft,
                             refreshAll,
                             back,
                             {
@@ -1530,6 +1533,14 @@ internal fun ShellScreen(shell: Shell) {
                             val open = shown != null || fitsOverview && missions.showsOverview
                             openMission(it, id, page ?: OVERVIEW.takeIf { open })
                             inProject = shown?.copy(behind = false)
+                        }
+                    }
+                    for (one in all) key(one.entry.id) {
+                        one.sessions?.let {
+                            OpenMovedIn(it.projectMoves) { session ->
+                                openSession(one, session)
+                                threadFrom = ThreadFrom.OVERVIEW
+                            }
                         }
                     }
                     creating?.let { start ->

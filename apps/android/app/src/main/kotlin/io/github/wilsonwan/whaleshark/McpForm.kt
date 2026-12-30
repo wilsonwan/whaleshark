@@ -16,6 +16,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.MAX_MCP_SERVERS
+import io.github.wilsonwan.whaleshark.protocol.MCP_COMMAND_STARTUP
 import io.github.wilsonwan.whaleshark.protocol.McpServer
 import io.github.wilsonwan.whaleshark.sessions.mcp.McpAccess
 import io.github.wilsonwan.whaleshark.sessions.mcp.McpDraft
@@ -78,7 +79,8 @@ internal fun McpFormPage(
         onDispose { hubBook?.changes?.forget(HubMcpBook.ADD) }
     }
     val draft = form.draft
-    val place = machine.mcpHub(machines)?.takeIf { old == null && it.isHub && it.shared != null }
+    val home = machine.mcpHub(machines)
+    val place = home?.takeIf { old == null && it.isHub && it.shared != null }
     val hub = place?.takeIf { form.local == null }
     val full = old == null && servers.size >= MAX_MCP_SERVERS
     val blocked =
@@ -99,6 +101,13 @@ internal fun McpFormPage(
     val problems = if (form.checked) check() else McpProblems()
     val state = target.state()
     val connected = state is MachineState.Connected
+    val shared = old != null && home?.isHub == true && home.shared(old.id) != null
+    val startup =
+        draft.program &&
+            hub == null &&
+            !shared &&
+            state is MachineState.Connected &&
+            MCP_COMMAND_STARTUP in state.features
     val saving = book.busy(McpBook.FORM) || hubBook?.changes?.busy(HubMcpBook.ADD) == true
     fun edit(change: McpDraft.() -> McpDraft) {
         if (!saving) form.draft = form.draft.change()
@@ -187,6 +196,16 @@ internal fun McpFormPage(
                 if (place != null) WhereItRuns(place, form, machines, !saving)
                 More(draft, old == null && hub == null, problems, ::edit)
             }
+            if (startup)
+                SwitchRow(
+                    "Start with every session",
+                    "mcp-start-with-session",
+                    draft.startWithSession == true,
+                    "The server normally starts when an agent uses a tool. Turn this on for a file watcher that needs to run from the start.",
+                    enabled = !saving,
+                ) {
+                    edit { copy(startWithSession = it) }
+                }
         }
     }
 }

@@ -4,12 +4,13 @@ import { Button } from "../ui/Button";
 import { Dialog, DialogClose } from "../ui/Dialog";
 import { useEffect, useLayoutEffect, useState, useRef } from "react";
 import { AgentMark } from "../agent-line/AgentMark";
+import { useMinuteClock } from "../sessions";
 import { cx } from "../ui/classes";
 import { Bar } from "./Bar";
 import { duration, usable } from "./LimitStop";
 import "./workspace.css";
 import { planName, windowName, type Plan } from "./dashboard";
-import { useAgentNames } from "./looks";
+import { plansLook, useAgentNames } from "./looks";
 import { isLow, leftOf } from "./tightest";
 const date = new Intl.DateTimeFormat(undefined, {
   day: "numeric",
@@ -390,18 +391,9 @@ function PlanCard({
   );
 }
 
-const plansLook = "grid grid-cols-1 gap-3 @xl:grid-cols-2 @4xl:grid-cols-3";
-
-export function AccountPlans({
-  plans,
-  now,
-  onSpend,
-}: {
-  plans: Plan[];
-  now: number;
-  onSpend: Spend;
-}) {
-  const [key, select] = useState<string>();
+export default function AccountPlans({ plans, onSpend }: { plans: Plan[]; onSpend: Spend }) {
+  const now = useMinuteClock();
+  const [key, select] = useState(plans[0]?.key);
   const chosen = plans.find((p) => p.key === key) ?? plans[0];
   if (!chosen) return null;
   return (
@@ -418,17 +410,6 @@ export function AccountPlans({
         ))}
       </div>
       <AccountDetail key={chosen.key} plan={chosen} now={now} onSpend={onSpend} />
-    </div>
-  );
-}
-
-/** Takes the room the first accounts will take, so that nothing moves when they come. */
-export function AccountPlansPending() {
-  return (
-    <div aria-hidden className={plansLook}>
-      {[0, 1, 2].map((i) => (
-        <div key={i} className="h-52 rounded-card bg-fill" />
-      ))}
     </div>
   );
 }

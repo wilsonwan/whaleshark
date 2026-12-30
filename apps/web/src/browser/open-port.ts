@@ -1,5 +1,6 @@
 import { endCommandPage } from "./command-pages";
 import { forwardAddress } from "./forward-address";
+import { selectPage } from "./AgentPage";
 import { useDesktop } from "../connection";
 import { useMachines, useMachinesStore } from "../machines";
 import { splitId, useConnection, type Session } from "../sessions";
@@ -21,6 +22,7 @@ export function useOpenAddress(session: Session) {
     return !!text && !signal.aborted && pane.load(target, connection, text);
   };
   return async (destination: URL | number, signal: AbortSignal) => {
+    selectPage();
     showToolsTab("browser");
     const opened = await load(destination, signal);
     if (opened) endCommandPage(session.id);

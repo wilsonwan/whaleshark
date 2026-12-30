@@ -8,6 +8,7 @@ import {
   attachmentsUploadParamsSchema,
   byeReason,
   browserPreviewFeature,
+  BrowserReadError,
   maxConnectionUploads,
   uploadTimeLimitMs,
   describeIssue,
@@ -20,6 +21,8 @@ import {
   runningJob,
   type AppError,
   type AppWork,
+  type BrowserOpenParams,
+  type BrowserOpenResult,
   type ListedComputer,
   type ConnectionEnd,
   type Hello,
@@ -176,6 +179,14 @@ export interface PageSink {
   event(event: ServerEvent): void;
 }
 
+export type OpenBrowser = (
+  machine: string,
+  connection: number,
+  agent: string,
+  params: BrowserOpenParams,
+  signal: AbortSignal,
+) => Promise<BrowserOpenResult>;
+
 export interface ServerConnectionOptions {
   openCarrier: OpenCarrier;
   /** Ends what a sign-in left open for the next attempt. */
@@ -193,6 +204,7 @@ export interface ServerConnectionOptions {
   /** Forwarded ports go over this connection. */
   portForwardStreams?: boolean;
   drawVisual?: DrawVisual;
+  openBrowser?: OpenBrowser;
   /** What an `unavailable` state says when the server sent no hello in time. */
   noHelloMessage?: () => string;
   /** Whether an attempt itself starts the server there, so one that does not run yet is starting. */
@@ -407,6 +419,7 @@ export class ServerConnection {
         update: (state: "shared" | "failed" | "stopped") => void,
         act?: BrowserShares["act"],
         film?: Parameters<BrowserShares["offer"]>[7],
+        opened?: string,
       ]
     ) => attempt.browser.offer(attempt.client, this.directory, session, ...args);
   }
@@ -621,7 +634,8 @@ export class ServerConnection {
     const attempt = this.#attempt;
     if (fresh && ways) {
       if (attempt && pendingBackground(attempt)) return this.#beginAgain(attempt);
-      if (!attempt && this.#state.state === "needs-person") return this.retry();
+      if (!attempt && this.#state.state === "needs-person" && !this.#state.pairingEnded)
+        return this.retry();
     }
     if (attempt)
       return this.#checkOpen(attempt, fresh, ways?.isLeft ? leftNetworkMs : checkTimeoutMs);
@@ -741,7 +755,9 @@ export class ServerConnection {
       };
     }
     if (
-      (method.startsWith("terminals.") || method.startsWith("devices.")) &&
+      (method.startsWith("terminals.") ||
+        method.startsWith("devices.") ||
+        method.startsWith("phones.")) &&
       options &&
       typeof options === "object" &&
       "connection" in options &&
@@ -954,6 +970,7 @@ export class ServerConnection {
     const browser = new BrowserShares();
     const connecting = this.#record.start("app_connect");
     const draw = this.#options.drawVisual;
+    const openBrowser = this.#options.openBrowser;
     const attempt: Attempt = {
       kind,
       browser,
@@ -969,6 +986,21 @@ export class ServerConnection {
         app: this.#options.app,
         browserRead: browser.read,
         browserAct: browser.act,
+        browserOpen: openBrowser && {
+          open: async (params, signal) => {
+            if (this.directory.session(params.session) === "unknown") {
+              this.directory.watch();
+              await this.directory.subscribe();
+            }
+            signal.throwIfAborted();
+            const agent = this.directory.agent(params.session);
+            const connection = this.liveConnection;
+            if (!agent || this.#attempt !== attempt || connection === undefined)
+              throw new BrowserReadError();
+            return openBrowser(this.#machine, connection, agent, params, signal);
+          },
+          release: browser.release,
+        },
         browserFilm: browser.film,
         browserPreview: true,
         grownItems: true,
@@ -1112,6 +1144,16 @@ export class ServerConnection {
     this.#silent = 0;
     this.#restartLimit = Date.now() + restartLimitMs;
     this.#wake();
+    if (end.kind === "bye" && end.bye.reason === byeReason.pairingEnded) {
+      this.#setState({
+        state: "needs-person",
+        reason: "auth",
+        pairingEnded: true,
+        message:
+          "Pair again to restore access. Your saved connection and local data are still here.",
+      });
+      return;
+    }
     if (end.kind === "bye" && end.bye.reason === byeReason.stopping) {
       this.#failures = 0;
       if (this.#starting) return this.#awaitStart();

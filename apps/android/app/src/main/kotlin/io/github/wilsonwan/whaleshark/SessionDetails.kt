@@ -9,12 +9,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.LimitChoice
-import io.github.wilsonwan.whaleshark.protocol.LimitState
 import io.github.wilsonwan.whaleshark.protocol.LimitWindow
-import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 
 /**
@@ -48,21 +45,9 @@ internal fun ColumnScope.SessionDetails(
     var limits by remember(sessions, session.agent) { mutableStateOf(emptyList<LimitWindow>()) }
     var open by remember(sessions, session.agent) { mutableStateOf(false) }
     val reset = limitReset(limits)
-    LaunchedEffect(sessions, connection, session.agent, reset) {
-        if (sessions == null || connection == null) return@LaunchedEffect
-        var pendingReset = reset
-        while (true) {
-            val read = sessions.actions.usageLimits(connection, refresh = false)
-            if (read !is SessionResult.Success) break
-            val entry = read.value.find { it.agent == session.agent }
-            limits = entry?.limits?.windows.orEmpty()
-            open = entry?.choice == LimitChoice.OPEN
-            if (entry?.state != LimitState.WAITING) {
-                if (entry?.stillBefore(pendingReset) != true) break
-                pendingReset = null
-            }
-            delay(USAGE_SCAN_PAUSE_MS)
-        }
+    ReadLimits(sessions, connection, session.agent, reset) { entry ->
+        limits = entry?.limits?.windows.orEmpty()
+        open = entry?.choice == LimitChoice.OPEN
     }
     val muted = LocalWhalesharkColors.current[ColorTokens.textMuted]
     val now = maxOf(reset ?: 0L, System.currentTimeMillis())

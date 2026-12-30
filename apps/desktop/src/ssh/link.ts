@@ -2,7 +2,7 @@ import { linux, type Platform } from "../platform";
 import { spawn as nodeSpawn } from "node:child_process";
 import { lookup } from "node:dns/promises";
 import { homedir, networkInterfaces, tmpdir } from "node:os";
-import { ServerConnection, sshBackoff, type Backoff } from "../server-connection";
+import { ServerConnection, sshBackoff, type Backoff, type OpenBrowser } from "../server-connection";
 import type { AskpassServer } from "./askpass-server";
 import { noAnswerMessage, sshCarrier } from "./carrier";
 import type { HubWays } from "./hub-ways";
@@ -37,6 +37,7 @@ export interface SshLinkOptions {
   log: (line: string) => void;
   random?: () => number;
   drawVisual?: DrawVisual;
+  openBrowser?: OpenBrowser;
   nextConnection?: () => number;
   /** Tests only, such as `-F <config>`. */
   extraArgs?: readonly string[];
@@ -137,6 +138,7 @@ export function sshLinks(options: SshLinkOptions): SshLinks {
         log: options.log,
         random: options.random,
         drawVisual: options.drawVisual,
+        openBrowser: options.openBrowser,
         nextConnection: options.nextConnection,
         noHelloMessage: () => noAnswerMessage(entry().name),
       });

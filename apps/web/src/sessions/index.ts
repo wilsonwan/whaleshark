@@ -13,6 +13,13 @@ export {
 export { isTaken, TakeableConversations, useIsTaken, useTakenConversation } from "./one-place";
 export { commandSource, currentConversation, openedSession } from "./current";
 export { agentRunning } from "./running";
+export {
+  canRecover,
+  folderBlocked,
+  folderRecovery,
+  useFolderRecovery,
+  type FolderRecovery,
+} from "./folder-recovery";
 export { checkClone, type Clone, type CloneInput, unknownClone } from "./clones";
 export {
   actionState,
@@ -148,6 +155,7 @@ export {
 export { arePlaceCapsShown, showPlaceCaps } from "./place-caps";
 export { useMinuteClock } from "./minute-clock";
 export {
+  openById,
   openSession,
   placeOf as placeOfSession,
   showSession,
@@ -255,3 +263,4 @@ export { useTitleApiState, type ApiStatus } from "./title-api-state";
 export { MediaFile } from "./MediaFile";
 export { QuickReplies, QuickReply, RunningTools } from "./QuickReply";
 export { ThreadLinks } from "./thread-links";
+export const loadMergedSource = () => import("./merged-source");

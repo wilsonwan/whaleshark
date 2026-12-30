@@ -29,11 +29,11 @@ import { RawClient, type ProtocolClient, type ServerProcess } from "../test-supp
 vi.setConfig({ testTimeout: 30000 });
 useSessionServers("all");
 
-const notes: McpDefinition = {
+const notes = {
   name: "notes",
   enabled: false,
   transport: { kind: "command", command: "tool", args: [], env: {}, secretEnv: ["TOKEN"] },
-};
+} satisfies McpDefinition;
 const launch = () => start("sessions", { WHALESHARK_TERMINAL_HOST: "detached" });
 let running: ServerProcess;
 let project: string;
@@ -137,6 +137,69 @@ test("a saved value and the switches reach only their files, including across a 
   await again.client.call("mcp.remove", { id });
   expect(existsSync(join(dataDir, "mcp", "secrets", id))).toBe(false);
   expect(await snapshot(again)).toEqual({ servers: [], switches: [] });
+});
+
+test("command startup survives edits, older clients and a restart independently of access", async () => {
+  const a = await connect();
+  const b = await connect();
+  const command = {
+    kind: "command" as const,
+    command: "watch",
+    args: [],
+    env: {},
+    secretEnv: ["TOKEN"],
+  };
+  const on = { ...command, startWithSession: true };
+  const off = { ...command, startWithSession: false };
+  const { server } = await a.client.call("mcp.add", { ...notes, transport: on });
+  const { id } = server;
+  expect(server.transport).toMatchObject({ startWithSession: true });
+  await a.client.call("mcp.setSecret", { id, kind: "env", name: "TOKEN", value: randomUUID() });
+  const original = { transport: command };
+  const replacement = { ...command, args: ["--watch"] };
+  const edited = await b.client.call("mcp.update", {
+    id,
+    transport: replacement,
+    ifUnchanged: original,
+  });
+  expect(edited.server.transport).toMatchObject({ startWithSession: true, args: ["--watch"] });
+  expect((await snapshot(a)).servers[0]).toMatchObject({
+    id,
+    enabled: false,
+    status: "ok",
+    transport: { startWithSession: true, secretEnv: [{ name: "TOKEN", set: true }] },
+  });
+  await stop(running);
+  running = await launch();
+  const again = await connect();
+  expect((await snapshot(again)).servers[0]?.transport).toMatchObject({ startWithSession: true });
+  const before = { transport: { ...replacement, startWithSession: true } };
+  const changed = await again.client.call("mcp.update", {
+    id,
+    transport: off,
+    ifUnchanged: before,
+  });
+  expect(changed.server).toMatchObject({
+    enabled: false,
+    status: "ok",
+    transport: { startWithSession: false },
+  });
+  const stale = { id, transport: off, ifUnchanged: { transport: on } };
+  expect((await refusal(again.client.call("mcp.update", stale))).code).toBe("changed");
+  await again.client.call("mcp.update", { id, transport: on, ifUnchanged: original });
+  const other = await connect();
+  const outdated = { id, transport: on, ifUnchanged: original };
+  expect((await refusal(other.client.call("mcp.update", outdated))).code).toBe("changed");
+  await other.client.call("mcp.remove", { id });
+
+  const legacy = await again.client.call("mcp.add", notes);
+  const next = await again.client.call("mcp.update", {
+    id: legacy.server.id,
+    transport: on,
+    ifUnchanged: { transport: { ...notes.transport, startWithSession: false } },
+  });
+  expect(next.server.transport).toMatchObject({ startWithSession: true });
+  await other.client.call("mcp.remove", { id: legacy.server.id });
 });
 
 test("a delayed rename cannot overwrite a newer name", async () => {

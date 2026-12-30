@@ -10,7 +10,9 @@ import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.Hub
 import io.github.wilsonwan.whaleshark.protocol.ListedComputer
+import io.github.wilsonwan.whaleshark.protocol.MISSION_LIBRARY
 import io.github.wilsonwan.whaleshark.protocol.MISSION_LOOKS
+import io.github.wilsonwan.whaleshark.protocol.MISSION_RESTART
 import io.github.wilsonwan.whaleshark.protocol.PORT_FAMILY
 import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.protocol.PortStream
@@ -639,7 +641,9 @@ internal constructor(
                             isHubInDoubt = false
                             val mayGoOn =
                                 rest.waitsForNetwork ||
-                                    rest.state is MachineState.NeedsPerson && hasSeveralWays()
+                                    rest.state is MachineState.NeedsPerson &&
+                                        !rest.state.pairingEnded &&
+                                        hasSeveralWays()
                             if (mayGoOn) freshAttempt() else null
                         }
                         Command.Foreground -> {
@@ -825,7 +829,16 @@ internal constructor(
                     is SessionEnd.PingUnanswered,
                     is SessionEnd.OtherServer -> Step.Attempt(person = false)
                     is SessionEnd.Ended ->
-                        awaitStart() ?: retry { MachineState.Reconnecting(it, end.message) }
+                        if (end.pairingEnded)
+                            Step.Rest(
+                                MachineState.NeedsPerson(
+                                    NeedsPersonReason.KeyNotKnown,
+                                    pairingEnded = true,
+                                ),
+                                waitsForPerson = true,
+                                target = outcome.target,
+                            )
+                        else awaitStart() ?: retry { MachineState.Reconnecting(it, end.message) }
                 }
             }
         }
@@ -1120,6 +1133,8 @@ internal constructor(
                                     clockAhead =
                                         open.serverHello.now?.let { it - parts.now() } ?: 0,
                                     missionLooks = MISSION_LOOKS in open.serverHello.features,
+                                    missionLibrary = MISSION_LIBRARY in open.serverHello.features,
+                                    missionRestart = MISSION_RESTART in open.serverHello.features,
                                 ),
                                 target,
                             )

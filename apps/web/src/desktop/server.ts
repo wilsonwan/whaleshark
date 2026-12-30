@@ -57,6 +57,7 @@ export type MachineState = (
       message: string;
       /** The computer takes no password, only keys, and knows none of this computer's. */
       keysOnly?: true;
+      pairingEnded?: true;
     }
   | { state: "not-installed"; reason: NotInstalledReason }
 ) & { socket: string; machine: string };
@@ -242,6 +243,7 @@ export function readState(value: unknown): MachineState | undefined {
             reason: state.reason as NeedsPersonReason,
             message: boundText(state.message),
             ...(state.keysOnly === true && { keysOnly: true }),
+            ...(state.reason === "auth" && state.pairingEnded === true && { pairingEnded: true }),
             socket,
             machine,
           }

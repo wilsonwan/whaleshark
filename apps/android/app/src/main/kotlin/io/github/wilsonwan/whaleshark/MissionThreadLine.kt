@@ -76,7 +76,6 @@ internal fun ThreadFace.heard(act: String): String {
         when (act) {
             STARTED -> "Started the thread $name"
             SENT -> "Wrote to the thread $name"
-            SUGGESTED_ACT -> "Suggested the thread $name"
             MOVED_ACT -> "Moved into the project: $name"
             LEFT_ACT -> "Left the project: $name"
             REPORTED -> "News from the thread $name"

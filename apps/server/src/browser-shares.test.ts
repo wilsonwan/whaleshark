@@ -102,6 +102,68 @@ test("only real transitions count toward ten notices in a rolling minute", () =>
   expect(clock.pending).toBe(0);
 });
 
+test("an opening reserves one of the four browsers even while it waits for approval", async () => {
+  const { browser } = setupShares();
+  const url = "http://127.0.0.1:5050/";
+  const peer = {
+    ...desktop(),
+    features: ["clientRequests", "browserActions", "browserOpen"],
+    open: vi.fn(async () => ({ url, title: "Preview" })),
+    act: vi.fn(),
+  };
+  browser.apps.connect(peer, "whaleshark-desktop");
+  for (const session of ["one", "two", "three"]) browser.announce({ ...on, session }, peer);
+  let allow!: () => void;
+  const approval = new Promise<void>((resolve) => {
+    allow = resolve;
+  });
+  const approve = vi.fn(() => approval);
+  const open = (session: string) => browser.open(session, url, signal, approve, vi.fn(), vi.fn());
+  const fourth = open("four");
+  expect(peer.open).not.toHaveBeenCalled();
+  await expect(open("five")).rejects.toMatchObject({ code: "limit_reached" });
+  expect(approve).toHaveBeenCalledOnce();
+  expect(() => browser.announce({ ...on, session: "five" }, peer)).toThrow(
+    expect.objectContaining({ code: "limit_reached" }),
+  );
+  allow();
+  await fourth;
+  await expect(open("five")).rejects.toMatchObject({ code: "limit_reached" });
+  await open("four");
+  browser.announce(off, peer);
+  await open("five");
+  expect(peer.open).toHaveBeenCalledTimes(3);
+  browser.close();
+});
+
+test("a new agent page always has room for both notices within the rolling limit", async () => {
+  const { browser, clock, addNotice } = setupShares();
+  const url = "http://127.0.0.1:5050/";
+  const peer = {
+    ...desktop(),
+    features: ["clientRequests", "browserActions", "browserOpen"],
+    open: vi.fn(async () => ({ url, title: "Preview" })),
+    act: vi.fn(),
+  };
+  browser.apps.connect(peer, "whaleshark-desktop");
+  for (let n = 0; n < 4; n++) {
+    browser.announce(on, peer);
+    browser.announce(off, peer);
+  }
+  const open = () => browser.open("one", url, signal, async () => {}, vi.fn(), vi.fn());
+  await open();
+  browser.withdraw("one");
+  expect(addNotice).toHaveBeenCalledTimes(10);
+  expect(addNotice.mock.calls[8]![1]).toContain("The agent opened");
+  expect(addNotice.mock.calls[9]![1]).toContain("The agent stopped");
+  await expect(open()).rejects.toMatchObject({ code: "limit_reached" });
+  expect(peer.open).toHaveBeenCalledOnce();
+  clock.advance(60_000);
+  await open();
+  expect(peer.open).toHaveBeenCalledTimes(2);
+  browser.close();
+});
+
 test.each(["withdraw", "disconnect", "close"] as const)(
   "%s cancels once and never delivers an old result",
   async (action) => {

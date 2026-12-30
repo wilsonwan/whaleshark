@@ -12,7 +12,7 @@ export interface BrowserMark {
   adding: boolean;
 }
 
-const marks = new Map<string, BrowserMark>();
+const marks = new Map<string, ReadonlyMap<string | undefined, BrowserMark>>();
 const listeners = new Set<() => void>();
 
 function subscribe(listener: () => void) {
@@ -22,21 +22,31 @@ function subscribe(listener: () => void) {
   };
 }
 
-function dropBrowserMark(session: string) {
-  if (marks.delete(session)) for (const listener of listeners) listener();
+function changed() {
+  for (const listener of listeners) listener();
+}
+
+export function useBrowserMarks(session: string) {
+  return useSyncExternalStore(subscribe, () => marks.get(session));
 }
 
 export function dropMissingBrowserMarks(exists: (session: string) => boolean) {
-  for (const id of marks.keys()) if (!exists(id)) dropBrowserMark(id);
+  const before = marks.size;
+  for (const id of marks.keys()) if (!exists(id)) marks.delete(id);
+  if (marks.size !== before) changed();
 }
 
-export function useBrowserMark(session: string) {
-  const mark = useSyncExternalStore(subscribe, () => marks.get(session));
+export function useBrowserMark(session: string, page?: string) {
+  const mark = useBrowserMarks(session)?.get(page);
   function save(next: BrowserMark | undefined, expected = mark) {
-    if (marks.get(session) !== expected) return;
-    if (!next) return dropBrowserMark(session);
-    marks.set(session, next);
-    for (const listener of listeners) listener();
+    const current = marks.get(session);
+    if (current?.get(page) !== expected) return;
+    const pages = new Map(current);
+    if (next) pages.set(page, next);
+    else if (!pages.delete(page)) return;
+    if (pages.size) marks.set(session, pages);
+    else marks.delete(session);
+    changed();
   }
   return { mark, save };
 }

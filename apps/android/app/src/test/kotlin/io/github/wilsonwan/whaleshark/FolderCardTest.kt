@@ -395,17 +395,24 @@ class FolderCardTest : MissionCardFixture() {
         tag("add-project-folder").assertExists()
         dismissSheet("Add")
         settle()
+
         val shop = fake.missions.add("shop", "New shop", session = "chat")
-        val data = shop.getValue("data").jsonObject + ("pausedAt" to JsonPrimitive(now))
-        fake.change(JsonObject(shop + ("data" to JsonObject(data))))
+        fake.change(shop.sessionData { put("pausedAt", now) })
         settle()
-        openPlus()
+        tag("paused-bar").assertIsDisplayed()
+        gone("attach")
         gone("add-project-folder")
-        dismissSheet("Add")
-        settle()
+
         compose.runOnIdle { app.watch.tap(Opening(NoticeDestination("m", "one"))) }
         settle()
+        assertEquals("one", sessions.selected.value)
+        tag("paused-bar").assertIsDisplayed()
+        gone("attach")
+
+        fake.change(shop)
+        settle()
         openPlus()
+        tag("add-folder").assertExists()
         gone("add-project-folder")
     }
 }

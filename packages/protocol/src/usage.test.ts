@@ -126,6 +126,22 @@ test("the usage of a mission takes a range that is longer than zero, and drops f
   }
 });
 
+test("a model in the usage of a mission says what it used, or nothing with an older server", () => {
+  const { result } = missionMethods["missions.usage"];
+  const [example] = methodExamples["missions.usage"].result as Result<"missions.usage">[];
+  const used = { input: "9007199254740993", output: 1, cacheRead: 2, cacheWrite: 3 };
+  const report = (model: object) => ({
+    ...example,
+    coordinator: { ...example!.coordinator, models: [{ agent: "codex", model: null, ...model }] },
+  });
+  for (const model of [{}, { tokens: used }])
+    expect(result.parse(report(model))).toEqual(report(model));
+  expect(result.parse(report({ tokens: { ...used, later: 1 } }))).toEqual(report({ tokens: used }));
+  const { cacheWrite: _, ...incomplete } = used;
+  for (const tokens of [incomplete, { ...used, input: -1 }, { ...used, output: "01" }, null, 6])
+    expect(result.safeParse(report({ tokens })).success).toBe(false);
+});
+
 test("the answers about usage outside Whaleshark are kept by agent, and an older server has none", () => {
   const usageSources = { claudecode: true, codex: false };
   const update = { usageSources, changed: { usageSources: ["codex", "pi"] } };

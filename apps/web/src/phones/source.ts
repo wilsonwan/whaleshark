@@ -1,3 +1,4 @@
+import { phoneSignOutFeature } from "@whaleshark/protocol";
 import type {
   MethodName,
   PairedPhone,
@@ -14,6 +15,7 @@ import type { DesktopServer, ServerEventMessage, ServerState } from "../desktop/
 import type { Reached } from "../machines/interface";
 import { ownKept } from "../saved-settings";
 import { appFailures, failed, ok, type Outcome } from "../sessions";
+import { mayBeLegacyCaller } from "./phone-rows";
 
 export const phonesFeature = "phones";
 /** The server scans its own host keys and asks its SSH server before it answers. */
@@ -25,6 +27,9 @@ export type PhonesStatus =
   | {
       status: "available";
       phones: readonly PairedPhone[];
+      currentId?: string | null;
+      legacyKey?: string | null;
+      canSignOut: boolean;
       /** Empty from an earlier server, which does not know them. */
       byHand: readonly PhoneByHand[];
     };
@@ -63,6 +68,7 @@ export interface PhonesSource {
   subscribe(this: void, listener: () => void): () => void;
   pair(way?: PairingWay): Pairing;
   remove(id: string): Promise<Outcome<Result<"phones.remove">>>;
+  signOutOthers(): Promise<Outcome<Result<"phones.signOutOthers">>>;
   close(): void;
 }
 
@@ -86,11 +92,7 @@ function store<T>(first: T) {
   };
 }
 
-const available = ({ phones, byHand = [] }: PhoneList): PhonesStatus => ({
-  status: "available",
-  phones,
-  byHand,
-});
+const signOutUpdate = "Update the server to sign out other devices.";
 
 function stepOf(change: PairingChange): PairingStep {
   const { state, ...rest } = change;
@@ -101,6 +103,7 @@ function stepOf(change: PairingChange): PairingStep {
 export function createPhonesSource(
   server: DesktopServer,
   reached: () => Promise<Reached | undefined> = async () => undefined,
+  ownKey?: () => Promise<string | undefined>,
 ): PhonesSource {
   const status = store<PhonesStatus>({ status: "unavailable", reason: "not-connected" });
   const pairings = new Set<{
@@ -109,6 +112,9 @@ export function createPhonesSource(
     changed: (pairing: number, change: PairingChange) => void;
   }>();
   let connection: number | undefined;
+  let clockAhead = 0;
+  let canSignOut = false;
+  let legacyKey: Promise<string | undefined> | undefined;
   let subscription = 0;
   let seen = false;
 
@@ -119,19 +125,48 @@ export function createPhonesSource(
   ): Promise<Outcome<Result<M>>> {
     const on = connection;
     if (on === undefined) return failed(appFailures.not_connected);
-    const reply = await server.request(method, params, timeoutMs ? { timeoutMs } : undefined);
+    const reply = await server
+      .request(method, params, { connection: on, timeoutMs })
+      .catch(() => undefined);
+    if (!reply || connection !== on) return failed(appFailures.connection_lost);
     if (reply.outcome === "error") return failed(reply.message, reply.code);
     if (reply.outcome === "failure") return failed(appFailures[reply.reason], reply.reason);
     return reply.connection === on ? ok(reply.result) : failed(appFailures.connection_lost);
+  }
+
+  async function show({ phones, byHand = [], currentId }: PhoneList) {
+    const asked = ++subscription;
+    let key: string | null | undefined;
+    if (currentId === undefined && ownKey) {
+      if (phones.some((phone) => phone.key)) {
+        legacyKey ??= ownKey().catch(() => undefined);
+        key = (await legacyKey) ?? null;
+      } else key = null;
+    }
+    if (asked !== subscription) return;
+    const local = (time: number | null) => (time === null ? null : time - clockAhead);
+    status.set({
+      status: "available",
+      phones: clockAhead
+        ? phones.map((item) => ({
+            ...item,
+            addedAt: local(item.addedAt),
+            lastConnectedAt: local(item.lastConnectedAt),
+          }))
+        : phones,
+      byHand,
+      currentId,
+      canSignOut,
+      legacyKey: key,
+    });
   }
 
   function read() {
     const asked = ++subscription;
     void request("phones.subscribe", {}).then((reply) => {
       if (asked !== subscription) return;
-      status.set(
-        reply.ok ? available(reply.value) : { status: "failed", message: reply.failure.message },
-      );
+      if (reply.ok) void show(reply.value);
+      else status.set({ status: "failed", message: reply.failure.message });
     });
   }
 
@@ -139,6 +174,9 @@ export function createPhonesSource(
     const on = next.state === "connected" ? next.connection : undefined;
     if (on !== undefined && on === connection) return;
     connection = on;
+    clockAhead = next.state === "connected" ? (next.clockAhead ?? 0) : 0;
+    legacyKey = undefined;
+    canSignOut = next.state === "connected" && next.features.includes(phoneSignOutFeature);
     subscription++;
     for (const pairing of pairings) if (pairing.connection !== on) pairing.lost();
     if (next.state !== "connected")
@@ -155,10 +193,8 @@ export function createPhonesSource(
       return;
     }
     if (event.connection !== connection) return;
-    if (event.name === "phones.changed") {
-      subscription++;
-      status.set(available(event.data));
-    } else if (event.name === "phones.pairing")
+    if (event.name === "phones.changed") void show(event.data);
+    else if (event.name === "phones.pairing")
       for (const pairing of pairings) pairing.changed(event.data.pairing, event.data.change);
   }
 
@@ -253,8 +289,30 @@ export function createPhonesSource(
     status: status.get,
     subscribe: status.subscribe,
     pair,
-    remove: (id) => request("phones.remove", { id }),
+    async remove(id) {
+      const list = status.get();
+      if (list.status !== "available") return failed("Check the connection and try again.");
+      const target = list.phones.find((item) => item.id === id);
+      const current = list.phones.find((item) => item.id === list.currentId);
+      if (id === list.currentId || (target?.key && target.key === current?.key))
+        return failed("You cannot remove this device's current pairing.");
+      if (target && mayBeLegacyCaller(target, list.legacyKey))
+        return failed("This may be the current pairing. Check it from another device.");
+      if (target?.byHub) return failed("Use Remove everywhere in Devices of the hub.");
+      const reply = await request("phones.remove", { id });
+      if (reply.ok) read();
+      return reply;
+    },
+    async signOutOthers() {
+      if (connection === undefined) return failed(appFailures.not_connected);
+      if (!canSignOut) return failed(signOutUpdate);
+      const reply = await request("phones.signOutOthers", {});
+      if (reply.ok) read();
+      return reply;
+    },
     close() {
+      connection = undefined;
+      seen = true;
       stopStates();
       stopEvents();
       subscription++;

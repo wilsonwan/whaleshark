@@ -2,6 +2,7 @@ import { plainText } from "./clean-text.ts";
 import { itemContentSchema, type ItemContent } from "@whaleshark/protocol";
 import { afterEach, describe, expect, test } from "vite-plus/test";
 import type { AdapterEvent, ReportedContent } from "./adapter.ts";
+import { transcript } from "./cli-conversations.ts";
 import {
   CodexMapping,
   type MappingSink,
@@ -9,6 +10,7 @@ import {
   maxEarlyNotifications,
   maxOpenItems,
 } from "./codex-mapping.ts";
+import { markExamples, standInScripts, type StandInPlayer } from "./codex-stand-in-scripts.ts";
 import { unknownErrorText } from "./codex-rpc.ts";
 import { jsonBytes, maxContentBytes, maxOtherStringLength } from "./item-size.ts";
 import { SessionStore } from "./session-store.ts";
@@ -230,15 +232,81 @@ describe("an agent message", () => {
   });
 
   test("carries the model the thread was opened with, or none", () => {
-    const withoutModel = start(null);
-    withoutModel.started(message("m1"));
-    expect(withoutModel.events).toEqual([added(key(turn, "m1"), agentContent("", true, null))]);
-    const emptyModel = start("");
-    emptyModel.started(message("m1"));
-    expect(emptyModel.events).toEqual([added(key(turn, "m1"), agentContent("", true, null))]);
-    const longModel = start("m".repeat(maxOtherStringLength * 2));
-    longModel.started(message("m1"));
+    const reply = (model: string | null) => {
+      const run = start(model);
+      run.started(message("m1"));
+      run.delta("item/agentMessage/delta", "m1", "Hi");
+      return run;
+    };
+    const k = key(turn, "m1");
+    for (const model of [null, ""]) {
+      expect(reply(model).events).toEqual([
+        added(k, agentContent("", true, null)),
+        appended(k, "Hi"),
+      ]);
+    }
+    const longModel = reply("m".repeat(maxOtherStringLength * 2));
     expect(String(contentOf(longModel.events[0]).model)).toHaveLength(maxOtherStringLength);
+  });
+
+  test("holds a possible mark until completion, then adds only finished steps", () => {
+    const run = start();
+    const marks =
+      '\n ::browser-complete{title="Read the map"}\n::other{n="1"}\n::browser-complete{title="Read the key"}';
+    run.started(message("m", "", "commentary"));
+    for (const piece of marks) run.delta("item/agentMessage/delta", "m", piece);
+    expect(run.events).toEqual([]);
+    run.completed(message("m", marks, "commentary"));
+    expect(run.events.map(contentOf)).toEqual([
+      toolContent(otherTool("Browser", { summary: "Read the map" }), "done"),
+      toolContent(otherTool("Browser", { summary: "Read the key" }), "done"),
+    ]);
+    expect(run.drops).toEqual([]);
+  });
+
+  test("a mark with no step leaves no empty reply, even as the only final answer", () => {
+    const run = start();
+    run.completed(message("a", "::browser-complete{}", "commentary"));
+    run.started(message("b"));
+    run.delta("item/agentMessage/delta", "b", "::other{}");
+    run.completed(message("b", "::other{}", "final_answer"));
+    run.end("completed");
+    expect(run.events).toEqual([{ type: "turn-ended", outcome: "done" }]);
+    expect(run.drops).toEqual([]);
+  });
+
+  test("a leading colon streams as soon as it is ordinary text, even beside a held mark", () => {
+    const run = start();
+    run.started(message("a"));
+    run.started(message("b"));
+    run.delta("item/agentMessage/delta", "a", "::browser-");
+    run.delta("item/agentMessage/delta", "b", "  ");
+    run.delta("item/agentMessage/delta", "b", ":");
+    expect(run.events).toEqual([]);
+    run.delta("item/agentMessage/delta", "b", "hello");
+    run.delta("item/agentMessage/delta", "b", "!");
+    const k = key(turn, "b");
+    expect(run.events).toEqual([
+      added(k, agentContent("", true)),
+      appended(k, "  :hello"),
+      appended(k, "!"),
+    ]);
+    run.end("interrupted");
+    expect(run.events.at(-1)).toEqual({ type: "turn-ended", outcome: "interrupted" });
+    expect(run.drops).toEqual([]);
+  });
+
+  test("an example that starts like a mark keeps the full answer and the original model", () => {
+    const run = start();
+    const mark = '::browser-complete{title="Read the map"}';
+    const text = mark + "\n\nHere is what this means.\n";
+    run.started(message("a", "", "final_answer"));
+    run.delta("item/agentMessage/delta", "a", mark);
+    run.mapping.setModel("next");
+    run.delta("item/agentMessage/delta", "a", text.slice(mark.length));
+    run.completed(message("a", text, "final_answer"));
+    expect(run.events.at(-1)).toEqual(changed(key(turn, "a"), agentContent(text, false)));
+    expect(run.drops).toEqual([]);
   });
 });
 
@@ -1057,6 +1125,55 @@ function timelineHarness() {
     },
   };
 }
+
+test.each(["marks", "mark-examples"])(
+  "the stand-in's %s leave the same steps and words live and on replay",
+  async (script) => {
+    const live = start();
+    const history = transcript(plainText);
+    const replay = new CodexMapping(history);
+    replay.threadOpened(thread, "gpt-test");
+    replay.turnStarting();
+    replay.turnStarted(turn);
+    let id = 0;
+    const player: Partial<StandInPlayer> = {
+      thread,
+      turn,
+      params: {},
+      priorTurns: 0,
+      itemId: () => String(++id),
+      turnObject: (status, error) => ({ id: turn, status, error, items: [] }),
+      answerTurn: async () => {},
+      async notify(method, params) {
+        live.note(method, params);
+        if (method === "item/completed" || method === "turn/completed")
+          replay.notification(method, params);
+      },
+    };
+    await standInScripts[script]!(player as StandInPlayer);
+    expect(live.events.at(-1)).toEqual({ type: "turn-ended", outcome: "done" });
+    expect(live.drops).toEqual([]);
+    const timeline = timelineHarness();
+    timeline.apply(live.events);
+    timeline.settle();
+    expect(timeline.reasons).toEqual([]);
+    expect(timeline.failures).toEqual([]);
+    const steps = ["Checked the timetable", 'Found "Express" fares', "Read the map"].map(
+      (summary) => toolContent(otherTool("Browser", { summary }), "done"),
+    );
+    if (script === "marks") {
+      expect(live.events.filter((event) => "key" in event)).toMatchObject(
+        steps.map((content) => ({ type: "item-added", content })),
+      );
+      expect(timeline.bodies()).toMatchObject(steps.map((step) => ({ ...step, duration: 0 })));
+      expect(history.items()).toMatchObject(steps);
+    } else {
+      const examples = markExamples.map((text) => agentContent(text, false));
+      expect(timeline.bodies()).toMatchObject(examples);
+      expect(history.items()).toMatchObject(examples);
+    }
+  },
+);
 
 describe("the real timeline and long outputs", () => {
   test("commands that run at once, stream more than the timeline holds waiting and complete without output each keep all of it", () => {

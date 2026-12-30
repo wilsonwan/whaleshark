@@ -193,7 +193,7 @@ test("a turn that crosses midnight keeps its failure while earlier turns are fol
     says("First reply."),
     asks("Second task"),
     starts("failed", "Second problem"),
-  ].map((item, index) => ({ ...item, time: midnight - minute + index }));
+  ].map((item, index) => ({ ...item, time: midnight - 120 * minute + index }));
   const { user } = await open(
     sourceWith([...yesterday, { ...says("Second reply."), time: midnight }]),
   );

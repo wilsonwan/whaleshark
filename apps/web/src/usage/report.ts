@@ -26,7 +26,7 @@ export function readable(report: Report, by: Query["by"]) {
   );
 }
 
-export function tokens(row: Figures) {
+export function tokens(row: Pick<Figures, (typeof counts)[number]>) {
   return counts.reduce((total, key) => total + BigInt(row[key]), 0n);
 }
 

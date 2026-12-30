@@ -30,7 +30,7 @@ internal fun Phones.Lists.waiting(list: Hub.DeviceList): List<HubDevice> {
                 add(HubDevice(it, AccessOpening.deviceName(one.name), one.device ?: "phone"))
             }
             for (one in byHand) one.key?.let {
-                add(HubDevice(it, AccessOpening.deviceName(one.name), "phone"))
+                add(HubDevice(it, AccessOpening.deviceName(one.name), one.device ?: "phone"))
             }
         }
         .distinctBy { it.key }

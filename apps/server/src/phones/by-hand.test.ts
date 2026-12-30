@@ -36,7 +36,7 @@ beforeEach(() => {
 });
 
 test("a phone that was let in by hand shows while it is connected", () => {
-  expect(desktop.call("phones.subscribe")).toEqual({ phones: [], byHand: [] });
+  expect(desktop.call("phones.subscribe")).toEqual({ phones: [], byHand: [], currentId: null });
   const phone = connect();
   phone.call("phones.introduce", { name: "Pixel\n11", key: phoneKey(2) });
   phone.connection.closed();
@@ -51,13 +51,34 @@ test("a phone that was connected before is in the first list", () => {
   connect().call("phones.introduce", { name: "Pixel 11" });
   expect(desktop.call("phones.subscribe")).toEqual({
     phones: [],
+    currentId: null,
     byHand: [{ id: 1, name: "Pixel 11" }],
+  });
+});
+
+test("an introduction with a phone's hub description still names a manual connection", () => {
+  const phone = connect();
+  phone.call("phones.introduce", { name: "Folding phone", device: "phone", key: phoneKey(3) });
+  expect(desktop.call("phones.subscribe")).toEqual({
+    phones: [],
+    currentId: null,
+    byHand: [{ id: 1, name: "Folding phone", key: phoneKey(3) }],
   });
 });
 
 test("an app that is not a phone's does not show, also when it says a name", () => {
   desktop.call("phones.introduce", { name: "Pixel 11", key: phoneKey(2) });
-  expect(desktop.call("phones.subscribe")).toEqual({ phones: [], byHand: [] });
+  expect(desktop.call("phones.subscribe")).toEqual({ phones: [], byHand: [], currentId: null });
+});
+
+test("a remote computer added by hand is visible only for its connection", () => {
+  desktop.call("phones.subscribe");
+  const remote = connect("whaleshark-desktop");
+  remote.call("phones.introduce", { name: "Desk", device: "computer" });
+  expect(told().at(-1)).toEqual([{ id: 1, name: "Desk", device: "computer" }]);
+  expect(remote.call("phones.subscribe")).toMatchObject({ currentId: null });
+  remote.connection.closed();
+  expect(told().at(-1)).toEqual([]);
 });
 
 test("a phone that comes back before its lost connection ended shows once", () => {

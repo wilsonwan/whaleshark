@@ -441,6 +441,18 @@ function snapshot(message: string, tool = "wait") {
   return { tool, agentsStates: { worker: { status: "completed", message } } };
 }
 
+test("neither a child's result nor a collaboration step quotes standalone marks", () => {
+  const h = setup();
+  const mark = '::browser-complete{title="Checked the timetable"}';
+  h.spawn("worker");
+  h.end("worker");
+  h.call("read", ["worker"], snapshot(mark));
+  expect(h.latest().content.result).toBeNull();
+  expect(JSON.stringify(h.events)).not.toContain("browser-complete");
+  h.call("again", ["worker"], snapshot(`For example, ${mark}`));
+  expect(h.latest().content.result).toBe(`For example, ${mark}`);
+});
+
 test("ordinary collaboration tools exclude errors, unrelated reports and thread identities", () => {
   const h = setup();
   h.call("failed", ["worker"], {
@@ -642,6 +654,7 @@ test("the turn summary alone finishes an activity and replay cannot reopen it", 
         items: [
           { type: "agentMessage", text: "private", phase: "commentary" },
           { type: "agentMessage", text: "OK", phase: "final_answer" },
+          { type: "agentMessage", text: '::note{id="done"}', phase: "final_answer" },
         ],
       },
     });

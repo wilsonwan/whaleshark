@@ -57,7 +57,7 @@ internal data class Greeting(
             val ways = if (archived) "" else " Here are some ways to begin."
             return when {
                 opening == MissionOpening.BEGINS ->
-                    "$called begins with a suggestion. The coordinator first looks at the goal and the folders and suggests where to begin. It starts nothing before you say so, and you can write at any time."
+                    "The coordinator of $called first looks at what you gave it, and suggests where to begin. Nothing starts before you say so. You can write at any time."
                 hasGoal ->
                     "$called is ready, and its goal is saved. The coordinator reads it with your first message. $write$ways"
                 else -> "$called is ready. $write$ways"

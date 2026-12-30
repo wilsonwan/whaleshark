@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Progress } from "../ui/Progress";
@@ -8,6 +8,21 @@ import type { AddingReport, AddingState, Adder, Answer } from "./library-add";
 import { fileCount } from "./library-words";
 
 const mostNamed = 10;
+
+/** Announces a finished choice once, in whichever view first shows the result. */
+export function Added({ said, adder }: { said: string; adder: Adder }) {
+  const [words, say] = useState("");
+  useEffect(() => {
+    if (!said || adder.snapshot().said !== said) return;
+    say(said);
+    adder.spoken();
+  }, [adder, said]);
+  return (
+    <p role="status" className="sr-only">
+      {words}
+    </p>
+  );
+}
 
 /** How far the adding of files is, and what was not added. */
 export function AddingLine({
@@ -21,9 +36,7 @@ export function AddingLine({
 }) {
   return (
     <>
-      <p role="status" className="sr-only">
-        {said}
-      </p>
+      {step.kind === "idle" && <Added said={said} adder={adder} />}
       {step.kind === "comparing" && (
         <Line words="Looking through what you chose…">
           <Button size="small" onClick={adder.stop}>
@@ -41,25 +54,37 @@ export function AddingLine({
           <Progress aria-label="Files added" value={((step.at - 1) / step.total) * 100} />
         </div>
       )}
-      {step.kind === "paused" && (
+      {(step.kind === "paused" || step.kind === "retry") && (
         <Line
-          words={`The connection was lost. ${step.added} of ${fileCount(step.total)} ${step.added === 1 ? "was" : "were"} added.`}
+          words={
+            step.kind === "retry"
+              ? step.message
+              : `The connection was lost. ${step.added} of ${fileCount(step.total)} ${step.added === 1 ? "was" : "were"} added.`
+          }
           isAlert
         >
           <Button size="small" variant="primary" disabled={isOffline} onClick={adder.goOn}>
-            Go on
+            {step.kind === "retry" ? "Try again" : "Go on"}
           </Button>
           <Button size="small" onClick={adder.stop}>
             Dismiss
           </Button>
         </Line>
       )}
-      {report && <Report report={report} onDismiss={adder.dismissReport} />}
+      {report && (
+        <Report report={report} onDismiss={adder.dismissReport}>
+          {step.kind === "idle" && adder.canRetry && (
+            <Button size="small" variant="primary" disabled={isOffline} onClick={adder.retry}>
+              Try again
+            </Button>
+          )}
+        </Report>
+      )}
     </>
   );
 }
 
-function Line({
+export function Line({
   words,
   name,
   isAlert = false,
@@ -84,38 +109,63 @@ function Line({
   );
 }
 
-/** At most ten names, then how many more there are. */
-function Names({ paths, className }: { paths: readonly string[]; className?: string }) {
-  const more = paths.length - mostNamed;
+function Names({
+  paths,
+  className,
+  canExpand = false,
+}: {
+  paths: readonly string[];
+  className?: string;
+  canExpand?: boolean;
+}) {
+  const [shown, setShown] = useState(mostNamed);
+  const more = paths.length - shown;
   return (
     <ul className={className}>
-      {paths.slice(0, mostNamed).map((path, index) => (
+      {paths.slice(0, shown).map((path, index) => (
         <li key={index} className="wrap-anywhere">
           <bdi>
-            <Revealed text={path} />
+            <Revealed text={path} controls />
           </bdi>
         </li>
       ))}
-      {more > 0 && <li>and {more} more</li>}
+      {more > 0 && (
+        <li>
+          {canExpand ? (
+            <Button size="small" variant="quiet" onClick={() => setShown(shown + mostNamed)}>
+              Show {Math.min(more, mostNamed)} more
+            </Button>
+          ) : (
+            `and ${more} more`
+          )}
+        </li>
+      )}
     </ul>
   );
 }
 
-const leftOutWords = (count: number) =>
+export const leftOutWords = (count: number) =>
   count === 1
     ? "1 hidden file or folder of packages was left out."
     : `${count} hidden files or folders of packages were left out.`;
 
-function Report({
+export function Report({
   report: { refusals, notAdded, leftOut },
+  isInForm = false,
   onDismiss,
+  children,
 }: {
-  report: AddingReport;
+  report: Pick<AddingReport, "refusals" | "notAdded" | "leftOut">;
+  isInForm?: boolean;
   onDismiss: () => void;
+  children?: ReactNode;
 }) {
   const byReason = new Map<string, string[]>();
-  for (const { path, reason } of notAdded)
-    byReason.set(reason, [...(byReason.get(reason) ?? []), path]);
+  for (const { path, reason } of notAdded) {
+    const group = byReason.get(reason);
+    if (group) group.push(path);
+    else byReason.set(reason, [path]);
+  }
   const isProblem = refusals.length > 0 || notAdded.length > 0;
   return (
     <div
@@ -132,13 +182,16 @@ function Report({
           <p className="wrap-anywhere">
             Not added: <Revealed text={reason} controls />
           </p>
-          <Names paths={paths} className="text-muted" />
+          <Names paths={paths} className="text-muted" canExpand={isInForm} />
         </div>
       ))}
       {leftOut > 0 && <p>{leftOutWords(leftOut)}</p>}
-      <Button size="small" onClick={onDismiss}>
-        Dismiss
-      </Button>
+      <div className="flex flex-wrap gap-2">
+        {children}
+        <Button size="small" onClick={onDismiss}>
+          Dismiss
+        </Button>
+      </div>
     </div>
   );
 }
@@ -147,31 +200,35 @@ function Report({
 export function ReplaceQuestion({
   taken,
   hasOthers,
+  isInForm = false,
   opener,
   onAnswer,
 }: {
   taken: readonly string[];
   hasOthers: boolean;
+  /** Whether they are only in the form of a new project, where the old ones cannot come back. */
+  isInForm?: boolean;
   opener: () => HTMLElement | null;
   onAnswer: (answer: Answer) => void;
 }) {
   const replace = useRef<HTMLButtonElement>(null);
   const count = taken.length;
+  const where = isInForm ? "in the list" : "here";
+  const title =
+    count > 1
+      ? `${count} of these files are ${where} already`
+      : hasOthers
+        ? `1 of these files is ${where} already`
+        : `This file is ${where} already`;
   return (
     <Dialog
       open
-      title={
-        count > 1
-          ? `${count} of these files are here already`
-          : hasOthers
-            ? "1 of these files is here already"
-            : "This file is here already"
-      }
+      title={<span className="whitespace-normal">{title}</span>}
       initialFocus={replace}
       finalFocus={() => opener() ?? true}
       onOpenChange={(open) => !open && onAnswer("cancel")}
       footer={
-        <>
+        <div className="flex min-w-0 flex-wrap justify-end gap-2">
           <Button variant="quiet" onClick={() => onAnswer("cancel")}>
             Cancel
           </Button>
@@ -179,13 +236,15 @@ export function ReplaceQuestion({
           <Button ref={replace} variant="primary" onClick={() => onAnswer("replace")}>
             Replace
           </Button>
-        </>
+        </div>
       }
     >
       <Names paths={taken} className="flex flex-col gap-1" />
-      <p className="text-muted">
-        {count === 1 ? "The old one" : "The old ones"} can be brought back from Removed files.
-      </p>
+      {!isInForm && (
+        <p className="text-muted">
+          {count === 1 ? "The old one" : "The old ones"} can be brought back from Removed files.
+        </p>
+      )}
     </Dialog>
   );
 }

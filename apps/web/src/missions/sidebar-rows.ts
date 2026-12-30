@@ -10,24 +10,37 @@ function inOrder(pinned: readonly ListedProject[], order: readonly string[]) {
   return [...pinned].sort((a, b) => placeOf(a) - placeOf(b) || b.pinnedAt! - a.pinnedAt!);
 }
 
+/** The projects that are not archived as the list has them: those that are pinned, then the others. */
+function split(projects: readonly ListedProject[], order: readonly string[]) {
+  const active = projects.filter(({ data }) => data.archivedAt === null);
+  const pinned = inOrder(
+    active.filter(({ pinnedAt }) => pinnedAt !== null),
+    order,
+  );
+  return { pinned, others: active.filter(({ pinnedAt }) => pinnedAt === null) };
+}
+
+/** Every project that is not archived, in the order of the sidebar. */
+export function inListOrder(
+  projects: readonly ListedProject[],
+  order: readonly string[],
+): ListedProject[] {
+  const { pinned, others } = split(projects, order);
+  return [...pinned, ...others];
+}
+
 /** The projects of the sidebar. `projects` has the one made last first. */
 export function sidebarRows(
   projects: readonly ListedProject[],
   order: readonly string[],
   open: string | undefined,
 ): ListedProject[] {
-  const active = projects.filter(({ data }) => data.archivedAt === null);
-  const pinned = inOrder(
-    active.filter(({ pinnedAt }) => pinnedAt !== null),
-    order,
+  const { pinned, others } = split(projects, order);
+  const shown = others.filter(
+    ({ key, needsYou, unread }, index) =>
+      pinned.length + index < listed || needsYou > 0 || unread || key === open,
   );
-  const others = active
-    .filter(({ pinnedAt }) => pinnedAt === null)
-    .filter(
-      ({ key, needsYou, unread }, index) =>
-        pinned.length + index < listed || needsYou > 0 || unread || key === open,
-    );
-  return [...pinned, ...others];
+  return [...pinned, ...shown];
 }
 
 /**

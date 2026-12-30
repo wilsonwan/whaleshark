@@ -107,6 +107,21 @@ internal class TimeWords(val zone: ZoneId, val hours24: Boolean) {
         return "$name, ${time.format(clock)}"
     }
 
+    /** A coming time after a verb, such as "on Thursday at 09:00". */
+    fun on(at: Long, now: Long): String {
+        val time = local(at)
+        val day = time.toLocalDate()
+        val today = local(now).toLocalDate()
+        val name =
+            when {
+                day == today -> ""
+                day == today.plusDays(1) -> "tomorrow "
+                day.isBefore(today.plusDays(NEAR_DAYS + 1)) -> "on ${time.format(wholeWeekday)} "
+                else -> "on ${time.format(shortDate)} "
+            }
+        return "${name}at ${time.format(clock)}"
+    }
+
     /** A time today without its date. */
     fun past(at: Long, now: Long): String {
         val time = local(at)

@@ -64,11 +64,18 @@ export class HubDevices {
     const row = db.prepare("SELECT * FROM hub_device_switch").get();
     if (row?.enabled) this.#enabled = String(row.hub);
     this.#sendingOff = row?.enabled === 0;
-    if (phones)
+    if (phones) {
+      phones.grantedByHub = () => {
+        const hub = this.#chosen === options.id ? options.id : this.#enabled;
+        return new Map(
+          hub ? this.#list(hub).devices.map(({ key, device }) => [key, device] as const) : [],
+        );
+      };
       phones.removedByHub = (key) => {
         const hub = this.#chosen === options.id ? options.id : this.#enabled;
         return !!hub && this.#list(hub).removed.some((r) => r.key === key);
       };
+    }
   }
 
   get #phones() {
@@ -88,6 +95,7 @@ export class HubDevices {
     this.#options.db
       .prepare("INSERT OR REPLACE INTO hub_device_lists VALUES (?,?)")
       .run(list.hub, JSON.stringify(list));
+    this.#options.phones?.hubChanged();
     if (this.#options.id === list.hub) this.#wake();
   }
 
@@ -285,6 +293,7 @@ export class HubDevices {
       .run(hub, Number(on));
     this.#cleanup = null;
     this.#enabled = on ? hub : null;
+    this.#options.phones?.hubChanged();
     this.#sendingOff = !on;
     this.#complete = false;
     this.#applied = 0;
@@ -323,6 +332,7 @@ export class HubDevices {
       if (entry.hub !== this.#enabled && !(hub === id && entry.hub === id))
         void this.#clean(String(entry.hub)).catch((error: unknown) => this.#failed(error));
     }
+    this.#options.phones?.hubChanged();
     this.joined();
   }
 
@@ -402,6 +412,7 @@ export class HubDevices {
       this.#options.db.exec("DELETE FROM hub_device_switch");
       this.#cleanup = this.#enabled;
       this.#enabled = null;
+      this.#options.phones?.hubChanged();
       this.#sendingOff = false;
       return this.#retryCleanup(signal);
     }

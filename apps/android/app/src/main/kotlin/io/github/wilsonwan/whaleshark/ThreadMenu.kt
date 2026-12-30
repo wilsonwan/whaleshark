@@ -177,7 +177,7 @@ internal fun ThreadMenu(
 private val ThreadShown.tiles
     get() =
         listOf(endsThread, setOf(ThreadAct.RENAME), pinsThread).mapNotNull { kind ->
-            offers.find { it in kind }
+            offers.find { it in kind && (it !in endsThread || ThreadAct.TAKE_OUT !in offers) }
         }
 
 @Composable
@@ -220,9 +220,10 @@ private fun ColumnScope.Main(
                     act(one)
                 }
             }
-            if (ThreadAct.RESOLVE in thread.offers) now.hold?.let { HoldWords(it) }
+            if (ThreadAct.RESOLVE in thread.tiles) now.hold?.let { HoldWords(it) }
         }
         SheetGroup {
+            if (ThreadAct.TAKE_OUT in thread.offers) ThreadRows(thread, act, pins = false)
             for (one in thread.offers) {
                 if (one != ThreadAct.SUGGEST && !(marksRead && one in marksThread)) continue
                 MenuRow(one.label, one.icon, "thread-${one.name}", thread.able(one)) { act(one) }
@@ -301,10 +302,19 @@ internal fun ThreadShown.keeps(action: RowAction) =
 
 /** What the menu of the thread's own session has at its top. */
 @Composable
-internal fun ThreadRows(thread: ThreadShown, act: (ThreadAct) -> Unit) {
-    for (one in thread.offers) {
-        if (one !in endsThread && one !in pinsThread) continue
-        MenuRow(one.label, one.icon, "thread-${one.name}", thread.able(one)) { act(one) }
+internal fun ThreadRows(thread: ThreadShown, act: (ThreadAct) -> Unit, pins: Boolean = true) {
+    val pin = thread.offers.find { pins && it in pinsThread }
+    val end = thread.offers.find { it in endsThread }
+    val rows =
+        if (ThreadAct.TAKE_OUT in thread.offers) listOfNotNull(pin, ThreadAct.TAKE_OUT, end)
+        else listOfNotNull(end, pin)
+    for (one in rows) {
+        val detail = STAYS_IN_PROJECT.takeIf {
+            one == ThreadAct.TAKE_OUT && thread.now.movedIn == false
+        }
+        MenuRow(one.label, one.icon, "thread-${one.name}", thread.able(one), detail = detail) {
+            act(one)
+        }
         if (one == ThreadAct.RESOLVE)
             thread.now.hold?.let {
                 HoldWords(it, Modifier.rowFill().padding(start = 10.dp, bottom = 12.dp))

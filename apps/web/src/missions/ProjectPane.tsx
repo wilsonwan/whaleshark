@@ -179,9 +179,9 @@ export const ProjectPane = memo(function ProjectPane({
   const hasScheduled = useHasScheduled(shown?.detail, sessions);
   const desk = useThreadDesk(view.machine, view.id);
   useLayoutEffect(() => {
-    desk?.change({ hasPane: visible });
-    return () => desk?.change({ hasPane: false });
-  }, [desk, visible]);
+    desk?.change({ hasPane: visible, hasFiles: visible && tab === "context" });
+    return () => desk?.change({ hasPane: false, hasFiles: false });
+  }, [desk, visible, tab]);
   if (!shown || !desk) return null;
   const isThere = (entry: PaneTab) => entry.isThere(shown, hasScheduled);
   const offered = paneTabs.filter(({ isOffered }) => isOffered?.(shown) ?? true);

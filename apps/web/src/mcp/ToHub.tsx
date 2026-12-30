@@ -3,7 +3,7 @@ import { useId, useState } from "react";
 import { Button } from "../ui/Button";
 import { Dialog, DialogClose } from "../ui/Dialog";
 import { Input } from "../ui/Input";
-import { definition } from "./definition";
+import { definition, withoutStartup } from "./definition";
 import { Failure, HubSees, WhoMayUse } from "./OnHub";
 import { type HubPlace } from "./place";
 import { Review } from "./Review";
@@ -23,7 +23,7 @@ export async function moveServer(
   const added = await change(hub, "hub.mcpAdd", {
     name,
     enabled: true,
-    transport: definition(server).transport,
+    transport: withoutStartup(definition(server).transport),
     computers,
     moved: true,
   });

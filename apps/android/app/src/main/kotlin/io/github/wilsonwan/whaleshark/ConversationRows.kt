@@ -20,6 +20,7 @@ internal enum class RowPart {
     THREADS,
     EARLIER,
     CARD,
+    SUGGESTED,
     MADE,
     FAILED,
 }
@@ -48,7 +49,10 @@ internal data class ConversationRow(
     val above: List<ThreadLine> = emptyList(),
     /** Whether the person opened what stands behind the row. */
     val opened: Boolean = false,
-    /** Whether the row touches the sentence, or for a card the thread, that it is about. */
+    /**
+     * Whether the row touches the sentence, or for a card the thread, that it is about. A card of
+     * suggestions stands below its sentence.
+     */
     val leads: Boolean = false,
     /** When the person wrote last, on the first row with a thread that was started since. */
     val startedAfter: Long? = null,
@@ -58,6 +62,8 @@ internal data class ConversationRow(
     val card: CardPlace? = null,
     /** The files that the threads made which the message above tells of. */
     val made: MadeFiles? = null,
+    /** For a card of suggestions, what the page knows of the cards after it. */
+    val later: LaterCards? = null,
 )
 
 internal val ConversationRow.isAnswer
@@ -73,14 +79,16 @@ internal fun List<ConversationRow>.indexOf(id: String, seq: Long): Int {
     val written = indexOfFirst { row ->
         row.part in writtenParts && row.holds(id) || row.lines.any { it.item == id }
     }
-    return if (written >= 0) written
-    else indexOfLast { it.part !in addedParts && it.item.seq <= seq }
+    if (written >= 0) return written
+    return indexOfLast {
+        it.item.seq <= seq && it.part !in addedParts && it.part != RowPart.NEW && !it.isMovedCard
+    }
 }
 
 /** What is no part of the conversation itself. */
 private val addedParts = setOf(RowPart.CARD, RowPart.MADE, RowPart.FAILED)
 
-internal val writtenParts = setOf(RowPart.ITEM, RowPart.STEPS, RowPart.TOGETHER)
+internal val writtenParts = setOf(RowPart.ITEM, RowPart.STEPS, RowPart.TOGETHER, RowPart.SUGGESTED)
 
 private fun stepsKey(id: String) = "steps-$id"
 

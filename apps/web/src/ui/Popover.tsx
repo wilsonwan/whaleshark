@@ -12,7 +12,8 @@ export interface PopoverProps {
   side?: "top" | "bottom";
   stayAbove?: boolean;
   align?: "start" | "center" | "end";
-  size?: "small" | "large";
+  size?: "small" | "medium" | "large";
+  finalFocus?: () => HTMLElement | boolean;
   children: ReactNode;
 }
 
@@ -29,6 +30,7 @@ export function Popover({
   stayAbove,
   align = "end",
   size = "small",
+  finalFocus,
   children,
 }: PopoverProps) {
   return (
@@ -44,11 +46,14 @@ export function Popover({
         >
           <BasePopover.Popup
             aria-label={label}
+            finalFocus={finalFocus && noted(finalFocus)}
             className={cx(
               popup,
               size === "small"
                 ? small
-                : "max-h-(--available-height) w-88 max-w-(--available-width) overflow-y-auto overscroll-contain",
+                : "max-h-(--available-height) max-w-(--available-width) overflow-y-auto overscroll-contain",
+              size === "medium" && "w-80",
+              size === "large" && "w-88",
             )}
           >
             {children}
@@ -70,7 +75,7 @@ export function AnchoredPopover({
   children,
 }: {
   label: string;
-  anchor: () => Element | null;
+  anchor: () => Element | { getBoundingClientRect: () => DOMRect } | null;
   /** Where the focus goes when it closes. True for where it was. */
   finalFocus: () => HTMLElement | boolean;
   /** `list` is for a search field over rows, which scroll by themselves. */

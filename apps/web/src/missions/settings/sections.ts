@@ -1,5 +1,13 @@
 import type { Mission } from "@whaleshark/protocol";
-import { Bell, BookOpen, Folders, Settings2, Wrench, type LucideIcon } from "lucide-react";
+import {
+  Bell,
+  BookOpen,
+  ChartColumn,
+  Folders,
+  Settings2,
+  Wrench,
+  type LucideIcon,
+} from "lucide-react";
 import type { ComponentType } from "react";
 import { Advanced } from "./Advanced";
 import { General } from "./General";
@@ -7,6 +15,7 @@ import { Memory } from "./Memory";
 import { Notifications } from "./Notifications";
 import type { ProjectSettingsPlace, ProjectSettingsSection } from "./open";
 import { Places } from "./Places";
+import { Usage } from "./Usage";
 
 export interface Section {
   value: ProjectSettingsSection;
@@ -33,12 +42,13 @@ export const sections: readonly Section[] = [
     isKept: true,
     isApart: true,
   },
+  { value: "usage", label: "Usage", Icon: ChartColumn, Panel: Usage, isApart: true },
   {
     value: "advanced",
     label: "Advanced",
     Icon: Wrench,
     Panel: Advanced,
-    isApart: true,
+    isKept: true,
     isThere: ({ pausedAt }) => pausedAt !== undefined,
   },
 ];

@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { createMachinesStore } from "../machines";
 import { currentView, getHistory, renderApp, showView } from "../test/app";
@@ -189,9 +189,39 @@ test("a new project keeps its words when changing computers", async () => {
   await user.click(await screen.findByRole("option", { name: "Forge" }));
   for (const value of ["Shop", "Sell kites", "Ask first"])
     expect(screen.getByDisplayValue(value)).toBeTruthy();
-  expect(
-    screen.getByText("Folders and repositories help the agents to know the subject."),
-  ).toBeTruthy();
+  expect(screen.getByText(/^Drop files or folders here, or add them with the plus\./)).toBeTruthy();
+});
+
+test("changing computers sends the file to the new computer and drops the folder", async () => {
+  const { user, here, there } = await onForge([]);
+  const local = vi.spyOn(here.missions!, "call");
+  const remote = vi.spyOn(there.missions!, "call");
+  await user.click(sidebar().getByRole("button", { name: "Projects" }));
+  await user.click(await screen.findByRole("button", { name: "New project" }));
+  await user.type(screen.getByRole("textbox", { name: "Name" }), "Tea timer");
+  await user.click(button("Add context"));
+  await user.click(await screen.findByRole("menuitem", { name: /^Folder/ }));
+  await user.click(await screen.findByRole("button", { name: "Choose" }));
+  const choice = await screen.findByRole("dialog", { name: "Add a folder" });
+  await user.click(within(choice).getByRole("button", { name: "p1" }));
+  expect(button("Take out p1")).toBeTruthy();
+  const files = [new File(["The colour is teal"], "plan.md")];
+  fireEvent.change(screen.getByLabelText("Files to add"), { target: { files } });
+  await screen.findByRole("button", { name: "Take out plan.md" });
+  await user.click(screen.getByRole("combobox", { name: "Computer" }));
+  await user.click(await screen.findByRole("option", { name: "Forge" }));
+  expect(button("Take out plan.md")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Take out p1" })).toBeNull();
+  await user.click(button("Create project"));
+  await waitFor(() =>
+    expect(remote).toHaveBeenCalledWith(
+      "missions.libraryAdd",
+      expect.objectContaining({ path: "plan.md" }),
+    ),
+  );
+  expect(remote).toHaveBeenCalledWith("missions.create", expect.objectContaining({ files: 1 }));
+  expect(local.mock.calls.map(([method]) => method)).not.toContain("missions.libraryAdd");
+  expect(view()).toMatchObject({ kind: "mission", machine: forgeId });
 });
 
 test("opening a project of another computer takes away the mark that a person set", async () => {

@@ -36,6 +36,12 @@
     "button": "Try again"
   },
   {
+    "refusal": "pairing-ended",
+    "short": "Pairing ended",
+    "sentence": "Access to office through this pairing has ended.",
+    "button": "Try again"
+  },
+  {
     "refusal": "host-key-unknown",
     "short": "Has a host key to check",
     "sentence": "office has a host key to check.",

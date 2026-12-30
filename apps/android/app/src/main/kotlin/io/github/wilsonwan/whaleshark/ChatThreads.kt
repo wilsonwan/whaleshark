@@ -101,11 +101,11 @@ internal class ChatThreads(
     }
 }
 
-private fun DirectorySnapshot.face(
+internal fun DirectorySnapshot.face(
     mission: String,
     thread: ThreadMention,
     detail: MissionDetail?,
-    hasMenu: (ThreadNow) -> Boolean,
+    hasMenu: (ThreadNow) -> Boolean = { false },
 ) =
     face(
         mission,

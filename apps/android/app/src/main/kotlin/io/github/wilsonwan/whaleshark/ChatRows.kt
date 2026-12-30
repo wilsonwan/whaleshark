@@ -34,10 +34,14 @@ internal fun TimelineItem.placeOnly() = copy(rev = 0, content = ItemContent.Unkn
 private val ConversationRow.isMessage
     get() = isSentence || part == RowPart.ITEM && item.content is ItemContent.User
 
-/** The rows of the chat with a coordinator. A run of steps keeps the key it had in [keys]. */
+/**
+ * The rows of the chat with a coordinator. A run of steps keeps the key it had in [keys]. With
+ * [newer] there are messages after the last loaded one.
+ */
 internal fun List<ConversationRow>.asChat(
     view: ChatView,
     keys: Set<String>,
+    newer: Boolean = false,
 ): List<ConversationRow> {
     fun from(first: Int) = withThreadLines(keys, view.boundary, first)
     val near =
@@ -49,6 +53,7 @@ internal fun List<ConversationRow>.asChat(
         .opened(view)
         .withMarks(view, timed(view), whole)
         .withNews(view.opened)
+        .withLaterCards(this, view, newer)
 }
 
 /** The rows of the conversation of a thread, whose tasks are from the session [coordinator]. */
@@ -122,7 +127,8 @@ private fun List<ConversationRow>.firstNew(view: ChatView): ConversationRow? {
     val seen = view.seen ?: return null
     if (view.older && (view.boundary ?: Long.MAX_VALUE) > seen + 1) return null
     return firstOrNull {
-        it.item.seq > seen && (it.isSentence || it.isNews || it.threads != null)
+        val isCard = it.part == RowPart.SUGGESTED
+        it.item.seq > seen && (it.isSentence || it.isNews || it.threads != null || isCard)
     }
 }
 

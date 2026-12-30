@@ -15,6 +15,34 @@ import {
 import { failed, ok } from "../sessions";
 
 test.each([true, false])(
+  "startup support (%s) controls the command and its concurrent-edit guard",
+  async (supported) => {
+    const directory = sampleDirectory();
+    const { source, fake } = await liveSource({
+      entities: [{ kind: "mcp", id: "machine", seq: 1, data: directory }],
+    });
+    const features = supported ? ["mcp-edits", "mcp-command-startup"] : ["mcp-edits"];
+    fake.setState(connectedState(1, "0.0.0", features));
+    const target = { connection: source.getConnection(), directory: source.getState()!.mcp! };
+    const { transport } = definition(directory.servers[0]!);
+    if (transport.kind !== "command") throw Error();
+    const next = { ...transport, command: "follow", startWithSession: true };
+    const sent = source.changeMcp!(target, {
+      method: "mcp.update",
+      params: { id: "docs", transport: next },
+    });
+    expect(fake.requests.at(-1)?.params).toStrictEqual({
+      id: "docs",
+      transport: supported ? next : { ...transport, command: "follow" },
+      ifUnchanged: { transport: supported ? { ...transport, startWithSession: false } : transport },
+    });
+    fake.replyTo("mcp.update", { outcome: "error", code: "changed", message: "Changed." });
+    expect((await sent).ok).toBe(false);
+    source.close();
+  },
+);
+
+test.each([true, false])(
   "a rename guards only the name with mcp-edits support (%s)",
   async (checked) => {
     const directory = sampleDirectory();

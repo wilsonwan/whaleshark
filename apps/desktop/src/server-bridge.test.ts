@@ -317,6 +317,8 @@ describe("the machines bridge", () => {
       state: "no-access",
     });
     expect(machines.join).toHaveBeenCalledWith({ id: "x" }, "try", "one");
+    await send(machinesChannels.join, own, { id: "x" }, "let-in", "two", "saved");
+    expect(machines.join).toHaveBeenCalledWith({ id: "x" }, "let-in", "two", "saved");
     send(machinesChannels.cancelJoin, own, "x", "one");
     expect(machines.cancelJoin).toHaveBeenCalledWith("x", "one");
     send(machinesChannels.connect, own, "a");

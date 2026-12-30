@@ -6,7 +6,7 @@ import {
   type AccessOpening,
   type ListedComputer,
 } from "@whaleshark/protocol";
-import type { DesktopMachines, JoinResult, JoinWay } from "../machines";
+import type { DesktopMachines, JoinWay } from "../machines";
 import type { AskedEvent, Link, Links } from "./links";
 
 /** Why a computer could not be connected. */
@@ -71,6 +71,7 @@ export interface Connecting {
 export interface AskingOptions {
   links: Links;
   desktop: Pick<DesktopMachines, "device" | "join" | "cancelJoin">;
+  savedMachine?: string;
   compareFirst?: boolean;
   joined: (machine: string, computer: ListedComputer) => void;
 }
@@ -81,7 +82,7 @@ export interface AskingOptions {
  */
 export function connectTo(
   computers: readonly ListedComputer[],
-  { links, desktop, joined, compareFirst }: AskingOptions,
+  { links, desktop, joined, compareFirst, savedMachine }: AskingOptions,
 ): Connecting {
   const listeners = new Set<() => void>();
   let state: ConnectState = {
@@ -107,12 +108,21 @@ export function connectTo(
     const results = await Promise.all(
       among.map(async (computer) => {
         const attempt = crypto.randomUUID();
-        pending.set(attempt, computer.id);
+        pending.set(attempt, savedMachine ?? computer.id);
         try {
-          const result = desktop.cancelJoin
-            ? await desktop.join?.(computer, way, attempt)
-            : await desktop.join?.(computer, way);
-          return { computer, result: result ?? ({ state: "no-access" } as JoinResult) };
+          const options: [string?, string?] =
+            savedMachine !== undefined
+              ? [attempt, savedMachine]
+              : desktop.cancelJoin
+                ? [attempt]
+                : [];
+          const result = await desktop.join?.(computer, way, ...options);
+          if (
+            !result ||
+            (savedMachine !== undefined && result.state === "joined" && result.id !== savedMachine)
+          )
+            return { computer, result: { state: "no-access" } as const };
+          return { computer, result };
         } finally {
           pending.delete(attempt);
         }
@@ -148,7 +158,7 @@ export function connectTo(
   }
 
   async function begin() {
-    const more = compareFirst ? {} : await join(left, "try");
+    const more = savedMachine !== undefined || compareFirst ? {} : await join(left, "try");
     if (isClosed) return;
     if (!left.length) return end(more);
     show({ step: "asking" }, more);

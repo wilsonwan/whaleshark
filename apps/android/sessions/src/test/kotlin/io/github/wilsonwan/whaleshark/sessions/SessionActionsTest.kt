@@ -13,6 +13,7 @@ import io.github.wilsonwan.whaleshark.protocol.ConnectionEnd
 import io.github.wilsonwan.whaleshark.protocol.Delivery
 import io.github.wilsonwan.whaleshark.protocol.FileTarget
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
+import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.protocol.Question
 import io.github.wilsonwan.whaleshark.protocol.QuestionAnswer
 import io.github.wilsonwan.whaleshark.protocol.QuestionOption
@@ -36,6 +37,45 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SessionActionsTest {
+    @Test
+    fun removingAPairingAndSigningOutStayOnTheChosenConnection() = runTest {
+        val machine = fake()
+        val actions = testActions(machine)
+        val id = "a".repeat(32)
+        machine.drop()
+        machine.features = listOf(Phones.FEATURE)
+        machine.answers("phones.remove") { buildJsonObject { put("keyElsewhere", false) } }
+        machine.answers("phones.signOutOthers") {
+            buildJsonObject {
+                put("removed", 2)
+                put("keyElsewhere", true)
+                put("keptByHub", 1)
+            }
+        }
+        machine.connect()
+        val old = machine.state.value as MachineState.Connected
+        assertEquals(
+            Failure("Update the server to sign out other devices."),
+            actions.signOutOthers(old),
+        )
+        assertTrue(machine.calls("phones.remove").isEmpty())
+        assertEquals(SessionResult.Success(Phones.Removed(false)), actions.removePhone(old, id))
+        machine.drop()
+        machine.features += Phones.SIGN_OUT
+        machine.connect()
+        val here = machine.state.value as MachineState.Connected
+        assertTrue(actions.removePhone(old, id) is Failure)
+        assertTrue(actions.signOutOthers(old) is Failure)
+        assertTrue(actions.signOutOthers(here.copy()) is Failure)
+        assertEquals(listOf(Phones.remove(id).params), machine.calls("phones.remove"))
+        assertTrue(machine.calls("phones.signOutOthers").isEmpty())
+        assertEquals(
+            SessionResult.Success(Phones.SignedOut(2, true, 1)),
+            actions.signOutOthers(here),
+        )
+        assertEquals(listOf(JsonObject(emptyMap())), machine.calls("phones.signOutOthers"))
+    }
+
     @Test
     fun desktopPasteIsEnqueuedBeforeLaterInputWithoutWaitingForAReply() = runTest {
         val machine = fake()

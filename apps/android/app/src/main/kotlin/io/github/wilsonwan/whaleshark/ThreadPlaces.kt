@@ -50,13 +50,14 @@ private class Around(
 
 private class Stand(val sentence: Int, val below: Boolean)
 
+private fun belowItsAnnouncement(around: Around) =
+    (around.before ?: around.after)?.let { Stand(it, below = true) }
+
 /** Where the lines of each act stand. Those of any other act stand alone. */
 private val places: Map<String, (Around) -> Stand?> =
     mapOf(
-        STARTED to
-            { around ->
-                (around.before ?: around.after)?.let { Stand(it, below = true) }
-            },
+        STARTED to ::belowItsAnnouncement,
+        SUGGESTED_ACT to ::belowItsAnnouncement,
         SENT to
             { around ->
                 val about = around.before.takeUnless { around.interrupted || around.answersNews }
@@ -107,6 +108,9 @@ internal fun List<ConversationRow>.turns(boundary: Long?): Array<Int?> {
  * Hangs the lines about threads on the sentences they belong to: below the one that announced a
  * thread, above the one that is about it. Only the rows from [first] on are on the page. A line
  * without a sentence there stays where it is. The rows before [first] are left out.
+ *
+ * What was suggested is a card, a row of its own below the lines of its sentence. A line about a
+ * thread that was started from there does not come between the two.
  */
 internal fun List<ConversationRow>.withThreadLines(
     keys: Set<String>,
@@ -124,6 +128,7 @@ internal fun List<ConversationRow>.withThreadLines(
     }
     val above = mutableMapOf<Int, MutableList<ThreadLine>>()
     val below = mutableMapOf<Int, MutableList<ThreadLine>>()
+    val cards = mutableMapOf<Int, MutableList<ConversationRow>>()
     val moved = HashSet<Int>()
     var before: Int? = null
     var interrupted = false
@@ -137,11 +142,26 @@ internal fun List<ConversationRow>.withThreadLines(
         val threads = row.threads
         when {
             threads != null -> {
-                val around = Around(before, next[index], interrupted, answersNews)
+                val underCard =
+                    threads.act == STARTED &&
+                        cards[before].orEmpty().any { card ->
+                            card.suggested.any { named ->
+                                threads.threads.any { it.id == named.id }
+                            }
+                        }
+                val around =
+                    Around(
+                        before.takeUnless { underCard },
+                        next[index],
+                        interrupted,
+                        answersNews,
+                    )
                 val place = places[threads.act]?.invoke(around)
-                if (turns[index] != null && place != null) {
+                if (turns[index] != null && place != null && place.sentence >= first) {
                     moved += index
-                    if (place.sentence >= first)
+                    if (row.suggests)
+                        cards.getOrPut(place.sentence, ::mutableListOf) += row.asCard(moved = true)
+                    else
                         (if (place.below) below else above)
                             .getOrPut(place.sentence, ::mutableListOf)
                             .addAll(row.threadLines())
@@ -169,13 +189,17 @@ internal fun List<ConversationRow>.withThreadLines(
                 joins = true
                 continue
             }
+            val item = this@withThreadLines[index]
             val row =
-                this@withThreadLines[index].copy(
-                    above = above[index].orEmpty().eachOnce(),
-                    lines = below[index].orEmpty().eachOnce(),
-                )
+                if (item.suggests) item.asCard(moved = false)
+                else
+                    item.copy(
+                        above = above[index].orEmpty().eachOnce(),
+                        lines = below[index].orEmpty().eachOnce(),
+                    )
             val one = lastOrNull()?.takeIf { joins }?.joined(row, keys)
             if (one == null) add(row) else set(lastIndex, one)
+            addAll(cards[index].orEmpty())
             joins = false
         }
     }

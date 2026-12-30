@@ -17,6 +17,14 @@ const examples = itemExamples
   .filter((item) => item.kind !== "compaction" && !secretRequest(item));
 
 describe("the UI's items for the server's", () => {
+  test("a notice can lead to an agent page on this app", () => {
+    const item = read({
+      ...examples.find((row) => row.kind === "notice"),
+      browserPage: "b".repeat(32),
+      text: "The agent opened a page on port 5050 in Browser.",
+    });
+    expect(timelineItem(item)).toStrictEqual(item);
+  });
   test("the examples hold every item kind and every tool kind", () => {
     const kinds = new Set(examples.map((item) => item.kind));
     expect([...kinds].sort()).toEqual(
@@ -226,6 +234,7 @@ describe("the UI's items for the server's", () => {
 
   test.each([
     [{ outcome: "stopped", stoppedBy: "pause" }, "pause"],
+    [{ outcome: "stopped", stoppedBy: "restart" }, "restart"],
     [{ outcome: "stopped", stoppedBy: "something-new" }, undefined],
     [{ outcome: "stopped" }, undefined],
     [{ outcome: "interrupted" }, undefined],

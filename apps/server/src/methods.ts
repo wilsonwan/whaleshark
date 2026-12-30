@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { ComputerMoves, noMoves } from "./session-moves.ts";
 import type { MovePacking, MovePackingOptions } from "./session-move-pack.ts";
-import { folderMissing, relocate } from "./project-relocation.ts";
+import { directoryMissing, folderMissing, relocate } from "./project-relocation.ts";
 import type { ForwardSocketFactory } from "./forward-socket.ts";
 import { skillsHandlers } from "./skills/handlers.ts";
 import { PortForwards } from "./port-forwards.ts";
@@ -67,6 +67,7 @@ import { Clones } from "./clone.ts";
 import { Folders, type FolderReader } from "./folders.ts";
 import {
   cleanPrivateFolders,
+  continueWithoutFolder,
   movePrivateFolder,
   privateProject,
   privateFiles,
@@ -243,7 +244,11 @@ export type Handlers = {
    * Names the phone of a connection. Undefined when the phone may not connect, else what to call
    * when the connection ended.
    */
-  phoneConnected?: (id: string, cut: () => void) => (() => void) | undefined;
+  phoneConnected?: (
+    id: string,
+    cut: () => void | Promise<void>,
+    withdraw: () => void,
+  ) => (() => void) | undefined;
 } & {
   [M in MethodName]: (params: ParsedParams<M>, call: Call) => Result<M> | Promise<Result<M>>;
 };
@@ -284,6 +289,7 @@ export interface HandlerOptions {
   maxProjects: number;
   /** Where a listing reads folders. The file system unless a test gives a fake. */
   reader?: FolderReader;
+  sessionFolderMissing?: (path: string) => boolean;
   /** The clock that times a listing. The system's unless a test gives a fake. */
   clock?: Clock;
   adapters: readonly AgentAdapter[];
@@ -793,6 +799,13 @@ function serverHandlers(
     removedAgent: (id) => custom.removedName(id),
     ownAgentName: ownName,
     restoreFolder: (id) => restorePrivateFolder(projects.get(id)),
+    projectMissing: (id) => {
+      const project = projects.get(id);
+      return (
+        !project ||
+        (!project.withoutFolder && (options.sessionFolderMissing ?? directoryMissing)(project.path))
+      );
+    },
     moves: {
       preflight: (project, signal, started) => moves.preflight(project, signal, started),
       run: (params) => sessionWorktrees.move(params, "after-turn"),
@@ -870,17 +883,19 @@ function serverHandlers(
     names: (id, text) => missions.names(id, text),
     aside: (id, message) => missions.aside(id, message),
     cancelReopening: (id) => missions.cancelReopening(id),
+    sign: (id) => missions.silence.sign(id),
     finishNews: (id, done) => missions.finishNews(id, done),
     toldTurn: (id) => missions.toldTurn(id),
     leaving: (id, from, returns) => missions.leaving(id, from, returns),
     asked: (id, by) => missions.asked(id, by),
+    personWrote: (id) => browser.personWrote(id),
     named: (id, title) => missions.named(id, title),
     pause: {
       of: (id) => missions.pauseHook.of(id),
       refuse: (id) => missions.pauseHook.refuse(id),
     },
     archived: (id) => {
-      browser.withdraw(id);
+      browser.archive(id);
       forwards.cancel(id);
       sideChats?.forget(id);
     },
@@ -892,6 +907,7 @@ function serverHandlers(
     quickReplies: () => sideChats?.quick,
     quickEnabled: (agent) => settings.values.quickReplies?.[agent] ?? quickReplyDefault(agent),
     sideChatWorking: (id) => sideChats?.working(id) ?? false,
+    checkSideChatRecovery: (id) => sideChats?.checkRecovery(id),
     closeSideChats: (id) => sideChats?.closeSession(id),
     closeTerminals: async (id, removal) => {
       await Promise.all([
@@ -906,17 +922,6 @@ function serverHandlers(
     }),
   });
   let guests: Guests | undefined;
-  const usageHistory = new NativeHistory(
-    parts.home,
-    process.env,
-    async (agent) => {
-      if (!options.adapters.some((a) => a.id === agent && a.cli !== undefined)) return [];
-      const env = { ...(await environments.get()), ...storeVariables(agent).env };
-      return stores(agent, env).locations.keys();
-    },
-    usageAnswer,
-  );
-  sessions.usage.native = usageHistory;
   const browser = new BrowserShares(sessions, sessionClock);
   const visuals = new VisualChecks(sessionClock);
   const forwards = new PortForwards({
@@ -1329,6 +1334,7 @@ function serverHandlers(
     return sessions.start(params);
   }
   function send(params: ParsedParams<"sessions.send">, call?: Call) {
+    browser.apps.used(call?.requester);
     if (missions.toldInstead(params)) return {};
     const deliver = sessions.beforeStop(
       params.session,
@@ -1458,6 +1464,18 @@ function serverHandlers(
   });
   missions.onRoom = () => schedules.roomChanged();
   settings.load();
+  const usageHistory = new NativeHistory(
+    parts.home,
+    process.env,
+    async (agent) => {
+      if (!options.adapters.some((a) => a.id === agent && a.cli !== undefined)) return [];
+      const env = { ...(await environments.get()), ...storeVariables(agent).env };
+      return stores(agent, env).locations.keys();
+    },
+    usageAnswer,
+    { dataDir: parts.dataDir, uid: parts.uid },
+  );
+  sessions.usage.native = usageHistory;
   record.describe({ "whaleshark.server.id": readServerId(parts.db) });
   const receiver = new RecordReceiver({ record, dataDir: parts.dataDir, log: parts.log });
   receiver.start();
@@ -1565,6 +1583,7 @@ function serverHandlers(
     screenshots.stop();
     recordings.close();
     sessions.usage.stop();
+    usageHistory.close();
     jobs.stop();
     terminals.stop();
     await Promise.all([readers, sessions.close(), missions.close(), chats.close(), logs.close()]);
@@ -1835,7 +1854,11 @@ function serverHandlers(
       if (!found) throw new MethodError(errorCode.notFound, "There is no such folder.");
       return { holds: await holdsSomethingToTrust(found.path, parts.home) };
     },
-    "projects.missing": ({ project }) => ({ missing: folderMissing(projects, project) }),
+    "projects.missing": ({ project }) => {
+      const missing = folderMissing(projects, project);
+      projects.checkedFolder(project, missing);
+      return { missing };
+    },
     "projects.relocate": (params) =>
       relocate(
         {
@@ -1844,9 +1867,10 @@ function serverHandlers(
           db: parts.db,
           runGit,
           clock: sessionClock,
-          checkSessions: (id) => sessions.checkRelocation(id),
-          refresh: async (id, trustChanged) => {
-            reopenProjectSessions(id, "the folder of its project changed", !trustChanged);
+          checkSessions: (id, trustChanged) => sessions.checkRelocation(id, trustChanged),
+          reopen: (id, trustChanged) =>
+            reopenProjectSessions(id, "the folder of its project changed", !trustChanged),
+          refresh: async (id) => {
             await sessions.checkWorktrees(id);
             await shared.relocated(id);
           },
@@ -1918,7 +1942,10 @@ function serverHandlers(
       shared.appConnected();
       const disconnect = setups.connect(peer);
       const leaveSignIn = gitHubSignIn.connect(peer.transfers);
-      if (peer.requester) visuals.connect(peer.requester, peer.app ?? "");
+      if (peer.requester) {
+        visuals.connect(peer.requester, peer.app ?? "");
+        browser.apps.connect(peer.requester, peer.app ?? "", peer.phone);
+      }
       peer.forwards?.((open, request) => {
         if (open.type === "open-computer") hub.connect(open.computer, request);
         else forwards.open(open, request);
@@ -2012,6 +2039,8 @@ function serverHandlers(
     "sessions.compact": (params) =>
       sessions.inWorktree(params.session, () => sessions.compact(params).pending ?? {}),
     "sessions.commands": (params) => sessions.commands(params),
+    "sessions.continueWithoutFolder": (params) =>
+      continueWithoutFolder(parts.dataDir, projects, sessions, params),
     "sessions.send": send,
     "sessions.stop": (params) => sessions.stop(params),
     "sessions.points": (params) => sessions.sessionPoints(params),
@@ -2021,6 +2050,7 @@ function serverHandlers(
     "sessions.stopSubagent": (params) => sessions.stopSubagent(params),
     "sessions.stopBackground": (params) => sessions.stopBackground(params),
     "sessions.answer": (params, call?: Call) => {
+      browser.apps.used(call?.requester);
       if (
         params.answer.kind === "question" &&
         params.answer.answers?.some((answer) => answer.attachments?.length) &&
@@ -2106,7 +2136,10 @@ function serverHandlers(
       missions.checkArchive(params);
       return sessions.archive(params);
     },
-    "sessions.markRead": (params) => sessions.markRead(params),
+    "sessions.markRead": (params, call?: Call) => {
+      browser.apps.used(call?.requester);
+      return sessions.markRead(params);
+    },
     "sessions.markUnread": (params) => sessions.markUnread(params),
     "sessions.archived": (params, call) =>
       sessions.archivedPage(params, call.features?.includes(sessionSearchFeature)),
@@ -2241,7 +2274,9 @@ function serverHandlers(
               call.sendEvent("quickReplies.changed", data),
             )
           : undefined;
+      const leave = ofSideChat ? undefined : browser.apps.showing(params.session, call.requester);
       call.subscribe(stream, () => {
+        leave?.();
         stop?.();
         subscription.unsubscribe();
       });
@@ -2407,6 +2442,7 @@ function serverHandlers(
     "missions.pause": (params) => missions.pause(params),
     "missions.goOn": (params) => missions.goOn(params),
     "missions.tellNews": (params) => missions.tellNews(params),
+    "missions.restartCoordinator": (params) => missions.restartCoordinator(params),
     "missions.seen": (params) => missions.seen(params),
     "missions.readFile": (params) => missions.readFile(params),
     "missions.writeFile": (params) => missions.changeFile(params),

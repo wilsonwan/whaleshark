@@ -93,6 +93,7 @@ describe("sections", () => {
       "Notifications",
       "Memory",
       "Places to work",
+      "Usage",
     ]);
     expect(document.activeElement).toBe(tabs[0]);
     expect(dialog().getByText(title)).toBeTruthy();

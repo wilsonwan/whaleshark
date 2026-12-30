@@ -26,11 +26,26 @@ Two things in the form help the coordinator, and both can come later:
 - **Goal**: what is true when the work is done, such as "Three friends use it every day without help
   from me". The coordinator reads it with your first message and stops when it is reached. A project
   without a goal has no end.
-- **Context**: folders on the computer, and repositories of yours on GitHub, which are cloned first.
-  Before the first one, the form says what threads may do in a folder.
+- In **Context**, press the plus to choose a folder where threads can work or a repository on GitHub
+  to clone first. The form explains what threads may do in a folder the first time you choose one.
+  Choose **Files…** or **A copy of a folder…** to give the project
+  [files of its own](#give-a-project-files). You can also drop files and folders anywhere on the form.
+  A dropped folder is always copied. The form tells you which files it cannot take and why.
 
-The first project of a computer is different when it has a goal or a folder: its coordinator looks at
-them by itself and suggests where to begin. It starts nothing else before you say so.
+To bring conversations along, press **Add context**, then **Sessions**. Search by the title of a
+session or the name of its folder. Tick the ones you want and press **Add**. The ticks stay when you
+change the search. The cross beside a title takes it out of the form. Choosing another computer
+clears the selected sessions.
+
+Once the project opens, the sessions [move in as threads](#move-a-session-into-a-project) one at a
+time. You can leave the page while they move. The line above the message box tells you if one could
+not move and why. Press **Try again** to retry those sessions. If some need a lower permission,
+choose **Move and lower them** or **Leave them**.
+
+If the first project on a computer has a goal, a folder or files, the coordinator looks at what you
+gave it and suggests where to begin. It waits for your files. If some are missing, it goes ahead
+after a minute without another file or ten minutes in all. You can write at any time. It starts no
+work until you say so.
 
 **Create project** or Ctrl+Enter (Command+Enter on a Mac) creates the project from every field. When you
 close the form with something in it, it asks before that is lost.
@@ -60,7 +75,9 @@ and press **Create project**.
 
 - The icon stands in the field of the name. Press it to choose another one and its colour. From then on
   it stays as it is when you change the name.
-- **Add context** offers a folder on the computer or a repository on GitHub.
+- With **Add context**, choose a folder on the computer or a repository on GitHub. You can also copy
+  photos, files or a whole folder from your phone into the project.
+- To bring a session along, [move it from its own menu](#move-a-session-into-a-project).
 - When a project needs a goal and a folder because the server on the computer is older, the page says
   so.
 
@@ -253,6 +270,22 @@ the coordinator told it in its own words is one line, "Task from the coordinator
 coordinator". A thread that began as a suggestion says "Started from a suggestion" instead. Press the
 line to read the words, and **Show the chat** to go to the coordinator.
 
+### The ring under the message box
+
+Beside the model in the chat or a thread, a ring shows how much of a plan limit you have used.
+Of the limits that apply to this agent and model it takes the one with the least left. When the
+agent gives no limit, the ring shows how full the context is. It stays empty when neither figure
+is known. It warns you when less than 15% of the limit is left or the context is nearly full.
+
+Press the ring to see when each limit resets. **See all** opens **Limits** on the page **Usage**.
+In the chat you also see the three threads that used the most tokens. Press one to open it. In a
+thread you see its share of the project and how much of its context it has used. **See the usage of
+the project** opens the [full report](#the-settings-of-a-project).
+
+On your phone, open the message box to see the ring. On a computer, when you open a session as a
+page, the figures are in its summary. While the project is paused or archived you can still read
+the report.
+
 ### What you write in the chat
 
 - **A quick question** is answered in the chat, also while threads work. The coordinator looks into the
@@ -265,8 +298,9 @@ line to read the words, and **Show the chat** to go to the coordinator.
   choice for the project stays.
 - **Only proposals**: ask for them, such as "what could we do next?" or "propose first". The
   coordinator then suggests threads and starts none of them. On a computer they stand in a card below
-  its message, and [a press on one starts it](#threads-that-the-coordinator-suggests). You can also
-  say in the chat which ones it can start, and what should be different.
+  its message, and [a press on one starts it](#threads-that-the-coordinator-suggests). Your phone
+  has [such a card](#suggested-threads-on-your-phone) too. You can also say in the chat which ones it
+  can start, and what should be different.
 - **A rule** for everybody who works in the project: say that it is one, such as "Add to the rules:
   give times in minutes", or ask to change a rule or take one out. The rest of your rules stays as you
   wrote it, and threads that work hear of the change. A line in the chat says **Rules changed**. Press
@@ -290,6 +324,36 @@ If you go back in the chat or change a message there, the threads that were star
 work on. The coordinator hears of them and goes on in them. A thread that your message had started
 goes on with your new words, also when it was resolved. It gets a title that fits, and what it did
 before stays above. A new thread starts only when you ask for something else or for more.
+
+### Suggested threads on your phone
+
+Ask the coordinator to suggest a few things first. A **Suggested threads** card appears below its
+message. Nothing starts by itself.
+
+- Press a row to read or copy the whole task. **Change the task** lets you edit it before the agent
+  gets it. **Save** keeps up to 4,000 characters for later. **Start** saves your changes first. If
+  someone else changed the task too, choose **Take the other one** or **Keep mine**.
+- Press **Start** beside a name to start that thread. **Start 3 threads** starts all three in one
+  go. If you start one first, the button says **Start 2 threads**. It goes away when only one is
+  left. You stay in the chat. Once a row has a tick, press it to open the thread.
+- Press **Put away** in the task sheet to set a suggestion aside. **Bring back** undoes this in
+  the same sheet or on the card.
+
+If all the agents are busy, the row says "Starts when there is room". You can still put it away
+while it waits. If a thread could not start, its row tells you why and offers **Try again**.
+
+When the coordinator suggests a thread again, it moves to the newest card. The older card keeps
+the threads you started. If you can still start something on the older card, it says "The others
+are in a newer card below." If there is nothing left to start there, it says "Replaced by a newer
+card below."
+
+For suggestions without a card and threads the coordinator has only planned, open **Overview**,
+then **Threads**, and look under **Suggested**. Threads waiting for room are under **Working**.
+Open **Archived** to find suggestions you put away. Bring one back to read its task.
+
+While the project is paused, you can read tasks. Press **Resume** on the card or in the sheet to
+start, edit or put suggestions away again. With an older server the card has no buttons. You can
+still tell the coordinator in the chat what to start.
 
 ### When you hear about finished threads
 
@@ -361,14 +425,16 @@ part with the session that works on it. The threads stand in groups, by what eac
 - **Landing**: the pull request merges by itself once it can, or stands in a merge queue. If several
   are open, all of them do.
 - **Idle**: nothing goes on, and nothing waits for you.
-- **Suggested**: threads that the coordinator suggested or plans. No session works on them yet, and a
-  suggestion starts nothing by itself.
-- **Resolved** and **Archived**: finished work, and work that was put away. Both are folded at first.
+- **Suggested**: threads the coordinator suggested or planned. Press a row to read the task.
+  To start that thread from the sheet, press **Start**.
+- **Resolved** and **Archived**: finished work and work you put away. Both groups are folded at
+  first. Press a suggestion under **Archived**, then **Bring back** to restore it.
 
-Press a thread to open its session, and the name of a group to fold or open it. A group that you fold
-stays folded in that project, on this phone. **Resolved** and **Archived** are folded again each time
-the app starts. **Go back** from a session leads to where you opened it: the overview, the chat or
-the search. To pin, rename or resolve a thread, swipe its row to the left or hold it. See
+Press a thread that has started to open its session. Press the name of a group to fold or open it.
+A group that you fold stays folded in that project, on this phone.
+**Resolved** and **Archived** are folded again each time the app starts. **Go back** from a session
+leads to the overview, the chat or the search where you opened it. To pin, rename or resolve a
+thread that has started, swipe its row to the left or hold it. See
 [the menu of a thread](#the-menu-of-a-thread).
 
 On a tablet, or a phone that folds open, the overview can stand beside the chat. Press **Overview**
@@ -428,7 +494,10 @@ coordinator also put files there that others should have. The name of the thread
 file. On a computer, the files are in the tab **Context** of the project pane. On your phone, they are
 in the tab **Files** of the **Overview**.
 
-To add some, press **+** in the tab. They go into the folder that is open there, and **New folder**
+Files you choose in the new project form, including any you drop there on a computer, are added as
+soon as the project opens.
+
+To add more, press **+** in the tab. They go into the folder that is open there, and **New folder**
 makes an empty one.
 
 - On a computer, choose **Files…** or **A folder…**, or drop them on the tab. On your phone, choose
@@ -552,6 +621,27 @@ threads by date or not at all, sort them by their last activity or their name, a
 resolved or archived ones. How you group and sort the threads and what you leave out stays on this device and
 counts for all projects. Which groups are folded is kept for each project.
 
+#### Move a session into a project
+
+Open the menu on a session of yours, in the list or on its page, and choose **Move into a
+project…**. Search for a project on the same computer and press its name. To start a project
+with this session, type a new name and choose **Make**. Check the two names and press **Move
+session**. The project opens with the thread beside its chat. On your phone the thread opens
+first and **Back** takes you to the project.
+
+The session itself becomes a thread. Its messages, unsent draft, folder, agent and model stay
+with it. Work in progress continues. The session leaves your own list on every device. From the
+next message it follows the rules of the project, and the coordinator can read it and write to it.
+
+If the session may do more than the project allows, the app asks again. **Move and lower it**
+lowers its permission to that of the project. It keeps the lower permission even if you take it
+out later. To keep its present permission, press **Cancel**.
+
+To get the session back in your list, choose **Take out of the project** in the thread menu.
+You can do this while it works, after it was resolved and while the project is paused. The notice
+offers **Undo** for 8 seconds and **Open** to go to the session. If you are on its page, stay
+there and use the ordinary session menu. To move it to another project, take it out first.
+
 #### The menu of a thread
 
 **On your phone**, swipe the row of a thread to the left. That shows **Pin**, **Rename** and
@@ -560,12 +650,16 @@ one of them. Hold the row, or a line about the thread in the chat, for the whole
 
 - **Resolve** or **Open again**, **Rename**, and **Pin** or **Unpin**. When a thread cannot be
   resolved, the menu says why.
+- **Take out of the project** returns a session that you moved in to your list. A thread that
+  began in the project stays in it.
 - **Mark as unread** or **Mark as read**, in the overview only.
 - **Suggest a new name** gives the thread a written name, when a name can be written. A line at the
   bottom offers **Undo**.
 - **Earlier sessions** lists the sessions that worked on the thread before.
 
-The menu on the page of a thread has **Resolve** or **Open again**, and **Pin** or **Unpin**, too.
+The menu on the page of a thread also has **Take out of the project**, **Resolve** or **Open
+again**, and **Pin** or **Unpin**. After taking a session out you stay on its page or in the
+overview.
 Whatever you change shows on all your devices. A computer with an older version of the server offers
 only what it can do.
 
@@ -578,11 +672,14 @@ press Shift+F10. While it is open, a letter presses an entry:
   Escape keeps the old name. The new name also shows in the chat and on the phone.
 - **Suggest a new name** gives the thread a written name, when a name can be written.
 - **Pin** or **Unpin** (P).
+- **Take out of the project** returns a session to your list. Only a thread that you
+  [moved in](#move-a-session-into-a-project) can leave.
 - **Earlier sessions** lists the sessions that worked on the thread before.
 - **Resolve** or **Open again** (A).
 
 The **Thread menu** of the open thread has these entries too, except **Mark as unread**. It also has
-**Previous thread** and **Next thread**. The menu of its page has **Resolve** and **Open again**.
+**Previous thread** and **Next thread**. The menu of its page has **Take out of the project**
+and **Resolve** or **Open again**.
 
 #### Resolving threads
 
@@ -682,6 +779,31 @@ coordinator** for the first message, and **From the coordinator** for later ones
 thread from a suggestion, the first line says **Started from a suggestion**, or **Started from a
 suggestion that you changed** if you changed its task. Press the line to read the exact words, and
 **Show the chat** in it to go back to the coordinator.
+
+### When the coordinator does not answer
+
+After five minutes of work without a sign, the chat says "No sign of the coordinator since 14:05."
+The line sits above the message box and shows the last time the coordinator reported activity.
+While it runs a command, uses another tool or compacts the conversation, the wait is 30 minutes.
+Time spent waiting for you does not count. The next sign clears the line.
+
+Press **Restart** in that line to start the coordinator again. It is back in a few seconds and still
+knows the whole conversation.
+
+- The chat marks the interrupted turn **Cut off by the restart**. The coordinator's commands and
+  subagents stop. It gets a reminder to check what it has already done before it goes on. You do
+  not have to write your message again. An interrupted compaction stays stopped.
+- If there is no turn to resume, the coordinator takes the next queued message or reads waiting
+  reports from threads. If neither is waiting, it stays at rest.
+- **Threads** keep working. Their questions and the project's requests stay open. A question from
+  the interrupted turn closes, and the coordinator can ask again if it still needs the answer.
+
+If the restart fails, the line says why, and **Try again** stands in it.
+
+Without the line, **Restart the coordinator** stands in the [settings](#the-settings-of-a-project) of
+the project under **Advanced**. On your phone it is in the menu of the **Overview**. The app asks first,
+because the coordinator may be in the middle of something. You cannot restart while the project is
+paused or archived, or before its coordinator has started.
 
 ## When it needs you
 
@@ -842,7 +964,7 @@ settings stays quiet, whatever you choose here.
 ## The settings of a project
 
 In a browser and on a computer, press the gear above an open project, or choose **Project settings**
-in its menu. Everything is in one dialog with five sections. A small window has them in a row at the
+in its menu. Everything is in one dialog with six sections. A small window has them in a row at the
 top.
 
 There is no button that saves it all. A switch or a choice counts at once, also on your other
@@ -860,7 +982,18 @@ your words stay with the reason, and closing the dialog asks first.
 - **Places to work**: the computer, the folders of the project, and whether each new session in a
   folder gets a copy of its own. That last one belongs to the folder, so it also counts outside the
   project.
-- **Advanced**: **Pause**.
+- **Usage** shows how many threads are done, how many files the project has and how many tokens
+  the coordinator and each thread used. A turn counts when it ends.
+- **Advanced**: **Pause**, and **Restart the coordinator** for one that no longer answers, see
+  [When the coordinator does not answer](#when-the-coordinator-does-not-answer).
+
+Under **Usage**, the coordinator comes first, then the threads that used the most. **Made** lists
+the files and pull requests of each thread. **Share** is its part of all the tokens the project
+used. Press a thread name to open it. **Show more** below the first five rows reveals the rest.
+
+**Copy the report** includes every row, even the hidden ones. It gives full numbers for input,
+output, cache writes and cache reads. If a thread changed models, each model has a line of its own.
+An older server may give only the names of the models.
 
 To give the project another folder, choose one that the computer has in Whaleshark, or press **Find,
 make or clone one…**. A repository joins the project when its clone is done. If you close the dialog
@@ -884,7 +1017,8 @@ While the project is archived, or its computer is away, you can read everything 
 it. Only how much an archived project notifies can still be chosen. A project that you did not open
 since the app started can be read once its computer is back.
 
-On your phone, **Change the project** in the menu holds the most important of these.
+On your phone, choose **Usage** in the menu of the project to read the report and open a thread.
+Copying the report is available on a computer. **Change the project** holds the main settings.
 
 ## Pause a project
 
@@ -909,7 +1043,8 @@ After that, up to two lines stand above the message box of the chat:
   **Go on** to tell it now, or write to it, which takes the reports along. This line also comes when
   you stopped the coordinator yourself.
 
-On your phone you cannot pause a project yet.
+Use the computer to pause a project. On your phone, press **Resume** on a
+[card of suggested threads](#suggested-threads-on-your-phone) or in a suggestion’s task sheet.
 
 ## When it is done
 

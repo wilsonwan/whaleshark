@@ -2,6 +2,7 @@ import { describe, expect, test } from "vite-plus/test";
 import { entityKinds } from "./directory.ts";
 import { entryPath, foldersListParamsSchema, foldersListResultSchema } from "./folders.ts";
 import { methods } from "./methods.ts";
+import { projectPlacesMethods } from "./project-places.ts";
 import { clientPathSchema } from "./paths.ts";
 import {
   projectsAddParamsSchema,
@@ -27,6 +28,18 @@ test("projects.setArchived takes an id and a boolean and keeps the project live"
   }
   expect(result.safeParse({ project: { ...project, archived: false } }).success).toBe(false);
   expect(projectsAddResultSchema.parse({ project })).toEqual({ project });
+});
+
+test("leaving a missing folder requires the session and its expected project and returns a project", () => {
+  const { params, result } = projectPlacesMethods["sessions.continueWithoutFolder"];
+  const request = { session: "s", project: id };
+  expect(params.parse(request)).toEqual(request);
+  expect(result.parse({ project: id })).toEqual({ project: id });
+  for (const bad of [undefined, "", "x".repeat(1000)]) {
+    expect(params.safeParse({ ...request, session: bad }).success).toBe(false);
+    expect(params.safeParse({ ...request, project: bad }).success).toBe(false);
+    expect(result.safeParse({ project: bad }).success).toBe(false);
+  }
 });
 
 describe("paths a client sends", () => {

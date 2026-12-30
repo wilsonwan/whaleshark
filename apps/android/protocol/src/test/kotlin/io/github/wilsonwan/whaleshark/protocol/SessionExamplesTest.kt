@@ -55,6 +55,18 @@ internal val itemExamples
 
 class SessionExamplesTest {
     @Test
+    fun thePhoneReadsBothBrowserNoticesWithoutFollowingTheDesktopPage() {
+        val notice = itemExamples.first { it.str("kind") == "notice" }
+        val opened = "The agent opened a page on port 5050 in Browser."
+        val ended = "The agent stopped using its browser page."
+        assertEquals(
+            ItemContent.Notice(opened),
+            notice.with("text", opened).with("browserPage", "a".repeat(32)).item().content,
+        )
+        assertEquals(ItemContent.Notice(ended), notice.with("text", ended).item().content)
+    }
+
+    @Test
     fun noticesCountUnicodeCodePoints() {
         val notice = itemExamples.first { it.str("kind") == "notice" }
         for (size in listOf(0, 1, 4000, 4001)) {
@@ -214,7 +226,7 @@ class SessionExamplesTest {
                 assertEquals("untrusted" in raw, c.untrusted)
                 compareFields(raw["limit"], c.limit)
                 assertEquals(raw["why"]?.jsonPrimitive?.content, c.why)
-                assertEquals("stoppedBy" in raw, c.byPause)
+                assertEquals(raw["stoppedBy"]?.jsonPrimitive?.content, c.stoppedBy?.wire)
             }
             is ItemContent.ToolRun -> {
                 assertEquals(raw.str("status"), c.status.name.lowercase())
@@ -737,6 +749,8 @@ class SessionExamplesTest {
             "clones.subscribe" -> subscribeClones()
             "clones.cancel" -> cancelClone(p.str("clone"))
             "projects.places" -> projectPlaces()
+            "sessions.continueWithoutFolder" ->
+                continueWithoutFolder(p.str("session"), p.str("project"))
             "projects.missing" -> projectMissing(p.str("project"))
             "projects.relocate" ->
                 relocateProject(
@@ -795,6 +809,8 @@ class SessionExamplesTest {
             "projects.removal" -> projectRemoval(p.str("id"))
             "phones.arrived" -> Phones.arrived(Base64.getDecoder().decode(p.str("oneTimeKey")))
             "phones.subscribe" -> Phones.subscribe()
+            "phones.remove" -> Phones.remove(p.str("id"))
+            "phones.signOutOthers" -> Phones.signOutOthers()
             "phones.introduce" ->
                 Phones.introduce(
                     p.str("name"),
@@ -1334,6 +1350,7 @@ class SessionExamplesTest {
                 "projects.repositories",
                 "projects.places",
                 "projects.toTrust",
+                "sessions.continueWithoutFolder",
                 "projects.missing",
                 "projects.relocate",
                 "projects.bring",
@@ -1393,6 +1410,8 @@ class SessionExamplesTest {
                 "phones.arrived",
                 "phones.introduce",
                 "phones.subscribe",
+                "phones.remove",
+                "phones.signOutOthers",
                 "notifications.subscribe",
                 "agents.list",
                 "agents.setupStart",
@@ -1589,6 +1608,8 @@ class SessionExamplesTest {
                             Phones.readChanged(Event("phones.changed", raw))!!.connected,
                             result.connected,
                         )
+                    is Phones.Removed,
+                    is Phones.SignedOut,
                     is PullReading,
                     is WatchResult,
                     is ForgeChange,
@@ -1799,6 +1820,7 @@ class SessionExamplesTest {
                         assertEquals(
                             raw.str(
                                 when (name) {
+                                    "sessions.continueWithoutFolder" -> "project"
                                     "projects.clone" -> "clone"
                                     "projects.freeName" -> "name"
                                     "sessions.worktree" -> "sessionFolder"
@@ -2091,6 +2113,7 @@ class SessionExamplesTest {
                 "projects.repositories",
                 "projects.places",
                 "projects.toTrust",
+                "sessions.continueWithoutFolder",
                 "projects.missing",
                 "projects.relocate",
                 "forge.repositories",

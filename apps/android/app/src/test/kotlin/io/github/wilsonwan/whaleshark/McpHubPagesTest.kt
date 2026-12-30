@@ -365,6 +365,8 @@ class McpHubPagesTest : ShellFixture() {
     @Test
     fun aProgramCanRunOnTheHubAndSaysWithWhichRights() = runTest {
         home()
+        shelf.fake.features += "mcp-command-startup"
+        desk.fake.features += "mcp-command-startup"
         open()
         press("mcp-add")
         press("mcp-kind-program")
@@ -373,10 +375,15 @@ class McpHubPagesTest : ShellFixture() {
         press("mcp-more")
         press("mcp-how")
         text("The program runs on Shelf with the rights of your account there.").assertExists()
+        tag("mcp-start-with-session").assertDoesNotExist()
         press("mcp-only-desk")
         text("with the rights of your account there").assertDoesNotExist()
+        tag("mcp-start-with-session").assertIsOff()
+        press("mcp-start-with-session")
         press("mcp-save")
         assertEquals(1, desk.asked("mcp.add").size)
+        val transport = desk.asked("mcp.add").single().getValue("transport").jsonObject
+        assertEquals(JsonPrimitive(true), transport["startWithSession"])
         assertEquals(0, shelf.asked("hub.mcpAdd").size)
     }
 

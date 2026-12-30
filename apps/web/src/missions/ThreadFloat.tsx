@@ -6,7 +6,8 @@ import { plainText } from "../git";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { Revealed } from "../ui/Revealed";
-import { clearTicks, resolveTicked, undo } from "./thread-acts";
+import { openLeft, takeBack } from "./take-out";
+import { clearTicks, resolveTicked } from "./thread-acts";
 import {
   isAway,
   type ThreadDesk,
@@ -37,6 +38,7 @@ function Clock({ desk, notice }: { desk: ThreadDesk; notice: ThreadNotice }) {
 }
 
 function wordsOf(notice: ThreadNotice) {
+  if (notice.kind === "left") return `“${notice.title}” left the project.`;
   if (notice.kind === "named") return `Renamed to “${plainText(notice.name)}”.`;
   const [first, ...others] = notice.threads;
   return others.length
@@ -45,7 +47,7 @@ function wordsOf(notice: ThreadNotice) {
 }
 
 function closedWords(notice: ThreadNotice) {
-  if (notice.kind === "named" || !notice.closedQuestion) return "";
+  if (notice.kind !== "resolved" || !notice.closedQuestion) return "";
   return notice.threads.length > 1 ? "A question was closed." : "Its question was closed.";
 }
 
@@ -63,6 +65,7 @@ export function ThreadNotices({
   const notice = useOnDesk(desk, (state) => state.notice);
   const troubles = useOnDesk(desk, (state) => state.troubles) ?? [];
   const isBusy = useOnDesk(desk, ({ busy }) => busy.size > 0) ?? false;
+  const hovered = useRef<HTMLDivElement | null>(null);
   const hold = (isHeld: boolean) => desk.change({ isHeld });
   const shown = onlyTroubles ? undefined : notice;
   const words = shown && wordsOf(shown);
@@ -74,12 +77,18 @@ export function ThreadNotices({
           <div
             key={shown.key}
             className={box}
-            onPointerEnter={() => hold(true)}
-            onPointerLeave={({ currentTarget }) =>
-              hold(currentTarget.contains(document.activeElement))
-            }
+            onPointerEnter={({ currentTarget }) => {
+              hovered.current = currentTarget;
+              hold(true);
+            }}
+            onPointerLeave={({ currentTarget }) => {
+              hovered.current = null;
+              hold(currentTarget.contains(document.activeElement));
+            }}
             onFocus={() => hold(true)}
-            onBlur={() => hold(false)}
+            onBlur={({ currentTarget, relatedTarget }) =>
+              hold(hovered.current === currentTarget || currentTarget.contains(relatedTarget))
+            }
           >
             <span className="flex min-w-0 flex-col">
               <span title={words} className="truncate">
@@ -91,10 +100,15 @@ export function ThreadNotices({
               size="small"
               disabled={isBusy}
               focusableWhenDisabled
-              onClick={() => void undo(desk, shown)}
+              onClick={() => void takeBack(desk, shown)}
             >
               Undo
             </Button>
+            {shown.kind === "left" && (
+              <Button size="small" onClick={() => openLeft(desk, shown)}>
+                Open
+              </Button>
+            )}
           </div>
         )}
       </div>

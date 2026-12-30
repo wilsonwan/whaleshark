@@ -909,7 +909,7 @@ describe("on its own server", () => {
     },
   );
 
-  test.each(["worktree", "renamed folder", "new folder"])(
+  test.each(["worktree", "renamed folder", "new folder", "empty folder after a rename"])(
     "resumes the conversation after moving to another %s",
     async (target) => {
       const env = testGitEnvironment(root);
@@ -943,6 +943,15 @@ describe("on its own server", () => {
       await stop(server);
       await launch();
       const next = await connect();
+      if (target === "empty folder after a rename") {
+        renameSync(path, path + "-gone");
+        const { project: fresh } = await next.client.call("sessions.continueWithoutFolder", {
+          session,
+          project,
+        });
+        await next.client.call("projects.setTrust", { project: fresh, trust: "trusted" });
+        path = (await entityData(next, "project", fresh)).path;
+      }
       expect(await turn(next, session, "history")).toBe("done");
       expect(reference(session)).toBe(saved);
       expect((await timeline(next, session)).at(-1)).toMatchObject({ text: `Resumed ${saved}` });

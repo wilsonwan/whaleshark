@@ -1,8 +1,9 @@
 import type { Params, Result } from "@whaleshark/protocol";
 import { useState } from "react";
 import { focusComposer, sessionDraft } from "../composer";
-import { showSession, type SessionSource } from "../sessions";
-import type { MissionMethod, Missions } from "../sessions";
+import type { MissionMethod, Missions, SessionSource } from "../sessions";
+
+export { openById } from "../sessions";
 
 /** Calls the server and keeps what went wrong last, to show it where the button is. */
 export function useCall(store: Missions | undefined) {
@@ -34,16 +35,4 @@ export function beginMessage(source: SessionSource, session: string, text: strin
   const { text: before } = draft.read();
   draft.update({ text: before.trim() ? `${before.trimEnd()}\n\n${text}` : text });
   requestAnimationFrame(() => focusComposer(session, "end"));
-}
-
-/** Shows a session, also one that is archived and was not read yet. */
-export function openById(source: SessionSource, id: string, show = showSession) {
-  const listed = () => !!source.getState()?.sessions.some((session) => session.id === id);
-  if (listed()) return show(source, id);
-  const release = source.showReference(id, () =>
-    queueMicrotask(() => {
-      if (listed()) show(source, id);
-      release();
-    }),
-  );
 }

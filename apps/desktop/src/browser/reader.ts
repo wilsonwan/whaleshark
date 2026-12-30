@@ -288,9 +288,9 @@ function collect(
   return end(false);
 }
 
-export function metadata(wc: WebContents) {
+export function metadata(wc: WebContents, serverOrigin?: string) {
   const address = new URL(wc.getURL());
-  const url = address.origin + address.pathname;
+  const url = (serverOrigin ?? address.origin) + address.pathname;
   const title = Array.from(wc.getTitle().slice(0, 240))
     .slice(0, 120)
     .join("")
@@ -305,6 +305,7 @@ export function readPage(
   signal: AbortSignal | undefined,
   part: "text" | "outline",
   document?: string,
+  serverOrigin?: string,
 ): Promise<BrowserReadResult>;
 export async function readPage(
   wc: WebContents,
@@ -312,13 +313,14 @@ export async function readPage(
   signal?: AbortSignal,
   part: "text" | "outline" = "text",
   document?: string,
+  serverOrigin?: string,
 ): Promise<BrowserReadResult> {
   signal?.throwIfAborted();
   if (!Number.isSafeInteger(from) || from < 0 || from > (part === "outline" ? 5000 : 1048576))
     throw Error("Invalid offset");
   if (part === "outline" && !document) throw new BrowserReadError("not_allowed");
   const address = wc.getURL();
-  const page = { part, ...metadata(wc), ...(document ? { document } : {}) };
+  const page = { part, ...metadata(wc, serverOrigin), ...(document ? { document } : {}) };
   const budget =
     8192 -
     Buffer.byteLength(

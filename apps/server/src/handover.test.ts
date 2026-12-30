@@ -5,6 +5,7 @@ import { buildHandover } from "./handover.ts";
 import { GivenSecrets } from "./given-secrets.ts";
 import { memoryDatabase } from "./test-connection.ts";
 import { SessionStore } from "./session-store.ts";
+import { RestingLines } from "./session-line.ts";
 import { piInput } from "./pi-input.ts";
 import { openCodeInput } from "./opencode-input.ts";
 
@@ -51,6 +52,35 @@ const hidden = { kind: "thinking", text: "private", streaming: false };
 const note = { kind: "notice", text: "note" };
 const sample = (kind: KnownItem["kind"]) =>
   (itemExamples as KnownItem[]).find((item) => item.kind === kind)!;
+
+test("old Codex marks stay on disk but leave no reply in a page, catch-up, preview or handover", () => {
+  const { add, rows, store } = scene();
+  const mark = '::browser-complete{title="Checked the timetable"}';
+  const codex = { ...agent, author: "Codex" };
+  add({ ...user, text: mark });
+  add({ ...agent, text: mark });
+  add({ ...codex, text: "Example " + mark });
+  add({ ...codex, text: "The train leaves at noon." });
+  add({ ...codex, text: mark });
+  add({ ...codex, text: `::note{value="${"a".repeat(4100)}"}` });
+  const shown = store.page("s");
+  expect(shown.bodies).toHaveLength(4);
+  expect(store.changedSince("s", 0)).toEqual(shown.bodies);
+  expect(store.changedSince("s", 13)).toEqual([]);
+  expect(rows()).toEqual([
+    ["Message", "user", mark, ""],
+    ["Agent", "Person", mark],
+    ["Agent", "Codex", "Example " + mark],
+    ["Agent", "Codex", "The train leaves at noon."],
+  ]);
+  expect(store.lastAgentMessage("s")).toEqual({ seq: 12, text: "The train leaves at noon." });
+  expect(store.lastSaidSeq("s")).toBe(12);
+  expect(new RestingLines(store.db).read({ id: "s", state: "done" })).toEqual({
+    kind: "answer",
+    text: "The train leaves at noon.",
+  });
+  expect(JSON.parse(store.item("s", "id15")!.body)).toMatchObject({ ...codex, text: mark });
+});
 
 test("a model reads the usual names of the agents, not those a person gave them", () => {
   const { add, store, secrets } = scene();

@@ -18,6 +18,7 @@ export interface Stream {
   session: string;
   remote: number;
   ipv6?: boolean;
+  agentPreview: boolean;
   signal: AbortSignal;
   current: () => boolean;
   report: (status: StreamStatus) => void;
@@ -58,13 +59,17 @@ function relay(
   live: () => boolean,
   stop: () => void,
   firstWrite: () => void,
+  waitForExitIfEmpty = false,
 ) {
   let written = false;
   function next() {
     if (!live()) return stop();
     read(source, undefined, (data) => {
       if (!live()) return stop();
-      if (data === null) return destination.end();
+      if (data === null) {
+        if (written || !waitForExitIfEmpty) destination.end();
+        return;
+      }
       if (data.length > 64 * 1024) return stop();
       destination.write(data, (error) => {
         if (error || !live()) return stop();
@@ -134,8 +139,14 @@ export async function sshStream(setup: ReturnType<typeof sshCarrier>["setup"], s
         stopChild(child);
       };
       cancel = stop;
+      let connected = false;
+      const success = () => {
+        clearTimeout(timeout);
+        if (!connected && current() && !socket.destroyed) report("ok");
+        connected = true;
+      };
       const fail = () => {
-        if (current() && !socket.destroyed) report("connect_failed");
+        if (!connected && current() && !socket.destroyed) report("connect_failed");
         stop();
       };
       signal.addEventListener("abort", stop, { once: true });
@@ -145,8 +156,9 @@ export async function sshStream(setup: ReturnType<typeof sshCarrier>["setup"], s
         clearTimeout(timeout);
         signal.removeEventListener("abort", stop);
         socket.off("close", stop);
-        if (code !== 0) fail();
-        else socket.destroySoon();
+        if (code !== 0) return fail();
+        success();
+        socket.destroySoon();
       });
       const { stdin, stdout, stderr } = child;
       if (!stdin || !stdout || !stderr) return fail();
@@ -158,10 +170,8 @@ export async function sshStream(setup: ReturnType<typeof sshCarrier>["setup"], s
       });
       const live = () => !!deps.live?.() && current() && !socket.destroyed;
       relay(socket, stdin, live, stop, () => clearTimeout(timeout));
-      relay(stdout, socket, live, stop, () => {
-        clearTimeout(timeout);
-        report("ok");
-      });
+      // An empty SSH output pipe can precede either a clean exit or a refused connection.
+      relay(stdout, socket, live, stop, success, stream.agentPreview);
     });
     if (!closed && !socket.destroyed && current()) report("connect_failed");
   } finally {

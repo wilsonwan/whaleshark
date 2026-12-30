@@ -6,8 +6,10 @@ import {
   missionLimitsFeature,
   missionMessagesFeature,
   missionLooksFeature,
+  missionMovesFeature,
   missionNamesFeature,
   missionPauseFeature,
+  missionRestartFeature,
   missionRuleChangesFeature,
   missionsFeature,
   missionSuggestionsFeature,
@@ -62,6 +64,11 @@ const pauseMethods: ReadonlySet<MissionMethod> = new Set([
   "missions.tellNews",
 ]);
 
+const moveMethods: ReadonlySet<MissionMethod> = new Set([
+  "missions.addSession",
+  "missions.takeOut",
+]);
+
 type Edits = NonNullable<Params<"missions.update">["ifUnchanged"]>;
 
 const comparable = (values: { [Key in keyof Edits]: unknown }, key: keyof Edits) =>
@@ -83,12 +90,14 @@ export function createMissions(request: Request) {
   let namesThreads = false;
   let hasLibrary = false;
   let startsThreads = false;
+  let movesSessions = false;
   let undoesRules = false;
   let takesOnlyNames = false;
   let hasPause = false;
   let hasLimits = false;
   let keepsFiles = false;
   let hasMessages = false;
+  let restarts = false;
   let generation = 0;
   const details = new Map<string, MissionDetail>();
   const made = new Map<string, Mission>();
@@ -119,6 +128,12 @@ export function createMissions(request: Request) {
     keepsFiles,
     /** Whether a person can start suggested threads here, kept while the connection is away. */
     startsThreads,
+    /** Whether a coordinator can be restarted here, kept while the connection is away. */
+    restarts,
+    /** Whether a session can move into a project and out again here, kept in the same way. */
+    movesSessions,
+    /** Whether the server tells what each thread used, kept in the same way. */
+    hasUsage,
   });
   let missions = read();
   let snapshot = { ...missions, threads };
@@ -136,7 +151,6 @@ export function createMissions(request: Request) {
   function sync(status: ConnectionStatus) {
     checksEdits = hasFeature(status, missionEditsFeature);
     hasThreads = hasFeature(status, missionThreadsFeature);
-    hasUsage = hasFeature(status, missionUsageFeature);
     hasPause = hasFeature(status, missionPauseFeature);
     hasLimits = hasFeature(status, missionLimitsFeature);
     const next =
@@ -160,6 +174,10 @@ export function createMissions(request: Request) {
     const keeps = hasFeature(status, missionKeptFilesFeature) || (next === undefined && keepsFiles);
     const starts =
       hasFeature(status, missionSuggestionsFeature) || (next === undefined && startsThreads);
+    const canRestart =
+      hasFeature(status, missionRestartFeature) || (next === undefined && restarts);
+    const moves = hasFeature(status, missionMovesFeature) || (next === undefined && movesSessions);
+    const usage = hasFeature(status, missionUsageFeature) || (next === undefined && hasUsage);
     const isSame =
       next === connection &&
       has === supported &&
@@ -171,7 +189,10 @@ export function createMissions(request: Request) {
       library === hasLibrary &&
       undoes === undoesRules &&
       keeps === keepsFiles &&
-      starts === startsThreads;
+      starts === startsThreads &&
+      canRestart === restarts &&
+      moves === movesSessions &&
+      usage === hasUsage;
     if (isSame) return;
     if (next !== connection) generation++;
     connection = next;
@@ -185,6 +206,9 @@ export function createMissions(request: Request) {
     undoesRules = undoes;
     keepsFiles = keeps;
     startsThreads = starts;
+    restarts = canRestart;
+    movesSessions = moves;
+    hasUsage = usage;
     publish();
     if (next !== undefined) for (const id of wanted.keys()) void load(id);
   }
@@ -259,10 +283,12 @@ export function createMissions(request: Request) {
       ((method === "missions.startThreads" || method === "missions.changeTask") &&
         !startsThreads) ||
       (method === "missions.undoRules" && !undoesRules) ||
+      (moveMethods.has(method) && !movesSessions) ||
       (method === "missions.create" &&
         !takesOnlyNames &&
         isIncomplete(params as Params<"missions.create">)) ||
       (pauseMethods.has(method) && !hasPause) ||
+      (method === "missions.restartCoordinator" && !restarts) ||
       ("continueAfterLimit" in params && !hasLimits) ||
       ("projectMessages" in params && !hasMessages)
     )

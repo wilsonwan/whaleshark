@@ -155,8 +155,11 @@ internal class MachineSessions(
     val devices = DeviceBook(this)
     val automations = AutomationBook(this)
     val missions = MissionBook(this)
+    val projectMoves = ProjectMoves(this)
+    val projectUsage = ProjectUsage(this)
     val cards = CardBook(this, keptCards)
     val library = LibraryBook(this)
+    val suggestions = SuggestionActs(this)
     val rowActions = RowActions(this)
     val identity = IdentityChange(this)
     val serverSettings = ServerSettings(this)
@@ -275,6 +278,14 @@ internal class MachineSessions(
 
     fun heldFor(id: String) = composers[id]?.held
 
+    fun recoveryFor(id: String) = composers[id]?.folderRecovery
+
+    fun folderFound(project: String) {
+        for (controls in composers.values) controls.folderRecovery
+            .takeIf { it.project == project }
+            ?.recovered()
+    }
+
     fun composerFor(id: String, epoch: String?): ComposerState {
         val previous = composers[id]
         if (previous != null && previous.epoch == null && epoch != null) previous.follow(epoch)
@@ -297,6 +308,7 @@ internal class MachineSessions(
                 links.observe()
                 automations.observe()
                 missions.observe()
+                suggestions.observe()
                 library.observe()
                 archives.observe()
                 moving.observe(snapshot)
@@ -328,6 +340,8 @@ internal class MachineSessions(
                     val summary = waiting(row)
                     val known = controls.epoch
                     val removed = known != null && known != epoch || row == null && key != id
+                    if (!removed && row != null)
+                        controls.folderRecovery.follow(row, state as? Connected)
                     if (removed || controls.request?.summary != summary) {
                         controls.request?.let { old ->
                             controls.request = null

@@ -31,6 +31,19 @@ test("a text is cleaned before it is cut or put on one line", () => {
   expect(clean.whole(`Use ${lines} now`)).toBe("Use [secret] now");
 });
 
+test("a copy cleans overlapping values from both sessions together", () => {
+  const original = new GivenSecrets();
+  const copy = new GivenSecrets();
+  original.add(1, "night-ferry");
+  copy.addVariables(1, ["ferry-ticket"]);
+  const clean = new TextCleaner(copy, original);
+  expect(clean.whole("Use night-ferry-ticket")).toBe("Use [secret]");
+  expect(clean.whole("Use night-fe", { cut: true })).toBe("Use ");
+  expect(clean.whole("Use ferry-ti", { cut: true })).toBe("Use ");
+  original.forget(1);
+  expect(clean.whole("Use night-ferry-ticket")).toBe("Use night-[secret]");
+});
+
 test("a text that fits is kept as written, and one that does not is cleaned before it is cut", () => {
   const clean = cleaner();
   expect(clean.keep(`Use ${token}`)).toBe(`Use ${token}`);

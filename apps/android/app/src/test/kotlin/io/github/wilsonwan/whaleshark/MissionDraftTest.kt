@@ -9,12 +9,17 @@ import io.github.wilsonwan.whaleshark.protocol.ModeEnforcer
 import io.github.wilsonwan.whaleshark.protocol.OfferedMode
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
 import io.github.wilsonwan.whaleshark.protocol.StandIn
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class MissionDraftTest {
     private val fake = MissionAgent("fake")
 
@@ -96,6 +101,91 @@ class MissionDraftTest {
         assertTrue(MissionDraft().apply { mode = PermissionMode.ASK }.changed)
         assertTrue(MissionDraft().apply { maxSessions++ }.changed)
         assertTrue(MissionDraft().apply { endless = true }.changed)
+    }
+
+    private fun chosen(vararg paths: String, folder: String = "", leftOut: Int = 0) =
+        LibraryChosen(
+            paths.map { LibraryPick<OpenFile>(it, 7) { error("Nothing is read.") } },
+            fromFolder = folder.isNotEmpty(),
+            folder = folder,
+            leftOut = leftOut,
+        )
+
+    @Test
+    fun filesAreSomethingToLoseAndAFolderIsOneRow() = runTest {
+        val draft = MissionDraft()
+        val files = draft.files
+        files.choose(this) { chosen("plan.md") }
+        assertTrue(draft.changed)
+        runCurrent()
+        files.choose(this) { chosen("Brand/a.txt", "Brand/b/c.txt", folder = "Brand", leftOut = 2) }
+        runCurrent()
+        assertEquals(listOf("plan.md", "Brand"), files.rows.map { it.name })
+        assertEquals(listOf(0, 2), files.rows.map { it.leftOut })
+        assertEquals("Added 2 files", files.said)
+        files.rows.forEach(files::takeOut)
+        assertFalse(draft.changed)
+    }
+
+    @Test
+    fun theFolderLimitCountsTheOnesThatAreInTheFormAlready() = runTest {
+        val files = MissionDraftFiles()
+        files.choose(this) { chosen("Brand/logo.svg", folder = "Brand") }
+        runCurrent()
+        val more = Array(199) { "Notes/$it/plan.md" }
+        files.choose(this) { chosen(*more, folder = "Notes") }
+        runCurrent()
+        assertTrue(files.refusals.single().contains("200 folders"))
+        assertEquals(listOf("Brand"), files.rows.map { it.name })
+        files.choose(this) { chosen("Brand", "bad\nname", "tea.md") }
+        runCurrent()
+        assertEquals(listOf("Brand/logo.svg", "tea.md"), files.picks.map { it.path })
+        assertEquals(3, files.refusals.size)
+    }
+
+    @Test
+    fun onlyAddingTheOthersCannotUseTheRoomAReplacementWouldMake() = runTest {
+        val files = MissionDraftFiles()
+        files.choose(this) { room ->
+            val picks =
+                List(51) { number ->
+                    LibraryPick<OpenFile>("$number", room.fileBytes) { error("Nothing is read.") }
+                }
+            LibraryChosen(picks)
+        }
+        runCurrent()
+        files.choose(this) { room ->
+            val replacement = chosen("0").picks.single()
+            val another = replacement.copy(path = "more", size = room.fileBytes)
+            LibraryChosen(listOf(replacement, another))
+        }
+        runCurrent()
+        assertTrue(files.question?.others == true)
+        files.answer(replace = false)
+        assertTrue(files.refusals.single().contains("1 GB"))
+        assertEquals(51, files.picks.size)
+    }
+
+    @Test
+    fun aProjectThatWaitsForAChoiceIsNotMadeWithoutAWordOfIt() = runTest {
+        val files = MissionDraftFiles()
+        val gate = CompletableDeferred<LibraryChosen>()
+        fun reads() {
+            files.choose(this) { gate.await() }
+            files.sends = true
+            runCurrent()
+        }
+        reads()
+        assertTrue(files.looking)
+        files.stop()
+        assertFalse(files.looking)
+        assertFalse(files.sends)
+        reads()
+        gate.complete(chosen(folder = "Empty"))
+        runCurrent()
+        assertEquals(listOf("There are no files in what you chose."), files.refusals.toList())
+        assertFalse(files.sends)
+        assertTrue(files.empty)
     }
 
     @Test

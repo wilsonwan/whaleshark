@@ -1,5 +1,6 @@
 import { gitTextRulesFeature } from "./git-text.ts";
 import { hubDevicesFeature } from "./hub-devices.ts";
+import { phoneSignOutFeature } from "./phones.ts";
 import { moveSettingsFeature, moveHistoryFeature, sessionMoveFeature } from "./session-move.ts";
 import { webhooksFeature } from "./webhooks.ts";
 import { computerUseFeature } from "./computer-use.ts";
@@ -18,7 +19,7 @@ import { browserPreviewFeature } from "./browser-preview.ts";
 import { browserFilmFeature } from "./browser-film.ts";
 import { computerLinksFeature } from "./computer-links.ts";
 import { hubFeature, hubMcpFeature, hubMcpMovesFeature, hubReachFeature } from "./hub.ts";
-import { mcpAppsFeature, mcpEditsFeature } from "./mcp.ts";
+import { mcpAppsFeature, mcpCommandStartupFeature, mcpEditsFeature } from "./mcp.ts";
 import {
   missionEditsFeature,
   missionLibraryFeature,
@@ -30,6 +31,7 @@ import {
   missionNamesFeature,
   missionNoticesFeature,
   missionPauseFeature,
+  missionRestartFeature,
   missionRuleChangesFeature,
   missionsFeature,
   missionThreadEditsFeature,
@@ -77,7 +79,11 @@ import { recordReceiverFeature } from "./record-receiver.ts";
 import { commandPagesFeature, folderCommandsFeature } from "./folder-commands.ts";
 import { folderArchiveFeature, projectRemovalCountFeature } from "./projects.ts";
 import { projectChoicesFeature } from "./project-choices.ts";
-import { projectPlacesFeature, projectRelocationFeature } from "./project-places.ts";
+import {
+  projectPlacesFeature,
+  projectRelocationFeature,
+  sessionFolderRecoveryFeature,
+} from "./project-places.ts";
 import { sharedProjectsFeature, folderPinsFeature } from "./shared-projects.ts";
 import {
   deleteSessionFeature,
@@ -159,10 +165,19 @@ export const replaceVariableFeature = "replace-variable";
 export const voiceRepliesFeature = "voice-replies";
 export const questionFieldStartFeature = "question-field-start";
 export const queueActionsFeature = "queue-actions";
+export const browserOpenFeature = "browserOpen";
+
+export function browserOpenInUse(features: readonly string[]) {
+  return (
+    features.includes(browserOpenFeature) &&
+    features.includes("clientRequests") &&
+    features.includes("browserActions")
+  );
+}
 
 /**
- * The feature flags this version supports and announces in its hello. A feature is used on a
- * connection only when both sides announced it.
+ * The features this client supports. It announces them in its hello except for
+ * `mission-restart`, which only the server announces.
  */
 export const supportedFeatures: readonly string[] = [
   "dictation",
@@ -180,6 +195,7 @@ export const supportedFeatures: readonly string[] = [
   "session-links",
   "git-stop",
   "phones",
+  phoneSignOutFeature,
   "timeline-edits",
   forgeSignInFeature,
   forgeToolFeature,
@@ -277,6 +293,7 @@ export const supportedFeatures: readonly string[] = [
   sessionsGoOnFeature,
   projectPlacesFeature,
   projectRelocationFeature,
+  sessionFolderRecoveryFeature,
   skillsFeature,
   skillTextFeature,
   projectChoicesFeature,
@@ -315,11 +332,14 @@ export const supportedFeatures: readonly string[] = [
   missionLibraryFeature,
   missionPauseFeature,
   missionLimitsFeature,
+  missionMovesFeature,
   missionKeptFilesFeature,
   missionMessagesFeature,
+  missionRestartFeature,
   missionNamesFeature,
   mcpAppsFeature,
   mcpEditsFeature,
+  mcpCommandStartupFeature,
   startAnewFeature,
   computerUseFeature,
   agentUpdatesFeature,
@@ -332,6 +352,7 @@ export const supportedFeatures: readonly string[] = [
   usageChoiceFeature,
   scheduleDeliveryFeature,
   gitTextRulesFeature,
+  browserOpenFeature,
 ];
 
 /**
@@ -355,6 +376,7 @@ export const androidAppName = "whaleshark-android";
  * place of a session. `session-links`: a session holds several pull requests and issues, with the
  * `links.*` methods and `links` in its directory entity. `phones`: it lets phones in with a code,
  * with the `phones.*` methods. `phone-names`: a phone tells it its name with `phones.introduce`.
+ * `phone-sign-out`: it identifies the current pairing and answers `phones.signOutOthers`.
  * `visualChecks`: it may ask the client to draw a visual out of sight,
  * with the client method `visual.check`. `grown-items`: to a client that also announces it, a
  * `timeline.changed` event sends only the text added to an item, in `grown`.
@@ -473,6 +495,8 @@ export const androidAppName = "whaleshark-android";
  * for a folder that holds something an agent reads by itself.
  * `project-relocation`: it checks a folder with `projects.missing` and accepts a replacement
  * with `projects.relocate`.
+ * `session-folder-recovery`: `sessions.continueWithoutFolder` lets one session whose folder
+ * is missing continue in a new private folder.
  * `skills`: it finds the skills of an agent before it starts with `skills.list`.
  * `skill-text`: it offers local skill instructions as editable text with `skills.read`.
  * `folder-commands`: saves commands with `projects.setChoices` and runs one with `terminals.create`.
@@ -497,6 +521,7 @@ export const androidAppName = "whaleshark-android";
  * `missions`: it keeps streams of work with a coordinator, with the `missions.*` methods and the
  * directory entity `mission`. A client that announces it shows their sessions inside them.
  * `mcp-edits`: `mcp.update` checks the original fields in `ifUnchanged` before saving.
+ * `mcp-command-startup`: local commands start on demand unless `startWithSession` is true.
  * `mission-edits`: `missions.update` checks the original values in `ifUnchanged` before saving.
  * `mission-looks`: a mission keeps a `color`.
  * `mission-threads`: it says where each thread of a mission stands, with the directory entity
@@ -532,6 +557,9 @@ export const androidAppName = "whaleshark-android";
  * `mission-kept-files`: a memory file that `missions.writeFile` removes is kept in the database.
  * `mission-messages`: missions write to each other after a yes of the person, and each keeps whether
  * it takes part, as `projectMessages`.
+ * `mission-restart`: a person starts the agent of a coordinator again, with
+ * `missions.restartCoordinator`, and the field `silentSince` of the entity `mission` says when a
+ * coordinator that works has given no sign for a while.
  * `usage-choice`: it reads usage outside Whaleshark only of the agents that `usageSources` allows,
  * takes `changed.usageSources`, and lists what can be read with `usage.sources`.
  * `schedule-delivery`: the `self` target of a schedule takes `delivery`, to join the running turn or to
@@ -542,6 +570,8 @@ export const androidAppName = "whaleshark-android";
  * `browserPreview`: the desktop can share a page at a chosen size and colour scheme.
  * `browserFilm`: with `browserActions` also in use, it may ask the client to film the browser that is
  * shared for use, with the client method `browser.film`.
+ * `browserOpen`: with `browserActions`, the app can open an isolated page for the session's agent
+ * with `browser.open` and release control of it with `browser.release`.
  */
 export const serverFeatures: readonly string[] = [
   customAcpFeature,
@@ -558,6 +588,7 @@ export const serverFeatures: readonly string[] = [
   "clientRequests",
   "browserActions",
   browserFilmFeature,
+  browserOpenFeature,
   browserPreviewFeature,
   "project-icons",
   faviconFeature,
@@ -572,6 +603,7 @@ export const serverFeatures: readonly string[] = [
   "session-links",
   "git-stop",
   "phones",
+  phoneSignOutFeature,
   "phone-names",
   "visualChecks",
   "grown-items",
@@ -675,6 +707,7 @@ export const serverFeatures: readonly string[] = [
   sessionsGoOnFeature,
   projectPlacesFeature,
   projectRelocationFeature,
+  sessionFolderRecoveryFeature,
   skillsFeature,
   skillTextFeature,
   projectChoicesFeature,
@@ -717,8 +750,10 @@ export const serverFeatures: readonly string[] = [
   missionMovesFeature,
   missionKeptFilesFeature,
   missionMessagesFeature,
+  missionRestartFeature,
   mcpAppsFeature,
   mcpEditsFeature,
+  mcpCommandStartupFeature,
   startAnewFeature,
   computerUseFeature,
   agentUpdatesFeature,

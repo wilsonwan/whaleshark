@@ -689,6 +689,10 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("notice"),
     text: boundedText(maxNoticeLength),
+    browserPage: z
+      .string()
+      .regex(/^[a-f0-9]{32}$/)
+      .optional(),
     /** Present when a turn that the agent began by itself starts here, as at a user message. */
     startsTurn: z.literal(true).optional(),
     /** Present on the line about a change that the coordinator made to the rules of its mission. */
@@ -747,8 +751,9 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
       /** Why the turn failed, in one plain sentence. Absent when the server cannot tell from `error`. */
       why: z.string().optional(),
       /**
-       * What stopped the turn: `pause` when its mission was paused. Absent when the person stopped
-       * it. Read a word you do not know as absent.
+       * What stopped the turn: `pause` when its mission was paused, and `restart` when the person
+       * restarted the coordinator. Absent when the person stopped it. Read a word you do not know as
+       * absent.
        */
       stoppedBy: linkWordSchema.optional(),
     })

@@ -1,6 +1,7 @@
 import {
   hubFeature,
   hubMcpFeature,
+  mcpCommandStartupFeature,
   otherComputersFeature,
   type HubState,
   type McpDefinition,
@@ -237,6 +238,32 @@ test("a server that is not for this computer is not shown there", async () => {
   await user.click(screen.getByRole("button", { name: "Use on Desk" }));
   expect(await screen.findByText("No servers on the hub for Desk yet.")).toBeTruthy();
   expect(screen.queryByRole("group", { name: "hub-tickets" })).toBeNull();
+});
+
+test("a startup choice belongs only to a local command on a supporting computer", async () => {
+  const { user, shelf } = await openMcp({
+    shelf: [],
+    mcp: [],
+    hubFeatures: [...withMcp, mcpCommandStartupFeature],
+  });
+  await user.click(await screen.findByRole("button", { name: "Add a server" }));
+  const add = await dialog("Add server");
+  await user.click(add.getByText("More"));
+  const startup = () => add.queryByRole("switch", { name: "Start with every session" });
+  expect(startup()).toBeNull();
+  await user.click(add.getByRole("radio", { name: "Only on Shelf" }));
+  await user.click(startup()!);
+  expect(startup()?.getAttribute("aria-checked")).toBe("true");
+  await user.click(add.getByRole("radio", { name: "Only on Desk" }));
+  expect(startup()).toBeNull();
+  await user.click(add.getByRole("radio", { name: /^On the hub/ }));
+  expect(startup()).toBeNull();
+  await user.type(add.getByLabelText("Server name"), "notes");
+  await user.type(add.getByLabelText("Command"), "notes-mcp");
+  await user.click(add.getByRole("button", { name: "Review" }));
+  await user.click(add.getByRole("button", { name: "Confirm and save" }));
+  await waitFor(() => expect(shelf.of("hub.mcpAdd")).toHaveLength(1));
+  expect(JSON.stringify(shelf.of("hub.mcpAdd"))).not.toContain("startWithSession");
 });
 
 test("both kinds start on the hub with local choices behind More", async () => {
@@ -587,7 +614,10 @@ test("a server private to the hub is shared in place", async () => {
 });
 
 test("copying from a connection adds a shared server on the hub and leaves it off", async () => {
-  const { user, shelf, desk } = await openMcp({ desk: [server("n1", notes)] });
+  const watcher = server("n1", notes);
+  if (watcher.transport.kind !== "command") throw new Error();
+  watcher.transport.startWithSession = true;
+  const { user, shelf, desk } = await openMcp({ desk: [watcher] });
   await user.click(screen.getByRole("button", { name: "Import" }));
   await user.click(await screen.findByRole("menuitem", { name: "From another connection…" }));
   const copy = await dialog("Copy from another connection");

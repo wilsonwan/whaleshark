@@ -363,6 +363,12 @@ export function letsThrough(mode: PermissionMode): boolean {
   return mode === "ask" || mode === "accept-edits";
 }
 
+/** Code points added by the server on replay. Notes include the brief and separators between messages. */
+export interface RestartContext {
+  handover: number;
+  notes: number;
+}
+
 export interface AdapterSession {
   readonly canResume?: boolean;
   /** A session shutting down that must be replaced before another turn. */
@@ -382,7 +388,13 @@ export interface AdapterSession {
     text: string,
     attachments: readonly AdapterAttachment[],
     messageStart?: number,
+    restartContext?: RestartContext,
   ): void | Promise<void>;
+  /**
+   * For adapters that return from startTurn before the agent confirms it. Calls started once on
+   * confirmation, immediately if already confirmed. A refusal comes through the usual turn end.
+   */
+  whenTurnStarts?(started: () => void): void;
   /**
    * Starts a turn that compacts the conversation, reported as a `compaction` item. The server
    * calls it only for an adapter whose capabilities have `compact`, only when no turn runs.
@@ -537,6 +549,8 @@ export type AdapterEvent =
       type: "item-added";
       key: string;
       content: ReportedContent;
+      /** A finished step drawn from an agent message, with no tool invocation. */
+      fromMark?: true;
       outputPending?: boolean;
       replacesSubagent?: string;
       omittedSubagents?: number;

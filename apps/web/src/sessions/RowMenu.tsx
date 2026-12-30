@@ -1,4 +1,5 @@
 import { MoveItem } from "../session-move";
+import { IntoProjectItem } from "../missions";
 import { deleteSessionFeature, keepRunsFeature, noFolderFeature } from "@whaleshark/protocol";
 import {
   Archive,
@@ -207,6 +208,7 @@ export function RowMenuItems({
       ) : (
         <WorktreeItems session={session} invoker={invoker} />
       )}
+      <IntoProjectItem session={session} invoker={invoker} busy={busy} />
       <MoveItem session={session} invoker={invoker} busy={busy} enter={enter} />
       <MenuItem
         icon={<Info />}

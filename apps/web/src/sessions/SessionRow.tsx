@@ -9,6 +9,7 @@ import { cx, openInSidebar } from "../ui/classes";
 import { KeyHint } from "../ui/KeyHint";
 import { Revealed } from "../ui/Revealed";
 import type { SourceMachine } from "./data";
+import { useFolderRecovery } from "./folder-recovery";
 import { useIssueLink } from "./issue-link";
 import { rowSentence, stateText, TitleText, type Sentence } from "./look";
 import { TitleField } from "./TitleField";
@@ -327,6 +328,8 @@ export function SessionRow({
   onContextMenu,
   keys,
 }: SessionRowProps) {
+  const { state: recovery } = useFolderRecovery(session);
+  const missing = recovery?.phase === "missing";
   const descriptionId = useId();
   const timeId = useId();
   const showTimeInCard = sidebar && (section === "sessions" || section === "needs-you");
@@ -405,7 +408,11 @@ export function SessionRow({
       <button
         type="button"
         data-row-id={session.id}
-        aria-label={rowName(session, project) + (selected ? ", selected" : "")}
+        aria-label={
+          rowName(session, project) +
+          (missing ? ", Folder missing" : "") +
+          (selected ? ", selected" : "")
+        }
         aria-details={showTimeInCard ? timeId : undefined}
         aria-describedby={description ? descriptionId : undefined}
         aria-current={current ? "page" : undefined}
@@ -437,7 +444,11 @@ export function SessionRow({
             </span>
           </span>
         </TitleLine>
-        {dragging && (!compact || waiting || session.request) ? (
+        {missing ? (
+          <span data-sentence className="truncate text-small text-error">
+            Folder missing
+          </span>
+        ) : dragging && (!compact || waiting || session.request) ? (
           <span className="flex h-4.5 items-center text-small text-accent">Drop to attach</span>
         ) : (
           ((!compact && !waiting) || session.request) && <SentenceLine {...look} />

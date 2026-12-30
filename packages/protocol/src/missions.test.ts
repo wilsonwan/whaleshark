@@ -7,7 +7,9 @@ import {
   missionLimits,
   missionMethods,
   missionNoticeLevels,
+  missionPartSchema,
   missionSchema,
+  partHasRun,
   threadPieces,
   withThreadTitles,
 } from "./missions.ts";
@@ -16,6 +18,39 @@ const [{ mission }] = missionExamples["missions.create"].result;
 const { id } = mission;
 const update = (params: object) =>
   missionMethods["missions.update"].params.safeParse({ id, ...params }).success;
+
+test("a new project names how many files the app will add, and the answer does not", () => {
+  const { params, result } = missionMethods["missions.create"];
+  const [given] = missionExamples["missions.create"].params;
+  const accepts = (files: unknown) => params.safeParse({ ...given, files }).success;
+  for (const files of [undefined, 1, missionLimits.library]) expect(accepts(files)).toBe(true);
+  for (const files of [0, missionLimits.library + 1, 1.5, "1"]) expect(accepts(files)).toBe(false);
+  const answer = { mission: { ...mission, files: 3 } };
+  expect(result.parse(answer).mission).not.toHaveProperty("files");
+});
+
+test("a part can report that its conversation went with a folder", () => {
+  const [part] = missionExamples["missions.get"].result[0].parts;
+  const gone = { ...part, session: null, deletedWithFolder: true };
+  expect(missionPartSchema.parse(gone)).toEqual(gone);
+  expect(missionPartSchema.parse(part)).toEqual(part);
+  expect(
+    missionPartSchema.parse({ ...gone, deletedWithFolder: "unknown" }).deletedWithFolder,
+  ).toBeUndefined();
+  expect(["working", "checking", "done", "next", "future"].filter(partHasRun)).toEqual([
+    "working",
+    "checking",
+    "done",
+  ]);
+});
+
+test("a part can distinguish a real start from a saved note", () => {
+  const [part] = missionExamples["missions.get"].result[0].parts;
+  const waiting = { ...part, session: null, state: "working", note: "Getting started" };
+  for (const starting of [true, false])
+    expect(missionPartSchema.parse({ ...waiting, starting }).starting).toBe(starting);
+  expect(missionPartSchema.parse(waiting).starting).toBeUndefined();
+});
 
 test("a change of a thread says one thing", () => {
   const { params } = missionMethods["missions.changeThread"];
@@ -146,6 +181,8 @@ test("results and the directory may have a word of a later server, or none", () 
   const { notify: _, ...older } = mission;
   expect(missionSchema.parse(older)).toEqual(older);
   expect(entityKinds.mission.data.parse(row)).toEqual(row);
+  const uncounted = { ...row, hasAsks: true };
+  expect(entityKinds.mission.data.parse(uncounted)).toEqual(uncounted);
   for (const [notify, isRead] of [
     ["at-night", true],
     ["At night", false],

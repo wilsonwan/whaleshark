@@ -17,7 +17,14 @@ export const maxPlacesListed = 200;
 const folders = z.array(gitFolderSchema).max(maxPlacesListed);
 
 export const projectRelocationFeature = "project-relocation";
+export const sessionFolderRecoveryFeature = "session-folder-recovery";
 export const projectPlacesMethods = {
+  "sessions.continueWithoutFolder": {
+    /** The project the session still belongs to, whose directory is missing. */
+    params: z.object({ session: entityIdSchema, project: entityIdSchema }),
+    /** The session's new private project. */
+    result: z.object({ project: entityIdSchema }),
+  },
   "projects.missing": {
     params: z.object({ project: entityIdSchema }),
     result: z.object({ missing: z.boolean() }),

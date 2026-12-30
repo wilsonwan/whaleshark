@@ -5,6 +5,7 @@ import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
+import io.github.wilsonwan.whaleshark.protocol.MCP_COMMAND_STARTUP
 import io.github.wilsonwan.whaleshark.protocol.MCP_EDITS
 import io.github.wilsonwan.whaleshark.protocol.McpDefinition
 import io.github.wilsonwan.whaleshark.protocol.McpKey
@@ -92,8 +93,19 @@ fun EntityData.Mcp.choices(server: String): List<McpSwitch> = switches.filter {
  * whether the change was made, after waiting for the connection for up to a minute.
  */
 class McpServers(private val link: MachineLink, private val actions: SessionActions) {
+    private fun McpDefinition.forServer(source: Connected, guard: Boolean = false): McpDefinition {
+        val program = transport as? McpTransport.Program ?: return this
+        val startup =
+            when {
+                MCP_COMMAND_STARTUP !in source.features -> null
+                guard -> program.startWithSession ?: false
+                else -> program.startWithSession
+            }
+        return copy(transport = program.copy(startWithSession = startup))
+    }
+
     suspend fun add(source: Connected, definition: McpDefinition): SessionResult<McpServer> =
-        change(source, addMcpServer(definition)) { list ->
+        change(source, addMcpServer(definition.forServer(source))) { list ->
             list.servers.find { it.name == definition.name }
         }
 
@@ -111,11 +123,12 @@ class McpServers(private val link: MachineLink, private val actions: SessionActi
         val current =
             link.directory.snapshot.value.mcp()?.servers?.find { it.id == old.id }
                 ?: return Failure("This server is no longer here.")
-        val before = old.draft().definition()
-        val now = current.draft().definition()
+        val before = old.draft().definition().forServer(source, guard = true)
+        val now = current.draft().definition().forServer(source)
         val name = definition.name.takeUnless { it == before.name }
         val enabled = definition.enabled.takeUnless { it == before.enabled }
-        val transport = definition.transport.takeUnless { it.sameSettings(before.transport) }
+        val transport =
+            definition.forServer(source).transport.takeUnless { it.sameSettings(before.transport) }
         fun matches(server: McpDefinition) =
             (name == null || server.name == name) &&
                 (enabled == null || server.enabled == enabled) &&
@@ -131,7 +144,9 @@ class McpServers(private val link: MachineLink, private val actions: SessionActi
         val original = before.takeIf { MCP_EDITS in source.features }
         val call = updateMcpServer(old.id, name, enabled, transport, original)
         return change(source, call) { list ->
-            list.servers.find { it.id == old.id && matches(it.draft().definition()) }
+            list.servers.find {
+                it.id == old.id && matches(it.draft().definition().forServer(source))
+            }
         }
     }
 

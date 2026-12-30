@@ -11,7 +11,7 @@ import {
   useFromSource,
   useSource,
 } from "../sessions";
-import { threadBoard, type ThreadBoard } from "./thread-board";
+import { threadBoard, type ThreadBoard, useBoardThread } from "./thread-board";
 import { listOfThreads } from "./thread-groups";
 import { readThreadView, threadFolds } from "./thread-view";
 import { liveSessions, type Thread } from "./threads";
@@ -22,6 +22,8 @@ export type NamedOne = Pick<Thread, "id" | "title">;
 export type ThreadNotice = { key: number } & (
   | { kind: "resolved"; threads: readonly NamedOne[]; closedQuestion: boolean }
   | { kind: "named"; thread: string; name: string; before: string }
+  /** `session` is the whole id of the session that was the thread. */
+  | { kind: "left"; thread: string; title: string; session: string }
 );
 
 /** What went wrong with a thread. `isLeft` says that it could not be resolved with others. */
@@ -34,6 +36,7 @@ export interface Trouble {
 interface DeskState {
   /** The words in the search. */
   query: string;
+  keepSearch: boolean;
   ticked: ReadonlySet<string>;
   /** The threads that something is done with now. */
   busy: ReadonlySet<string>;
@@ -47,12 +50,15 @@ interface DeskState {
   troubles: readonly Trouble[];
   /** Whether the pane of the project is on the screen, where notices stand. */
   hasPane: boolean;
+  /** Whether that pane shows the files. */
+  hasFiles: boolean;
 }
 
 const nobody: ReadonlySet<string> = new Set();
 /** What ends when the person leaves the project. */
 const fresh = {
   query: "",
+  keepSearch: false,
   ticked: nobody,
   renaming: undefined,
   notice: undefined,
@@ -95,9 +101,19 @@ subscribeHistory(() => {
 export const isResolved = ({ store, mission }: ThreadDesk, id: string) =>
   store.known(mission)?.parts.find((part) => part.id === id)?.state === "done";
 
+export const canUndoResolution = (desk: ThreadDesk, id: string) =>
+  isResolved(desk, id) && !!desk.board.thread(id)?.session;
+
+/** Whether a session, by its whole id, is not in the project any more. */
+export const hasLeft = ({ source, mission }: ThreadDesk, session: string) =>
+  source.getState()?.sessions.find(({ id }) => id === session)?.mission?.id !== mission;
+
 function isTrue(desk: ThreadDesk, notice: ThreadNotice) {
-  if (notice.kind === "resolved") return notice.threads.some(({ id }) => isResolved(desk, id));
-  return desk.board.thread(notice.thread)?.title === notice.name;
+  if (notice.kind === "left") return hasLeft(desk, notice.session);
+  if (notice.kind === "resolved")
+    return notice.threads.some(({ id }) => canUndoResolution(desk, id));
+  const thread = desk.board.thread(notice.thread);
+  return !!thread?.session && thread.title === notice.name;
 }
 
 function createDesk(
@@ -113,6 +129,7 @@ function createDesk(
     isResolving: false,
     troubles: [],
     hasPane: false,
+    hasFiles: false,
   };
   let stops: (() => void)[] = [];
 
@@ -193,8 +210,7 @@ export function useOnDesk<Value>(
 
 /** A thread and the session it shows, drawn again only when one of the two changes. */
 export function useThreadOf(desk: ThreadDesk | undefined, id: string | undefined) {
-  const read = () => (id === undefined ? undefined : desk?.board.thread(id));
-  const thread = useSyncExternalStore(desk?.board.subscribe ?? nothing, read, read);
+  const thread = useBoardThread(desk?.board, id);
   const find = () => desk && id !== undefined && sessionOf(desk, id);
   return { thread, session: useFromSource(find) || undefined };
 }

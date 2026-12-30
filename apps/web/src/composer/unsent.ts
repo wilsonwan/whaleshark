@@ -14,6 +14,9 @@ import { useSyncExternalStore } from "react";
 import {
   agentRunning,
   appFailures,
+  folderRecovery,
+  folderBlocked,
+  canRecover,
   hasFeature,
   ok,
   failed,
@@ -30,8 +33,10 @@ import { savedPlaces, type Place } from "./draft-store";
 import {
   archivedText,
   backAgain,
+  type Draft,
   draftFor,
   draftSessions,
+  readyFiles,
   sideChatPrefix,
   unsentReporters,
   hiddenKeyText,
@@ -116,6 +121,25 @@ export function arrivedAs(message: Shown, written: Written) {
     written.at >= message.at - clockGap &&
     files.length === (written.attachments?.length ?? 0) &&
     files.every(({ id }, index) => id === written.attachments?.[index]?.id)
+  );
+}
+
+function isOriginal(draft: Draft, sent: UnsentMessage) {
+  const { text, command, excerpts, chips, replaces } = draft.read();
+  const files = readyFiles(chips);
+  const links = quoteLinks(excerpts, command);
+  const original = quoteLinks(sent.excerpts, sent.command);
+  return (
+    fullText({ text, command, excerpts, files }) === fullText(sent) &&
+    replaces?.item === sent.replaces?.item &&
+    links.length === original.length &&
+    links.every(({ item, seq, start, end }, i) => {
+      const link = original[i];
+      return link?.item === item && link.seq === seq && link.start === start && link.end === end;
+    }) &&
+    chips.length === sent.files.length &&
+    files.length === sent.files.length &&
+    files.every((file, i) => file.id === sent.files[i]?.id)
   );
 }
 
@@ -428,6 +452,7 @@ class Unsent {
       return false;
     }
     const session = state.sessions.find(({ id }) => id === this.place.session);
+    if (session && folderBlocked(folderRecovery(source, session).read())) return false;
     const switched = (row: UnsentMessage) =>
       session && row.agent !== undefined && row.agent !== session.agent;
     if (
@@ -519,7 +544,19 @@ class Unsent {
       if (away) {
         this.#hold();
         this.#update(key, { state: message.state, attempt: message.attempt });
-      } else this.#settle({ ...tried, delivery }, outcome);
+      } else {
+        this.#settle({ ...tried, delivery }, outcome);
+        if (!outcome.ok && canRecover(source, session)) {
+          const draft = draftFor(session.id, this.place.machine);
+          await folderRecovery(source, session).inspect(source, session, {
+            kind: "draft",
+            original: () => isOriginal(draft, tried),
+            clearError: () => {
+              if (draft.read().failure === outcome.failure.message) draft.update({ failure: null });
+            },
+          });
+        }
+      }
       if (outcome.ok) accepted?.();
       return !away;
     }

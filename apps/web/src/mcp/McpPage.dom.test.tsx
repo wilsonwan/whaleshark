@@ -121,6 +121,109 @@ test("Add preserves argument boundaries, rejects a whole invalid paste and shows
   unfoldAll();
   expect(button("Set Environment variable KEY for read2")).toBeTruthy();
 });
+const startupLabel = "Start with every session";
+const startup = () => screen.getByRole("switch", { name: startupLabel });
+
+test("start with the session is a keyboard choice independent of offering the command", async () => {
+  const { change } = await mount();
+  const user = setupUser();
+  click("Add a server");
+  type("Server name", "watch");
+  type("Command", "watch-files");
+  expect(startup().getAttribute("aria-checked")).toBe("false");
+  const hint = document.getElementById(startup().getAttribute("aria-describedby")!);
+  expect(hint?.textContent).toMatch(/when an agent uses a tool.*file watcher/);
+  startup().focus();
+  await user.keyboard(" ");
+  expect(startup().getAttribute("aria-checked")).toBe("true");
+  const offer = screen.getByRole("switch", { name: "Offer to every session" });
+  expect(offer.getAttribute("aria-checked")).toBe("false");
+  fireEvent.click(offer);
+  expect(startup().getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(offer);
+  click("Review");
+  expect(screen.getByText(/Starts with every session that gets/)).toBeTruthy();
+  click("Confirm and save");
+  await closed();
+  expect(change.mock.calls[0]?.[1]).toMatchObject({
+    method: "mcp.add",
+    params: { enabled: false, transport: { startWithSession: true } },
+  });
+  unfoldAll();
+  click("Edit watch");
+  expect(startup().getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(startup());
+  click("Review");
+  click("Confirm and save");
+  await closed();
+  expect(change.mock.calls[1]?.[1]).toMatchObject({
+    method: "mcp.update",
+    params: { transport: { startWithSession: false } },
+  });
+});
+
+test("editing only startup retains the secret and checks the original command", async () => {
+  const data = sampleDirectory();
+  const row = data.servers[0]!;
+  if (row.transport.kind !== "command") throw Error();
+  row.transport.secretEnv[0]!.set = true;
+  row.transport.startWithSession = true;
+  row.status = "ok";
+  const { source, fake } = await liveSource({
+    state: connectedState(1, "1", ["mcp-edits", "mcp-command-startup"]),
+    entities: [{ kind: "mcp", id: "machine", seq: 1, data }],
+  });
+  await mount(source);
+  click("Edit docs");
+  expect(startup().getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(startup());
+  click("Review");
+  click("Confirm and save");
+  const original = { ...row.transport, secretEnv: ["KEY"] };
+  expect(fake.requests.at(-1)?.params).toEqual({
+    id: "docs",
+    transport: { ...original, startWithSession: false },
+    ifUnchanged: { transport: original },
+  });
+  await act(async () =>
+    fake.replyTo("mcp.update", {
+      outcome: "error",
+      code: "changed",
+      message: "This server changed elsewhere. Open it again.",
+    }),
+  );
+  expect(screen.getByRole("alert").textContent).toMatch(/changed elsewhere/);
+  source.close();
+});
+
+test("HTTP and an older server have no startup choice or startup field", async () => {
+  const sampleView = await mount();
+  click("Edit tasks");
+  expect(screen.queryByRole("switch", { name: startupLabel })).toBeNull();
+  sampleView.unmount();
+  const { source, fake } = await liveSource({
+    state: connectedState(1, "1", ["mcp-edits"]),
+    entities: [{ kind: "mcp", id: "machine", seq: 1, data: sampleDirectory() }],
+  });
+  await mount(source);
+  click("Add a server");
+  expect(screen.queryByRole("switch", { name: startupLabel })).toBeNull();
+  click("Cancel");
+  await closed();
+  click("Edit docs");
+  expect(screen.queryByRole("switch", { name: startupLabel })).toBeNull();
+  type("Command", "other");
+  click("Review");
+  click("Confirm and save");
+  expect(fake.requests.at(-1)?.method).toBe("mcp.update");
+  expect(JSON.stringify(fake.requests.at(-1)?.params)).not.toContain("startWithSession");
+  await act(async () =>
+    fake.replyTo("mcp.update", result({ server: sampleDirectory().servers[0] })),
+  );
+  await closed();
+  source.close();
+});
+
 test("adding a server tells whether it is on or off", async () => {
   await mount();
   async function add(name: string, enabled: boolean) {
@@ -294,6 +397,7 @@ test("Escape returns focus to the opener, removal is explicit and clears switche
   expect(change).not.toHaveBeenCalled();
   await user.keyboard("{Enter}");
   expect(screen.getByRole("dialog").textContent).toMatch(/saved keys and your choices/);
+  expect(screen.getByRole("dialog").textContent).toMatch(/Agents lose access.*processes stop/);
   click("Confirm removal");
   await closed();
   expect(change.mock.calls[0]?.[1]).toEqual({ method: "mcp.remove", params: { id: "docs" } });

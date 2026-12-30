@@ -96,6 +96,19 @@ test("control characters are refused except for tabs in values, and secrets coun
   expect(secret("🐋".repeat(4096) + "a")).toBe(false);
 });
 
+test("only commands accept an optional boolean startup choice", () => {
+  expect(add(program).data?.transport).toEqual(program);
+  for (const startWithSession of [false, true]) {
+    const transport = { ...program, startWithSession };
+    expect(add(transport).data?.transport).toEqual(transport);
+    const patch = { id: "a", transport, ifUnchanged: { transport } };
+    expect(methods["mcp.update"].params.parse(patch)).toEqual(patch);
+    expect(add({ ...http, startWithSession }).data?.transport).toEqual(http);
+  }
+  for (const startWithSession of [null, 0, "true"])
+    expect(add({ ...program, startWithSession }).success).toBe(false);
+});
+
 test("switch ids and patches are bounded", () => {
   const switchFor = (id: string) =>
     methods["mcp.setSwitch"].params.safeParse({ server: "id", id, scope: "agent", on: null })

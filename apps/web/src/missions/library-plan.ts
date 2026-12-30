@@ -1,4 +1,8 @@
-import { missionLibraryPathSchema, missionLimits } from "@whaleshark/protocol";
+import {
+  missionLibraryPathSchema,
+  missionLimits,
+  type MissionLibraryEntry,
+} from "@whaleshark/protocol";
 import type { ChosenFile, NotAdded } from "./chosen-files";
 import type { Library } from "./library-store";
 import { folderOf } from "./library-view";
@@ -16,7 +20,7 @@ export interface Plan {
   refusal: string;
 }
 
-function* foldersAbove(path: string) {
+export function* foldersAbove(path: string) {
   for (let folder = folderOf(path); folder; folder = folderOf(folder)) yield folder;
 }
 
@@ -26,39 +30,48 @@ function badPath(path: string) {
     : "Its name or path is too long, or has characters that a project cannot keep.";
 }
 
+/** What a project has, or a form that makes one. */
+export interface Held extends Pick<Library, "bytes" | "limits"> {
+  entries: readonly Pick<MissionLibraryEntry, "kind" | "path" | "size">[];
+}
+
 const folderCount = (count: number) => (count === 1 ? "1 folder" : `${count} folders`);
 
 /** Compares what was chosen for a folder with what the project has. */
-export function planAdding(list: Library, folder: string, chosen: readonly ChosenFile[]): Plan {
+export function planAdding(list: Held, folder: string, chosen: readonly ChosenFile[]): Plan {
   const known = new Map(list.entries.map((entry) => [entry.path, entry]));
   const files: PlannedFile[] = [];
   const notAdded: NotAdded[] = [];
   const seen = new Set<string>();
+  const folders = new Set<string>();
   for (const one of chosen) {
     const path = (folder ? `${folder}/${one.path}` : one.path).normalize("NFC");
-    const isRepeated = seen.has(path);
-    seen.add(path);
-    const inTheWay = [...foldersAbove(path)].find((above) => known.get(above)?.kind === "file");
+    const parents = [...foldersAbove(path)];
+    const inTheWay = parents.find((above) => seen.has(above) || known.get(above)?.kind === "file");
     const reason = !missionLibraryPathSchema.safeParse(path).success
       ? badPath(path)
       : one.file.size > list.limits.fileBytes
         ? `One file can have at most ${amount(list.limits.fileBytes)}.`
-        : known.get(path)?.kind === "folder"
+        : folders.has(path) || known.get(path)?.kind === "folder"
           ? "A folder has this name."
           : inTheWay !== undefined
             ? `A file has the name of the folder “${inTheWay}”.`
-            : isRepeated
+            : seen.has(path)
               ? "It was chosen twice."
               : "";
     if (reason) notAdded.push({ path, reason });
-    else files.push({ ...one, path, isTaken: known.has(path) });
+    else {
+      seen.add(path);
+      for (const parent of parents) folders.add(parent);
+      files.push({ ...one, path, isTaken: known.has(path) });
+    }
   }
   return { files, notAdded, refusal: refusalOf(list, known, files) };
 }
 
 function refusalOf(
-  { entries, bytes, limits }: Library,
-  known: ReadonlyMap<string, Library["entries"][number]>,
+  { entries, bytes, limits }: Held,
+  known: ReadonlyMap<string, Held["entries"][number]>,
   files: readonly PlannedFile[],
 ): string {
   const sum = (sizes: readonly number[]) => sizes.reduce((all, size) => all + size, 0);

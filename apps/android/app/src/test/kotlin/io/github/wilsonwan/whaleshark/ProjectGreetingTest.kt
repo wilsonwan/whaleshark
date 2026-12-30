@@ -87,8 +87,17 @@ class ProjectGreetingTest : ProjectChatFixture() {
     @Test
     fun aProjectThatBeginsSaysWhatComes() = runTest {
         begin { greets("begins", standIn = listOf("folder")) }
-        assertTrue("begins with a suggestion" in words())
-        assertTrue("It starts nothing before you say so" in words())
+        assertTrue("first looks at what you gave it, and suggests where to begin." in words())
+        assertTrue("Nothing starts before you say so." in words())
+        assertFalse("folder" in words())
+    }
+
+    @Test
+    fun aProjectWithOnlyFilesNamesNeitherAGoalNorAFolder() = runTest {
+        begin { greets("begins") }
+        assertTrue("first looks at what you gave it" in words())
+        assertFalse("goal" in words())
+        assertFalse("folder" in words())
     }
 
     @Test

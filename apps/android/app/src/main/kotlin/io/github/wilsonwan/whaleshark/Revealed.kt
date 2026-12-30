@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,11 +50,33 @@ internal fun hiddenMark(character: Char): String {
     return "hidden character U+$code"
 }
 
-internal fun revealHidden(text: String) = buildAnnotatedString {
+private const val VERBATIM = "verbatim"
+private const val HIDDEN_CHARACTER = "hidden-character"
+
+internal fun revealHidden(text: String, verbatim: Boolean = false) = buildAnnotatedString {
     for (character in text) {
         if (character in hiddenCharacters) {
+            val start = length
             appendInlineContent("hidden", hiddenMark(character))
+            if (verbatim) addStringAnnotation(HIDDEN_CHARACTER, character.toString(), start, length)
         } else append(character)
+    }
+    if (verbatim) addStringAnnotation(VERBATIM, "", 0, length)
+}
+
+/** The selected part of verbatim text, with each inline mark restored to its character. */
+internal fun AnnotatedString.verbatim(): String? {
+    if (!hasStringAnnotations(VERBATIM, 0, length)) return null
+    val hidden = getStringAnnotations(HIDDEN_CHARACTER, 0, length)
+    if (hidden.isEmpty()) return text
+    return buildString {
+        var at = 0
+        for (mark in hidden) {
+            append(this@verbatim.text, at, mark.start)
+            append(mark.item)
+            at = mark.end
+        }
+        append(this@verbatim.text, at, this@verbatim.length)
     }
 }
 
@@ -68,13 +91,15 @@ internal val marks =
                         .clearAndSetSemantics { contentDescription = name },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        name.substringAfterLast(' '),
-                        color = LocalWhalesharkColors.current[ColorTokens.textMuted],
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 0.8.em,
-                        lineHeight = 1.em,
-                    )
+                    DisableSelection {
+                        Text(
+                            name.substringAfterLast(' '),
+                            color = LocalWhalesharkColors.current[ColorTokens.textMuted],
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 0.8.em,
+                            lineHeight = 1.em,
+                        )
+                    }
                 }
             }
     )

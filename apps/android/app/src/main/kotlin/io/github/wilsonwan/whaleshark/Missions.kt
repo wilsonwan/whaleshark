@@ -6,18 +6,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
+import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.MISSIONS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_EDITS
+import io.github.wilsonwan.whaleshark.protocol.MISSION_MOVES
 import io.github.wilsonwan.whaleshark.protocol.MISSION_NAMES
 import io.github.wilsonwan.whaleshark.protocol.MISSION_SUGGESTIONS
+import io.github.wilsonwan.whaleshark.protocol.MISSION_USAGE
 import io.github.wilsonwan.whaleshark.protocol.Mission
 import io.github.wilsonwan.whaleshark.protocol.MissionDetail
 import io.github.wilsonwan.whaleshark.protocol.MissionPlan
 import io.github.wilsonwan.whaleshark.protocol.MissionText
 import io.github.wilsonwan.whaleshark.protocol.Missions
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
-import io.github.wilsonwan.whaleshark.protocol.StartedThread
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlinx.coroutines.launch
 
@@ -164,19 +166,6 @@ internal class MissionDesk(private val machine: MachineSessions, val id: String)
         }
     }
 
-    fun startThreads(threads: List<String>, started: (List<StartedThread>) -> Unit = {}) =
-        suggested(Missions.startThreads(id, threads), started)
-
-    /** [before] is the task that the person began to change. */
-    fun changeTask(thread: String, task: String, before: String?, saved: () -> Unit) =
-        suggested(Missions.changeTask(id, thread, task, before)) { saved() }
-
-    private fun <T> suggested(call: SessionCall<T>, done: (T) -> Unit) {
-        val connection = machine.connection ?: return
-        if (MISSION_SUGGESTIONS in connection.features) act(call, done = done)
-        else problem = MISSIONS_UPDATE
-    }
-
     /** Why it had no effect goes to [failed], or without it to [problem]. */
     fun <T> act(
         call: SessionCall<T>,
@@ -245,6 +234,33 @@ internal class MissionBook(private val machine: MachineSessions) {
     var looks by mutableStateOf(true)
         private set
 
+    private var saidFiles by mutableStateOf<Boolean?>(null)
+
+    /**
+     * Whether a project can have files there, as far as the server said so last. Before it says so,
+     * a project that has files tells.
+     */
+    val keepsFiles
+        get() =
+            saidFiles
+                ?: machine.link.directory.snapshot.value.entities.values.any {
+                    (it.data as? EntityData.Mission)?.library != null
+                }
+
+    /** Whether the server restarts coordinators, which is known until the next connection. */
+    var canRestart by mutableStateOf(false)
+        private set
+
+    /**
+     * Whether a session can move into a project and out again, as far as the server said so last.
+     */
+    var moves by mutableStateOf(false)
+        private set
+
+    /** Whether the server says what each thread used, as far as it said so last. */
+    var usage by mutableStateOf(false)
+        private set
+
     private var asks by mutableStateOf(false)
 
     /** The project that was made last, until it is [taken]. */
@@ -260,6 +276,9 @@ internal class MissionBook(private val machine: MachineSessions) {
 
     val changes = MissionChanges(machine)
     val threads = ThreadActs(machine)
+
+    val offersSuggestions
+        get() = MISSION_SUGGESTIONS in threads.features
 
     /** The chat that is about to open because its project was just made. */
     var chatStart by mutableStateOf<ChatStart?>(null)
@@ -281,21 +300,28 @@ internal class MissionBook(private val machine: MachineSessions) {
         val connection = machine.connection ?: return
         old = MISSIONS !in connection.features
         names = MISSION_NAMES in connection.features
+        saidFiles = connection.missionLibrary
         looks = connection.missionLooks
+        canRestart = connection.missionRestart
+        moves = MISSION_MOVES in connection.features
+        usage = MISSION_USAGE in connection.features
         if (!old)
             for (id in viewers.keys.toList()) desk(id).observe(snapshot.sequence(id), connection)
     }
 
     private fun DirectorySnapshot.sequence(id: String) = entities[EntityKey("mission", id)]?.seq
 
-    fun start(plan: MissionPlan) {
+    /** Makes a project and then adds the [files] to it. */
+    fun start(plan: MissionPlan, files: List<LibraryPick<OpenFile>> = emptyList()) {
         val connection = machine.connection
         if (connection == null || starting) return
         asks = true
         startProblem = null
         machine.scope.launch {
-            when (val result = machine.actions.missions(connection, Missions.create(plan))) {
+            val call = Missions.create(plan, files.size)
+            when (val result = machine.actions.missions(connection, call)) {
                 is SessionResult.Success -> {
+                    if (files.isNotEmpty()) machine.library.desk(result.value.id).adding.give(files)
                     desk(result.value.id).made(result.value)
                     made = result.value
                 }

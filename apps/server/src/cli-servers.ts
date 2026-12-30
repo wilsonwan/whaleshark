@@ -10,6 +10,7 @@ import { transcript, type CliConversation } from "./cli-conversations.ts";
 import { CodexReplyTooLarge } from "./codex-rpc.ts";
 import { OpenCodeReplyTooLarge } from "./opencode-http.ts";
 import { CodexMapping } from "./codex-mapping.ts";
+import { codexMarks } from "./codex-marks.ts";
 import { isolatedCodex } from "./codex-models.ts";
 import { threadIdPattern } from "./codex-requests.ts";
 import type { CodexProgram } from "./codex.ts";
@@ -96,7 +97,8 @@ export function codexCli(
       const { id, cwd, updatedAt } = thread;
       const title =
         [thread.name, thread.preview].find(
-          (value): value is string => typeof value === "string" && !!value.trim(),
+          (value): value is string =>
+            typeof value === "string" && !!value.trim() && !codexMarks(value),
         ) ?? "Codex conversation";
       if (
         thread.source !== "cli" ||

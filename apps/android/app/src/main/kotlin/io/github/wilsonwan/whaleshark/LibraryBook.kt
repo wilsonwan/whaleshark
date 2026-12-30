@@ -83,6 +83,18 @@ internal class LibraryDesk(private val machine: MachineSessions, val id: String)
 
     val adding = LibraryAdding(machine, this)
 
+    private var pages by mutableIntStateOf(0)
+
+    /** Whether the page of the files is on the screen, which says itself how far the adding is. */
+    val shown
+        get() = pages > 0
+
+    /** Notes that the page of the files is there until the returned function is called. */
+    fun shows(): () -> Unit {
+        pages++
+        return { pages-- }
+    }
+
     private var source: Pair<Connected, Long>? = null
     private var reading = false
     private var rest: Job? = null

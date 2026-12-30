@@ -12,6 +12,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 private const val MINUTE = 60_000L
@@ -310,6 +311,122 @@ class ThreadPlacesTest {
         )
     }
 
+    private fun suggested(seq: Int, vararg ids: String) = line(seq, "suggested", *ids)
+
+    @Test
+    fun aCardOfSuggestionsStandsBelowTheSentenceThatAnnouncesIt() {
+        val card = "SUGGESTED i3"
+        val cases =
+            listOf(
+                Triple(
+                    "the sentence is first",
+                    listOf("ITEM i1", "ITEM i2", card),
+                    arrayOf(say(2), suggested(3, "a", "b")),
+                ),
+                Triple(
+                    "the card is first",
+                    listOf("ITEM i1", "ITEM i5", card),
+                    arrayOf(suggested(3, "a"), say(5)),
+                ),
+                Triple("no sentence yet", listOf("ITEM i1", card), arrayOf(suggested(3, "a"))),
+                Triple(
+                    "lines of the same sentence stand above it",
+                    listOf("ITEM i1", "ITEM i2", card, "ITEM i5"),
+                    arrayOf(say(2), suggested(3, "a"), started(4, "b"), ask(5)),
+                ),
+            )
+        for ((name, expected, items) in cases) {
+            val rows =
+                chat(ask(1), *items).filter { it.part != RowPart.DAY && it.part != RowPart.TIME }
+            assertEquals(name, expected, rows.shown())
+        }
+    }
+
+    private fun later(rows: List<ConversationRow>) =
+        rows.filter { it.part == RowPart.SUGGESTED }.map { it.later?.taken to it.later?.mayMiss }
+
+    @Test
+    fun aCardKnowsWhichThreadsALaterOneHas() {
+        val items =
+            arrayOf(ask(1), say(2), suggested(3, "a", "b"), say(4), suggested(5, "b"), say(6))
+        assertEquals(
+            listOf(setOf("b") to false, emptySet<String>() to false),
+            later(chat(*items)),
+        )
+        assertEquals(
+            "messages after it are not here",
+            listOf(setOf("b") to true, emptySet<String>() to true),
+            later(chat(*items, newer = true)),
+        )
+    }
+
+    @Test
+    fun loadingTheEndChangesWhatTheCardKnowsWithoutMovingItOrTheSteps() {
+        val items = arrayOf(ask(1), suggested(2, "cart"), step(3), say(4))
+        val page = view(boundary = 1)
+        val before = chat(*items, view = page, newer = true)
+        val after = chat(*items, view = page)
+        assertEquals(listOf("ITEM i1", "STEPS steps-i3", "ITEM i4", "SUGGESTED i2"), before.shown())
+        assertEquals(before.shown(), after.shown())
+        assertEquals(true, before.last().later?.mayMiss)
+        assertEquals(false, after.last().later?.mayMiss)
+    }
+
+    @Test
+    fun aKeptPlaceIsNotFoundInACardThatMoved() {
+        val rows = chat(ask(1), suggested(2, "a"), step(3), say(5), ask(6))
+        assertEquals(rows.indexOfFirst { it.key == "i2" }, rows.indexOf("i2", 2))
+        assertTrue(rows[rows.indexOf("missing", 5)].key != "i2")
+    }
+
+    @Test
+    fun timesAndTheNewLineFollowTheWordsWhenACardMoves() {
+        val page = view(seen = 1, older = false)
+        val moved =
+            chat(ask(1), suggested(2, "cart"), say(3, time = start + 61 * MINUTE), view = page)
+        assertEquals(
+            listOf("TIME time-i1", "ITEM i1", "TIME time-i3", "NEW new", "ITEM i3", "SUGGESTED i2"),
+            moved.shown(),
+        )
+        val fresh = chat(ask(1), say(2), suggested(3, "cart"), view = page.copy(seen = 2))
+        assertEquals(listOf("ITEM i2", "NEW new", "SUGGESTED i3"), fresh.shown().takeLast(3))
+        assertEquals("i2", fresh[fresh.indexOf("missing", 3)].key)
+        val old = at("2026-03-09T10:00:00")
+        val folded =
+            chat(
+                ask(1, old),
+                say(2, time = old),
+                line(3, SUGGESTED_ACT, "cart", time = old),
+                ask(4),
+                say(5),
+                view = page.copy(seen = 2, showsEarlier = false),
+            )
+        assertEquals(
+            listOf("NEW new", "EARLIER earlier", "TIME time-i4", "ITEM i4", "ITEM i5"),
+            folded.shown(),
+        )
+    }
+
+    @Test
+    fun aCardDoesNotCrossAGapAndHasItsRowsAgainAfterGoingBack() {
+        val old = suggested(1, "pay", "mail")
+        val latest = suggested(4, "pay")
+        val gap = chat(old, say(3), latest, view = view(boundary = 3))
+        assertEquals(listOf("SUGGESTED i1", "ITEM i3", "SUGGESTED i4"), gap.shown())
+        assertEquals(listOf(setOf("pay") to true, emptySet<String>() to false), later(gap))
+        val whole = chat(old, say(2), say(3), latest)
+        assertEquals(setOf("pay"), later(whole).first().first)
+        val back = chat(old, say(2))
+        assertEquals(listOf("ITEM i2", "SUGGESTED i1"), back.shown())
+        assertEquals(listOf(emptySet<String>() to false), later(back))
+    }
+
+    @Test
+    fun theLineForAStartFromACardComesAfterTheCard() {
+        val rows = chat(ask(1), say(2), suggested(3, "a"), started(4, "a"))
+        assertEquals(listOf("ITEM i1", "ITEM i2", "SUGGESTED i3", "ITEM i4"), rows.shown())
+    }
+
     @Test
     fun theKeysStayWhileASentenceGrows() {
         fun rows(text: String) =
@@ -328,8 +445,8 @@ class ThreadPlacesTest {
         today: LocalDate = this.today,
     ) = ChatView(today, zone, opened, showsEarlier, seen, older, boundary)
 
-    private fun chat(vararg items: TimelineItem, view: ChatView = view()) =
-        conversationRows(items.toList()).asChat(view, emptySet())
+    private fun chat(vararg items: TimelineItem, view: ChatView = view(), newer: Boolean = false) =
+        conversationRows(items.toList()).asChat(view, emptySet(), newer)
 
     private fun List<ConversationRow>.shown() = map { "${it.part} ${it.key}" }
 

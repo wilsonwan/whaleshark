@@ -81,6 +81,7 @@ import io.github.wilsonwan.whaleshark.protocol.ListedComputer
 import io.github.wilsonwan.whaleshark.protocol.MANUAL_WAKE
 import io.github.wilsonwan.whaleshark.protocol.MAX_WAITING_CALLS
 import io.github.wilsonwan.whaleshark.protocol.MCP_APPS
+import io.github.wilsonwan.whaleshark.protocol.MCP_COMMAND_STARTUP
 import io.github.wilsonwan.whaleshark.protocol.MCP_EDITS
 import io.github.wilsonwan.whaleshark.protocol.MEDIA
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
@@ -133,6 +134,7 @@ import io.github.wilsonwan.whaleshark.protocol.SAY_INSTEAD
 import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
 import io.github.wilsonwan.whaleshark.protocol.SCHEDULE_DELIVERY
 import io.github.wilsonwan.whaleshark.protocol.SESSIONS_GO_ON
+import io.github.wilsonwan.whaleshark.protocol.SESSION_FOLDER_RECOVERY
 import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_MOVE
 import io.github.wilsonwan.whaleshark.protocol.SESSION_MOVE_HISTORY
@@ -194,7 +196,7 @@ internal sealed interface SessionEnd {
 
     data class OtherServer(override val message: String) : SessionEnd
 
-    data class Ended(override val message: String) : SessionEnd
+    data class Ended(override val message: String, val pairingEnded: Boolean = false) : SessionEnd
 }
 
 private fun Duration.seconds() =
@@ -215,6 +217,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         "favorites",
         GROWN_ITEMS,
         Phones.FEATURE,
+        Phones.SIGN_OUT,
         Phones.NAMES,
         Computers.FEATURE,
         "project-icons",
@@ -242,6 +245,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         MISSION_EDITS,
         MISSION_THREADS,
         MISSION_USAGE,
+        io.github.wilsonwan.whaleshark.protocol.MISSION_MOVES,
         MISSION_THREAD_EDITS,
         MISSION_RULE_CHANGES,
         MISSION_THREAD_ITEMS,
@@ -253,6 +257,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         MISSION_NAMES,
         MISSION_FOLDER_ASKS,
         MCP_EDITS,
+        MCP_COMMAND_STARTUP,
         START_ANEW,
         COMPUTER_USE,
         AGENT_UPDATES,
@@ -323,6 +328,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         SHARED_PROJECTS,
         PROJECT_PLACES,
         PROJECT_RELOCATION,
+        SESSION_FOLDER_RECOVERY,
         PROJECT_CHOICES,
         PROJECT_REMOVAL_COUNT,
         FOLDER_COMMANDS,
@@ -585,6 +591,7 @@ internal class ProtocolSession(
                 )
             is ConnectionEnd.Bye ->
                 ended(end.message.ifBlank { "The server on ${name()} ended the connection." })
+                    .copy(pairingEnded = end.reason == Phones.PAIRING_ENDED)
             is ConnectionEnd.ProtocolError ->
                 ended("This app could not read the server on ${name()}: ${end.problem}.")
             ConnectionEnd.NoPreamble ->

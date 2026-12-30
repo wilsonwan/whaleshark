@@ -25,19 +25,21 @@ const endings: Record<Exclude<Ending, "connected" | "problems" | "not-same">, st
 /** Connects to computers of the list, and asks for access where this device has none. */
 export function ConnectDialog({
   computers,
+  savedMachine,
   onPassword,
   onClose,
 }: {
   computers: readonly ListedComputer[];
+  savedMachine?: string;
   /** The person wants to sign in by hand to the one computer. */
   onPassword?: ((computer: ListedComputer) => void) | undefined;
   onClose: () => void;
 }) {
   const others = useOtherComputers();
   const [connecting, setConnecting] = useState<Connecting>();
-  const [attempt, setAttempt] = useState({ computers });
+  const [attempt, setAttempt] = useState({ computers, savedMachine });
   useEffect(() => {
-    const made = others?.connect(attempt.computers);
+    const made = others?.connect(attempt.computers, attempt.savedMachine);
     setConnecting(made);
     const close = () => made?.close();
     window.addEventListener("pagehide", close);
@@ -53,7 +55,7 @@ export function ConnectDialog({
       computers={attempt.computers}
       onAgain={(left) => {
         setConnecting(undefined);
-        setAttempt({ computers: left });
+        setAttempt({ ...attempt, computers: left });
       }}
       onPassword={onPassword}
       onClose={onClose}

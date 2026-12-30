@@ -66,6 +66,7 @@ sealed interface EntityData {
         val commands: List<FolderCommand>? = null,
         val gitText: ProjectGitText? = null,
         val archived: Boolean = false,
+        val folderMissing: Boolean? = null,
     ) : EntityData {
         override val kind: String
             get() = "project"
@@ -258,7 +259,7 @@ sealed interface EntityData {
         val session: String?,
         val done: Long,
         val total: Long,
-        /** How many asks of the coordinator and requests of its sessions wait for the person. */
+        /** The waiting count excludes open asks about deleted conversations. */
         val needsYou: Long,
         val newDecisions: Long,
         val createdAt: Long,
@@ -284,6 +285,13 @@ sealed interface EntityData {
         val newsWaiting: Long = 0,
         /** Null from a server without [MISSION_LIBRARY]. */
         val library: MissionLibraryState? = null,
+        /**
+         * When the coordinator last gave a sign, while the server takes it for silent. Null in
+         * every other case, also from an older server. A change of it leaves [updatedAt] as it is.
+         */
+        val silentSince: Long? = null,
+        /** Whether [Missions.get] has open asks. Older servers leave this out. */
+        val hasAsks: Boolean = false,
     ) : EntityData {
         override val kind: String
             get() = "mission"
@@ -563,6 +571,7 @@ internal fun readProject(data: Fields) =
         address = data.optional("address") { value, path -> readText(value, path, MAX_ADDRESS) },
         withoutFolder = data.optional("withoutFolder", ::readBoolean) == true,
         archived = data.optional("archived", ::readBoolean) == true,
+        folderMissing = data.optional("folderMissing", ::readBoolean),
         apart = data.optional("apart", ::readBoolean) == true,
         commands =
             data.optional("commands") { _, _ ->

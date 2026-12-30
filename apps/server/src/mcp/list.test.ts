@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -46,13 +48,17 @@ test("off wins, then on, then the machine default for all 18 combinations", () =
   }
 });
 
-test("50 names and 1,000 switches allow changes at capacity and release space on removal", () => {
+test("50 names and 1,000 switches allow changes at capacity and release space on removal", ({
+  onTestFinished,
+}) => {
+  const dataDir = mkdtempSync(join(tmpdir(), "mcp-"));
+  onTestFinished(() => rmSync(dataDir, { recursive: true, force: true }));
   const db = memoryDatabase();
   const directory = new Directory();
   const list = new McpList({
     directory,
     db,
-    dataDir: join(tmpdir(), "unused"),
+    dataDir,
     uid: process.getuid!(),
   });
   const first = list.add(definition);
@@ -84,6 +90,107 @@ test("50 names and 1,000 switches allow changes at capacity and release space on
   expect(directory.get("mcp", "machine")!.data.switches).toEqual([]);
   expect(list.add(definition).id).not.toBe(first.id);
   db.close();
+});
+
+test("a command keeps its startup setting and credentials through older edits and a reload", () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "mcp-"));
+  const db = memoryDatabase();
+  try {
+    const directory = new Directory();
+    const parts = { db, dataDir, directory, uid: process.getuid!() };
+    const list = new McpList(parts);
+    const command = {
+      kind: "command" as const,
+      command: "watch",
+      args: [],
+      secretEnv: ["TOKEN"],
+      env: {},
+    };
+    const { id } = list.add({ ...definition, transport: command });
+    const value = randomUUID();
+    list.setSecret({ id, kind: "env", name: "TOKEN", value });
+    const on = { ...command, startWithSession: true };
+    const off = { ...command, startWithSession: false };
+    list.update({ id, transport: on, ifUnchanged: { transport: off } });
+    const older = { ...command, args: ["files"] };
+    list.update({ id, transport: older, ifUnchanged: { transport: command } });
+    const saved = { ...older, startWithSession: true };
+    expect(list.transport(id)).toEqual(saved);
+    const again = new McpList(parts);
+    expect(again.transport(id)).toEqual(saved);
+    expect(directory.get("mcp", "machine")!.data.servers[0]).toMatchObject({
+      enabled: false,
+      status: "ok",
+      transport: { startWithSession: true, secretEnv: [{ name: "TOKEN", set: true }] },
+    });
+    expect(() => again.update({ id, transport: off, ifUnchanged: { transport: older } })).toThrow(
+      expect.objectContaining({ code: "changed" }),
+    );
+    again.update({ id, transport: off, ifUnchanged: { transport: saved } });
+    expect(again.transport(id)).toEqual(off);
+    expect(again.values(id)).toEqual({ TOKEN: value });
+    expect(() => again.update({ id, transport: on, ifUnchanged: { transport: saved } })).toThrow(
+      expect.objectContaining({ code: "changed" }),
+    );
+  } finally {
+    db.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("removing a command leaves its choices and private key recoverable outside the active list", () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "mcp-"));
+  const db = memoryDatabase();
+  try {
+    const directory = new Directory();
+    const parts = { db, dataDir, directory, uid: process.getuid!() };
+    const list = new McpList(parts);
+    const transport = {
+      kind: "command" as const,
+      command: "watch",
+      args: [],
+      secretEnv: ["TOKEN"],
+      env: {},
+      startWithSession: true,
+    };
+    const { id } = list.add({ ...definition, transport });
+    const value = randomUUID();
+    list.setSecret({ id, kind: "env", name: "TOKEN", value });
+    const choice = { server: id, scope: "project" as const, id: "folder", on: true };
+    list.setSwitch(choice);
+    const previous = process.umask(0o777);
+    try {
+      list.remove(id);
+    } finally {
+      process.umask(previous);
+    }
+    const again = new McpList(parts);
+    again.prune();
+    expect(again.enabled("folder", "fake")).toEqual([]);
+    expect(again.allSecrets()).toEqual([]);
+    expect(directory.get("mcp", "machine")!.data).toEqual({ servers: [], switches: [] });
+    expect(existsSync(join(dataDir, "mcp", "secrets", id))).toBe(false);
+    const root = join(dataDir, "mcp", "removed");
+    const path = join(root, readdirSync(root)[0]!);
+    const file = join(path, "server.json");
+    const key = join(path, "secrets", "env-TOKEN");
+    expect(lstatSync(path).mode & 0o777).toBe(0o700);
+    expect(lstatSync(file).mode & 0o777).toBe(0o600);
+    expect(lstatSync(key).mode & 0o777).toBe(0o600);
+    expect(readFileSync(key, "utf8")).toBe(value);
+    const saved = readFileSync(file, "utf8");
+    expect(saved.includes(value)).toBe(false);
+    expect(JSON.parse(saved)).toMatchObject({
+      server: { ...definition, id, transport },
+      switches: [choice],
+    });
+    const replacement = again.add({ ...definition, transport });
+    expect(replacement.status).toBe("needs-secret");
+    expect(again.enabled("folder", "fake")).toEqual([]);
+  } finally {
+    db.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
 });
 
 test("the stored JSON can reach 64 KiB exactly, counting UTF-8 bytes and escapes", () => {
@@ -163,6 +270,7 @@ test.each(["UPDATE", "DELETE"])(
           : list.update({ id, transport: definition.transport }),
       ).toThrow(/FOREIGN KEY/);
       expect(existsSync(join(dataDir, "mcp", "secrets", id, "env-TOKEN"))).toBe(true);
+      if (statement === "DELETE") expect(readdirSync(join(dataDir, "mcp", "removed"))).toEqual([]);
       expect(db.prepare("SELECT id FROM mcp_servers").get()?.id).toBe(id);
     } finally {
       db.close();

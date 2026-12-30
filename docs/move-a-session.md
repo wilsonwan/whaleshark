@@ -1,5 +1,7 @@
 # Move a session to another computer
 
+To keep a session on the same computer and make it a thread, [move it into a project](projects.md#move-a-session-into-a-project).
+
 You started on your laptop and want to go on at your desk. You can take the conversation and your
 code with you, even the changes you have not committed.
 

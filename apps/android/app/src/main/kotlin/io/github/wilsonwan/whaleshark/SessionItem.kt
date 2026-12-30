@@ -176,7 +176,7 @@ internal fun rowMenu(
     if (
         source == null ||
             source.sessions !== active.machine ||
-            source.connected !== active.connection ||
+            (source.connected !== active.connection && active.step != MenuStep.PROJECT) ||
             directory?.cursor?.epoch != active.epoch ||
             row == null ||
             section == null ||
@@ -301,7 +301,9 @@ internal fun SessionItem(
                     ?: machine?.moving?.failure(row.id)?.let {
                         if (it.replyLost) "Not sure it arrived" else "Move failed"
                     }
+            val missing = machine?.recoveryFor(row.id)?.missing == true
             val label = buildString {
+                if (missing) append("Folder missing, ")
                 if (move != null) append("$move, ")
                 if (wakeDescription != null) append("$wakeDescription, ")
                 if (draft) append("Draft, ")
@@ -352,6 +354,12 @@ internal fun SessionItem(
                 leading?.invoke()
                 Column(Modifier.weight(1f)) {
                     if (move != null) Text(move, style = MaterialTheme.typography.bodyMedium)
+                    if (missing)
+                        Text(
+                            "Folder missing",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
                     Headline(row, wake ?: ago(found?.time ?: row.at, now), stale, watched, number)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Sentence(

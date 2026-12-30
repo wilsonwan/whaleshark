@@ -241,6 +241,34 @@ test("a thread that is not done stays, also when its session is archived, and so
   expect(oldIds(h)).toEqual([first.id]);
 });
 
+test.each(["working", "checking"])(
+  "a %s thread makes room after its conversation is deleted and keeps its history",
+  async (state) => {
+    const h = setup();
+    const { id, chief, first } = await full(h, {}, "next");
+    await change(h, id, first.id, { resolved: false });
+    const note = "The prices are ready";
+    await h.result("mission_part", { parts: [{ part: first.id, state, note }] }, chief);
+    await h.ask("sessions.archive", { session: first.session, archived: true });
+    h.sessions.deleteArchived(first.session);
+    await settle();
+    expect((await planOf(h, id))[0]).toMatchObject({ id: first.id, state, session: null });
+    const read = async () => (await allThreads(h, id)).flat().find((one) => one.id === first.id);
+    const before = await read();
+    expect(before).toMatchObject({
+      state: "resolved",
+      session: null,
+      about: note,
+      resolvedBy: null,
+    });
+    await addParts(h, chief, "New");
+    expect(oldIds(h)).toEqual([first.id]);
+    expect(await idsOf(h, id)).toHaveLength(fullPlan);
+    expect(await read()).toEqual(before);
+    expect(await progress(h, id)).toEqual({ done: 1, total: fullPlan + 1 });
+  },
+);
+
 test("a resolved thread in which something runs again stays", async () => {
   const h = setup();
   const { id, chief, first } = await full(h, {}, "next");

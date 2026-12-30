@@ -7,6 +7,7 @@ import {
 } from "@whaleshark/protocol";
 import { ChevronRight, LoaderCircle } from "lucide-react";
 import {
+  Activity,
   useEffect,
   useEffectEvent,
   useId,
@@ -23,6 +24,7 @@ import { inSentence, useMachineName } from "../machines";
 import { useAgentName, useModelName } from "../new-session";
 import { isPermissionMode, modeItems, type PermissionMode } from "../permissions";
 import { FieldError, Line } from "../schedules";
+import { useIsSending } from "../session-move";
 import { SourceProvider, splitId, useSource, useSourceState } from "../sessions";
 import { focusAfterNewProject } from "../shell";
 import { Button } from "../ui/Button";
@@ -31,9 +33,10 @@ import { Dialog } from "../ui/Dialog";
 import { Select } from "../ui/Select";
 import { useCall } from "./act";
 import { coordinatorOf, whenListed } from "./acts";
-import { AddContext, noContext, type Context } from "./AddContext";
+import { AddContext, filesTooOld, noContext, type Context } from "./AddContext";
 import { agentIn, AgentLine, coordinatorProblem, unable, useStartingAgent } from "./AgentLine";
 import { DiscardQuestion } from "./DiscardQuestion";
+import { filesOf, FormFiles, useFormFiles } from "./form-files";
 import {
   check,
   focusProblem,
@@ -44,6 +47,9 @@ import {
   type Problems,
 } from "./Fields";
 import type { Look } from "./IconPicker";
+import { adderOf } from "./library-add";
+import { movableSessions } from "./move-in/movable";
+import { moverOf } from "./move-in/mover";
 import { Failure } from "./rows";
 import { WorkFields, type Work } from "./WorkFields";
 
@@ -87,7 +93,7 @@ const holdsSomething = (
   title !== "" ||
   goal !== "" ||
   !!(look?.icon || look?.color) ||
-  context.folders.length + context.clones.length > 0 ||
+  context.folders.length + context.clones.length + context.sessions.length > 0 ||
   !isSame(coordinator, starting) ||
   !isSame(work.worker, starting) ||
   work.maxSessions !== defaultMissionSessions ||
@@ -96,11 +102,13 @@ const holdsSomething = (
 
 export function NewMission({
   machine,
+  isHidden,
   onComputer,
   machines,
   onClose,
 }: {
   machine: string;
+  isHidden: boolean;
   onComputer: (machine: string) => void;
   /** The computers that can have a project. */
   machines: readonly string[];
@@ -108,10 +116,12 @@ export function NewMission({
 }) {
   const source = useSource();
   const [draft, setDraft] = useState(emptyDraft);
+  const [files] = useState(() => new FormFiles());
+  useEffect(() => files.stop, [files]);
   const known = useSourceState()?.machines ?? [];
   const computers = machines.includes(machine) ? machines : [machine, ...machines];
   const scope = source.forMachine?.(machine) ?? source;
-  return (
+  const dialog = (
     <SourceProvider source={scope}>
       <NewMissionDialog
         key={machine}
@@ -126,10 +136,12 @@ export function NewMission({
         }
         draft={draft}
         setDraft={setDraft}
+        files={files}
         onComputer={(id) => {
+          files.setAwaited(false);
           setDraft((before) => ({
             ...before,
-            context: { ...before.context, folders: [], clones: [] },
+            context: { ...before.context, folders: [], clones: [], sessions: [] },
             tookOut: false,
             coordinator: null,
             work: { ...before.work, worker: null },
@@ -141,6 +153,7 @@ export function NewMission({
       />
     </SourceProvider>
   );
+  return <Activity mode={isHidden ? "hidden" : "visible"}>{dialog}</Activity>;
 }
 
 /** The model of the coordinator, or its agent when that chooses the model. */
@@ -154,6 +167,7 @@ function LeaderName({ leader }: { leader: MissionAgent }) {
 function NewMissionDialog({
   draft,
   setDraft,
+  files,
   machine,
   computers,
   onComputer,
@@ -162,6 +176,7 @@ function NewMissionDialog({
   machine: string;
   draft: Draft;
   setDraft: (change: SetStateAction<Draft>) => void;
+  files: FormFiles;
   computers: { value: string; label: string }[];
   onComputer: (machine: string) => void;
   onClose: () => void;
@@ -187,9 +202,15 @@ function NewMissionDialog({
   const lastField = useRef<HTMLElement>(null);
   const store = source.missions;
   const snapshot = store?.snapshot();
+  const takesFiles = snapshot?.hasLibrary ?? false;
+  const { rows, isReading, isAwaited } = useFormFiles(files);
   const isAway = snapshot?.connection === undefined;
   const isShort = snapshot?.takesOnlyNames ?? true;
   const hasLooks = snapshot?.hasLooks ?? false;
+  const isSending = useIsSending();
+  const movable = snapshot?.movesSessions
+    ? movableSessions(state?.sessions, machine, isSending)
+    : [];
   const { failure, call } = useCall(store);
 
   const { title, goal, context, work, mode, rules } = draft;
@@ -227,7 +248,8 @@ function NewMissionDialog({
   }
 
   async function create() {
-    if (isCreating.current) return;
+    if (isCreating.current || isAsking) return;
+    if (rows.length > 0 && !takesFiles) return show({ files: filesTooOld });
     const found: Problems = {
       ...check({ title, goal, folders }, { goal: !isShort, folder: !isShort }),
       ...(context.clones.length > 0 && {
@@ -237,6 +259,7 @@ function NewMissionDialog({
     };
     if (Object.keys(found).length) return show(found);
     if (isAway) return setRefused(true);
+    if (isReading) return files.setAwaited(true);
     if (from.list.status === "loading") return setDoing("waits");
     const lacking = agentProblems();
     if (Object.keys(lacking).length || !leads || !works) {
@@ -245,6 +268,7 @@ function NewMissionDialog({
     }
     isCreating.current = true;
     setDoing("creates");
+    const chosen = filesOf(rows);
     const made = await call("missions.create", {
       title: title.trim(),
       icon: look.icon,
@@ -258,6 +282,7 @@ function NewMissionDialog({
       maxSessions: work.maxSessions,
       rules,
       ...(mode && { mode }),
+      ...(chosen.length && { files: chosen.length }),
     });
     if (!made) {
       isCreating.current = false;
@@ -266,6 +291,12 @@ function NewMissionDialog({
       return;
     }
     const { id, session } = made.mission;
+    if (chosen.length)
+      adderOf(store!, id).add({
+        source,
+        folder: "",
+        chosen: () => ({ files: chosen, leftOut: 0, folders: new Map(), notAdded: [] }),
+      });
     await whenListed(
       source,
       () =>
@@ -276,13 +307,17 @@ function NewMissionDialog({
     onClose();
     showView({ kind: "mission", machine, id });
     if (session) focusComposer(source.forMachine ? `${machine}/${session}` : session, "end");
+    if (store) moverOf(store, id).move(context.sessions);
   }
 
   const goOn = useEffectEvent(() => void create());
-  const canGoOn = doing === "waits" && from.list.status !== "loading";
+  const canGoOn = isAwaited ? !isReading : doing === "waits" && from.list.status !== "loading";
   useEffect(() => {
-    if (canGoOn) goOn();
-  }, [canGoOn]);
+    if (!canGoOn) return;
+    setDoing(undefined);
+    files.setAwaited(false);
+    goOn();
+  }, [canGoOn, files]);
 
   function onKeyDown(event: KeyboardEvent<HTMLFieldSetElement>) {
     if (event.key !== "Enter" || event.nativeEvent.isComposing || event.altKey) return;
@@ -296,9 +331,13 @@ function NewMissionDialog({
 
   function leave() {
     if (isCreating.current) return;
-    if (holdsSomething(draft, from.starting)) setAsking(true);
+    if (isAwaited) files.setAwaited(false);
+    setDoing(undefined);
+    if (rows.length > 0 || isReading || holdsSomething(draft, from.starting)) setAsking(true);
     else onClose();
   }
+
+  const isBusy = doing !== undefined || isAwaited;
 
   return (
     <Dialog
@@ -314,11 +353,11 @@ function NewMissionDialog({
           </Button>
           <Button
             variant="primary"
-            aria-disabled={doing ? true : undefined}
-            icon={doing && <LoaderCircle aria-hidden className="motion-safe:animate-spin" />}
+            aria-disabled={isBusy || undefined}
+            icon={isBusy && <LoaderCircle aria-hidden className="motion-safe:animate-spin" />}
             onClick={() => void create()}
           >
-            {doing ? "Creating…" : "Create project"}
+            {isBusy ? "Creating…" : "Create project"}
           </Button>
         </>
       }
@@ -362,9 +401,14 @@ function NewMissionDialog({
           value={{ ...context, folders }}
           filledIn={context.folders.length ? undefined : only[0]}
           projects={projects}
+          movable={movable}
           error={problems.folders}
           cloneError={problems.clones}
           isOptional={isShort}
+          files={files}
+          takesFiles={takesFiles}
+          isBusy={isBusy || isAsking}
+          onDropped={() => titleField.current?.focus()}
           onChange={(next) => {
             setDraft((before) => {
               const { folders: own } = before.context;

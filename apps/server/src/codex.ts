@@ -47,7 +47,13 @@ import {
   readExitCode,
 } from "./agent-versions.ts";
 import { CodexBackground } from "./codex-background.ts";
-import { codexInput, readSkills, skillWords, UnavailableSkillError } from "./codex-input.ts";
+import {
+  codexInput,
+  readSkills,
+  sessionInstructions,
+  skillWords,
+  UnavailableSkillError,
+} from "./codex-input.ts";
 import {
   configuredModels,
   initialise,
@@ -62,7 +68,8 @@ import { codexAccount, CodexLimits } from "./codex-limits.ts";
 import { codexWriter } from "./codex-title.ts";
 import { CodexSteers } from "./codex-steers.ts";
 import { CodexSuggestions } from "./codex-suggestions.ts";
-import { codexAuthor, CodexMapping } from "./codex-mapping.ts";
+import { CodexMapping } from "./codex-mapping.ts";
+import { codexAuthor } from "./codex-marks.ts";
 import {
   CodexAnswerError,
   CodexEndedError,
@@ -274,6 +281,7 @@ interface Turn {
   steers?: CodexSteers;
   model?: CodexModel;
   starting?: Promise<void>;
+  onStarted?: () => void;
   compact?: { timer?: unknown; candidate?: string };
   id: string | undefined;
   interrupt: "none" | "asked" | "sent";
@@ -500,6 +508,13 @@ class CodexSession implements AdapterSession {
       },
     });
     this.#start(turn, text.slice(messageStart), attachments);
+  }
+
+  whenTurnStarts(started: () => void): void {
+    const turn = this.#turn;
+    if (!turn) return;
+    if (turn.id !== undefined) started();
+    else turn.onStarted = started;
   }
 
   steer(
@@ -832,6 +847,7 @@ class CodexSession implements AdapterSession {
 
   #started(turn: Turn, id: string): void {
     turn.id = structuredClone(id);
+    turn.onStarted?.();
     this.#mapping.turnStarted(turn.id);
     if (this.#turn !== turn) return;
     this.#sendInterrupt(turn);
@@ -1022,6 +1038,7 @@ class CodexSession implements AdapterSession {
     );
     const config = await readConfig(this.#rpc, this.#open.folder);
     this.#models = configuredModels(models, config);
+    const developerInstructions = sessionInstructions(config);
     const model =
       this.#choice.model ?? (source === undefined ? undefined : await this.#resolveDefault());
     const access = threadAccess(this.#access);
@@ -1031,6 +1048,7 @@ class CodexSession implements AdapterSession {
         throw new CodexAnswerError("Fast mode is unavailable for this model");
       const settings = {
         ...access,
+        developerInstructions,
         ...(model && { model }),
         ...(serviceTier && { serviceTier }),
         config,

@@ -8,7 +8,7 @@ import {
 } from "@whaleshark/protocol";
 import { z } from "zod";
 import { MethodError } from "../method-error.ts";
-import { browserAct } from "./browser-act.ts";
+import { browserAct, browserOpen } from "./browser-act.ts";
 import { browserRead } from "./browser-read.ts";
 import { askForSecret } from "./ask-for-secret.ts";
 import { checkPage } from "./check-page.ts";
@@ -117,6 +117,7 @@ export function firstTools(
     checkPage,
     showProof,
     readPage,
+    browserOpen,
     browserRead,
     browserAct,
     ...terminalTools,

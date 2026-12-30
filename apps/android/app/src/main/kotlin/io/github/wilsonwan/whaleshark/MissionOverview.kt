@@ -114,6 +114,7 @@ internal class MissionView(
     /** The sessions of each thread that are not archived. */
     val members: Map<String, List<EntityData.Session>>,
     val files: LibraryHost? = null,
+    val suggestions: ChatSuggestions? = null,
 ) {
     val id
         get() = desk.id
@@ -134,6 +135,11 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
     val sessions = source.sessions
     val desk = sessions?.missions?.desk(id)
     val detail = desk?.detail
+    if (sessions != null) ReturnToTask(sessions, overviewPlace(id))
+    val suggestions = sessions?.let {
+        rememberSuggestions(it, id, overviewPlace(id), doors.session)
+    }
+    if (suggestions != null) SuggestionReader(suggestions)
     val now = clock(60_000)
     var chosen by
         rememberSaveable(stateSaver = nameSaver(MissionTab.THREADS)) {
@@ -141,6 +147,7 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
         }
     val wanted = desk?.wantedTab ?: chosen
     var choosing by rememberSaveable { mutableStateOf(false) }
+    var showsUsage by rememberSaveable { mutableStateOf(false) }
     val files = rememberLibraryTab(source, id, row, doors, now)
     val tab = if (files == null && wanted == MissionTab.FILES) MissionTab.THREADS else wanted
     val inFiles = tab == MissionTab.FILES
@@ -170,7 +177,14 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
         menu =
             if (row == null || desk == null || own == null) emptyList()
             else
-                missionMenu(row, desk, source.connected != null && !desk.busy, doors, own) {
+                missionMenu(
+                    row,
+                    desk,
+                    source.connected != null && !desk.busy,
+                    doors,
+                    own,
+                    { showsUsage = true },
+                ) {
                     choosing = true
                 },
         actions =
@@ -187,7 +201,10 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
             return@Page
         }
         val menu = rememberThreadMenu()
-        val rows = rememberThreadRowActs(sessions, id, threads.list, menu, doors.session)
+        val rows =
+            rememberThreadRowActs(sessions, id, threads.list, menu, doors.session) {
+                suggestions?.read(it)
+            }
         val members = remember(source.directory, id) { source.directory.threadMembers(id) }
         val view =
             MissionView(
@@ -202,6 +219,7 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
                 rows,
                 members,
                 files?.host,
+                suggestions,
             )
         val archived = row.archivedAt != null
         val ownList = if (inFiles) files?.trail?.list else threads.list
@@ -218,11 +236,13 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
                 .mapTo(HashSet()) { it.group }
         val shown = remember(found, open) { found.shown(open) }
         if (tab == MissionTab.THREADS) KeepPlace(threads, shown)
+        RestartNote(sessions.missions.changes.restarts, id)
         val scheduled = if (tab == MissionTab.SCHEDULED) rememberScheduled(view, list) else null
         val acts = sessions.missions.threads
         ThreadFailure(acts)
         LearnsTitleApi(sessions, source.connected) { acts.apiReady = it }
         ThreadMenu(sessions, id, menu, marksRead = true, doors.session)
+        if (suggestions != null && suggestions.reading == null) SuggestionOutcome(suggestions)
         LazyColumn(
             Modifier.weight(1f)
                 .fillMaxWidth()
@@ -267,6 +287,8 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
         if (inFiles && files != null) LibraryPlus(files, doors.change)
     }
     if (files != null) LibrarySheets(files.host)
+    if (showsUsage && row != null && sessions != null)
+        MissionUsageSheet(sessions, id, { showsUsage = false }, doors.session)
     if (choosing && row != null && desk != null)
         NoticesSheet(
             row.notify,
@@ -311,10 +333,12 @@ private fun missionMenu(
     able: Boolean,
     doors: MissionDoors,
     own: OwnChoices,
+    usage: () -> Unit,
     notices: () -> Unit,
 ): List<MenuEntry> {
     val level = row.notify?.let { noticesEntry(it, able, "project-notices", notices) }
-    if (row.archivedAt != null) return listOfNotNull(level, own.archive)
+    val used = MenuEntry(USAGE_LABEL, LineIcons.chartColumn, tag = "project-usage", act = usage)
+    if (row.archivedAt != null) return listOfNotNull(level, used, own.restart, own.archive)
     return own.entries +
         listOfNotNull(
             MenuEntry(
@@ -325,6 +349,8 @@ private fun missionMenu(
                 act = doors.change ?: {},
             ),
             level,
+            used,
+            own.restart,
             own.archive,
         )
 }

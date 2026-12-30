@@ -40,6 +40,15 @@ describe("entities", () => {
     ).toEqual([{ kind: "machine", id: "m1", seq: 1, data: { name: "w" } }]);
   });
 
+  test("a project can report a missing or restored folder and older servers can omit the check", () => {
+    const project = { kind: "project", id: "p", seq: 1 };
+    const data = { name: "One", path: "/one" };
+    for (const check of [{}, { folderMissing: true }, { folderMissing: false }]) {
+      const entity = { ...project, data: { ...data, ...check } };
+      expect(entityListSchema.parse([entity])).toEqual([entity]);
+    }
+  });
+
   test("a server's id is a lowercase UUID, and may be absent", () => {
     const withId = (serverId: unknown) => machine({ data: { name: "w", serverId } });
     const valid = withId("11111111-1111-4111-8111-111111111111");
@@ -106,6 +115,15 @@ describe("a thread of a mission", () => {
     createdAt: 1,
   };
   const parse = (data: object) => entityKinds["mission-thread"].data.safeParse(data);
+
+  test("a deleted conversation can carry the cause outside the plan", () => {
+    const gone = { ...thread, state: "resolved", session: null, deletedWithFolder: true };
+    expect(parse(gone)).toEqual({ success: true, data: gone });
+    expect(parse({ ...gone, deletedWithFolder: "unknown" })).toEqual({
+      success: true,
+      data: { ...gone, deletedWithFolder: undefined },
+    });
+  });
 
   test("words from a later server are kept, and fields it does not know are dropped", () => {
     const later = { ...thread, state: "merging", origin: "guest", resolvedBy: "guest" };

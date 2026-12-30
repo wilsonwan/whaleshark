@@ -280,6 +280,43 @@ async function fixture(
   };
 }
 
+test("an agent opens the server port through this session even when the local port differs", async () => {
+  const f = await fixture(true, true, ["portForwardStreams", "portForwardFamily"]);
+  const url = "http://[::1]:5050/index?q=1#part";
+  const signal = new AbortController().signal;
+  const selected = f.forwards.selectAgent(target, 1, url, signal);
+  await tick();
+  expect((await f.list()).rows).toMatchObject([{ remote: 5050, family: 6, state: "starting" }]);
+  f.listeners[0]!.fail();
+  f.listeners[1]!.bound(6060);
+  const choice = await selected;
+  expect(choice?.url.href).toBe("http://127.0.0.1:6060/index?q=1#part");
+  expect(choice?.serverOrigin).toBe("http://[::1]:5050");
+  expect(choice?.current()).toBe(true);
+  const second = await f.forwards.selectAgent(target, 1, url, signal);
+  choice?.release?.();
+  expect(second?.current()).toBe(true);
+  second?.release?.();
+  expect(choice?.current()).toBe(false);
+  expect((await f.list()).rows).toEqual([]);
+});
+
+test("an agent leaves the person's existing forward intact and releases a cancelled bind", async () => {
+  const f = await fixture(false, true);
+  await f.request(create);
+  f.listeners[0]!.bound(4040);
+  const controller = new AbortController();
+  const choice = await f.forwards.selectAgent(target, 1, "http://localhost/", controller.signal);
+  expect(choice?.url.port).toBe("4040");
+  choice?.release?.();
+  expect((await f.list()).rows).toMatchObject([{ remote: 80 }]);
+  const pending = f.forwards.selectAgent(target, 1, "http://localhost:5555", controller.signal);
+  await tick();
+  controller.abort();
+  expect(await pending).toBeUndefined();
+  expect((await f.list()).rows).toMatchObject([{ remote: 80 }]);
+});
+
 test("only a current session can reserve a valid remote port and open the current bind", async () => {
   const f = await fixture(false, true);
   for (const remote of [0, -1, 0.5, 80.5, 65536, NaN, Infinity, "80", null])

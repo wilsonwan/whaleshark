@@ -57,7 +57,7 @@ internal class WaitingState(private val owner: ComposerState) {
     }
 
     fun send(connection: Connected, entry: QueueEntry) {
-        if (!has(connection, entry) || sends(entry)) return
+        if (owner.folderRecovery.blocked || !has(connection, entry) || sends(entry)) return
         sending += entry.id
         owner.failure = null
         machine.scope.launch {

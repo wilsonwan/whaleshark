@@ -188,6 +188,12 @@ export function MoveDialogs({ children, source }: { children: ReactNode; source:
   );
 }
 
+/** Whether the person has just sent a session to another computer, before its server says so. */
+export function useIsSending() {
+  const attempts = useContext(Moves)?.attempts;
+  return (id: string) => attempts?.get(id) === "";
+}
+
 export function MoveItem({
   session,
   invoker,

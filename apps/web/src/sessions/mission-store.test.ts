@@ -4,10 +4,12 @@ import {
   missionLibraryFeature,
   missionLooksFeature,
   missionMethods,
+  missionMovesFeature,
   missionNamesFeature,
   missionSchema,
   missionsFeature,
   missionSuggestionsFeature,
+  missionUsageFeature,
   supportedFeatures,
   type Entity,
 } from "@whaleshark/protocol";
@@ -15,7 +17,9 @@ import type { RequestOutcome } from "../desktop";
 import { flush, connectedState } from "../test/server";
 import { friends, missionId, ruleChangeId } from "../test/missions";
 import { createMissions, tooOld, type MissionDetail, type MissionMethod } from "./mission-store";
-import { mockMissions } from "./mock-missions";
+import { mockMissions, type SampleSessions } from "./mock-missions";
+
+type SampleSession = NonNullable<ReturnType<SampleSessions["find"]>>;
 
 const live = (connection: number, features: string[] = [missionsFeature]) =>
   ({
@@ -344,6 +348,7 @@ test.each([
   ["missions.pause", { id: missionId, paused: true }, "mission-pause"],
   ["missions.goOn", { id: missionId, sessions: ["s"] }, "mission-pause"],
   ["missions.tellNews", { id: missionId }, "mission-pause"],
+  ["missions.restartCoordinator", { id: missionId }, "mission-restart"],
   ["missions.update", { id: missionId, continueAfterLimit: false }, "mission-limits"],
   ["missions.update", { id: missionId, projectMessages: false }, "mission-messages"],
 ] as const)("%s is only sent to a server that announces it", async (method, params, feature) => {
@@ -411,6 +416,11 @@ test("a sample project says what its threads used, and the sums agree", async ()
           0,
         ),
       ).toBe(totals[field]);
+    for (const { models, ...figures } of [coordinator, ...threads])
+      for (const field of ["input", "output", "cacheRead", "cacheWrite"] as const)
+        expect(models.reduce((sum, { tokens }) => sum + Number(tokens![field]), 0)).toBe(
+          figures[field],
+        );
     return report;
   };
   const whole = await read();
@@ -575,6 +585,75 @@ test("the last word on suggestions stays while the computer is away", () => {
   expect(starts()).toBe(true);
   store.sync(live(2));
   expect(starts()).toBe(false);
+});
+
+test("sessions move in and out only where the server says so, which is known without it", async () => {
+  const { store, request, replies } = setup();
+  const into = { id: missionId, session: "mine" };
+  const out = { id: missionId, thread: "t".repeat(22) };
+  const known = () => {
+    const { movesSessions, hasUsage } = store.snapshot();
+    return [movesSessions, hasUsage];
+  };
+  store.sync(live(1));
+  expect(known()).toEqual([false, false]);
+  await expect(store.call("missions.addSession", into)).rejects.toThrow("too old");
+  await expect(store.call("missions.takeOut", out)).rejects.toThrow("too old");
+  expect(request).not.toHaveBeenCalled();
+  const features = [missionsFeature, missionMovesFeature, missionUsageFeature];
+  store.sync(live(2, features));
+  expect(known()).toEqual([true, true]);
+  const moving = store.call("missions.addSession", { ...into, lowerMode: true });
+  replies.shift()!({ outcome: "result", connection: 2, result: { thread: out.thread } } as never);
+  expect(await moving).toEqual({ thread: out.thread });
+  const leaving = store.call("missions.takeOut", out);
+  expect(request.mock.calls).toEqual([
+    ["missions.addSession", { ...into, lowerMode: true }],
+    ["missions.takeOut", out],
+  ]);
+  replies.shift()!({ outcome: "result", connection: 2, result: {} } as never);
+  expect(await leaving).toEqual({});
+  store.sync({ ...live(2, features), live: false });
+  expect(known()).toEqual([true, true]);
+  store.sync(live(3));
+  expect(known()).toEqual([false, false]);
+});
+
+test("a sample project takes a session in and lets it out again", async () => {
+  const { mission } = friends(1000);
+  const rows = new Map<string, SampleSession>([
+    ["chat", { title: "Chat", mode: "ask", mission: { id: missionId } }],
+    ["mine", { title: "Tidy the settings", mode: "auto" }],
+  ]);
+  const store = mockMissions([mission], undefined, undefined, undefined, {
+    find: (session) => rows.get(session),
+    change: (session, fields) => void rows.set(session, { ...rows.get(session)!, ...fields }),
+  });
+  const into = { id: missionId, session: "mine" };
+  await expect(store.call("missions.addSession", into)).rejects.toMatchObject({
+    code: "mode_too_high",
+  });
+  expect(rows.get("mine")).toEqual({ title: "Tidy the settings", mode: "auto" });
+  const { thread } = await store.call("missions.addSession", { ...into, lowerMode: true });
+  expect(rows.get("mine")).toMatchObject({ mode: "ask", mission: { id: missionId, part: thread } });
+  expect(store.snapshot().threads.get(thread)).toMatchObject({
+    title: "Tidy the settings",
+    origin: "moved",
+  });
+  expect(await store.call("missions.addSession", into)).toEqual({ thread });
+  const began = mission.parts![0]!.id;
+  await expect(
+    store.call("missions.takeOut", { id: missionId, thread: began }),
+  ).rejects.toMatchObject({ code: "not_allowed" });
+  await store.call("missions.takeOut", { id: missionId, thread });
+  expect(await store.call("missions.takeOut", { id: missionId, thread })).toEqual({});
+  expect(rows.get("mine")!.mode).toBe("ask");
+  expect(rows.get("mine")!.mission).toBeUndefined();
+  expect(store.snapshot().threads.has(thread)).toBe(false);
+  await store.call("missions.pause", { id: missionId, paused: true });
+  await expect(store.call("missions.addSession", into)).rejects.toMatchObject({
+    code: "project_paused",
+  });
 });
 
 test("the sample answers a name as a server does", async () => {

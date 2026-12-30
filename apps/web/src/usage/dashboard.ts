@@ -1,6 +1,5 @@
 import type { AgentLimits, LimitWindow, Limits } from "@whaleshark/protocol";
 import { interval, type Report } from "./report";
-export type Metric = "Cost" | "Tokens" | "Limits";
 export const providers = new Map(
   Object.entries({
     codex: "Codex",
@@ -14,14 +13,15 @@ export const providers = new Map(
 );
 /** The usual name of an agent. */
 export const agentName = (id: string) => providers.get(id) ?? id;
+const hour = 3_600_000;
 export function range(days: number, now = Date.now()) {
   const { since, until } = interval(days, now);
-  const first = days === 1 ? until - 86400000 : since;
+  const first = days === 1 ? until - 24 * hour : since;
   return {
     since: first,
     until,
     buckets: Array.from({ length: days === 1 ? 24 : days }, (_, i) => {
-      if (days === 1) return first + i * 3600000;
+      if (days === 1) return first + i * hour;
       const date = new Date(first);
       return date.setDate(date.getDate() + i);
     }),
@@ -31,6 +31,7 @@ export interface Reading {
   machine: string;
   name: string;
   entry: AgentLimits;
+  previous?: boolean;
 }
 export interface Plan {
   reading: Reading;
@@ -86,7 +87,7 @@ export function accounts(readings: Reading[], nameOf: (agent: string) => string 
     const names = prior?.names ?? [];
     if (!names.includes(name)) names.push(name);
     const at = entry.readAt ?? 0,
-      current = entry.state === "ok";
+      current = !reading.previous && entry.state === "ok";
     const rank = (value: Limits) => (value.credits || value.banked !== null ? 1 : 0);
     if (
       !prior ||
@@ -113,6 +114,58 @@ export function windowName(agent: string, w: LimitWindow) {
   if (!w.scope || period.includes(w.scope)) return period;
   return w.scope + " · " + period;
 }
+
+/** Returns the number of leading buckets to skip, or undefined if that could change the totals or rows. */
+export function reportOffset(report: Report, from: number[], dates: number[]) {
+  const offset = dates.length === 24 ? (dates[0]! - from[0]!) / hour : from.indexOf(dates[0]!);
+  if (offset === 0) return 0;
+  if (offset < 0 || offset >= dates.length || !report.trend?.length) return;
+  for (const { values } of report.trend) {
+    if (values.length !== from.length) return;
+    if (
+      values
+        .slice(0, Math.ceil(offset))
+        .some(([tokens, cost]) => Number(tokens) > 0 || Number(cost) > 0)
+    )
+      return;
+  }
+  return Math.round(offset);
+}
+
+interface DatedReport {
+  report?: Report;
+  dates?: number[];
+}
+
+export function chartData(parts: DatedReport[]) {
+  const dates = parts.reduce<number[]>(
+    (latest, part) =>
+      part.report && part.dates && (!latest.length || part.dates[0]! > latest[0]!)
+        ? part.dates
+        : latest,
+    [],
+  );
+  const expired = new Set<DatedReport>();
+  const reports = parts.flatMap((part): Report | Report[] => {
+    const { report, dates: from } = part;
+    if (!report || !from) return [];
+    const offset = reportOffset(report, from, dates);
+    if (offset === undefined) {
+      expired.add(part);
+      return [];
+    }
+    if (offset === 0) return report;
+    return {
+      ...report,
+      trend: report.trend?.map(({ agent, values }) => ({
+        agent,
+        values: values.map((_, i) => values[i + offset] ?? [0, 0]),
+      })),
+    };
+  });
+  return { reports, dates, expired };
+}
+
 export function trends(reports: Report[], size: number, tokens: boolean) {
   const values = new Map<string, number[]>();
   for (const report of reports)

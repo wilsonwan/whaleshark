@@ -409,6 +409,26 @@ describe("projects", () => {
     ]);
   });
 
+  test("a restored folder reaches listeners even when its path stays the same", async () => {
+    const { fake, source } = await connected();
+    fake.subscribed(1, {
+      epoch: "e1",
+      seq: 1,
+      reset: true,
+      entities: [projectEntity("p1", "One", 1, { folderMissing: true })],
+    });
+    await flush();
+    expect(source.getState()?.projects[0]?.folderMissing).toBe(true);
+    const listener = vi.fn();
+    source.subscribe(listener);
+    fake.changed(1, "e1", 1, 2, [projectEntity("p1", "One", 2, { folderMissing: false })]);
+    expect(listener).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projects: [expect.objectContaining({ id: "p1", folderMissing: false })],
+      }),
+    );
+  });
+
   test("a reset that leaves out a project removes it", async () => {
     const { fake, source } = await connected();
     fake.subscribed(1, {

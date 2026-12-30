@@ -189,6 +189,10 @@ object SessionMethods {
     val cancelClone = SessionMethod("clones.cancel") { Unit }
     val projectRepositories = SessionMethod("projects.repositories", ::readProjectRepositories)
     val projectPlaces = SessionMethod("projects.places", ::readProjectPlaces)
+    val continueWithoutFolder =
+        SessionMethod("sessions.continueWithoutFolder") {
+            it.text("project", Limits.MAX_ENTITY_ID_LENGTH)
+        }
     val projectMissing = SessionMethod("projects.missing") { it.boolean("missing") }
     val relocateProject =
         SessionMethod("projects.relocate") {
@@ -465,6 +469,8 @@ object SessionMethods {
                 Phones.arrived,
                 Phones.introduce,
                 Phones.subscribe,
+                Phones.remove,
+                Phones.signOutOthers,
                 notifications,
                 schedule,
                 createSchedule,
@@ -486,6 +492,7 @@ object SessionMethods {
                 projectRepositories,
                 projectPlaces,
                 projectToTrust,
+                continueWithoutFolder,
                 projectMissing,
                 relocateProject,
                 renameProject,

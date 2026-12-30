@@ -9,6 +9,7 @@ import { Menu, MenuItem } from "../ui/Menu";
 import { Checkbox } from "../ui/Checkbox";
 import { Dialog } from "../ui/Dialog";
 import { useChanges, current, markLost } from "./changes";
+import { withoutStartup } from "./definition";
 import { fitsReply, publicDefinition, problems, refusal, scanned, type Found } from "./preview";
 import { Review, Text } from "./Review";
 import { stale, uncertain, type Target } from "./source";
@@ -227,6 +228,7 @@ export function Transfers({
           if (hub) {
             const added = await hub.change(hub.hub.id, "hub.mcpAdd", {
               ...choice.value,
+              transport: withoutStartup(choice.value.transport),
               computers: null,
             });
             if ("message" in added) results.set(choice.id, added.message);

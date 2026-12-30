@@ -9,6 +9,8 @@ import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.ANSWER_ATTACHMENTS
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.ask as wish
+import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.part
+import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.thread
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -605,6 +607,46 @@ class MissionCardTest : MissionCardFixture() {
         pass(1000)
         rest()
         gone(askCard("page"))
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h1200dp")
+    fun aQuestionAboutADeletedConversationKeepsItsPlaceAndDraftAtZero() = runTest {
+        val at = now + 2100
+        val key = id("address")
+        val address = wish("address", "Which address?", part = "mail", at = at)
+        val later = KeptCard(key, null, at, thread = id("mail"), away = true)
+        cardStore.keep("m", "chat", listOf(later))
+        val fake = open(chat, threads = listOf(thread("mail", mail.second, "resolved")))
+        suspend fun show(vararg counted: JsonObject) {
+            val row =
+                fake.missions.add(
+                    "shop",
+                    "New shop",
+                    session = "chat",
+                    parts = listOf(part("mail", mail.second, "working")),
+                    asks = listOf(address, *counted),
+                    needsYou = counted.size,
+                )
+            fake.change(row.sessionData { put("hasAsks", true) })
+            rest()
+        }
+        show()
+        openChat()
+        rest()
+        val card = askCard("address")
+        press(card, "card-put-away")
+        rest()
+        show(wish("price", "Which price?", at = at + 1))
+        tag(askCard("price")).assertExists()
+        val field = inCard(card, "ask-words-$key")
+        field.performTextInput("The office")
+        show()
+        gone(askCard("price"))
+        field.assertTextContains("The office")
+        assertEquals("", app.drafts[DraftKey("m", "chat")].text)
+        press(card, "ask-send-$key")
+        assertEquals(JsonPrimitive("The office"), fake.said().single()["text"])
     }
 
     @Test

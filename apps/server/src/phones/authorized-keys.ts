@@ -44,6 +44,13 @@ export interface KeysChange {
   add?: string;
 }
 
+interface KeyLines {
+  own: OwnLine[];
+  hasElsewhere: (key: string) => boolean;
+}
+
+type Edit = KeysChange | ((lines: KeyLines) => Pick<KeysChange, "remove">);
+
 interface Held {
   fd: number;
   text: string;
@@ -68,13 +75,17 @@ export class AuthorizedKeys {
   }
 
   /** The lines this server wrote, and the keys on lines it did not write. */
-  read(): { own: OwnLine[]; hasElsewhere: (key: string) => boolean } {
+  read(): KeyLines {
     const held = this.#open();
     if (!held) return { own: [], hasElsewhere: () => false };
     closeSync(held.fd);
+    return this.#lines(held.text);
+  }
+
+  #lines(text: string): KeyLines {
     const own: OwnLine[] = [];
     const others: string[] = [];
-    for (const line of held.text.split("\n")) {
+    for (const line of text.split("\n")) {
       const parsed = parseOwnLine(line, this.#options.instance);
       if (parsed) own.push(parsed);
       else if (!line.trimStart().startsWith("#")) others.push(line);
@@ -82,8 +93,8 @@ export class AuthorizedKeys {
     return { own, hasElsewhere: (key) => others.some((line) => line.includes(key)) };
   }
 
-  /** Throws a `KeysFileError` and changes nothing when the file is not one to write to. */
-  change(change: KeysChange): void {
+  /** A callback decides removals again on each competing edit. It cannot add lines. */
+  change(change: Edit): void {
     try {
       this.#change(change);
     } catch (error) {
@@ -104,16 +115,16 @@ export class AuthorizedKeys {
       if (name.startsWith(this.#partialPrefix)) rmSync(join(this.#folder, name), { force: true });
   }
 
-  #change(change: KeysChange): void {
+  #change(change: Edit): void {
     let missed: { written: string; found: string } | undefined;
     for (let attempt = 0; attempt < attempts; attempt++) {
-      this.#checkFolder(change.add !== undefined);
+      this.#checkFolder(typeof change !== "function" && change.add !== undefined);
       const held = this.#open();
       try {
-        if (!held && change.add === undefined) return;
         const current = held?.text ?? "";
         const base = missed && missed.written === current ? missed.found : current;
-        const next = this.#edited(base, change);
+        const edit = typeof change === "function" ? change(this.#lines(base)) : change;
+        const next = this.#edited(base, edit);
         if (next === current) return;
         if (!this.#replace(held, next)) continue;
         this.#options.step?.("after");

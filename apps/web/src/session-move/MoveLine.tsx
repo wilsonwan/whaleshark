@@ -1,7 +1,6 @@
 import type { SessionMoveItem } from "@whaleshark/protocol";
 import { useState } from "react";
-import { openById } from "../missions";
-import { useSource } from "../sessions";
+import { openById, useSource } from "../sessions";
 import { Revealed } from "../ui/Revealed";
 import { moveTarget } from "./move";
 

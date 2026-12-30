@@ -177,6 +177,7 @@ describe("examples", () => {
       "hello_timeout",
       "busy",
       "stopping",
+      "pairing_ended",
     ]);
   });
 });

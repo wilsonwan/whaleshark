@@ -24,6 +24,7 @@ export {
   useOffersRepositories,
   useStartsWithNewFolder,
 } from "./new-folder";
+export { FolderRecoveryCard } from "./FolderRecoveryCard";
 export { RelocateFolder } from "./RelocateFolder";
 export { dropOwner, includesFolder, takesFolders, useFolderDrop } from "./folder-drop";
 export { AddFolderDialog } from "./AddProjectDialog";

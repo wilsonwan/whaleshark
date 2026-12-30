@@ -3,6 +3,8 @@ import { boundedText, safeCount } from "./messages.ts";
 import { controlCharacter } from "./projects.ts";
 import { appIdSchema } from "./settings-sync.ts";
 
+export const phoneSignOutFeature = "phone-sign-out";
+
 /** How long a code works, from when the server made it. */
 export const pairingLifetimeMs = 5 * 60_000;
 export const maxPhoneNameLength = 64;
@@ -34,6 +36,8 @@ const phoneSchema = z.object({
   key: phonePublicKeySchema.optional(),
   /** Which app last connected with the key. Missing until the server has seen one. */
   device: z.enum(["phone", "computer"]).optional(),
+  /** The active hub grants this key access here, even if it was paired directly first. */
+  byHub: z.boolean().optional(),
 });
 export type PairedPhone = z.output<typeof phoneSchema>;
 
@@ -43,11 +47,14 @@ const phoneByHandSchema = z.object({
   name: oneLine(maxPhoneNameLength),
   /** What the phone says its key is. It tells phones apart and decides nothing about access. */
   key: phonePublicKeySchema.optional(),
+  device: z.literal("computer").optional(),
 });
 export type PhoneByHand = z.output<typeof phoneByHandSchema>;
 
 const phonesSchema = z.object({
   phones: z.array(phoneSchema),
+  /** The caller's managed line, null for other connections. Older servers omit it. */
+  currentId: phoneId.nullable().optional(),
   /** Phones connected now without a line that Whaleshark wrote. An earlier server leaves it out. */
   byHand: z.array(phoneByHandSchema).optional(),
 });
@@ -146,6 +153,11 @@ export const phoneMethods = {
     params: z.object({ id: phoneId }),
     result: z.object({ keyElsewhere: z.boolean() }),
   },
+  /** Revokes other direct pairings and all open codes on a server with phone-sign-out. */
+  "phones.signOutOthers": {
+    params: z.strictObject({}),
+    result: z.object({ removed: safeCount(), keyElsewhere: z.boolean(), keptByHub: safeCount() }),
+  },
   /**
    * Lets a device in by its key, as a phone with a code is. The person answered it on a device that
    * is connected here. A key that is let in already stays so. `failed` has the reason for the person.
@@ -167,9 +179,13 @@ export const phoneMethods = {
     params: z.object({ oneTimeKey: phonePublicKeySchema }),
     result: z.object({}),
   },
-  /** Sent by a phone once it is connected. A phone that has a name on its line keeps it. */
+  /** A remote device can give a name for a connection by hand. A managed line keeps its name. */
   "phones.introduce": {
-    params: z.object({ name: z.string().max(1024), key: phonePublicKeySchema.optional() }),
+    params: z.object({
+      name: z.string().max(1024),
+      key: phonePublicKeySchema.optional(),
+      device: z.enum(["phone", "computer"]).optional(),
+    }),
     result: z.object({}),
   },
 };

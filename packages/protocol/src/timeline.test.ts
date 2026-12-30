@@ -25,6 +25,19 @@ test("every example of an item parses to itself", () => {
   for (const item of itemExamples) expect(read(item)).toEqual(item);
 });
 
+test("a browser notice carries only a bounded tab identifier alongside its words", () => {
+  const notice = {
+    ...envelope,
+    kind: "notice",
+    text: "The agent opened a page on port 5050 in Browser.",
+  };
+  const browserPage = "a".repeat(32);
+  expect(read({ ...notice, browserPage })).toEqual({ ...notice, browserPage });
+  expect(read(notice)).toEqual(notice);
+  for (const value of ["http://localhost:5050/", true, "a".repeat(33), ""])
+    expect(itemContentSchema.safeParse({ ...notice, browserPage: value }).success).toBe(false);
+});
+
 describe("a notice about changed rules", () => {
   const rules = { change: "Rb7Nd2Fg9Hk4Jm6Lp8Qs3T", added: "", removed: "- A", undone: false };
   const notice = { kind: "notice", text: "The rules changed." };

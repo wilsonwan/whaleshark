@@ -19,6 +19,7 @@ export function ChoiceList({
   label,
   text,
   onText,
+  chooseOnEmpty = false,
   beside,
   rows,
   children,
@@ -27,6 +28,8 @@ export function ChoiceList({
   label: string;
   text: string;
   onText: (text: string) => void;
+  /** Whether Enter picks the first row even before a search. */
+  chooseOnEmpty?: boolean;
   /** Stands at the end of the search field. */
   beside?: ReactNode;
   rows: readonly ChoiceRow[];
@@ -40,7 +43,8 @@ export function ChoiceList({
     if (event.nativeEvent.isComposing) return;
     if (event.key === "Enter" && event.target === field.current) {
       event.preventDefault();
-      if (text.trim()) list.current?.querySelector<HTMLElement>("button:not(:disabled)")?.click();
+      if (chooseOnEmpty || text.trim())
+        list.current?.querySelector<HTMLElement>("button:not(:disabled)")?.click();
       return;
     }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;

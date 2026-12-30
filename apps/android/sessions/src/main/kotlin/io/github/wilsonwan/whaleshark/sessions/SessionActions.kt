@@ -158,6 +158,23 @@ class SessionActions(
             else client.call(Phones.subscribe(), writeOn = connection)
         }
 
+    suspend fun removePhone(connection: Connected, id: String) =
+        withContext(dispatcher) {
+            if (client.online !== connection || Phones.FEATURE !in connection.features)
+                client.disconnected()
+            else client.call(Phones.remove(id), writeOn = connection)
+        }
+
+    suspend fun signOutOthers(connection: Connected) =
+        withContext(dispatcher) {
+            when {
+                client.online !== connection -> client.disconnected()
+                Phones.SIGN_OUT !in connection.features ->
+                    Failure("Update the server to sign out other devices.")
+                else -> client.call(Phones.signOutOthers(), writeOn = connection)
+            }
+        }
+
     suspend fun pullRequest(connection: Connected, id: String, eligible: () -> Boolean) =
         withContext(dispatcher) {
             if (!eligible() || client.online !== connection) client.disconnected()

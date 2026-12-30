@@ -1,6 +1,8 @@
 import { useAgentColours, useAgentLooks } from "../agent-line";
 import { agentColor, agentName } from "./dashboard";
 
+export const plansLook = "grid grid-cols-1 gap-3 @xl:grid-cols-2 @4xl:grid-cols-3";
+
 /** The name of an agent in Usage: the person's own, or the usual one. */
 export function useAgentNames(): (agent: string) => string {
   const look = useAgentLooks();

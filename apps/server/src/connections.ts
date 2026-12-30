@@ -300,7 +300,16 @@ export class ConnectionPool {
   #nameConnection(phone: string, socket: Socket, connection: ServerConnection): boolean {
     const { phoneConnected } = this.#options.handlers;
     if (!phoneConnected) return true;
-    const ended = phoneConnected(phone, () => connection.cut("its phone was removed"));
+    const ended = phoneConnected(
+      phone,
+      () => {
+        if (socket.destroyed) return;
+        const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
+        connection.pairingEnded();
+        return closed;
+      },
+      () => connection.closed(),
+    );
     if (!ended) {
       connection.cut("its phone is not let in");
       return false;

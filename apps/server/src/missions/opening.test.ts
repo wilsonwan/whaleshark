@@ -1,4 +1,12 @@
-import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
@@ -495,6 +503,8 @@ test("before the person has written the coordinator suggests, and every text say
     expect(text).toContain("mission_suggest");
     expect(text).not.toContain("mission_part");
   }
+  for (const text of [firstTurn, opened(true), opened(false)])
+    expect(text).toContain("the project keeps");
 });
 
 test("an answer counts as a word of the person, closing a question does not", async () => {
@@ -734,8 +744,25 @@ test("a project of today keeps its folders and their order for threads", async (
   const h = setup({ features: [], projects: 1 });
   const { mission, chief } = await h.create({ ...whole, folders: ["0", project] });
   expect(mission.folders).toEqual(["0", project]);
+  expect(h.turns(chief)).toHaveLength(1);
   const session = (await h.startPart(chief, await h.addPart(chief))) as string;
   expect(h.data(session).project).toBe("0");
+});
+
+test("a missing first folder keeps the coordinator from starting in the second", async () => {
+  const path = join(folder(), "shop");
+  const h = setup({ features: [], folder: path, projects: 1 });
+  const { chief } = await h.create({ ...whole, folders: [project, "0"] });
+  expect(h.openedFor(chief)).toEqual([]);
+  expect(h.items(chief).at(-1)).toMatchObject({
+    kind: "turn-end",
+    outcome: "failed",
+    why: expect.stringContaining("folder is missing"),
+  });
+
+  mkdirSync(path);
+  await h.say(chief, "Go on");
+  expect(h.openedFor(chief)[0]!.options.folder).toBe(path);
 });
 
 test("the fields need no new number, column or table", async () => {

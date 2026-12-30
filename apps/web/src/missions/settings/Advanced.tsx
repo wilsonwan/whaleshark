@@ -3,10 +3,20 @@ import { momentText } from "../../sessions";
 import { Button } from "../../ui/Button";
 import { pause } from "../acts";
 import { useSettings } from "./context";
+import { Restart } from "./Restart";
 import { Row } from "./Row";
 import { useChoice } from "./saving";
 
 export function Advanced() {
+  return (
+    <>
+      <Pause />
+      <Restart />
+    </>
+  );
+}
+
+function Pause() {
   const { project, detail, locked } = useSettings();
   const { pausedAt } = detail.mission;
   const button = useRef<HTMLButtonElement>(null);

@@ -31,6 +31,8 @@ internal enum class MissionChoice(
     RENAME("Rename", LineIcons.pencil, "rename"),
     ICON("Icon", LineIcons.image, "change the icon of"),
     NOTICES("Notifications", LineIcons.bell, "change the notifications of"),
+    /** Only in the menu of the open project, see [restartEntry]. */
+    RESTART("Restart the coordinator", LineIcons.refreshCw, "restart the coordinator of"),
     ARCHIVE("Archive", LineIcons.archive, "archive"),
     BRING_BACK("Bring back", LineIcons.archive, "bring back");
 
@@ -190,8 +192,15 @@ internal class MissionChanges(private val machine: MachineSessions) {
         }
     }
 
+    val restarts = CoordinatorRestarts(machine)
+
     fun act(choice: MissionChoice, rows: List<MissionRow>) {
         val connection = connectionFor(choice, rows) ?: return
+        if (choice == MissionChoice.RESTART) {
+            val row = rows.single()
+            restarts.restart(row.id) { failure = MissionFailure(choice, listOf(row.name), it) }
+            return
+        }
         machine.scope.launch {
             val results = rows.map { async { act(choice, it, connection) } }.awaitAll()
             val failed =

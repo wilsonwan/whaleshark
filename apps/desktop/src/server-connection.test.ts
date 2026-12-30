@@ -45,6 +45,7 @@ function setup({
     app: { name: "whaleshark-desktop", version: "0.0.0" },
     random,
     drawVisual,
+    openBrowser: vi.fn(),
     log: (line) => log.push(line),
     openCarrier: (carrierEvents) => {
       const socket = new FakeSocket(carrierEvents);
@@ -105,7 +106,7 @@ describe("hello and states", () => {
       type: "hello",
       protocol: protocolMajor,
       features: [
-        ...supportedFeatures,
+        ...supportedFeatures.filter((name) => name !== "mission-restart"),
         "portForwardStreams",
         "portForwardFamily",
         "phoneDoor",
@@ -118,6 +119,13 @@ describe("hello and states", () => {
       ],
       app: { name: "whaleshark-desktop", version: "0.0.0" },
     });
+  });
+
+  test("the server alone announces coordinator restart", async () => {
+    const { connection, last } = setup();
+    last().hello(protocolMajor, "2.0.0", ["mission-restart"]);
+    await settle();
+    expect(connection.state).toMatchObject({ state: "connected", features: ["mission-restart"] });
   });
 
   test("a check of a visual reads the page on the same connection and draws it", async () => {
@@ -909,6 +917,23 @@ test("a switch releases even a pending transfer on its original connection", asy
   expect(last().requests()).toHaveLength(2);
   connection.close();
   expect(await first).toMatchObject({ outcome: "failure" });
+});
+
+test("a destructive phone request stays on the connection that confirmed it", async () => {
+  const { connection, last } = setup();
+  last().hello();
+  await settle();
+  for (const [method, params] of [
+    ["phones.remove", { id: "0".repeat(32) }],
+    ["phones.signOutOthers", {}],
+  ]) {
+    expect(await connection.request(method, params, { connection: 2 })).toMatchObject({
+      outcome: "failure",
+      reason: "connection_lost",
+    });
+  }
+  expect(last().requests()).toHaveLength(0);
+  connection.close();
 });
 
 test("the page answers only on the transfer of a device, and a new page leaves the devices", async () => {

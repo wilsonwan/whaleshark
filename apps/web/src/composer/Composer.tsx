@@ -40,6 +40,8 @@ import { useCapabilities } from "../new-session/agents";
 import { agentRunning, listedSession } from "../sessions/current";
 import {
   mayHaveArrived,
+  folderBlocked,
+  useFolderRecovery,
   ready,
   newKey,
   useConnection,
@@ -109,6 +111,7 @@ export function Composer({
   name,
   placeholder,
   threads,
+  usageRing,
   timeline,
   FolderDialog,
   answer,
@@ -123,6 +126,7 @@ export function Composer({
   placeholder?: string;
   /** The threads that a message can name, in the chat of a project. */
   threads?: ThreadsToName | undefined;
+  usageRing?: ReactNode;
   /** The conversation above the box, for the messages sent before and the folder it is about. */
   timeline?: RefObject<TimelineHandle | null>;
   /** Shows the folders of the computer, to name one in the message. */
@@ -197,10 +201,27 @@ export function Composer({
   );
   const message = messageText(text);
   const commented = hasComment(excerpts);
-  const blocked = worktreeBlock(session);
+  const { recovery, state: recovering } = useFolderRecovery(session);
+  const blocked =
+    worktreeBlock(session) ??
+    (folderBlocked(recovering)
+      ? recovering?.phase === "sending"
+        ? "Resuming the message…"
+        : "Check the session’s folder before sending."
+      : undefined);
+  const resume =
+    recovering?.phase === "ready" &&
+    !running &&
+    !archived &&
+    !session.worktree &&
+    (recovering.attempt.kind === "turn"
+      ? !!recovering.attempt.retry
+      : recovering.attempt.original());
+  const retryTurn = resume && recovering.attempt.kind === "turn";
   const canSend = () => {
     const current = source.getState()?.sessions.find((item) => item.id === id);
     return (
+      !folderBlocked(recovery.read()) &&
       current?.agent === session.agent &&
       isCurrentDraft(machine, id, draft) &&
       machineOf(source.getConnection()) === machine &&
@@ -209,9 +230,10 @@ export function Composer({
   };
   const reason =
     blocked ??
-    blockedBy(sending ? [] : chips, capabilities) ??
+    (resume && offline ? "Reconnect before resuming." : undefined) ??
+    (!retryTurn ? blockedBy(sending ? [] : chips, capabilities) : undefined) ??
     (answers?.isBusy && !taking ? "An answer is on its way" : undefined) ??
-    (!speaking && !message && !commented && !usableChips(chips).length
+    (!retryTurn && !speaking && !message && !commented && !usableChips(chips).length
       ? "Write a message"
       : undefined);
   const deafChip = hearing.hears ? undefined : chips.find((chip) => chip.file.kind === "audio");
@@ -372,6 +394,7 @@ export function Composer({
       });
       return;
     }
+    recovery.sentDraft();
     if (originalSpans) {
       draft.update({
         text: "",
@@ -393,6 +416,10 @@ export function Composer({
   };
 
   const sendSpoken = async (text: string) => {
+    const state = recovery.read();
+    if (folderBlocked(state)) return keepSpoken(text, "Check the session’s folder before sending.");
+    if (state?.phase === "ready" && state.attempt.kind === "turn" && state.attempt.retry)
+      return keepSpoken(text, "Resume the earlier message before sending.");
     const current = draft.read().text;
     if (messageText(current)) return keepSpoken(text, "Check the message box before sending.");
     if (current) draft.update({ text: "" });
@@ -449,8 +476,20 @@ export function Composer({
 
   const submit = (delivery: Delivery, next = false, to = answers) => {
     const current = draft.read();
-    if (current.taking || to?.isBusy) return;
-    if (blocked || blockedBy(current.chips, capabilities)) return;
+    if (current.taking || to?.isBusy || blocked || folderBlocked(recovery.read())) return;
+    if (resume) {
+      if (offline || recovery.read() !== recovering) return;
+      if (retryTurn) {
+        if (!canSend()) return;
+        void recovery.resume().then((problem) => {
+          if (problem === null && field.current) onSent();
+        });
+        return;
+      }
+      if (recovering.attempt.kind !== "draft" || !recovering.attempt.original()) return;
+      to = null;
+    }
+    if (blockedBy(current.chips, capabilities)) return;
     if (isBusyReason(current.failure)) draft.update({ failure: null });
     if (current.dictation && !micBusy(current.dictation) && (current.text || current.chips.length))
       draft.update({ dictation: undefined });
@@ -515,6 +554,7 @@ export function Composer({
     !!startConversation &&
     !(
       sendable ||
+      recovering?.phase === "ready" ||
       excerpts.length ||
       unsent.waiting ||
       offline ||
@@ -524,13 +564,16 @@ export function Composer({
       taking
     );
   const end: EndAction =
-    stoppable && !sendable
+    stoppable && !sendable && !resume
       ? { kind: "stop", label: stopLabel }
       : talks
         ? { kind: "voice" }
         : {
             kind: "send",
-            label: answers ? "Answer" : sendLabels[enterDelivery],
+            label: resume ? "Resume" : answers ? "Answer" : sendLabels[enterDelivery],
+            ...(retryTurn && {
+              hint: "Send the message that could not start. Your draft stays here.",
+            }),
             ...(answers
               ? { alternate: sendLabels[enterDelivery] }
               : canChoose && { alternate: sendLabels[alternate] }),
@@ -540,7 +583,7 @@ export function Composer({
             ...(isAnswering && { working: sendWaits.answer }),
           };
   const sendNext = commandById("session.sendNext");
-  const showMenu = end.kind === "send" && !reason && !sending && !taking;
+  const showMenu = !resume && end.kind === "send" && !reason && !sending && !taking;
   useLayoutEffect(() => {
     if (showMenu && field.current)
       return registerSendNext(field.current, () => submit(enterDelivery, true));
@@ -583,6 +626,11 @@ export function Composer({
   return (
     <div className="flex flex-col">
       {children}
+      {recovering?.phase === "ready" && recovering.problem && (
+        <p role="alert" className="text-small text-error wrap-anywhere">
+          {recovering.problem}
+        </p>
+      )}
       <StopDialog key={JSON.stringify(["stop", machine, id])} session={id} machine={machine} />
       {folds && first && (
         <button
@@ -622,6 +670,7 @@ export function Composer({
         onBusy={setHeldBusy}
         key={JSON.stringify(["held", machine, id])}
         unsent={unsent}
+        sendBlocked={blocked}
         messages={held}
         capabilities={capabilities}
         entries={entries}
@@ -690,6 +739,7 @@ export function Composer({
         action={
           <>
             <AgentPicker session={session} />
+            {usageRing}
             <DictationControls
               bar={dictation}
               records={recordsAsIs}
@@ -741,6 +791,9 @@ export function Composer({
               sendKey={sendKey}
               action={end}
               onPress={press}
+              onResume={() => {
+                if (resume) press("send");
+              }}
               onAnswer={() => {
                 field.current?.focus();
                 if (answers) submit(enterDelivery);

@@ -56,24 +56,33 @@ export interface CutOff {
   asked?: boolean;
   /** The agent has nothing of the turn, so it gets the same message once more. */
   again?: boolean;
+  /** The person restarted the agent, and Whaleshark itself ran on. */
+  byPerson?: true;
 }
 
+/** What was cut off, with the message that the agent may not have. */
+export type LeftOff = CutOff & { message?: CutMessage };
+
+export const restartedNotice = "The coordinator was restarted and goes on.";
+
 const turnWords = {
-  "goes-on":
-    "Whaleshark restarted in the middle of the last turn. Look at what is already done before you repeat anything, then go on.",
-  told: "Whaleshark restarted in the middle of the last turn. Look at what is already done before you repeat anything.",
+  "goes-on": "Look at what is already done before you repeat anything, then go on.",
+  told: "Look at what is already done before you repeat anything.",
 };
 
 const askedWords =
   "What you had asked the person ended without an answer: nothing was allowed or refused. Ask again if you still need it.";
 
-function lines({ works, turn, asked, again }: CutOff, detail: (work: CutWork) => string): string {
-  if (again)
+function lines(
+  { works, turn, asked, again, byPerson }: CutOff,
+  detail: (work: CutWork) => string,
+): string {
+  if (again && !byPerson)
     return "Whaleshark restarted before the agent began, so it gets the last message again.";
   const background = works.length ? workLines(works, !turn, detail) : "";
-  return [turn && turnWords[turn], turn && asked && askedWords, background]
-    .filter(Boolean)
-    .join("\n\n");
+  const start = byPerson ? "The person restarted you" : "Whaleshark restarted";
+  const inTurn = turn && `${start} in the middle of the last turn. ${turnWords[turn]}`;
+  return [inTurn, turn && asked && askedWords, background].filter(Boolean).join("\n\n");
 }
 
 function workLines(
@@ -96,10 +105,12 @@ function workLines(
 
 /** What the conversation shows. */
 export const cutOffNotice = (cut: CutOff) =>
-  cutString(
-    lines(cut, () => ""),
-    maxNoticeLength,
-  );
+  cut.byPerson
+    ? restartedNotice
+    : cutString(
+        lines(cut, () => ""),
+        maxNoticeLength,
+      );
 
 const byAgent = new Set<string | undefined>(["agent", "thinking", "tool", "subagent"]);
 
@@ -114,6 +125,7 @@ interface CutItem extends MessageMarks {
   text?: string;
   startsTurn?: boolean;
   outcome?: string;
+  stoppedBy?: string;
   from?: object;
   automatic?: string;
   news?: object;
@@ -153,7 +165,9 @@ export function lastTurn(
       (item) =>
         byAgent.has(item.kind) ||
         agentRequest(item) ||
-        (item.kind === "turn-end" && item.outcome !== "interrupted"),
+        (item.kind === "turn-end" &&
+          item.outcome !== "interrupted" &&
+          item.stoppedBy !== "restart"),
     );
   if (!message || isAnswered) return { asked };
   const attachments = message.attachments?.map(({ id }) => id) ?? [];
@@ -182,8 +196,8 @@ export function lastTurn(
 const lostWords = "The last turn began with this message, which may not have reached you:";
 
 /**
- * What the agent is told. `message` is one that it may not have received, cut so that the whole
- * leaves space for `beside` characters more in a message.
+ * What the agent is told. A coordinator restarted by the person gets the whole missing message.
+ * When recovering after a server restart, leave space for `beside` characters more in a message.
  */
 export function cutOffPrompt(cut: CutOff, message?: string, beside = 0): string {
   const told = `[From Whaleshark, not written by the person] ${lines(cut, ({ kind, session }) =>
@@ -193,6 +207,7 @@ export function cutOffPrompt(cut: CutOff, message?: string, beside = 0): string 
   )}`;
   if (!message) return told;
   const head = `${told}\n\n${lostWords}\n\n`;
+  if (cut.byPerson) return head + message;
   const space = maxMessageLength - beside - head.length - 2;
   return space > 0 ? head + cutString(message, space) : told;
 }
@@ -488,7 +503,12 @@ export class CutOffStore {
   }
 
   finishStop(session: string): void {
-    if (!this.isStopping(session) || this.#left.has(session) || this.#running.has(session)) return;
+    if (this.#left.has(session) || this.#running.has(session)) return;
+    this.clearStopping(session);
+  }
+
+  clearStopping(session: string): void {
+    if (!this.isStopping(session)) return;
     this.#turns.delete(session);
     this.#write(session);
   }

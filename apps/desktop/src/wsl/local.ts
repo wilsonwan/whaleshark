@@ -2,7 +2,7 @@ import { spawn as nodeSpawn } from "node:child_process";
 import { setTimeout } from "node:timers/promises";
 import { windowsProgram, type Platform } from "../platform";
 import type { DrawVisual } from "../page-drawing";
-import { ServerConnection, sshBackoff, type Backoff } from "../server-connection";
+import { ServerConnection, sshBackoff, type Backoff, type OpenBrowser } from "../server-connection";
 import { localMachine, localName, type FailureOutcome } from "../server-state";
 import { carrierFor, noAnswerMessage, type CommandQueue } from "../ssh/carrier";
 import { runLimited, type Spawn } from "../ssh/run-limited";
@@ -33,6 +33,7 @@ export interface LinuxOptions {
   log: (line: string) => void;
   spawn?: Spawn;
   drawVisual?: DrawVisual;
+  openBrowser?: OpenBrowser;
   nextConnection?: () => number;
   backoff?: Backoff;
   /** Keeps Windows awake until the returned function is called. */
@@ -98,6 +99,7 @@ export class LinuxHere {
       app: options.app,
       log: options.log,
       drawVisual: options.drawVisual,
+      openBrowser: options.openBrowser,
       nextConnection: options.nextConnection,
       noHelloMessage: () => noAnswerMessage(name),
       startsServer: () => this.#served,

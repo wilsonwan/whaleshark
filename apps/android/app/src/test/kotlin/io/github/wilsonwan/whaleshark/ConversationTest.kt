@@ -233,6 +233,7 @@ class ConversationTest : ConversationFixture() {
                 375 to "Edit 2 files?\nWaiting for you",
                 376 to "Install the Android tools on office?\nWaiting for you",
                 377 to "Stopped by the pause",
+                378 to "Cut off by the restart",
                 385 to "Allow messages between this project and “The website”?\nWaiting for you",
                 386 to
                     "Allow messages between this project and “The website”?\n" +
@@ -529,6 +530,22 @@ class ConversationTest : ConversationFixture() {
         assertEquals(groups.flatten() + who, spokenIn("record-sheet"))
         tag("record-sheet").assert(hasScrollAction())
         text(who).assertHasNoClickAction().performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun anAgentPageAndTheEndOfAccessAppearAsOrdinaryNotices() {
+        val opened = "The agent opened a page on port 5050 in Browser."
+        val ended = "The agent stopped using its browser page."
+        val item = examples.first()
+        var words by mutableStateOf(opened)
+        show { key(words) { Shown(item.copy(content = ItemContent.Notice(words))) } }
+        for (line in listOf(opened, ended)) {
+            compose.runOnIdle { words = line }
+            await(hasText(line))
+            text(line).assertIsDisplayed()
+            compose.onNodeWithContentDescription("Message from fake").assertIsDisplayed()
+            text("Show in Browser").assertDoesNotExist()
+        }
     }
 
     @Test

@@ -18,8 +18,11 @@ import io.github.wilsonwan.whaleshark.protocol.GOING_BACK
 import io.github.wilsonwan.whaleshark.protocol.Hello
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.MISSIONS
+import io.github.wilsonwan.whaleshark.protocol.MISSION_LIBRARY
 import io.github.wilsonwan.whaleshark.protocol.MISSION_LOOKS
+import io.github.wilsonwan.whaleshark.protocol.MISSION_MOVES
 import io.github.wilsonwan.whaleshark.protocol.MISSION_NAMES
+import io.github.wilsonwan.whaleshark.protocol.MISSION_RESTART
 import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_NAMES
 import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.PREAMBLE
@@ -148,6 +151,7 @@ class FakeMachine(
             apart: Boolean = false,
             withoutFolder: Boolean = false,
             archived: Boolean = false,
+            folderMissing: Boolean? = null,
         ) = buildJsonObject {
             put("id", id)
             put("seq", 1)
@@ -161,6 +165,7 @@ class FakeMachine(
                 if (apart) put("apart", true)
                 if (withoutFolder) put("withoutFolder", true)
                 if (archived) put("archived", true)
+                if (folderMissing != null) put("folderMissing", folderMissing)
                 if (secrets.isNotEmpty())
                     putJsonArray("env") {
                         for (name in secrets) addJsonObject {
@@ -336,6 +341,7 @@ class FakeMachine(
     val usage = ScriptedUsage()
     val schedules = ScriptedSchedules()
     val missions = ScriptedMissions()
+    val moves = ScriptedMoves(missions)
     val forge by lazy { ScriptedForge() }
     /** How many favourite models the server keeps. */
     var favoriteLimit = 50
@@ -667,6 +673,8 @@ class FakeMachine(
                 nextConnection++,
                 throughHub = throughHub,
                 missionLooks = MISSION_LOOKS in features,
+                missionLibrary = MISSION_LIBRARY in features,
+                missionRestart = MISSION_RESTART in features,
             )
     }
 
@@ -1146,13 +1154,24 @@ class FakeMachine(
             if (changed != null) change(changed)
             return ok(result)
         }
-        if (call.method == "missions.changeThread") {
+        if (call.method == "missions.changeThread" && "resolved" in params) {
             val mission = params.getValue("id").jsonPrimitive.content
             val thread = params.getValue("thread").jsonPrimitive.content
             val resolved = params.getValue("resolved").jsonPrimitive.boolean
             if (!missions.changeThread(mission, thread, resolved)) return refused("not_found")
             resolveThread(thread, resolved)
             return ok()
+        }
+        if (call.method == "missions.addSession" || call.method == "missions.takeOut") {
+            if (MISSION_MOVES !in features) return refused("unknown_method")
+            val (result, changed) =
+                try {
+                    moves.respond(call.method, params, entries) ?: return refused("not_found")
+                } catch (e: ScriptedLibrary.Refused) {
+                    return Reply.Failure(call.id, ReplyError(e.code, e.message.orEmpty()))
+                }
+            changed.forEach { change(it) }
+            return ok(result)
         }
         if (call.method.startsWith("missions.")) {
             val (result, changed) =

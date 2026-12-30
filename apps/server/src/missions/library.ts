@@ -77,7 +77,8 @@ interface Around extends LibraryOptions {
   active: (mission: string) => void;
   /** The titles of the threads of a mission, by their id. */
   titles: (mission: string) => Titles;
-  changed: (mission: string) => void;
+  changed: (mission: string, rows: readonly LibraryRow[]) => void;
+  publish: (mission: string) => void;
 }
 
 interface Adding {
@@ -680,9 +681,11 @@ export class Library {
 
   #change(mission: string, rows: (at: number) => LibraryRow[], upload?: Adding["upload"]): void {
     const at = Math.max(this.#options.clock.now(), this.#store.state(mission).changedAt + 1);
+    const changed = rows(at);
     this.#write(upload, () => {
-      for (const row of rows(at)) this.#store.save(mission, row);
+      for (const row of changed) this.#store.save(mission, row);
     });
+    this.#options.changed(mission, changed);
     this.#announce(mission);
   }
 
@@ -701,7 +704,7 @@ export class Library {
       announced.changedAgain = true;
       return;
     }
-    this.#options.changed(mission);
+    this.#options.publish(mission);
     const next = {
       changedAgain: false,
       timer: this.#options.clock.setTimeout(() => {

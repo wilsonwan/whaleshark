@@ -13,6 +13,7 @@ import { currentView, getHistory, goBack, renderApp, setWindowSize, showView } f
 import { letCardsSettle } from "../test/cards";
 import { useFastClock } from "../test/fast-clock";
 import { friends, missionId } from "../test/missions";
+import { held, interceptHistory } from "../test/project-threads";
 import { connectedState } from "../test/server";
 import { createMockSource, type ItemDraft, minute } from "../test/sessions";
 import { pageSize } from "../test/timeline";
@@ -155,6 +156,108 @@ const connect = (source: Source, features: string[] | null) =>
   );
 
 describe("a press on a row", () => {
+  test("a card can only say a thread is gone after a successful history read", async () => {
+    const source = sourceWith([], [card("s1", "a")]);
+    let reads = 0;
+    interceptHistory(source, async () => {
+      if (++reads === 1) throw new MissionError("Could not read the page.");
+      return { threads: [], next: null };
+    });
+    await open(source);
+    expect(standing("a")).toBe("unknown");
+    await pass(1_000);
+    expect(standing("a")).toBe("gone");
+    expect(reads).toBe(2);
+  });
+
+  test("an old card finds its finished thread outside both the plan and the directory", async () => {
+    const source = sourceWith(["b"], [card("s1", "a", "b", "gone")]);
+    const history = held();
+    const title = "Invitation links";
+    const note = "The link works";
+    const saved = {
+      id: idOf("a"),
+      mission: missionId,
+      title,
+      state: "resolved",
+      session: null,
+      deletedWithFolder: true as const,
+      about: note,
+      since: 2,
+      createdAt: 1,
+      origin: "coordinator",
+      resolvedAt: null,
+      resolvedBy: null,
+    };
+    interceptHistory(source, async () => {
+      await history.wait;
+      return { threads: [saved], next: null };
+    });
+    const { user, callsOf } = await open(source);
+    expect(callsOf("missions.threads")).toEqual([{ id: missionId }]);
+    expect(cardOf().textContent).not.toContain("No longer suggested");
+    await act(async () => history.release());
+    expect(standings()).toEqual(["a resolved", "b open", "gone gone"]);
+    expect(row("a").querySelector('[data-sign="resolved"]')).toBeTruthy();
+    expect(press("a").getAttribute("aria-label")).toBe(
+      `Open the thread ${title}, Resolved, ${note}`,
+    );
+    expect(inRow("a").getAllByRole("button")).toEqual([press("a")]);
+    expect(all()).toBeNull();
+    await user.click(press("a"));
+    expect(view()).toEqual(threadPlace("a"));
+    expect(
+      await screen.findByText(
+        "This thread’s conversation was deleted when its folder was removed from Whaleshark.",
+      ),
+    ).toBeTruthy();
+    expect(callsOf("missions.startThreads")).toEqual([]);
+    expect(callsOf("missions.threads")).toHaveLength(1);
+  });
+
+  test.each(["active", "archived"])(
+    "an older server's saved start note opens the deletion notice in an %s project",
+    async (project) => {
+      const source = sourceWith(["a"], [card("s1", "a")], ({ mission }) => {
+        if (project === "archived") mission.mission.archivedAt = Date.now();
+        const part = mission.parts!.find(({ id }) => id === idOf("a"))!;
+        part.state = "working";
+        part.note = "Getting started";
+      });
+      const { user, callsOf } = await open(source);
+      expect(standing("a")).toBe("resolved");
+      expect(row("a").querySelector('[data-sign="resolved"]')).toBeTruthy();
+      expect(row("a").textContent).toContain("Getting started");
+      await user.click(press("a"));
+      expect(await screen.findByText("This thread’s conversation was deleted.")).toBeTruthy();
+      expect(callsOf("missions.startThreads")).toEqual([]);
+    },
+  );
+
+  test("an old suggestion with a deleted conversation opens by part and cannot start again", async () => {
+    const source = sourceWith(["a", "b"], [card("s1", "a", "b")], ({ mission }) => {
+      const part = mission.parts!.find(({ id }) => id === idOf("a"))!;
+      part.state = "checking";
+      part.note = "The order form is ready";
+      mission.named = { ...mission.named, [part.id]: failedStart };
+    });
+    const { user, callsOf } = await open(source);
+    expect(standings()).toEqual(["a resolved", "b open"]);
+    expect(row("a").querySelector('[data-sign="resolved"]')).toBeTruthy();
+    expect(row("a").textContent).toContain("The order form is ready");
+    expect(press("a").getAttribute("aria-label")).toBe(
+      "Open the thread Do a, Resolved, The order form is ready",
+    );
+    expect(
+      inRow("a").queryByRole("button", { name: /Start|Try again|Read the task|Put away/ }),
+    ).toBeNull();
+    expect(all()).toBeNull();
+    await user.click(press("a"));
+    expect(view()).toEqual(threadPlace("a"));
+    expect(await screen.findByText("This thread’s conversation was deleted.")).toBeTruthy();
+    expect(callsOf("missions.startThreads")).toEqual([]);
+  });
+
   test("starts the thread, and opens it once it has its session", async () => {
     const { user, source, callsOf } = await open(three());
     expect(press("a").getAttribute("aria-label")).toBe("Start the thread Do a");
@@ -266,6 +369,16 @@ describe("a press on a row", () => {
     expect(standing("a")).toBe("starting");
   });
 
+  test("an earlier failure disappears when the thread finished on another device", async () => {
+    const { user, calls, source } = await open(three());
+    calls.mockRejectedValueOnce(new MissionError("The disk is full."));
+    await user.click(press("a"));
+    await waitFor(() => expect(row("a").textContent).toContain("The disk is full."));
+    put(source, "a", { state: "resolved", session: null, suggestion: undefined });
+    expect(standing("a")).toBe("resolved");
+    expect(row("a").textContent).not.toContain("The disk is full.");
+  });
+
   test("whose start fails later shows the reason and counts for the button again", async () => {
     const { user, source } = await open(three());
     await user.click(press("a"));
@@ -359,6 +472,7 @@ describe("putting away", () => {
       { id: missionId, thread: idOf("a"), dismissed: true },
       { id: missionId, thread: idOf("a"), dismissed: false },
     ]);
+    expect(callsOf("missions.threads")).toEqual([]);
   });
 
   test("takes a thread out of the line", async () => {

@@ -112,14 +112,30 @@ function difference(before: Identity | undefined, after: Identity | undefined) {
 export function folderMissing(projects: Projects, id: string) {
   const project = projects.get(id);
   if (!project) throw new MethodError(errorCode.notFound, "This folder is gone.");
-  return !statSync(project.path, { throwIfNoEntry: false })?.isDirectory();
+  return directoryMissing(project.path);
+}
+
+export function directoryMissing(path: string) {
+  try {
+    return !statSync(path).isDirectory();
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return true;
+    if (code === "EACCES" || code === "EPERM")
+      throw new MethodError(
+        errorCode.permissionDenied,
+        "The server does not have permission to check this folder.",
+      );
+    throw new MethodError(errorCode.failed, "The server could not check this folder. Try again.");
+  }
 }
 
 export async function relocate(
   options: Options & {
-    checkSessions: (id: string) => Promise<void>;
+    checkSessions: (id: string, trustChanged: boolean) => Promise<() => void>;
     folders: Folders;
-    refresh: (id: string, trustChanged: boolean) => Promise<void>;
+    reopen: (id: string, trustChanged: boolean) => void;
+    refresh: (id: string) => Promise<void>;
   },
   params: ParsedParams<"projects.relocate">,
 ) {
@@ -142,15 +158,16 @@ export async function relocate(
   const warning = difference(before, after);
   const confirm = digest([id, current.path, path, selected.dev, selected.ino, before, after]);
   if (warning && params.confirm !== confirm) return { warning, confirm, missing: [] };
-  await options.checkSessions(id);
+  const trustChanged = !!warning && current.trust === "trusted";
+  const checkIdle = await options.checkSessions(id, trustChanged);
   const real = await folders.checkProjectFolder(path);
   const now = statSync(real);
   if (real !== path || selected.dev !== now.dev || selected.ino !== now.ino)
     throw new MethodError(errorCode.notAllowed, "The folder changed. Choose it again.");
   check();
-  // The person trusted what was in the old folder, and this may be another one.
-  const trust = warning && current.trust === "trusted" ? "ask" : undefined;
-  projects.relocate(id, path, JSON.stringify(after ?? null), trust);
+  checkIdle();
+  projects.relocate(id, path, JSON.stringify(after ?? null), trustChanged ? "ask" : undefined);
+  options.reopen(id, trustChanged);
   const trees = db
     .prepare(
       "SELECT id,folder,repository FROM worktrees WHERE project_id=? AND state IN ('ready','missing')",
@@ -167,7 +184,7 @@ export async function relocate(
         ).run(repository, tree.id);
     }
   }
-  await options.refresh(id, trust !== undefined);
+  await options.refresh(id);
   const missing = db
     .prepare("SELECT folder FROM worktrees WHERE project_id=? AND state='missing'")
     .all(id)

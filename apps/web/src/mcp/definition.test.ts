@@ -111,6 +111,15 @@ test("edits send only changes and a complete transport with credential names", (
     transport: { ...definition(command!).transport, args: ["  "] },
   });
 });
+test("missing startup and off are the same edit", () => {
+  expect(check({ ...draft(command), startWithSession: false }, command).review).toBeUndefined();
+  const result = check({ ...draft(command), startWithSession: true }, command);
+  expect(result.review?.action.params).toEqual({
+    id: "docs",
+    transport: { ...definition(command!).transport, startWithSession: true },
+  });
+});
+
 test("credential byte and control limits", () => {
   for (const value of ["a", "a\tb", "🐋".repeat(4096)])
     expect(mcpSecretSchema.safeParse(value).success).toBe(true);

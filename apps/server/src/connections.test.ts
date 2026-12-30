@@ -7,6 +7,7 @@ import {
   type StreamFrame,
   encodeMessage,
   MessageReader,
+  phoneSignOutFeature,
   preamble,
   type Message,
 } from "@whaleshark/protocol";
@@ -20,6 +21,7 @@ import {
   outputChunkBytes,
   type PoolOptions,
 } from "./connections.ts";
+import { phoneGreetingPrefix } from "./attach.ts";
 import { Directory } from "./directory.ts";
 import { setupHandlers } from "./test-connection.ts";
 import { clientHello, ping } from "./test-support.ts";
@@ -336,6 +338,53 @@ describe("the pool's total", () => {
     };
     return { pool, directory, logs, connect };
   }
+
+  test("a withdrawn pairing refuses work, sends its reason, and waits for the socket to close", async () => {
+    const handlers = setupHandlers();
+    const id = "b".repeat(32);
+    let withdraw!: () => void;
+    let close!: () => void | Promise<void>;
+    let ended = false;
+    handlers.phoneConnected = (phone, cut, stop) => {
+      expect(phone).toBe(id);
+      withdraw = stop;
+      close = cut;
+      return () => {
+        ended = true;
+      };
+    };
+    const pool = new ConnectionPool({
+      app: { name: "whaleshark-server", version: "1.2.3" },
+      log: () => {},
+      handlers,
+    });
+    const socket = new PoolSocket();
+    pool.accept(socket as unknown as Socket);
+    socket.receive(Buffer.from(`${phoneGreetingPrefix}${id}\n`));
+    socket.receive(preamble);
+    socket.receive(encodeMessage({ ...clientHello(), features: ["phones", phoneSignOutFeature] }));
+    await settle();
+    socket.send();
+    withdraw();
+    socket.receive(ping(1));
+    let finished = false;
+    const done = Promise.resolve(close()).then(() => {
+      finished = true;
+    });
+    await settle();
+    expect(socket.received).toMatchObject([
+      { type: "hello" },
+      { type: "bye", reason: "pairing_ended" },
+    ]);
+    expect(finished).toBe(false);
+    socket.send();
+    socket.destroy();
+    await done;
+    expect(ended).toBe(true);
+    expect(pool.served).toBe(0);
+    expect(pool.heldBytes).toBe(0);
+    pool.stop();
+  });
 
   test("a refusal flood cuts just the sender at 128 KiB through write completion", async () => {
     const { pool, logs, connect } = setupPool();

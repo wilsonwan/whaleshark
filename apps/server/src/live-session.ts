@@ -11,6 +11,8 @@ import type {
   SessionState,
   StartedSuggestion,
 } from "@whaleshark/protocol";
+import type { LeftOff } from "./cut-off.ts";
+import type { StoppedBy } from "./turn-outcome.ts";
 import type { AdapterSession, BackgroundWork, ConversationPoint, ModelSwitch } from "./adapter.ts";
 import { SessionBackground } from "./session-background.ts";
 import type { StoredAttachment } from "./attachments/store.ts";
@@ -55,6 +57,8 @@ export type GivenInput =
       forwarded?: Forwarded;
       /** A thread of a project begins with it, which was a suggestion. */
       suggestion?: StartedSuggestion;
+      /** What it goes on with, when the server itself did not restart. */
+      left?: LeftOff;
       text: string;
       attachments: readonly StoredAttachment[];
     }
@@ -123,7 +127,7 @@ export interface Turn {
     resolve: () => void;
     timer: unknown;
     /** What stopped it, when it was not the person. */
-    by?: "pause";
+    by?: StoppedBy;
     /** Whether it ended as stopped, and not by itself just before. */
     isCut?: boolean;
   };
@@ -133,6 +137,8 @@ export interface Turn {
   workingSince: number;
   askedAt?: number;
   preparing: boolean;
+  /** Told once whether the new agent has it, or why it could not start. */
+  begun?: (failure?: string) => void;
   startedIn?: AdapterSession;
   /** What an agent of an earlier turn was given and has not reacted to yet. */
   untaken?: GivenInput;
@@ -216,7 +222,7 @@ export interface Live {
   timeline: Timeline;
   feed: TimelineFeed;
   adapter?: AdapterSession;
-  opening?: Promise<AdapterSession | undefined>;
+  opening?: { done: Promise<AdapterSession | undefined>; cancel: () => void };
   generation: number;
   /** The process of the agent that was opened last. */
   agentProcess?: number;
@@ -243,6 +249,17 @@ export interface Live {
   idleTimer?: unknown;
   hops: number;
   stopVersion: number;
+  /** The person starts its agent again. */
+  restart?: {
+    /** Whether a turn ran, which this cuts off. */
+    isCut: boolean;
+    /** Settles once the old agent ended. */
+    ended: Promise<void>;
+    /** Whether the turn after it has begun, or why it could not. */
+    begun?: Promise<string | undefined>;
+  };
+  /** What a restart cut off, when the agent could not start again. */
+  unrestarted?: LeftOff;
   switching: Set<SwitchKind>;
   stoppingSubagents: Map<string, () => void>;
   /** Whether the last look into its folder found nothing that needs trust. */

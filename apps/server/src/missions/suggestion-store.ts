@@ -4,6 +4,7 @@ import {
   entityIdSchema,
   maxSuggestionLineLength,
   modelIdSchema,
+  partHasRun,
   thinkingLevelIdSchema,
 } from "@whaleshark/protocol";
 import { z } from "zod";
@@ -96,14 +97,15 @@ export class SuggestionStore {
   line(mission: string): string[] {
     return this.#db
       .prepare(
-        `SELECT t.part FROM mission_parts p
+        `SELECT t.part, p.state FROM mission_parts p
         CROSS JOIN mission_threads t ON t.mission=p.mission AND t.part=p.id
         WHERE p.mission=? AND t.waits_since IS NOT NULL AND t.dismissed_at IS NULL
-          AND p.state<>'done' AND NOT EXISTS (
+          AND NOT EXISTS (
             SELECT 1 FROM mission_sessions s WHERE s.mission=t.mission AND s.part=t.part)
         ORDER BY t.waits_since, p.position`,
       )
       .all(mission)
+      .filter(({ state }) => !partHasRun(String(state)))
       .map((row) => String(row.part));
   }
 

@@ -1,4 +1,5 @@
 import { QuickReply } from "../sessions";
+import { ShowAgentPage } from "../browser";
 import { useScheduleLabel } from "../schedules/Links";
 import { OriginLine, useOrigin } from "../sessions";
 import { withThreadTitles, type SessionHold } from "@whaleshark/protocol";
@@ -466,6 +467,7 @@ export const TimelineEntry = memo(function TimelineEntry({
           className="min-w-0 rounded-row border-l-2 border-line-strong bg-fill px-3 py-2 [&_pre]:whitespace-pre-wrap [&_pre]:wrap-anywhere"
         >
           <ReplyText item={item.id} text={item.text} reveal />
+          {item.browserPage && <ShowAgentPage page={item.browserPage} />}
         </div>
       );
       break;

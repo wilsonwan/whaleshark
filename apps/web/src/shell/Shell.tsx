@@ -25,6 +25,7 @@ import {
   MissionsPage,
   MissionView,
   MissionTitle,
+  MovesIntoProjects,
   NewProject,
   ProjectLinks,
   ProjectPane,
@@ -99,6 +100,7 @@ import { NewSessionView } from "../new-session/NewSessionView";
 import { StartsMark, useUnseenStarts } from "../new-session";
 import { NextRequest } from "../requests/NextRequest";
 import {
+  isWithoutFolder,
   projectName,
   useSource,
   SourceProvider,
@@ -576,7 +578,9 @@ function useShownSession(view: View) {
   return session
     ? {
         session,
-        project: projectName(state, session.project),
+        project: isWithoutFolder(state, session.project)
+          ? "No folder"
+          : projectName(state, session.project),
         owner: ownerOf(session, families(state?.sessions)),
       }
     : null;
@@ -1183,10 +1187,12 @@ export function Shell({
       <WorktreeDialogs gitFor={gitFor} view={shown?.session.id}>
         <ProjectLinks source={directory ?? scope}>
           <MoveDialogs source={directory ?? scope}>
-            <TakeableConversations>{layout}</TakeableConversations>
-            {project !== null && mission && (
-              <FileBesideChat key={project} view={mission} chat={drawChat} thread={drawThread} />
-            )}
+            <MovesIntoProjects source={directory ?? scope}>
+              <TakeableConversations>{layout}</TakeableConversations>
+              {project !== null && mission && (
+                <FileBesideChat key={project} view={mission} chat={drawChat} thread={drawThread} />
+              )}
+            </MovesIntoProjects>
           </MoveDialogs>
         </ProjectLinks>
       </WorktreeDialogs>

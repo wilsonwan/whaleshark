@@ -20,6 +20,7 @@ const val MISSION_EDITS = "mission-edits"
 const val MISSION_LOOKS = "mission-looks"
 const val MISSION_THREADS = "mission-threads"
 const val MISSION_USAGE = "mission-usage"
+const val MISSION_MOVES = "mission-moves"
 const val MISSION_THREAD_EDITS = "mission-thread-edits"
 const val MISSION_RULE_CHANGES = "mission-rule-changes"
 const val MISSION_THREAD_ITEMS = "mission-thread-items"
@@ -31,6 +32,7 @@ const val MISSION_NOTICES = "mission-notices"
 const val MISSION_PAUSE = "mission-pause"
 const val MISSION_LIMITS = "mission-limits"
 const val MISSION_MESSAGES = "mission-messages"
+const val MISSION_RESTART = "mission-restart"
 const val MISSION_SUGGESTIONS = "mission-suggestions"
 const val MISSION_FOLDER_ASKS = "mission-folder-asks"
 
@@ -248,6 +250,8 @@ data class MissionPart(
     val session: String?,
     val pulls: List<Long>,
     val updatedAt: Long,
+    /** What its agent is told to do. */
+    val detail: String = "",
 )
 
 data class MissionDecision(
@@ -474,6 +478,8 @@ internal fun readMissionData(f: Fields) =
             .orEmpty(),
         f.optional("newsWaiting", ::readCount) ?: 0,
         f.libraryState(),
+        f.nullable("silentSince", ::readCount),
+        f.optional("hasAsks", ::readBoolean) ?: false,
     )
 
 internal fun readMissionThread(f: Fields) =
@@ -557,6 +563,7 @@ private fun readPart(f: Fields): MissionPart {
         f.nullable("session", ::entity),
         f.listKept("pullRequests", MissionLimits.PULLS) { it.count("number") },
         f.count("updatedAt"),
+        if ("detail" in f.json) f.bounded("detail", MissionLimits.DETAIL) else "",
     )
 }
 
@@ -682,12 +689,18 @@ object Missions {
             }
         }
     private val changingTask = SessionMethod("missions.changeTask") { Unit }
+    private val addingSession =
+        SessionMethod("missions.addSession") {
+            readMissionId(it.required("thread"), it.at("thread"))
+        }
+    private val takingOut = SessionMethod("missions.takeOut") { Unit }
     private val undoingRules =
         SessionMethod("missions.undoRules") { readMission(it.fields("mission")) }
     private val archiving = SessionMethod("missions.archive") { readMission(it.fields("mission")) }
     private val pausing = SessionMethod("missions.pause") { readMission(it.fields("mission")) }
     private val continuing = SessionMethod("missions.goOn") { Unit }
     private val telling = SessionMethod("missions.tellNews") { Unit }
+    private val restarting = SessionMethod("missions.restartCoordinator") { Unit }
     private val answering = SessionMethod("missions.answer") { Unit }
     private val keeping = SessionMethod("missions.keepDecision") { Unit }
     private val seeing = SessionMethod("missions.seen") { Unit }
@@ -711,11 +724,14 @@ object Missions {
             changingThread,
             startingThreads,
             changingTask,
+            addingSession,
+            takingOut,
             undoingRules,
             archiving,
             pausing,
             continuing,
             telling,
+            restarting,
             answering,
             keeping,
             seeing,
@@ -724,25 +740,31 @@ object Missions {
         )
 
     /**
-     * Makes a mission and its coordinator, which begins at once. An empty goal and no folders are
-     * left out, which only a server with [MISSION_NAMES] takes. Without a goal it has no end. Only
-     * a server with [MISSION_LOOKS] takes a color.
+     * Makes a mission and its coordinator. An empty goal and no folders are left out, which only a
+     * server with [MISSION_NAMES] takes. Without a goal it has no end. Only a server with
+     * [MISSION_LOOKS] takes a color. The coordinator waits for the [files] the app will add before
+     * its first turn. Older servers ignore the count. With [nameOnly], the app sends only the name,
+     * look and agents and lets the server choose the other defaults.
      */
-    fun create(plan: MissionPlan) =
+    fun create(plan: MissionPlan, files: Int = 0, nameOnly: Boolean = false) =
         SessionCall(
             creating,
             buildJsonObject {
+                require(files in 0..LibraryLimits.FILES)
                 put("title", plan.title)
                 put("icon", plan.icon)
                 plan.color?.let { put("color", it.wire) }
-                if (plan.goal.isNotEmpty()) put("goal", plan.goal)
-                put("endless", plan.endless || plan.goal.isEmpty())
-                if (plan.folders.isNotEmpty()) putFolders(plan.folders)
                 put("coordinator", plan.coordinator.json())
                 put("worker", plan.worker.json())
-                put("maxSessions", plan.maxSessions)
-                put("rules", plan.rules)
-                plan.mode?.let { put("mode", it.wire) }
+                if (!nameOnly) {
+                    if (plan.goal.isNotEmpty()) put("goal", plan.goal)
+                    put("endless", plan.endless || plan.goal.isEmpty())
+                    if (plan.folders.isNotEmpty()) putFolders(plan.folders)
+                    put("maxSessions", plan.maxSessions)
+                    put("rules", plan.rules)
+                    plan.mode?.let { put("mode", it.wire) }
+                    if (files > 0) put("files", files)
+                }
             },
         )
 
@@ -908,6 +930,27 @@ object Missions {
         )
 
     /**
+     * Makes the [session] a thread and gives the id of that thread, also when it is one already.
+     * Without [lowerMode] the server refuses with `mode_too_high` a session that may do more than
+     * the mission allows. Only for a server with [MISSION_MOVES], as the one below.
+     */
+    fun addSession(id: String, session: String, lowerMode: Boolean = false) =
+        SessionCall(
+            addingSession,
+            call(id) {
+                put("session", entityId(session))
+                if (lowerMode) put("lowerMode", true)
+            },
+        )
+
+    /** Takes a thread out that was moved in. */
+    fun takeOut(id: String, thread: String) =
+        SessionCall(
+            takingOut,
+            call(id) { put("thread", thread.also { require(isMissionId(it)) }) },
+        )
+
+    /**
      * Takes back one [change] that the coordinator made to the rules. Only for a server with
      * [MISSION_RULE_CHANGES].
      */
@@ -942,6 +985,12 @@ object Missions {
 
     /** Tells the coordinator the news that waits now. */
     fun tellNews(id: String) = SessionCall(telling, call(id))
+
+    /**
+     * Ends the agent of the coordinator and lets it go on in the same conversation. Only for a
+     * server with [MISSION_RESTART].
+     */
+    fun restartCoordinator(id: String) = SessionCall(restarting, call(id))
 
     /** Closes the [ask]. The coordinator is told the answer, unless [text] is null. */
     fun answer(id: String, ask: String, text: String?) =

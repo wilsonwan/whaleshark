@@ -94,6 +94,7 @@ import type {
   AgentAdapter,
   BackgroundWork,
   ModelSwitch,
+  RestartContext,
 } from "./adapter.ts";
 import {
   backgroundLimitMs,
@@ -195,7 +196,7 @@ import { PointStore, type TurnPoint, type WentBack } from "./going-back/store.ts
 import {
   type CutMessage,
   compactAgainNotice,
-  type CutOff,
+  type CutWork,
   CutOffStore,
   cutOffNotice,
   cutOffPrompt,
@@ -203,6 +204,7 @@ import {
   goOnAfterMs,
   goOnWithinMs,
   lastTurn,
+  type LeftOff,
 } from "./cut-off.ts";
 import { StarterTurns, type EndedTurn } from "./starter-turns.ts";
 import {
@@ -301,7 +303,7 @@ import {
 } from "./session-errors.ts";
 import { refusalAnswer, refusalMessage, refusalQuestion, refusedAfter } from "./auto-refusals.ts";
 import { awaitsJob } from "./terminals/jobs.ts";
-import { type TurnOutcome, settlement, failureCode } from "./turn-outcome.ts";
+import { type StoppedBy, type TurnOutcome, settlement, failureCode } from "./turn-outcome.ts";
 import {
   itemEvents,
   cutByStop,
@@ -374,6 +376,7 @@ export interface SideChatSource {
   trusted: () => Promise<boolean>;
   /** Replaces the secrets the session was given. */
   scrub: Readonly<Record<"content" | "withheld", (content: ItemContent) => ItemContent>>;
+  cleanCopy(copy: GivenSecrets): TextCleaner;
 }
 
 export interface SessionsProjects {
@@ -441,6 +444,7 @@ export interface SessionsOptions {
    */
   projectVariables?: (project: string) => AgentVariableValues;
   restoreFolder?: (id: string) => void;
+  projectMissing?: (id: string) => boolean;
   /**
    * Escalates an error that the server cannot go on from, such as a database that cannot be
    * written. The server's escalation logs it and exits with the code it calls for.
@@ -492,12 +496,15 @@ export interface SessionsOptions {
    * it returns is for after the commit.
    */
   asked?: (id: string, by: Writer) => (() => void) | undefined;
+  personWrote?: (id: string) => void;
   /**
    * Told in the transaction in which a person names a session. What it returns is for after the
    * commit.
    */
   named?: (id: string, title: string) => (() => void) | undefined;
   pause?: PauseHook;
+  /** A turn began, or its agent reported something about it. Called many times a second. */
+  sign?: (id: string) => void;
   archived?: (id: string) => void;
   agentChanged?: (id: string) => void;
   modeChanged?: (id: string) => void;
@@ -513,6 +520,7 @@ export interface SessionsOptions {
   quickReplies?: () => QuickReplies | undefined;
   quickEnabled?: (agent: string) => boolean;
   sideChatWorking?: (session: string) => boolean;
+  checkSideChatRecovery?: (session: string) => void;
   closeSideChats?: (session: string) => Promise<void> | undefined;
   /** Closes the terminals of a session. It never rejects. */
   closeTerminals?: (sessionId: string, removal?: boolean) => Promise<void>;
@@ -527,8 +535,21 @@ export interface PauseHook {
   refuse: (id: string) => void;
 }
 
+const noop = () => {};
+const goesOnByPerson = { byPerson: true, turn: "goes-on" } as const;
+
 /** What a pause ended in a session. */
 export type CutByPause = "turn" | "background" | "queue" | "limit";
+
+/** What the owner of a session says about a restart of its agent. */
+export interface RestartHooks {
+  /** What began the running turn is given again by `rest`, so the turn itself does not go on. */
+  isToldAgain: boolean;
+  /** Whether the session may still go on once its agent ended. */
+  mayGoOn: () => boolean;
+  /** Starts what else waits, when neither a turn nor a queued message goes on. */
+  rest: (isOver: () => boolean) => Promise<void>;
+}
 
 /** A session on another computer, as this server lets it act here. */
 export interface AwayCaller {
@@ -602,7 +623,7 @@ export class Sessions implements ToolSessions {
   #failures = new Map<string, number>();
   #starting = new Set<ChildStart>();
   #stopping = new Set<string>();
-  /** Those of them that the pause of their project stops. */
+  /** Those of them that the pause of their project or a restart of its coordinator stops. */
   #pausing = new Set<string>();
   /** The sessions whose turn the last restart ended. */
   #interrupted = new Set<string>();
@@ -1923,6 +1944,7 @@ export class Sessions implements ToolSessions {
         undefined,
         cut,
       );
+      if (asks === "person") this.#options.personWrote?.(params.session);
       if (source) source.delivery = { delivery: "started" };
       source?.accepted?.();
       if (naming) this.#writeTitle(live, text);
@@ -1979,6 +2001,7 @@ export class Sessions implements ToolSessions {
       return archived ? this.#schedules?.unarchive([live.record.id]) : undefined;
     });
     publishSchedules?.();
+    if (asks === "person") this.#options.personWrote?.(params.session);
     const cancelled = live.record.continueAt !== null;
     this.#changeQueue(live, written);
     if (cancelled) this.#continues.schedule();
@@ -2648,6 +2671,17 @@ export class Sessions implements ToolSessions {
     return false;
   }
 
+  /**
+   * Whether the agent of a running turn should give a sign `soon`, or `later` because a step of it
+   * runs. Undefined while no turn runs, and while it waits for the person or for something else.
+   */
+  owesSign(id: string): "soon" | "later" | undefined {
+    const live = this.#find(id);
+    if (!live?.turn || live.hold || openRequests(live).length || this.hasRunningChildren(id))
+      return undefined;
+    return live.turn.compact || live.timeline.hasRunningStep() ? "later" : "soon";
+  }
+
   /** Whether all that runs in a session and its subagents is turns that wait for an answer. */
   onlyAsks(id: string): boolean {
     let asks = false;
@@ -2891,6 +2925,7 @@ export class Sessions implements ToolSessions {
       for (const id of tree) this.#checkStop(source.session, root, this.#get(id));
     }
     if (tree.some((id) => this.#stopping.has(id))) {
+      if (root.restart) return this.#stopRestart(root, root.restart.ended);
       if (root.turn?.stop) {
         await root.turn.stop.done;
         return {};
@@ -2952,7 +2987,18 @@ export class Sessions implements ToolSessions {
     this.#ceiling(caller, this.#mode(live));
   }
 
-  #markStopping(ids: readonly string[], root?: string, by?: "pause") {
+  /** The person stops a session while its agent ends for a restart, which then goes on with nothing. */
+  async #stopRestart(live: Live, ended: Promise<void>): Promise<Result<"sessions.stop">> {
+    const { id } = live.record;
+    live.stopVersion++;
+    if (live.turn?.stop) live.turn.stop.by = undefined;
+    this.#options.cancelReopening?.(id);
+    this.#cutOff.clearInstead(id);
+    await ended;
+    return {};
+  }
+
+  #markStopping(ids: readonly string[], root?: string, by?: StoppedBy) {
     const { db } = this.#options;
     const heldQueues: string[] = [];
     const saved = inTransaction(db, () => {
@@ -2961,7 +3007,7 @@ export class Sessions implements ToolSessions {
         const live = this.#find(id);
         const turn = live?.turn;
         if (!by && (turn || live?.hold)) this.#options.cancelReopening?.(id);
-        this.#cutOff.clearInstead(id);
+        if (by !== "restart") this.#cutOff.clearInstead(id);
         this.#cutOff.stopCompaction(id);
         if (!turn && this.#cutOff.left(id)?.turn) this.#cutOff.staysCut(id);
         else if (!turn?.compact) this.#cutOff.setTurn(id, "stopping");
@@ -2987,7 +3033,7 @@ export class Sessions implements ToolSessions {
     });
   }
 
-  async #stopOne(live: Live, by?: "pause") {
+  async #stopOne(live: Live, by?: StoppedBy) {
     const turn = live.turn;
     if (turn === undefined && live.hold !== undefined) {
       this.#stopHeld(live);
@@ -3044,7 +3090,8 @@ export class Sessions implements ToolSessions {
    */
   cutByPause(id: string, afterRestart = false): CutByPause | undefined {
     const root = this.#find(id);
-    if (!root || root.record.archivedAt !== null || this.#stopping.has(id)) return undefined;
+    if (!root || root.record.archivedAt !== null) return undefined;
+    if (this.#stopping.has(id)) return root.restart?.isCut ? "turn" : undefined;
     const tree = [...this.#tree(id)];
     if (this.#waitingIn(tree).has(id)) return undefined;
     const works = tree.flatMap((one) => {
@@ -3120,21 +3167,173 @@ export class Sessions implements ToolSessions {
     }
   }
 
+  /**
+   * Ends what a session and its subagents do and closes its agent, on the word of the person. Then it
+   * goes on: with the turn that this cut off, else with the next queued message, else with `rest`.
+   * Nothing goes on once the person stops it, or `mayGoOn` says no. It takes at most 10 seconds, and
+   * fails when the agent does not start again. The session then stands as after a stop.
+   */
+  async restartAgent(id: string, { isToldAgain, mayGoOn, rest }: RestartHooks): Promise<void> {
+    const live = this.#get(id);
+    const tree = [...this.#tree(id)];
+    for (const one of tree) this.#refuseClaim(one);
+    if (tree.some((one) => this.#stopping.has(one)))
+      throw new MethodError(errorCode.sessionBusy, "The session is being stopped");
+    const { turn, stopVersion } = live;
+    let left = isToldAgain ? undefined : this.#cutByRestart(live);
+    const deadline = this.#deadline();
+    const timeout = new MethodError(
+      errorCode.timedOut,
+      "The coordinator took too long to restart. Try again.",
+    );
+    const expired = deadline.expired.then(() => {
+      throw timeout;
+    });
+    const ending = this.#endForRestart(live, tree, expired);
+    const restart = { isCut: !!turn, ended: ending.then(noop, noop) };
+    live.restart = restart;
+    const isOver = () =>
+      live.restart !== restart || this.#closed || live.stopVersion !== stopVersion || !mayGoOn();
+    let isRest = false;
+    try {
+      const cutChildren = await ending;
+      if (
+        isOver() ||
+        live.record.continueAt !== null ||
+        (live.record.limit?.resetsAt ?? 0) > this.#clock.now()
+      )
+        return;
+      if (turn && !turn.stop?.isCut) left = undefined;
+      if (left) left = { ...left, works: [...left.works, ...cutChildren] };
+      await Promise.race([
+        this.inWorktree(id, () => {
+          if (isOver()) return;
+          const instead = this.#cutOff.instead(id);
+          if (instead !== undefined)
+            return this.send({ session: id, text: instead, [deferredDenial]: true }).pending;
+          if (left) this.#goOnWith(live, left);
+        }),
+        expired,
+      ]);
+      const isQueued = live.queue.some(({ kind }) => kind === "follow-up");
+      if (!live.restart.begun && !isOver() && isQueued)
+        await Promise.race([this.sendNext(id, isOver), expired]);
+      isRest = !live.restart.begun && !isOver();
+      if (isRest) await Promise.race([rest(isOver), expired]);
+      const failure = await Promise.race([live.restart.begun, expired]);
+      if (failure !== undefined) throw new MethodError(errorCode.agentUnavailable, failure);
+      if (!live.restart.begun && !isOver() && live.record.state === "stopped")
+        this.#change(live, { state: "done" });
+      this.resumeQueues(id);
+    } catch (error) {
+      if (!isOver()) {
+        if (error === timeout && live.turn?.begun) {
+          live.opening?.cancel();
+          void this.#closeWithLastItems(live).catch(noop);
+          this.#settle(live, { kind: "stopped", by: "restart" });
+        } else if (error === timeout && live.record.state === "done")
+          this.#change(live, { state: "stopped" });
+        if (left && (!turn || turn.stop?.isCut)) live.unrestarted = left;
+        else if (live.restart.begun && !isRest)
+          live.unrestarted = { ...this.#cutTurn(id), ...goesOnByPerson, works: [] };
+      }
+      const why = error instanceof MethodError ? error.code : errorKind(error);
+      this.#options.log(`Session ${id} did not start again: ${why}`);
+      throw error;
+    } finally {
+      deadline.cancel();
+      if (live.restart.begun && !isOver()) this.#cutOff.clearStopping(id);
+      live.restart = undefined;
+      if (live.turn) live.turn.begun = undefined;
+    }
+  }
+
+  /** What a restart cuts off now, read before the turn ends: its end would pass for an answer. */
+  #cutByRestart(live: Live): LeftOff | undefined {
+    const { id } = live.record;
+    if (!live.turn) {
+      if (this.#cutOff.compactsAgain(id)) return undefined;
+      return this.#goOnHolds.has(id)
+        ? { works: [], ...this.#leftOff(id), ...goesOnByPerson }
+        : live.unrestarted;
+    }
+    if (live.turn.compact || live.timeline.runningCompaction() === "manual") return undefined;
+    live.timeline.flushAll();
+    const last = this.#cutTurn(id);
+    return {
+      ...last,
+      ...goesOnByPerson,
+      asked: last.asked || openRequests(live).some(({ kind }) => kind !== "trust"),
+      works: live.background.unfinished.map(({ kind, text }) => ({ kind, text })),
+    };
+  }
+
+  /** Gives the subagents whose turns it cut off. */
+  async #endForRestart(
+    live: Live,
+    tree: readonly string[],
+    expired: Promise<never>,
+  ): Promise<CutWork[]> {
+    const { id } = live.record;
+    const running = tree.flatMap((one) => {
+      const member = this.#find(one);
+      return member && worksOrRuns(member) ? [{ member, turn: member.turn }] : [];
+    });
+    for (const one of tree) {
+      this.#stopping.add(one);
+      this.#pausing.add(one);
+      this.#find(one)?.turn?.browserActions?.abort();
+    }
+    try {
+      for (const start of this.#starting) {
+        if (!tree.includes(start.parent)) continue;
+        start.stopped = true;
+        this.#endStart(start);
+      }
+      const saved = this.#markStopping(tree, id, "restart");
+      const stops = await Promise.race([
+        Promise.allSettled(running.map(({ member }) => this.#stopOne(member, "restart"))),
+        expired,
+      ]);
+      live.opening?.cancel();
+      live.background.clear();
+      const closing = this.#closeAgent(live, "the person restarted it").then(() =>
+        this.#closing.get(id),
+      );
+      await Promise.race([closing, expired]);
+      const failed = stops.find((stop) => stop.status === "rejected");
+      if (failed) throw failed.reason;
+      if (!saved) throw stopNotSaved();
+    } finally {
+      for (const one of tree) {
+        this.#stopping.delete(one);
+        this.#pausing.delete(one);
+      }
+      this.#finishStopping(tree);
+    }
+    return running.flatMap(({ member, turn }) =>
+      member.record.parent === id && turn?.stop?.isCut
+        ? { kind: "subagent", text: this.#childTitle(member, live), session: member.record.id }
+        : [],
+    );
+  }
+
   /** Sends what waits in the queues of a session and its subagents, where it goes out by itself. */
   resumeQueues(id: string): void {
     for (const one of this.#tree(id)) if (this.#store.isDelayed(one)) this.resumeQueue(one);
   }
 
   /** Sends the next message of the queue on the word of the person. */
-  async sendNext(id: string): Promise<void> {
+  async sendNext(id: string, isOver?: () => boolean): Promise<void> {
     await this.inWorktree(id, () => {
+      if (isOver?.()) return;
       const live = this.#get(id);
       this.#options.pause?.refuse(id);
       if (live.turn) return;
       if (this.#stopping.has(id))
         throw new ActionError(errorCode.sessionBusy, "The session is being stopped");
       const pending = this.#prepareTurnMode(live, () => {
-        if (!live.turn) this.#deliverNext(live);
+        if (!live.turn && !isOver?.()) this.#deliverNext(live);
       });
       if (pending) return pending;
       this.#deliverNext(live);
@@ -3652,7 +3851,7 @@ export class Sessions implements ToolSessions {
     for (const key of tree) {
       const member = this.#find(key);
       if (!member) continue;
-      if (member.opening) await member.opening;
+      if (member.opening) await member.opening.done;
       await this.#closing.get(key)?.catch(() => {});
       await this.#closeAgent(member, reason);
     }
@@ -3885,6 +4084,7 @@ export class Sessions implements ToolSessions {
   #cut(live: Live, { from, head, files }: Cut, sent: boolean, keep: readonly string[] = []) {
     const { record } = live;
     const { id } = record;
+    live.unrestarted = undefined;
     const before = record.wentBack;
     const worked = this.#points.changedFiles(id, from);
     const at = before?.at ?? live.timeline.seq;
@@ -4062,6 +4262,7 @@ export class Sessions implements ToolSessions {
         content: (content) => secrets.scrubContent(content),
         withheld: (content) => secrets.withheld(content),
       },
+      cleanCopy: (copy) => new TextCleaner(copy, secrets),
     };
   }
 
@@ -4148,7 +4349,7 @@ export class Sessions implements ToolSessions {
       this.#endDrops(live);
       if (live.hold) this.#clock.clearTimeout(live.hold.timer);
       live.hold = undefined;
-      if (live.opening) closing.push(live.opening.then((opened) => opened?.close()));
+      if (live.opening) closing.push(live.opening.done.then((opened) => opened?.close()));
     }
     await Promise.all([...closing, scheduledWork]);
   }
@@ -4385,19 +4586,7 @@ export class Sessions implements ToolSessions {
           }
           const left = this.#leftOff(id);
           if (!left) return false;
-          const live = this.#get(id);
-          const { message, again } = left;
-          const text =
-            message && (again || message.combined)
-              ? message.text
-              : cutOffPrompt(left, message?.text);
-          const attachments = this.#stillStored(live, message?.attachments ?? []);
-          this.#startTurn(
-            live,
-            this.adapter(live.record.agent),
-            { kind: "message", text, automatic: "restart", attachments },
-            { lastActivity: this.#clock.now() },
-          );
+          this.#goOnWith(this.#get(id), left);
           this.#options.log(
             `Session ${id} goes on, because the restart cut off ${left.turn ? "its turn" : "its background work"}`,
           );
@@ -4425,14 +4614,51 @@ export class Sessions implements ToolSessions {
     }
   }
 
+  /** Begins the turn that goes on with what was cut off. */
+  #goOnWith(live: Live, left: LeftOff): void {
+    const { message } = left;
+    const again = message !== undefined && live.record.reference === undefined;
+    const text =
+      message && !left.byPerson && (again || message.combined)
+        ? message.text
+        : cutOffPrompt(left, message?.text);
+    const attachments = this.#stillStored(live, message?.attachments ?? []);
+    this.#startTurn(
+      live,
+      this.adapter(live.record.agent),
+      { kind: "message", text, automatic: "restart", attachments, left: { ...left, again } },
+      { lastActivity: this.#clock.now() },
+    );
+  }
+
   /** What a restart cut off in the session, with what its last turn was in the middle of. */
-  #leftOff(id: string, replacing = false): (CutOff & { message?: CutMessage }) | undefined {
+  #leftOff(id: string, replacing = false): LeftOff | undefined {
     const left = this.#cutOff.left(id);
     if (replacing) return left?.works.length ? { works: left.works } : undefined;
     if (!left?.turn) return left;
-    const last = this.#lastTurn(id, (message) => this.#options.aside?.(id, message));
+    const last = this.#cutTurn(id);
     const isNew = this.#get(id).record.reference === undefined;
     return { ...left, ...last, again: isNew && last.message !== undefined };
+  }
+
+  #cutTurn(id: string) {
+    return this.#lastTurn(id, (message) => this.#options.aside?.(id, message));
+  }
+
+  #restartContext(
+    id: string,
+    prompt: string,
+    message: CutMessage,
+    history?: string,
+  ): RestartContext {
+    const seqs = message.combined ? this.#cutOff.missed(id) : [];
+    if (!seqs.length && message.seq !== undefined) seqs.push(message.seq);
+    const sent = this.#store.messagesAt(id, seqs);
+    const words = sent.length
+      ? sent.reduce((total, item) => total + characters(item.text), 0)
+      : characters(message.text);
+    const handover = history ? characters(history) : 0;
+    return { handover, notes: characters(prompt) - words - handover };
   }
 
   #lastTurn(id: string, asideOf?: (message: SentWords) => string | undefined) {
@@ -4799,8 +5025,27 @@ export class Sessions implements ToolSessions {
       if (chat) await this.#checkResume(String(chat.agent));
       const live = this.#find(id);
       const record = live?.record ?? this.#store.session(id);
-      if (record?.reference || record?.wentBack?.session.reference)
+      if (
+        record &&
+        (live?.adapter?.canResume === false ||
+          record.reference ||
+          record.copyOf ||
+          record.wentBack?.session.reference ||
+          record.wentBack?.session.copyOf)
+      )
         await this.#checkResume(record.agent, live?.adapter?.canResume);
+    }
+  }
+
+  #requireRecoverableAgents(id: string) {
+    this.#options.checkSideChatRecovery?.(id);
+    const live = this.#find(id);
+    if (live?.adapter && (!live.record.reference || live.adapter.canResume === false)) {
+      const agent = this.#findAdapter(live.record.agent)?.name ?? "This program";
+      throw new MethodError(
+        errorCode.notAllowed,
+        `${agent} cannot resume this conversation after it closes. Restore the original folder and check again.`,
+      );
     }
   }
 
@@ -4812,8 +5057,73 @@ export class Sessions implements ToolSessions {
     return projectSessionIds(this.#options.db, project).filter((id) => this.usesProjectFolder(id));
   }
 
-  checkRelocation(project: string) {
-    return this.#requireResume(this.#projectUsers(project));
+  async checkRelocation(project: string, trustChanged: boolean) {
+    const checkIdle = () => {
+      this.#refuseProjectRemoval(project);
+      const affected = trustChanged
+        ? projectSessionIds(this.#options.db, project)
+        : this.#projectUsers(project);
+      for (const id of affected) {
+        const live = this.#find(id);
+        this.#refusePendingChange(id);
+        if (
+          live?.turn ||
+          live?.hold ||
+          live?.replacing ||
+          live?.background.running.length ||
+          this.#options.sideChatWorking?.(id) ||
+          this.#closing.has(id) ||
+          live?.switching.size
+        )
+          throw changeInProgress();
+        this.#requireRecoverableAgents(id);
+      }
+    };
+    checkIdle();
+    await this.#requireResume(this.#projectUsers(project));
+    return checkIdle;
+  }
+
+  async recoverFolder(
+    { session, project }: ParsedParams<"sessions.continueWithoutFolder">,
+    checkFolder: () => void,
+    bind: () => string,
+  ) {
+    const release = this.claimMove(session);
+    try {
+      const check = () => {
+        const live = this.#moveOwner(session);
+        if (live.record.project !== project || live.record.parent || this.#owner(session) !== live)
+          throw new MethodError(errorCode.notAllowed, "This session does not own that folder.");
+        this.#refuseProjectRemoval(project);
+        this.#refuseSource(live);
+        this.#checkSwitch(session, "anew");
+        if (
+          this.#closed ||
+          live.replacing ||
+          live.background.running.length ||
+          openRequests(live).length ||
+          this.#options.sideChatWorking?.(session) ||
+          this.#schedules?.hasDelivery(session)
+        )
+          throw changeInProgress();
+        this.adapter(live.record.agent);
+        checkFolder();
+        this.#requireRecoverableAgents(session);
+        return live;
+      };
+      check();
+      await this.#closeForMove([session]);
+      const live = check();
+      const next = bind();
+      live.record = { ...live.record, project: next };
+      live.needsNoTrust = false;
+      this.#commands.clearWhere((id) => id === session);
+      this.#put(live);
+      return { project: next };
+    } finally {
+      release();
+    }
   }
 
   closeForPromotion(project: string) {
@@ -5425,7 +5735,7 @@ export class Sessions implements ToolSessions {
     let deadline = this.#deadline();
     try {
       if (live.opening) {
-        const outcome = await Promise.race([live.opening, deadline.expired]);
+        const outcome = await Promise.race([live.opening.done, deadline.expired]);
         if (outcome === "timed-out") throw this.#switchTimedOut(change.target);
       }
       if (change.kind === "model" && live.replacingProcess) {
@@ -5725,10 +6035,22 @@ export class Sessions implements ToolSessions {
   }
 
   async #begin(live: Live, turn: Turn, adapter: AgentAdapter, input: GivenInput): Promise<void> {
+    if (this.#closed || live.turn !== turn) return;
+    if (input.kind === "message" && !this.#owner(live.record.id).record.worktree) {
+      try {
+        if (this.#options.projectMissing?.(live.record.project))
+          throw new Error("The agent could not start because this session's folder is missing.");
+      } catch (error) {
+        this.#guard(() =>
+          this.#settle(live, { kind: "failed", error: describe(error), code: "agent_not_started" }),
+        );
+        return;
+      }
+    }
     if (live.adapter && !live.adapter.closing && !(await this.#gather(live, turn))) return;
     if (live.opening) {
       const { opening } = live;
-      await turn.record.step("earlier_agent", () => opening);
+      await turn.record.step("earlier_agent", () => opening.done);
       if (this.#closed || live.turn !== turn) return;
     }
     if (live.adapter !== undefined && this.#projectOf(live)?.trust === "ask") {
@@ -5820,10 +6142,12 @@ export class Sessions implements ToolSessions {
         };
         const report = (event: AdapterEvent) => this.#report(live, generation, event);
         const take = this.#isCoordinator(id) ? withoutQuietWords(report) : report;
+        const controller = new AbortController();
         const opening = turn.record
           .step("open_agent", () =>
             adapter.open({
               sessionId: id,
+              openingSignal: controller.signal,
               knownSkills: this.#commands.knownSkills(id),
               readForWrite: async (path) => this.#options.readForWrite?.(id, path),
               onModelFallback:
@@ -5899,15 +6223,24 @@ export class Sessions implements ToolSessions {
               throw clean;
             },
           );
-        live.opening = opening.then(
-          (value) => value,
-          () => undefined,
-        );
+        live.opening = {
+          done: opening.catch(() => undefined),
+          cancel: () => {
+            live.opening = undefined;
+            live.generation++;
+            controller.abort();
+            release();
+          },
+        };
         try {
           opened = await opening;
         } finally {
-          live.opening = undefined;
+          if (!controller.signal.aborted) live.opening = undefined;
           if (live.record.archivedAt !== null) this.#trimArchived();
+        }
+        if (controller.signal.aborted) {
+          await opened.close();
+          return;
         }
         if (this.#closed) return;
         if (generation !== live.generation) {
@@ -5935,8 +6268,9 @@ export class Sessions implements ToolSessions {
         if (person && aside !== undefined) prompt = aside + "\n\n" + prompt;
         if (turn.missed) prompt = turn.missed.text + "\n\n" + prompt;
         const { pendingHandover, id, agent } = live.record;
+        let handover: string | undefined;
         if (pendingHandover !== undefined) {
-          const handover = this.#store.handover(id, pendingHandover, agent);
+          handover = this.#store.handover(id, pendingHandover, agent);
           if (!handover) throw new Error("Whaleshark could not read the handover for this agent.");
           prompt = handover + "\n\n" + prompt;
           turn.handover = pendingHandover;
@@ -5959,13 +6293,23 @@ export class Sessions implements ToolSessions {
         this.#join(live, turn, adapter, { text: lead.join("\n\n"), attachments });
         const joined = turn.together?.joined ?? [];
         const files = this.#handed([...attachments, ...joined.flatMap((one) => one.attachments)]);
-        const messageStart = prompt.length - message.length;
+        const replay = input.left?.byPerson ? input.left.message : undefined;
+        const messageStart = prompt.length - (replay?.text ?? message).length;
+        const context = replay && this.#restartContext(id, prompt, replay, handover);
         const taker = opened;
         await turn.record.step("send_message", async () =>
-          taker.startTurn(togetherText(prompt, joined), files, messageStart),
+          taker.startTurn(togetherText(prompt, joined), files, messageStart, context),
         );
         if (live.turn !== turn || live.adapter !== opened) return;
         turn.startedIn = opened;
+        if (turn.begun) {
+          const started = () => {
+            turn.begun?.();
+            turn.begun = undefined;
+          };
+          if (opened.whenTurnStarts) opened.whenTurnStarts(started);
+          else started();
+        }
         for (const entry of live.queue) {
           if (entry.kind === "steer")
             this.#handSteer(
@@ -6019,7 +6363,10 @@ export class Sessions implements ToolSessions {
     const turn = live.turn;
     const event = turn?.stop ? cutByStop(reported) : reported;
     const untaken = turn?.untaken;
-    if (turn && !besideTheTurn(event)) turn.untaken = undefined;
+    if (turn && !besideTheTurn(event)) {
+      turn.untaken = undefined;
+      this.#options.sign?.(live.record.id);
+    }
     if (turn?.mayMiss && showsTaken(event)) {
       turn.mayMiss = false;
       this.#cutOff.clearMissed(live.record.id);
@@ -6062,7 +6409,7 @@ export class Sessions implements ToolSessions {
           return;
         }
         if (event.usagePending) live.pendingResult = live.usageTurn;
-        if (turn.stop && (turn.stop.by !== "pause" || event.outcome === "interrupted"))
+        if (turn.stop && (!turn.stop.by || event.outcome === "interrupted"))
           return this.#settle(live, { kind: "stopped" });
         if (event.outcome === "failed") {
           const error =
@@ -6076,7 +6423,7 @@ export class Sessions implements ToolSessions {
           return this.#settle(
             live,
             { kind: "failed", error, limit },
-            event.unavailableSkill ? turn.queuedMessage : undefined,
+            event.unavailableSkill && !turn.begun ? turn.queuedMessage : undefined,
           );
         }
         return this.#settle(live, {
@@ -6973,6 +7320,10 @@ export class Sessions implements ToolSessions {
     if (outcome.kind !== "done") this.#options.forgetBrief?.(live.record.id);
     if (outcome.kind === "failed")
       outcome = this.#recognised(live, { ...outcome, error: diagnostic(outcome.error) });
+    if (turn.begun) {
+      turn.begun(outcome.kind === "failed" ? outcome.error : undefined);
+      if (outcome.kind === "failed") outcome = { kind: "stopped", by: "restart" };
+    }
     if (outcome.kind === "done" && !turn.compact)
       this.#options.signInSeen?.(live.record.agent, "signed-in");
     const now = this.#clock.now();
@@ -6992,7 +7343,7 @@ export class Sessions implements ToolSessions {
       outcome.kind === "failed"
         ? { ...outcome, limit }
         : outcome.kind === "stopped"
-          ? { ...outcome, by: turn.stop?.by }
+          ? { by: turn.stop?.by, ...outcome }
           : outcome,
     );
     const refused = this.#asksAboutRefusal(live, turn, outcome) ? turn.refused : undefined;
@@ -7018,14 +7369,17 @@ export class Sessions implements ToolSessions {
       for (const request of requests) {
         this.#writeClosed(live, request, { outcome: "cancelled" }, now);
       }
-      if (outcome.kind === "stopped") this.#cutOff.clearInstead(next.id);
+      if (outcome.kind === "stopped" && turn.stop?.by !== "restart")
+        this.#cutOff.clearInstead(next.id);
       if (state === "stopped") live.timeline.stopSubagents(now);
       ended = live.timeline.settle(now, turnEnd);
       this.#options.finishNews?.(next.id, outcome.kind === "done");
+      const isRestart = outcome.kind === "stopped" && (outcome.by ?? turn.stop?.by) === "restart";
       if (next.state === "needs-you") this.#cutOff.saveRecovery(next.id, { resting: state });
-      else this.#cutOff.clearRecovery(next.id);
+      else if (!isRestart) this.#cutOff.clearRecovery(next.id);
       if (turn.compact) this.#cutOff.endCompaction(next.id);
-      const hasIt = outcome.kind === "done" || (outcome.kind !== "failed" && turn.startedIn);
+      const hasIt =
+        outcome.kind === "done" || (outcome.kind !== "failed" && turn.startedIn && !isRestart);
       if (turn.mayMiss && hasIt) this.#cutOff.clearMissed(next.id);
       this.#releaseWatch(live, turn.firstSeq);
       if (this.#keepsPoints(live)) {
@@ -7545,7 +7899,8 @@ export class Sessions implements ToolSessions {
         queuedMessage = { text: input.text, files: ids(input.attachments), quotes: queuedLinks };
       let recoveryPrefix: CutMessage | undefined;
       const replacing = input.kind === "message" && input.replacingDenial === true;
-      const left = this.#leftOff(next.id, replacing);
+      const given = input.kind === "message" ? input.left : undefined;
+      const left = given ?? this.#leftOff(next.id, replacing);
       const told = left && input.kind === "message" && (goesOn || !input.text.startsWith("/"));
       if (told) {
         const cut = goesOn ? left : { ...left, again: false };
@@ -7580,10 +7935,11 @@ export class Sessions implements ToolSessions {
       if (!told || left.turn !== "goes-on") this.#options.finishNews?.(next.id, false);
       if (replacing) this.#cutOff.consumeInstead(next.id);
       this.#cutOff.turnBegins(next.id, {
-        goesOn,
+        goesOn: goesOn && !given?.byPerson,
         told: !!told || replacing,
         ...(input.kind === "compact" && { compact: { lastActivity: next.lastActivity } }),
       });
+      if (live.restart) this.#cutOff.setTurn(next.id, "stopping");
       if (input.kind === "compact" && goesOn) {
         const notice = { kind: "notice", text: compactAgainNotice, startsTurn: true } as const;
         firstSeq = live.timeline.addNow(randomUUID(), notice, now).seq;
@@ -7696,8 +8052,12 @@ export class Sessions implements ToolSessions {
     if (starting) this.#starting.delete(starting);
     if (input.kind === "message" && !input.automatic && !input.origin)
       this.#failures.delete(live.record.id);
+    let begun: Turn["begun"];
+    if (live.restart) live.restart.begun = new Promise((resolve) => (begun = resolve));
+    live.unrestarted = undefined;
     const turn: Turn = {
       run,
+      begun,
       firstSeq,
       messageSeq,
       queuedMessage,
@@ -7757,6 +8117,7 @@ export class Sessions implements ToolSessions {
     if (cancelled && input.kind === "message" && input.automatic !== "limit-reset")
       this.#continues.schedule();
     this.#put(live);
+    this.#options.sign?.(live.record.id);
     publishAsked?.();
     this.#endGoOnHold(live.record.id);
     if (input.kind === "own") {
@@ -8957,10 +9318,17 @@ export class Sessions implements ToolSessions {
   }
 
   /** Ordered after every version still waiting in a running turn. */
-  addNotice(sessionId: string, text: string, source: "tool" | "cleanup" = "tool"): void {
+  addNotice(
+    sessionId: string,
+    text: string,
+    source: "tool" | "cleanup" | "browser-end" | { browserPage: string } = "tool",
+  ): void {
     const live = this.#get(sessionId);
-    if (source === "tool" && live.record.archivedAt !== null) return;
-    this.#notice(live, text);
+    if ((source === "tool" || typeof source === "object") && live.record.archivedAt !== null)
+      return;
+    if (typeof source === "object")
+      this.#addItem(live, { kind: "notice", text, browserPage: source.browserPage });
+    else this.#notice(live, text);
   }
 
   jobNotice(id: string, text: string, accepted: () => void) {

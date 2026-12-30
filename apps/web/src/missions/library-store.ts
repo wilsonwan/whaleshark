@@ -85,6 +85,12 @@ export class ProjectLibrary {
     void this.#read();
   };
 
+  dismissFailure(problem: unknown) {
+    if (problem !== this.#problem || !this.#shown.failure) return;
+    this.#publish({ ...this.#shown, failure: "" });
+    this.#check();
+  }
+
   /** The latest list, read first when there was a change. Rejects when it cannot be read. */
   async latest(): Promise<Library> {
     while (this.#isOutdated()) await this.#read(true);

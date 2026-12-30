@@ -24,6 +24,19 @@ function setup(browserPreview = false) {
   const leftOut: number[] = [];
   const client = new ClientConnection({
     browserPreview,
+    browserAct: browserPreview
+      ? async () => {
+          throw new Error("Unexpected browser action");
+        }
+      : undefined,
+    browserOpen: browserPreview
+      ? {
+          async open() {
+            throw new Error("Unexpected browser open");
+          },
+          release() {},
+        }
+      : undefined,
     browserRead: browserPreview
       ? async () => {
           throw new Error("Unexpected browser read");
@@ -98,6 +111,7 @@ describe("client connection", () => {
           "session-links",
           "git-stop",
           "phones",
+          "phone-sign-out",
           "timeline-edits",
           "github-sign-in",
           "github-tool",
@@ -195,6 +209,7 @@ describe("client connection", () => {
           "sessions-go-on",
           "project-places",
           "project-relocation",
+          "session-folder-recovery",
           "skills",
           "skill-text",
           "project-choices",
@@ -233,11 +248,13 @@ describe("client connection", () => {
           "mission-library",
           "mission-pause",
           "mission-limits",
+          "mission-moves",
           "mission-kept-files",
           "mission-messages",
           "mission-names",
           "mcp-apps",
           "mcp-edits",
+          "mcp-command-startup",
           "start-anew",
           "computer-use",
           "agent-updates",
@@ -252,11 +269,13 @@ describe("client connection", () => {
           "git-text-rules",
           ...(preview
             ? [
+                "browserOpen",
                 "portForwardStreams",
                 "portForwardFamily",
                 "phoneDoor",
                 "hub-reach",
                 "clientRequests",
+                "browserActions",
                 "browserPreview",
               ]
             : []),
@@ -264,6 +283,16 @@ describe("client connection", () => {
         app: { name: "test-client", version: "1.2.3" },
       },
     ]);
+  });
+
+  test.each([false, true])("only the server announces restart, server first=%s", (first) => {
+    const fake = setup();
+    if (!first) fake.client.open();
+    fake.sendBytes(preamble);
+    fake.send({ ...serverHello(), features: ["mission-restart", "unknown"] });
+    if (first) fake.client.open();
+    expect(fake.client.hello.features).not.toContain("mission-restart");
+    expect(fake.client.features).toEqual(["mission-restart"]);
   });
 
   test("it accepts the server's hello and calls ping", async () => {

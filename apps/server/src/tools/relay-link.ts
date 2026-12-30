@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Writable } from "node:stream";
 import { HttpTransport, type HttpOptions } from "./http-transport.ts";
+import { CommandConnection, type LocalCommand } from "./command-connection.ts";
 import type { GivenSecrets } from "../given-secrets.ts";
 import { genAi } from "../record/genai.ts";
 import { known, record, type Attributes, type Span } from "../record/index.ts";
@@ -57,6 +58,7 @@ interface Options {
   apps?: McpApps;
   hub?: boolean;
   http?: HttpOptions;
+  command?: LocalCommand;
   clock: SessionClock;
   budget: RelayBudget;
   name: string;
@@ -78,6 +80,7 @@ export class RelayLink {
   id?: string;
   readonly reading = new AbortController();
   #http?: HttpTransport;
+  #command?: CommandConnection;
   #phase: "starting" | "initialized" | "ready" | "closed" = "starting";
   #handshakeTimer?: unknown;
   #version?: string;
@@ -153,6 +156,30 @@ export class RelayLink {
         options.refused("256 KiB command line");
         this.close();
       });
+      if (options.command) {
+        this.#checks(options.command.credentials);
+        this.#command = new CommandConnection(options.command, {
+          name: options.name,
+          clock: options.clock,
+          refused: options.refused,
+          buffers: this.#buffers,
+          stdio: this.#stdio,
+          pending: () => !!(this.#client.size || this.#server.size),
+          read: (chunk) => this.read(chunk),
+          answer: (text) => {
+            const decoded = decodeMessage(Buffer.from(text), this.#fromServer?.());
+            if (!decoded || decoded.message.kind !== "response") return this.close();
+            const target = this.#client.get(decoded.message.id);
+            if (target?.method === "tools/list") target.toolRevision = this.toolRevision;
+            this.#receive(decoded.message, decoded.compact);
+          },
+          reset: () => {
+            this.#buffers.resetLine();
+            this.#seenServer.clear();
+          },
+          close: (reason) => this.close(reason),
+        });
+      }
     }
   }
 
@@ -329,9 +356,10 @@ export class RelayLink {
         this.#options.apps && message.kind === "request" && message.method === "initialize"
           ? advertise(compact)
           : compact,
-        message.kind === "request" ? message.id : undefined,
+        message,
         res,
         replyTo,
+        elapsed,
       ),
     );
     if (!isWritten) {
@@ -376,8 +404,10 @@ export class RelayLink {
     return stream;
   }
 
-  #write(text: string, id?: Id, res?: RelayAnswer, replyTo?: string) {
+  #write(text: string, message?: Message, res?: RelayAnswer, replyTo?: string, elapsed = 0) {
+    const id = message?.kind === "request" ? message.id : undefined;
     const request = id === undefined ? undefined : key(id);
+    if (this.#command && message) return this.#command.write(text, message, request, elapsed);
     if (this.#http) {
       const release = this.#buffers.hold(Buffer.byteLength(text));
       if (!release) return false;
@@ -404,6 +434,7 @@ export class RelayLink {
     request.releaseId?.();
     this.#options.clock.clearTimeout(request.timer);
     map.delete(id);
+    this.#command?.settled();
     return request;
   }
 
@@ -419,7 +450,7 @@ export class RelayLink {
       target.stream?.clear();
       target.stream?.stream.end();
       this.#http?.cancel(hash, "request");
-      return this.#stdio?.discard(hash);
+      return this.#command ? this.#command.discard(hash) : this.#stdio?.discard(hash);
     }
     if (target.replying) this.#http?.cancel(hash, "reply");
     const queued = this.#waiting.findIndex((item) => item.request === hash);
@@ -436,6 +467,7 @@ export class RelayLink {
       try {
         const decoded = decodeMessage(bytes, this.#fromServer?.());
         if (!decoded) return this.close();
+        if (this.#command?.receive(decoded.message, decoded.compact)) return;
         this.#receive(decoded.message, decoded.compact);
       } catch {
         this.close();
@@ -489,6 +521,7 @@ export class RelayLink {
         this.#flush(stream);
       }
       this.#client.delete(id);
+      this.#command?.settled();
       stream.send({
         text: frame,
         end: true,
@@ -561,6 +594,7 @@ export class RelayLink {
     this.#phase = "closed";
     this.reading.abort();
     this.#http?.close();
+    this.#command?.close();
     this.id = undefined;
     this.#buffers.close();
     this.#stdio?.close();

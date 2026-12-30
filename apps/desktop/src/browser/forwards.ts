@@ -1,5 +1,11 @@
 import { createServer, type Server, type ServerOpts, type Socket } from "node:net";
-import { entityIdSchema, maxForwardStreams, portForwardFamilyFeature } from "@whaleshark/protocol";
+import {
+  BrowserReadError,
+  browserOpenInput,
+  entityIdSchema,
+  maxForwardStreams,
+  portForwardFamilyFeature,
+} from "@whaleshark/protocol";
 import { address, validPort } from "./address";
 import type { Platform } from "../platform";
 import type { ServerConnection } from "../server-connection";
@@ -12,6 +18,11 @@ export interface Target {
   route: number;
   session: string;
 }
+export type Choice = NonNullable<ReturnType<Forwards["select"]>> & {
+  serverOrigin?: string;
+  streamResult?: () => StreamStatus | undefined;
+  release?: () => void;
+};
 type Action = Target &
   (
     | { action: "list" }
@@ -26,7 +37,7 @@ type State =
   | { state: "waiting" }
   | { state: "failed"; reason: Failure }
   | { state: "starting"; bind: Binding }
-  | { state: "open"; bind: Binding; reason: StreamStatus | null };
+  | { state: "open"; bind: Binding; result?: StreamStatus };
 interface Forward extends Target {
   id: number;
   remote: number;
@@ -34,12 +45,15 @@ interface Forward extends Target {
   local: number | null;
   status: State;
   retire: () => void;
+  personal: boolean;
+  agentUses: number;
 }
 interface Options {
   registry: MachineRegistry;
   commands: SshLinks["commands"];
   platform: Platform;
   open(target: Target, connection: number, text: string): void;
+  usesLocalPort?(port: number): boolean;
   log(line: string): void;
   changed(revision: number): void;
   server?: (options: ServerOpts) => Server;
@@ -90,10 +104,17 @@ function same(a: Target, b: Target) {
   return a.machine === b.machine && a.route === b.route && a.session === b.session;
 }
 
+function failure(status: State) {
+  if (status.state === "failed") return status.reason;
+  if (status.state === "open" && status.result && status.result !== "ok") return status.result;
+  return null;
+}
+
 export class Forwards {
   #options: Options;
   #windows: boolean;
   #records = new Set<Forward>();
+  #waiting = new Set<() => void>();
   #streams = new Set<{ record: Forward; abort: AbortController }>();
   #revision = 1;
   #next = 1;
@@ -111,6 +132,7 @@ export class Forwards {
 
   #changed() {
     this.#options.changed(++this.#revision);
+    for (const check of this.#waiting) check();
   }
 
   #log(record: Forward, outcome: string) {
@@ -182,7 +204,7 @@ export class Forwards {
     if (directory && !directory.watching) directory.watch();
   }
 
-  select(scope: Target, connection: number, text: string) {
+  select(scope: Target, connection: number, text: string, forAgent = false) {
     const target = this.#target(scope);
     if (!target) return;
     const local = this.#direct(scope);
@@ -227,6 +249,7 @@ export class Forwards {
       );
     };
     if (!current()) return;
+    if (record && !forAgent) record.personal = true;
     const url = parsed ?? new URL("http://localhost:" + actual);
     if (!local) url.hostname = "127.0.0.1";
     return {
@@ -238,7 +261,68 @@ export class Forwards {
     };
   }
 
-  async request(input: unknown) {
+  async selectAgent(
+    scope: Target,
+    connection: number,
+    text: string,
+    signal: AbortSignal,
+  ): Promise<Choice | undefined> {
+    signal.throwIfAborted();
+    if (!browserOpenInput.safeParse({ url: text }).success)
+      throw new BrowserReadError("not_allowed");
+    if (this.#direct(scope)) return this.select(scope, connection, text, true);
+    const address = new URL(text);
+    const remote = Number(address.port || (address.protocol === "https:" ? 443 : 80));
+    if (address.hostname === "localhost") address.hostname = "127.0.0.1";
+    const id = await this.request(
+      {
+        ...scope,
+        action: "create",
+        connection,
+        remote,
+        family: address.hostname === "[::1]" ? 6 : 4,
+      },
+      true,
+    );
+    const record = [...this.#records].find((r) => r.id === id && same(r, scope));
+    if (!record) return;
+    record.agentUses++;
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      if (--record.agentUses === 0 && !record.personal) this.#remove(record);
+    };
+    if (record.status.state === "starting")
+      await new Promise<void>((resolve) => {
+        const check = () => {
+          if (!signal.aborted && this.#records.has(record) && record.status.state === "starting")
+            return;
+          this.#waiting.delete(check);
+          signal.removeEventListener("abort", check);
+          resolve();
+        };
+        this.#waiting.add(check);
+        signal.addEventListener("abort", check);
+        check();
+      });
+    if (
+      !signal.aborted &&
+      this.#records.has(record) &&
+      record.status.state === "open" &&
+      record.local
+    ) {
+      const serverOrigin = address.origin;
+      address.hostname = "127.0.0.1";
+      address.port = String(record.local);
+      const choice = this.select(scope, connection, address.href, true);
+      const status = record.status;
+      if (choice) return { ...choice, serverOrigin, streamResult: () => status.result, release };
+    }
+    release();
+  }
+
+  async request(input: unknown, forAgent = false) {
     if (this.#closed || !valid(input) || this.#direct(input)) return;
     const target = this.#target(input);
     if (!target) return;
@@ -264,7 +348,7 @@ export class Forwards {
           remote,
           local,
           state: status.state,
-          reason: "reason" in status ? status.reason : null,
+          reason: failure(status),
           generation: status.state === "open" ? status.bind.generation : null,
         })),
       };
@@ -277,15 +361,24 @@ export class Forwards {
         return;
       if (!connection.directory.watching) connection.directory.watch();
       const { family } = input;
-      const existing = rows.find((r) => r.remote === input.remote && r.family === family);
+      const existing = rows.find(
+        (r) =>
+          r.remote === input.remote &&
+          (r.family === family ||
+            (forAgent && family === 4 && !r.family && !this.#byServer(connection))),
+      );
       if (existing) {
-        if (existing.status.state === "failed") this.#start(existing, input.connection);
+        if (!forAgent) existing.personal = true;
+        if (existing.status.state === "failed")
+          this.#start(existing, input.connection, undefined, forAgent);
         return existing.id;
       }
       if (this.#limit(scope)) return;
       const retire = () => this.#remove(record);
       const record: Forward = {
         ...scope,
+        personal: !forAgent,
+        agentUses: 0,
         id: this.#next++,
         remote: input.remote,
         family,
@@ -378,7 +471,10 @@ export class Forwards {
     record: Forward,
     connection: number,
     port = record.local ?? (record.remote >= 1024 ? record.remote : 0),
+    forAgent = !record.personal,
   ) {
+    const occupied = (value: number) => forAgent && this.#options.usesLocalPort?.(value);
+    if (port && occupied(port)) port = 0;
     const owner = this.#target(record)?.connection;
     const server = (this.#options.server ?? createServer)({
       pauseOnConnect: true,
@@ -392,7 +488,7 @@ export class Forwards {
       if (!this.#live(record, bind)) return;
       if (port && record.status.state === "starting") {
         const next = record.remote >= 1024 && port !== record.remote ? record.remote : 0;
-        this.#start(record, connection, next);
+        this.#start(record, connection, next, forAgent);
       } else this.#fail(record, "bind");
     };
     server.on("error", failed);
@@ -405,11 +501,12 @@ export class Forwards {
         typeof address === "string" ||
         address.address !== "127.0.0.1" ||
         !validPort(address.port) ||
-        address.port < 1024
+        address.port < 1024 ||
+        occupied(address.port)
       )
         return this.#fail(record, "bind");
       record.local = address.port;
-      record.status = { state: "open", bind, reason: null };
+      record.status = { state: "open", bind };
       this.#changed();
     });
     this.#changed();
@@ -431,11 +528,9 @@ export class Forwards {
     } else if (result === "session_archived" || result === "not_found") {
       for (const other of this.#records) if (same(record, other)) this.#remove(other);
     } else {
-      const reason = result === "ok" ? null : result;
-      if (reason !== record.status.reason) {
-        record.status.reason = reason;
-        this.#changed();
-      }
+      const previous = failure(record.status);
+      record.status.result = result;
+      if (failure(record.status) !== previous) this.#changed();
     }
   }
 
@@ -465,6 +560,7 @@ export class Forwards {
       session: record.session,
       remote: record.remote,
       ipv6: record.family === 6,
+      agentPreview: record.agentUses > 0,
       signal,
       current,
       report,

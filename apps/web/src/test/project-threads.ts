@@ -1,4 +1,9 @@
-import { missionsFeature, missionThreadsFeature } from "@whaleshark/protocol";
+import {
+  missionsFeature,
+  missionThreadsFeature,
+  type Params,
+  type Result,
+} from "@whaleshark/protocol";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { expect, vi } from "vite-plus/test";
 import { showSession, type ConnectionStatus, type Session } from "../sessions";
@@ -143,6 +148,18 @@ export const featuresOf = (features: readonly string[] | null) =>
   }) as unknown as ConnectionStatus;
 
 type Call = NonNullable<Source["missions"]>["call"];
+
+export function interceptHistory(
+  source: Source,
+  page: (params: Params<"missions.threads">) => Promise<Result<"missions.threads">>,
+) {
+  const store = source.missions!;
+  const { call } = store;
+  return vi
+    .spyOn(store, "call")
+    .mockImplementation(((method: never, params: never) =>
+      method === "missions.threads" ? page(params) : call.call(store, method, params)) as Call);
+}
 
 /** Puts something in place of the answers to `missions.changeThread`, for as long as it gives any. */
 export function interceptThreads(

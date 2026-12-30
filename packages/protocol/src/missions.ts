@@ -62,6 +62,7 @@ export const missionMovesFeature = "mission-moves";
 export const missionKeptFilesFeature = "mission-kept-files";
 /** A server that announces it takes, sends and applies `projectMessages`. An app shows and changes it. */
 export const missionMessagesFeature = "mission-messages";
+export const missionRestartFeature = "mission-restart";
 
 /** An app that announces it shows something useful in a mission whose coordinator is silent. */
 export const missionNamesFeature = "mission-names";
@@ -271,6 +272,10 @@ export type Mission = z.output<typeof missionSchema>;
 export const missionPartStates = ["next", "working", "checking", "done"] as const;
 export type MissionPartState = (typeof missionPartStates)[number];
 
+/** Whether the stored state rules out a suggestion, even if no session remains. */
+export const partHasRun = (state: string) =>
+  state === "working" || state === "checking" || state === "done";
+
 export const missionPartSchema = z.object({
   id: missionIdSchema,
   title: oneLine(missionLimits.partTitle),
@@ -281,6 +286,10 @@ export const missionPartSchema = z.object({
   note: freeText(missionLimits.note),
   /** The session that works on it, or did last. */
   session: entityIdSchema.nullable(),
+  /** For a working part without a session, whether the server is making one. Older servers omit it. */
+  starting: z.boolean().optional().catch(undefined),
+  /** Present only when removing a folder deleted this thread's conversation. */
+  deletedWithFolder: z.literal(true).optional().catch(undefined),
   pullRequests: z.array(pullRequestSummarySchema.pick({ number: true, state: true })).max(50),
   updatedAt: safeCount(),
 });
@@ -417,7 +426,16 @@ const result = z.object({ mission: missionSchema });
 const missionUsageFigures = usageFiguresSchema.extend({
   /** The models that did it, the one with the most tokens first. */
   models: z
-    .array(z.object({ agent: agentIdSchema, model: modelIdSchema.nullable() }))
+    .array(
+      z.object({
+        agent: agentIdSchema,
+        model: modelIdSchema.nullable(),
+        /** What this model used. Missing from older servers. */
+        tokens: usageFiguresSchema
+          .pick({ input: true, output: true, cacheRead: true, cacheWrite: true })
+          .optional(),
+      }),
+    )
     .max(missionLimits.usageModels),
 });
 const edits = definition
@@ -445,6 +463,8 @@ export const missionMethods = {
         rules: definition.shape.rules.optional(),
         /** The permission mode of the coordinator, and the most that its sessions may have. */
         mode: permissionModeSchema.optional(),
+        /** How many files the app adds right after this, which only the first turn waits for. */
+        files: z.int().min(1).max(missionLimits.library).optional(),
       })
       .refine(
         ({ title, goal, endless }) =>
@@ -608,6 +628,8 @@ export const missionMethods = {
   },
   /** Tells the coordinator the news that waits, also when the person stopped it. */
   "missions.tellNews": { params: one, result: z.object({}) },
+  /** Ends the agent of the coordinator and lets it go on in the same conversation. */
+  "missions.restartCoordinator": { params: one, result: z.object({}) },
   /** Closes something the coordinator asked, and tells it the answer. Without a text it only closes. */
   "missions.answer": {
     params: one

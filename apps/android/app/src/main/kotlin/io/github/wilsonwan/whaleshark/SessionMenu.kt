@@ -48,6 +48,7 @@ import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 import io.github.wilsonwan.whaleshark.theme.cardCorner
+import io.github.wilsonwan.whaleshark.theme.projectsIcon
 
 /** A place of a session that its menu opens. */
 internal enum class SessionView(val label: String, val icon: ImageVector, val tag: String) {
@@ -65,6 +66,7 @@ internal enum class MenuStep(val title: String?) {
     MAIN(null),
     ARCHIVE("Archive this session and its subagents?"),
     MOVE("Move to another computer"),
+    PROJECT("Move into a project"),
     ANEW("Start the agent anew"),
     DELETE("Delete session?"),
     RENAME("Rename"),
@@ -148,6 +150,10 @@ internal fun SessionMenu(
         if (action == RowAction.SUGGEST && thread != null) return act(ThreadAct.SUGGEST)
         if (target != null) actions?.choose(target, action, title, until, inside != null)
     }
+    val leave = {
+        sessions?.projectMoves?.close(row.id)
+        dismiss()
+    }
     val controls = inside?.controls
     val canStart =
         controls != null &&
@@ -158,10 +164,11 @@ internal fun SessionMenu(
             row.session.switchBlock(startAnew = true) == null &&
             !controls.busy(Operation.AGENT)
     val title = if (step == MenuStep.RENAME && thread != null) RENAME_THREAD else step.title
-    Sheet(title ?: original.title, dismiss, heading = false) {
+    Sheet(title ?: original.title, leave, heading = false) {
         val back = {
             when {
                 step == MenuStep.SNOOZE_UNTIL -> go(MenuStep.SNOOZE)
+                step == MenuStep.PROJECT && sessions?.projectMoves?.back(row.id) == true -> {}
                 start == MenuStep.MAIN -> go(MenuStep.MAIN)
                 else -> dismiss()
             }
@@ -187,6 +194,7 @@ internal fun SessionMenu(
                     dismiss,
                     if (canStart) ({ go(MenuStep.ANEW) }) else null,
                     { go(MenuStep.FOLDER) },
+                    { go(MenuStep.PROJECT) },
                     { go(MenuStep.MOVE) },
                 ) {
                     when (it) {
@@ -244,6 +252,7 @@ internal fun SessionMenu(
                     }
                 }
             MenuStep.MOVE -> Rows { MoveSheet(row, target, dismiss) }
+            MenuStep.PROJECT -> if (sessions != null) IntoProject(row, sessions, leave)
             MenuStep.FOLDER -> if (sessions != null) MakeFolder(sessions, row.id, dismiss)
             MenuStep.DELETE ->
                 Rows {
@@ -363,6 +372,7 @@ private fun ColumnScope.Main(
     dismiss: () -> Unit,
     anew: (() -> Unit)?,
     promote: () -> Unit,
+    intoProject: () -> Unit,
     move: () -> Unit,
     choose: (RowAction?) -> Unit,
 ) {
@@ -468,6 +478,14 @@ private fun ColumnScope.Main(
                     dismiss()
                     share()
                 }
+            if (sessions?.missions?.moves == true && row.movesIntoProject)
+                MenuRow(
+                    INTO_PROJECT_LABEL,
+                    projectsIcon,
+                    "menu-into-project",
+                    enabled,
+                    choose = intoProject,
+                )
             if (
                 target != null &&
                     section != Section.ARCHIVED &&
@@ -578,12 +596,14 @@ internal fun MenuRow(
     tag: String,
     enabled: Boolean = true,
     aside: (@Composable () -> Unit)? = null,
+    detail: String? = null,
     choose: () -> Unit,
 ) =
     SheetRow(
         label,
         tag,
         opens(enabled, choose),
+        detail = detail,
         height = menuRow,
         icon = {
             Icon(

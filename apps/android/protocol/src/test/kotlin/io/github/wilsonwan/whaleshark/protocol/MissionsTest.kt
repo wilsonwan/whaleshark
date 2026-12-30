@@ -166,11 +166,28 @@ class MissionsTest {
     @Test
     fun aNameIsEnoughForAProject() {
         val agent = MissionAgent("claudecode")
-        val sent = Missions.create(MissionPlan("Kites", "", "", emptyList(), agent, agent)).params
+        val plan = MissionPlan("Kites", "", "", emptyList(), agent, agent)
+        val sent = Missions.create(plan).params
         val shown = params("missions.create").last()
+        assertEquals(shown, Missions.create(plan, nameOnly = true).params)
         assertEquals(shown, JsonObject(sent.filterKeys { it in shown }))
         assertEquals(setOf("endless", "maxSessions", "rules"), sent.keys - shown.keys)
         assertEquals(JsonPrimitive(true), sent["endless"])
+    }
+
+    @Test
+    fun theNumberOfFilesIsSentOnlyWhenThereAreSome() {
+        val plan = detail().mission.plan
+        assertFalse("files" in Missions.create(plan).params)
+        for (count in listOf(1, 12, LibraryLimits.FILES)) assertEquals(
+            JsonPrimitive(count),
+            Missions.create(plan, count).params["files"],
+        )
+        for (count in listOf(-1, LibraryLimits.FILES + 1)) assertThrows(
+            IllegalArgumentException::class.java
+        ) {
+            Missions.create(plan, count)
+        }
     }
 
     @Test
@@ -182,6 +199,9 @@ class MissionsTest {
             short.run { listOf(done, total, needsYou, newDecisions) },
         )
         assertTrue((entity("mission", data.with("state", "reached")) as EntityData.Mission).reached)
+        assertFalse(short.hasAsks)
+        val uncounted = data.with("needsYou", JsonPrimitive(0)).with("hasAsks", JsonPrimitive(true))
+        assertEquals(short.copy(needsYou = 0, hasAsks = true), entity("mission", uncounted))
 
         val session = directory.first { it.str("kind") == "session" && "mission" in it.obj("data") }
         val own = (entity("session", session.obj("data")) as EntityData.Session).mission
@@ -241,6 +261,26 @@ class MissionsTest {
     }
 
     @Test
+    fun aCoordinatorIsRestartedByItsProject() {
+        val call = Missions.restartCoordinator(id)
+        assertEquals("missions.restartCoordinator", call.method.name)
+        assertEquals(params("missions.restartCoordinator").single(), call.params)
+        call.method.result(results("missions.restartCoordinator").single())
+    }
+
+    @Test
+    fun aProjectSaysSinceWhenItsCoordinatorIsSilent() {
+        val data = directory.first { it.str("kind") == "mission" }.obj("data")
+        fun since(json: JsonObject) =
+            (entity("mission", json) as EntityData.Mission?)?.run { silentSince }
+        assertEquals(1766044800000, since(data.with("silentSince", JsonPrimitive(1766044800000))))
+        assertNull(since(data.with("silentSince", JsonNull)))
+        assertNotNull(entity("mission", JsonObject(data - "silentSince")))
+        assertNull(since(JsonObject(data - "silentSince")))
+        assertNull(entity("mission", data.with("silentSince", "long")))
+    }
+
+    @Test
     fun aThreadSaysWhereItStands() {
         val sent = directory.filter { it.str("kind") == "mission-thread" }.map { it.obj("data") }
         val threads = sent.map { entity("mission-thread", it) }
@@ -268,6 +308,8 @@ class MissionsTest {
         assertEquals(MissionThreadState.RESOLVED, resolved.state)
         assertEquals("person", resolved.resolvedBy)
         assertEquals(resolved.since, resolved.resolvedAt)
+        val gone = sent[2].with("session", JsonNull).with("deletedWithFolder", JsonPrimitive(true))
+        assertEquals(resolved.copy(session = null), entity("mission-thread", gone))
         assertEquals(EntityData.RemovedMissionThread, removed)
         turnedDown as EntityData.MissionThread
         assertEquals(MissionThreadState.ARCHIVED, turnedDown.state)
@@ -317,8 +359,13 @@ class MissionsTest {
         assertEquals(listOf("Basket", "Prices"), usage.threads.map { it.title })
         val (basket, prices) = usage.threads
         assertEquals(
-            listOf(UsedModel("claudecode", "sonnet"), UsedModel("claudecode", "haiku")),
+            listOf("sonnet" to tokens(1500, 800, 40000, 3000), "haiku" to tokens(500, 200, 6000, 0))
+                .map { (model, tokens) -> UsedModel("claudecode", model, tokens) },
             basket.share.models,
+        )
+        assertEquals(
+            basket.share.figures.tokens,
+            basket.share.models.sumOf { checkNotNull(it.tokens).tokens },
         )
         assertEquals(listOf(UsedModel("codex", null)), prices.share.models)
         assertEquals(whole.objects("threads").first().str("session"), basket.session)
@@ -338,6 +385,10 @@ class MissionsTest {
 
         val exact = method.result(large)
         assertEquals(BigInteger("9007199254740992"), exact.totals.input)
+        assertEquals(
+            BigInteger("9007199254740992"),
+            exact.threads.single().share.models.single().tokens?.input,
+        )
         assertEquals(0L, exact.coordinator.figures.turns)
         assertNull(exact.threads.single().session)
         assertNull(exact.pricesAsOf)
@@ -345,6 +396,29 @@ class MissionsTest {
         val broken = whole.objects("threads").first().with("title", "")
         val kept = whole.with("threads", JsonArray(listOf(broken) + whole.objects("threads")))
         assertEquals(usage, method.result(kept.with("later", "x")))
+    }
+
+    private fun tokens(vararg kinds: Long) =
+        kinds.map(BigInteger::valueOf).let { (input, output, read, write) ->
+            ModelTokens(input, output, read, write)
+        }
+
+    @Test
+    fun aSessionMovesIntoAProjectAndOutAgain() {
+        val (move, lower) = params("missions.addSession")
+        val session = move.str("session")
+        assertEquals(
+            listOf(move, lower),
+            listOf(false, true).map { Missions.addSession(id, session, it).params },
+        )
+        val answer = results("missions.addSession").single()
+        assertEquals(answer.str("thread"), Missions.addSession(id, session).method.result(answer))
+        assertThrows(JsonReadException::class.java) {
+            Missions.addSession(id, session).method.result(answer.with("thread", "shop"))
+        }
+        val out = params("missions.takeOut").single()
+        assertEquals(out, Missions.takeOut(id, out.str("thread")).params)
+        assertThrows(IllegalArgumentException::class.java) { Missions.takeOut(id, "shop") }
     }
 
     @Test
@@ -506,6 +580,19 @@ class MissionsTest {
         assertEquals(ItemContent.Unknown, read(JsonObject(rules - "undone")))
         val older = JsonObject(notice - "rules").item().content
         assertEquals(ItemContent.Notice(notice.str("text")), older)
+    }
+
+    @Test
+    fun aPartSaysWhatItsAgentIsToldToDo() {
+        val sent = whole.getValue("parts").jsonArray.single().jsonObject
+        fun read(part: JsonObject) =
+            detail(whole.with("parts", JsonArray(listOf(part)))).parts.single().detail
+        assertEquals(sent.str("detail"), read(sent))
+        assertEquals("One\n  two", read(sent.with("detail", JsonPrimitive("One\n  two"))))
+        val long = "🌱".repeat(4_000)
+        assertEquals(long, read(sent.with("detail", JsonPrimitive(long))))
+        assertEquals("", read(sent.with("detail", JsonPrimitive(""))))
+        assertEquals("", read(JsonObject(sent - "detail")))
     }
 
     @Test

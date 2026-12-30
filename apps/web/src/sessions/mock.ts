@@ -550,13 +550,25 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   const queues = new Map<string, readonly QueueEntry[]>(Object.entries(sample.queues ?? {}));
   const uploads = mockUploads(maxSessions * maxMessageAttachments);
   const libraries = mockLibraries(uploads.bytesOf);
-  const missions = mockMissions(options.missions, startCoordinator, libraries, {
-    find: (session, change) => ruleLine(session, change)?.rules,
-    markUndone(session, change) {
-      const line = ruleLine(session, change);
-      if (line?.rules) write(session!, { ...line, rules: { ...line.rules, undone: true } });
+  const missions = mockMissions(
+    options.missions,
+    startCoordinator,
+    libraries,
+    {
+      find: (session, change) => ruleLine(session, change)?.rules,
+      markUndone(session, change) {
+        const line = ruleLine(session, change);
+        if (line?.rules) write(session!, { ...line, rules: { ...line.rules, undone: true } });
+      },
     },
-  });
+    {
+      find: (id) => findAny(id),
+      change(id, fields) {
+        const session = findAny(id);
+        if (session) publish({ sessions: [{ ...session, ...fields } as Session] });
+      },
+    },
+  );
   for (const queue of queues.values()) {
     for (const entry of queue) uploads.mark(entry.attachments ?? [], "queued");
   }
@@ -2316,6 +2328,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         folders.places(Date.now(), state.settings?.projectsFolder ?? newProjectsFolder),
       ),
     projectMissing: async () => ok(false),
+    continueWithoutFolder: async () => failed("This folder is still here."),
     relocateProject: async () => failed("This folder is still here."),
     async holdsSomethingToTrust(id) {
       const project = state.projects.find((candidate) => candidate.id === id);

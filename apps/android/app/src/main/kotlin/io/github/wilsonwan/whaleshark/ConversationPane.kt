@@ -140,7 +140,10 @@ internal fun ConversationDetails(
     several: Boolean = false,
     openSession: (String) -> Unit = {},
 ) {
-    if (sessions != null) ReturnToPlace(sessions, id)
+    if (sessions != null) {
+        ReturnToPlace(sessions, id)
+        ReturnToTask(sessions, chatPlace(id))
+    }
     val holder = rememberSaveableStateHolder()
     val setups = sessions?.setups
     RetainedEffect(setups, id) {
@@ -314,10 +317,13 @@ private fun ConversationBody(
     var stepsOpen by rememberSaveable { mutableStateOf(false) }
     val low = LocalWindowInfo.current.containerDpSize.height < lowForWriting
     val archivedProject = directory.archivedProjectOf(id)
+    val paused = row?.session?.mission?.let { directory.mission(it.id)?.pausedAt } != null
     val box: @Composable (Dp) -> Unit = { room ->
         val inCard = sessions?.cards?.chat?.takeIf { it.chat == id }?.writing != null
         if (!low || !inCard)
             Column {
+                SilentLine(sessions, directory, row, connection != null)
+                AddingInChat(sessions, directory, row, openPage)
                 ConversationFiles(sessions, directory, id, row, openSession)
                 val move = row?.session?.move
                 val moving = sessions?.moving
@@ -328,6 +334,10 @@ private fun ConversationBody(
                     MoveStatus(moving, id, move, connection, room) { menu = MenuStep.MOVE }
                 if (archivedProject != null && sessions != null)
                     ArchivedBar(sessions, archivedProject, connection != null)
+                else if (paused)
+                    Box(Modifier.fillMaxWidth().padding(20.dp).testTag("paused-bar")) {
+                        QuietWords("This project is paused. Resume it to send a message.")
+                    }
                 else if (
                     row != null &&
                         controls != null &&
@@ -359,6 +369,7 @@ private fun ConversationBody(
                             if (controls.answered && !asked && summary == null)
                                 NextPill(controls, nextRequest)
                             thread?.let { ThreadBar(sessions.missions.threads, it) }
+                            val ring = rememberUsageRing(sessions, row, openSession)
                             Composer(
                                 controls,
                                 session,
@@ -376,6 +387,7 @@ private fun ConversationBody(
                                         inProject = row.owner is MissionOf,
                                     )
                                 else null,
+                                ring,
                             ) {
                                 store?.snapshot?.value?.items?.lastOrNull()?.seq ?: 0
                             }
@@ -432,7 +444,8 @@ private fun ConversationBody(
                 stepsOpen = false
             }
         if (sessions != null) RowFailure(sessions.rowActions)
-        if (row?.session?.mission != null) ThreadFailure(sessions?.missions?.threads)
+        val acts = sessions?.missions?.threads
+        if (row?.session?.mission != null || acts?.failed == row?.id) ThreadFailure(acts)
         val step = menu
         if (step != null && row != null)
             SessionMenu(
@@ -697,9 +710,11 @@ private fun Place(
     val owner = row.owner as? MissionOf
     val mission = owner?.let { directory.missionLine(it, row.id) }
     val folder =
-        if (owner == null || directory.project(row.session.project)?.withoutFolder != true)
-            row.project
-        else sessions?.missions?.desk(owner.mission)?.mission?.let(directory::folderOf)
+        when {
+            directory.project(row.session.project)?.withoutFolder != true -> row.project
+            owner == null || owner.part != null -> "No folder"
+            else -> sessions?.missions?.desk(owner.mission)?.mission?.let(directory::folderOf)
+        }
     val colors = MaterialTheme.colorScheme
     Row(
         Modifier.semantics(mergeDescendants = true) { stateDescription = row.status.words },

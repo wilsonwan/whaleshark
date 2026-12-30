@@ -1,7 +1,13 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
-import { hubMcpPrefix, maxMcpServers, maxHubMcpName, type McpServer } from "@whaleshark/protocol";
+import {
+  hubMcpPrefix,
+  maxMcpServers,
+  maxHubMcpName,
+  mcpCommandStartupFeature,
+  type McpServer,
+} from "@whaleshark/protocol";
 import { online } from "./place";
-import { useSource, useSourceState } from "../sessions";
+import { hasFeature, useConnection, useSource, useSourceState } from "../sessions";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { RadioGroup } from "../ui/RadioGroup";
@@ -19,6 +25,7 @@ export function Editor({
   initial,
   old,
   place,
+  shared,
   send,
   busy,
 }: {
@@ -26,10 +33,12 @@ export function Editor({
   old?: McpServer;
   /** Given when a new server can also run on the hub. */
   place?: HubPlace;
+  shared?: boolean;
   send: (action: Change | HubAdd | LocalAdd) => void;
   busy: boolean;
 }) {
   const source = useSource();
+  const connection = useConnection();
   const isBlankAtFirst = !initial && !old;
   const saved = isBlankAtFirst ? unfinishedServer(source) : undefined;
   const resume = saved?.hub === place?.hub.id ? saved : undefined;
@@ -61,7 +70,21 @@ export function Editor({
         computers: allowed,
       });
   }
-  const given = hub ? { ...d, enabled: true } : d;
+  const startup =
+    !http &&
+    !hub &&
+    !shared &&
+    !unavailable &&
+    hasFeature(local?.connection ?? connection, mcpCommandStartupFeature);
+  const given = {
+    ...d,
+    enabled: hub ? true : d.enabled,
+    startWithSession: startup
+      ? d.startWithSession
+      : shared && old?.transport.kind === "command"
+        ? old.transport.startWithSession
+        : undefined,
+  };
   function edit(patch: Partial<Draft>) {
     const next = { ...d, ...patch };
     set(next);
@@ -99,7 +122,7 @@ export function Editor({
               text +
               value.slice(input.selectionEnd ?? value.length);
             const change = patch(next);
-            const issues = check({ ...d, ...change }, old).errors;
+            const issues = check({ ...given, ...change }, old).errors;
             const error = issues[key] ?? issues.size ?? issues.fields;
             if (error || /[\r\n]/.test(text)) show({ [key]: error ?? "Paste one line only." });
             else edit(change);
@@ -124,12 +147,12 @@ export function Editor({
         {before && (
           <>
             <strong>Now</strong>
-            <Review value={before} />
+            <Review value={before} startup={startup} />
           </>
         )}
         {local && <strong>Only on {local.name}</strong>}
         <strong>{before ? "After saving" : "New server"}</strong>
-        <Review value={review.next} hub={hub?.name} />
+        <Review value={review.next} hub={hub?.name} startup={startup} />
         {hub && place && (
           <>
             <HubSees hub={hub.name} isProgram={!http} />
@@ -318,7 +341,7 @@ export function Editor({
           </div>
         );
       })}
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         {[false, true].map((secret) => (
           <Button
             key={String(secret)}
@@ -333,6 +356,21 @@ export function Editor({
           </Button>
         ))}
       </div>
+      {startup && (
+        <div className="flex min-w-0 flex-col gap-1">
+          <Switch
+            label="Start with every session"
+            className="[&>span]:whitespace-normal"
+            checked={d.startWithSession ?? false}
+            aria-describedby={prefix + "startup"}
+            onCheckedChange={(startWithSession) => edit({ startWithSession })}
+          />
+          <p id={prefix + "startup"} className="text-small wrap-anywhere text-muted">
+            The server normally starts when an agent uses a tool. Turn this on for a file watcher
+            that needs to run from the start.
+          </p>
+        </div>
+      )}
       {["fields", "args", "size", "change"].map(
         (key) =>
           errors[key] && (

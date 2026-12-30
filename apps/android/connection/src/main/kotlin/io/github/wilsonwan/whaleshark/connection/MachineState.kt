@@ -1,7 +1,9 @@
 package io.github.wilsonwan.whaleshark.connection
 
 import io.github.wilsonwan.whaleshark.protocol.AppInfo
+import io.github.wilsonwan.whaleshark.protocol.MISSION_LIBRARY
 import io.github.wilsonwan.whaleshark.protocol.MISSION_LOOKS
+import io.github.wilsonwan.whaleshark.protocol.MISSION_RESTART
 import io.github.wilsonwan.whaleshark.protocol.SESSIONS_GO_ON
 
 /** Each time is in milliseconds since the epoch. */
@@ -29,6 +31,10 @@ sealed interface MachineState {
         val clockAhead: Long = 0,
         /** Whether the server announced [MISSION_LOOKS], which the phone does not have to. */
         val missionLooks: Boolean = false,
+        /** Whether the server announced [MISSION_LIBRARY], which the phone does not have to. */
+        val missionLibrary: Boolean = false,
+        /** Whether the server announced [MISSION_RESTART]. */
+        val missionRestart: Boolean = false,
     ) : MachineState
 
     data class Reconnecting(val nextAttemptAt: Long, val lastFailure: String) : MachineState
@@ -37,7 +43,8 @@ sealed interface MachineState {
      * Waits for [MachineConnection.connect] or a new grant of access through
      * [MachineConnection.admitted].
      */
-    data class NeedsPerson(val reason: NeedsPersonReason) : MachineState
+    data class NeedsPerson(val reason: NeedsPersonReason, val pairingEnded: Boolean = false) :
+        MachineState
 
     data class NotInstalled(val reason: NotInstalledReason, val nextCheckAt: Long) : MachineState
 

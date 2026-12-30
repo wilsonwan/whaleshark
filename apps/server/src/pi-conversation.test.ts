@@ -5,6 +5,24 @@ const delta = {
   assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "a" },
 };
 
+test("Pi confirms a start only when the prompt has been accepted", () => {
+  const { pi, reply, events } = fixture();
+  const refused = vi.fn();
+  pi.start("One");
+  pi.whenTurnStarts(refused);
+  reply(0);
+  expect(refused).not.toHaveBeenCalled();
+  reply(1, {}, { success: false, error: "Cannot start" });
+  expect(events.at(-1)).toMatchObject({ outcome: "failed", error: "Cannot start" });
+  const started = vi.fn();
+  pi.start("Two");
+  pi.whenTurnStarts(started);
+  expect(started).not.toHaveBeenCalled();
+  reply(2, { disposition: "started" });
+  expect(started).toHaveBeenCalledTimes(1);
+  expect(refused).not.toHaveBeenCalled();
+});
+
 test("the first successful prompt asks once for the reference, even after refusal", () => {
   const { pi, commands, events, reply } = fixture();
   pi.start("one");

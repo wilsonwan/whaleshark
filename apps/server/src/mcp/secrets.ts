@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
+  chmodSync,
   closeSync,
   constants,
   readSync,
@@ -7,6 +8,7 @@ import {
   fsyncSync,
   fstatSync,
   lstatSync,
+  mkdtempSync,
   openSync,
   readdirSync,
   renameSync,
@@ -121,9 +123,9 @@ export class Secrets {
     throw new MethodError(errorCode.invalidParams, this.#place.refusal);
   }
 
-  #folder(id: string | undefined, create: boolean) {
+  #folder(id: string | undefined, create: boolean, root = this.#place.root) {
     let path = this.#dataDir;
-    for (const part of [...this.#place.root, id]) {
+    for (const part of [...root, id]) {
       if (part === undefined) break;
       path = join(path, part);
       if (create) makePrivateFolder(path);
@@ -485,6 +487,28 @@ export class Secrets {
 
   checkRemoval(id: string) {
     this.#folder(id, false);
+  }
+
+  /** Moves the private folder with the command. Call the return value if removal fails. */
+  archiveCommand(id: string, settings: string) {
+    const folder = this.#folder(id, false);
+    const root = this.#folder(undefined, true, ["mcp", "removed"])!;
+    const path = mkdtempSync(join(root, id + "-"));
+    const secrets = join(path, "secrets");
+    try {
+      chmodSync(path, 0o700);
+      const file = join(path, "server.json");
+      writeFileSync(file, settings, { flag: "wx", mode: 0o600, flush: true });
+      chmodSync(file, 0o600);
+      if (folder) renameSync(folder, secrets);
+    } catch {
+      rmSync(path, { recursive: true });
+      this.#unsafe();
+    }
+    return () => {
+      if (folder) renameSync(secrets, folder);
+      rmSync(path, { recursive: true });
+    };
   }
 
   remove(id: string) {

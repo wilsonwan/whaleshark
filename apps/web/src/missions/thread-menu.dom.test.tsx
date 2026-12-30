@@ -41,7 +41,15 @@ beforeEach(useFastClock);
 const conversation = (id: string) =>
   document.querySelector<HTMLElement>(`[data-conversation="${id}"]`)!;
 const bar = () => screen.queryByRole("group", { name: "Resolved thread" });
-const rowMenu = ["Open as a page", "Mark as unread", "Rename", "Suggest a new name", "Pin"];
+const takeOut = "Take out of the project";
+const rowMenu = [
+  "Open as a page",
+  "Mark as unread",
+  "Rename",
+  "Suggest a new name",
+  "Pin",
+  takeOut,
+];
 
 describe("the menu of a row", () => {
   test("has every entry in its order, and with the letters that press them", async () => {
@@ -52,7 +60,7 @@ describe("the menu of a row", () => {
       menu()
         .getAllByRole("menuitem")
         .map((item) => item.getAttribute("aria-keyshortcuts")),
-    ).toEqual(["O", "U", "R", null, "P", "A"]);
+    ).toEqual(["O", "U", "R", null, "P", null, "A"]);
     expect(menu().getAllByRole("separator")).toHaveLength(2);
     await user.keyboard("{Escape}");
     await openMenu("tray");
@@ -243,17 +251,18 @@ describe("the menu of the open thread and of its page", () => {
     const { user } = await openProject({ at: threadPlace("tray") });
     await openThreadMenu(user);
     const names = entries();
-    expect(names.slice(0, 8)).toEqual([
+    expect(names.slice(0, 9)).toEqual([
       "Previous thread",
       "Next thread",
       "Open as a page",
       "Rename",
       "Suggest a new name",
       "Pin",
+      takeOut,
       "Earlier sessions",
       "Resolve",
     ]);
-    expect(names.length).toBeGreaterThan(8);
+    expect(names.length).toBeGreaterThan(9);
     expect(screen.getByRole("menu").querySelector("[role=menuitem][data-letter]")).toBeNull();
     expect(entry(/^Previous thread/).textContent).toContain("PageUp");
     expect(entry(/^Resolve/).textContent).toContain("Enter");
@@ -346,6 +355,20 @@ describe("resolving", () => {
       );
     },
   );
+
+  test("Undo goes away when the resolved thread loses its conversation", async () => {
+    const app = await openProject();
+    await resolveRow(app, "names");
+    await screen.findByRole("button", { name: "Undo" });
+    const detail = app.source.missions!.known(missionId)!;
+    detail.parts.find(({ id }) => id === idOf("names"))!.session = null;
+    app.put("names", { archivedAt: Date.now() });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Undo" })).toBeNull());
+    await app.user.click(button(/^Resolved/));
+    await app.user.click(row("names"));
+    expect(await thread().findByText("This thread’s conversation was deleted.")).toBeTruthy();
+    expect(bar()).toBeNull();
+  });
 
   test("with a view that leaves resolved threads out, the row goes and Undo brings it back", async () => {
     const app = await openProject();

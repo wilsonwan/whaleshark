@@ -12,10 +12,10 @@ const keysOnly = sshState(forgeId, {
   keysOnly: true,
 });
 
-async function renderRow(command?: string | null) {
+async function renderRow(command?: string | null, state = keysOnly) {
   const machines = fakeMachines([
     localSummary(connectedState(1)),
-    sshSummary(forgeId, "Forge", keysOnly),
+    sshSummary(forgeId, "Forge", state),
   ]);
   const keyCommand = vi.fn(async () => command);
   const fake = fakeServer(connectedState(1));
@@ -47,6 +47,24 @@ test("without a key here, the line makes one", async () => {
   const { row } = await renderRow(null);
   expect(await row.findByText("ssh-keygen -t ed25519")).toBeTruthy();
   expect(row.getByText(/^This computer has no key yet\./)).toBeTruthy();
+});
+
+test("confirmed loss of access keeps the saved computer and explains how to connect again", async () => {
+  const { row, user, machines } = await renderRow(
+    "add the key",
+    sshState(forgeId, {
+      state: "needs-person",
+      reason: "auth",
+      pairingEnded: true,
+      message: "Pair again to restore access.",
+    }),
+  );
+  expect(row.getByText("Pairing ended")).toBeTruthy();
+  expect(row.getByText(/Pair again to restore access/)).toBeTruthy();
+  expect(await row.findByText(/To add access by hand/)).toBeTruthy();
+  await user.click(row.getByRole("button", { name: "Try again" }));
+  expect(machines.mocks.retry).toHaveBeenCalledWith(forgeId);
+  expect(machines.mocks.remove).not.toHaveBeenCalled();
 });
 
 test("an older desktop app has only the words and the button", async () => {

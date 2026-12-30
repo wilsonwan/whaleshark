@@ -1,5 +1,5 @@
 import { Ellipsis } from "lucide-react";
-import { memo, useState, type FocusEvent, type ReactNode } from "react";
+import { memo, useState, type FocusEvent } from "react";
 import { plainText } from "../git";
 import { TitleField } from "../sessions";
 import { Checkbox } from "../ui/Checkbox";
@@ -7,11 +7,11 @@ import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
 import { rowAttribute } from "./thread-row";
 import { ThreadSign } from "./ThreadSign";
-import { threadName, type Thread } from "./threads";
+import { canOpenThread, threadName, type Thread } from "./threads";
 
 /** What a row can ask for. The functions stay the same, so that it is not drawn again. */
 export interface RowHandlers {
-  open: (session: string) => void;
+  open: (thread: Thread) => void;
   /** Opens the menu at the dots. */
   menu: (id: string) => void;
   tick: (id: string) => void;
@@ -148,9 +148,15 @@ export const ThreadRow = memo(function ThreadRow({
           )}
         />
       )}
-      <Opener session={isRenaming ? null : session} says={says} onOpen={handlers.open}>
-        {content}
-      </Opener>
+      {!isRenaming && canOpenThread(thread) ? (
+        <button type="button" {...says} onClick={() => handlers.open(thread)}>
+          {content}
+        </button>
+      ) : (
+        <div role="group" {...says}>
+          {content}
+        </div>
+      )}
       {session !== null && !isRenaming && (showsDots || isTabStop) && (
         <button
           type="button"
@@ -171,26 +177,3 @@ export const ThreadRow = memo(function ThreadRow({
     </li>
   );
 });
-
-function Opener({
-  session,
-  says,
-  onOpen,
-  children,
-}: {
-  /** Null for a row that opens nothing. */
-  session: string | null;
-  says: object;
-  onOpen: (session: string) => void;
-  children: ReactNode;
-}) {
-  return session === null ? (
-    <div role="group" {...says}>
-      {children}
-    </div>
-  ) : (
-    <button type="button" {...says} onClick={() => onOpen(session)}>
-      {children}
-    </button>
-  );
-}

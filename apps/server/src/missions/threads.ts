@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import {
   maxThreadAboutLength,
   missionLimits,
+  partHasRun,
   type MissionAsk,
   type MissionThread,
   type ParsedParams,
@@ -205,7 +206,9 @@ export class Threads {
     const asks = store.openAsks(id);
     return plan.flatMap((part) => {
       const own = sessions.get(part.id) ?? [];
-      const isDone = part.state === "done" && !own.some((one) => this.#runs(one));
+      const isDone = own.length
+        ? part.state === "done" && !own.some((one) => this.#runs(one))
+        : partHasRun(part.state);
       const since = isDone
         ? (rows.get(part.id)?.resolvedAt ?? part.updatedAt)
         : dismissed.get(part.id);
@@ -285,7 +288,7 @@ export class Threads {
         isPutAway:
           mission.archivedAt !== null || !!(session?.isPutAway && session.archivedAt !== null),
         canCoordinatorAct,
-        isPartDone,
+        partState: part.state,
         resolvedAt,
         createdAt,
         dismissedAt: dismissed.get(part.id) ?? null,
@@ -307,14 +310,19 @@ export class Threads {
         state,
         since,
         session: session?.session ?? null,
+        ...(state === "resolved" && part.deletedWithFolder && { deletedWithFolder: true as const }),
         about:
-          !session && state !== "working"
-            ? beginning(row?.problem ?? readStart(row?.start)?.about ?? part.detail)
-            : "",
+          session || state === "working"
+            ? ""
+            : beginning(
+                state === "resolved"
+                  ? part.note
+                  : (row?.problem ?? readStart(row?.start)?.about ?? part.detail),
+              ),
         ...(suggestion && { suggestion }),
         origin: row?.origin ?? (start ? originOf(start) : "coordinator"),
         resolvedAt: isPartDone ? resolvedAt : null,
-        resolvedBy: isPartDone ? resolver(row) : null,
+        resolvedBy: isPartDone ? (session ? resolver(row) : (row?.resolvedBy ?? null)) : null,
         createdAt,
       };
       const waits = state === "waiting";
