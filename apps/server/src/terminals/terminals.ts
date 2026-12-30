@@ -554,6 +554,8 @@ export class Terminals {
         const record = parseHostTerminal(result.terminal);
         if (record !== undefined && record.job === job) entry = this.#keepTerminal(record);
       },
+      undefined,
+      checkSetup && ((record) => this.#closeLateSetup(record)),
     );
     if (entry === undefined) throw unavailable("The terminal host sent an invalid reply.");
     if (signal?.aborted) {
@@ -565,6 +567,13 @@ export class Terminals {
     this.#options.log(`Created terminal ${entry.terminal.id} for ${targetText(target)}`);
     this.#broadcast(entry);
     return this.#present(entry.terminal);
+  }
+
+  #closeLateSetup(record: HostTerminal): void {
+    this.#broadcast(this.#keepTerminal(record));
+    closeSetupTerminal(this, record.id).catch(() =>
+      this.#options.log(`Could not stop setup terminal ${record.id}, which started too late`),
+    );
   }
 
   #keepTerminal(record: HostTerminal): Entry {
