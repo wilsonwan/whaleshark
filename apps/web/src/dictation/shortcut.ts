@@ -1,5 +1,5 @@
 import { eventKey, type KeyEventLike } from "../commands/shortcuts";
-import { readSavedSetting } from "../saved-settings/store";
+import { readSavedSetting, watchSavedSettings } from "../saved-settings/store";
 import { currentConversationId } from "../sessions";
 
 /**
@@ -21,6 +21,7 @@ const mounted: DictationControl[] = [];
 const ranks: readonly Rank[] = ["focused", "page", "away"];
 
 function current() {
+  if (!readSavedSetting("dictation.enabled")) return;
   for (const rank of ranks) {
     const ranked = mounted.filter((entry) => entry.rank === rank);
     const session = rank === "page" ? currentConversationId() : null;
@@ -33,11 +34,18 @@ function current() {
 }
 
 export function toggleControl(control: DictationControl) {
+  if (!readSavedSetting("dictation.enabled")) return;
   if (control.listening()) control.finish();
   else control.start();
 }
 
 let stopHolding: (() => void) | undefined;
+
+export function onDictationDisabled(cancel: () => void) {
+  return watchSavedSettings(["dictation.enabled"], () => {
+    if (!readSavedSetting("dictation.enabled")) cancel();
+  });
+}
 
 function hold(control: DictationControl, pressed: KeyEventLike) {
   const mode = readSavedSetting("dictation.shortcut");
@@ -61,7 +69,9 @@ function hold(control: DictationControl, pressed: KeyEventLike) {
   }
   window.addEventListener("keyup", keyUp, true);
   window.addEventListener("blur", release);
+  const unwatch = onDictationDisabled(() => stopHolding?.());
   stopHolding = () => {
+    unwatch();
     stopHolding = undefined;
     window.removeEventListener("keyup", keyUp, true);
     window.removeEventListener("blur", release);
@@ -69,7 +79,7 @@ function hold(control: DictationControl, pressed: KeyEventLike) {
   if (!running) control.start();
 }
 
-export const canDictate = () => mounted.length > 0;
+export const canDictate = () => mounted.length > 0 && readSavedSetting("dictation.enabled");
 
 export function toggleDictation() {
   const control = current();

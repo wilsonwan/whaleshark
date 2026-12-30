@@ -39,11 +39,12 @@ import { retryRecording } from "./recording";
 import { addFiles } from "./attachments";
 import { busyReason } from "./busy";
 import { ongoingSound, useUnheard } from "../dictation";
-import { activeRecording, hearsMicrophone, micBusy } from "./dictate";
+import { hearsMicrophone, micBusy } from "./dictate";
 import { archivedText, type Chip, type Draft } from "./drafts";
 import { HasDropSignAround } from "./drop-sign";
 import { ExcerptChips } from "./ExcerptChips";
-import { LiveWords, useLiveWords } from "./LiveWords";
+import { DictationLevel } from "./DictationControls";
+import { isComposing } from "./ongoing";
 import { NamedWords } from "./NamedWords";
 import { type FolderPlace, useNamedFolder } from "./named-folder";
 import { useSuggestions } from "./Suggestions";
@@ -131,7 +132,6 @@ export function MessageField({
     onChange,
     !!readOnly || taking !== null,
   );
-  const preview = activeRecording(draft)?.preview;
   const hears = hearsMicrophone(dictation);
   const unheard = useUnheard(ongoingSound, hears);
   const restore = useRef<typeof insertion>(undefined);
@@ -246,12 +246,14 @@ export function MessageField({
       element.setSelectionRange(undone.start, undone.end);
       element.scrollTop = undone.scroll;
     } else if (insertion) {
-      element.setSelectionRange(insertion.caret, insertion.caret);
+      element.setSelectionRange(
+        insertion.caret,
+        insertion.selectionEnd ?? insertion.caret,
+        insertion.direction,
+      );
       element.scrollTop = insertion.scroll;
     }
-  }, [field, value, preview, insertion]);
-
-  const words = useLiveWords(field, { text: value, insertion, dictation });
+  }, [field, value, insertion]);
 
   useLayoutEffect(() => {
     const at = caret.current;
@@ -262,9 +264,10 @@ export function MessageField({
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     // While an input method composes text, its keys belong to it.
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.nativeEvent.isComposing || event.keyCode === 229 || isComposing(draft)) return;
     if (
       insertion &&
+      insertion.original !== value &&
       !readOnly &&
       (event.ctrlKey || event.metaKey) &&
       !event.shiftKey &&
@@ -272,15 +275,17 @@ export function MessageField({
     ) {
       event.preventDefault();
       restore.current = insertion;
+      const command = insertion.originalCommand ? { command: insertion.originalCommand } : {};
       if (target?.project && !source.forMachine) {
         onChange(insertion.original);
-        draft.update({ insertion: undefined });
+        draft.update({ insertion: undefined, ...command });
         return;
       }
       const { recording } = insertion;
       const chips = draft.read().chips;
       draft.update({
         text: insertion.original,
+        ...command,
         spans: insertion.originalSpans,
         failure: null,
         ...(recording && { chips: chips.toSpliced(recording.index, 0, recording.chip) }),
@@ -384,11 +389,12 @@ export function MessageField({
             field.current?.focus();
           }}
         />
+        <DictationLevel bar={dictation} sendShowsWork />
         <div className="relative flex min-h-9 min-w-0 flex-col px-2 pt-1">
           {suggestions.threads.length > 0 && (
             <NamedWords
               field={field}
-              text={words.value}
+              text={value}
               threads={suggestions.threads}
               className={`mx-2 mt-1 ${typeLook}`}
             />
@@ -401,8 +407,7 @@ export function MessageField({
               predicted ? `Suggested: ${predicted.text}. Tab puts it here.` : undefined
             }
             rows={1}
-            value={words.value}
-            onScroll={words.onScroll}
+            value={value}
             readOnly={readOnly}
             maxLength={maxMessageLength * 2}
             {...suggestions.props}
@@ -429,15 +434,8 @@ export function MessageField({
             onKeyDownCapture={paste.keyDown}
             onKeyUp={paste.keyUp}
             onKeyDown={onKeyDown}
-            className={`relative max-h-[calc(12*var(--text-prose)*var(--text-prose--line-height)+var(--spacing)*2)] min-h-0 min-w-0 flex-auto resize-none overflow-y-auto bg-transparent outline-none placeholder:text-subtle ${typeLook} ${words.live ? "text-transparent" : "text-primary"}`}
+            className={`relative max-h-[calc(12*var(--text-prose)*var(--text-prose--line-height)+var(--spacing)*2)] min-h-0 min-w-0 flex-auto resize-none overflow-y-auto bg-transparent text-primary outline-none placeholder:text-subtle ${typeLook}`}
           />
-          {words.live && (
-            <LiveWords
-              live={words.live}
-              mirror={words.mirror}
-              className={`mx-2 mt-1 ${typeLook}`}
-            />
-          )}
           {predicted && (
             <div
               data-testid="prediction"

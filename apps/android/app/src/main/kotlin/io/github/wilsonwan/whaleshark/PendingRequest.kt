@@ -48,13 +48,14 @@ internal data class Response(val selected: Set<String> = emptySet(), val written
             else -> copy(selected = selected + option)
         }
 
-    fun write(text: String, multiple: Boolean): Response {
-        val edit = written.edit(text, ProtocolLimits.MAX_WRITTEN_LENGTH)
-        return copy(
+    fun write(text: String, multiple: Boolean) =
+        write(written.edit(text, ProtocolLimits.MAX_WRITTEN_LENGTH), multiple)
+
+    fun write(edit: Draft, multiple: Boolean) =
+        copy(
             selected = if (multiple || edit.attempted != null) selected else emptySet(),
             written = edit,
         )
-    }
 
     fun answer() =
         QuestionAnswer(
@@ -118,6 +119,56 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
     /** The id of the choice that says how far a yes reaches, once one was picked. */
     var reach by mutableStateOf<String?>(null)
     val instead = InsteadBox(composer, this)
+
+    internal inner class AnswerBox(val index: Int, val question: Question) :
+        InlineBox(composer.machine, ProtocolLimits.MAX_WRITTEN_LENGTH) {
+        override val sending
+            get() = busy
+
+        override val canDictate
+            get() = able && super.canDictate
+
+        override val shown
+            get() = !closed && index in responses.indices && fields[index] === this
+
+        override val place
+            get() = instead.place.takeIf { shown && instead.shown }
+
+        /** The choice that the words of a dictation took the place of, while that goes on. */
+        private var displaced: Pair<ComposerDictation.Attempt, Set<String>>? = null
+
+        override var draft: Draft
+            get() = responses.getOrNull(index)?.written ?: Draft()
+            set(value) {
+                update(index) { current ->
+                    val attempt = machine.dictation.current(this).takeUnless { question.multiple }
+                    if (attempt != null && current.selected.isNotEmpty())
+                        displaced = attempt to current.selected
+                    val next = current.write(value, question.multiple)
+                    displaced
+                        ?.takeIf { it.first === attempt && value.empty }
+                        ?.let { next.copy(selected = it.second) } ?: next
+                }
+            }
+    }
+
+    private val fields = mutableMapOf<Int, AnswerBox>()
+
+    fun field(index: Int, question: Question): AnswerBox =
+        fields[index]?.takeIf { it.question == question }
+            ?: AnswerBox(index, question).also { fields[index] = it }
+
+    val spokenAnswer
+        get() = if (machine.dictation.busy) fields.values.find { it.dictating } else null
+
+    fun sendAnswers(connection: Connected, inWords: Boolean) {
+        fun submit() {
+            if (inWords) update(0) { it.withoutChoice() }
+            answer(connection, Answer.Questions(responses.map { it.answer() }))
+        }
+        val box = spokenAnswer
+        if (box == null) submit() else box.finish(::submit)
+    }
 
     /** Whether the person wants to answer the only question in own words. */
     var writes by mutableStateOf(false)
@@ -259,6 +310,7 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
     }
 
     fun leave(ended: Boolean = false) {
+        spokenAnswer?.cancel()
         if (ended) end()
         if (ended && !busy && (sheet != null || failure == ENDED_REQUEST))
             composer.failure = ENDED_REQUEST
@@ -317,6 +369,7 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
         this?.request == summary.id && outcome != RequestOutcome.OPEN
 
     private fun close(notify: Boolean = true, taken: Boolean = false) {
+        spokenAnswer?.cancel()
         dismiss()
         closed = true
         end(taken)
@@ -378,6 +431,7 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
         if (!able || !current(connection)) return
         val details = (details(connection) as? SessionResult.Success)?.value ?: return
         if (!answer.matches(details)) return
+        if (answer is Answer.Dismiss) spokenAnswer?.cancel()
         if (
             answer is Answer.Questions &&
                 (waitingForFiles ||
@@ -397,8 +451,9 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
 
     /** Answers the only question with [option]. What was written goes to the message box then. */
     fun pick(connection: Connected, option: String) {
-        val before = responses.singleOrNull() ?: return
         if (!able || closed) return
+        spokenAnswer?.cancel()
+        val before = responses.singleOrNull() ?: return
         aside = before
         picked = option
         responses = listOf(Response(setOf(option)))

@@ -7,6 +7,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
@@ -39,9 +41,10 @@ internal class InsteadBox(
         MessageInput(
             machine,
             key,
-            { request.able && !request.closed && !dictating },
+            { request.able && !request.closed },
             { null },
             { place?.project },
+            limit = ProtocolLimits.MAX_WRITTEN_LENGTH,
         ) {
             null
         }
@@ -58,13 +61,12 @@ internal class InsteadBox(
         get() = composer.place.takeUnless { request.closed }
 
     val writing
-        get() = dictating || draft.text.isNotBlank()
+        get() = dictating || draft.text.isNotBlank() || draft.attempted != null
 
     val problem
         get() =
-            draft
-                .edit(draft.text, ProtocolLimits.MAX_WRITTEN_LENGTH)
-                .warning("Answers", ProtocolLimits.MAX_WRITTEN_LENGTH)
+            draft.warning("Answers", input.limit)
+                ?: draft.edit(draft.text, input.limit).warning("Answers", input.limit)
 
     fun forget() {
         machine.dictation.cancel(this)
@@ -188,8 +190,10 @@ internal fun DictatedField(
 ) {
     val input = box.input
     val recording = box.dictating
+    val focus = remember(input) { FocusRequester() }
     DisposableEffect(input) { onDispose { input.focus(false) } }
     Column {
+        if (recording) RecordingLevel(box, Modifier.align(Alignment.CenterHorizontally))
         Row(Modifier.padding(start = 4.dp, end = 6.dp), verticalAlignment = Alignment.Bottom) {
             Box(besideField, Alignment.Center) {
                 if (recording && enabled) CancelDictation(box) else leading()
@@ -200,22 +204,27 @@ internal fun DictatedField(
                         input.value,
                         input::type,
                         modifier
+                            .dictationKeys(box)
+                            .focusRequester(focus)
                             .fillMaxWidth()
                             .offset(x = (-14).dp)
                             .testTag(tag)
                             .semantics { contentDescription = label }
                             .onFocusChanged { input.focus(it.isFocused) },
                         enabled,
-                        readOnly = recording,
                         placeholder = { Text(if (recording) box.listening() else hint) },
                         maxLines = 5,
                         colors = clearField(),
                     )
                 }
-                if (recording) RecordingLevel(box)
             }
-            if (connection != null && box.machine.dictation.available(connection))
-                Box(besideField, Alignment.Center) { Dictate(box, connection) }
+            if (
+                connection != null &&
+                    box.machine.dictation.available(connection) &&
+                    LocalPhoneSettings.current.dictationEnabled &&
+                    box.machine.dictation.enabled
+            )
+                Box(besideField, Alignment.Center) { Dictate(box, connection, focus = focus) }
         }
         val notes = listOfNotNull(problem, box.failure)
         Column(Modifier.padding(horizontal = 18.dp)) {

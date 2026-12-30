@@ -213,6 +213,25 @@ class VoicePagesTest : ShellFixture() {
     }
 
     @Test
+    fun disablingDictationStopsTheTrialAndKeepsTheComputerChoice() = runTest {
+        open("dictation")
+        app.voice.chooseModel()
+        val computer = app.shared[Settings.dictationModelComputer]
+        press("try-dictation")
+        assertEquals(1, microphone.starts)
+        press("enable-dictation")
+        tag("try-dictation").assertDoesNotExist()
+        assertFalse(app.phone.dictationEnabled)
+        assertEquals(1, microphone.releases)
+        assertEquals(1, fake.params("dictation.cancel").size)
+        press("enable-dictation")
+        tag("try-dictation").assertExists()
+        assertTrue(app.phone.dictationEnabled)
+        assertEquals(computer, app.shared[Settings.dictationModelComputer])
+        assertEquals(1, microphone.starts)
+    }
+
+    @Test
     fun dictationIsTriedOnItsPageAndGoesIntoNoMessage() = runTest {
         open("dictation")
         tag("trial-words").assertTextEquals("Tap and say something to try it")

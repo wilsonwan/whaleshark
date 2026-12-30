@@ -17,7 +17,7 @@ Someone who only ever used one computer sees no difference.
 - What the [snooze menu](working-in-a-session.md#keep-order) offers.
 - Whether [Return sends a message or starts a new line](working-in-a-session.md#ask) on a
   physical keyboard.
-- How dictation, voice conversations and **Read aloud** work, and which computer does the work.
+- Which computer, service and model you use for dictation, voice conversations and **Read aloud**.
 - Your starred models, your saved prompts, and your personal word list for dictation.
 - The agent and model for new sessions, and which models each agent shows.
 - The [name and colour](agents.md#name-and-colour) you give an agent.
@@ -87,6 +87,11 @@ change colours a program sets by RGB value or by number from 16 to 255.
   from none to 400 ms. If your system asks for less movement, panels never move, whatever you choose.
 - The code font of the phone, which has fonts of its own, and whether it shows **Usage**.
 - The microphones and their order, the dictation shortcut and the voices that belong to the device.
+- **Settings → Dictation → Enable dictation** starts on for each device. Turning it off cancels
+  the current dictation, keeps your typing and corrections, and hides the recording controls.
+  The shortcut and the phone widget's speech action stop working here. Your other devices keep
+  their own choice. Turn it back on to use the same setup, including your word lists and choice
+  of whether to send recordings. **Read aloud** and voice conversations work either way.
 - [Keyboard shortcuts](working-in-a-session.md#keep-order) on the desktop.
 - How **Ctrl+Q** quits the desktop app.
 - Notifications.

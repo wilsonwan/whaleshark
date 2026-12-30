@@ -80,7 +80,7 @@ internal class SideChatState(override val machine: MachineSessions, val session:
         MessageInput(
             machine,
             key,
-            { !reserved && !dictating },
+            { !reserved },
             { null },
             { place?.project },
             go = { wanted = QuoteLink(it.item, it.seq, 0, 0) },
@@ -230,7 +230,7 @@ internal class SideChatState(override val machine: MachineSessions, val session:
     /** Puts words from the session beside the question. */
     fun ask(excerpt: Excerpt) {
         if (reserved) return
-        draft = draft.withExcerpts(draft.excerpts + excerpt)
+        input.put(draft.withExcerpts(draft.excerpts + excerpt))
         wantsFocus = true
     }
 

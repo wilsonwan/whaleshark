@@ -254,7 +254,11 @@ test("Send waits for the last words that are spoken, also after a press elsewher
   markWords(screen.getByText("cart subtotal is"));
   await user.click(button("Ask about this"));
   await user.click(field().getByRole("button", { name: "Dictate" }));
+  await user.keyboard("A question.");
+  await act(async () => tick());
+  expect(comment()?.value).toBe("A question. Why?");
   await user.keyboard("{Escape}");
+  expect(comment()?.value).toBe("A question.");
   expect(field().getByRole("button", { name: "Dictate" })).toBeTruthy();
   await user.click(field().getByRole("button", { name: "Dictate" }));
   await user.click(field().getByRole("button", { name: "Send" }));
@@ -262,7 +266,7 @@ test("Send waits for the last words that are spoken, also after a press elsewher
   await user.click(screen.getByText("free above it"));
   await act(async () => tick());
   expect(send).toHaveBeenCalledOnce();
-  expect(send.mock.calls[0]![1]).toBe("> cart subtotal is\n\nWhy?");
+  expect(send.mock.calls[0]![1]).toBe("> cart subtotal is\n\nA question. Why?");
 });
 
 test("words that are still being written when the field closes reach the label", async () => {

@@ -12,31 +12,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import kotlin.time.Duration.Companion.seconds
@@ -57,8 +48,7 @@ internal fun ForgetsRemoved(comments: ReviewComments) {
 @Composable
 internal fun CommentField(comments: ReviewComments, open: OpenComment) {
     val focus = remember(open) { FocusRequester() }
-    var field by
-        remember(open) { mutableStateOf(TextFieldValue(open.text, TextRange(open.text.length))) }
+    val box = remember(comments, open) { comments.box(open) }
     LaunchedEffect(open) { focus.requestFocus() }
     val whole = remember { BringIntoViewRequester() }
     val keyboard = WindowInsets.ime
@@ -75,16 +65,13 @@ internal fun CommentField(comments: ReviewComments, open: OpenComment) {
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
-        OutlinedTextField(
-            field,
-            {
-                field = it
-                open.text = it.text
-            },
-            Modifier.fillMaxWidth().focusRequester(focus).testTag("comment-field"),
-            label = { Text("Comment on ${open.place.name}") },
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-            maxLines = 8,
+        CommentEditor(
+            box,
+            !comments.busy,
+            "comment-field",
+            "Comment on ${open.place.name}",
+            lines = 8,
+            focus = focus,
         )
         Row(
             Modifier.fillMaxWidth().padding(top = 4.dp),
@@ -98,7 +85,11 @@ internal fun CommentField(comments: ReviewComments, open: OpenComment) {
             Action(
                 if (open.changes == null) "Add" else "Save",
                 "comment-add",
-                enabled = open.text.isNotBlank(),
+                enabled =
+                    !comments.busy &&
+                        !box.sendsWhenWritten &&
+                        box.draft.attempted == null &&
+                        (box.dictating || open.text.isNotBlank()),
                 look = Look.FILLED,
                 onClick = comments::save,
             )

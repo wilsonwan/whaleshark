@@ -236,11 +236,12 @@ internal fun WhenReady(owner: Dictated, conversation: Boolean, start: () -> Unit
     val controller = owner.machine.dictation
     val newest by rememberUpdatedState(start)
     val ready = controller.ready(owner, conversation)
-    LaunchedEffect(owner, ready) {
+    val depth = LocalSheetDepth.current
+    LaunchedEffect(owner, ready, depth) {
         if (!ready) return@LaunchedEffect
         snapshotFlow { activity?.covers ?: 0 }
             .collect {
-                if (it == 0 && controller.takeReady(owner, conversation)) newest()
+                if (it <= depth && controller.takeReady(owner, conversation)) newest()
             }
     }
 }

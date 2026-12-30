@@ -366,6 +366,7 @@ export const savedSettings = {
   "dictation.cloud": everywherePerComputer(yesNo(false)),
   "dictation.provider": everywherePerComputer(oneOf([...cloudProviders, null], null)),
   "dictation.sendRecordings": everywhere(yesNo(false)),
+  "dictation.enabled": onDevice(yesNo(true)),
   "keyboard.shortcuts": onDevice(shortcuts()),
   "dictation.shortcut": onDevice(oneOf(["auto", "toggle", "hold"], "auto")),
   /** The id the browser engine gives a microphone, or empty for the system's default. */

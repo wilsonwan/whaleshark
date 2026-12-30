@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import android.text.format.DateFormat
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
@@ -12,6 +13,7 @@ import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
+import org.robolectric.Shadows.shadowOf
 
 class SessionChangesTest : ShellFixture() {
     private fun TestScope.settle() {
@@ -476,6 +478,53 @@ class SessionChangesTest : ShellFixture() {
         settle()
         tag("conversation").assertExists()
         compose.onNodeWithContentDescription("From 1 comment: ", substring = true).assertExists()
+    }
+
+    @Test
+    fun lineDictationLeavesTheMessageAloneAndWaitsForWordsBeforeSaving() = runTest {
+        shadowOf(app).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+        val fake = oneFile()
+        fake.drop()
+        fake.features = fake.features + "dictation"
+        fake.connect()
+        settle()
+        val sessions = checkNotNull(shell.machines.value!!.single().sessions)
+        sessions.microphone = TestMicrophone()
+        val key = DraftKey(sessions.machineId, "s1")
+        sessions.drafts[key] = Draft("Separate")
+        openFiles()
+        awaitNode(line("Line 2, added: return a;")).performClick()
+        settle()
+        val field = tag("comment-field")
+        field.performTextInput("Check")
+        field.pressDictate()
+        settle()
+        fake.piece("later")
+        settle()
+        field.assertTextContains("Check later").performKeyInput { pressKey(Key.Escape) }
+        settle()
+        field.assertTextContains("Check")
+        field.pressDictate()
+        settle()
+        tap("comment-add")
+        settle()
+        field.performTextInput(" this")
+        fake.piece("line")
+        fake.ended()
+        settle()
+        tag("comment-1").assertTextContains("Check this line").performClick()
+        settle()
+        field.pressDictate()
+        settle()
+        tap("comment-add")
+        settle()
+        fake.piece("again")
+        fake.ended()
+        settle()
+        tag("comment-1").assertTextContains("Check this line again")
+        tag("comments-send").assertTextEquals("Send 1 comment")
+        assertEquals("Separate", sessions.drafts[key].text)
+        assertTrue(fake.params("sessions.send").isEmpty())
     }
 
     @Test

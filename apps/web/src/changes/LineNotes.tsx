@@ -1,8 +1,17 @@
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  type ReactNode,
+} from "react";
 import { DiffView, type Hunk, type LineComments } from "../diff";
 import { CurrentMatch } from "./Find";
 import { Button } from "../ui/Button";
-import { cx, fieldLook } from "../ui/classes";
+import { DictatedField, finishBeforeSend, stopRecording } from "../composer";
+import { useSource } from "../sessions";
 import {
   placeComments,
   placeKey,
@@ -21,13 +30,29 @@ function InView({ children }: { children: ReactNode }) {
   );
 }
 
+function useFinishComment(comments: SessionComments) {
+  const source = useSource();
+  return useCallback(
+    (next: () => void) => {
+      const open = comments.draft();
+      if (!open) return next();
+      const session = source.getState()?.sessions.find((row) => row.id === comments.session);
+      finishBeforeSend(comments.field(open), session?.agent ?? "", () => {
+        if (comments.draft() === open) next();
+      });
+    },
+    [comments, source],
+  );
+}
+
 function Waiting({ comment, comments }: { comment: LineComment; comments: SessionComments }) {
+  const finish = useFinishComment(comments);
   return (
     <InView>
       <button
         type="button"
         aria-label={`Change the comment: ${comment.text}`}
-        onClick={() => comments.edit(comment)}
+        onClick={() => finish(() => comments.edit(comment))}
         className="block w-full rounded-row bg-fill px-3 py-2 text-left break-words whitespace-pre-wrap text-primary hover:bg-hover"
       >
         {comment.text}
@@ -49,41 +74,40 @@ export function Editor({
     if (!detached) return comments.showEditor(open);
   }, [comments, open, detached]);
   const field = useRef<HTMLTextAreaElement>(null);
+  const words = comments.field(open);
+  const finish = useFinishComment(comments);
+  useLayoutEffect(() => () => stopRecording(words, "finish"), [words]);
+  const save = () => finish(() => comments.save());
+  const cancel = () => {
+    stopRecording(words, "cancel");
+    comments.close();
+  };
   useEffect(() => {
     if (detached || document.activeElement?.hasAttribute("data-changes-find")) return;
     const element = field.current;
     element?.focus();
     element?.setSelectionRange(element.value.length, element.value.length);
-  }, [detached]);
+  }, [detached, open]);
   return (
     <InView>
       <div className="flex flex-col gap-2">
-        <textarea
-          ref={field}
-          aria-label="Comment"
+        <DictatedField
+          note
+          draft={words}
+          session={comments.session}
+          fieldRef={field}
+          label="Comment"
           placeholder="Comment"
           rows={2}
-          defaultValue={open.text}
-          onChange={(event) => comments.write(event.target.value)}
-          onKeyDown={(event) => {
-            // While an input method composes text, Enter and Escape belong to it.
-            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-            if (event.key === "Escape") {
-              event.preventDefault();
-              event.stopPropagation();
-              comments.close();
-            } else if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
-              event.preventDefault();
-              comments.save();
-            }
-          }}
-          className={cx(fieldLook, "field-sizing-content max-h-48 w-full resize-none px-3 py-2")}
+          disabled={false}
+          onEnter={save}
+          onEscape={cancel}
         />
         <div className="flex gap-1.5">
-          <Button size="small" variant="primary" onClick={() => comments.save()}>
+          <Button size="small" variant="primary" onClick={save}>
             {open.isNew ? "Add" : "Save"}
           </Button>
-          <Button size="small" variant="quiet" onClick={() => comments.close()}>
+          <Button size="small" variant="quiet" onClick={cancel}>
             Cancel
           </Button>
         </div>
@@ -117,6 +141,7 @@ export function CommentedDiffs({
   split: boolean;
 }) {
   const match = useContext(CurrentMatch);
+  const finish = useFinishComment(comments);
   const { waiting, open, sections } = useFileComments(comments, path);
   const lines = useMemo(() => {
     if (path === null) return [];
@@ -134,7 +159,7 @@ export function CommentedDiffs({
     const writing = placeComments(open && belongs(open) ? [open] : [], all);
     return changes.map((_, change): LineComments => ({
       choose: ({ hunk, row, ...line }) =>
-        comments.open(path, { ...line, section, at: placeKey(change, hunk, row) }),
+        finish(() => comments.open(path, { ...line, section, at: placeKey(change, hunk, row) })),
       below: (hunk, row) => {
         const at = placeKey(change, hunk, row);
         return (
@@ -149,7 +174,7 @@ export function CommentedDiffs({
         );
       },
     }));
-  }, [changes, waiting, open, comments, path, section, sections]);
+  }, [changes, waiting, open, comments, path, section, sections, finish]);
   return (
     <div className="@container flex flex-col gap-1">
       {changes.map((change, index) =>

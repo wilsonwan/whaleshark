@@ -54,6 +54,7 @@ export { TryDictation } from "./TryDictation";
 export { encodeWav } from "./wav";
 export {
   type DictationControl,
+  onDictationDisabled,
   registerDictation,
   toggleControl,
   toggleDictation,

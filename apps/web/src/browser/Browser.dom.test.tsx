@@ -4,7 +4,7 @@ import { maxMessageAttachments } from "@whaleshark/protocol";
 import { sessionDraft } from "../composer";
 import { writeSavedSetting } from "../saved-settings";
 import { useState } from "react";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { setupUser, useFastClock } from "../test/fast-clock";
 import { commandById, runCommand } from "../commands/registry";
@@ -1238,6 +1238,38 @@ async function startMark() {
   }));
   return { current, user, remote, emit, request, hit, upload, send };
 }
+
+test("Escape cancels speech in a page mark and Add waits for its own finished words once", async () => {
+  const { current, user, emit, upload, send } = await startMark();
+  const message = screen.getByRole<HTMLTextAreaElement>("textbox", { name: /^Message/ });
+  await user.type(message, "Main draft");
+  act(() => emit({ ...current, pointing: true }));
+  await user.click(await screen.findByRole("button", { name: "Point at something" }));
+  fireEvent.click(button("Mark a place"));
+  const name = "What should be different here?";
+  const note = await screen.findByRole<HTMLTextAreaElement>("textbox", { name });
+  const mic = () =>
+    within(screen.getByRole("group", { name: "Page note" })).getByRole("button", {
+      name: "Dictate",
+    });
+  await user.type(note, "Please");
+  await user.click(mic());
+  await waitFor(() => expect(note.value).toContain("Check the connection"));
+  fireEvent.keyDown(note, { key: "Escape", isComposing: true });
+  button("Stop dictation");
+  await user.keyboard("{Escape}");
+  expect(screen.getByLabelText(name)).toBe(note);
+  expect(note.value).toBe("Please");
+  await user.click(mic());
+  await user.keyboard(" also");
+  await user.click(button("Add to message"));
+  await user.click(button("Add to message"));
+  expect(upload).not.toHaveBeenCalled();
+  await screen.findByRole("button", { name: "Remove Please also Check the connection" });
+  expect(upload).toHaveBeenCalledOnce();
+  expect(message.value).toBe("Main draft");
+  expect(send).not.toHaveBeenCalled();
+});
 
 for (const interruption of ["switching tools", "going offline"]) {
   test("a selected browser comment survives " + interruption, async () => {

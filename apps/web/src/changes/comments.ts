@@ -1,7 +1,7 @@
 import { newKey } from "../sessions";
 import { hideKeys, messageKeySchema } from "@whaleshark/protocol";
 import { useCallback, useSyncExternalStore } from "react";
-import { withExcerpts } from "../composer";
+import { Draft, withExcerpts } from "../composer";
 import { placed, type Hunk } from "../diff";
 
 export type Section = "staged" | "unstaged";
@@ -264,6 +264,7 @@ export class SessionComments {
   #waiting: readonly LineComment[];
   #inline: OpenComment | null = null;
   #open: OpenComment | null = null;
+  #fields = new WeakMap<OpenComment, Draft>();
   #removed: LineComment | null = null;
   #removedIndex = 0;
   #sections = new Map<string, Sections>();
@@ -322,7 +323,24 @@ export class SessionComments {
   };
 
   waiting = () => this.#waiting;
+  get session() {
+    return this.#session;
+  }
   draft = () => this.#open;
+
+  field(open: OpenComment) {
+    const existing = this.#fields.get(open);
+    if (existing) return existing;
+    const words = new Draft();
+    words.update({ text: open.text });
+    words.subscribe(() => {
+      const { text } = words.read();
+      if (this.#open === open && text !== open.text) this.write(text);
+    });
+    this.#fields.set(open, words);
+    return words;
+  }
+
   detached = () => (this.#inline === this.#open ? null : this.#open);
 
   showEditor(open: OpenComment) {

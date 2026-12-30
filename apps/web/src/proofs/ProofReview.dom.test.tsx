@@ -499,7 +499,7 @@ test("a reopened review shows a delivery error until retry", async () => {
 });
 
 test.each([false, true])(
-  "a dictated note stays locked until its words are sent (another window changed it: %s)",
+  "a note takes edits while Send waits for dictation and stays protected from removal (another window changed it: %s)",
   async (changed) => {
     const ticks = new Set<() => void>();
     const dictation = createMockDictationSource({
@@ -516,6 +516,11 @@ test.each([false, true])(
     await at.mark(50, 50);
     await at.user.click(review().getByRole("button", { name: "Dictate" }));
     await at.user.click(review().getByRole("button", { name: "Send my notes" }));
+    const note = review().getByRole<HTMLTextAreaElement>("textbox", {
+      name: "What should be different here?",
+    });
+    await at.user.type(note, "Please");
+    expect(note.value).toBe("Please");
     await at.user.click(review().getByRole("button", { name: "Remove note 1" }));
     if (changed) {
       const place = placeOf(at);
@@ -530,14 +535,14 @@ test.each([false, true])(
       await flush();
     });
     if (changed) {
-      expect(rows()).toEqual(["Other window1"]);
+      expect(rows()).toEqual(["Please1", "Other window2"]);
       expect(at.requests("sessions.send")).toHaveLength(0);
       expect(review().getByRole("alert").textContent).toContain("another window");
       return;
     }
     await waitFor(() => expect(at.requests("sessions.send")).toHaveLength(1));
     expect(at.requests("sessions.send")[0]!.params).toMatchObject({
-      text: expect.stringContaining("Bigger digits"),
+      text: expect.stringContaining("Please Bigger digits"),
     });
   },
 );
