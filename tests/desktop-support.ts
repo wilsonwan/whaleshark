@@ -35,6 +35,7 @@ export const initialSettings: MachineSettings = {
   continueAfterLimit: false,
   snoozeUntilLimit: false,
   allowPortForwardStreams: true,
+  discoverSessionPorts: true,
   archiveAfterMerge: "off",
   subagentDepth: 4,
   subagentsRunning: 4,
