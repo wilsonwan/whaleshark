@@ -5,9 +5,11 @@ import {
   maxEntityIdLength,
   maxWrittenLength,
   missionIndexFile,
+  permissionModes,
   readAwaySession,
   type MissionPart,
   type MissionThread,
+  type PermissionMode,
 } from "@whaleshark/protocol";
 import type { AwayThreadsHook, AwayWork, LinkedComputer } from "../computer-links/away-work.ts";
 import { AwayStore, isWorking, type AwaySessionRow } from "../computer-links/away-store.ts";
@@ -198,6 +200,36 @@ export class AwayThreads implements AwayThreadsHook {
     return this.#read("a.mission=?", mission);
   }
 
+  successor(
+    starter: string,
+  ): { coordinator: string | undefined; mode: PermissionMode } | undefined {
+    const thread = this.#started().find((one) => one.starter === starter)?.thread;
+    if (!thread) return undefined;
+    const { coordinator, store } = this.#host;
+    return {
+      coordinator: coordinator(thread.mission),
+      mode: store.get(thread.mission).mode ?? permissionModes[0],
+    };
+  }
+
+  before(coordinator: string): string[] {
+    const starters = this.#started()
+      .filter(({ thread }) => this.#host.coordinator(thread.mission) === coordinator)
+      .map(({ starter }) => starter);
+    return [...new Set(starters)].filter((starter) => starter !== coordinator);
+  }
+
+  /** The threads with the coordinators that started them. */
+  #started(): { thread: AwayThread; starter: string }[] {
+    return this.#read("1").flatMap((thread) => {
+      const { id, startId } = thread;
+      const starter =
+        (id === null ? undefined : this.#sessions.get(id)?.starter) ??
+        (startId === null ? undefined : this.#sessions.starterOf(startId));
+      return starter === undefined ? [] : { thread, starter };
+    });
+  }
+
   has(id: string): boolean {
     return this.#with(id) !== undefined;
   }
@@ -210,6 +242,8 @@ export class AwayThreads implements AwayThreadsHook {
   /** After its part left the plan. */
   forget(mission: string, part: string): void {
     const { db } = this.#host;
+    const id = this.find(mission, part)?.id;
+    if (id) this.#sessions.forgetKept(id);
     db.prepare("DELETE FROM mission_away WHERE mission=? AND part=?").run(mission, part);
     db.prepare("UPDATE mission_threads SET away=NULL WHERE mission=? AND part=?").run(
       mission,
@@ -408,7 +442,9 @@ export class AwayThreads implements AwayThreadsHook {
       );
     });
     this.#host.started(mission, key);
-    if (!this.#host.isPutAway(mission)) this.#host.noteThread(row.starter, mission, key, "started");
+    const coordinator = this.#host.coordinator(mission);
+    if (coordinator !== undefined && !this.#host.isPutAway(mission))
+      this.#host.noteThread(coordinator, mission, key, "started");
     this.#host.changed(mission, [key], true);
   }
 

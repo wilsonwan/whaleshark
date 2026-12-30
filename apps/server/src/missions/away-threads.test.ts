@@ -29,6 +29,7 @@ import {
   writeParts,
   type Harness,
 } from "./test-missions.ts";
+import { project } from "../tools/test-session-tools.ts";
 
 type Options = Parameters<typeof twoComputers>[0];
 type Started = { thread: string; session: { id: string }; computer: string; note: string };
@@ -38,7 +39,7 @@ const refusal = (words: string) => ({ error: expect.stringContaining(words) });
 async function world(
   changes: Parameters<typeof begin>[1] = {},
   options?: Options,
-  project?: { id: string; chief: string },
+  known?: { id: string; chief: string },
 ) {
   const both = twoComputers(options);
   const lamp = withMissions(both.lamp);
@@ -47,8 +48,11 @@ async function world(
     expect(lamp.failed).toEqual([]);
     expect(desk.failed).toEqual([]);
   });
-  const { id, chief } = project ?? (await begin(lamp, changes));
-  if (!project) await lamp.end(chief);
+  const { id, chief } = known ?? (await begin(lamp, changes));
+  if (!known) {
+    await settle();
+    await lamp.end(chief);
+  }
   const wakes = lamp.chat(chief).length;
   const start = async (title = "Tests", input: object = {}) => {
     const started = await lamp.result<Started>(
@@ -699,7 +703,10 @@ test("it counts against the limit, and a refusal leaves nothing behind", async (
 test.each(["full", "lost"])("a %s start keeps its task and choices on retry", async (why) => {
   const { db } = setup();
   db.exec("UPDATE projects SET trust='trusted' WHERE id='other'");
-  let h = await world({ maxSessions: 1, folders: ["other", "p"] }, { lamp: { db } });
+  let h = await world(
+    { maxSessions: 1, folders: ["other", "p"] },
+    { lamp: { db, virtualFolders: ["/srv/tea"] } },
+  );
   const text = "a".repeat(16_000) + " Check the prices too.";
   const worker = { agent: "limited", model: "large", thinkingLevel: "high" };
   const input = { title: "Prices", text, folder: "API", worktree: false, ...worker };
@@ -1038,6 +1045,122 @@ test.each(["missions.pause", "missions.archive"] as const)(
     await h.stopped();
     expect(h.desk.data(session).state).toBe("stopped");
     if (method === "missions.pause") expect(await cutOffIn(h.lamp)).toEqual([h.awayId(session)]);
+  },
+);
+
+const chiefOf = async (h: Awaited<ReturnType<typeof world>>) =>
+  (await h.lamp.ask("missions.get", { id: h.id })).mission.session;
+
+/** Opens the archived project again, and gives its new coordinator. */
+async function reopened(h: Awaited<ReturnType<typeof world>>) {
+  await h.lamp.ask("missions.archive", { id: h.id, archived: false });
+  await h.lamp.wake(longestNewsQuietMs);
+  await settle();
+  const chief = (await chiefOf(h))!;
+  expect(chief).not.toBe(h.chief);
+  return chief;
+}
+
+async function withCoordinatorInTea() {
+  const { db } = setup();
+  const add = "INSERT INTO projects (id, name, path, trust) VALUES (?, ?, ?, 'trusted')";
+  db.prepare(add).run("tea", "Tea", "/srv/tea");
+  return world({ folders: ["tea", project] }, { lamp: { db, virtualFolders: ["/srv/tea"] } });
+}
+
+test("a thread keeps its stand and its new coordinator when the folder of the first one is removed", async () => {
+  const h = await withCoordinatorInTea();
+  const { part, session } = await h.start("Tests", { folder: "API" });
+  await h.lamp.ask("projects.remove", { id: "tea" });
+  await settle();
+  expect(await h.thread(part)).toMatchObject({ state: "working", on: { session } });
+
+  await h.desk.end(session, "All tests pass");
+  await h.lamp.wake(longestNewsQuietMs);
+  await settle();
+  const chief = (await chiefOf(h))!;
+  expect(chief).not.toBe(h.chief);
+  const told = () => h.lamp.chat(chief).filter(({ text }) => text.includes("All tests pass"));
+  expect(told()).toHaveLength(1);
+  expect(await h.thread(part)).toMatchObject({ state: "idle" });
+  await h.lamp.end(chief);
+
+  const again = { thread: part, text: "Once more" };
+  expect(await h.lamp.result("mission_follow_up", again, chief)).toMatchObject({
+    delivery: "started",
+  });
+  await settle();
+  expect(await h.thread(part)).toMatchObject({ state: "working" });
+  h.breaks();
+  h.comesBack();
+  await h.lamp.wake(longestNewsQuietMs);
+  expect(told()).toHaveLength(1);
+
+  await h.lamp.ask("sessions.setMode", { session: chief, mode: "ask" });
+  await settle();
+  expect(h.desk.data(session).mode).toBe("ask");
+  await h.stopped(h.lamp.ask("missions.pause", { id: h.id, paused: true }));
+  expect(h.desk.data(session).state).toBe("stopped");
+  expect(await cutOffIn(h.lamp)).toEqual([h.awayId(session)]);
+});
+
+test("a thread is heard again after the chat of an archived project was deleted", async () => {
+  const h = await world();
+  const { part, session } = await h.start();
+  await h.stopped(h.lamp.ask("missions.archive", { id: h.id, archived: true }));
+  h.lamp.sessions.deleteArchived(h.chief);
+  const chief = await reopened(h);
+  await h.lamp.result("mission_follow_up", { thread: part, text: "Go on" }, chief);
+  await settle();
+  expect(await h.thread(part)).toMatchObject({ state: "working", on: { session } });
+  await h.desk.end(session, "All tests pass");
+  await h.lamp.wake(longestNewsQuietMs);
+  expect(h.lamp.chat(chief).at(-1)?.text).toContain("All tests pass");
+});
+
+test("a project archived while Desk is away stops its thread there after its chat was deleted", async () => {
+  const h = await world();
+  const { session } = await h.start();
+  h.breaks();
+  await h.lamp.ask("missions.archive", { id: h.id, archived: true });
+  h.lamp.sessions.deleteArchived(h.chief);
+  expect(h.desk.data(session).state).toBe("working");
+  h.comesBack();
+  await h.stopped();
+  expect(h.desk.data(session).state).toBe("stopped");
+});
+
+test.each([true, false])(
+  "a lost start is settled after its coordinator was deleted, began: %s",
+  async (began) => {
+    const h = await withCoordinatorInTea();
+    h.link.isAnswerLost = true;
+    const input = { title: "Tests", folder: "API", ...(!began && { agent: "missing" }) };
+    expect(await h.refused(input)).toEqual(refusal("Nobody knows yet"));
+    const [part] = Object.keys(await h.threads()) as [string];
+    h.breaks();
+    h.link.isAnswerLost = false;
+    await h.lamp.ask("projects.remove", { id: "tea" });
+    await settle();
+    expect(await h.thread(part)).toMatchObject({ state: "working", on: { session: null } });
+    h.comesBack();
+    await settle();
+    const [there] = h.visitors.all(lampId);
+    if (began)
+      expect(await h.thread(part)).toMatchObject({
+        state: "working",
+        on: { session: there!.session },
+      });
+    else {
+      expect(await h.thread(part)).toMatchObject({ state: "suggested" });
+      expect(await h.thread(part)).not.toHaveProperty("on");
+    }
+    if (began) await h.desk.end(there!.session, "All tests pass");
+    await h.lamp.wake(longestNewsQuietMs);
+    await settle();
+    expect(h.lamp.chat((await chiefOf(h))!).at(-1)?.text).toContain(
+      began ? "All tests pass" : "did not begin on Desk",
+    );
   },
 );
 

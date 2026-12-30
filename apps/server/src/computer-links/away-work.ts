@@ -8,6 +8,7 @@ import {
   readAwaySession,
   subagentLimits,
   type GitRepository,
+  type PermissionMode,
   type Subagent,
 } from "@whaleshark/protocol";
 import { z } from "zod";
@@ -108,6 +109,13 @@ export interface LinkedComputer {
 /** The threads of projects among the sessions elsewhere. They are told by the news of the project. */
 export interface AwayThreadsHook {
   use(work: AwayWork): void;
+  /**
+   * Who coordinates the threads that a session started, and the mode of the project while nobody
+   * does. Undefined for a session that started none.
+   */
+  successor(starter: string): { coordinator: string | undefined; mode: PermissionMode } | undefined;
+  /** The deleted coordinators before this one whose threads are still known. */
+  before(coordinator: string): string[];
   /** Whether the session belongs to a thread. */
   has(id: string): boolean;
   /** A start that a thread waits for made this session. */
@@ -194,7 +202,7 @@ export class AwayWork implements ToolComputers {
   /** What a report of a session on another computer may do here: wake the one that started it. */
   caller(id: string): AwayCaller | undefined {
     const row = this.#options.store.get(id);
-    if (!row) return undefined;
+    if (!row || !this.#options.conversation().isHere(row.starter)) return undefined;
     const { mode } = this.#options.conversation().session(row.starter);
     return { mode, hops: row.news.hops, depth: 0 };
   }
@@ -296,13 +304,12 @@ export class AwayWork implements ToolComputers {
   }
 
   /**
-   * Asks to stop a thread even if its starter is archived. False if the request could not be sent
+   * Asks to stop a thread even if its starter is archived or deleted. False if the request could not be sent
    * or was refused. A lost reply can still mean the pause stopped the thread.
    */
   async stopThread({ computer, starter, session, news }: AwaySessionRow): Promise<boolean> {
-    const { linked, conversation } = this.#options;
-    const line = linked().find((one) => one.computer === computer)?.line;
-    if (!line || !conversation().isHere(starter)) return false;
+    const line = this.#options.linked().find((one) => one.computer === computer)?.line;
+    if (!line || !this.#canAsk(starter)) return false;
     const claim = this.#claim(starter);
     const mode = isHigher(news.mode, claim.mode) ? news.mode : claim.mode;
     const asked = { tool: "session_stop", claim: { ...claim, mode }, input: { session } };
@@ -402,11 +409,11 @@ export class AwayWork implements ToolComputers {
     computer: string,
     pending: { session: string; startId: string }[],
   ): Promise<void> {
-    const { linked, store, conversation, threads } = this.#options;
+    const { linked, store, threads } = this.#options;
     const peer = linked().find((one) => one.computer === computer);
     if (!peer) return;
     for (const { session, startId } of pending) {
-      if (!conversation().isHere(session)) continue;
+      if (!this.#canAsk(session)) continue;
       const answer = await this.#ask(
         peer,
         session,
@@ -436,7 +443,7 @@ export class AwayWork implements ToolComputers {
   }
 
   async #checkMissing(computer: string, heard: Set<string>): Promise<void> {
-    const { linked, store, conversation, threads } = this.#options;
+    const { linked, store, threads } = this.#options;
     const peer = linked().find((one) => one.computer === computer);
     if (!peer || this.#heard.get(computer) !== heard) return;
     const signal = new AbortController().signal;
@@ -446,7 +453,7 @@ export class AwayWork implements ToolComputers {
         !(row.isChild || threads?.has(row.id)) ||
         this.#pending(row) ||
         heard.has(row.session) ||
-        !conversation().isHere(row.starter)
+        !this.#canAsk(row.starter)
       )
         continue;
       const answer = await this.#ask(
@@ -509,20 +516,22 @@ export class AwayWork implements ToolComputers {
   }
 
   modeChanged(session: string): void {
-    const asked = [...this.#askers].flatMap(([computer, all]) =>
-      all.has(session) ? computer : [],
-    );
-    for (const computer of new Set([...asked, ...this.#options.store.computersOf(session)]))
-      this.#tellModes(computer, [session]);
+    const { store, threads } = this.#options;
+    for (const starter of [session, ...(threads?.before(session) ?? [])]) {
+      const asked = [...this.#askers].flatMap(([computer, all]) =>
+        all.has(starter) ? computer : [],
+      );
+      for (const computer of new Set([...asked, ...store.computersOf(starter)]))
+        this.#tellModes(computer, [starter]);
+    }
   }
 
   /** A computer that is away hears it when it is back. */
   #tellModes(computer: string, sessions: string[]): void {
-    const { linked, conversation } = this.#options;
-    const line = linked().find((one) => one.computer === computer)?.line;
+    const line = this.#options.linked().find((one) => one.computer === computer)?.line;
     if (line?.state !== "open" || line.isOld) return;
     const claims = [...new Set(sessions)]
-      .filter((session) => conversation().isHere(session))
+      .filter((session) => this.#canAsk(session))
       .map((session) => this.#claim(session));
     for (let from = 0; from < claims.length; from += maxClaimsAtOnce)
       if (!line.tellModes(claims.slice(from, from + maxClaimsAtOnce)))
@@ -658,8 +667,23 @@ export class AwayWork implements ToolComputers {
     return cutString(clean.replace(/\p{Cc}/gu, " "), 800);
   }
 
+  #canAsk(session: string): boolean {
+    return this.#options.conversation().isHere(session) || this.#keptMode(session) !== undefined;
+  }
+
+  /** What may still be done for the threads of a deleted coordinator. */
+  #keptMode(starter: string): PermissionMode | undefined {
+    const server = this.#options.conversation();
+    const next = this.#options.threads?.successor(starter);
+    return next?.coordinator !== undefined && server.isHere(next.coordinator)
+      ? server.session(next.coordinator).mode
+      : next?.mode;
+  }
+
   #claim(caller: string): Claim {
     const server = this.#options.conversation();
+    const kept = server.isHere(caller) ? undefined : this.#keptMode(caller);
+    if (kept) return { session: caller, mode: kept, hops: 0, depth: 0, hearsTurns: true };
     const { mode } = server.session(caller);
     return {
       session: caller,
