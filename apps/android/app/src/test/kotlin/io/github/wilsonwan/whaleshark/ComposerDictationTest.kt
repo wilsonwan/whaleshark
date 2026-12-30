@@ -494,6 +494,100 @@ class ComposerDictationTest {
         }
     }
 
+    private val asked = Excerpt(ExcerptKind.QUOTE, "Agent", "Shipping")
+
+    @Test
+    fun askingAboutWordsKeepsTheRecordingAndTheWordsAfterIt() = runTest {
+        for (stopped in listOf(false, true)) with(Rig(this)) {
+            open()
+            press()
+            fake.piece("Why")
+            run()
+            if (stopped) controller.stop(owner)
+            owner.ask(asked)
+            run()
+            assertTrue(owner.dictating)
+            fake.piece("so slow", 1)
+            fake.ended()
+            run()
+            assertEquals("Why so slow", owner.draft.text)
+            assertEquals(listOf(asked), owner.draft.excerpts)
+            assertNull(owner.failure)
+            machine.cancel()
+        }
+    }
+
+    @Test
+    fun askingInTheSideChatKeepsTheRecordingAndTheWordsAfterIt() = runTest {
+        for (stopped in listOf(false, true)) with(Rig(this)) {
+            open()
+            val side = machine.sideChat("s")
+            side.show(null)
+            controller.toggle(side, checkNotNull(machine.connection), mic) { true }
+            run()
+            fake.piece("Why")
+            run()
+            if (stopped) controller.stop(side)
+            side.ask(asked)
+            fake.piece("so slow", 1)
+            fake.ended()
+            run()
+            assertEquals("Why so slow", side.draft.text)
+            assertEquals(listOf(asked), side.draft.excerpts)
+            assertNull(side.failure)
+            machine.cancel()
+        }
+    }
+
+    @Test
+    fun sendWaitsForTheWordsAfterAskingAndCancelKeepsWhatWasAsked() = runTest {
+        for (cancel in listOf(false, true)) with(Rig(this)) {
+            open()
+            owner.input.edit("Look:")
+            press()
+            fake.piece("why")
+            run()
+            finishAndSend()
+            owner.ask(asked)
+            if (cancel) controller.cancel(owner)
+            fake.piece("so slow", 1)
+            fake.ended()
+            run()
+            if (cancel) {
+                assertTrue(sent.isEmpty())
+                assertEquals("Look:", owner.draft.text)
+                assertEquals(listOf(asked), owner.draft.excerpts)
+            } else assertTrue(sentTexts().single().endsWith("Look: why so slow"))
+            machine.cancel()
+        }
+    }
+
+    @Test
+    fun wordsFromElsewhereKeepTheRecording() = runTest {
+        for (from in listOf("suggest", "return", "comment")) with(Rig(this)) {
+            open()
+            press()
+            fake.piece("Why")
+            run()
+            val key = DraftKey("desk", "s")
+            when (from) {
+                "suggest" -> assertTrue(owner.suggest("In the folder"))
+                "return" -> machine.drafts.giveBack(key, Draft("In the folder"))
+                else -> assertNull(machine.drafts.saveExcerpt(key, asked))
+            }
+            fake.piece("so slow", 1)
+            fake.ended()
+            run()
+            assertEquals(
+                from,
+                if (from == "comment") "Why so slow" else "Why so slow\n\nIn the folder",
+                owner.draft.text,
+            )
+            assertNull(from, owner.failure)
+            machine.cancel()
+        }
+    }
+
     @Test
     fun undoDuringRecordingTakesBackOnePieceAndPreventsLateReplacement() = runTest {
         with(Rig(this)) {

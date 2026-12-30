@@ -367,6 +367,16 @@ class SelectionTest : ConversationFixture() {
         tag("excerpt-0").assertTextEquals("When exactly? · Shipping")
         tag("message").assertTextContains("Message")
         assertTrue(fake.params("sessions.send").isEmpty())
+        tag("excerpt-0").performClick()
+        settle()
+        field.pressDictate()
+        settle()
+        tag("close-sheet").performClick()
+        settle()
+        fake.ended()
+        settle()
+        field.assertDoesNotExist()
+        tag("excerpt-0").assertTextEquals("When exactly? · Shipping")
     }
 
     @Test

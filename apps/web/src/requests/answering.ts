@@ -264,10 +264,10 @@ export class Answering {
       const field = new Draft(undefined, maxWrittenLength);
       let displaced: readonly number[] | undefined;
       field.subscribe(() => {
-        const { text, chips, insertion } = field.read();
+        const { text, chips } = field.read();
         const chosen = this.#state.chosen[index] ?? [];
         const replaces = !question.multiple && (text !== "" || chips.length > 0);
-        if (!activeRecording(field) || !insertion) displaced = undefined;
+        if (!activeRecording(field)) displaced = undefined;
         else if (replaces && chosen.length) displaced = chosen;
         this.#choose(index, replaces ? [] : (displaced ?? chosen));
       });

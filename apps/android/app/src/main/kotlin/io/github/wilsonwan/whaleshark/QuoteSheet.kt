@@ -140,7 +140,7 @@ private fun ExcerptSheet(
                 input.write(it, opened)
             }
         }
-    val close = { box.finish(input::closeExcerpt) }
+    val close = { box.close(input::closeExcerpt) }
     Sheet(ADDED_WORDS, close, heading = false, middle = true) {
         SheetHeader(ADDED_WORDS, LineIcons.x, "Close", "close-sheet", close)
         Column(
@@ -181,7 +181,7 @@ private fun ExcerptSheet(
                         "Go to answer",
                         "go-to-excerpt",
                         opens(input.machine.connection != null) {
-                            box.finish {
+                            box.close {
                                 input.closeExcerpt()
                                 go(place)
                             }

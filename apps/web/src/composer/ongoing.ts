@@ -61,11 +61,18 @@ interface Box {
   inView: boolean;
 }
 
+/** Keeps the place in the text where the next words go while no field shows it. */
+export interface Caret {
+  read: (field: HTMLTextAreaElement) => void;
+  restore: (field: HTMLTextAreaElement) => void;
+}
+
 let entries: readonly Entry[] = [];
 let away: Away | null = null;
 let wanted: Draft | undefined;
 const boxes = new Map<Draft, readonly Box[]>();
 const composing = new WeakMap<Draft, (() => void)[]>();
+const carets = new WeakMap<Draft, Caret>();
 const openers = new WeakMap<Draft, () => void>();
 const listeners = new Set<() => void>();
 
@@ -248,6 +255,13 @@ export const boxField = (draft: Draft) => editor(draft)?.element();
 
 export const focusBox = (draft: Draft) => boxField(draft)?.focus();
 
+export function keepCaret(draft: Draft, caret: Caret) {
+  carets.set(draft, caret);
+  return () => {
+    if (carets.get(draft) === caret) carets.delete(draft);
+  };
+}
+
 export const isComposing = (draft: Draft) => composing.has(draft);
 
 export function afterComposition(draft: Draft, write: () => void) {
@@ -268,9 +282,10 @@ export function useBox(
   useLayoutEffect(() => {
     const box: Box = { element: () => field.current, inView: true };
     boxes.set(draft, [...(boxes.get(draft) ?? []), box]);
+    const element = field.current;
+    if (element) carets.get(draft)?.restore(element);
     if (wanted === draft && !overlayOpen()) focusWanted();
     publish();
-    const element = field.current;
     let composition: (() => void)[] | undefined;
     const start = () => {
       composition = composing.get(draft) ?? [];
@@ -298,6 +313,7 @@ export function useBox(
       element?.removeEventListener("compositionstart", start);
       element?.removeEventListener("compositionend", committed);
       end();
+      if (element && editor(draft) === box) carets.get(draft)?.read(element);
       observer?.disconnect();
       const remaining = boxes.get(draft)?.filter((current) => current !== box);
       if (remaining?.length) boxes.set(draft, remaining);

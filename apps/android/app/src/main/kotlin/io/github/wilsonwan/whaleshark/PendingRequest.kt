@@ -134,16 +134,20 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
         override val place
             get() = instead.place.takeIf { shown && instead.shown }
 
-        private var displaced: Response? = null
+        /** The choice that the words of a dictation took the place of, while that goes on. */
+        private var displaced: Pair<ComposerDictation.Attempt, Set<String>>? = null
 
         override var draft: Draft
             get() = responses.getOrNull(index)?.written ?: Draft()
             set(value) {
                 update(index) { current ->
-                    if (!question.multiple && dictating && current.selected.isNotEmpty())
-                        displaced = current
-                    displaced?.takeIf { it.written === value }
-                        ?: current.write(value, question.multiple)
+                    val attempt = machine.dictation.current(this).takeUnless { question.multiple }
+                    if (attempt != null && current.selected.isNotEmpty())
+                        displaced = attempt to current.selected
+                    val next = current.write(value, question.multiple)
+                    displaced
+                        ?.takeIf { it.first === attempt && value.empty }
+                        ?.let { next.copy(selected = it.second) } ?: next
                 }
             }
     }

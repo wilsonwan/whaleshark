@@ -1,7 +1,7 @@
 import { readyFiles, type Draft, type Insertion } from "./drafts";
 import { pickedCommand, withNotes } from "./excerpts";
 import { tooLong } from "./length";
-import { boxField } from "./ongoing";
+import { boxField, keepCaret } from "./ongoing";
 import { followReplacement } from "./paste";
 import { moveSpans, spanLimit, type Span } from "./spans";
 import { SpokenText, type Replacement } from "./spoken-text";
@@ -17,10 +17,9 @@ export function spokenDraft(draft: Draft, initial: HTMLTextAreaElement) {
   let moved = false;
   let failure: string | null = null;
 
-  function follow() {
+  function follow(editor = boxField(draft)) {
     const { text } = draft.read();
-    const editor = field();
-    const range = editor.value === text ? selection(editor) : undefined;
+    const range = editor?.value === text ? selection(editor) : undefined;
     if (text !== speech.text) {
       undo = undefined;
       moved = false;
@@ -33,9 +32,21 @@ export function spokenDraft(draft: Draft, initial: HTMLTextAreaElement) {
     speech.edit(text, range);
   }
 
-  const stop = draft.subscribe(() => {
+  const unsubscribe = draft.subscribe(() => {
     if (draft.read().text !== speech.text) follow();
   });
+  const forgetCaret = keepCaret(draft, {
+    read: follow,
+    restore(editor) {
+      if (editor.value === speech.text)
+        editor.setSelectionRange(speech.selection.start, speech.selection.end);
+    },
+  });
+
+  function stop() {
+    unsubscribe();
+    forgetCaret();
+  }
 
   function snapshot(): Insertion {
     const editor = field();

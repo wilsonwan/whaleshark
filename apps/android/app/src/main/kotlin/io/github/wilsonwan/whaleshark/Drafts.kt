@@ -284,7 +284,7 @@ internal class Drafts(
         val replacement = draft.withExcerpts(draft.excerpts + excerpt)
         if (!writeNow(key, replacement, warnings[key] == HIDDEN_IN_DRAFT, kept(key)))
             return "Could not save the message on this device."
-        this[key] = replacement
+        add(key, replacement)
         return null
     }
 
@@ -385,7 +385,7 @@ internal class Drafts(
         }
         movedFrom[to] = source
         this[from] = rest
-        this[to] = destination
+        add(to, destination)
         if (files) notes[to] = note else notes.remove(to)
         if (warning != null) warnings[to] = warning
     }
@@ -489,7 +489,7 @@ internal class Drafts(
         edits -= key
         val aside = asides[key] ?: return
         asides -= key
-        this[key] = this[key].append(aside)
+        add(key, this[key].append(aside))
     }
 
     /** Ends the change of an earlier message, and forgets the changed words. */
@@ -523,7 +523,7 @@ internal class Drafts(
     private fun ordinary(key: DraftKey) = if (key in edits) asides[key] ?: empty else this[key]
 
     private fun setOrdinary(key: DraftKey, draft: Draft) {
-        if (key !in edits) this[key] = draft
+        if (key !in edits) add(key, draft)
         else {
             val previous = ordinary(key)
             if (draft.text != previous.text)
@@ -913,6 +913,15 @@ internal class Drafts(
     private fun oldestAvailable() = entries.keys.firstOrNull { !protected(it) }
 
     operator fun set(key: DraftKey, draft: Draft) = replace(key, draft, null)
+
+    /** By connection, who is told what stood in a box before words from elsewhere came in. */
+    val onAdded = mutableMapOf<String, (DraftKey, Draft) -> Unit>()
+
+    private fun add(key: DraftKey, draft: Draft) {
+        val before = this[key]
+        this[key] = draft
+        onAdded[key.machine]?.invoke(key, before)
+    }
 
     fun replace(key: DraftKey, draft: Draft, replaced: TextRange?) {
         if (reserved(key)) return

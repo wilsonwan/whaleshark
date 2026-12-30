@@ -418,6 +418,11 @@ internal class MessageInput(
         if (next.empty) onEmpty()
     }
 
+    /** Takes a [next] draft with words from elsewhere, and lets a dictation into it go on. */
+    fun put(next: Draft) = replaceDraft(next)
+
+    fun writes(to: DraftKey) = local == null && key == to
+
     fun applyDictation(next: Draft, replaced: TextRange, selected: TextRange, undoable: Boolean) {
         val before = draft
         val original = value.selection

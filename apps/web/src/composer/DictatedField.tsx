@@ -98,7 +98,6 @@ export function DictatedField({
       finish: () => stopRecording(draft, "finish"),
     });
   }, [draft, focused]);
-  useBox(draft, field, onOpen);
   useEscapeToCancel(draft);
   const undo = useRef<typeof insertion>(undefined);
   useLayoutEffect(() => {
@@ -118,6 +117,7 @@ export function DictatedField({
       editor.scrollTop = insertion.scroll;
     }
   }, [field, insertion]);
+  useBox(draft, field, onOpen);
 
   return (
     <div

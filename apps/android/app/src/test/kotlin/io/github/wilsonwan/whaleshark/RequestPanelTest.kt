@@ -211,6 +211,26 @@ class RequestPanelTest : ConversationFixture() {
     }
 
     @Test
+    fun cancelRestoresTheChoiceAfterACorrectionOnceTheFieldIsEmpty() = runTest {
+        val fake = questionsWithDictation()
+        val option = tag("option-0-0")
+        option.performClick()
+        val field = tag("written-0")
+        field.reach().performClick()
+        field.pressDictate()
+        settle()
+        fake.piece("Later")
+        settle()
+        field.performTextReplacement("Later!")
+        field.performTextReplacement("")
+        settle()
+        tag("cancel-dictation").performClick()
+        settle()
+        field.assertTextContains("")
+        option.assertIsSelected()
+    }
+
+    @Test
     fun spokenAndTypedAnswersKeepTheCheckboxAndWaitForTheLastWords() = runTest {
         val fake = questionsWithDictation()
         tag("option-0-0").performClick()

@@ -139,7 +139,7 @@ internal class ComposerState(
                     .joinToString("\n\n"),
                 ProtocolLimits.MAX_MESSAGE_LENGTH,
             )
-        draft = proposed
+        input.put(proposed)
         return draft === proposed && proposed.attempted == null
     }
 
@@ -148,7 +148,7 @@ internal class ComposerState(
      */
     fun ask(excerpt: Excerpt) {
         if (reserved || sending) return
-        draft = draft.withExcerpts(draft.excerpts + excerpt)
+        input.put(draft.withExcerpts(draft.excerpts + excerpt))
         wantsFocus = true
     }
 

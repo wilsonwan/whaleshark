@@ -46,6 +46,11 @@ internal abstract class InlineBox(
         }
     }
 
+    /** Closes with the last words written, and also when nothing was heard. */
+    fun close(action: () -> Unit) {
+        if (dictating) machine.dictation.finishAndClose(this, action) else action()
+    }
+
     fun cancel() = machine.dictation.cancel(this)
 }
 

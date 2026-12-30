@@ -1245,6 +1245,37 @@ describe("away from its box", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  test("after coming back the next words go where the caret was", async () => {
+    const { tick } = await setup(["Hello"]);
+    change("Start.");
+    field().setSelectionRange(6, 6);
+    await click("Dictate");
+    await show({ kind: "usage" });
+    await act(async () => fireEvent.click(inAway("Go back")));
+    await tick();
+    expect(field().value).toBe("Start. Hello");
+  });
+
+  test("after coming back the next words follow what was typed, or replace what was selected", async () => {
+    const { tick } = await setup(["Hello", "world", "again"]);
+    change("Start.");
+    field().setSelectionRange(6, 6);
+    await click("Dictate");
+    await tick();
+    change("Start. Hello, dear");
+    field().setSelectionRange(18, 18);
+    await show({ kind: "usage" });
+    await act(async () => fireEvent.click(inAway("Go back")));
+    await tick();
+    expect(field().value).toBe("Start. Hello, dear world");
+    field().setSelectionRange(7, 12);
+    await goTo("b");
+    await goTo("a");
+    expect([field().selectionStart, field().selectionEnd]).toEqual([7, 12]);
+    await tick();
+    expect(field().value).toBe("Start. again, dear world");
+  });
+
   test("over the settings of its own session the bar shows, and going back closes them", async () => {
     await setup();
     await click("Dictate");

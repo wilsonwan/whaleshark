@@ -1935,6 +1935,33 @@ describe("dictating an answer", () => {
     expect(answer).not.toHaveBeenCalled();
   });
 
+  test("after coming back the next words follow what was typed in the answer", async () => {
+    const { user, region, tick, field } = await asked();
+    await user.click(region.getByRole("button", { name: "Dictate" }));
+    await user.type(field, "Check");
+    await act(async () => showView({ kind: "usage" }));
+    expect(field.isConnected).toBe(false);
+    await act(async () => goBack());
+    await tick();
+    const back = await screen.findByDisplayValue<HTMLTextAreaElement>(/Ports first/);
+    expect(back.value).toBe("Check Ports first");
+  });
+
+  test("Cancel restores the choice after a correction too, once the field is empty", async () => {
+    const { user, region, tick, field } = await asked();
+    const choice = region.getByRole("radio", { name: /Loop/ });
+    await user.click(choice);
+    await user.click(region.getByRole("button", { name: "Dictate" }));
+    await tick();
+    fireEvent.change(field, { target: { value: "Ports first!" } });
+    fireEvent.change(field, { target: { value: "Ports first" } });
+    expect(choice.getAttribute("aria-checked")).toBe("false");
+    fireEvent.change(field, { target: { value: "" } });
+    await user.click(region.getByRole("button", { name: "Cancel dictation" }));
+    expect(field.value).toBe("");
+    expect(choice.getAttribute("aria-checked")).toBe("true");
+  });
+
   test("an overlong piece keeps the edited answer and stops pending delivery", async () => {
     const { user, answer, region, tick, field } = await asked(
       approvalRequest(),
