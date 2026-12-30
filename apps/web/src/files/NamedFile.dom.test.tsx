@@ -203,6 +203,7 @@ test("an open file keeps its place and the focus while the connection drops and 
     const dialog = await screen.findByRole("dialog", { name });
     const area = dialog.querySelector<HTMLElement>(find)!;
     await waitFor(() => expect(document.activeElement).toBe(area));
+    expect(within(dialog).getByRole("region", { name: `Contents of ${name}` })).toBe(area);
     fireEvent.scroll(area, { target: { scrollTop: 900 } });
     const asked = files.locate.mock.calls.length;
     const number = name === "long.ts" ? 2 : 3;

@@ -6,6 +6,7 @@ import { hasFeature, useConnection } from "../sessions";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { ClosedPage } from "./ClosedPage";
 import type { OpenFile } from "./document";
+import { readingArea } from "./reading-area";
 import type { FilesStore } from "./store";
 import { readTable } from "./table";
 
@@ -47,11 +48,11 @@ export function useFileView(file: OpenFile, store: Pick<FilesStore, "showRaw">, 
   return { control, shown: raw ? undefined : format } as const;
 }
 
-const Table = memo(function Table({ rows, inDialog }: { rows: string[][]; inDialog: boolean }) {
+const Table = memo(function Table({ rows, path }: { rows: string[][]; path?: string }) {
   return (
     <div
       data-reading-area=""
-      tabIndex={inDialog ? 0 : undefined}
+      {...(path !== undefined && readingArea(path))}
       className="-outline-offset-2 min-h-0 flex-1 overflow-auto overscroll-contain select-text"
     >
       <table className="w-full text-left whitespace-pre">
@@ -110,7 +111,7 @@ export function Shown({
       <div
         data-quote-body={quotable ? file.path : undefined}
         data-reading-area=""
-        tabIndex={inDialog ? 0 : undefined}
+        {...(inDialog && readingArea(file.path))}
         className="-outline-offset-2 min-h-0 flex-1 overflow-auto p-2 select-text"
       >
         <Markdown formulas text={text.replace(/^\uFEFF/, "")} />
@@ -118,7 +119,7 @@ export function Shown({
     );
   return (
     <>
-      <Table rows={table.rows} inDialog={inDialog} />
+      <Table rows={table.rows} path={inDialog ? file.path : undefined} />
       {table.more || file.truncated ? (
         <p className="p-2 text-muted">More rows or columns are not shown.</p>
       ) : null}

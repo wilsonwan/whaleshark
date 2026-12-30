@@ -684,6 +684,16 @@ test("reading on leaves the browser's own scrolling alone", async () => {
   expect(write).toHaveBeenCalled();
 });
 
+test("a jump to the line in sight goes back to its start", async () => {
+  await openLog();
+  act(() => openFile("build.log", 60));
+  const { scrollTop } = box();
+  fireEvent.scroll(box(), { target: { scrollLeft: 300 } });
+  expect(box().scrollLeft).toBe(300);
+  act(() => openFile("build.log", 60));
+  expect([box().scrollTop, box().scrollLeft]).toEqual([scrollTop, 0]);
+});
+
 test("a link to a line beyond what the app holds says so", async () => {
   const { files } = await openLog();
   act(() => openFile("build.log", 5000));

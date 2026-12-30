@@ -22,6 +22,7 @@ import { IconButton } from "../ui/IconButton";
 import { fileSize, lineHeight, type OpenFile } from "./document";
 import { failureText } from "./failure";
 import { useCopyContents } from "./copy-contents";
+import { readingArea } from "./reading-area";
 import { Shown, useFileView } from "./Shown";
 import { FileText } from "./FileText";
 import type { FilesStore } from "./store";
@@ -58,6 +59,7 @@ export function Lines({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const drawn = useRef<OpenFile>(undefined);
+  const left = useRef(0);
   const [height, setHeight] = useState(400);
   const [, redraw] = useState(0);
   const settling = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -93,11 +95,11 @@ export function Lines({
   useLayoutEffect(() => {
     const box = ref.current!;
     // Writing a scroll position, even the same one, ends the browser's own smooth scrolling.
-    if (drawn.current !== file || file.placed?.scroll !== file.scroll) {
-      drawn.current = file;
-      if (box.scrollTop !== top) box.scrollTop = top;
-      box.scrollLeft = file.left;
-    }
+    const isOther = drawn.current !== file;
+    drawn.current = file;
+    if ((isOther || file.placed?.scroll !== file.scroll) && box.scrollTop !== top)
+      box.scrollTop = top;
+    if (isOther || left.current !== file.left) box.scrollLeft = left.current = file.left;
     const moved = box.clientHeight ? box.scrollTop - top : 0;
     file.scroll = scroll + moved;
     file.placed = { scroll: file.scroll, top: top + moved };
@@ -114,7 +116,7 @@ export function Lines({
       ref={ref}
       data-file-lines=""
       data-reading-area=""
-      tabIndex={inDialog ? 0 : undefined}
+      {...(inDialog && readingArea(file.path))}
       className="-outline-offset-2 min-h-0 flex-1 overflow-auto overscroll-contain"
       onScroll={(event) => {
         const box = event.currentTarget;
@@ -122,7 +124,7 @@ export function Lines({
         if (Math.abs(box.scrollTop - before.top) >= 1) file.follows = false;
         file.placed = placeAfter(before, box.scrollTop, extent, window.devicePixelRatio);
         file.scroll = file.placed.scroll;
-        file.left = box.scrollLeft;
+        file.left = left.current = box.scrollLeft;
         clearTimeout(settling.current);
         if (endsEarly(file.placed, extent)) return settle();
         if (boxHeight(extent) < extent.full) settling.current = setTimeout(settle, restAfter);
