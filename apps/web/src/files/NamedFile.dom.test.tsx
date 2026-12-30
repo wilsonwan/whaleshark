@@ -1,7 +1,7 @@
 import { fileViewsFeature, mediaFeature } from "@whaleshark/protocol";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
-import type { MachineState } from "../desktop/server";
+import type { MachineState } from "../desktop";
 import { readSavedSetting } from "../saved-settings";
 import { failed, ok } from "../sessions";
 import { createMockSource, renderApp } from "../test/app";
