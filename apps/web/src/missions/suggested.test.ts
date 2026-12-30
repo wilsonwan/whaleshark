@@ -33,6 +33,7 @@ const part = (state = "next", session: string | null = null) => ({
   title: "Plan",
   note: "",
 });
+const desk = { computer: "3f1c2a90-7b64-4d15-9e02-5a8b6c7d1e2f", name: "Desk", session: null };
 const later = page({ namedLater: new Set(["a"]) });
 
 const cases: [string, Omit<Known, "isStarting"> & { isStarting?: true }, Standing, CardPage?][] = [
@@ -58,6 +59,9 @@ const cases: [string, Omit<Known, "isStarting"> & { isStarting?: true }, Standin
   ["a thread with a session", { named: named("working", { session: "s" }) }, "started"],
   ["also when it is resolved", { named: named("resolved", { session: "s" }) }, "started"],
   ["also when it is archived", { named: named("archived", { session: "s" }) }, "started"],
+  ["one that runs on another computer", { named: named("working", { on: desk }) }, "started"],
+  ["also when it is resolved there", { named: named("resolved", { on: desk }) }, "started"],
+  ["also when only the plan says so", { part: { ...part("working"), on: desk } }, "started"],
   ["a session that only the plan knows", { part: part("working", "s") }, "started"],
   [
     "a session wins over the start of this window",
@@ -149,8 +153,20 @@ test("the title and the line are those of now, or else those of the item", () =>
   ]);
   expect(titleOf({ part: part(), isStarting: false }, mention)).toBe("Plan");
   expect(lineOf("started", now, mention)).toBe("Started");
+  const there = { named: named("working", { on: desk }), isStarting: false };
+  expect(lineOf("started", there, mention)).toBe("On Desk · Started");
   expect(lineOf("waiting", now, mention)).toBe("Starts when there is room");
   expect(lineOf("failed", now, mention)).toBe("One line now");
+});
+
+test("a resolved thread from the list keeps its computer or its last note on the card", () => {
+  const listed = { state: "resolved", session: null, title: "Tests" };
+  const cardLine = (on: string | null, about: string) => {
+    const known = { named: { ...listed, on, about }, isStarting: false };
+    return lineOf(standingOf("a", known, page()), known, mention);
+  };
+  expect(cardLine("Desk", "On Desk, which is away")).toBe("On Desk, which is away · Started");
+  expect(cardLine(null, "The order form is ready")).toBe("The order form is ready");
 });
 
 test("a card says what a newer one took", () => {

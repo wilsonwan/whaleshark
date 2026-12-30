@@ -1705,6 +1705,7 @@ function serverHandlers(
     repository: async (target) => (await git.status({ target })).repository,
     remote: (project) => readRemoteName(project, { runGit, clock: sessionClock }),
     hearsGuests: (session) => guests?.hearsGuests(session) ?? false,
+    threads: missions.away,
     describe: async () => {
       await shared.ready();
       const { agents } = await toolConversation().agents();

@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import io.github.wilsonwan.whaleshark.protocol.MISSION_PAUSE
 import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_EDITS
+import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.thread
 import kotlin.math.abs
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
@@ -70,6 +71,23 @@ class MissionSuggestionsTest : SuggestionFixture() {
         compose.onNodeWithTag("started-${id("cart")}", useUnmergedTree = true).assertExists()
         press("suggestion-${id("cart")}")
         assertTrue(has("Session one"))
+    }
+
+    @Test
+    fun aThreadThatStartedOnAnotherComputerSaysWhich() = runTest {
+        val fake = shop()
+        openChat()
+        val about = "Keeps what the person wants to buy."
+        for ((unreachable, place) in listOf(false to "On Desk", true to "On Desk, which is away")) {
+            fake.change(
+                thread(cart.first, cart.second, "working", on = "Desk", unreachable = unreachable)
+            )
+            settle()
+            assertEquals("The cart, $place · $about, started", said("cart"))
+        }
+        row("cart").assertHasNoClickAction()
+        gone(start("cart"))
+        tag("start-suggestions").assertTextEquals("Start 2 threads")
     }
 
     @Test

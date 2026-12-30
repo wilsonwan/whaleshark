@@ -5,7 +5,10 @@ import type { StoredMission } from "./store.ts";
 import { threadLink } from "./thread-link.ts";
 
 /** Grows when the instructions change so much that a coordinator at work has to read them anew. */
-export const instructionsVersion = 9;
+export const instructionsVersion = 10;
+
+export const linkedThreadRule =
+  "- Run a thread on another computer only if the person asks or the work needs that computer. Find it with computer_list. Changes you have not pushed are missing there.";
 
 /** What to do when the plan is done. */
 export const whenDone = (endless: boolean) =>
@@ -57,6 +60,7 @@ export const newInstructions = (mission: StoredMission) =>
   [
     "How this project works from now on. This takes the place of how it worked before. The plan stays as it is, and work goes on. If the person wanted to say yes before work starts, that still holds. The person's goal and rules stand above all of it. It needs no answer.",
     instructions(mission),
+    linkedThreadRule,
   ].join("\n\n");
 
 const maxNamed = 20;

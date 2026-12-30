@@ -371,7 +371,7 @@ private fun Task(
     draft: TaskDraft,
 ) {
     val stand = face.stand
-    stand.sentence?.let { sentence ->
+    (face.place ?: stand.sentence)?.let { sentence ->
         Row(
             Modifier.testTag("suggestion-stand"),
             Arrangement.spacedBy(8.dp),
@@ -384,7 +384,7 @@ private fun Task(
                     else -> null
                 }
             if (sign != null) ThreadSign(sign, still = !suggestions.connected)
-            Text(sentence)
+            Text(remember(sentence) { revealHidden(sentence) }, inlineContent = marks)
         }
     }
     val failure = desk.failure

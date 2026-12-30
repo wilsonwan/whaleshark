@@ -248,11 +248,24 @@ data class MissionPart(
     val state: PartState,
     val note: String,
     val session: String?,
+    /** The other computer that it was started on. [session] is null then. */
+    val on: ThreadElsewhere? = null,
     val pulls: List<Long>,
     val updatedAt: Long,
     /** What its agent is told to do. */
     val detail: String = "",
 )
+
+/** A part of the plan with a local session or none. */
+fun MissionPart(
+    id: String,
+    title: String,
+    state: PartState,
+    note: String,
+    session: String?,
+    pulls: List<Long>,
+    updatedAt: Long,
+) = MissionPart(id, title, state, note, session, null, pulls, updatedAt)
 
 data class MissionDecision(
     val id: String,
@@ -340,6 +353,21 @@ data class ThreadSuggestion(
     val starting: Boolean = false,
     val failed: Boolean = false,
 )
+
+/**
+ * The other computer that a thread runs on. [session] is its session there, or null while nobody
+ * knows whether it began. An [unreachable] computer cannot be reached now, and the thread goes on.
+ */
+data class ThreadElsewhere(
+    val computer: String,
+    val name: String,
+    val session: String?,
+    val unreachable: Boolean = false,
+) {
+    /** Whether the server of the project means the session of this thread by [id]. */
+    fun isSession(id: String) =
+        session != null && AwaySession.ofSender(id) == AwaySession(computer, session)
+}
 
 /** How a thread stands after a press. A state this version does not know is read as `IDLE`. */
 data class StartedThread(val id: String, val state: MissionThreadState)
@@ -451,6 +479,16 @@ private fun readSuggestion(value: JsonElement, path: String): ThreadSuggestion {
     )
 }
 
+private fun readElsewhere(value: JsonElement, path: String): ThreadElsewhere {
+    val f = Fields(readObject(value, path), path)
+    return ThreadElsewhere(
+        f.string("computer"),
+        f.text("name", Limits.MAX_MACHINE_NAME_LENGTH),
+        f.nullable("session") { session, at -> readText(session, at, MAX_AWAY_SESSION_LENGTH) },
+        f.optional("unreachable", ::readBoolean) ?: false,
+    )
+}
+
 private fun Fields.threadState(): MissionThreadState {
     val state = string("state")
     return MissionThreadState.entries.find { it.wire == state } ?: MissionThreadState.IDLE
@@ -495,6 +533,7 @@ internal fun readMissionThread(f: Fields) =
         f.nullable("resolvedBy", ::readString),
         f.count("createdAt"),
         f.optional("suggestion", ::readSuggestion),
+        f.optional("on", ::readElsewhere),
     )
 
 private fun Fields.agent(key: String): MissionAgent {
@@ -561,6 +600,7 @@ private fun readPart(f: Fields): MissionPart {
         PartState.entries.find { it.wire == state } ?: PartState.NEXT,
         f.bounded("note", MissionLimits.NOTE),
         f.nullable("session", ::entity),
+        f.optional("on", ::readElsewhere),
         f.listKept("pullRequests", MissionLimits.PULLS) { it.count("number") },
         f.count("updatedAt"),
         if ("detail" in f.json) f.bounded("detail", MissionLimits.DETAIL) else "",

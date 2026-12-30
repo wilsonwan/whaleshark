@@ -23,11 +23,13 @@ interface Nameable {
   isOld?: boolean;
 }
 
-export interface KnownThread extends Nameable {
-  /** The state word of the thread. */
-  state: string;
-  session: string | null;
-}
+export type KnownThread = Nameable & { state: string } & (
+    | { session: string | null }
+    | { hasStarted: boolean }
+  );
+
+const hasConversation = (thread: KnownThread) =>
+  "hasStarted" in thread ? thread.hasStarted : thread.session !== null;
 
 /** The most files, unclear names, and threads of one unclear name that are listed. */
 const maxListed = 20;
@@ -52,15 +54,15 @@ export function namesIn(text: string, threads: readonly Nameable[]): NamedThread
 
 function standing(thread: KnownThread) {
   const name = `${threadLink(thread)}, ${thread.state}`;
-  if (thread.session !== null) return name;
+  if (hasConversation(thread)) return name;
   if (thread.state === "resolved")
     return `${name} (its conversation was deleted and it cannot receive messages or be started)`;
   return `${name}, not started yet`;
 }
 
 function directions(threads: readonly KnownThread[]) {
-  const follows = threads.some((thread) => thread.session !== null);
-  const starts = threads.some((thread) => thread.session === null && thread.state === "suggested");
+  const follows = threads.some(hasConversation);
+  const starts = threads.some((thread) => !hasConversation(thread) && thread.state === "suggested");
   return [
     follows &&
       "For work in each named thread that still has a conversation, use mission_follow_up with personsWords once. This also reopens a resolved thread with a conversation.",

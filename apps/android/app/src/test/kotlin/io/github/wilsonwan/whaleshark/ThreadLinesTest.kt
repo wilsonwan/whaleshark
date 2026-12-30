@@ -8,6 +8,7 @@ import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.part
 import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.thread
 import io.github.wilsonwan.whaleshark.sessions.Turn
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -85,6 +86,22 @@ class ThreadLinesTest : ProjectChatFixture() {
         settle()
         assertEquals("Started the thread The payment page, working", heard("pay"))
         name("Stopped").assertDoesNotExist()
+    }
+
+    @Test
+    fun aThreadOnAnotherComputerSaysSoInTheChatAndInTheList() = runTest {
+        val fake = open(begun)
+        fake.change(thread("cart", cart.second, "working", on = "Desk"))
+        openChat()
+        assertEquals("Started the thread The cart, working, On Desk", heard("cart"))
+        threadLine("cart").assertHasNoClickAction()
+        fake.change(thread("cart", cart.second, "working", on = "Desk", unreachable = true))
+        settle()
+        assertEquals("Started the thread The cart, working, On Desk, which is away", heard("cart"))
+        go("project-overview")
+        tag("overview-list").performScrollToNode(hasTestTag("thread-${id("cart")}"))
+        tag("thread-${id("cart")}")
+            .assertContentDescriptionContains("On Desk, which is away", substring = true)
     }
 
     @Test
@@ -177,10 +194,17 @@ class ThreadLinesTest : ProjectChatFixture() {
 
     @Test
     fun anArchivedProjectIsReadForItsLines() = runTest {
-        val fake = open(begun, threads = emptyList()) { shop(archivedAt = now) }
+        val plan =
+            listOf(
+                part("cart", cart.second, "working", session = "one"),
+                part("pay", pay.second, "working", on = "Desk"),
+            )
+        val fake = open(begun, threads = emptyList()) { shop(archivedAt = now, parts = plan) }
         go("place-MISSIONS")
         go("projects-archived", "project-${id("shop")}")
         assertEquals("Started the thread The cart, working", heard("cart"))
+        assertEquals("Started the thread The payment page, archived, On Desk", heard("pay"))
+        threadLine("pay").assertHasNoClickAction()
         assertEquals(1, fake.reads())
         gone("first-threads")
     }
@@ -335,6 +359,7 @@ class ThreadLinesTest : ProjectChatFixture() {
         find("item-a2")
         gone("first-threads")
         fake.change(thread("cart", cart.second, "working", "one", createdAt = now + 3000))
+        fake.change(thread("pay", pay.second, "idle", on = "Desk"))
         settle()
         gone("first-threads")
     }

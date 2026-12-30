@@ -5,9 +5,9 @@ import {
   canOpen,
   canStart,
   type CardPage,
+  hasStarted,
   type Known,
   lineOf,
-  sessionOf,
   type Standing,
   standingOf,
   type SuggestedItem,
@@ -118,9 +118,8 @@ function createDesk(source: SessionSource, store: Missions, machine: string, mis
 
   /** What became of a start, or undefined while it is on its way. */
   function outcomeOf(thread: string, { hasWaited, seq, isTaken, isLate }: Start) {
-    const facts = known(thread);
     const named = namedOf(thread);
-    if (sessionOf(facts) !== null) return "started";
+    if (hasStarted(known(thread))) return "started";
     if (named?.state === "queued")
       return hasWaited && !named.suggestion?.starting ? "waiting" : undefined;
     if (!isTaken) return undefined;
@@ -142,7 +141,7 @@ function createDesk(source: SessionSource, store: Missions, machine: string, mis
   }
 
   function look() {
-    tasks.look((thread) => sessionOf(known(thread)) !== null);
+    tasks.look((thread) => hasStarted(known(thread)));
     const arrived: string[] = [];
     for (const [thread, start] of starts) {
       const outcome = outcomeOf(thread, start);

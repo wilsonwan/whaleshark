@@ -33,6 +33,8 @@ internal data class SuggestionFace(
     val act: SuggestionAct?,
     /** The session to open, or null when the computer lists none. */
     val session: String?,
+    /** On which other computer it runs, such as "On Desk", or null for one that runs here. */
+    val place: String? = null,
 )
 
 /** The suggested threads of the project [mission], for its chat and its overview. */
@@ -130,6 +132,7 @@ internal class ChatSuggestions(
             stand,
             progress?.act,
             session?.takeIf { directory.session(it) != null },
+            (now?.on ?: part?.on)?.place,
         )
     }
 }

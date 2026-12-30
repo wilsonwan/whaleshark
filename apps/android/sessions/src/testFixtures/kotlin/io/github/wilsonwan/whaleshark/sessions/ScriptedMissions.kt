@@ -24,6 +24,7 @@ class ScriptedMissions {
             state: String,
             note: String = "",
             session: String? = null,
+            on: String? = null,
             pulls: List<Int> = emptyList(),
             updatedAt: Long = 1,
             detail: String = "",
@@ -41,6 +42,14 @@ class ScriptedMissions {
                 }
             }
             put("updatedAt", updatedAt)
+            if (on != null) put("on", elsewhere(on))
+        }
+
+        private fun elsewhere(name: String, unreachable: Boolean = false) = buildJsonObject {
+            put("computer", "7d1f0c52-3a84-4b6e-9f2d-5c8a1e6b0d94")
+            put("name", name)
+            put("session", "there")
+            if (unreachable) put("unreachable", true)
         }
 
         fun decision(
@@ -111,6 +120,8 @@ class ScriptedMissions {
             mission: String = "shop",
             createdAt: Long = 1,
             origin: String = "coordinator",
+            on: String? = null,
+            unreachable: Boolean = false,
         ) = buildJsonObject {
             put("id", id(id))
             put("seq", 1)
@@ -126,6 +137,7 @@ class ScriptedMissions {
                 put("resolvedAt", createdAt.takeIf { state == "resolved" })
                 put("resolvedBy", "coordinator".takeIf { state == "resolved" })
                 put("createdAt", createdAt)
+                if (on != null) put("on", elsewhere(on, unreachable))
             }
         }
 

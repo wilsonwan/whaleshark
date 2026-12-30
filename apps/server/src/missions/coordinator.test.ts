@@ -953,6 +953,21 @@ test("the instructions say how to do work that comes again", () => {
 
 const newWay = "How this project works from now on";
 
+test("the linked computer rule leaves the other coordinator instructions in place", async () => {
+  const h = setup();
+  const { chief } = await begin(h);
+  const brief = turns(h, chief)[0]!;
+  expect(brief.match(/computer_list/gu)).toHaveLength(1);
+  for (const words of [
+    "When the person asks only for proposals",
+    "For one subject, use personsWords even for a new thread.",
+    "Give all matches from project_list on this computer.",
+    "More wait in line and start by themselves, so start all in one turn.",
+    "Use mission_ask for what you need from the person or want them to review.",
+  ])
+    expect(brief).toContain(words);
+});
+
 test("a coordinator that knows project messages learns how to ask for a folder", async () => {
   const lastWithoutFolderAsks = 7;
   const h = setup();
@@ -964,6 +979,22 @@ test("a coordinator that knows project messages learns how to ask for a folder",
   const updated = turns(h, chief).at(-1);
   expect(updated).toContain("mission_folder");
   expect(updated).toContain("mission_message");
+  expect(updated).toContain("computer_list");
+});
+
+test.each([8, 9])("version %i picks up the linked computer rule", async (taught) => {
+  const h = setup();
+  const { id, chief } = await begin(h);
+  await h.end(chief);
+  const store = new MissionStore(h.db);
+  store.save({ ...store.get(id), taught });
+  await h.ask("sessions.send", { session: chief, text: "Run the tests on Desk" });
+  const text = turns(h, chief).at(-1);
+  expect(text).toContain("computer_list");
+  expect(text).toContain("mission_message");
+  expect(text).toContain("mission_folder");
+  await h.end(chief);
+  expect(store.get(id).taught).toBe(instructionsVersion);
 });
 
 test("a coordinator with older instructions gets the new ones once, with its next message", async () => {

@@ -298,6 +298,20 @@ describe("a press on a row", () => {
     expect(standing("b")).toBe("started");
   });
 
+  test("opens one that the coordinator started on another computer, which its line names", async () => {
+    const { user, source } = await open(three());
+    const on = { computer: "3f1c2a90-7b64-4d15-9e02-5a8b6c7d1e2f", name: "Desk", session: "b" };
+    put(source, "b", { ...begun("b"), session: null, on });
+    expect(standing("b")).toBe("started");
+    expect(all()!.textContent).toBe("Start 2 threads");
+    expect(press("b").getAttribute("aria-label")).toBe("Open the thread Do b, On Desk · Started");
+    put(source, "b", { state: "idle", on: { ...on, unreachable: true } });
+    expect(row("b").textContent).toContain("On Desk, which is away · Started");
+    await user.click(press("b"));
+    expect(view()).toEqual(threadPlace("b"));
+    expect(await screen.findByText(/^Desk cannot be reached now/)).toBeTruthy();
+  });
+
   const goingOn: [string, (user: Awaited<ReturnType<typeof open>>["user"]) => unknown][] = [
     [
       "left the project",

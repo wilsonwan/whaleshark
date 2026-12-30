@@ -269,7 +269,7 @@ test("of many names twenty stand in the message and the others are still told", 
     id: `${at}`.padEnd(22, "x"),
     title: `Thread ${at + 100}`,
     state: "idle",
-    session: "s",
+    hasStarted: true,
   }));
   const text = threads.map(({ title }) => `@${title}`).join(" ");
   const names = threads.slice(0, 20).map(({ id, title }) => ({ id, name: title }));
@@ -282,7 +282,7 @@ test("without the names what is told has at most 1,000 characters", () => {
     id: `${at}`.repeat(22),
     title,
     state: "",
-    session: null,
+    hasStarted: false,
   }));
   const names = [{ id: threads[0]!.id, name: "a" }];
   const note = namedNote({ text: "@a @b @f", names }, threads, ["f"])!;

@@ -6,7 +6,7 @@ import { ChatThreadsContext, type ChatThreads } from "./chat-threads";
 function areFirst({ board, source, machine, mission }: ChatThreads, since: number) {
   if (!board.isRead()) return false;
   if (missionsOf(source, machine)?.known(mission)?.mission.archivedAt != null) return false;
-  const begun = board.threads().filter(({ session }) => session !== null);
+  const begun = board.threads().filter(({ session, on }) => session !== null || on !== null);
   return (
     begun.length > 0 &&
     begun.every(({ state, created }) => state !== "archived" && created >= since)

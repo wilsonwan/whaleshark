@@ -1,4 +1,5 @@
 import { entityIdSchema, linkWordSchema, maxEntityIdLength, missionIdSchema } from "./names.ts";
+import { maxAwaySessionLength } from "./away-sessions.ts";
 import { sessionMoveSchema } from "./session-move.ts";
 import { mcpDirectorySchema } from "./mcp.ts";
 import { agentVariablesSchema } from "./agent-variables.ts";
@@ -542,6 +543,14 @@ const threadSuggestionSchema = z.object({
   failed: z.literal(true).optional(),
 });
 
+/** The other computer of the person that a thread runs on, or ran on last. */
+export const threadPlaceSchema = z.object({
+  computer: serverIdSchema,
+  name: boundedText(maxMachineNameLength),
+  /** The session there. Null while it is not known whether it began. */
+  session: boundedText(maxAwaySessionLength).nullable(),
+});
+
 /** A thread of a mission: a part of its plan together with the session that works on it. */
 export const missionThreadSchema = z.object({
   mission: missionIdSchema,
@@ -550,8 +559,15 @@ export const missionThreadSchema = z.object({
   state: linkWordSchema,
   /** Since when it is in this state, in milliseconds since the epoch. */
   since: safeCount(),
-  /** Null before it has started or when its conversation was deleted. */
+  /** Null before it has started, when its conversation was deleted, or with `on`. */
   session: entityIdSchema.nullable(),
+  /** Present while it runs, or ran last, on another computer of the person. `session` is null then. */
+  on: threadPlaceSchema
+    .extend({
+      /** Present while that computer cannot be reached. */
+      unreachable: z.literal(true).optional(),
+    })
+    .optional(),
   /** Present only when removing this thread's folder deleted its conversation. */
   deletedWithFolder: z.literal(true).optional().catch(undefined),
   /** What a suggestion is about or why it could not start. The last note for a deleted conversation. */
