@@ -160,15 +160,17 @@ internal fun rememberChatThreads(
 ): ChatThreads? {
     if (mission == null) return null
     val open by rememberUpdatedState(openSession)
-    val openPage by rememberUpdatedState(LocalCardDesk.current?.openPage)
+    val settings by rememberUpdatedState(LocalSettingsPlace.current)
     val menu = rememberThreadMenu()
     val threads =
         remember(machine, mission, menu) {
             ChatThreads(machine, mission, menu, { id -> open?.invoke(id) }) {
-                openPage?.let {
-                    machine.missions.desk(mission).wantedTab = MissionTab.RULES
-                    it(OVERVIEW)
-                }
+                settings?.openSettings(
+                    machine.machineId,
+                    mission,
+                    SettingsSection.RULES,
+                    RULES_PAGE,
+                )
             }
         }
     ThreadMenu(machine, mission, menu, marksRead = false, threads.open)

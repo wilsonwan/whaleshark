@@ -16,6 +16,7 @@ import io.github.wilsonwan.whaleshark.protocol.MISSION_SUGGESTIONS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_USAGE
 import io.github.wilsonwan.whaleshark.protocol.Mission
 import io.github.wilsonwan.whaleshark.protocol.MissionDetail
+import io.github.wilsonwan.whaleshark.protocol.MissionNotices
 import io.github.wilsonwan.whaleshark.protocol.MissionPlan
 import io.github.wilsonwan.whaleshark.protocol.MissionText
 import io.github.wilsonwan.whaleshark.protocol.Missions
@@ -100,11 +101,7 @@ internal class MissionDesk(private val machine: MachineSessions, val id: String)
         failure = null
         machine.scope.launch {
             when (val result = machine.actions.missions(connection, Missions.get(id))) {
-                is SessionResult.Success -> {
-                    detail = result.value
-                    drop(result.value.asks.mapTo(HashSet()) { it.id })
-                    mission = result.value.mission
-                }
+                is SessionResult.Success -> took(result.value)
                 is SessionResult.Failure ->
                     if (machine.connection === connection) failure = result.missionMessage()
             }
@@ -113,31 +110,49 @@ internal class MissionDesk(private val machine: MachineSessions, val id: String)
         }
     }
 
-    fun change(before: MissionPlan, next: MissionPlan, saved: () -> Unit) {
-        val connection = machine.connection ?: return
-        val checked = MISSION_EDITS in connection.features
-        val edit = Missions.change(id, before, next, checked) ?: return saved()
-        val current = detail?.mission?.plan ?: return
-        val other = Missions.change(id, before, current)
-        if (other != null && other.params.keys.any { it != "id" && it in edit.params }) {
-            problem = TEXT_CONFLICT
-            return
-        }
-        act(edit) {
-            mission = it
-            saved()
+    private fun took(read: MissionDetail) {
+        val known = detail?.mission?.takeIf { it.updatedAt > read.mission.updatedAt }
+        detail = if (known == null) read else read.copy(mission = known)
+        mission = known ?: read.mission
+        drop(read.asks.mapTo(HashSet()) { it.id })
+    }
+
+    /** Takes the project as the server answered a change of it, unless a newer one was read. */
+    fun took(mission: Mission) {
+        val known = this.mission
+        if (known != null && known.updatedAt > mission.updatedAt) return
+        this.mission = mission
+        detail = detail?.copy(mission = mission)
+    }
+
+    /** Reads the project now, and gives false when that fails. */
+    suspend fun readAgain(connection: Connected): Boolean {
+        val result = machine.actions.missions(connection, Missions.get(id))
+        if (result is SessionResult.Success) took(result.value)
+        return result is SessionResult.Success
+    }
+
+    fun setNotices(
+        level: String?,
+        next: MissionNotices,
+        failed: ((String) -> Unit)? = null,
+        done: () -> Unit = {},
+    ) {
+        if (level == null || level == next.wire) return done()
+        val expected = level.takeIf { MISSION_EDITS in machine.missions.features }
+        act(Missions.notify(id, next, expected), failed) {
+            took(it)
+            done()
         }
     }
 
-    /** Lets the project write to others and they to it, or not. */
-    fun allowMessages(allowed: Boolean) =
-        act(Missions.messages(id, allowed)) { detail = detail?.copy(mission = it) }
-
     private val said = mutableMapOf<String, String>()
     private val unsent = mutableMapOf<String, String>()
+    val refused = mutableStateMapOf<String, String>()
 
     private fun drop(asks: Set<String>) {
         for (id in threads.words.keys - asks) unsentFor(id)?.let { unsent[id] = it }
+        for (id in refused.keys - asks) refused -= id
     }
 
     /** Takes what was written for an ask that ended and was not what answered it. */
@@ -153,12 +168,15 @@ internal class MissionDesk(private val machine: MachineSessions, val id: String)
         failed: ((String) -> Unit)? = null,
         done: () -> Unit = {},
     ) {
-        if (machine.connection == null || busy) return
+        val pause = machine.missions.pauses.of(id)
+        if (machine.connection == null || busy || pause.holds) return
+        refused -= ask
         if (text != null) said[ask] = text
         act(
             Missions.answer(id, ask, text),
             {
                 said.remove(ask)
+                if (pause.answerRefusal(it) != null) refused[ask] = text.orEmpty()
                 failed?.invoke(it) ?: run { problem = it }
             },
         ) {
@@ -174,6 +192,11 @@ internal class MissionDesk(private val machine: MachineSessions, val id: String)
     ) {
         val connection = machine.connection
         if (connection == null || busy) return
+        if (call.method.name == "missions.answer")
+            machine.missions.pauses.of(id).answerRefusal()?.let {
+                failed?.invoke(it) ?: run { problem = it }
+                return
+            }
         busy = true
         problem = null
         machine.scope.launch {
@@ -205,15 +228,23 @@ internal class MissionDesk(private val machine: MachineSessions, val id: String)
         return texts[name]?.takeIf { it.updatedAt == updatedAt }
     }
 
-    /** Reads what [text] does not have. */
-    suspend fun readText(name: String) {
-        val connection = machine.connection ?: return
-        if (detail?.files?.any { it.name == name } != true || text(name) != null) return
+    /** Reads what [text] does not have, returning a reason if the server refused. */
+    suspend fun readText(name: String): String? {
+        val connection = machine.connection ?: return null
+        if (detail?.files?.any { it.name == name } != true || text(name) != null) return null
         when (val result = machine.actions.missions(connection, Missions.readFile(id, name))) {
-            is SessionResult.Success -> texts[name] = result.value
+            is SessionResult.Success -> {
+                val file = result.value
+                if (texts[name]?.updatedAt?.let { it > file.updatedAt } != true) texts[name] = file
+                if (text(name) == null) readAgain(connection)
+            }
             is SessionResult.Failure ->
-                if (machine.connection === connection) problem = result.missionMessage()
+                if (machine.connection === connection) {
+                    if (result.code == "not_found") readAgain(connection)
+                    return result.missionMessage()
+                }
         }
+        return null
     }
 }
 
@@ -221,6 +252,10 @@ internal class MissionDesk(private val machine: MachineSessions, val id: String)
 internal class MissionBook(private val machine: MachineSessions) {
     private val desks = mutableMapOf<String, MissionDesk>()
     private val viewers = mutableMapOf<String, Int>()
+
+    /** What the server could do when it was last connected. */
+    var features by mutableStateOf(emptySet<String>())
+        private set
 
     /** Whether the server is too old for projects. */
     var old by mutableStateOf(false)
@@ -282,6 +317,11 @@ internal class MissionBook(private val machine: MachineSessions) {
 
     /** The chat that is about to open because its project was just made. */
     var chatStart by mutableStateOf<ChatStart?>(null)
+    private val changing = mutableMapOf<String, MissionSettings>()
+
+    fun settings(id: String) = changing.getOrPut(id) { MissionSettings(machine, desk(id)) }
+
+    val pauses = MissionPauses(machine, machine.keptPauses)
 
     fun desk(id: String) = desks.getOrPut(id) { MissionDesk(machine, id) }
 
@@ -296,8 +336,10 @@ internal class MissionBook(private val machine: MachineSessions) {
 
     fun observe() {
         threads.observe()
+        pauses.observe()
         val snapshot = machine.link.directory.snapshot.value
         val connection = machine.connection ?: return
+        features = connection.features.toSet()
         old = MISSIONS !in connection.features
         names = MISSION_NAMES in connection.features
         saidFiles = connection.missionLibrary

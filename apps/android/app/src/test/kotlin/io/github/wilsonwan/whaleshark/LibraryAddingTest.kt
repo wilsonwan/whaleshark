@@ -277,7 +277,7 @@ class LibraryAddingTest : LibraryFixture() {
         assertEquals(1, shell.machines.value!!.single().sessions!!.uploads)
         turn()
         words("Adding 1 of 3 · a.txt").assertExists()
-        go("overview-RULES")
+        go("overview-DECISIONS")
         systemBack()
         systemBack()
         settle()
@@ -344,7 +344,7 @@ class LibraryAddingTest : LibraryFixture() {
         tag("new-folder-dialog").assertDoesNotExist()
         row("Food and more").assert(hasText("0 files"))
         go("files-add", "computer-folders")
-        tag("project-form").assertExists()
+        tag("settings-list").assertExists()
     }
 
     @Test

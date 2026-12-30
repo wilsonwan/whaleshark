@@ -19,7 +19,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,46 +84,6 @@ internal fun NewMission(
     }
 }
 
-/**
- * Changes what the person gave the project [id] and how its sessions work. With [adds] it begins
- * with what can be added to the project.
- */
-@Composable
-internal fun ChangeMission(
-    source: HomeSource,
-    id: String,
-    adds: Boolean = false,
-    close: () -> Unit,
-) {
-    val sessions = source.sessions
-    val desk = sessions?.missions?.desk(id)
-    if (sessions != null) DisposableEffect(sessions, id) { onDispose(sessions.missions.open(id)) }
-    val mission = desk?.detail?.mission
-    if (sessions == null || desk == null || mission == null) {
-        Page("Change the project", close) { Box(missionSide) { ConnectionStatus(source.state) } }
-        return
-    }
-    val draft =
-        retain(id) {
-            MissionDraft(mission.plan, standIn = mission.standIn).apply {
-                if (adds) step = ContextStep.MENU
-            }
-        }
-    MissionForm(
-        "Change the project",
-        "Save",
-        source,
-        sessions,
-        draft,
-        missionBack(draft, close, desk.busy),
-        desk.busy,
-        desk.problem,
-        more = { MessagesSwitch(source, desk) },
-    ) { next ->
-        desk.change(checkNotNull(draft.before), next, close)
-    }
-}
-
 @Composable
 private fun missionBack(draft: MissionDraft, back: (() -> Unit)?, busy: Boolean): (() -> Unit)? {
     if (back == null) return null
@@ -136,7 +95,7 @@ private fun missionBack(draft: MissionDraft, back: (() -> Unit)?, busy: Boolean)
     BackHandler(draft.changed && !busy, ::leave)
     if (discarding)
         Confirm(
-            if (draft.before == null) "Discard this new project?" else "Discard your changes?",
+            "Discard this new project?",
             "Discard",
             { discarding = false },
         ) {
@@ -159,15 +118,13 @@ private fun MissionForm(
     failure: String?,
     computers: List<HomeSource> = emptyList(),
     move: (String) -> Unit = {},
-    more: @Composable () -> Unit = {},
     send: (MissionPlan) -> Unit,
 ) {
     val directory = source.directory
     val connection = source.connected
-    val names = draft.goalIsOptional(sessions.missions.names)
-    val chosenByItself = draft.before == null && !names
+    val names = sessions.missions.names
     val projects = directory.orderedChoices(connection).filter { it.id != null }
-    val only = projects.singleOrNull()?.id?.takeIf { chosenByItself && !draft.choseFolders }
+    val only = projects.singleOrNull()?.id?.takeIf { !names && !draft.choseFolders }
     val folders = draft.folders.ifEmpty { listOfNotNull(only) }
     val settings =
         directory.entities[EntityKey("settings", "machine")]?.data as? EntityData.Settings
@@ -181,18 +138,20 @@ private fun MissionForm(
     val enabled = !busy && !draft.files.sends
     val tooOld = draft.files.picks.isNotEmpty() && !sessions.missions.keepsFiles
     fun submit() {
+        if (tooOld) {
+            problem = MissionProblem(MissionField.FILES, TAKES_NO_FILES)
+            return
+        }
         val none = MissionAgent("")
         val whole = draft.plan(start ?: none, start ?: none, folders)
-        val plan = if (sessions.missions.looks) whole else whole.copy(color = draft.before?.color)
+        val plan = if (sessions.missions.looks) whole else whole.copy(color = null)
         val preferred =
             folders.firstOrNull()?.let(directory::project)?.startMode
                 ?: settings?.defaultPermissionMode
         val found =
-            if (tooOld) MissionProblem(MissionField.FILES, TAKES_NO_FILES)
-            else
-                missionProblem(plan, draft.before, preferred, names) { id ->
-                    sessions.agents.cached.find { it.id == id }
-                }
+            missionProblem(plan, draft.before, preferred, names) { id ->
+                sessions.agents.cached.find { it.id == id }
+            }
         problem = found
         if (found?.field?.folded == true) draft.showsMore = true
         if (found != null) return
@@ -242,8 +201,8 @@ private fun MissionForm(
             NameField(draft, looks, focus, wrong(MissionField.TITLE), enabled)
             FieldName("Goal", names)
             GoalField(draft, focus, names, wrong(MissionField.GOAL), enabled)
-            FieldName("Context", draft.folderIsOptional(sessions.missions.names))
-            if (chosenByItself)
+            FieldName("Context", names)
+            if (!names)
                 Caption(
                     "The server on this computer needs a goal and a folder.",
                     missionSide.testTag("project-needs-both"),
@@ -267,10 +226,7 @@ private fun MissionForm(
             ) {
                 draft.showsMore = !draft.showsMore
             }
-            if (draft.showsMore) {
-                MissionMore(source, sessions, draft, start, enabled, names)
-                more()
-            }
+            if (draft.showsMore) MissionMore(source, sessions, draft, start, enabled, names)
         }
     }
 }
@@ -298,7 +254,7 @@ private fun ComputerRow(
 }
 
 @Composable
-private fun Picks(title: String, close: () -> Unit, options: @Composable () -> Unit) =
+internal fun Picks(title: String, close: () -> Unit, options: @Composable () -> Unit) =
     Sheet(title, close) {
         Column(
             Modifier.weight(1f, fill = false)
@@ -320,23 +276,21 @@ private fun MissionMore(
     enabled: Boolean,
     goalIsOptional: Boolean,
 ) {
-    val fresh = draft.before == null
     val agent = sessions.agents.cached.find { it.id == (draft.coordinator ?: start)?.agent }
-    if (fresh)
-        AgentRow(
-            "Model of the coordinator",
-            "project-coordinator",
-            source,
-            sessions,
-            draft.coordinator ?: start,
-            enabled,
-            detail =
-                if (agent?.tools == true && (agent.id == "grok" || agent.id == "copilot"))
-                    "Project tools are available once the agent confirms its permissions."
-                else null,
-        ) {
-            draft.coordinator = it.takeUnless { it == start }
-        }
+    AgentRow(
+        "Model of the coordinator",
+        "project-coordinator",
+        source,
+        sessions,
+        draft.coordinator ?: start,
+        enabled,
+        detail =
+            if (agent?.tools == true && (agent.id == "grok" || agent.id == "copilot"))
+                "Project tools are available once the agent confirms its permissions."
+            else null,
+    ) {
+        draft.coordinator = it.takeUnless { it == start }
+    }
     AgentRow(
         "Model of its sessions",
         "project-worker",
@@ -345,7 +299,7 @@ private fun MissionMore(
         draft.worker ?: start,
         enabled,
     ) {
-        draft.worker = it.takeUnless { fresh && it == start }
+        draft.worker = it.takeUnless { it == start }
     }
     Stepper("Sessions at once", draft.maxSessions, 1..MissionLimits.SESSIONS, enabled) {
         draft.maxSessions = it
@@ -361,7 +315,6 @@ private fun MissionMore(
     ) {
         draft.endless = it
     }
-    if (!fresh) return
     var open by remember { mutableStateOf(false) }
     NavRow(
         "Permissions",
@@ -401,11 +354,12 @@ private fun MissionMore(
 }
 
 @Composable
-private fun Stepper(
+internal fun Stepper(
     title: String,
     value: Int,
     range: IntRange,
     enabled: Boolean,
+    tag: String = "project-sessions",
     change: (Int) -> Unit,
 ) =
     Row(
@@ -416,14 +370,14 @@ private fun Stepper(
         IconAction(
             LineIcons.chevronLeft,
             "Fewer",
-            "project-sessions-fewer",
+            "$tag-fewer",
             enabled = enabled && value > range.first,
         ) {
             change(value - 1)
         }
         Text(
             "$value",
-            Modifier.widthIn(min = 24.dp).testTag("project-sessions").semantics {
+            Modifier.widthIn(min = 24.dp).testTag(tag).semantics {
                 stateDescription = title
                 liveRegion = LiveRegionMode.Polite
             },
@@ -432,7 +386,7 @@ private fun Stepper(
         IconAction(
             LineIcons.chevronRight,
             "More",
-            "project-sessions-more",
+            "$tag-more",
             enabled = enabled && value < range.last,
         ) {
             change(value + 1)
@@ -443,8 +397,45 @@ private fun Stepper(
 internal fun ModelChoice.asMissionAgent(agent: String) =
     MissionAgent(agent, model, level.takeIf { model != null })
 
+internal fun missionChoices(
+    source: HomeSource,
+    sessions: MachineSessions,
+    chosen: MissionAgent?,
+    enabled: Boolean,
+    change: (MissionAgent) -> Unit = {},
+): AgentChoices {
+    val agentId = chosen?.agent
+    val connection = source.connected
+    return AgentChoices(
+        sessions.models,
+        connection.takeIf { sessions.agents.listed(it) != null },
+        sessions.agents.cached.find { it.id == agentId },
+        agentId,
+        ModelChoice(chosen?.model, chosen?.thinkingLevel),
+        mode = null,
+        busy = !enabled,
+        modeBusy = !enabled,
+        failure = null,
+        chooseModel = { next -> agentId?.let { change(next.asMissionAgent(it)) } },
+        chooseMode = {},
+        agents = sessions.agents.cached,
+        starting = true,
+        stars = sessions.stars.on(connection),
+        chooseOther = { change(ModelChoice(it.model).asMissionAgent(it.agent)) },
+        speed = false,
+        ultracode = false,
+        preferences = sessions.agentPreferences.current,
+    )
+}
+
+internal val Running.words
+    get() = listOfNotNull(name ?: "No agent", levelName).joinToString(" · ")
+
+internal fun AgentChoices.agentLabel(running: Running) =
+    (agent?.displayName ?: agentId?.oneLine())?.takeUnless { it == running.name }
+
 @Composable
-private fun AgentRow(
+internal fun AgentRow(
     title: String,
     tag: String,
     source: HomeSource,
@@ -452,46 +443,51 @@ private fun AgentRow(
     chosen: MissionAgent?,
     enabled: Boolean,
     detail: String? = null,
+    usesDefault: Boolean = false,
     change: (MissionAgent) -> Unit,
 ) {
     val sheet = remember { AgentSheetState() }
     val agentId = chosen?.agent
-    val connection = source.connected
-    DisposableEffect(sessions, agentId) {
-        val leave = agentId?.let(sessions.models::hold)
-        onDispose { leave?.invoke() }
-    }
-    val choices =
-        AgentChoices(
-            sessions.models,
-            connection.takeIf { sessions.agents.listed(it) != null },
-            sessions.agents.cached.find { it.id == agentId },
-            agentId,
-            ModelChoice(chosen?.model, chosen?.thinkingLevel),
-            mode = null,
-            busy = !enabled,
-            modeBusy = !enabled,
-            failure = null,
-            chooseModel = { next -> agentId?.let { change(next.asMissionAgent(it)) } },
-            chooseMode = {},
-            agents = sessions.agents.cached,
-            starting = true,
-            stars = sessions.stars.on(connection),
-            chooseOther = { change(ModelChoice(it.model).asMissionAgent(it.agent)) },
-            speed = false,
-            ultracode = false,
-            preferences = sessions.agentPreferences.current,
-        )
+    HoldModels(sessions, agentId)
+    val choices = missionChoices(source, sessions, chosen, enabled, change)
     val running = Running(choices)
     val able = enabled && choices.agents.isNotEmpty()
-    NavRow(
-        title,
-        tag,
-        detail = detail,
-        value = listOfNotNull(running.name ?: "No agent", running.levelName).joinToString(" · "),
-        enabled = able,
-    ) {
-        sheet.show()
+    val about = if (usesDefault) choices.agentLabel(running) else detail
+    NavRow(title, tag, detail = about, value = running.words, enabled = able) { sheet.show() }
+    if (sheet.open && able)
+        AgentSheet(
+            choices,
+            running,
+            sheet,
+            options = if (usesDefault) defaultModel(choices, running, sheet) else null,
+        )
+}
+
+@Composable
+internal fun HoldModels(sessions: MachineSessions, agent: String?) =
+    DisposableEffect(sessions, agent) {
+        val leave = agent?.let(sessions.models::hold)
+        onDispose { leave?.invoke() }
     }
-    if (sheet.open && able) AgentSheet(choices, running, sheet)
+
+/** The way back to the model that the agent would choose, where another one is chosen. */
+internal fun defaultModel(
+    choices: AgentChoices,
+    running: Running,
+    sheet: AgentSheetState,
+): (@Composable () -> Unit)? {
+    if (running.wanted == null || running.model?.default == true && choices.choice.level == null)
+        return null
+    return {
+        SheetGroup {
+            SheetRow(
+                "Use the default",
+                "model-default",
+                opens(!choices.busy) {
+                    choices.chooseModel(choices.choice.switchTo(null))
+                    sheet.close()
+                },
+            )
+        }
+    }
 }

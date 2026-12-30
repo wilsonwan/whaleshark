@@ -87,8 +87,9 @@ class ThreadFromTest {
         for (from in ThreadFrom.entries) assertEquals(from, pages.restore(pages.saved(from)!!))
         assertEquals(CHAT, pages.restore("SETTINGS"))
         val tabs = nameSaver(MissionTab.THREADS)
-        assertEquals(MissionTab.RULES, tabs.restore(tabs.saved(MissionTab.RULES)!!))
+        assertEquals(MissionTab.SCHEDULED, tabs.restore(tabs.saved(MissionTab.SCHEDULED)!!))
         assertEquals(MissionTab.DECISIONS, tabs.restore(MissionTab.DECISIONS))
+        assertEquals(MissionTab.THREADS, tabs.restore("RULES"))
         assertEquals(MissionTab.THREADS, tabs.restore(7))
     }
 

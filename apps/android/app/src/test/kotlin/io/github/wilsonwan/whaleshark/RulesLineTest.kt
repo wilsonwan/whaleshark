@@ -75,8 +75,6 @@ class RulesLineTest : ProjectChatFixture() {
 
     private fun FakeMachine.undoes() = calls.filter { it.method == "missions.undoRules" }
 
-    private val rulesChosen = SemanticsMatcher.expectValue(SemanticsProperties.Selected, true)
-
     @Test
     fun theWordsOpenWhatChanged() = runTest {
         openLine(changed("- Times in **minutes**.\n- Ask \u202Efirst.", "- Times in hours."))
@@ -113,15 +111,11 @@ class RulesLineTest : ProjectChatFixture() {
         settle()
         val place = top("show-rules")
         go("show-rules")
-        tag("overview-RULES").assert(rulesChosen)
-        compose.onNodeWithText("- Ask before a release.").assertExists()
-        go("overview-THREADS")
-        tag("overview-THREADS").assert(rulesChosen)
-        systemBack()
-        settle()
+        tag("text-field").assertTextContains("- Ask before a release.")
+        go("settings-close")
         assertEquals(place, top("show-rules"), 1f)
         go("show-rules")
-        tag("overview-RULES").assert(rulesChosen)
+        tag("text-field").assertExists()
     }
 
     @Test

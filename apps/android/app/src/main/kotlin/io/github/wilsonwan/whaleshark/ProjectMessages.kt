@@ -81,19 +81,20 @@ internal fun ItemContent.Request.messageAnswer(): String? {
     }
 }
 
-/** Saves at once, unlike the rest of the form it stands in. */
 @Composable
-internal fun MessagesSwitch(source: HomeSource, desk: MissionDesk) {
-    val mission = desk.detail?.mission ?: return
-    val allowed = mission.projectMessages ?: return
-    val connection = source.connected
-    if (connection != null && MISSION_MESSAGES !in connection.features) return
+internal fun MessagesSwitch(settings: MissionSettings, able: Boolean) {
+    val mission = settings.mission ?: return
+    if (mission.projectMessages == null || MISSION_MESSAGES !in settings.machine.missions.features)
+        return
+    val messages = settings.messages
     SwitchRow(
         "Messages with other projects",
         "project-messages",
-        allowed,
+        messages.value(mission),
         "You are asked before a message is sent. Turning this off also forgets what you always allowed.",
-        enabled = connection != null && !desk.busy && mission.archivedAt == null,
-        change = desk::allowMessages,
-    )
+        enabled = able && mission.archivedAt == null,
+    ) {
+        messages.choose(it)
+    }
+    SettingProblem(messages.problem)
 }

@@ -41,12 +41,22 @@ internal enum class ContextStep {
     REPOSITORIES,
 }
 
+internal open class ContextPlace {
+    var step by mutableStateOf<ContextStep?>(null)
+
+    /** Where the person goes on from [ContextStep.QUESTION]. */
+    var after by mutableStateOf(ContextStep.FOLDERS)
+
+    /** Whether the person already agreed here to what a folder means. */
+    var agreed by mutableStateOf(false)
+}
+
 /** What the form of a project holds, which starts as [before] without what [standIn] names. */
 internal class MissionDraft(
     val before: MissionPlan? = null,
     private val originalComputer: String? = null,
     private val standIn: Set<StandIn> = emptySet(),
-) {
+) : ContextPlace() {
     /** The folder that the project got because the person gave none, which is never shown. */
     private val privateFolder = before?.folders?.firstOrNull()?.takeIf { StandIn.FOLDER in standIn }
 
@@ -83,13 +93,6 @@ internal class MissionDraft(
 
     /** Whether the sheet of the icon and the colour is open. */
     var choosesLook by mutableStateOf(false)
-    var step by mutableStateOf<ContextStep?>(null)
-
-    /** Where the person goes on from [ContextStep.QUESTION]. */
-    var after by mutableStateOf(ContextStep.FOLDERS)
-
-    /** Whether the person already agreed in this form to what a folder means. */
-    var agreed by mutableStateOf(false)
 
     /** How many examples of a goal were shown. All were once the person has typed one. */
     var examples by mutableIntStateOf(0)

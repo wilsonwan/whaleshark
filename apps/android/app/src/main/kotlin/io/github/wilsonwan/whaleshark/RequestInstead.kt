@@ -32,11 +32,14 @@ internal class InsteadBox(
     override val sending
         get() = request.busy
 
+    override val canDictate
+        get() = !request.closed && request.able && super.canDictate
+
     override val input =
         MessageInput(
             machine,
             key,
-            { !sending && !request.closed && !dictating },
+            { request.able && !request.closed && !dictating },
             { null },
             { place?.project },
         ) {
@@ -189,7 +192,7 @@ internal fun DictatedField(
     Column {
         Row(Modifier.padding(start = 4.dp, end = 6.dp), verticalAlignment = Alignment.Bottom) {
             Box(besideField, Alignment.Center) {
-                if (recording) CancelDictation(box) else leading()
+                if (recording && enabled) CancelDictation(box) else leading()
             }
             Column(Modifier.weight(1f)) {
                 CompositionLocalProvider(LocalSaveableStateRegistry provides null) {

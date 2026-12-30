@@ -28,12 +28,6 @@ import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.MissionColor
 import io.github.wilsonwan.whaleshark.theme.projectsIcon
 
-/** The page over the chat with a coordinator that changes its project. */
-internal const val CHANGE_PROJECT = "change-project"
-
-/** The same page straight from the chat, which begins with what can be added. */
-internal const val ADD_TO_PROJECT = "add-to-project"
-
 private const val IN_PROJECT = "mission/"
 private const val NEW_PROJECT = "mission-form"
 
@@ -370,14 +364,15 @@ internal fun StartingProject(
         back,
         Modifier.testTag("project-starting"),
         menu =
-            listOf(own?.archive ?: MissionChoice.ARCHIVE.entry(emptyList(), "project-archive") {}),
+            own?.waiting ?: listOf(MissionChoice.ARCHIVE.entry(emptyList(), "project-archive") {}),
         actions = listOf(overviewAction(row, place::showOverview)),
         leading = leading,
         detail = {
             val computer = source.name.takeIf { sources.size > 1 }
             PlaceLine(listOfNotNull(row.line, computer).joinToString(" · "), made.folder)
         },
-        mark = row?.let(::headerMark) ?: headerMark(made.looks),
+        mark = row?.let { headerMark(it) } ?: headerMark(made.looks),
+        press = row?.let { projectPress(source.id, id, it) },
     ) {
         val sessions = source.sessions
         val beginning =
@@ -461,8 +456,7 @@ private fun ComposerState.askFor(words: String) {
 }
 
 /**
- * The overview, or the form that changes the project, over the chat [session]. Without a chat it is
- * the overview of the project [waiting].
+ * The overview over the chat [session]. Without a chat it is the overview of the project [waiting].
  */
 @Composable
 internal fun OverChat(
@@ -485,12 +479,10 @@ internal fun OverChat(
         }
         return
     }
-    if (route == CHANGE_PROJECT || route == ADD_TO_PROJECT)
-        return ChangeMission(source, mission, route == ADD_TO_PROJECT, back ?: {})
     val project = "${source.id}/$mission"
     val automation = { id: String -> openAutomation(project, id) }
     val doors =
-        if (session == null) MissionDoors(back, openSession, chat = null, change = null, automation)
+        if (session == null) MissionDoors(back, openSession, chat = null, automation)
         else
             MissionDoors(
                 back,
@@ -499,7 +491,6 @@ internal fun OverChat(
                     show(null)
                     if (words != null) source.composerOfChat(mission)?.askFor(words)
                 },
-                change = { show(CHANGE_PROJECT) },
                 automation,
                 pane,
             )

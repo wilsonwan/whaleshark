@@ -35,7 +35,12 @@ internal class JoinedRows {
 }
 
 @Composable
-internal fun FilesAsked(files: List<WaitingFile>, answers: TogetherAnswers, joined: JoinedRows) {
+internal fun FilesAsked(
+    files: List<WaitingFile>,
+    answers: TogetherAnswers,
+    joined: JoinedRows,
+    enabled: Boolean,
+) {
     val reasons = files.mapTo(LinkedHashSet()) { it.details.reason }
     if (reasons.size == 1) reasons.single()?.let { Explained(it) }
     Column {
@@ -47,7 +52,7 @@ internal fun FilesAsked(files: List<WaitingFile>, answers: TogetherAnswers, join
                     file.details,
                     index,
                     file.id !in answers.refused,
-                    answers.asking == null,
+                    enabled && answers.asking == null,
                     file.details.reason.takeIf { reasons.size > 1 },
                 ) {
                     answers.refused =
@@ -124,7 +129,7 @@ internal fun FilesAnswer(
     connection: Connected,
     guard: AnswerGuard,
 ) {
-    val enabled = !request.busy
+    val enabled = request.able
     val instead = request.instead.takeIf { SAY_INSTEAD in connection.features }
     val writing = instead?.writing == true
     val reaches = remember(files) { sharedReaches(files.map { it.details }) }

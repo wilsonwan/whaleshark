@@ -194,7 +194,7 @@ private fun RequestCard(cards: ChatCards, face: CardFace, rest: CardRest, named:
     val session = face.session ?: return
     val epoch = cards.epoch
     val summary = face.request ?: return
-    val connection = cards.connection
+    val connection = cards.reading
     val request =
         if (epoch == null) null
         else {
@@ -251,21 +251,24 @@ private fun RequestCard(cards: ChatCards, face: CardFace, rest: CardRest, named:
                 else
                     ({
                         val modifier = Modifier.whileWriting(cards, key)
-                        if (details is RequestDetails.Approval)
-                            Box(modifier) { ApprovalAnswer(details, request, live) }
-                        else if (details !is RequestDetails.Questions)
-                            Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                                RequestButtons(details, request, live, dispatch)
-                            }
-                        else if (details.single == null)
-                            SendAnswers(
-                                details,
-                                request,
-                                live,
-                                Modifier.fillMaxWidth()
-                                    .padding(horizontal = 12.dp)
-                                    .padding(top = 8.dp),
-                            )
+                        Column {
+                            if (details is RequestDetails.Approval)
+                                Box(modifier) { ApprovalAnswer(details, request, live) }
+                            else if (details !is RequestDetails.Questions)
+                                Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                    RequestButtons(details, request, live, dispatch)
+                                }
+                            else if (details.single == null)
+                                SendAnswers(
+                                    details,
+                                    request,
+                                    live,
+                                    Modifier.fillMaxWidth()
+                                        .padding(horizontal = 12.dp)
+                                        .padding(top = 8.dp),
+                                )
+                            PausedNote(request.pause, Modifier.padding(horizontal = cardSide))
+                        }
                     }),
         ) {
             when {
@@ -317,6 +320,7 @@ private fun AskCard(
     val live = cards.connection
     val desk = cards.desk
     val given = cards.answers[key]
+    val pause = cards.machine.missions.pauses.of(desk.id)
     val enabled = live != null && face.waits && given?.pressed == null && !desk.busy
     val session = face.session
     Column(Modifier.fillMaxWidth()) {
@@ -330,7 +334,7 @@ private fun AskCard(
                 CardButtons(
                     if (face.thread == null) "Open session" else "Open thread",
                     if (session == null || ask.look) null else ({ cards.open(session) }),
-                    if (live == null) null else ({ cards.putAway(face, true) }),
+                    if (cards.reading == null) null else ({ cards.putAway(face, true) }),
                 )
             },
             buttons = null,
@@ -346,7 +350,14 @@ private fun AskCard(
                     val tag =
                         if (ask.choices.isEmpty()) "ask-good-${ask.id}"
                         else "ask-choice-${ask.id}-$index"
-                    Choice(choice, null, tag, enabled, given?.pressed == choice) {
+                    Choice(
+                        choice,
+                        null,
+                        tag,
+                        enabled,
+                        given?.pressed == choice,
+                        unsent = given?.unsent == choice,
+                    ) {
                         cards.answer(
                             ask,
                             if (ask.choices.isEmpty()) ask.approval else choice,
@@ -358,12 +369,14 @@ private fun AskCard(
                     ask,
                     desk.threads.words,
                     enabled,
+                    pause.holds,
                     Modifier.whileWriting(cards, key).padding(top = 4.dp),
                 ) {
                     cards.answer(ask, it, null)
                 }
             }
             given?.failure?.let { MessageLine(it) }
+            PausedNote(pause)
             if (rest.guard.covered) MessageLine(COVERED)
         }
     }
@@ -557,7 +570,7 @@ private fun DoneCard(cards: ChatCards, face: CardFace) {
     val kept = face.kept ?: return
     val book = cards.book
     val record = book.records[key]
-    LaunchedEffect(cards, kept, cards.connection, record == null) {
+    LaunchedEffect(cards, kept, cards.reading, record == null) {
         if (record == null) cards.read(kept)
     }
     val opened = record != null && key in book.opened

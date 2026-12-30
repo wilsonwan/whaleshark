@@ -36,6 +36,9 @@ data class NamedThread(val id: String, val name: String)
 private const val MAX_NAMED_THREADS = 20
 private const val MAX_THREAD_NAME = 210
 
+/** The model and the thinking level a turn runs on, each null for the default. */
+data class TurnModel(val model: String?, val effort: String?)
+
 sealed interface ItemContent {
     data object Unknown : ItemContent
 
@@ -59,6 +62,8 @@ sealed interface ItemContent {
         val suggestion: StartedSuggestion? = null,
         /** True for a message that joined a running turn. Older histories omit this mark. */
         val continuesTurn: Boolean = false,
+        /** What the turn was started with, or null when that is not known. */
+        val turn: TurnModel? = null,
     ) : ItemContent
 
     data class Notice(
@@ -486,6 +491,16 @@ private fun readSubagent(f: Fields): ItemContent.Subagent {
     )
 }
 
+private fun Fields.turnModel(): TurnModel? =
+    try {
+        nullable("turn") { value, path ->
+            val turn = Fields(readObject(value, path), path)
+            TurnModel(turn.orNull("model", ::readString), turn.orNull("effort", ::readString))
+        }
+    } catch (_: JsonReadException) {
+        null
+    }
+
 private fun readContent(kind: String, f: Fields): ItemContent =
     when (kind) {
         "user" ->
@@ -542,6 +557,7 @@ private fun readContent(kind: String, f: Fields): ItemContent =
                     )
                 },
                 f.optional("continuesTurn", ::readBoolean) ?: false,
+                f.turnModel(),
             )
         "notice" ->
             ItemContent.Notice(
@@ -556,7 +572,7 @@ private fun readContent(kind: String, f: Fields): ItemContent =
         "agent" ->
             ItemContent.Agent(
                 f.string("author"),
-                f.orNull("model", ::readString),
+                (f.json["model"] as? JsonPrimitive)?.takeIf { it.isString }?.content,
                 f.string("text"),
                 f.boolean("streaming"),
             )

@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,11 +47,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.MISSION_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.MissionDetail
 import io.github.wilsonwan.whaleshark.protocol.MissionNotices
 import io.github.wilsonwan.whaleshark.protocol.MissionReached
 import io.github.wilsonwan.whaleshark.protocol.Missions
-import io.github.wilsonwan.whaleshark.protocol.StandIn
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
@@ -64,7 +65,6 @@ internal enum class MissionTab(val label: String) {
     FILES("Files"),
     SCHEDULED("Scheduled"),
     DECISIONS("Decisions"),
-    RULES("Rules"),
 }
 
 /** How much a project can notify, from the most to nothing. */
@@ -94,7 +94,6 @@ internal class MissionDoors(
      * there is no chat.
      */
     val chat: ((String?) -> Unit)?,
-    val change: (() -> Unit)?,
     val automation: (String) -> Unit = {},
     /** Null where the overview is a page of its own. */
     val pane: OverviewPane? = null,
@@ -133,6 +132,7 @@ internal class MissionView(
 internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors) {
     val row = source.directory.mission(id)
     val sessions = source.sessions
+    val settings = LocalSettingsPlace.current
     val desk = sessions?.missions?.desk(id)
     val detail = desk?.detail
     if (sessions != null) ReturnToTask(sessions, overviewPlace(id))
@@ -169,20 +169,20 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
             tab == MissionTab.THREADS && detail?.parts.orEmpty().isNotEmpty()
         }
     val words = search?.words.orEmpty()
+    val named = row?.takeIf { doors.pane == null }
     Page(
         if (doors.pane != null) OVERVIEW_TITLE else row?.title?.oneLine() ?: OF_PROJECT,
         if (files == null) doors.back else files.back(inFiles, doors.back),
         Modifier.testTag("overview"),
-        mark = row?.takeIf { doors.pane == null }?.let(::headerMark),
+        mark = named?.let { headerMark(it) },
         menu =
             if (row == null || desk == null || own == null) emptyList()
             else
                 missionMenu(
                     row,
-                    desk,
                     source.connected != null && !desk.busy,
-                    doors,
                     own,
+                    MISSION_NOTICES in sessions.missions.features,
                     { showsUsage = true },
                 ) {
                     choosing = true
@@ -195,6 +195,7 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
             doors.pane?.let {
                 { RoundAction(LineIcons.x, "Close overview", "overview-close", onClick = it.close) }
             },
+        press = named?.let { projectPress(source.id, id, it) },
     ) {
         if (row == null || desk == null || detail == null || threads == null) {
             Unread(source, desk)
@@ -259,8 +260,14 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
             desk.problem?.let { item("problem") { Problem(it, desk::dismissProblem) } }
             val changes = sessions.missions.changes
             changes.failure?.let { item("failed") { Problem(it.text, changes::dismissFailure) } }
+            val pause = sessions.missions.pauses.of(id)
+            pause.problem?.let { item("pause-failed") { Problem(it, pause::dismissProblem) } }
             if (row.session == null && !archived)
                 item("not-started") { Box(missionSide) { QuietWords(NOT_STARTED) } }
+            if (tab == MissionTab.THREADS && words.isEmpty()) {
+                item("goal") { Goal(view) }
+                detail.mission.reached?.let { item("reached") { Reached(view, it) } }
+            }
             if (words.isEmpty())
                 item("tabs") {
                     Tabs(row, tab) {
@@ -272,19 +279,19 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
                     }
                 }
             when (tab) {
-                MissionTab.THREADS -> {
-                    val reached = detail.mission.reached.takeIf { words.isEmpty() }
-                    reached?.let { item("reached") { Reached(view, it) } }
+                MissionTab.THREADS ->
                     if (words.isNotEmpty() && shown.isEmpty()) noThreadNamed(words)
                     else threads(view, shown)
-                }
                 MissionTab.FILES -> files?.let { library(it) }
                 MissionTab.SCHEDULED -> scheduled?.let { scheduled(view, it) }
                 MissionTab.DECISIONS -> decisions(view)
-                MissionTab.RULES -> rules(view)
             }
         }
-        if (inFiles && files != null) LibraryPlus(files, doors.change)
+        if (inFiles && files != null)
+            LibraryPlus(
+                files,
+                settings?.let { { it.openSettings(source.id, id, SettingsSection.FOLDERS) } },
+            )
     }
     if (files != null) LibrarySheets(files.host)
     if (showsUsage && row != null && sessions != null)
@@ -295,26 +302,45 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
             source.connected != null && !desk.busy,
             { choosing = false },
         ) { notices ->
-            if (notices.wire != row.notify) desk.act(Missions.notify(desk.id, notices))
+            desk.setNotices(row.notify, notices)
         }
 }
 
-/** Chooses how much a project notifies, which is [notify] now. */
+/**
+ * Chooses how much a project notifies, which is [notify] now. The levels also count for the other
+ * apps of the person, so they can be chosen while this phone shows nothing.
+ */
 @Composable
 internal fun NoticesSheet(
     notify: String?,
     able: Boolean,
     close: () -> Unit,
     choose: (MissionNotices) -> Unit,
-) =
+) {
+    val phone = LocalStartNotices.current
     PickSheet(
         "Notifications",
         "notices",
         noticeLevels.map { it.copy(enabled = able) },
         notify,
         close,
+        top = if (phone?.allowed != false) null else ({ OffOnThisPhone(phone) }),
     ) { chosen ->
         MissionNotices.entries.find { it.wire == chosen }?.let(choose)
+    }
+}
+
+@Composable
+private fun OffOnThisPhone(phone: StartNotices) =
+    Column(missionSide.fillMaxWidth().padding(bottom = 8.dp).testTag("notices-off")) {
+        Text(
+            "Notifications are off on this phone, so nothing of this arrives here.",
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Action("Allow", "notices-allow", look = Look.TONAL) {
+            if (phone.askable) phone.ask() else phone.openSettings()
+        }
     }
 
 internal fun noticesEntry(notify: String?, able: Boolean, tag: String, act: () -> Unit) =
@@ -329,30 +355,18 @@ internal fun noticesEntry(notify: String?, able: Boolean, tag: String, act: () -
 
 private fun missionMenu(
     row: EntityData.Mission,
-    desk: MissionDesk,
     able: Boolean,
-    doors: MissionDoors,
     own: OwnChoices,
+    levels: Boolean,
     usage: () -> Unit,
     notices: () -> Unit,
 ): List<MenuEntry> {
-    val level = row.notify?.let { noticesEntry(it, able, "project-notices", notices) }
+    val level =
+        row.notify?.takeIf { levels }?.let { noticesEntry(it, able, "project-notices", notices) }
     val used = MenuEntry(USAGE_LABEL, LineIcons.chartColumn, tag = "project-usage", act = usage)
-    if (row.archivedAt != null) return listOfNotNull(level, used, own.restart, own.archive)
-    return own.entries +
-        listOfNotNull(
-            MenuEntry(
-                "Change the project",
-                LineIcons.pencil,
-                enabled = able && desk.detail != null && doors.change != null,
-                tag = "project-change",
-                act = doors.change ?: {},
-            ),
-            level,
-            used,
-            own.restart,
-            own.archive,
-        )
+    if (row.archivedAt != null)
+        return listOfNotNull(own.settings, level, used, own.restart, own.archive)
+    return own.entries + listOfNotNull(level, used, own.restart, own.archive)
 }
 
 @Composable
@@ -406,23 +420,47 @@ private fun Reached(view: MissionView, reached: MissionReached) =
     }
 
 @Composable
-internal fun Goal(view: MissionView) {
+private fun Goal(view: MissionView) {
     val row = view.row
     val plan = view.detail.mission.plan
+    val settings = LocalSettingsPlace.current
+    val goal = view.detail.mission.ownGoal
     Column(
-        missionSide.fillMaxWidth().padding(top = 12.dp),
+        missionSide.fillMaxWidth().padding(bottom = 12.dp),
         Arrangement.spacedBy(8.dp),
     ) {
-        Column {
+        fun open() {
+            settings?.openSettings(view.source.id, view.id, SettingsSection.GENERAL, GOAL_PAGE)
+        }
+        Column(
+            Modifier.fillMaxWidth()
+                .clip(MaterialTheme.shapes.small)
+                .clickable(
+                    enabled = settings != null,
+                    onClickLabel = if (goal.isBlank()) "open General" else "open the goal",
+                    role = Role.Button,
+                    onClick = {
+                        if (goal.isBlank())
+                            settings?.openSettings(view.source.id, view.id, SettingsSection.GENERAL)
+                        else open()
+                    },
+                )
+                .testTag("overview-goal")
+                .heightIn(min = touchTarget),
+            Arrangement.Center,
+        ) {
             QuietWords("Goal")
-            if (StandIn.GOAL !in view.detail.mission.standIn) Revealed(plan.goal)
+            if (goal.isNotBlank()) Revealed(goal, maxLines = 2)
             else {
                 Text("No goal yet")
-                val change = view.doors.change.takeIf { row.archivedAt == null }
-                if (change != null)
-                    Chip("Add a goal", "project-goal-add", enabled = view.able, filled = true) {
-                        change()
-                    }
+                if (settings != null && row.archivedAt == null)
+                    Chip(
+                        "Add a goal",
+                        "project-goal-add",
+                        enabled = view.able,
+                        filled = true,
+                        onClick = ::open,
+                    )
             }
         }
         if (view.detail.mission.reached != null) return@Column

@@ -166,7 +166,12 @@ internal fun WaitingForConnection() {
 
 /** The messages that the server does not have yet, as rows of one surface on top of the box. */
 @Composable
-internal fun HeldMessages(controls: ComposerState, queue: List<QueueEntry>, room: Dp) {
+internal fun HeldMessages(
+    controls: ComposerState,
+    queue: List<QueueEntry>,
+    room: Dp,
+    paused: Boolean = false,
+) {
     val held = controls.held
     val store =
         if (held.sendingQueued)
@@ -193,6 +198,7 @@ internal fun HeldMessages(controls: ComposerState, queue: List<QueueEntry>, room
                             RemovedRow(motion, entry.id, removed, held.dismissAction(message)) {
                                 held.undo(message)
                             }
+                        paused -> RowText(entry, null, null, false, motion.fillMaxWidth())
                         message.key == controls.editing ->
                             EditedRow(motion, entry, !controls.sending && !controls.dictating) {
                                 controls.stopEditing()

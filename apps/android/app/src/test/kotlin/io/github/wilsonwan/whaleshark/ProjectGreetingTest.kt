@@ -32,6 +32,7 @@ class ProjectGreetingTest : ProjectChatFixture() {
                 "shop",
                 title,
                 session = "chat",
+                folders = listOf(if ("folder" in standIn) ScriptedMissions.PRIVATE else "p"),
                 opening = opening,
                 standIn = standIn,
                 archivedAt = archivedAt,
@@ -191,25 +192,18 @@ class ProjectGreetingTest : ProjectChatFixture() {
     }
 
     @Test
-    fun addingAFolderOpensTheMenuAndLeadsBackToTheChat() = runTest {
+    fun addingAFolderOpensTheMenuInTheSettingsAndLeadsBackToTheChat() = runTest {
         val fake = begin()
         go("greeting-folder")
-        tag("project-form").assertExists()
+        tag("settings-list").assertExists()
         tag("project-add-folder").assertExists()
         go("project-add-folder", "project-folder-not-now")
-        tag("project-form").assertExists()
-        systemBack()
-        settle()
+        go("settings-close")
+        tag("settings-list").assertDoesNotExist()
         tag("conversation").assertExists()
-        tag("overview").assertDoesNotExist()
-        go(
-            "greeting-folder",
-            "project-add-folder",
-            "project-folder-agree",
-            "project-in-p",
-            "project-send",
-        )
+        go("greeting-folder", "project-add-folder", "project-folder-agree", "project-in-p")
         assertEquals(1, fake.asked("missions.update"))
+        go("settings-close")
         tag("conversation").assertExists()
         tag("overview").assertDoesNotExist()
     }
@@ -238,12 +232,15 @@ class ProjectGreetingTest : ProjectChatFixture() {
     @Test
     fun theOverviewDoesNotShowTheNameAsAGoal() = runTest {
         val fake = begin()
-        go("project-overview", "overview-RULES")
+        go("project-overview")
         compose.onNodeWithText("No goal yet").assertExists()
+        go("overview-goal")
+        tag("settings-goal").assertIsDisplayed()
+        go("settings-close")
         go("project-goal-add")
-        tag("project-goal").performScrollTo().performTextInput("People can order.")
+        tag("text-field").performTextInput("People can order.")
         settle()
-        go("project-send")
+        go("save-text", "settings-back", "settings-close")
         compose.onNodeWithText("No goal yet").assertDoesNotExist()
         val sent = fake.params("missions.update").single()
         assertEquals("People can order.", sent.getValue("goal").jsonPrimitive.content)

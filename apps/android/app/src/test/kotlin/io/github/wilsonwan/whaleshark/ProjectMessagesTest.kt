@@ -200,18 +200,14 @@ class ProjectMessagesTest : MissionCardFixture() {
         assertNull(record("Allow once", true, message = false))
     }
 
-    private fun TestScope.openForm() {
+    private fun TestScope.openSettings() {
         openChat()
         go("project-overview")
         compose
             .onNode(hasContentDescription("Menu") and hasAnyAncestor(hasTestTag("overview")))
             .performClick()
-        go("project-change", "project-more")
-    }
-
-    private fun TestScope.openSettings() {
-        openForm()
-        loaded("project-messages")
+        go("project-settings")
+        loaded("settings-endless")
     }
 
     @Test
@@ -233,20 +229,37 @@ class ProjectMessagesTest : MissionCardFixture() {
         tag("project-messages").performClick()
         settle()
         tag("project-messages").assertIsOff()
-        compose.onNodeWithText("The disk is full.").assertExists()
+        tag("setting-problem").assert(hasAnyDescendant(hasText("The disk is full.")))
+    }
+
+    @Test
+    fun messagesAndOtherSettingsSaveInOrder() = runTest {
+        val fake = open { both() }
+        openSettings()
+        val gate = fake.hold("missions.update")
+        go("settings-endless", "project-messages")
+        tag("project-messages").assertIsOff()
+        assertEquals(JsonPrimitive(true), fake.params("missions.update").single()["endless"])
+        gate.complete(Unit)
+        settle()
+        val calls = fake.params("missions.update")
+        assertEquals(2, calls.size)
+        assertEquals(JsonPrimitive(false), calls.last()["projectMessages"])
+        tag("project-messages").assertIsOff()
+        tag("settings-endless").assertIsOn()
     }
 
     @Test
     fun anOlderServerHasNoSwitch() = runTest {
         open { both(allowed = null) }
-        openForm()
-        loaded("project-endless")
+        openSettings()
+        tag("settings-endless").assertIsDisplayed()
         tag("project-messages").assertDoesNotExist()
     }
 
-    private fun shot(name: String) {
+    private fun shot(name: String, shown: SemanticsNodeInteraction = compose.onRoot()) {
         val out = File("build/message-screens").apply { mkdirs() }
-        val image = compose.onRoot().captureToImage().asAndroidBitmap()
+        val image = shown.captureToImage().asAndroidBitmap()
         out.resolve("$name.png").outputStream().use {
             assertTrue(image.compress(Bitmap.CompressFormat.PNG, 100, it))
         }
@@ -280,6 +293,7 @@ class ProjectMessagesTest : MissionCardFixture() {
     fun pictureOfTheSwitch() = runTest {
         open { both() }
         openSettings()
-        shot("switch")
+        tag("project-messages").assertIsDisplayed()
+        shot("switch", compose.onNode(isDialog()))
     }
 }

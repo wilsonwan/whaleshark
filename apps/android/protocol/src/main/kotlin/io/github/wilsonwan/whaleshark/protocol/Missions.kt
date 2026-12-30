@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
@@ -31,6 +32,7 @@ const val MISSION_THREAD_NAMES = "mission-thread-names"
 const val MISSION_NOTICES = "mission-notices"
 const val MISSION_PAUSE = "mission-pause"
 const val MISSION_LIMITS = "mission-limits"
+const val MISSION_KEPT_FILES = "mission-kept-files"
 const val MISSION_MESSAGES = "mission-messages"
 const val MISSION_RESTART = "mission-restart"
 const val MISSION_SUGGESTIONS = "mission-suggestions"
@@ -205,6 +207,9 @@ enum class MissionOpening(val wire: String) {
     BEGINS("begins"),
 }
 
+/** A folder that was removed from the server, with the name it had last. */
+data class GoneFolder(val id: String, val name: String)
+
 /** All times are in milliseconds since the epoch. */
 data class Mission(
     val id: String,
@@ -232,6 +237,8 @@ data class Mission(
     val continueAfterLimit: Boolean? = null,
     /** Whether it writes to other missions and they to it. Null without [MISSION_MESSAGES]. */
     val projectMessages: Boolean? = null,
+    /** The folders of it that were removed since, which are not in those of the [plan]. */
+    val goneFolders: List<GoneFolder> = emptyList(),
 )
 
 /** A state this version does not know is read as [NEXT]. */
@@ -550,6 +557,21 @@ private fun Fields.standIn(): Set<StandIn> {
     return StandIn.entries.filter { it.wire in words }.toSet()
 }
 
+private fun Fields.goneFolders(): List<GoneFolder> =
+    try {
+        optional("goneFolders") { _, _ ->
+                list("goneFolders", max = MissionLimits.FOLDERS) {
+                    GoneFolder(
+                        entity(it.required("id"), it.at("id")),
+                        it.text("name", Limits.MAX_PROJECT_NAME_LENGTH),
+                    )
+                }
+            }
+            .orEmpty()
+    } catch (_: JsonReadException) {
+        emptyList()
+    }
+
 private fun Fields.opening() =
     optional("opening", ::readString)?.let { word ->
         MissionOpening.entries.find { it.wire == word } ?: MissionOpening.WAITS
@@ -588,8 +610,9 @@ private fun readMission(f: Fields) =
         f.opening(),
         f.missionColor(),
         f.nullable("pausedAt", ::readCount),
-        f.optional("continueAfterLimit") { _, _ -> f.boolean("continueAfterLimit") },
+        (f.json["continueAfterLimit"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull,
         f.optional("projectMessages") { _, _ -> f.boolean("projectMessages") },
+        f.goneFolders(),
     )
 
 private fun readPart(f: Fields): MissionPart {
@@ -808,9 +831,65 @@ object Missions {
             },
         )
 
-    /** Only for a server with [MISSION_NOTICES]. */
-    fun notify(id: String, notices: MissionNotices) =
-        SessionCall(updating, call(id) { put("notify", notices.wire) })
+    /**
+     * Only for a server with [MISSION_NOTICES]. [expected] is the word it had, which only a server
+     * with [MISSION_EDITS] takes, here and below.
+     */
+    fun notify(id: String, notices: MissionNotices, expected: String? = null) =
+        SessionCall(
+            updating,
+            call(id) {
+                put("notify", notices.wire)
+                if (expected != null) putJsonObject("ifUnchanged") { put("notify", expected) }
+            },
+        )
+
+    /**
+     * Sending the current folders again clears [Mission.goneFolders]. The server checks [expected]
+     * against the folders that remain.
+     */
+    fun folders(id: String, folders: List<String>, expected: List<String>? = null) =
+        SessionCall(
+            updating,
+            call(id) {
+                putFolders(folders)
+                if (expected != null) putJsonObject("ifUnchanged") { putFolders(expected) }
+            },
+        )
+
+    /** A first goal may have the very words that the server put there in its place. */
+    fun goal(id: String, goal: String, expected: String? = null) =
+        SessionCall(
+            updating,
+            call(id) {
+                put("goal", goal)
+                if (expected != null) putJsonObject("ifUnchanged") { put("goal", expected) }
+            },
+        )
+
+    fun worker(id: String, next: MissionAgent, expected: MissionAgent? = null) =
+        SessionCall(
+            updating,
+            call(id) {
+                put("worker", next.json())
+                if (expected != null)
+                    putJsonObject("ifUnchanged") { put("worker", expected.json()) }
+            },
+        )
+
+    /**
+     * Sets whether its sessions go on by themselves after a usage limit. Only for a server with
+     * [MISSION_LIMITS].
+     */
+    fun continueAfterLimit(id: String, continues: Boolean, expected: Boolean? = null) =
+        SessionCall(
+            updating,
+            call(id) {
+                put("continueAfterLimit", continues)
+                if (expected != null)
+                    putJsonObject("ifUnchanged") { put("continueAfterLimit", expected) }
+            },
+        )
 
     /**
      * Lets it write to other missions and they to it, or not. It fails with `conflict` when that
@@ -879,13 +958,24 @@ object Missions {
      * Changes only what is not null: the [icon], an emoji or empty for none, and the [color], the
      * word of a [MissionColor] or empty for none. Only a server with [MISSION_LOOKS] takes a color.
      */
-    fun look(id: String, icon: String? = null, color: String? = null) =
+    fun look(
+        id: String,
+        icon: String? = null,
+        color: String? = null,
+        expectedIcon: String? = null,
+        expectedColor: String? = null,
+    ) =
         SessionCall(
             updating,
             call(id) {
                 require(icon != null || color != null)
                 icon?.let { put("icon", it) }
                 color?.let { put("color", it) }
+                if (expectedIcon != null || expectedColor != null)
+                    putJsonObject("ifUnchanged") {
+                        if (icon != null) expectedIcon?.let { put("icon", it) }
+                        if (color != null) expectedColor?.let { put("color", it) }
+                    }
             },
         )
 

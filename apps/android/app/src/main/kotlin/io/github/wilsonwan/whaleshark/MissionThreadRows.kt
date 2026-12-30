@@ -402,7 +402,9 @@ internal fun AskedBy(
 private fun AskRow(view: MissionView, item: ThreadItem.Asked) {
     val ask = item.ask
     val look = view.opens(ask.session ?: item.thread?.own.takeIf { ask.look })
-    val canAnswer = view.able && view.row.archivedAt == null
+    val pause = view.sessions.missions.pauses.of(view.id)
+    val canAnswer = view.able && view.row.archivedAt == null && !pause.holds
+    val refused = view.desk.refused[ask.id]
     fun answer(text: String?) = view.desk.answer(ask.id, text)
     ItemRow(
         ask.text,
@@ -429,7 +431,7 @@ private fun AskRow(view: MissionView, item: ThreadItem.Asked) {
                 "ask-choice-${ask.id}-$index",
                 canAnswer,
                 if (index == 0 && !ask.look) Look.FILLED else Look.TONAL,
-                Modifier,
+                Modifier.markUnsent(refused == choice),
                 { answer(choice) },
             ) {
                 AskChoice(choice)
@@ -438,13 +440,27 @@ private fun AskRow(view: MissionView, item: ThreadItem.Asked) {
                 Action(
                     "Looks good",
                     "ask-good-${ask.id}",
+                    Modifier.markUnsent(refused == ask.approval.orEmpty()),
                     enabled = canAnswer,
                     look = Look.TONAL,
                 ) {
                     answer(ask.approval)
                 }
         }
-        AskWords(ask, view.threads.words, canAnswer, Modifier.padding(top = 4.dp), ::answer)
+        AskWords(
+            ask,
+            view.threads.words,
+            canAnswer,
+            pause.holds,
+            Modifier.padding(top = 4.dp),
+            ::answer,
+        )
+        if (refused != null)
+            MessageLine(
+                if (refused in ask.choices) "Not sent · ${revealHidden(refused).text}"
+                else "Not sent"
+            )
+        PausedNote(pause)
     }
 }
 
@@ -470,6 +486,7 @@ internal fun AskWords(
     ask: MissionAsk,
     kept: SnapshotStateMap<String, String>,
     canAnswer: Boolean,
+    paused: Boolean,
     modifier: Modifier = Modifier,
     answer: (String) -> Unit,
 ) {
@@ -488,6 +505,7 @@ internal fun AskWords(
         modifier.fillMaxWidth().testTag("ask-words-${ask.id}").semantics {
             contentDescription = "$hint ${ask.text}"
         },
+        enabled = !paused,
         placeholder = { Text(hint) },
         trailingIcon =
             if (written.isEmpty()) null

@@ -41,14 +41,14 @@ internal fun SecretSheet(
         field.discard()
         request.dismiss()
     }
-    val ready = connection != null && request.confirmed(connection) == details && !request.busy
+    val ready = connection != null && request.confirmed(connection) == details && request.able
     fun provide() {
-        if (connection == null || !ready || !field.valid || request.busy) return
+        if (connection == null || !ready || !field.valid || !request.able) return
         val value = field.text.toString()
         field.erase()
         field.isEnabled = false
         request.secret(connection, details, dispatch, value)
-        if (!request.busy) field.isEnabled = true
+        if (request.able) field.isEnabled = true
     }
     DisposableEffect(activity, request) {
         val window = activity.window
@@ -93,7 +93,7 @@ internal fun SecretSheet(
                     update = {
                         it.contentDescription = revealHidden(details.label).text
                         it.setTextColor(color)
-                        it.isEnabled = !request.busy
+                        it.isEnabled = request.able
                         it.submit = ::provide
                     },
                 )
@@ -102,17 +102,18 @@ internal fun SecretSheet(
                     Action(
                         if (field.visible) "Hide" else "Show",
                         "show-secret",
-                        enabled = !request.busy,
+                        enabled = request.able,
                     ) {
                         field.display(!field.visible)
                     }
-                    Action("Paste", "paste-secret", enabled = !request.busy) {
+                    Action("Paste", "paste-secret", enabled = request.able) {
                         field.onTextContextMenuItem(android.R.id.paste)
                     }
                 }
                 offline(machine, state)?.let { OfflineLine(it) }
                 request.failure?.let { MessageLine(it) }
                 if (request.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                PausedNote(request.pause)
                 Action(
                     "Provide",
                     "provide-secret",

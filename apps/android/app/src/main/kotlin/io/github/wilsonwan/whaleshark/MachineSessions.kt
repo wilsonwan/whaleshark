@@ -55,6 +55,7 @@ internal class MachineSessions(
     val folds: KeptFolds = KeptFolds(),
     keptCards: KeptCards = KeptCards(),
     val overviews: KeptOverviews = KeptOverviews(),
+    val keptPauses: KeptPauses = KeptPauses(),
 ) {
     /** What messages call this connection. */
     var name by mutableStateOf(name)
@@ -209,6 +210,14 @@ internal class MachineSessions(
     }
 
     private val composers = mutableStateMapOf<String, ComposerState>()
+
+    fun endTalk(mission: String, directory: DirectorySnapshot) {
+        for (controls in composers.values) {
+            if (directory.missionOf(controls.id)?.mission != mission) continue
+            for (owner in listOfNotNull(controls, controls.request?.instead)) owner.conversation
+                ?.endWithWords() ?: dictation.keepWords(owner)
+        }
+    }
 
     private val changeViews = mutableMapOf<String, SessionChanges>()
 

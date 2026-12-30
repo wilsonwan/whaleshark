@@ -63,6 +63,7 @@ internal fun WaitingMessages(
     connection: Connected?,
     agent: Agent?,
     room: Dp,
+    paused: Boolean = false,
 ) {
     val waiting = controls.waiting
     if (connection == null) {
@@ -160,7 +161,12 @@ internal fun WaitingMessages(
         look.group,
     ) {
         Column {
-            if (here.any { it.kind == "follow-up" && it.held != true && it.subagentWord() == null })
+            if (
+                !paused &&
+                    here.any {
+                        it.kind == "follow-up" && it.held != true && it.subagentWord() == null
+                    }
+            )
                 RowsWait(
                     if (session.running) "Waits until it is done" else "Waits until you continue"
                 )
@@ -185,6 +191,7 @@ internal fun WaitingMessages(
                             RemovedRow(motion, entry.id, removal.name) {
                                 waiting.undo(removal)
                             }
+                        paused -> WaitingRow(motion, entry, index, null, reply = reply)
                         entry.id == controls.editing ->
                             EditedRow(
                                 motion,

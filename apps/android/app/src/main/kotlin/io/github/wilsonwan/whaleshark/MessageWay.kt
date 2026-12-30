@@ -6,6 +6,7 @@ import io.github.wilsonwan.whaleshark.protocol.Delivery
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.WorktreeState
+import io.github.wilsonwan.whaleshark.sessions.PAUSED_REFUSAL
 import java.util.UUID
 
 /** How a message from outside the message box goes to the agent now. */
@@ -29,6 +30,9 @@ internal fun MachineSessions.messageWay(
     val connection = connection
     val row = link.directory.snapshot.value.session(session)?.data as? EntityData.Session
     if (connection == null || row == null) return MessageWay.Closed("Not connected to $name.")
+    val pause = missions.pauses.holding(session)
+    if (pause?.holds == true) return MessageWay.Closed(PAUSED_REFUSAL)
+    if (pause?.standing?.archived == true) return MessageWay.Closed(PROJECT_ARCHIVED_LINE)
     val agent = agents.agent(connection, row.agent)
     val action = row.sendAction(agent)
     return when {

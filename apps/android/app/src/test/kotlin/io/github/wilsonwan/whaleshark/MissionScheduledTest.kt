@@ -413,7 +413,7 @@ class MissionScheduledTest : ShellFixture(ConversationClock.rule()) {
     fun theTabListsTheAutomationsOfTheProject() = runTest {
         open()
         overview()
-        val tabs = listOf("THREADS", "SCHEDULED", "DECISIONS", "RULES")
+        val tabs = listOf("THREADS", "SCHEDULED", "DECISIONS")
         val places = tabs.map { tag("overview-$it").fetchSemanticsNode().positionInRoot.x }
         assertEquals(places.sorted(), places)
         go("overview-SCHEDULED")
@@ -482,7 +482,7 @@ class MissionScheduledTest : ShellFixture(ConversationClock.rule()) {
         assertEquals(0, fake.gets())
         go("overview-SCHEDULED")
         assertEquals(6, fake.gets())
-        go("overview-RULES", "overview-SCHEDULED")
+        go("overview-DECISIONS", "overview-SCHEDULED")
         back()
         go("project-overview")
         tag("overview-SCHEDULED").assertIsSelected()
@@ -805,7 +805,9 @@ class MissionScheduledTest : ShellFixture(ConversationClock.rule()) {
         fake.publish("teacher", changed)
         settle()
         go("show-rules")
-        tag("overview-RULES").assertIsSelected()
+        tag("text-field").assertTextContains("- Ask before a release.")
+        go("settings-close")
+        assertAt("teacher", beside = true)
         go("overview-close")
         back()
         assertPage("builds")
@@ -1140,7 +1142,7 @@ class MissionScheduledTest : ShellFixture(ConversationClock.rule()) {
     fun aNarrowPhoneWithLargeTextShowsTheChosenTab() = runTest {
         open()
         overview()
-        for (name in listOf("RULES", "SCHEDULED", "THREADS", "DECISIONS", "SCHEDULED")) {
+        for (name in listOf("DECISIONS", "SCHEDULED", "THREADS", "DECISIONS", "SCHEDULED")) {
             tag("overview-$name").performSemanticsAction(SemanticsActions.OnClick)
             settle()
             val tab = tag("overview-$name")

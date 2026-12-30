@@ -39,6 +39,7 @@ import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
@@ -292,6 +293,7 @@ internal fun Header(
     trailing: (@Composable () -> Unit)? = null,
     /** Stands before the title, as the icon of a project does. */
     mark: (@Composable () -> Unit)? = null,
+    press: TitlePress? = null,
 ) {
     if (search != null) {
         SearchHeader(search)
@@ -311,27 +313,32 @@ internal fun Header(
             ProvideTextStyle(MaterialTheme.typography.titleLarge) {
                 ConnectionIcon(icon, Modifier.padding(start = 4.dp))
             }
+        @Composable
+        fun Words(modifier: Modifier) =
+            Text(
+                title.orEmpty(),
+                if (title == null) modifier else modifier.semantics { heading() },
+                color = MaterialTheme.colorScheme.onSurface,
+                style =
+                    when {
+                        large -> pageTitle.copy(fontSize = 26.sp, lineHeight = 32.sp)
+                        detail == null -> MaterialTheme.typography.titleLarge
+                        else -> MaterialTheme.typography.titleMedium
+                    },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         Column(Modifier.weight(1f).padding(horizontal = if (compactActions) 2.dp else 4.dp)) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                mark?.invoke()
-                Text(
-                    title.orEmpty(),
-                    if (title == null) Modifier else Modifier.semantics { heading() },
-                    color = MaterialTheme.colorScheme.onSurface,
-                    style =
-                        when {
-                            large -> pageTitle.copy(fontSize = 26.sp, lineHeight = 32.sp)
-                            detail == null -> MaterialTheme.typography.titleLarge
-                            else -> MaterialTheme.typography.titleMedium
-                        },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            detail?.invoke()
+            if (press == null) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    mark?.invoke()
+                    Words(Modifier)
+                }
+                detail?.invoke()
+            } else TitleButton(press, mark, detail) { Words(it) }
         }
         if (menu.isEmpty()) HeaderActions(actions)
         else if (actions.isEmpty() || actions.any { it.entry == null })
@@ -454,6 +461,59 @@ private fun HeaderMenu(
                 }
             }
         }
+    }
+}
+
+/** What pressing the title of a page opens, with a [mark] of its state after the title. */
+internal class TitlePress(val label: String, val mark: TitleMark?, val act: () -> Unit)
+
+internal class TitleMark(val icon: ImageVector, val word: String)
+
+@Composable
+private fun TitleButton(
+    press: TitlePress,
+    mark: (@Composable () -> Unit)?,
+    detail: (@Composable () -> Unit)?,
+    title: @Composable (Modifier) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        Modifier.clip(MaterialTheme.shapes.small)
+            .then(
+                if (LocalStaticHeader.current) Modifier
+                else
+                    Modifier.clickable(
+                        onClickLabel = press.label,
+                        role = Role.Button,
+                        onClick = press.act,
+                    )
+            )
+            .testTag("title-press")
+            .heightIn(min = touchTarget),
+        Arrangement.Center,
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            mark?.let { Box(Modifier.padding(end = 4.dp)) { it() } }
+            title(Modifier.weight(1f, fill = false))
+            press.mark?.let {
+                Icon(
+                    it.icon,
+                    contentDescription = it.word,
+                    Modifier.size(16.dp).testTag("title-mark"),
+                    tint = colors.onSurfaceVariant,
+                )
+            }
+            Icon(
+                LineIcons.chevronRight,
+                contentDescription = null,
+                Modifier.size(18.dp).testTag("title-chevron"),
+                tint = colors.onSurfaceVariant,
+            )
+        }
+        detail?.invoke()
     }
 }
 
@@ -631,6 +691,7 @@ internal fun Page(
     compactActions: Boolean = false,
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
+    press: TitlePress? = null,
     bottom: (@Composable (room: Dp) -> Unit)? = null,
     /** See [Header]. */
     mark: (@Composable () -> Unit)? = null,
@@ -650,6 +711,7 @@ internal fun Page(
                 menuFocus = menuFocus,
                 compactActions = compactActions,
                 trailing = trailing,
+                press = press,
                 mark = mark,
             )
         },

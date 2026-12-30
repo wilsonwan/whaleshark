@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.runtime.*
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.PAUSED_REFUSAL
 import io.github.wilsonwan.whaleshark.sessions.SessionActions
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import java.util.concurrent.atomic.AtomicReference
@@ -77,6 +78,23 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
 
     var busy by mutableStateOf(false)
         private set
+
+    val pause
+        get() = machine.missions.pauses.holding(composer.id)
+
+    val able
+        get() = !busy && pause?.holds != true
+
+    fun pauseFailure() =
+        machine.link.directory.snapshot.value.pausedProjectOf(composer.id)?.let {
+            SessionResult.Failure(PAUSED_REFUSAL, ErrorCodes.PROJECT_PAUSED)
+        }
+
+    /** The choice that a pause of the project kept from being sent. */
+    var unsent by mutableStateOf<String?>(null)
+        private set
+
+    private var submitting: String? = null
 
     /** Whether the request is over, and only the reply to an answer is waited for. */
     private var endsLater = false
@@ -357,7 +375,7 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
     }
 
     fun answer(connection: Connected, answer: Answer) {
-        if (busy || !current(connection)) return
+        if (!able || !current(connection)) return
         val details = (details(connection) as? SessionResult.Success)?.value ?: return
         if (!answer.matches(details)) return
         if (
@@ -367,13 +385,20 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
                     answer.answers != responses.map { it.answer() })
         )
             return
+        submitting =
+            when (answer) {
+                is Answer.Approval -> answer.choice
+                is Answer.Trust -> answer.trusted.toString()
+                Answer.Dismiss -> "dismiss"
+                is Answer.Questions -> picked
+            }
         send(connection, details) { answer(composer.id, summary, answer) }
     }
 
     /** Answers the only question with [option]. What was written goes to the message box then. */
     fun pick(connection: Connected, option: String) {
         val before = responses.singleOrNull() ?: return
-        if (busy || closed) return
+        if (!able || closed) return
         aside = before
         picked = option
         responses = listOf(Response(setOf(option)))
@@ -393,7 +418,7 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
         dispatch: SecretDispatch,
         value: String?,
     ) {
-        if (busy || !current(connection) || confirmed(connection) != details) return
+        if (!able || !current(connection) || confirmed(connection) != details) return
         if (value == null && sheet != null) return
         if (
             value != null &&
@@ -430,7 +455,7 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
                             fresh is SessionResult.Failure -> SessionResult.Failure(fresh.message)
                             fresh != SessionResult.Success(shown) ->
                                 SessionResult.Failure("This request has changed.")
-                            else -> action()
+                            else -> pauseFailure() ?: action()
                         }
                     }
             } finally {
@@ -444,9 +469,10 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
 
     fun reserve(connection: Connected): Boolean {
         checkTimeline()
-        if (busy || closed || uncertainOn(connection) || composer.request !== this) return false
+        if (!able || closed || uncertainOn(connection) || composer.request !== this) return false
         busy = true
         failure = null
+        unsent = null
         return true
     }
 
@@ -455,9 +481,13 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
         sent: SessionResult<Unit>?,
         notify: Boolean = true,
         wordsTaken: Boolean = sent is SessionResult.Success,
+        choice: String? = submitting,
     ) {
         busy = false
         val taken = wordsTaken && aside?.written?.empty != false
+        val paused = (sent as? SessionResult.Failure)?.code == ErrorCodes.PROJECT_PAUSED
+        if (paused) unsent = choice
+        submitting = null
         if (sent !is SessionResult.Success) takeBack()
         if (sent is SessionResult.Success) composer.noteAnswered()
         if (endsLater) end(taken)
@@ -478,7 +508,7 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
                         LOST_ANSWER
                     } else if (missingFile) {
                         "An attachment is no longer on the computer. Attach it again."
-                    } else if (summary.kind == "secret") {
+                    } else if (summary.kind == "secret" && !paused) {
                         if (ended) ENDED_REQUEST else "The answer could not be sent."
                     } else sent.message
                 if (ended) close(notify, taken)

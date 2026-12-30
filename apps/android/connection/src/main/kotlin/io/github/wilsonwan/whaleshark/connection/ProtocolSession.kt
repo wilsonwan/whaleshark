@@ -258,6 +258,8 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         MISSION_THREAD_NAMES,
         MISSION_NOTICES,
         MISSION_PAUSE,
+        io.github.wilsonwan.whaleshark.protocol.MISSION_LIMITS,
+        io.github.wilsonwan.whaleshark.protocol.MISSION_KEPT_FILES,
         MISSION_MESSAGES,
         MISSION_SUGGESTIONS,
         MISSION_NAMES,

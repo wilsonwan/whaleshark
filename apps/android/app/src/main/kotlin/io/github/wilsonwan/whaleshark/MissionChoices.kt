@@ -30,6 +30,9 @@ internal enum class MissionChoice(
     UNREAD("Mark as unread", LineIcons.circleDot, "mark as unread"),
     RENAME("Rename", LineIcons.pencil, "rename"),
     ICON("Icon", LineIcons.image, "change the icon of"),
+    SETTINGS("Settings", LineIcons.settings, "open the settings of"),
+    PAUSE("Pause", LineIcons.pause, "pause"),
+    RESUME("Resume", LineIcons.play, "resume"),
     NOTICES("Notifications", LineIcons.bell, "change the notifications of"),
     /** Only in the menu of the open project, see [restartEntry]. */
     RESTART("Restart the coordinator", LineIcons.refreshCw, "restart the coordinator of"),
@@ -44,7 +47,8 @@ internal enum class MissionChoice(
         if (this == ICON && rows.any { it.colors }) ICON_AND_COLOR else label
 
     fun able(rows: List<MissionRow>) =
-        rows.isNotEmpty() && rows.all { it.reachable && (!ofChat || it.chat != null) }
+        rows.isNotEmpty() &&
+            (this == SETTINGS || rows.all { it.reachable && (!ofChat || it.chat != null) })
 }
 
 /**
@@ -52,13 +56,18 @@ internal enum class MissionChoice(
  * never among others.
  */
 internal fun List<MissionRow>.choices(): List<MissionChoice> {
-    if (any { it.archived }) return listOf(MissionChoice.BRING_BACK)
+    if (any { it.archived })
+        return listOfNotNull(MissionChoice.SETTINGS.takeIf { size == 1 }, MissionChoice.BRING_BACK)
     return listOfNotNull(
         if (any { !it.pinned }) MissionChoice.PIN else MissionChoice.UNPIN,
         if (any { it.unread }) MissionChoice.READ else MissionChoice.UNREAD,
         MissionChoice.RENAME.takeIf { size == 1 },
         MissionChoice.ICON.takeIf { size == 1 },
         MissionChoice.NOTICES.takeIf { size == 1 && single().notify != null },
+        MissionChoice.SETTINGS.takeIf { size == 1 },
+        (if (any { !it.paused }) MissionChoice.PAUSE else MissionChoice.RESUME).takeIf {
+            all { it.canPause }
+        },
         MissionChoice.ARCHIVE,
     )
 }
@@ -68,9 +77,15 @@ internal class MissionFailure(
     private val choice: MissionChoice,
     private val names: List<String>,
     private val reason: String,
+    private val pausedButRunning: Boolean = false,
 ) {
+    private val quoted
+        get() = names.joinToString { "\u201c$it\u201d" }
+
     val text
-        get() = "Could not ${choice.failed} ${names.joinToString { "\u201c$it\u201d" }}. $reason"
+        get() =
+            if (pausedButRunning) "Something in $quoted could not be stopped. $reason"
+            else "Could not ${choice.failed} $quoted. $reason"
 }
 
 /** A change of the project [id] on its way to the server, for the dialog that sent it. */
@@ -142,7 +157,9 @@ internal class MissionChanges(private val machine: MachineSessions) {
     fun setNotices(row: MissionRow, notices: MissionNotices) {
         val connection = connectionFor(MissionChoice.NOTICES, listOf(row)) ?: return
         machine.scope.launch {
-            val result = machine.actions.missions(connection, Missions.notify(row.id, notices))
+            val expected = row.notify.takeIf { MISSION_EDITS in connection.features }
+            val result =
+                machine.actions.missions(connection, Missions.notify(row.id, notices, expected))
             if (result is SessionResult.Failure)
                 failure =
                     MissionFailure(
@@ -166,16 +183,35 @@ internal class MissionChanges(private val machine: MachineSessions) {
         lookProblems -= row.id
         if (!sending.add(row.id)) return
         machine.scope.launch {
+            var icon = row.icon
+            var color = row.color?.wire.orEmpty()
+            val checked = MISSION_EDITS in connection.features
             while (true) {
                 val next = looks.remove(row.id) ?: break
-                val call = Missions.look(row.id, next.icon, next.color)
-                val result = machine.actions.missions(connection, call)
-                if (result !is SessionResult.Failure) continue
-                val later = looks[row.id]
-                val problem = result.missionMessage()
-                if (later != null) looks[row.id] = next + later
-                else if (row.id in showsLook) lookProblems[row.id] = LookProblem(next, problem)
-                else failure = MissionFailure(MissionChoice.ICON, listOf(row.name), problem)
+                val call =
+                    Missions.look(
+                        row.id,
+                        next.icon,
+                        next.color,
+                        icon.takeIf { checked },
+                        color.takeIf { checked },
+                    )
+                when (val result = machine.actions.missions(connection, call)) {
+                    is SessionResult.Success -> {
+                        icon = result.value.plan.icon
+                        color = result.value.color?.wire.orEmpty()
+                    }
+                    is SessionResult.Failure -> {
+                        if (result.conflicts) looks -= row.id
+                        val later = looks[row.id]
+                        val problem =
+                            if (result.conflicts) SETTING_CONFLICT else result.missionMessage()
+                        if (later != null) looks[row.id] = next + later
+                        else if (row.id in showsLook)
+                            lookProblems[row.id] = LookProblem(next, problem)
+                        else failure = MissionFailure(MissionChoice.ICON, listOf(row.name), problem)
+                    }
+                }
             }
             sending -= row.id
         }
@@ -205,10 +241,21 @@ internal class MissionChanges(private val machine: MachineSessions) {
             val results = rows.map { async { act(choice, it, connection) } }.awaitAll()
             val failed =
                 rows.zip(results).mapNotNull { (row, result) ->
-                    (result as? SessionResult.Failure)?.let { row.name to it.missionMessage() }
+                    (result as? SessionResult.Failure)?.let { row to it.missionMessage() }
                 }
-            if (failed.isNotEmpty())
-                failure = MissionFailure(choice, failed.map { it.first }, failed.first().second)
+            val (stands, others) =
+                failed.partition { (row) ->
+                    choice == MissionChoice.PAUSE && machine.missions.pauses.of(row.id).holds
+                }
+            val told = others.ifEmpty { stands }
+            if (told.isNotEmpty())
+                failure =
+                    MissionFailure(
+                        choice,
+                        told.map { it.first.name },
+                        told.first().second,
+                        pausedButRunning = others.isEmpty(),
+                    )
         }
     }
 
@@ -220,6 +267,8 @@ internal class MissionChanges(private val machine: MachineSessions) {
         val archives = choice == MissionChoice.ARCHIVE
         if (archives || choice == MissionChoice.BRING_BACK)
             return machine.actions.missions(connection, Missions.archive(row.id, archives))
+        if (choice == MissionChoice.PAUSE || choice == MissionChoice.RESUME)
+            return machine.missions.pauses.of(row.id).change(choice == MissionChoice.PAUSE)
         val chat = row.chat ?: return SessionResult.Success(Unit)
         if (choice == MissionChoice.UNREAD) machine.reads.cancelOpening(chat)
         return machine.actions.write(connection) {

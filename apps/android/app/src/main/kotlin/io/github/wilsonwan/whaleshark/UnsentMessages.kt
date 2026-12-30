@@ -258,14 +258,15 @@ internal class UnsentMessages(private val machine: MachineSessions) {
         val directory = machine.link.directory.snapshot.value
         val row = directory.session(session)?.data as? EntityData.Session
         if (row?.move.blocksWriting) return false
+        if (directory.pausedProjectOf(session) != null) return hold(place)
         val tried = message.state == UnsentState.TRIED
         val switched = message.agent != null && message.agent != row?.agent
         val keys = MESSAGE_KEYS in connection.features
         if (tried && (switched || message.hidden || row == null || !keys || !message.sentWithKey))
             return lookFor(place, message, connection, listed = row != null)
         if (row == null) {
-            val project = message.project?.let { EntityKey("project", it) }
-            if (project != null && project !in directory.entities)
+            val folder = message.project?.let { EntityKey("project", it) }
+            if (folder != null && folder !in directory.entities)
                 return giveBack(place, message, REMOVED, newSession)
             val result = machine.actions.get(connection, listOf(session))
             val now = machine.link.directory.snapshot.value

@@ -188,7 +188,7 @@ class ThreadSearchTest : ProjectChatFixture() {
     @Test
     fun onlyTheTabWithThreadsHasTheSearch() = runTest {
         openOverview()
-        go("overview-RULES")
+        go("overview-DECISIONS")
         gone("threads-search-open")
         go("overview-THREADS", "threads-search-open", "overview-DECISIONS")
         gone("threads-search")

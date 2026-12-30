@@ -5,6 +5,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.sessions.PAUSED_REFUSAL
 import io.github.wilsonwan.whaleshark.sessions.SessionActions
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.sessions.TimelineSnapshot
@@ -183,6 +184,9 @@ internal class ComposerState(
         if (operation == Operation.SEND) machine.drafts.sending(key) else operation in pending
 
     private var error by mutableStateOf<String?>(null)
+    var choiceFailure by mutableStateOf<String?>(null)
+        private set
+
     override var failure: String?
         get() = error ?: held.failure ?: machine.drafts.warnings[key]
         set(value) {
@@ -303,6 +307,10 @@ internal class ComposerState(
     ): Boolean {
         val entry = editing
         if (sending || (entry != null) != (action == SendAction.SAVE)) return false
+        if (machine.missions.pauses.holding(id)?.holds == true) {
+            failure = PAUSED_REFUSAL
+            return false
+        }
         fun ready(row: EntityData.Session) =
             !row.move.blocksWriting &&
                 (entry != null ||
@@ -642,23 +650,33 @@ internal class ComposerState(
         write(connection, Operation.MODE, ::offered) { setMode(id, mode) }
     }
 
-    fun changeModel(connection: Connected, shown: EntityData.Session, choice: ModelChoice) {
-        if (choice == shown.choice) return
+    fun changeModel(
+        connection: Connected,
+        shown: EntityData.Session,
+        choice: ModelChoice,
+        settled: ((SessionResult<Unit>?) -> Unit)? = null,
+    ) {
+        if (choice == shown.choice) {
+            settled?.invoke(SessionResult.Success(Unit))
+            return
+        }
         fun offered(session: EntityData.Session): Boolean {
             if (session.agent != shown.agent || session.choice != shown.choice) return false
             val models = machine.models.offered(connection, session.agent) ?: return false
             return choice.offeredBy(models)
         }
-        write(connection, Operation.MODEL, ::offered, agent = shown.agent) {
-            val kept = shown.fast && choice.model == shown.model
-            setModel(
-                id,
-                choice.model,
-                choice.level,
-                choice.fast.takeIf { it != kept },
-                choice.ultracode.takeIf { it != shown.ultracode },
-            )
-        }
+        val accepted =
+            write(connection, Operation.MODEL, ::offered, agent = shown.agent, settled = settled) {
+                val kept = shown.fast && choice.model == shown.model
+                setModel(
+                    id,
+                    choice.model,
+                    choice.level,
+                    choice.fast.takeIf { it != kept },
+                    choice.ultracode.takeIf { it != shown.ultracode },
+                )
+            }
+        if (!accepted) settled?.invoke(null)
     }
 
     /**
@@ -792,6 +810,7 @@ internal class ComposerState(
         explain: (SessionResult.Failure) -> String = { it.displayMessage() },
         away: Boolean = false,
         onSuccess: () -> Unit = {},
+        settled: ((SessionResult<Unit>?) -> Unit)? = null,
         call: suspend SessionActions.Writes.() -> SessionResult<Unit>,
     ): Boolean {
         fun eligible(): Boolean {
@@ -809,10 +828,17 @@ internal class ComposerState(
             machine.drafts.beginSend(key)
         } else pending += operation
         if (operation == Operation.COMPACT) compactFailure = null
+        val choosing =
+            operation == Operation.MODEL ||
+                operation == Operation.AGENT ||
+                operation == Operation.MODE
+        if (choosing) choiceFailure = null
         failure = null
         machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            var outcome: SessionResult<Unit>? = null
             try {
                 val result = dispatch(connection, ::eligible, call = call)
+                outcome = result
                 if (result is SessionResult.Success) onSuccess()
                 if (result is SessionResult.Success && sent != null) {
                     session()?.let { machine.used(connection, it.agent, it.choice) }
@@ -832,8 +858,12 @@ internal class ComposerState(
                         return@launch
                     }
                     if (inDialog) compactFailure = result.displayMessage()
-                    if (!inDialog || result.replyLost)
-                        failure = if (sent != null) result.sendFailure(sent) else explain(result)
+                    if (!inDialog || result.replyLost) {
+                        val problem =
+                            if (sent != null) result.sendFailure(sent) else explain(result)
+                        failure = problem
+                        if (choosing) choiceFailure = problem
+                    }
                     if (action == SendAction.SAVE && editing != null) {
                         failedEdit = sent
                         machine.queue.refresh(this@ComposerState, connection)
@@ -845,6 +875,7 @@ internal class ComposerState(
             } finally {
                 if (operation == Operation.SEND) machine.drafts.finishSend(key)
                 else pending -= operation
+                settled?.invoke(outcome)
             }
         }
         return true

@@ -3,6 +3,8 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.protocol.MISSION_NOTICES
+import io.github.wilsonwan.whaleshark.protocol.MISSION_PAUSE
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions
 import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.ask
@@ -101,7 +103,7 @@ class ProjectPagesTest : ShellFixture(ConversationClock.rule()) {
         put("text", "message $seq")
     }
 
-    private suspend fun TestScope.open(): FakeMachine {
+    private suspend fun TestScope.open(features: List<String> = emptyList()): FakeMachine {
         val fake =
             FakeMachine(
                 backgroundScope,
@@ -128,6 +130,7 @@ class ProjectPagesTest : ShellFixture(ConversationClock.rule()) {
             ),
             fake.missions.add("old", "Old plan", archivedAt = 1),
         )
+        fake.features += features
         openList(fake)
         settle()
         return fake
@@ -229,12 +232,12 @@ class ProjectPagesTest : ShellFixture(ConversationClock.rule()) {
             )
         )
         overview()
-        go("overview-RULES")
+        go("overview-DECISIONS")
         notice("worker")
         back()
         assertChat()
         go("project-overview")
-        tag("overview-RULES").assertIsSelected()
+        tag("overview-DECISIONS").assertIsSelected()
         go("overview-THREADS", "ask-look-${ScriptedMissions.id("look")}")
         assertAt("worker")
         back()
@@ -508,11 +511,12 @@ class ProjectPagesTest : ShellFixture(ConversationClock.rule()) {
     fun theOverviewStaysWhenTheChatComes() = runTest {
         val fake = open()
         fillIn()
-        go("project-send", "project-overview", "overview-RULES", "change-rules")
-        tag("edit-rules").performTextReplacement("Never on a Friday.")
+        go("project-send", "project-overview", "title-press", "settings-rules")
+        tag("text-field").performTextReplacement("Never on a Friday.")
         watch { backgroundScope.launch { fake.coordinatorStarts() } }
         assertEquals(setOf("overview"), seen)
-        tag("edit-rules").assertTextContains("Never on a Friday.").assertIsFocused()
+        tag("text-field").assertTextContains("Never on a Friday.").assertIsFocused()
+        go("settings-back", "settings-close")
         back()
         assertCoach()
         back()
@@ -528,6 +532,30 @@ class ProjectPagesTest : ShellFixture(ConversationClock.rule()) {
         back()
         tag(STARTING).assertExists()
         tag("overview").assertDoesNotExist()
+    }
+
+    @Test
+    fun aProjectCanBePausedBeforeItsChatArrives() = runTest {
+        val fake = open(listOf(MISSION_PAUSE, MISSION_NOTICES))
+        fillIn()
+        go("project-send")
+        fun menu() {
+            compose
+                .onNode(hasContentDescription("Menu") and hasAnyAncestor(hasTestTag(STARTING)))
+                .performClick()
+            settle()
+        }
+        menu()
+        tag("project-settings").assertExists()
+        tag("project-notices").assertIsEnabled()
+        go("project-pause")
+        menu()
+        go("project-resume")
+        assertEquals(
+            listOf(JsonPrimitive(true), JsonPrimitive(false)),
+            fake.params("missions.pause").map { it["paused"] },
+        )
+        tag(STARTING).assertExists()
     }
 
     @Test
@@ -759,10 +787,10 @@ class ProjectPagesTest : ShellFixture(ConversationClock.rule()) {
         )
         assertOverview()
         tag("project-bring-back").assertExists()
-        go("overview-RULES")
+        go("overview-DECISIONS")
         endApp()
         settle()
-        tag("overview-RULES").assertIsSelected()
+        tag("overview-DECISIONS").assertIsSelected()
         back()
         tag("projects").assertExists()
     }

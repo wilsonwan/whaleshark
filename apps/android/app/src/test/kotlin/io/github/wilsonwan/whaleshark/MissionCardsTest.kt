@@ -920,6 +920,34 @@ class MissionCardsTest {
     }
 
     @Test
+    fun aModelChangeStaysAfterTheCardsOfThePreviousAnswer() {
+        val change = listOf(ModelChange("i4", 4, "Small"))
+        val named = rows(listOf(ask(1), news(2, "a"), say(3), ask(4)), listOf(of("a", 1.5)))
+        assertEquals(
+            listOf("i3", "a?", "model-i4", "i4"),
+            named.withModels(change).keys().takeLast(4),
+        )
+
+        val items = listOf(ask(1), line(2, SUGGESTED_ACT, "a"), say(3), ask(4))
+        val (rows, all, view) = chat(items, Page())
+        val placed = rows.withModels(change).withCards(listOf(wish(2.5)), all, view)
+        assertEquals(rows.keys().dropLast(1) + listOf("ask?", "model-i4", "i4"), placed.keys())
+    }
+
+    @Test
+    fun aModelChangeKeepsTheRequestAfterTheSentenceItsNewsLeadsTo() {
+        val items = listOf(ask(1), news(2, "a"), news(3, "b"), say(4), ask(5))
+        val changes = listOf(ModelChange("i4", 4, "Small"))
+        val cards = listOf(of("a", 1.5), stray(2.5))
+        for (opened in listOf(emptySet(), setOf("news-i2"))) {
+            val (rows, all, view) = chat(items, Page(opened))
+            val placed = rows.withModels(changes).withCards(cards, all, view)
+            assertEquals(rows.withCards(cards, all, view).withModels(changes), placed)
+            assertEquals(listOf("i4", "a?", "stray?", "i5"), placed.keys().takeLast(4))
+        }
+    }
+
+    @Test
     fun theLongestWaitingIsFirst() {
         val cards = listOf(of("b", 2.7), of("c", 2.6), of("a", 2.8))
         val rows = rows(listOf(ask(1), say(2)), cards)
