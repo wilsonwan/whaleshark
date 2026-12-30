@@ -1,7 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import { activeRecording, waitForComment } from "../composer/dictate";
-import { Draft, sessionDraft } from "../composer/drafts";
+import { activeRecording, Draft, sessionDraft, waitForComment } from "../composer";
 import type { Microphone } from "../dictation";
 import { writeSavedSetting } from "../saved-settings";
 import { type Request, requestCard } from "../requests";

@@ -3,7 +3,7 @@ export type { BoxAnswer } from "./box-answer";
 export { sizeText, blockedBy, sendFile, withUploadSlot } from "./attachments";
 export { Composer } from "./Composer";
 export { EndButton, sendHints, sendWaits } from "./EndButton";
-export { activeRecording, finishBeforeSend } from "./dictate";
+export { activeRecording, finishBeforeSend, waitForComment } from "./dictate";
 export { DictatedField } from "./DictatedField";
 export { ExcerptChips } from "./ExcerptChips";
 export {
