@@ -12,7 +12,7 @@ import { type SessionSource, newKey, appFailures } from "../sessions";
 import { attachmentLimit, withUploadSlot } from "./attachments";
 import type { SpeechTarget } from "../dictation/place";
 import { activeRecording, dictate, micBusy } from "./dictate";
-import { boxInFront, draftInFrontIn, isComposing, startInBox } from "./ongoing";
+import { boxInFront, boxInFrontLayer, draftInFrontIn, isComposing, startInBox } from "./ongoing";
 import { machineOf, type Chip, type Clip, type Draft } from "./drafts";
 
 export const recordingName = "Recording.wav";
@@ -290,7 +290,8 @@ export function useEscapeToCancel(draft: Draft, active = true) {
         isComposing(draft) ||
         !boxInFront(draft) ||
         draftInFrontIn(document.body) !== draft ||
-        !micBusy(draft.read().dictation)
+        !micBusy(draft.read().dictation) ||
+        !boxInFrontLayer(draft)
       )
         return;
       event.preventDefault();

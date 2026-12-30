@@ -6,13 +6,17 @@ export function layerVisible(layer: HTMLElement) {
   return true;
 }
 
-const anyVisible = (layers: string) =>
-  [...document.querySelectorAll<HTMLElement>(layers)].some(layerVisible);
+const dialogs = ':is([role="dialog"],[role="alertdialog"]):not([data-ending-style])';
+const menus =
+  '[role="menu"]:not([data-ending-style]),.floating-layer:not([data-ending-style]):is([role="listbox"],:has([role="listbox"]))';
 
-export const dialogOpen = () =>
-  anyVisible(':is([role="dialog"],[role="alertdialog"]):not([data-ending-style])');
+const visible = (layers: string) =>
+  [...document.querySelectorAll<HTMLElement>(layers)].filter(layerVisible);
 
-export const menuOpen = () =>
-  anyVisible(
-    '[role="menu"]:not([data-ending-style]),.floating-layer:not([data-ending-style]):is([role="listbox"],:has([role="listbox"]))',
-  );
+export const dialogOpen = () => visible(dialogs).length > 0;
+
+export const menuOpen = () => visible(menus).length > 0;
+
+/** Whether the dialog or menu that opened last holds the element, or none is open. */
+export const inFrontLayer = (element: Element) =>
+  visible(`${dialogs},${menus}`).at(-1)?.contains(element) ?? true;

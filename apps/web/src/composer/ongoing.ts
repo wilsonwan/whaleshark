@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useSyncExternalStore, type RefObject } from "react";
 import { setRestarting } from "../update";
 import type { DesktopWindow } from "../desktop";
+import { inFrontLayer } from "../ui/dialog-open";
 import {
   finishOngoing,
   forgetOngoing,
@@ -85,6 +86,11 @@ const boxShown = (draft: Draft) =>
 
 /** Whether Escape is meant for the box, and not for something in front of it. */
 export const boxInFront = (draft: Draft) => boxShown(draft) && !overlayOpen();
+
+export function boxInFrontLayer(draft: Draft) {
+  const field = boxField(draft);
+  return !!field && inFrontLayer(field);
+}
 
 /** The draft that something is dictated or recorded into, in a box in front that `place` holds. */
 export const draftInFrontIn = (place: Element): Draft | undefined =>
