@@ -161,7 +161,7 @@ export function DictationControls({
         tooltip={listening && stops[listening].tooltip}
         shortcut={dictationShortcut}
         icon={listening ? <Square className="size-2.5! fill-current" /> : <Mic />}
-        disabled={disabled || sendsWhenReady(bar) || bar?.kind === "transcribing"}
+        disabled={(disabled && !listening) || sendsWhenReady(bar) || bar?.kind === "transcribing"}
         focusableWhenDisabled={sendsWhenReady(bar) || bar?.kind === "transcribing"}
         onClick={onPress}
         onMouseDown={(event) => event.preventDefault()}

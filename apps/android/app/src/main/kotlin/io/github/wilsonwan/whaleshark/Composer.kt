@@ -334,7 +334,7 @@ internal fun Composer(
                     above =
                         if (controls.replacing == null) null
                         else {
-                            { ReplacesLine(!sending, controls::stopEditing) }
+                            { ReplacesLine(!sending, controls::cancelReplacing) }
                         },
                     dictate = speech,
                     busy = sending || reserved,

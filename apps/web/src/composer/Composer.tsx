@@ -39,6 +39,7 @@ import { DictationBar } from "./DictationBar";
 import { useCapabilities } from "../new-session/agents";
 import { agentRunning, listedSession } from "../sessions/current";
 import {
+  isInPausedProject,
   appFailures,
   failed,
   mayHaveArrived,
@@ -509,9 +510,11 @@ export function Composer({
     if (isBusyReason(current.failure)) draft.update({ failure: null });
     if (current.dictation && !micBusy(current.dictation) && (current.text || current.chips.length))
       draft.update({ dictation: undefined });
-    finishBeforeSend(draft, session.agent, () =>
-      to ? sendAnswer(to, next) : send(delivery, next),
-    );
+    finishBeforeSend(draft, session.agent, () => {
+      if (isInPausedProject(source, id)) return;
+      if (to) sendAnswer(to, next);
+      else send(delivery, next);
+    });
   };
 
   const stop = () => {

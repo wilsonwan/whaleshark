@@ -463,10 +463,16 @@ export class Draft {
     this.#retry = undefined;
   }
 
+  /** Only an answer has one. */
   readonly textLimit: number | undefined;
+
+  /** Whether it is an answer or a message for the session itself, which a paused project refuses. */
+  readonly stopsWithPause: boolean;
 
   constructor(place?: Place, textLimit?: number) {
     this.textLimit = textLimit;
+    this.stopsWithPause =
+      textLimit !== undefined || (!!place && !place.session.startsWith(sideChatPrefix));
     this.#place = place;
     if (!place) return;
     const { raw, saved } = readDraft(place);

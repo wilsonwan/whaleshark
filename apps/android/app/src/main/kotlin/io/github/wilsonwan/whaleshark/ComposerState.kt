@@ -565,6 +565,12 @@ internal class ComposerState(
         machine.unsent.send(id)
     }
 
+    /** Ends the change of a sent message, with what is being dictated into it. */
+    fun cancelReplacing() {
+        if (conversation == null) machine.dictation.cancel(this)
+        stopEditing()
+    }
+
     /** Puts a message that found no other place into the box, without touching a running edit. */
     fun giveBack(message: Draft, why: String) {
         machine.drafts.giveBack(key, message)

@@ -1256,6 +1256,28 @@ class ComposerDictationTest {
     }
 
     @Test
+    fun cancellingTheChangeOfASentMessageEndsItsDictationAtOnce() = runTest {
+        with(Rig(this)) {
+            open()
+            owner.draft = Draft("aside")
+            owner.editSent("u1", ItemContent.User("earlier"))
+            press()
+            fake.piece("today")
+            run()
+            assertTrue(owner.draft.text.contains("today"))
+            owner.cancelReplacing()
+            assertFalse(owner.dictating)
+            assertEquals(1, mic.releases)
+            assertNull(owner.replacing)
+            fake.piece("late", 1)
+            fake.ended("cancelled")
+            run()
+            assertEquals("aside", owner.draft.text)
+            assertNull(owner.failure)
+        }
+    }
+
+    @Test
     fun aDictatedSaveNeverSendsANewMessageAfterTheEditEnds() = runTest {
         for (late in listOf(false, true)) with(Rig(this)) {
             fake.features += QUEUE_EDITS

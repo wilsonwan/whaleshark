@@ -116,7 +116,7 @@ export function recordClip(
   let count = 0;
   let release: (() => Promise<void>) | undefined;
   let sent: Chip | undefined;
-  const ongoing = startInBox({ draft, sessions, session, finish: () => stop(), cancel });
+  const ongoing = startInBox({ draft, sessions, session, finish: () => stop(), keep, cancel });
   let phase: "starting" | "recording" | "stopping" | "uploading" | "closed" = "starting";
   let sendAfter: (() => void) | undefined;
 
@@ -148,7 +148,7 @@ export function recordClip(
     if (count >= maxSamples) stop();
   }
 
-  async function uploadAndSend(send: () => void) {
+  async function uploadAndSend() {
     phase = "uploading";
     const before = draft.read().chips;
     const uploaded = attach(sessions, draft, samples);
@@ -156,8 +156,9 @@ export function recordClip(
     const arrived = await uploaded;
     if (phase !== "uploading") return;
     if (sent?.state !== "uploading") return close(ours() && "The recording was not sent.");
-    close(arrived ? undefined : "The recording was not uploaded, so nothing was sent.");
-    if (arrived) send();
+    const send = sendAfter;
+    close(arrived || !send ? undefined : "The recording was not uploaded, so nothing was sent.");
+    if (arrived) send?.();
   }
 
   function stop(send?: () => void) {
@@ -175,7 +176,7 @@ export function recordClip(
       .then(() => {
         if (phase !== "stopping") return;
         if (sendAfter) {
-          if (count) void uploadAndSend(sendAfter);
+          if (count) void uploadAndSend();
           else close(nothingRecorded);
           return;
         }
@@ -184,6 +185,17 @@ export function recordClip(
         if (ours()) draft.update({ dictation: undefined });
         void attach(sessions, draft, samples).finally(() => close());
       });
+  }
+
+  function keep() {
+    const bar = ours();
+    if (sendAfter && bar) {
+      sendAfter = undefined;
+      draft.update({
+        dictation: phase === "uploading" ? undefined : { ...bar, sending: false },
+      });
+    }
+    stop();
   }
 
   function cancel() {

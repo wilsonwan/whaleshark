@@ -211,6 +211,7 @@ export { connected, connectedForCleanup, hasFeature, hasSentList, ready } from "
 export { newKey, ReviewReply } from "./message-key";
 export { sessionOn, connectionTo, type Reached } from "./across";
 export { ownerOf, ownSessions } from "./owner";
+export { isInPausedProject, whilePaused } from "./paused";
 export { openRuns, runOf, runState, type RunState } from "./runs";
 export {
   matchingSessions,

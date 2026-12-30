@@ -1935,6 +1935,27 @@ describe("dictating an answer", () => {
     expect(answer).not.toHaveBeenCalled();
   });
 
+  test("can be stopped while the computer is away", async () => {
+    const { user, source, region } = await asked();
+    await user.click(region.getByRole("button", { name: "Dictate" }));
+    vi.spyOn(source, "getConnection").mockReturnValue({
+      source: "server",
+      state: {
+        state: "unavailable",
+        message: "Gone",
+        connectedBefore: true,
+        socket: "",
+        machine: "local",
+      },
+      machine: "test machine",
+      live: false,
+      tooOld: false,
+    });
+    act(() => source.put({ sessions: [asking(questionRequest())] }));
+    await user.click(region.getByRole("button", { name: "Stop dictation" }));
+    expect(region.queryByRole("button", { name: "Stop dictation" })).toBeNull();
+  });
+
   test("after coming back the next words follow what was typed in the answer", async () => {
     const { user, region, tick, field } = await asked();
     await user.click(region.getByRole("button", { name: "Dictate" }));

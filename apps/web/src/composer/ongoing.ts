@@ -10,7 +10,7 @@ import {
   type DictationSource,
 } from "../dictation";
 import { currentView, getHistory, showView } from "../history";
-import { showSession, shownAs, type SessionSource } from "../sessions";
+import { showSession, shownAs, type SessionSource, whilePaused } from "../sessions";
 import {
   closeOverlaysTo,
   getOverlays,
@@ -30,6 +30,8 @@ interface Started {
   session: string;
   dictation?: DictationSource;
   finish: () => void;
+  /** Finishes, and sends nothing after that even if it was asked for. */
+  keep: () => void;
   cancel: () => void;
 }
 
@@ -205,7 +207,8 @@ function publish() {
 
 /**
  * Starts a dictation or recording into the box of a draft. It goes on while the box is away, and
- * is finished when its session is archived or goes.
+ * is finished when its session is archived or goes. A pause of the project finishes what is for
+ * its session, and drops a Send that waits for it.
  */
 export function startInBox(started: Started) {
   const { draft, session, sessions, finish, dictation } = started;
@@ -227,6 +230,12 @@ export function startInBox(started: Started) {
       publish();
     }),
   );
+  if (draft.stopsWithPause)
+    entry.stops.push(
+      whilePaused(sessions, session, () => {
+        if (!entry.over) started.keep();
+      }),
+    );
   return {
     ...ongoing,
     end: () => {

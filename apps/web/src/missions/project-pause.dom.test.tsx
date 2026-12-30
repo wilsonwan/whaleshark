@@ -1,8 +1,19 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { activeRecording, waitForComment } from "../composer/dictate";
+import { Draft, sessionDraft } from "../composer/drafts";
+import type { Microphone } from "../dictation";
+import { writeSavedSetting } from "../saved-settings";
 import { type Request, requestCard } from "../requests";
 import { MissionError } from "../sessions";
-import { createMockSource, currentView, getHistory, renderApp, showView } from "../test/app";
+import {
+  createMockDictationSource,
+  createMockSource,
+  currentView,
+  getHistory,
+  renderApp,
+  showView,
+} from "../test/app";
 import { chatCard, inChatCard, letCardsSettle } from "../test/cards";
 import { useFastClock } from "../test/fast-clock";
 import { friendsAsked, missionId } from "../test/missions";
@@ -38,8 +49,12 @@ function sourceOf(change: (asked: Asked) => void = () => {}, request?: Request) 
 }
 type Source = ReturnType<typeof sourceOf>;
 
-async function open(source: Source = sourceOf(), at: Parameters<typeof showView>[0] = place) {
-  const app = renderApp({ source });
+async function open(
+  source: Source = sourceOf(),
+  at: Parameters<typeof showView>[0] = place,
+  options: Omit<NonNullable<Parameters<typeof renderApp>[0]>, "source"> = {},
+) {
+  const app = renderApp({ source, ...options });
   act(() => showView(at));
   if (at.kind === "mission") await screen.findByText(/^Joining works now/);
   letCardsSettle();
@@ -254,6 +269,159 @@ describe("a card that asks", () => {
     });
     expect((await pane.findAllByText(words)).length).toBeGreaterThan(1);
     expect(main().getAllByText(words)).toHaveLength(1);
+  });
+});
+
+describe("speech", () => {
+  afterEach(() => writeSavedSetting("dictation.sendRecordings", false));
+
+  async function speaking(source = sourceOf()) {
+    const ticks = new Set<() => void>();
+    const release = vi.fn(async () => {});
+    let sound: (samples: Int16Array) => void = () => {};
+    const start = vi.fn<Microphone["start"]>(async (_device, chunk) => {
+      sound = chunk;
+      return release;
+    });
+    const dictation = createMockDictationSource({
+      pieces: ["Purple", "please"],
+      ticker: (tick) => {
+        ticks.add(tick);
+        return () => ticks.delete(tick);
+      },
+      microphone: { start, inputs: async () => [], watchInputs: () => () => {} },
+    });
+    const app = await open(source, place, { dictation });
+    const tick = () =>
+      act(async () => {
+        for (const run of ticks) run();
+      });
+    return {
+      ...app,
+      release,
+      tick,
+      hear: () => act(async () => sound(new Int16Array(16_000).fill(4000))),
+      answer: vi.spyOn(app.source, "answer"),
+      send: vi.spyOn(app.source, "send"),
+    };
+  }
+
+  test.each([false, true])(
+    "for an answer ends with its words, and nothing is sent (after Send: %s)",
+    async (sends) => {
+      const { user, pause, tick, release, answer } = await speaking();
+      const card = inChatCard(colours);
+      await user.click(card.getByRole("button", { name: "Write another answer" }));
+      await user.click(card.getByRole("button", { name: "Dictate" }));
+      await tick();
+      const field = card.getByRole<HTMLTextAreaElement>("textbox", { name: "Your answer" });
+      expect(field.value).toBe("Purple");
+      if (sends) await user.click(card.getByRole("button", { name: "Send" }));
+      await pause(true);
+      expect(release).toHaveBeenCalledOnce();
+      expect(card.queryByRole("button", { name: "Stop dictation" })).toBeNull();
+      await tick();
+      await tick();
+      expect(field.value).toBe("Purple please");
+      expect(card.queryByRole("button", { name: "Cancel dictation" })).toBeNull();
+      expect(answer).not.toHaveBeenCalled();
+      await pause(false);
+      await tick();
+      expect(answer).not.toHaveBeenCalled();
+      expect(field.value).toBe("Purple please");
+    },
+  );
+
+  test("for an answer is not sent when the project goes on before the last words", async () => {
+    const { user, pause, tick, answer } = await speaking();
+    const card = inChatCard(colours);
+    await user.click(card.getByRole("button", { name: "Write another answer" }));
+    await user.click(card.getByRole("button", { name: "Dictate" }));
+    await tick();
+    await user.click(card.getByRole("button", { name: "Send" }));
+    await pause(true);
+    await pause(false);
+    await tick();
+    expect(answer).not.toHaveBeenCalled();
+    expect(card.getByRole<HTMLTextAreaElement>("textbox").value).toBe("Purple please");
+  });
+
+  test.each([
+    ["during speech", false, false],
+    ["just after Send", true, false],
+    ["away from the project", false, true],
+  ])("for a message ends with its words, and nothing is sent: %s", async (_, sends, isAway) => {
+    const { user, pause, tick, release, send } = await speaking();
+    await user.click(chatBox());
+    await user.keyboard("{Control>}{Shift>}d{/Shift}{/Control}");
+    await tick();
+    expect(chatBox().value).toBe("Purple");
+    if (sends) await user.keyboard("{Enter}");
+    if (isAway) act(() => showView({ kind: "usage" }));
+    await pause(true);
+    expect(release).toHaveBeenCalledOnce();
+    await tick();
+    await tick();
+    expect(send).not.toHaveBeenCalled();
+    if (isAway) act(() => showView(place));
+    await pause(false);
+    await waitFor(() => expect(chatBox().value).toBe("Purple please"));
+    expect(screen.queryByRole("region", { name: "Dictation" })).toBeNull();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  test("into a comment of a message does not send the message after the pause", async () => {
+    const { source, user, pause, send } = await speaking();
+    const comment = new Draft();
+    waitForComment(sessionDraft(source, "chat"), comment);
+    await user.type(chatBox(), "Purple");
+    comment.update({
+      dictation: { kind: "transcribing", recording: { finish: vi.fn() } } as never,
+    });
+    await user.keyboard("{Enter}");
+    const written = activeRecording(comment)!.send!;
+    comment.update({ dictation: undefined });
+    await pause(true);
+    act(() => written.run());
+    expect(send).not.toHaveBeenCalled();
+    await pause(false);
+    expect(chatBox().value).toBe("Purple");
+  });
+
+  test.each([
+    ["during it", undefined],
+    ["just after Send", "sound"],
+    ["while it is uploaded for a Send", "upload"],
+  ])("recorded to send as it is stays as a file: a pause %s", async (_, sentBefore) => {
+    writeSavedSetting("dictation.sendRecordings", true);
+    const source = sourceOf(({ sample }) => {
+      const chat = sample.sessions!.find(({ id }) => id === "chat")!;
+      Object.assign(chat, { model: "sample-ear" });
+    });
+    let arrive = () => {};
+    const upload = source.uploadRecording.bind(source);
+    vi.spyOn(source, "uploadRecording").mockImplementation(async (...file) => {
+      await new Promise<void>((resolve) => (arrive = resolve));
+      return upload(...file);
+    });
+    const { user, pause, hear, release, send } = await speaking(source);
+    await user.click(chatBox());
+    await user.keyboard("{Control>}{Shift>}d{/Shift}{/Control}");
+    await screen.findByRole("button", { name: "Stop recording" });
+    await hear();
+    let released = () => {};
+    if (sentBefore === "sound")
+      release.mockImplementationOnce(() => new Promise<void>((resolve) => (released = resolve)));
+    if (sentBefore) await user.keyboard("{Enter}");
+    await pause(true);
+    expect(release).toHaveBeenCalledOnce();
+    await act(async () => released());
+    await act(async () => arrive());
+    await pause(false);
+    const file = await screen.findByRole("group", { name: /recording, ready$/ });
+    expect(file).toBeTruthy();
+    expect(send).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /^(Stop|Cancel) recording$/ })).toBeNull();
   });
 });
 

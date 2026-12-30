@@ -201,6 +201,10 @@ export function dictate(
     session: id,
     dictation: source,
     finish: () => recording.finish(),
+    keep: () => {
+      if (activeRecording(draft)?.send) update({ send: undefined });
+      recording.finish();
+    },
     cancel: () => recording.cancel(),
   });
   const recording: Recording = {
