@@ -121,8 +121,7 @@ export function useFolderMoves(
           event.preventDefault();
           const from = positions.get(dragged.group);
           if (from === undefined) return;
-          const after = line?.group === group ? line.after : lowerHalf(event);
-          const slot = index + Number(after);
+          const slot = index + Number(lowerHalf(event));
           const to = order ? slot - Number(from < slot) : index;
           moveTo(from, to);
           clear();

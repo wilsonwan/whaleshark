@@ -928,16 +928,15 @@ describe("session cards", () => {
     const rendered = renderApp({ source });
     const button = (id: string) =>
       within(list("Sessions")).getByRole("button", { name: "Folder " + id });
-    const over = (id: string, y: number) => {
+    const pointer = (type: string, id: string, clientY: number) => {
       const target = button(id).closest("li")!;
       vi.spyOn(target, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 100, 200, 32));
-      fireEvent(
-        target,
-        new MouseEvent("dragover", { bubbles: true, cancelable: true, clientY: y }),
-      );
+      fireEvent(target, new MouseEvent(type, { bubbles: true, cancelable: true, clientY }));
     };
+    const over = (id: string, y: number) => pointer("dragover", id, y);
+    const drop = (id: string, y: number) => pointer("drop", id, y);
     const line = () => list("Sessions").querySelector("[data-folder-insertion]");
-    return { ...rendered, source, button, over, line };
+    return { ...rendered, source, button, over, drop, line };
   }
 
   test("the first filtered move keeps hidden pins and the unfiltered session order", async () => {
@@ -985,7 +984,7 @@ describe("session cards", () => {
   });
 
   test("the line straddles whole groups and a drop moves folders to either end without changing pins", () => {
-    const { button, over, line, source } = fourFolders();
+    const { button, over, drop, line, source } = fourFolders();
     const names = () => headings().map((name) => name?.at(-1));
     expect(names()).toEqual(["d", "a", "b", "c"]);
     for (const id of ["a", "b", "c", "d"]) expect(button(id).closest("li")?.draggable).toBe(true);
@@ -995,14 +994,14 @@ describe("session cards", () => {
     expect(line()?.firstElementChild?.className).toContain("h-[2px] bg-accent");
     expect(names()).toEqual(["d", "a", "b", "c"]);
     expect(readSavedSetting("sidebar.folderOrderMode")).toBe("automatic");
-    fireEvent.drop(button("d"));
+    drop("d", 104);
     expect(line()).toBeNull();
     expect(names()).toEqual(["b", "d", "a", "c"]);
     expect(readSavedSetting("sidebar.folderOrderMode")).toBe("manual");
     fireEvent.dragStart(button("d"));
     over("c", 129);
     expect(line()?.previousElementSibling).toBe(row("Also in c").closest("li"));
-    fireEvent.drop(button("c"));
+    drop("c", 129);
     expect(names()).toEqual(["b", "a", "c", "d"]);
     expect(titles("Sessions")).toEqual(["In b", "In a", "In c", "Also in c", "In d"]);
     expect(readSavedSetting("sidebar.folderOrder")).toEqual([
@@ -1025,22 +1024,22 @@ describe("session cards", () => {
   });
 
   test("Escape, an outside drop, dragging back and an adjacent drop save nothing", () => {
-    const { button, over, line } = fourFolders();
+    const { button, over, drop, line } = fourFolders();
     for (const cancel of [
       () => fireEvent.keyDown(window, { key: "Escape" }),
       () => fireEvent.drop(document.body),
       () => fireEvent.dragEnd(button("a")),
       () => {
         over("a", 104);
-        fireEvent.drop(button("a"));
+        drop("a", 104);
       },
       () => {
         over("d", 122);
-        fireEvent.drop(button("d"));
+        drop("d", 122);
       },
       () => {
         over("b", 101);
-        fireEvent.drop(button("b"));
+        drop("b", 101);
       },
     ]) {
       fireEvent.dragStart(button("a"));
@@ -1053,6 +1052,20 @@ describe("session cards", () => {
       expect(readSavedSetting("sidebar.folderOrderMode")).toBe("automatic");
     }
   });
+
+  test.each([
+    { side: "before", lastSeen: 129, released: 104, expected: ["d", "a", "b", "c"] },
+    { side: "after", lastSeen: 104, released: 129, expected: ["d", "b", "a", "c"] },
+  ])(
+    "a quick drop lands $side the heading, where the pointer was released",
+    ({ lastSeen, released, expected }) => {
+      const { button, over, drop } = fourFolders();
+      fireEvent.dragStart(button("a"));
+      over("b", lastSeen);
+      drop("b", released);
+      expect(headings().map((name) => name?.at(-1))).toEqual(expected);
+    },
+  );
 
   test("Alt and an arrow keep the name focused and scroll one visible position at a time", async () => {
     const { user, button } = fourFolders();
