@@ -104,4 +104,59 @@ class MissionNewsRowsTest {
         val now = rows(wrote(1), answered(2))
         assertEquals(now, now.folded())
     }
+
+    private fun TimelineItem.after(minutes: Int) = copy(time = at(10) + minutes * 60_000L)
+
+    private val evening = arrayOf(wrote(1).after(-300), answered(2).after(-299))
+    private val question = arrayOf(wrote(3).after(-25), answered(4).after(-24))
+
+    @Test
+    fun aConversationOverMidnightKeepsTheLastQuestionAndItsAnswer() {
+        val news = rows(*evening, *question, told(5).after(5)).folded()
+        assertEquals(listOf("EARLIER earlier", "ITEM i3", "ITEM i4", "ITEM i5"), news.shown())
+        assertEquals("Yesterday and before · 2 messages", news.first().words)
+        val again = rows(*evening, *question, wrote(5).after(5), answered(6).after(6))
+        assertEquals(
+            listOf("EARLIER earlier", "ITEM i3", "ITEM i4", "ITEM i5", "ITEM i6"),
+            again.folded().shown(),
+        )
+        val alone = rows(*question, told(5).after(5))
+        assertEquals(alone, alone.folded())
+    }
+
+    @Test
+    fun aPauseOfAnHourOverMidnightFoldsTheDaysBefore() {
+        fun shown(minutes: Int) =
+            rows(*evening, *question, answered(5).after(minutes)).folded().shown()
+        assertEquals(listOf("EARLIER earlier", "ITEM i3", "ITEM i4", "ITEM i5"), shown(35))
+        assertEquals(listOf("EARLIER earlier", "ITEM i5"), shown(36))
+        val before = rows(wrote(1).after(-90), answered(2).after(-30), told(3).after(5))
+        assertEquals(listOf("EARLIER earlier", "ITEM i3"), before.folded().shown())
+    }
+
+    @Test
+    fun withNothingWrittenByThePersonMidnightFoldsTheDaysBefore() {
+        val all = rows(told(1).after(-10), answered(2).after(-5), answered(3).after(5))
+        assertEquals(listOf("EARLIER earlier", "ITEM i3"), all.folded().shown())
+    }
+
+    @Test
+    fun workOverMidnightIsNoPause() {
+        val steps =
+            listOf(-80, -30, 20).mapIndexed { index, minutes ->
+                item(index + 4, ItemContent.Unknown).after(minutes)
+            }
+        val asked = ConversationRow(wrote(3).after(-85))
+        val work = ConversationRow(steps[0], key = "steps", part = RowPart.STEPS, steps = steps)
+        val changes = work.copy(key = "changes", part = RowPart.CHANGES)
+        val day = ConversationRow(told(7).after(70), key = "day", part = RowPart.DAY)
+        val all = rows(*evening) + asked + work + changes + day + rows(told(7).after(70))
+        assertEquals(
+            listOf("EARLIER earlier", "ITEM i3", "STEPS steps", "CHANGES changes", "DAY day"),
+            all.folded().shown().dropLast(1),
+        )
+        val unknown = ConversationRow(answered(5).copy(time = 0))
+        val timeless = rows(*evening, *question) + unknown + rows(told(6).after(5))
+        assertEquals("ITEM i3", timeless.folded().shown()[1])
+    }
 }

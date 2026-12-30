@@ -24,7 +24,8 @@ internal data class ChatView(
     val steps: Boolean = true,
 )
 
-private const val LONG_PAUSE = 3_600_000L
+/** The silence, in milliseconds, after which a conversation starts again. */
+internal const val LONG_PAUSE = 3_600_000L
 
 internal const val NEW_LINE = "new"
 
