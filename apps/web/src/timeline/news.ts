@@ -1,7 +1,7 @@
 import { maxThreadMentions, type MissionNews, type ThreadMention } from "@whaleshark/protocol";
 import { counted } from "../links";
 import type { ThreadNote } from "../missions";
-import type { RowMark } from "./marks";
+import { pause, type RowMark } from "./marks";
 import type { TimelineItem, UserMessage } from "./model";
 import { isNewsItem, notesOf, oncePerThread } from "./thread-notes";
 import type { TimelineRow } from "./work";
@@ -98,12 +98,17 @@ export interface Fold {
 
 const day = 24 * 60 * 60 * 1000;
 
+const isByPerson = (item: TimelineItem) => item.kind === "user" && !item.news;
+
 const isWritten = (item: TimelineItem) =>
-  item.kind === "agent" ? item.text !== "" : item.kind === "user" && !item.news;
+  item.kind === "agent" ? item.text !== "" : isByPerson(item);
+
+const isWithoutPause = (items: readonly TimelineItem[]) =>
+  items.every((item, index) => index === 0 || item.time - items[index - 1]!.time < pause);
 
 /**
  * What to fold away of the days before `today`, which is when that began. The last thing the person
- * wrote and what came after it always stay.
+ * wrote on those days and what came after it stay, unless `today` began in a pause.
  */
 export function foldEarlier(
   items: readonly TimelineItem[],
@@ -111,8 +116,10 @@ export function foldEarlier(
   hasOlder: boolean,
 ): Fold | null {
   const ofToday = items.findIndex((item) => item.time >= today);
-  const written = items.findLastIndex((item) => item.kind === "user" && !item.news);
-  const from = ofToday < 0 ? Math.max(written, 0) : ofToday;
+  const before = ofToday < 0 ? items : items.slice(0, ofToday);
+  const written = before.findLastIndex(isByPerson);
+  const goesOn = ofToday < 0 || (written >= 0 && isWithoutPause(items.slice(written, ofToday + 1)));
+  const from = goesOn ? Math.max(written, 0) : ofToday;
   if (from === 0) return null;
   const folded = items.slice(0, from);
   const messages = folded.filter(isWritten).length;
