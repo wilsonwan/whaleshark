@@ -32,6 +32,7 @@ export function FileDialog({
 }) {
   const folder = useContext(SessionFolder);
   const title = useRef<HTMLHeadingElement>(null);
+  const body = useRef<HTMLDivElement>(null);
   const transferred = useRef(false);
   const [reader] = useState(() => {
     const store = new FilesStore(origin.source, origin.session, new Transfers());
@@ -40,6 +41,11 @@ export function FileDialog({
   });
   useSyncExternalStore(reader.subscribe, reader.snapshot);
   useLayoutEffect(() => reader.attach("file"), [reader]);
+  const focusText = () =>
+    body.current?.querySelector<HTMLElement>("[data-reading-area]")?.focus({ preventScroll: true });
+  useLayoutEffect(() => {
+    if (title.current && title.current.ownerDocument.activeElement === title.current) focusText();
+  });
   const transfer = () => {
     if (currentFiles(origin)) {
       transferred.current = true;
@@ -60,7 +66,11 @@ export function FileDialog({
       className="top-1/2 left-1/2 h-[850px] max-h-[calc(100dvh-32px)] w-[1020px] max-w-[calc(100vw-32px)] -translate-1/2 gap-3 overflow-hidden p-4"
     >
       <div className="flex shrink-0 items-center gap-2">
-        <DialogTitle ref={title} className="min-w-0 flex-1 truncate px-1 text-title">
+        <DialogTitle
+          ref={title}
+          onFocus={focusText}
+          className="min-w-0 flex-1 truncate px-1 text-title"
+        >
           <PathText text={splitPath(path).name} />
           {line !== undefined && <span className="text-muted">:{line}</span>}
         </DialogTitle>
@@ -69,7 +79,10 @@ export function FileDialog({
         </Button>
         <DialogCloseButton />
       </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto overscroll-contain">
+      <div
+        ref={body}
+        className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto overscroll-contain"
+      >
         <div className="flex items-start gap-2 px-1 text-small text-muted">
           <FolderOpen aria-hidden className="mt-0.5 size-4 shrink-0" />
           <span className="sr-only">Session folder</span>

@@ -1,5 +1,7 @@
+import { fileViewsFeature, mediaFeature } from "@whaleshark/protocol";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
+import type { MachineState } from "../desktop/server";
 import { readSavedSetting } from "../saved-settings";
 import { failed, ok } from "../sessions";
 import { createMockSource, renderApp } from "../test/app";
@@ -141,6 +143,109 @@ test("a new connection without lookup support cannot reuse earlier file or folde
   expect(conversation.textContent).toContain("See retry.ts and payments.");
   expect(within(conversation).queryByRole("button", { name: /^(retry\.ts|payments)$/ })).toBeNull();
   expect(files.list).toHaveBeenCalledTimes(1);
+});
+
+const fileFeatures = [fileViewsFeature, mediaFeature];
+
+async function onServer(data: Parameters<typeof setup>[0], text: string) {
+  const { source, files, user } = setup(data);
+  vi.spyOn(source, "openMedia").mockImplementation(async (_, name) =>
+    ok({ url: "blob:" + name, save: async () => true, close() {} }),
+  );
+  const connection = vi.spyOn(source, "getConnection");
+  source.subscribeConnection = source.subscribe;
+  const become = async (state: MachineState, live: boolean, lastFeatures?: string[]) => {
+    connection.mockReturnValue({
+      source: "server",
+      state,
+      machine: "local",
+      live,
+      tooOld: false,
+      lastFeatures,
+    });
+    await act(async () => source.put({ sessions: [session("s1")] }));
+  };
+  const connect = (number: number) => become(connectedState(number, undefined, fileFeatures), true);
+  await connect(1);
+  await openSession("s1");
+  await act(async () => source.write("s1", agentItem(1, text)));
+  return {
+    files,
+    user,
+    connect,
+    wait: (number: number) => become(connectedState(number, undefined, fileFeatures), false),
+    drop: () =>
+      become(
+        {
+          state: "unavailable",
+          message: "Gone",
+          connectedBefore: true,
+          socket: "",
+          machine: "local",
+        },
+        false,
+        fileFeatures,
+      ),
+  };
+}
+
+test("an open file keeps its place and the focus while the connection drops and returns", async () => {
+  const { files, user, drop, wait, connect } = await onServer(
+    { "long.ts": { text: "line\n".repeat(400) }, "guide.md": { text: "# Guide" } },
+    "Read long.ts and guide.md.",
+  );
+  for (const [name, find] of [
+    ["long.ts", "[data-file-lines]"],
+    ["guide.md", "[data-reading-area]"],
+  ] as const) {
+    const link = await linkTo(name);
+    await user.click(link);
+    const dialog = await screen.findByRole("dialog", { name });
+    const area = dialog.querySelector<HTMLElement>(find)!;
+    await waitFor(() => expect(document.activeElement).toBe(area));
+    fireEvent.scroll(area, { target: { scrollTop: 900 } });
+    const asked = files.locate.mock.calls.length;
+    const number = name === "long.ts" ? 2 : 3;
+    for (const next of [drop, () => wait(number), () => connect(number)]) {
+      await next();
+      expect(screen.getByRole("dialog", { name })).toBe(dialog);
+      expect(dialog.querySelector(find)).toBe(area);
+      expect(area.scrollTop).toBe(900);
+      expect(document.activeElement).toBe(area);
+    }
+    expect(files.locate.mock.calls.length).toBeGreaterThan(asked);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(document.activeElement).toBe(link));
+  }
+});
+
+test("links and an inline player stay until a new connection answers without their file", async () => {
+  const { files, drop, wait, connect } = await onServer(
+    { ...folder, "lake.webm": { hidden: "binary", size: 5 } },
+    "See retry.ts, [payments](src/pay/) and [the clip](lake.webm).",
+  );
+  const link = await linkTo("retry.ts");
+  const payments = await linkTo("payments");
+  const clip = await linkTo("the clip");
+  const player = () => screen.queryByLabelText("lake.webm");
+  await waitFor(() => expect(player()).not.toBeNull());
+  await drop();
+  for (const words of [link, payments, clip]) expect(words.isConnected).toBe(true);
+  await connect(1);
+  await waitFor(() => expect(player()).not.toBeNull());
+  const playing = player();
+  await wait(1);
+  expect(player()).toBe(playing);
+  for (const words of [link, payments, clip]) expect(words.isConnected).toBe(true);
+  files.locate.mockImplementation(async (_session, names) =>
+    ok(names.map((name) => (name === "lake.webm" ? name : null))),
+  );
+  files.list.mockResolvedValue(failed("Gone", "not_found"));
+  await connect(2);
+  await waitFor(() => expect(link.isConnected).toBe(false));
+  await waitFor(() => expect(payments.isConnected).toBe(false));
+  expect(clip.isConnected).toBe(true);
+  await waitFor(() => expect(player()).not.toBeNull());
 });
 
 test("Enter opens a file over Changes, keeps focus inside and Escape returns to the link", async () => {
@@ -427,6 +532,24 @@ test("the same session on a different worktree shows its new folder", async () =
   expect(screen.queryByRole("dialog")).toBeNull();
   await user.click(await linkTo("retry.ts"));
   expect(screen.getByRole("dialog").textContent).toContain("/work/green");
+});
+
+test("a worktree that only changes its state leaves the open file alone", async () => {
+  const { source, user } = setup(folder);
+  const change = (state: "ready" | "missing") =>
+    act(async () =>
+      source.put({ sessions: [session("s1", { worktree: { branch: "blue", state } })] }),
+    );
+  await change("ready");
+  await openSession("s1");
+  await act(async () => source.write("s1", agentItem(1, "See retry.ts.")));
+  await user.click(await linkTo("retry.ts"));
+  const dialog = screen.getByRole("dialog");
+  const details = vi.spyOn(source, "worktreeDetails").mockResolvedValue(failed("Gone"));
+  await change("missing");
+  expect(details).toHaveBeenCalled();
+  expect(screen.getByRole("dialog")).toBe(dialog);
+  expect(dialog.textContent).not.toContain("Session folder unavailable");
 });
 
 test("the dialog's Raw choice does not change a Markdown preview in Files", async () => {

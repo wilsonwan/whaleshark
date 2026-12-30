@@ -23,7 +23,11 @@ function formatOf(file: OpenFile) {
 }
 
 export function useFileView(file: OpenFile, store: Pick<FilesStore, "showRaw">, remember = true) {
-  const format = hasFeature(useConnection(), fileViewsFeature) ? formatOf(file) : undefined;
+  const connection = useConnection();
+  const canShow =
+    hasFeature(connection, fileViewsFeature) ||
+    (connection.source === "server" && connection.lastFeatures?.includes(fileViewsFeature));
+  const format = canShow ? formatOf(file) : undefined;
   const [saved, save] = useSavedSetting(`files.${format ?? "markdown"}`);
   const raw = file.raw ?? saved;
   const control = format ? (
@@ -43,9 +47,13 @@ export function useFileView(file: OpenFile, store: Pick<FilesStore, "showRaw">, 
   return { control, shown: raw ? undefined : format } as const;
 }
 
-const Table = memo(function Table({ rows }: { rows: string[][] }) {
+const Table = memo(function Table({ rows, inDialog }: { rows: string[][]; inDialog: boolean }) {
   return (
-    <div className="min-h-0 flex-1 overflow-auto overscroll-contain select-text">
+    <div
+      data-reading-area=""
+      tabIndex={inDialog ? 0 : undefined}
+      className="min-h-0 flex-1 overflow-auto overscroll-contain select-text"
+    >
       <table className="w-full text-left whitespace-pre">
         <thead className="sticky top-0 z-10 bg-sheet">
           <tr>
@@ -101,6 +109,8 @@ export function Shown({
     return (
       <div
         data-quote-body={quotable ? file.path : undefined}
+        data-reading-area=""
+        tabIndex={inDialog ? 0 : undefined}
         className="min-h-0 flex-1 overflow-auto p-2 select-text"
       >
         <Markdown formulas text={text.replace(/^\uFEFF/, "")} />
@@ -108,7 +118,7 @@ export function Shown({
     );
   return (
     <>
-      <Table rows={table.rows} />
+      <Table rows={table.rows} inDialog={inDialog} />
       {table.more || file.truncated ? (
         <p className="p-2 text-muted">More rows or columns are not shown.</p>
       ) : null}

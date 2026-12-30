@@ -85,15 +85,22 @@ function notedTarget(target: FocusTarget | undefined) {
 /** The dialog's title, which also names it. With `ref` it can take the focus. */
 export function DialogTitle({
   ref,
+  onFocus,
   className,
   children,
 }: {
   ref?: Ref<HTMLHeadingElement>;
+  onFocus?: () => void;
   className?: string;
   children: ReactNode;
 }) {
   return (
-    <BaseDialog.Title ref={ref} tabIndex={ref ? -1 : undefined} className={className}>
+    <BaseDialog.Title
+      ref={ref}
+      tabIndex={ref ? -1 : undefined}
+      onFocus={onFocus}
+      className={className}
+    >
       {children}
     </BaseDialog.Title>
   );

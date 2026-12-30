@@ -28,22 +28,25 @@ export function useSessionFolder(opened: Session): string | null {
   const source = useSource();
   const worktree = useFromSource((state) => {
     const owner = folderOwner(opened, state?.sessions);
-    return owner.worktree
-      ? [owner.id, owner.machine, owner.worktree.branch, owner.worktree.state]
-      : [];
+    return owner.worktree ? [owner.id, owner.machine, owner.worktree.branch] : [];
   }, sameEntries);
+  const stage = useFromSource(
+    (state) => folderOwner(opened, state?.sessions).worktree?.state ?? null,
+  );
   const [read, setRead] = useState<{ worktree: typeof worktree; folder: string | null }>();
   useEffect(() => {
     const [id] = worktree;
     if (!id) return;
     let active = true;
     void source.worktreeDetails(id).then((result) => {
-      if (active) setRead({ worktree, folder: result.ok ? result.value.sessionFolder : null });
+      if (!active) return;
+      if (result.ok) setRead({ worktree, folder: result.value.sessionFolder });
+      else setRead((held) => (held?.worktree === worktree ? held : { worktree, folder: null }));
     });
     return () => {
       active = false;
     };
-  }, [source, worktree]);
+  }, [source, worktree, stage]);
   const ofProject = useFromSource((state) => {
     const { project, machine } = folderOwner(opened, state?.sessions);
     return state?.projects.find((row) => row.id === project && row.machine === machine)?.path;

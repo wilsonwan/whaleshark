@@ -63,10 +63,7 @@ export class FilesStore {
   readonly source: FilesSource;
   readonly session: string;
   readonly #transfers: Transfers;
-  readonly #names = new WeakMap<
-    object,
-    { connection: number | null; folder: string | null; files: NamedFiles }
-  >();
+  readonly #names = new WeakMap<object, { folder: string | null; files: NamedFiles }>();
   readonly #locator: LocatorState = { connection: null };
   readonly folders = new Map<string, Folder>();
   readonly expanded = new Set<string>();
@@ -100,14 +97,14 @@ export class FilesStore {
     this.session = session;
     this.#transfers = transfers;
   }
-  namedFiles(reply: object, connection: number | null, folder: string | null) {
+  namedFiles(reply: object, folder: string | null) {
     const saved = this.#names.get(reply);
-    if (saved?.connection === connection) {
+    if (saved) {
       saved.folder ??= folder;
-      if (saved.folder === folder) return saved.files;
+      if (folder === null || saved.folder === folder) return saved.files;
     }
     const files = new NamedFiles((names) => this.source.locate(this.session, names), this.#locator);
-    this.#names.set(reply, { connection, folder, files });
+    this.#names.set(reply, { folder, files });
     return files;
   }
   subscribe = (listener: () => void) => {

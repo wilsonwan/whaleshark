@@ -77,3 +77,27 @@ test("answers share the first lookup on an older server and try again after reco
   expect(first.pathOf("a.ts")).toBe("a.ts");
   expect(second.pathOf("b.ts")).toBe("b.ts");
 });
+
+test("what was found stays until a new connection answers, and a late old answer is left out", async () => {
+  const replies: ((found: (string | null)[]) => void)[] = [];
+  const files = new NamedFiles(
+    () => new Promise((resolve) => replies.push((found) => resolve(ok(found)))),
+  );
+  files.want("a.ts", 1);
+  await settle();
+  replies[0]!(["src/a.ts"]);
+  await settle();
+  files.want("b.ts", 1);
+  await settle();
+  files.want("a.ts", 2);
+  files.want("b.ts", 2);
+  await settle();
+  expect(files.pathOf("a.ts")).toBe("src/a.ts");
+  replies[1]!(["old/b.ts"]);
+  await settle();
+  expect(files.pathOf("b.ts")).toBeNull();
+  replies[2]!([null, "new/b.ts"]);
+  await settle();
+  expect(files.pathOf("a.ts")).toBeNull();
+  expect(files.pathOf("b.ts")).toBe("new/b.ts");
+});

@@ -46,11 +46,13 @@ export function Lines({
   file,
   store,
   quotable,
+  inDialog = false,
   onEnd,
 }: {
   file: OpenFile;
   store: Pick<FilesStore, "more">;
   quotable: boolean;
+  inDialog?: boolean;
   /** Says whether the last line is in sight. */
   onEnd?: (isInSight: boolean) => void;
 }) {
@@ -106,6 +108,8 @@ export function Lines({
     <div
       ref={ref}
       data-file-lines=""
+      data-reading-area=""
+      tabIndex={inDialog ? 0 : undefined}
       className="min-h-0 flex-1 overflow-auto overscroll-contain"
       onScroll={(event) => {
         const box = event.currentTarget;
@@ -266,7 +270,13 @@ export function Viewer({
       <>
         {file.large ? <p className="px-2 text-muted">Too large to highlight</p> : null}
         {hasBar ? <LoadBar file={file} store={store} isEndInSight={isEndInSight} /> : null}
-        <Lines file={file} store={store} quotable={isQuotable(file)} onEnd={setEndInSight} />
+        <Lines
+          file={file}
+          store={store}
+          quotable={isQuotable(file)}
+          inDialog={inDialog}
+          onEnd={setEndInSight}
+        />
       </>
     );
   return (
