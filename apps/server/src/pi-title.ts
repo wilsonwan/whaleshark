@@ -4,7 +4,7 @@ import { titleModelChoice } from "./title-model.ts";
 import { available, piModels, lowestThinkingLevel, PiSelection, selection } from "./pi-models.ts";
 import type { PiProgram } from "./pi-program.ts";
 import { dialog, fields, PiLines, PiRpc } from "./pi-rpc.ts";
-import { prefix } from "./session-title.ts";
+import { prefix, titlePrompt } from "./session-title.ts";
 import type { SessionClock } from "./timeline.ts";
 
 const failed = "Pi could not write a title.";
@@ -38,9 +38,19 @@ export function piBranchName(
 
 export async function piTitle(
   program: PiProgram,
-  { env, clean, folder, processes, signal, text, model, thinkingLevel }: TitleOptions,
+  {
+    env,
+    clean,
+    folder,
+    processes,
+    signal,
+    text,
+    model,
+    thinkingLevel,
+    instructions: custom,
+  }: TitleOptions,
   clock: SessionClock,
-  instructions = titleInstructions,
+  instructions = titlePrompt(custom, titleInstructions),
 ) {
   signal.throwIfAborted();
   let rpc: PiRpc;

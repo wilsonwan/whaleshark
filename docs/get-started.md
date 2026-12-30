@@ -172,9 +172,12 @@ Under **New sessions here** you choose how sessions in this folder start: the ag
 permissions, whether they work in a new worktree, and whether agents may use the folder's own
 settings and hooks. Its name, its icon and **Remove folder…** are in the menu at the top.
 
-On several computers, the name, the icon, the agent and model, and the worktree are the same
-everywhere. Permissions and the folder's own settings and hooks stay with each computer. **Add**
-brings the folder to a computer that does not have it yet.
+Use [Title instructions](working-in-a-session.md#choose-how-sessions-are-named) to tell the
+writer how to name sessions in this folder. Leave it blank to use each computer’s instructions.
+
+Computers share the folder's name, icon, agent, model, worktree choice and title instructions.
+Permissions and the folder's own settings and hooks stay with each computer. **Add** brings the
+folder to a computer that does not have it yet.
 
 ## Start a session
 

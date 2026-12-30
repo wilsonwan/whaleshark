@@ -48,7 +48,7 @@ interface CleanUpRequest {
 
 interface TitleJob {
   result:
-    | { session: string }
+    | { session: string; custom: boolean }
     | {
         resolve: (answer: string | undefined) => void;
         kind: "branch_name" | "commit" | "pull_request";
@@ -95,10 +95,16 @@ export class TitleQueue {
     session: string,
     text: string,
     sent: number,
-    adapter: { id: string | undefined; title?: AgentAdapter["title"] },
+    adapter: { id: string | undefined; title?: AgentAdapter["title"]; custom?: boolean },
   ): void {
     if (adapter.title)
-      this.#enqueue({ session }, prefix(text, 2000), sent, adapter.title.bind(adapter), adapter.id);
+      this.#enqueue(
+        { session, custom: !!adapter.custom },
+        prefix(text, 2000),
+        sent,
+        adapter.title.bind(adapter),
+        adapter.id,
+      );
   }
 
   suggest(
@@ -355,14 +361,14 @@ export class TitleQueue {
     span.set({ "whaleshark.outcome": "done" });
     if ("complete" in result) return result.complete({ answer });
     if ("resolve" in result) return result.resolve(answer);
-    this.applyGenerated(result.session, job.text, answer);
+    this.applyGenerated(result.session, job.text, answer, result.custom);
   }
 
-  applyGenerated(session: string, text: string, answer: string): void {
+  applyGenerated(session: string, text: string, answer: string, custom = false): void {
     const { log, apply } = this.#options;
-    const title = agentTitle(answer);
+    const title = agentTitle(answer, custom);
     if (title === "") log(`The agent gave an empty title for session ${session}`);
-    else if (!sharesScripts(title, text))
+    else if (!custom && !sharesScripts(title, text))
       log(`The agent gave a title in another script for session ${session}`);
     else apply(session, title);
   }

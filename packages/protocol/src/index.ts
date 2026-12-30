@@ -93,6 +93,7 @@ export * from "./server-settings.ts";
 export * from "./settings-sync-examples.ts";
 export * from "./settings.ts";
 export * from "./title-api.ts";
+export * from "./title-instructions.ts";
 export * from "./trace.ts";
 export * from "./terminals.ts";
 export * from "./timeline.ts";

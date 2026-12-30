@@ -1,4 +1,4 @@
-import type { Message, OfferedMode, ProjectTrust } from "@whaleshark/protocol";
+import type { Entity, Message, OfferedMode, ProjectTrust } from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
 import type { AgentAdapter } from "./adapter.ts";
 import { Directory } from "./directory.ts";
@@ -133,6 +133,56 @@ describe("agents.list", () => {
 describe("settings.update", () => {
   const settingsData = (directory: Directory) => directory.get("settings", "machine")?.data;
 
+  test("title instructions reach subscribers and unrelated updates leave both choices intact", async () => {
+    const { call, directory, logs } = connected();
+    const published: Entity[] = [];
+    directory.subscribe(undefined, ({ entities }) => published.push(...entities));
+    const computer = "Use uppercase.";
+    const folder = "🌊".repeat(500);
+    const project = { project: projectId };
+    const edit = (titleInstructions: string) =>
+      call("projects.setChoices", { ...project, titleInstructions });
+    expect(await call("settings.update", { titleInstructions: computer })).toMatchObject({
+      result: {},
+    });
+    expect(await edit(folder)).toMatchObject({ result: {} });
+    expect(published).toContainEqual(
+      expect.objectContaining({
+        kind: "project",
+        id: projectId,
+        data: expect.objectContaining({ titleInstructions: folder }),
+      }),
+    );
+    expect(published).toContainEqual(
+      expect.objectContaining({
+        kind: "settings",
+        data: expect.objectContaining({ titleInstructions: computer }),
+      }),
+    );
+    const before = published.length;
+    for (const invalid of [folder + "!", "private draft\r"]) {
+      const reply = await edit(invalid);
+      expect(reply).toMatchObject({ error: { code: "invalid_params" } });
+      expect(JSON.stringify(reply)).not.toContain(invalid.slice(0, 8));
+    }
+    expect(published).toHaveLength(before);
+    await call("settings.update", { keepAwake: false });
+    await call("projects.setChoices", { ...project, startMode: "ask" });
+    expect(settingsData(directory)).toMatchObject({
+      titleInstructions: computer,
+      keepAwake: false,
+    });
+    expect(directory.get("project", projectId)?.data).toMatchObject({
+      titleInstructions: folder,
+      startMode: "ask",
+    });
+    expect(await edit(" \t\n")).toMatchObject({ result: {} });
+    expect(published.at(-1)).toMatchObject({ kind: "project", id: projectId });
+    expect(published.at(-1)?.data).not.toHaveProperty("titleInstructions");
+    for (const text of [computer, folder, "private draft"])
+      expect(logs.join("\n")).not.toContain(text);
+  });
+
   test("it changes the settings entity, with one directory change, and logs each setting", async () => {
     const { call, directory, logs } = connected();
     expect(settingsData(directory)).toEqual({
@@ -140,6 +190,7 @@ describe("settings.update", () => {
       defaultProjectTrust: "ask",
       newSessionAgent: null,
       titleWriter: null,
+      titleInstructions: "",
       worktreeFolder: null,
       projectsFolder: null,
       branchPrefix: "whaleshark/",
@@ -182,6 +233,7 @@ describe("settings.update", () => {
       defaultProjectTrust: "ask",
       newSessionAgent: null,
       titleWriter: null,
+      titleInstructions: "",
       worktreeFolder: null,
       projectsFolder: null,
       branchPrefix: "whaleshark/",

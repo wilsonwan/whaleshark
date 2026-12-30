@@ -39,6 +39,7 @@ test("only settings of projects that no computer has, unchanged for a month, are
     setting(nameOf("github.com/acme/fresh"), "Fresh", 2),
     setting(nameOf("github.com/acme/removed"), null, 90),
     setting(serverSettingName("projectsApart", folderKey("notes")), true, 90),
+    setting(serverSettingName("projectTitleText", "github.com/acme/gone"), "Use German.", 90),
     setting(
       serverSettingName("projectGitText", "github.com/acme/gone"),
       { style: "custom", rules: "TEA:" },
@@ -49,6 +50,7 @@ test("only settings of projects that no computer has, unchanged for a month, are
   expect(unusedProjectSettings(settings, new Set(["github.com/acme/here"]), now)).toEqual([
     nameOf("github.com/acme/gone"),
     serverSettingName("projectsApart", folderKey("notes")),
+    serverSettingName("projectTitleText", "github.com/acme/gone"),
     serverSettingName("projectGitText", "github.com/acme/gone"),
   ]);
 });

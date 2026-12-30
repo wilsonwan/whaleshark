@@ -7,6 +7,7 @@ import {
   folderPinsFeature,
   gitTextRulesFeature,
   projectChoicesFeature,
+  sessionTitleInstructionsFeature,
   sharedProjectsFeature,
 } from "@whaleshark/protocol";
 import { failed, type Project, ready, type Session } from "../sessions";
@@ -29,6 +30,7 @@ import {
   result,
 } from "../test/server";
 import { readSavedSetting } from "../saved-settings";
+import { chooseScope } from "../settings";
 import { openSettings } from "../shell";
 import { deferred } from "../test/agents";
 import { hour, project, session } from "../test/sessions";
@@ -85,6 +87,7 @@ describe("a page for a project", () => {
     expect(screen.queryByRole("button", { name: "Archive folder" })).toBeNull();
     expect(screen.getByRole("button", { name: "New session here" })).toBeTruthy();
     expect(screen.queryByText("Start Git here")).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Title instructions" })).toBeNull();
   });
   test("start Git in the project and replace the action with the first commit hint", async () => {
     const source = createMockSource({
@@ -206,6 +209,83 @@ describe("a page for a project", () => {
     expect(page.getByRole("combobox", { name: "Permissions" }).textContent).toContain(
       "Full access",
     );
+  });
+});
+
+describe("session titles in a folder", () => {
+  const field = () =>
+    screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Title instructions" });
+
+  test("Folder settings opens the current folder’s editor and saves back to its page", async () => {
+    const { user, menu, saved } = await start({ own: { titleInstructions: "Use German." } });
+    await menu("Folder settings");
+    const folders = within(await screen.findByRole("group", { name: "Folders" }));
+    const editor = folders.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Title instructions",
+    });
+    expect(editor.value).toBe("Use German.");
+    await user.clear(editor);
+    await user.tab();
+    await waitFor(() => expect(saved().titleInstructions).toBeUndefined());
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("group", { name: "Folders" })).toBeNull();
+    expect(field().value).toBe("");
+  });
+
+  test("even outside Git, blank follows the computer and blur saves only the folder override", async () => {
+    const source = createMockSource({
+      projects: [project("p1")],
+      sessions: [],
+      bases: { p1: null },
+    });
+    await source.updateSettings({ titleInstructions: "Use uppercase." });
+    const save = vi.spyOn(source, "setProjectChoices");
+    const { user } = renderApp({ source });
+    act(() => showView({ kind: "project", id: "p1" }));
+    expect(field().rows).toBe(4);
+    expect(field().value).toBe("");
+    expect(field().placeholder).toContain("German");
+    expect(screen.getByText(/Leave blank to follow the computer/)).toBeTruthy();
+    await user.type(field(), "Use German.{Enter}Keep punctuation.");
+    expect(save).not.toHaveBeenCalled();
+    await user.tab();
+    const titleInstructions = "Use German.\nKeep punctuation.";
+    expect(save).toHaveBeenCalledExactlyOnceWith("p1", { titleInstructions });
+    await waitFor(() =>
+      expect(source.getState()!.projects[0]!.titleInstructions).toBe(titleInstructions),
+    );
+    await user.clear(field());
+    await user.paste(" \n\t");
+    await user.tab();
+    expect(save).toHaveBeenLastCalledWith("p1", { titleInstructions: "" });
+    await waitFor(() => expect(field().value).toBe(""));
+    expect(source.getState()!.settings?.titleInstructions).toBe("Use uppercase.");
+    await act(
+      async () => void source.setProjectChoices("p1", { titleInstructions: "From another app." }),
+    );
+    expect(field().value).toBe("From another app.");
+  });
+
+  test("a complete rejected draft and its error stay out of the next folder", async () => {
+    const { source, user, page, saved } = await start({ own: { titleInstructions: "Original" } });
+    const save = vi.spyOn(source, "setProjectChoices");
+    const long = "é".repeat(1001);
+    await user.clear(field());
+    await user.paste(long);
+    await user.tab();
+    expect((await page.findByRole("alert")).textContent).toContain("2,000 UTF-8 bytes");
+    expect(field().value).toBe(long);
+    expect(save).not.toHaveBeenCalled();
+    save.mockResolvedValueOnce(failed("Cannot save the folder."));
+    await user.clear(field());
+    await user.paste("Use uppercase.");
+    await user.tab();
+    expect((await page.findByRole("alert")).textContent).toContain("Cannot save the folder.");
+    expect(field().value).toBe("Use uppercase.");
+    expect(saved().titleInstructions).toBe("Original");
+    act(() => showView({ kind: "project", id: "p2" }));
+    expect(field().value).toBe("");
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
 
@@ -564,6 +644,124 @@ describe("on several computers", () => {
   });
 
   const offered = [sharedProjectsFeature, projectChoicesFeature, gitTextRulesFeature];
+
+  async function openTitleSettings(officeSupports: boolean, scope: string | null = null) {
+    const features = [...offered, sessionTitleInstructionsFeature];
+    const { user, office, laptop, page } = await open(
+      features,
+      officeSupports ? features : offered,
+    );
+    expect(page.getByRole("textbox", { name: "Title instructions" })).toBeTruthy();
+    if (scope !== null) act(() => chooseScope(scope));
+    await user.click(screen.getByRole("button", { name: "Actions for atlas" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Folder settings" }));
+    const folders = within(await screen.findByRole("group", { name: "Folders" }));
+    return { user, office, laptop, folders };
+  }
+
+  test.each([true, false])(
+    "Folder settings has one shared editor when office supports title instructions: %s",
+    async (supported) => {
+      const { user, office, laptop, folders } = await openTitleSettings(supported);
+      await user.type(folders.getByRole("textbox", { name: "Title instructions" }), "Use German.");
+      await user.tab();
+      await waitFor(() => {
+        expect(asked(office, "projects.setChoices")).toEqual(
+          supported ? [{ project: "a", titleInstructions: "Use German." }] : [],
+        );
+        expect(asked(laptop, "projects.setChoices")).toEqual([
+          { project: "b", titleInstructions: "Use German." },
+        ]);
+      });
+    },
+  );
+
+  test("a joined folder keeps a refusal that arrives after its editor is collapsed", async () => {
+    const { user, office, laptop, folders } = await openTitleSettings(true);
+    const toggle = () => user.click(folders.getByRole("button", { name: /^atlas/ }));
+    const field = () =>
+      folders.getByRole<HTMLTextAreaElement>("textbox", { name: "Title instructions" });
+    await user.type(field(), "Use German.");
+    await toggle();
+    expect(folders.queryByRole("textbox", { name: "Title instructions" })).toBeNull();
+    await act(async () => {
+      office.replyTo("projects.setChoices", result({}));
+      laptop.replyTo("projects.setChoices", {
+        outcome: "error",
+        code: "not_allowed",
+        message: "Disk full.",
+      });
+    });
+    await toggle();
+    expect(field().value).toBe("Use German.");
+    expect(folders.getByRole("alert").textContent).toContain("laptop did not change: Disk full.");
+    await user.click(field());
+    await user.tab();
+    expect(asked(laptop, "projects.setChoices")).toEqual([
+      { project: "b", titleInstructions: "Use German." },
+    ]);
+    await act(async () => {
+      office.replyTo("projects.setChoices", result({}));
+      laptop.replyTo("projects.setChoices", result({}));
+    });
+    expect(folders.queryByRole("alert")).toBeNull();
+  });
+
+  test.each([
+    { scope: "local", both: false },
+    { scope: forgeId, both: false },
+    { scope: forgeId, both: true },
+  ])(
+    "Folder settings reveals the supporting laptop for scope $scope (both supported: $both)",
+    async ({ scope, both }) => {
+      const { user, office, laptop, folders } = await openTitleSettings(both, scope);
+      expect(screen.getByRole("combobox", { name: "Applies to" }).textContent).toContain("laptop");
+      await user.type(folders.getByRole("textbox", { name: "Title instructions" }), "Use German.");
+      await user.tab();
+      expect(asked(office, "projects.setChoices")).toEqual([]);
+      expect(asked(laptop, "projects.setChoices")).toEqual([
+        { project: "b", titleInstructions: "Use German." },
+      ]);
+    },
+  );
+
+  test("only the computer offering title instructions gets a folder override", async () => {
+    const { user, office, laptop, page } = await open(
+      [...offered, sessionTitleInstructionsFeature],
+      offered,
+    );
+    const field = page.getByRole<HTMLTextAreaElement>("textbox", { name: "Title instructions" });
+    await user.type(field, "Use German.");
+    await user.tab();
+    expect(asked(office, "projects.setChoices")).toEqual([]);
+    await waitFor(() =>
+      expect(asked(laptop, "projects.setChoices")).toEqual([
+        { project: "b", titleInstructions: "Use German." },
+      ]),
+    );
+    await act(async () =>
+      laptop.replyTo("projects.setChoices", { outcome: "failure", reason: "connection_lost" }),
+    );
+    expect((await page.findByRole("alert")).textContent).toContain("laptop did not change");
+    expect(field.value).toBe("Use German.");
+  });
+
+  test("a title draft for a joined folder does not move to another set of computers", async () => {
+    const features = [...offered, sessionTitleInstructionsFeature];
+    const { user, office, laptop, page, stopOffice } = await open(features, features, {
+      titleInstructions: "Saved",
+    });
+    const field = () =>
+      page.getByRole<HTMLTextAreaElement>("textbox", { name: "Title instructions" });
+    await user.type(field(), " draft");
+    expect(field().value).toBe("Saved draft");
+    await stopOffice();
+    expect(field().value).toBe("Saved");
+    await user.clear(field());
+    await user.tab();
+    expect(asked(office, "projects.setChoices")).toEqual([]);
+    expect(asked(laptop, "projects.setChoices")).toEqual([{ project: "b", titleInstructions: "" }]);
+  });
 
   test("a style goes to each computer that offers it, and one that refuses is named", async () => {
     const { user, office, laptop, page } = await open(offered, offered);

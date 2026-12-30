@@ -9,6 +9,7 @@ import io.github.wilsonwan.whaleshark.protocol.GIT_TEXT_RULES
 import io.github.wilsonwan.whaleshark.protocol.LETTER_ICON
 import io.github.wilsonwan.whaleshark.protocol.MAX_FOLDER_COMMANDS
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_CHOICES
+import io.github.wilsonwan.whaleshark.protocol.SESSION_TITLE_INSTRUCTIONS
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import java.io.ByteArrayOutputStream
 import java.util.Base64
@@ -445,6 +446,107 @@ class ProjectPageTest : ComputersFixture() {
     private fun gitText(style: String, rules: String) = buildJsonObject {
         put("style", style)
         put("rules", rules)
+    }
+
+    @Test
+    fun titleInstructionsOverrideAndReturnToTheComputerEvenWithoutGit() = runTest {
+        val laptop =
+            shown(
+                    "laptop" to
+                        listOf(
+                            atlas("a"),
+                            FakeMachine.settings(
+                                "titleInstructions" to JsonPrimitive("Use uppercase.")
+                            ),
+                        )
+                ) {
+                    features += SESSION_TITLE_INSTRUCTIONS
+                    failNext("worktrees.bases", "not_a_repository", "No Git")
+                }
+                .getValue("laptop")
+        val text = "Use German.\nNo full stop."
+        scrollTo("project-title-instructions").performTextInput(text)
+        settle()
+        compose
+            .onNodeWithText("Leave blank to follow the computer", substring = true)
+            .assertExists()
+        assertTrue(laptop.chosen().isEmpty())
+        open("project-title-instructions-save")
+        assertEquals(
+            buildJsonObject {
+                put("project", "a")
+                put("titleInstructions", text)
+            },
+            laptop.chosen().single(),
+        )
+        tag("project-title-instructions-save").assertDoesNotExist()
+        scrollTo("project-title-instructions").performTextReplacement("")
+        settle()
+        open("project-title-instructions-save")
+        assertEquals(JsonPrimitive(""), laptop.chosen().last()["titleInstructions"])
+        assertTrue(laptop.params("settings.update").isEmpty())
+    }
+
+    @Test
+    fun refusedTitleInstructionsStayVisibleOnlyInTheEditedFolder() = runTest {
+        val laptop =
+            shown(
+                    "laptop" to
+                        listOf(
+                            atlas("a"),
+                            FakeMachine.project("b", "Beta", "/code/b"),
+                            FakeMachine.settings(),
+                        )
+                ) {
+                    features += SESSION_TITLE_INSTRUCTIONS
+                }
+                .getValue("laptop")
+        val long = "é".repeat(1001)
+        scrollTo("project-title-instructions").performTextReplacement(long)
+        settle()
+        scrollTo("project-title-instructions-save").assertIsNotEnabled()
+        scrollTo("project-title-instructions").assert(hasText(long))
+        compose.onNodeWithText("2,000 UTF-8 bytes", substring = true).assertExists()
+        assertTrue(laptop.chosen().isEmpty())
+        laptop.failNext("projects.setChoices", "failed", "Folder update refused.")
+        scrollTo("project-title-instructions").performTextReplacement("My instructions.")
+        settle()
+        open("project-title-instructions-save")
+        tag("project-rows").performScrollToNode(hasText("Folder update refused."))
+        scrollTo("project-title-instructions").assert(hasText("My instructions."))
+        press("back")
+        press("project-row-b")
+        scrollTo("project-title-instructions").assert(hasText(""))
+        tag("project-title-instructions-save").assertDoesNotExist()
+        assertEquals(1, laptop.chosen().size)
+    }
+
+    @Test
+    fun clearingAJoinedFoldersTitleInstructionsCanBeRetried() = runTest {
+        fun folder(id: String) =
+            listOf(atlas(id) { put("titleInstructions", "Use German.") }, FakeMachine.settings())
+        val all =
+            shown("laptop" to folder("a"), "office" to folder("b")) {
+                features += SESSION_TITLE_INSTRUCTIONS
+            }
+        val office = all.getValue("office")
+        office.failNext("projects.setChoices", "failed", "Busy.")
+        scrollTo("project-title-instructions").performTextReplacement("")
+        settle()
+        open("project-title-instructions-save")
+        open("project-title-instructions-save")
+        assertEquals(
+            listOf(JsonPrimitive(""), JsonPrimitive("")),
+            office.chosen().map { it["titleInstructions"] },
+        )
+        tag("project-title-instructions-save").assertDoesNotExist()
+    }
+
+    @Test
+    fun titleInstructionsAreHiddenForAnOlderFolder() = runTest {
+        shown("laptop" to listOf(atlas("a"), FakeMachine.settings()))
+        scrollTo("project-trust").assertExists()
+        tag("project-title-instructions").assertDoesNotExist()
     }
 
     @Test

@@ -21,6 +21,7 @@ import { SettingRow, SwitchSetting } from "./SettingRows";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 import { SnoozeChoicesSetting } from "./SnoozeChoices";
 import { TitleWriterSetting } from "./TitleWriter";
+import { TitleInstructionsSetting } from "./TitleInstructions";
 
 export const updatesByItself = "When this app has a newer server and nothing runs on the computer";
 
@@ -129,6 +130,7 @@ export function SessionsPage() {
       </SettingsGroup>
       <SettingsGroup title="Titles and branch names">
         <TitleWriterSetting />
+        <TitleInstructionsSetting />
       </SettingsGroup>
       <SettingsGroup title="Updates">
         <SwitchSetting

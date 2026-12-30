@@ -515,6 +515,7 @@ class DirectoryTest {
                         """{"defaultPermissionMode":"auto","defaultProjectTrust":"trusted",
                         "newSessionAgent":{"agent":"codex","model":"m","thinkingLevel":null,"fast":true},
                         "worktreeFolder":null,"branchPrefix":"","branchNaming":"semantic",
+                        "titleInstructions":"Use uppercase.\n\tShort titles.",
                         "branchInstructions":"Say why","gitTextStyle":"custom",
                         "gitTextRules":"Start with TEA:\n\tIn English.","pullRequestTemplate":true,
                         "dropAgentCredit":false,"continueAfterLimit":true,
@@ -525,7 +526,7 @@ class DirectoryTest {
                         "usageSources":{"codex":true,"pi":false},
                         "agentDetails":{"codex":{"name":"Night shift","colour":"#7757dc","later":1},
                         "pi":{"removed":true,"colour":"teal"},"grok":{"later":1},"Bad id":{"removed":true}},
-                        "onlyHere":["branchPrefix","later"],"later":1}""",
+                        "onlyHere":["branchPrefix","titleInstructions","later"],"later":1}""",
                     )
                 )
                 .getOrThrow()
@@ -539,6 +540,7 @@ class DirectoryTest {
                 newSessionAgent = NewSessionAgent("codex", "m", null, true),
                 branchPrefix = "",
                 branchNaming = BranchNaming.SEMANTIC,
+                titleInstructions = "Use uppercase.\n\tShort titles.",
                 branchInstructions = "Say why",
                 gitTextStyle = GitTextStyle.CUSTOM,
                 gitTextRules = "Start with TEA:\n\tIn English.",
@@ -553,7 +555,7 @@ class DirectoryTest {
                 worktreeIdleDays = 14,
                 updateByItself = false,
                 updateAgents = true,
-                onlyHere = setOf(FollowedSetting.BRANCH_PREFIX),
+                onlyHere = setOf(FollowedSetting.BRANCH_PREFIX, FollowedSetting.TITLE_INSTRUCTIONS),
                 usageSources = mapOf("codex" to true, "pi" to false),
                 agentDetails =
                     mapOf(

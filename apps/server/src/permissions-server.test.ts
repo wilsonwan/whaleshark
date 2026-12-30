@@ -89,6 +89,7 @@ const defaultSettings = {
   defaultProjectTrust: "ask",
   newSessionAgent: null,
   titleWriter: null,
+  titleInstructions: "",
   worktreeFolder: null,
   projectsFolder: null,
   branchPrefix: "whaleshark/",

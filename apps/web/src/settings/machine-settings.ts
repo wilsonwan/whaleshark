@@ -79,6 +79,13 @@ export const titleWriter: Setting<TitleWriter | null> = {
   same: sameAgentModelAndLevel,
 };
 
+export const titleInstructions: Setting<string> = {
+  id: "titleInstructions",
+  read: (settings) => settings.titleInstructions,
+  change: (value) => ({ titleInstructions: value }),
+  show: (value) => value || "No instructions",
+};
+
 export const newSessionAgent: Setting<NewSessionAgent | null> = {
   id: "newSessionAgent",
   read: (settings) => settings.newSessionAgent,

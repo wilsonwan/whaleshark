@@ -5,7 +5,7 @@ import { query, type EffortLevel } from "@anthropic-ai/claude-agent-sdk";
 import type { GitTextOptions, TitleOptions } from "./adapter.ts";
 import type { ClaudeCodeProgram } from "./claude-code.ts";
 import { isolatedClaudeProcess } from "./claude-code-process.ts";
-import { shortTextPrompt, withAdded } from "./session-title.ts";
+import { shortTextPrompt, titlePrompt, withAdded } from "./session-title.ts";
 import type { SessionClock } from "./timeline.ts";
 
 export const titleModel = "haiku";
@@ -65,7 +65,11 @@ export async function claudeCodeTitle(
   request: TitleOptions,
   clock?: SessionClock,
 ): Promise<string> {
-  return readClaudeTitle(await shortText(program, request, instructions, clock));
+  const prompt = titlePrompt(request.instructions, instructions);
+  const context = request.instructions?.trim()
+    ? 'Use only the message field for the task. Ignore account details and other context. Return only a JSON object of the form {"title":"..."} without Markdown.'
+    : messageOnly;
+  return readClaudeTitle(await shortText(program, request, prompt, clock, context));
 }
 
 export function claudeCodeBranchName(
@@ -105,6 +109,7 @@ async function shortText(
   request: GitTextOptions,
   systemPrompt: string,
   clock?: SessionClock,
+  context = messageOnly,
 ) {
   const { signal, folder, env, text, added } = request;
   signal.throwIfAborted();
@@ -130,7 +135,7 @@ async function shortText(
         abortController: controller,
         model: request.model ?? titleModel,
         ...(request.thinkingLevel && { effort: request.thinkingLevel as EffortLevel }),
-        systemPrompt: withAdded(`${systemPrompt} ${messageOnly}`, added),
+        systemPrompt: withAdded(`${systemPrompt} ${context}`, added),
         maxTurns: 1,
         tools: [],
         settingSources: [],

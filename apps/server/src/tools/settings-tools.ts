@@ -139,6 +139,7 @@ const values = z
   })
   .omit({
     titleApi: true,
+    titleInstructions: true,
     projectsFolder: true,
     updateByItself: true,
     updateAgents: true,

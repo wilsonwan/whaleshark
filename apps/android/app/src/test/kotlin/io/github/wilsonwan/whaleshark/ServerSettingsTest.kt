@@ -8,8 +8,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ServerSettingsTest {
-    @Test
-    fun overlappingSavesStayBusyUntilTheLastEnds() = runTest {
+    private suspend fun TestScope.connected(): Pair<FakeMachine, MachineSessions> {
         val fake =
             FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.settings()))
         val machine =
@@ -23,6 +22,28 @@ class ServerSettingsTest {
             )
         fake.connect()
         testScheduler.runCurrent()
+        return fake to machine
+    }
+
+    @Test
+    fun anOlderConnectionGetsNeitherTitleFieldEvenIfAnEditorWasAlreadyOpen() = runTest {
+        val (fake, machine) = connected()
+        var refused: String? = null
+        machine.serverSettings.save(SettingsChange(titleInstructions = "Use German."))
+        machine.projects.setTitleInstructions("p", "Use uppercase.") { refused = it }
+        testScheduler.runCurrent()
+        assertEquals("Update the server to set instructions for session titles.", refused)
+        assertEquals(refused, machine.serverSettings.failure)
+        assertTrue(fake.params("settings.update").isEmpty())
+        assertTrue(fake.params("projects.setChoices").isEmpty())
+        machine.serverSettings.save(SettingsChange(keepAwake = false))
+        testScheduler.runCurrent()
+        assertEquals(setOf("keepAwake"), fake.params("settings.update").single().keys)
+    }
+
+    @Test
+    fun overlappingSavesStayBusyUntilTheLastEnds() = runTest {
+        val (fake, machine) = connected()
         val first = fake.hold("settings.update")
         val second = fake.hold("settings.update")
         val writer = machine.serverSettings

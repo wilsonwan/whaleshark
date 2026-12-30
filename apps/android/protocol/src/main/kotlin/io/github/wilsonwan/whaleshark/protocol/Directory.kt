@@ -65,6 +65,7 @@ sealed interface EntityData {
         val icon: String? = null,
         val commands: List<FolderCommand>? = null,
         val gitText: ProjectGitText? = null,
+        val titleInstructions: String? = null,
         val archived: Boolean = false,
         val folderMissing: Boolean? = null,
     ) : EntityData {
@@ -222,6 +223,7 @@ sealed interface EntityData {
         val usageSources: Map<String, Boolean>? = null,
         /** What the person chose for agents by their ids. Null for an older server. */
         val agentDetails: Map<String, AgentDetail>? = null,
+        val titleInstructions: String? = null,
     ) : EntityData {
         override val kind: String
             get() = "settings"
@@ -482,6 +484,7 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                             readBounded(value, path, ProtocolLimits.MAX_MACHINE_NAME_LENGTH)
                         },
                     titleWriter = data.optional("titleWriter", ::readTitleWriter),
+                    titleInstructions = data.optional("titleInstructions", ::readTitleInstructions),
                     titleApi = data.nullable("titleApi", ::readTitleApi),
                     titleKeySet = data.optional("titleKeySet", ::readBoolean),
                     knowsNewSessionAgent = "newSessionAgent" in data.json,
@@ -589,6 +592,7 @@ internal fun readProject(data: Fields) =
                 }
             },
         gitText = data.optional("gitText", ::readProjectGitText),
+        titleInstructions = data.optional("titleInstructions", ::readTitleInstructions),
         startAgent = data.optional("startAgent", ::readNewSessionAgent),
         startMode =
             data.optional("startMode") { value, path ->

@@ -24,6 +24,7 @@ private val projectLists =
         "projectAgents",
         "projectIcons",
         "projectGitText",
+        "projectTitleText",
     )
 private val removalKeptMs = DAYS.toMillis(180)
 private val unusedKeptMs = DAYS.toMillis(30)

@@ -1,4 +1,8 @@
-import { savedSettingsFeature, sessionServersFeature } from "@whaleshark/protocol";
+import {
+  savedSettingsFeature,
+  sessionServersFeature,
+  sessionTitleInstructionsFeature,
+} from "@whaleshark/protocol";
 import { useSyncExternalStore } from "react";
 import { localMachine } from "../desktop/server";
 import { inSentence, useMachineName } from "../machines/name";
@@ -133,4 +137,10 @@ export function useServerDiscovery() {
         settings?.allowPortForwardStreams !== undefined,
     ),
   };
+}
+
+export function useTitleInstructionsAvailable() {
+  return useTargets(false).some(({ connection }) =>
+    hasFeature(connection, sessionTitleInstructionsFeature),
+  );
 }

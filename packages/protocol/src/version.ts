@@ -1,4 +1,5 @@
 import { gitTextRulesFeature } from "./git-text.ts";
+import { sessionTitleInstructionsFeature } from "./title-instructions.ts";
 import { hubDevicesFeature } from "./hub-devices.ts";
 import { phoneSignOutFeature } from "./phones.ts";
 import { moveSettingsFeature, moveHistoryFeature, sessionMoveFeature } from "./session-move.ts";
@@ -353,6 +354,7 @@ export const supportedFeatures: readonly string[] = [
   usageChoiceFeature,
   scheduleDeliveryFeature,
   gitTextRulesFeature,
+  sessionTitleInstructionsFeature,
   browserOpenFeature,
 ];
 
@@ -569,6 +571,8 @@ export const androidAppName = "whaleshark-android";
  * `git-text-rules`: commits and pull requests are written as the person says, with the settings
  * `gitTextStyle`, `gitTextRules`, `pullRequestTemplate` and `dropAgentCredit`, and with `gitText` in
  * `projects.setChoices` for one project.
+ * `session-title-instructions`: `titleInstructions` in `settings.update` and `projects.setChoices`
+ * guides automatic and requested session titles. A nonblank folder value replaces the computer's.
  * `browserPreview`: the desktop can share a page at a chosen size and colour scheme.
  * `browserFilm`: with `browserActions` also in use, it may ask the client to film the browser that is
  * shared for use, with the client method `browser.film`.
@@ -766,6 +770,7 @@ export const serverFeatures: readonly string[] = [
   usageChoiceFeature,
   scheduleDeliveryFeature,
   gitTextRulesFeature,
+  sessionTitleInstructionsFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

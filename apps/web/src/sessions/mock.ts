@@ -334,6 +334,7 @@ export const sampleSettings: MachineSettings = {
   defaultProjectTrust: "ask",
   newSessionAgent: null,
   titleWriter: null,
+  titleInstructions: "",
   titleApi: null,
   worktreeFolder: null,
   branchPrefix: "whaleshark/",
@@ -1991,6 +1992,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     }
     const error = machineSettingsError(change);
     if (error) return Promise.resolve(failed(error, "invalid_params"));
+    if ("titleInstructions" in change && !change.titleInstructions.trim())
+      change.titleInstructions = "";
     if (
       "titleApi" in change &&
       (!change.titleApi ||
@@ -2442,7 +2445,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       };
     },
     listProjectIcons: (id) => Promise.resolve(ok(options.iconChoices?.[id] ?? [])),
-    setProjectChoices(id, { startAgent, startMode, icon, commands, gitText }) {
+    setProjectChoices(id, { startAgent, startMode, icon, commands, gitText, titleInstructions }) {
       const project = state.projects.find((candidate) => candidate.id === id);
       if (!project)
         return Promise.resolve(
@@ -2456,6 +2459,12 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
           ...(page && { page }),
         }));
       if (gitText) next.gitText = gitText;
+      if (titleInstructions !== undefined) {
+        const error = machineSettingsError({ titleInstructions });
+        if (error) return Promise.resolve(failed(error, "invalid_params"));
+        if (titleInstructions.trim()) next.titleInstructions = titleInstructions;
+        else delete next.titleInstructions;
+      }
       if (startAgent) next.startAgent = startAgent;
       else if (startAgent === null) delete next.startAgent;
       if (startMode) next.startMode = startMode;

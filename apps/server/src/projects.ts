@@ -16,6 +16,7 @@ import {
   copyIgnoredSchema,
   type ProjectGitText,
   projectGitTextSchema,
+  titleInstructionsSchema,
   defaultCopyIgnored,
   errorCode,
   maxAgentVariables,
@@ -86,6 +87,7 @@ export interface ProjectChoices {
   startMode?: PermissionMode;
   icon?: string;
   gitText?: ProjectGitText;
+  titleInstructions?: string;
 }
 
 export type StoredProject = Pick<Project, "id" | "name" | "path"> & {
@@ -122,7 +124,8 @@ export class Projects {
         `SELECT id, name, path, trust, env, start_agent, start_mode, icon,
           (SELECT value FROM settings WHERE name = 'folder-archived:' || projects.id) AS archived,
           (SELECT value FROM settings WHERE name = 'folder-commands:' || projects.id) AS commands,
-          (SELECT value FROM settings WHERE name = 'git-text:' || projects.id) AS git_text
+          (SELECT value FROM settings WHERE name = 'git-text:' || projects.id) AS git_text,
+          (SELECT value FROM settings WHERE name = 'title-instructions:' || projects.id) AS title_instructions
           FROM projects WHERE removed_at IS NULL ORDER BY rowid`,
       )
       .all();
@@ -436,6 +439,8 @@ export class Projects {
     this.#transaction((db) => {
       if (commands !== undefined) keepValue(db, "folder-commands:" + id, choices.commands);
       if (sent.gitText !== undefined) keepValue(db, "git-text:" + id, choices.gitText);
+      if (sent.titleInstructions !== undefined)
+        keepValue(db, "title-instructions:" + id, choices.titleInstructions ?? "");
       db.prepare("UPDATE projects SET start_agent = ?, start_mode = ?, icon = ? WHERE id = ?").run(
         choices.startAgent ? JSON.stringify(choices.startAgent) : null,
         choices.startMode ?? null,
@@ -555,8 +560,8 @@ function projectData({
 }
 
 /** A row of the settings with this name, or none for a value that is not there. */
-function keepValue(db: DatabaseSync, name: string, value: object | true | undefined) {
-  if (value)
+function keepValue(db: DatabaseSync, name: string, value: object | string | true | undefined) {
+  if (value !== undefined)
     db.prepare("INSERT OR REPLACE INTO settings(name, value) VALUES (?, ?)").run(
       name,
       JSON.stringify(value),
@@ -572,6 +577,7 @@ function withoutNull({
   startMode,
   icon,
   gitText,
+  titleInstructions,
 }: {
   [Name in keyof ProjectChoices]?: ProjectChoices[Name] | null | undefined;
 }): ProjectChoices {
@@ -581,6 +587,7 @@ function withoutNull({
     ...(startMode && { startMode }),
     ...(typeof icon === "string" && { icon }),
     ...(gitText && !isNoGitText(gitText) && { gitText }),
+    ...(titleInstructions?.trim() && { titleInstructions }),
   };
 }
 
@@ -619,6 +626,7 @@ function storedChoices(row: Record<string, unknown>): ProjectChoices {
     startMode: permissionModeSchema.safeParse(row.start_mode).data,
     icon: projectIconSchema.safeParse(row.icon).data,
     gitText: projectGitTextSchema.safeParse(parseJson(row.git_text)).data,
+    titleInstructions: titleInstructionsSchema.safeParse(parseJson(row.title_instructions)).data,
   });
 }
 

@@ -409,6 +409,8 @@ export interface SessionsOptions {
   /** The name of a thread, by the id that an agent of the session gives for its project. */
   threadTitle?: (session: string, thread: string) => string | undefined;
   titleWriter?: () => TitleWriter | null | undefined;
+  titleInstructions?: (project: string) => string | undefined;
+  containsToken?: (text: string) => boolean;
   writerChecks?: Pick<AgentChecks, "get">;
   /** Whether an agent can start a session now. Rejects for one that is turned off. */
   agentReady?: AgentChecks["get"];
@@ -2057,8 +2059,9 @@ export class Sessions implements ToolSessions {
   }
 
   #writeTitle({ record: { id, agent, project } }: Live, text: string): void {
-    const writer = this.#writers.writer(agent, project, "title");
-    if (writer && writer.safe(text)) return this.#titles.add(id, text, this.#clock.now(), writer);
+    const writer = this.#writers.title(agent, project);
+    if (writer?.instructionsAllowed && writer.safe(text))
+      return this.#titles.add(id, text, this.#clock.now(), writer);
     const choice = this.#options.titleWriter?.();
     if (choice && choice !== "api" && !this.#findAdapter(choice.agent))
       this.#options.log(`The agent could not write the title of session ${id}`);
@@ -2363,12 +2366,18 @@ export class Sessions implements ToolSessions {
     const live = this.#get(session);
     const { agent, project } = live.record;
     this.#expectTitle(live, title);
-    const writer = this.#writers.writer(agent, project, "title");
+    const { renameVersion } = live;
+    const writer = this.#writers.title(agent, project);
     if (
       !writer ||
       (this.#options.titleWriter?.() === "api" && !this.#options.titleApi?.state().canWriteTitles)
     )
       throw new MethodError(errorCode.agentUnavailable, "No title writer is available.");
+    if (!writer.instructionsAllowed)
+      throw new MethodError(
+        errorCode.agentUnavailable,
+        "These instructions cannot go to the title writer.",
+      );
     const messages = { user: [] as string[], agent: [] as string[] };
     for (const { item } of this.#store.recentItems(session)) {
       if (item?.kind !== "user" && item?.kind !== "agent") continue;
@@ -2390,9 +2399,11 @@ export class Sessions implements ToolSessions {
     const answer = await this.#titles.suggest(text, this.#clock.now(), writer.title, writer.id);
     if (answer === undefined)
       throw new MethodError(errorCode.agentUnavailable, "The title writer did not answer.");
-    const next = agentTitle(live.secrets.scrub(answer));
-    if (!next || !sharesScripts(next, text) || !writer.safe(next))
+    const next = agentTitle(live.secrets.scrub(answer), writer.custom);
+    if (!next || (!writer.custom && !sharesScripts(next, text)) || !writer.safe(next))
       throw new MethodError(errorCode.agentUnavailable, "The writer gave no usable name.");
+    if (renameVersion !== live.renameVersion)
+      throw new MethodError(errorCode.sessionBusy, "The session name has changed.");
     this.rename({ session, title: next, expected: title }, "person");
     return { title: next };
   }
@@ -2416,6 +2427,7 @@ export class Sessions implements ToolSessions {
       if (isNew) this.#store.updateSession(next);
       return by === "person" ? this.#options.named?.(session, title) : undefined;
     });
+    live.renameVersion = (live.renameVersion ?? 0) + 1;
     if (isNew) {
       live.record = next;
       this.#put(live);
@@ -8120,7 +8132,10 @@ export class Sessions implements ToolSessions {
       );
       this.#options.attachments.hold(turn, answeredFiles(refusalClosing));
       if (adapter.id === "opencode" && next.reference === undefined && !next.copyOf) {
-        if (this.#options.titleWriter?.())
+        if (
+          this.#options.titleWriter?.() ||
+          this.#options.titleInstructions?.(next.project)?.trim()
+        )
           turn.firstTitle = { title: from.title ?? firstTitle(input.text) };
         else if (from.title !== undefined)
           turn.firstTitle = { title: from.title, message: prefix(input.text, 2000) };

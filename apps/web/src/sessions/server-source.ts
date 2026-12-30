@@ -79,6 +79,7 @@ import {
   usageChoiceFeature,
   deleteSessionWorktreeFeature,
   gitTextRulesFeature,
+  sessionTitleInstructionsFeature,
   settingsEntityId,
   type AppWork,
   messageKeysFeature,
@@ -381,6 +382,7 @@ const gitTextSettings = [
   "dropAgentCredit",
 ] as const;
 const updateForGitText = "Update the server to choose how commits and pull requests are written.";
+const updateForTitleInstructions = "Update the server to set instructions for session titles.";
 
 type SharedFields = {
   [
@@ -395,6 +397,7 @@ type SharedFields = {
       | "icon"
       | "commands"
       | "gitText"
+      | "titleInstructions"
   ]?: Project[Name] | undefined;
 };
 
@@ -409,6 +412,7 @@ const sharing = ({
   commands,
   icon,
   gitText,
+  titleInstructions,
 }: SharedFields): Partial<Project> => ({
   ...(withoutFolder && { withoutFolder }),
   ...(archived && { archived }),
@@ -420,6 +424,7 @@ const sharing = ({
   ...(startMode !== undefined && { startMode }),
   ...(icon !== undefined && { icon }),
   ...(gitText && { gitText }),
+  ...(titleInstructions && { titleInstructions }),
 });
 
 export function createServerSource(
@@ -711,6 +716,7 @@ export function createServerSource(
           defaultProjectTrust,
           newSessionAgent,
           titleWriter,
+          titleInstructions,
           titleApi,
           titleKeySet,
           worktreeFolder,
@@ -754,6 +760,9 @@ export function createServerSource(
           defaultProjectTrust,
           ...(newSessionAgent !== undefined && { newSessionAgent }),
           ...(titleWriter !== undefined && { titleWriter }),
+          ...(announces(sessionTitleInstructionsFeature) && {
+            titleInstructions: titleInstructions ?? "",
+          }),
           ...(titleApi !== undefined && { titleApi }),
           ...(titleKeySet !== undefined && { titleKeySet }),
           ...(worktreeFolder !== undefined && { worktreeFolder }),
@@ -2444,10 +2453,17 @@ export function createServerSource(
     relocateProject: (project, path, confirm) =>
       call("projects.relocate", { project, path, ...(confirm && { confirm }) }, (result) => result),
     holdsSomethingToTrust: (project) => call("projects.toTrust", { project }, ({ holds }) => holds),
-    setProjectChoices: async (project, change) =>
-      change.gitText && !announces(gitTextRulesFeature)
-        ? failed(updateForGitText, errorCode.unsupported)
-        : call("projects.setChoices", { project, ...change }, () => undefined),
+    setProjectChoices: async (project, change) => {
+      if (change.gitText && !announces(gitTextRulesFeature))
+        return failed(updateForGitText, errorCode.unsupported);
+      if (change.titleInstructions !== undefined) {
+        if (!announces(sessionTitleInstructionsFeature))
+          return failed(updateForTitleInstructions, errorCode.unsupported);
+        const error = machineSettingsError({ titleInstructions: change.titleInstructions });
+        if (error) return failed(error, "invalid_params");
+      }
+      return call("projects.setChoices", { project, ...change }, () => undefined);
+    },
     listProjectIcons: (project) =>
       call("projects.icons", { project, types: [...iconTypes] }, ({ icons }) =>
         icons.map(({ path, type, data }) => ({ path, url: `data:${type};base64,${data}` })),
@@ -2542,6 +2558,8 @@ export function createServerSource(
       const { changed, ...values } = change;
       if ("usageSources" in change && !announces(usageChoiceFeature))
         return failed("Update the server to choose what Usage reads.", errorCode.unsupported);
+      if ("titleInstructions" in change && !announces(sessionTitleInstructionsFeature))
+        return failed(updateForTitleInstructions, errorCode.unsupported);
       if (gitTextSettings.some((name) => name in change && settings?.[name] === undefined))
         return failed(updateForGitText, errorCode.unsupported);
       const feature = changed?.quickReplies ? changedQuickRepliesFeature : changedSettingsFeature;

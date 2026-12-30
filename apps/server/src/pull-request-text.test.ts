@@ -1,5 +1,10 @@
 import { expect, test } from "vite-plus/test";
-import { plainProposal, readProposal } from "./pull-request-text.ts";
+import { plainProposal, readProposal, readRuledCommit } from "./pull-request-text.ts";
+
+test("custom Git subjects keep the final period and still remove wrapping quotes", () => {
+  expect(readRuledCommit("“Fix search.”").message).toBe("Fix search.");
+  expect(readProposal("“Fix search.”\nDetails", undefined, true)?.title).toBe("Fix search.");
+});
 
 test("JSON and two-part answers use the title rules and clean Markdown", () => {
   const title = "“Title: Fix\u0000 \u0090 it \ud800.”";

@@ -468,10 +468,11 @@ internal fun NewSessionsPage(
                 }
             }
         }
-        settings.titleWriter
-            ?.takeUnless { all }
-            ?.let { titleWriter ->
-                Group("Titles and branch names")
+        val titleWriter = settings.titleWriter?.takeUnless { all }
+        val titles = targets.supporting(SESSION_TITLE_INSTRUCTIONS)
+        if (titleWriter != null || titles != null) {
+            Group("Titles and branch names")
+            if (titleWriter != null)
                 key(sessions) {
                     TitleWriterRow(
                         sessions,
@@ -483,7 +484,9 @@ internal fun NewSessionsPage(
                         interrupted = "${sessions.name}: $message"
                     }
                 }
-            }
+            if (titles != null)
+                TitleInstructionsSetting(titles, targets.targets - titles.targets.toSet())
+        }
         if (!all)
             settings.keepAwake?.let {
                 Group("Power")
@@ -859,6 +862,8 @@ internal fun TypedSetting(
     lines: Int = 1,
     refused: Boolean = false,
     focus: FocusRequester? = null,
+    placeholder: String? = null,
+    edited: Boolean = typed != saved,
     save: (String) -> Unit,
 ) {
     Column(
@@ -873,12 +878,17 @@ internal fun TypedSetting(
                 .then(if (focus == null) Modifier else Modifier.focusRequester(focus)),
             enabled = enabled,
             label = { Text(title) },
+            placeholder =
+                if (placeholder == null) null
+                else {
+                    { Text(placeholder) }
+                },
             supportingText = { Text(help) },
             isError = refused,
             singleLine = lines == 1,
             minLines = lines,
         )
-        if (typed != saved)
+        if (edited)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Action("Save", "$tag-save", enabled = enabled && !refused, look = Look.FILLED) {
                     save(typed)

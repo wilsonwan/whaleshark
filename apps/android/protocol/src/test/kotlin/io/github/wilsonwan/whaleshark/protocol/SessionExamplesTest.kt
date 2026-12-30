@@ -774,6 +774,8 @@ class SessionExamplesTest {
             "projects.setChoices" ->
                 when (p.keys - "project") {
                     setOf("icon") -> setProjectIcon(p.str("project"), p.str("icon"))
+                    setOf("titleInstructions") ->
+                        setProjectTitleInstructions(p.str("project"), p.str("titleInstructions"))
                     setOf("gitText") -> {
                         val text = p.getValue("gitText").jsonObject
                         val style = GitTextStyle.of(text.str("style"))
@@ -2399,6 +2401,7 @@ private val changeKeys =
         "defaultProjectTrust",
         "newSessionAgent",
         "titleWriter",
+        "titleInstructions",
         "titleApi",
         "projectsFolder",
         "branchPrefix",
@@ -2442,6 +2445,7 @@ private fun settingsChange(p: JsonObject): SettingsChange? {
                 ProjectTrust.entries.first { it.wire == wire }
             },
         titleWriter = p["titleWriter"]?.let { readTitleWriter(it, "titleWriter") },
+        titleInstructions = text("titleInstructions"),
         titleApi = p["titleApi"]?.let { readTitleApi(it, "titleApi") },
         clearTitleApi = p["titleApi"] == JsonNull,
         newSessionAgent =

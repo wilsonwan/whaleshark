@@ -63,6 +63,7 @@ const privateNames = [
   "onlyModels",
   "agentDetails",
   "titleWriter",
+  "titleInstructions",
   "titleApi",
 ];
 const row = { agent: null, model: "test", input: 1, output: 2, cacheRead: 0, cacheWrite: 0 };
@@ -331,6 +332,7 @@ test.each(["default", "widened"])(
         refusal(
           [
             "titleApi",
+            "titleInstructions",
             "projectsFolder",
             "keepRecord",
             "updateByItself",

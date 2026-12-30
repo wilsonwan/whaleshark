@@ -26,6 +26,7 @@ const projectLists: ReadonlySet<string> = new Set([
   followedLists.projectAgents,
   followedLists.projectIcons,
   followedLists.projectGitText,
+  followedLists.projectTitleText,
   followedLists.projectsApart,
 ]);
 
@@ -35,6 +36,7 @@ export type ProjectList =
   | "projectAgents"
   | "projectIcons"
   | "projectGitText"
+  | "projectTitleText"
   | "projectsApart";
 
 /** The key of the project that a shared setting belongs to, or undefined for any other setting. */

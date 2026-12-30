@@ -220,6 +220,29 @@ test("a value for one computer stays there until the person goes back", () => {
   expect(again.onlyHere()).toEqual([]);
 });
 
+test("session title instructions can follow or stay on one computer independently of Git rules", () => {
+  const [one, two] = [computer(), computer()];
+  two.settings.update("person", { titleInstructions: "Locally.", scope: "here" });
+  one.settings.update("person", {
+    titleInstructions: "Across computers.",
+    gitTextRules: "Mention the ticket.",
+    scope: "everywhere",
+  });
+  carry(one, two);
+  const again = computer(two.db);
+  expect(again.onlyHere()).toEqual(["titleInstructions"]);
+  expect(again.values()).toMatchObject({
+    titleInstructions: "Locally.",
+    gitTextRules: "Mention the ticket.",
+  });
+  again.settings.follow(["titleInstructions"]);
+  expect(again.values().titleInstructions).toBe("Across computers.");
+  again.settings.update("person", { titleInstructions: " \t" });
+  carry(one, again);
+  expect(one.values().titleInstructions).toBe("");
+  expect(one.logs.join("\n")).not.toContain("Across computers.");
+});
+
 test("a change for every computer ends the value for this one", () => {
   const one = computer();
   one.settings.update("person", { promptSuggestions: false, scope: "here" });

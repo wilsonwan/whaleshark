@@ -142,6 +142,7 @@ import io.github.wilsonwan.whaleshark.protocol.SESSION_MOVE_SETTINGS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_PORTS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_SEARCH
 import io.github.wilsonwan.whaleshark.protocol.SESSION_SERVERS
+import io.github.wilsonwan.whaleshark.protocol.SESSION_TITLE_INSTRUCTIONS
 import io.github.wilsonwan.whaleshark.protocol.SHARED_PROJECTS
 import io.github.wilsonwan.whaleshark.protocol.SIDE_CHATS
 import io.github.wilsonwan.whaleshark.protocol.SIDE_CHAT_KEYS
@@ -311,6 +312,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         USAGE_CHOICE,
         SCHEDULE_DELIVERY,
         GIT_TEXT_RULES,
+        SESSION_TITLE_INSTRUCTIONS,
         GITHUB_SIGN_IN,
         GITHUB_TOOL,
         "forge-confirmation",
