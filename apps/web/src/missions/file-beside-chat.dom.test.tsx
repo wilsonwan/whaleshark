@@ -584,7 +584,7 @@ describe("keys and leaving", () => {
     const rules = { change: ruleChangeId, added: "- Ask first.", removed: "", undone: false };
     const source = sourceOf((_, { timelines }) => {
       const line = { id: "rules", kind: "notice", text: "Rules", rules, time: Date.now() } as const;
-      timelines!.chat = [...timelines!.chat!, line];
+      timelines!.chat = [line];
     });
     const { user } = await open({ source });
     await look(user, "mine.txt");
