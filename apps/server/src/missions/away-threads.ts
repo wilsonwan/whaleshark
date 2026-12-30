@@ -9,7 +9,6 @@ import {
   type MissionPart,
   type MissionThread,
 } from "@whaleshark/protocol";
-import { z } from "zod";
 import type { AwayThreadsHook, AwayWork, LinkedComputer } from "../computer-links/away-work.ts";
 import { AwayStore, isWorking, type AwaySessionRow } from "../computer-links/away-store.ts";
 import type { News } from "../computer-links/wire.ts";
@@ -111,23 +110,6 @@ const placeOf = ({ computer, name, id }: AwayThread) => ({
 });
 
 const waits = ({ state }: News) => state === "needs-you";
-
-const historySchema = z.object({
-  items: z.array(z.object({ seq: z.int(), kind: z.string(), from: z.unknown().optional() })),
-});
-const emptyQueueSchema = z.object({ entries: z.tuple([]), next: z.null() });
-
-function showsLaterTurn(text: string, starterEnd: number | undefined): boolean | undefined {
-  const items = historySchema.safeParse(JSON.parse(text)).data?.items;
-  if (!items) return undefined;
-  if (starterEnd !== undefined)
-    return items.some(
-      ({ seq, kind }) =>
-        seq > starterEnd && (kind === "user" || kind === "agent" || kind === "turn-end"),
-    );
-  const message = items.findLast(({ kind }) => kind === "user");
-  return message && message.from === undefined;
-}
 
 const withoutStop = /[.\s]+$/u;
 
@@ -495,8 +477,14 @@ export class AwayThreads implements AwayThreadsHook {
       forgetEnd(mission, row.id);
       if (this.#isDone(thread) && !isPutAway(mission))
         reopen(mission, part, isStarting(mission, part) ? "coordinator" : "message");
-    } else if (ended && before.hops !== news.hops && !isPutAway(mission) && this.#isDone(thread))
-      this.#host.background(this.#checkLastMessage(thread, row, news));
+    } else if (
+      ended &&
+      news.state === "error" &&
+      before.hops !== news.hops &&
+      !isPutAway(mission) &&
+      this.#isDone(thread)
+    )
+      reopen(mission, part, "message");
     if (hasAsked && !news.request) store.forgetStand(mission, row.id);
     if (!isPutAway(mission)) {
       if (news.request && hasAsked)
@@ -527,24 +515,6 @@ export class AwayThreads implements AwayThreadsHook {
     }
     changed(mission, [part], started || ended);
     return true;
-  }
-
-  async #checkLastMessage({ mission, part }: AwayThread, row: AwaySessionRow, news: News) {
-    const { store, reopen } = this.#host;
-    const resolved = store.thread(mission, part)?.resolvedAt;
-    const signal = new AbortController().signal;
-    const result = await this.#ask(row.starter, row.id, "session_read", signal, { itemChars: 200 });
-    const later =
-      "text" in result ? showsLaterTurn(result.text, news.starterTurn?.ended?.turn) : undefined;
-    const shouldReopen = later ?? news.state === "error";
-    if (!shouldReopen) return;
-    const now = this.#sessions.get(row.id)?.news;
-    if (
-      now?.at === news.at &&
-      now.state === news.state &&
-      store.thread(mission, part)?.resolvedAt === resolved
-    )
-      reopen(mission, part, "message");
   }
 
   ended(row: AwaySessionRow, why: string): boolean {
@@ -621,29 +591,22 @@ export class AwayThreads implements AwayThreadsHook {
         );
   }
 
-  async #message(caller: string, thread: AwayThread, text: string, signal: AbortSignal) {
-    let queued = thread.told === "queued";
-    if (queued && thread.id !== null) {
-      const queue = await this.#ask(caller, thread.id, "session_queue", signal, {});
-      queued = !("text" in queue && emptyQueueSchema.safeParse(JSON.parse(queue.text)).success);
-      this.#host.checkActive(thread.mission);
-    }
+  #message(thread: AwayThread, text: string) {
     const mission = this.#host.store.get(thread.mission);
-    const known = knownOf(mission);
+    const told = knownOf(mission);
     const update =
-      thread.told === known ? undefined : projectUpdate(givenGoal(mission), mission.rules);
-    return {
-      told: queued ? "queued" : known,
-      update,
-      message: update ? `${update}\n\n${text}` : text,
-    };
+      thread.told === told ? undefined : projectUpdate(givenGoal(mission), mission.rules);
+    return { told, message: update ? `${update}\n\n${text}` : text };
   }
 
   #accepted(thread: AwayThread, told: string, reply: string) {
     const { delivery = "answered" } = JSON.parse(reply) as { delivery?: string };
-    const queuedUpdate = delivery === "queued" && thread.told !== told;
+    const queuesUpdate =
+      thread.told === "queued"
+        ? delivery !== "started"
+        : delivery === "queued" && thread.told !== told;
     this.#set(thread, {
-      told: queuedUpdate ? "queued" : told,
+      told: queuesUpdate ? "queued" : told,
       cut_at: null,
       cut_told_at: null,
     });
@@ -669,32 +632,19 @@ export class AwayThreads implements AwayThreadsHook {
     const place = this.#works(thread) && !this.#isDone(thread) ? undefined : host.hold(id, part);
     let isSent = false;
     try {
-      const { told, update, message } = await this.#message(caller, thread, text, signal);
-      let answer = message;
+      const { told, message } = this.#message(thread, text);
       const question = before?.request?.kind === "question" ? before.request.id : undefined;
-      if (question !== undefined && characters(message) > maxWrittenLength) {
-        if (!update || characters(text) > maxWrittenLength)
-          throw new ActionError(
-            "invalid_input",
-            `A written answer can have at most ${maxWrittenLength} characters`,
-          );
-        const sent = await this.#ask(caller, thread.id, "session_send", signal, {
-          text: update,
-          delivery: "steer",
-        });
-        const reason = `The question stays open. The updated goal, rules and answer exceed ${maxWrittenLength} characters together. Shorten the answer if possible, or ask the person to review the changes and answer on ${name}`;
-        if ("error" in sent)
-          throw refusal(sent.error, sent.error.startsWith("unsupported:") ? reason : "");
-        const { delivery } = JSON.parse(sent.text) as { delivery?: string };
-        if (delivery !== "steered") throw new ActionError(errorCode.notAllowed, reason);
-        answer = text;
-      }
+      if (question !== undefined && characters(message) > maxWrittenLength)
+        throw new ActionError(
+          "invalid_input",
+          `The question stays open. The answer can have at most ${maxWrittenLength} characters, with the goal and rules when they changed. Shorten it, or ask the person to answer on ${name}`,
+        );
       const outcome =
         question === undefined
           ? await this.#send(caller, thread.id, message, now ? "steer" : "queue", signal)
           : await this.#ask(caller, thread.id, "session_answer", signal, {
               request: question,
-              answers: [{ chosen: [], written: answer }],
+              answers: [{ chosen: [], written: message }],
             });
       if ("error" in outcome)
         throw refusal(
@@ -823,7 +773,7 @@ export class AwayThreads implements AwayThreadsHook {
     const coordinator = thread && this.#host.coordinator(thread.mission);
     if (!coordinator) return;
     const { signal } = new AbortController();
-    const { told, message } = await this.#message(coordinator, thread, text, signal);
+    const { told, message } = this.#message(thread, text);
     const outcome = await this.#send(coordinator, id, message, "queue", signal);
     if ("error" in outcome) {
       const problem = refusal(outcome.error);

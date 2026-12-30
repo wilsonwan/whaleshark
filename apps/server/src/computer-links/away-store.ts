@@ -33,9 +33,6 @@ export class AwayStore {
       is_child INTEGER NOT NULL,
       created INTEGER NOT NULL
     ) STRICT;
-    CREATE TABLE IF NOT EXISTS untracked_away_starts (
-      id TEXT PRIMARY KEY REFERENCES pending_away_starts(id) ON DELETE CASCADE
-    ) STRICT;
     CREATE TABLE IF NOT EXISTS visitor_starts (
       session TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
       start_id TEXT NOT NULL
@@ -80,15 +77,6 @@ export class AwayStore {
 
   isPending(id: string): boolean {
     return !!this.#db.prepare("SELECT 1 FROM pending_away_starts WHERE id = ?").get(id);
-  }
-
-  markUntracked(id: string): void {
-    this.#db.prepare("INSERT OR IGNORE INTO untracked_away_starts VALUES (?)").run(id);
-  }
-
-  /** A computer that did not record start ids cannot rule out this start, even after an update. */
-  isUntracked(id: string): boolean {
-    return !!this.#db.prepare("SELECT 1 FROM untracked_away_starts WHERE id = ?").get(id);
   }
 
   forgetStart(id: string): void {

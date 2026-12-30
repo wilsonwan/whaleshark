@@ -417,12 +417,13 @@ export class AwayWork implements ToolComputers {
         startId,
       );
       if (!store.findStart(startId, computer, session)) continue;
-      if ("error" in answer && answer.error.startsWith("unsupported:")) {
-        if (threads?.awaitsStart(startId)) store.markUntracked(startId);
-        else store.forgetStart(startId);
-      }
+      if (
+        "error" in answer &&
+        answer.error.startsWith("unsupported:") &&
+        !threads?.awaitsStart(startId)
+      )
+        store.forgetStart(startId);
       if (!("text" in answer)) continue;
-      if (answer.text === "false" && store.isUntracked(startId)) continue;
       const unsent =
         answer.text === "true" && store.withStart(startId, computer)?.news.state === "idle";
       if (answer.text !== "false" && !unsent) continue;
@@ -964,10 +965,6 @@ export class AwayWork implements ToolComputers {
     const previous = store.get(id);
     const row = previous ?? this.#recover(id, computer, news);
     if (!row) {
-      if (!news.startId && news.state !== "idle" && this.#options.threads)
-        for (const { session, startId } of store.pendingStarts(computer))
-          if (session === news.starter && this.#options.threads.awaitsStart(startId))
-            store.markUntracked(startId);
       this.#early.delete(id);
       this.#early.set(id, news);
       if (this.#early.size > maxEarly) this.#early.delete(this.#early.keys().next().value!);

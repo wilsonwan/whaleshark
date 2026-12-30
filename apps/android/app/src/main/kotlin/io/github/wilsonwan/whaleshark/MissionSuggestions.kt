@@ -317,7 +317,8 @@ private fun SuggestionRow(
     val stand = face.stand
     val lastLine = remember(thread) { arrayOf(thread.about.orEmpty()) }
     if (stand != SuggestionStand.FAILED && face.about.isNotEmpty()) lastLine[0] = face.about
-    val line = stand.line ?: if (stand == SuggestionStand.FAILED) face.about else lastLine[0]
+    val own = stand.line ?: if (stand == SuggestionStand.FAILED) face.about else lastLine[0]
+    val line = listOfNotNull(face.place, own.ifBlank { null }).joinToString(" · ")
     val session = face.session
     val press: (() -> Unit)? =
         when {
