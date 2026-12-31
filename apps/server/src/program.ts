@@ -89,6 +89,14 @@ export class Programs {
       }
       return undefined;
     }
+    if (search === "terminal" && name.includes("/")) {
+      try {
+        this.#files.checkExecute(name);
+        return this.#files.isFile(name) ? name : undefined;
+      } catch {
+        return undefined;
+      }
+    }
     for (const folder of folders) {
       const file = posix.join(folder, name);
       try {
@@ -104,7 +112,7 @@ export class Programs {
 
   #windowsFile(path: string, suffixes: string[]) {
     const ext = win32.extname(path).toUpperCase();
-    if (suffixes.some((suffix) => suffix.toUpperCase() === ext)) {
+    if (ext === ".EXE" || suffixes.some((suffix) => suffix.toUpperCase() === ext)) {
       return this.#files.isFile(path) ? path : undefined;
     }
     for (const suffix of suffixes) {

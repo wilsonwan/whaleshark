@@ -670,7 +670,7 @@ test("a saved command that answers late is announced and reused on retry", async
   const module = start(undefined, clock);
   const size = { cols: 80, rows: 24 };
   await module.create({ project: "p" }, size, "user");
-  const command = { name: "Watch", line: "watch" };
+  const command = { name: "Watch", line: "read answer" };
   const run = () => module.create({ session: "s" }, size, "user", undefined, undefined, command);
   const changes: EventData<"terminals.changed">[] = [];
   module.watch((name, data) => {
@@ -684,6 +684,9 @@ test("a saved command that answers late is announced and reused on retry", async
   await expect(run()).rejects.toMatchObject({ code: errorCode.terminalsUnavailable });
   const change = await until(() => changes.find((c) => c.terminal.command), "the late command");
   expect((await run()).id).toBe(change.terminal.id);
+  await expect(
+    module.create({ session: "s" }, size, "user", undefined, undefined, command, () => {}),
+  ).rejects.toMatchObject({ code: errorCode.conflict });
   expect(module.list({ session: "s" })).toHaveLength(1);
   module.stop();
   const next = start(join(root, "bin", "test-shell"));

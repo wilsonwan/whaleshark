@@ -328,57 +328,6 @@ describe.each(["Linux", "Windows launcher", "Windows batch"])("%s", (kind) => {
     ]);
   });
 
-  test("an interactive terminal launches its selected shell through the pseudo-terminal", () => {
-    const record = {
-      id: "t",
-      number: 1,
-      target: { project: "p" },
-      name: "Terminal",
-      title: null,
-      folder: path,
-      startedBy: "user" as const,
-      cols: 80,
-      rows: 24,
-      state: "running" as const,
-      offset: 0,
-      agentInputAt: null,
-      createdAt: 1,
-    };
-    const shell = windows ? bin + "\\shell.CMD" : "/tools/shell";
-    calls.pty.mockImplementationOnce(() => {
-      throw stopped;
-    });
-    expect(
-      () =>
-        new HostedTerminal(
-          {
-            record,
-            shell,
-            env,
-            clock,
-            onOutput: vi.fn(),
-            onChanged: vi.fn(),
-          },
-          system,
-        ),
-    ).toThrow(stopped);
-    expect(calls.pty.mock.calls).toEqual([
-      expected(
-        shell,
-        [],
-        {
-          name: "xterm-256color",
-          cols: 80,
-          rows: 24,
-          env,
-          cwd: path,
-          encoding: null,
-        },
-        true,
-      ),
-    ]);
-  });
-
   test("the terminal host follows the program's detachment option", async () => {
     inherited();
     const args = ["host.js"];
@@ -484,6 +433,88 @@ describe.each(["Linux", "Windows launcher", "Windows batch"])("%s", (kind) => {
         killSignal: "SIGKILL",
       }),
     );
+  });
+});
+
+describe.each(["pwsh.exe", "powershell.exe", "sh"])("terminal launches with %s", (name) => {
+  const windows = name !== "sh";
+  const shell = "/tools/fish";
+  const path = windows ? bin : "/tools";
+  const cwd = windows ? "D:\\Project & Files" : "/project & files";
+  const env = {
+    Path: path,
+    SHELL: shell,
+    TERM: "xterm-256color",
+    COLORTERM: "truecolor",
+    WHALESHARK_TERMINAL: "t",
+    WHALESHARK_TERMINAL_LAUNCH: "mark",
+  };
+  const system = new Programs(windows, {
+    isFile: (file) =>
+      windows
+        ? file === bin + "\\powershell.exe" || file === bin + "\\" + name
+        : file === shell || file === "/bin/sh",
+    checkExecute: vi.fn(),
+    readLauncher: vi.fn(),
+  });
+  const settings = {
+    name: "xterm-256color",
+    cols: 100,
+    rows: 28,
+    env,
+    cwd,
+    encoding: null,
+    ...(windows && hidden),
+  };
+
+  function launch(command?: { name: string; line: string }, job?: string) {
+    const record = {
+      id: "t",
+      launchMark: "mark",
+      number: 1,
+      target: { session: "s" },
+      name: "Terminal",
+      command,
+      job,
+      title: null,
+      folder: cwd,
+      startedBy: "user" as const,
+      cols: 100,
+      rows: 28,
+      state: "running" as const,
+      offset: 0,
+      agentInputAt: null,
+      createdAt: 1,
+    };
+    calls.pty.mockImplementationOnce(() => {
+      throw stopped;
+    });
+    expect(
+      () =>
+        new HostedTerminal(
+          { record, shell, env, clock, onOutput: vi.fn(), onChanged: vi.fn() },
+          system,
+        ),
+    ).toThrow(stopped);
+  }
+
+  test.each([undefined, "Build"])("opens a prompt without a command (job %s)", (job) => {
+    launch(undefined, job);
+    expect(calls.pty.mock.calls).toEqual([[windows ? bin + "\\" + name : shell, [], settings]]);
+  });
+
+  test("passes the exact saved source once even if the selected shell fails to start", () => {
+    const line = "  & 'C:\\My Tools\\say' \"$name `\"hello`\"\" | echo '50% ! #! café 船 🐋'  ";
+    launch({ name: "Build", line });
+    if (windows) {
+      const encoded = calls.pty.mock.calls[0]![1][3];
+      expect(calls.pty.mock.calls).toEqual([
+        [bin + "\\" + name, ["-NoLogo", "-NoProfile", "-EncodedCommand", encoded], settings],
+      ]);
+      expect(Buffer.from(encoded, "base64").toString("utf16le")).toBe(line);
+    } else {
+      expect(calls.pty.mock.calls).toEqual([["/bin/sh", ["-c", line], settings]]);
+    }
   });
 });
 
