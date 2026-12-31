@@ -15,7 +15,17 @@ import kotlinx.coroutines.launch
 private const val ORIGIN = "https://pdf.invalid"
 private const val READER = "$ORIGIN/reader.html"
 
-private val modules = setOf("reader.html", "reader.js", "pdf.min.mjs", "pdf.worker.min.mjs")
+private val modules =
+    setOf(
+        "reader.html",
+        "reader.js",
+        "pdf.min.mjs",
+        "pdf.worker.min.mjs",
+        "jbig2_nowasm_fallback.js",
+        "openjpeg_nowasm_fallback.js",
+    )
+
+private val characterMap = Regex("[A-Za-z0-9_-]+[.]bcmap")
 
 @Composable
 internal fun PdfSurface(reading: PdfReading) {
@@ -50,8 +60,16 @@ internal class PdfClient(
         request: WebResourceRequest,
     ): WebResourceResponse {
         val name = request.url.lastPathSegment
-        if (name != null && name in modules && request.url.toString() == "$ORIGIN/$name") {
+        if (name != null && request.url.toString() == "$ORIGIN/$name") {
             try {
+                if (characterMap.matches(name)) {
+                    return WebResourceResponse(
+                        "application/octet-stream",
+                        null,
+                        context.assets.open("pdf/$name"),
+                    )
+                }
+                if (name !in modules) return WebResourceResponse("text/plain", "utf-8", null)
                 val mime = if (name == "reader.html") "text/html" else "text/javascript"
                 return WebResourceResponse(mime, "utf-8", context.assets.open("pdf/$name"))
             } catch (_: IOException) {

@@ -155,6 +155,23 @@ test("Files tracks scroll and zoom, renders nearby pages and finds exact matches
   expect(screen.queryByLabelText("Find in PDF")).toBeNull();
 });
 
+test("scrolling back near a highlighted page keeps the chosen scroll position", async () => {
+  const { user, link } = await setup();
+  await user.click(link);
+  await screen.findByText("1 / 500");
+  const area = screen.getByLabelText("Contents of " + name);
+  Object.defineProperty(area, "clientHeight", { value: 500 });
+  fireEvent.keyDown(area, { key: "f", ctrlKey: true });
+  const input = await screen.findByLabelText("Find in PDF");
+  fireEvent.change(input, { target: { value: "River" } });
+  await screen.findByText("1/499");
+  fireEvent.scroll(area, { target: { scrollTop: 4000 } });
+  expect(area.querySelector("mark")).toBeNull();
+  fireEvent.scroll(area, { target: { scrollTop: 900 } });
+  await waitFor(() => expect(area.querySelector("mark")?.textContent).toBe("River"));
+  expect(area.scrollTop).toBe(900);
+});
+
 test("Escape in dialog search keeps the file open", async () => {
   const { user, link } = await setup();
   await user.click(link);

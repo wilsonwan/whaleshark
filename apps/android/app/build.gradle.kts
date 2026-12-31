@@ -534,8 +534,14 @@ val releaseLibraries = provider {
 androidComponents.onVariants { variant ->
     val pdf =
         tasks.register<BundlePdf>("bundle${variant.name.replaceFirstChar(Char::uppercase)}Pdf") {
-            val library = repository.dir("apps/web/node_modules/pdfjs-dist/legacy/build")
-            modules.from(library.file("pdf.min.mjs"), library.file("pdf.worker.min.mjs"))
+            val library = repository.dir("apps/web/node_modules/pdfjs-dist")
+            modules.from(
+                library.file("legacy/build/pdf.min.mjs"),
+                library.file("legacy/build/pdf.worker.min.mjs"),
+                library.file("wasm/jbig2_nowasm_fallback.js"),
+                library.file("wasm/openjpeg_nowasm_fallback.js"),
+                library.dir("cmaps").asFileTree.matching { include("*.bcmap") },
+            )
         }
     variant.sources.assets?.addGeneratedSourceDirectory(pdf, BundlePdf::outputDirectory)
     val guides =

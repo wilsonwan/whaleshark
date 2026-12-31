@@ -67,6 +67,19 @@ export async function pdfBytes(
 export type PdfBytes = Awaited<ReturnType<typeof pdfBytes>>;
 export type PasswordRequest = { wrong: boolean; submit: (password: string) => void };
 
+const decoders = [
+  new URL("../../node_modules/pdfjs-dist/wasm/jbig2_nowasm_fallback.js", import.meta.url),
+  new URL("../../node_modules/pdfjs-dist/wasm/openjpeg_nowasm_fallback.js", import.meta.url),
+];
+
+class PdfResources {
+  async fetch({ kind, filename }: { kind: string; filename: string }) {
+    if (kind !== "cMapUrl") throw new Error("Unsupported PDF resource");
+    const { characterMap } = await import("./pdf-maps");
+    return characterMap(filename);
+  }
+}
+
 export async function openPdf(
   file: PdfBytes,
   signal: AbortSignal,
@@ -97,6 +110,9 @@ export async function openPdf(
     disableAutoFetch: true,
     disableStream: true,
     useWasm: false,
+    wasmUrl: new URL(".", decoders[0]).href,
+    useWorkerFetch: false,
+    BinaryDataFactory: PdfResources,
     verbosity: 0,
   });
   signal.addEventListener(

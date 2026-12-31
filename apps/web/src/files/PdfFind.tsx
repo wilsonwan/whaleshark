@@ -1,6 +1,6 @@
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { IconButton } from "../ui/IconButton";
 import { Input } from "../ui/Input";
 
@@ -61,19 +61,29 @@ async function scan(book: PDFDocumentProxy, page: number, pattern: RegExp) {
   });
 }
 
-export function Highlight({ hit, scale }: { hit: Occurrence; scale: number }) {
+export function Highlight({
+  hit,
+  scale,
+  pending,
+}: {
+  hit: Occurrence;
+  scale: number;
+  pending: RefObject<Occurrence | undefined>;
+}) {
   const first = useRef<HTMLSpanElement>(null);
   useEffect(() => {
+    if (pending.current !== hit) return;
     const mark = first.current?.querySelector("mark");
     const box = mark?.closest<HTMLElement>("[data-reading-area]");
     if (!mark || !box) return;
+    pending.current = undefined;
     const bounds = box.getBoundingClientRect();
     const rect = mark.getBoundingClientRect();
     if (rect.top < bounds.top + 48 || rect.bottom > bounds.bottom)
       box.scrollTop += rect.top - bounds.top - box.clientHeight / 2;
     if (rect.left < bounds.left || rect.right > bounds.right)
       box.scrollLeft += rect.left - bounds.left - box.clientWidth / 2;
-  }, [hit, scale]);
+  }, [hit, pending]);
   return hit.runs.map((run, i) => {
     const { text, offset } = run;
     const left = Math.max(0, hit.start - offset);

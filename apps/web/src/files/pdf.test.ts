@@ -79,6 +79,10 @@ function report(count: number, protectedFile = false) {
     objects.push(
       `/Length ${mediaPageBytes * 2} >>\nstream\n${" ".repeat(mediaPageBytes * 2)}\nendstream`,
     );
+  return documentBytes(objects, trailer);
+}
+
+function documentBytes(objects: string[], trailer = "") {
   let text = "%PDF-1.6\n";
   let table = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
   for (const [i, object] of objects.entries()) {
@@ -141,4 +145,51 @@ test("a broken report remains available to save", async () => {
   const { book, file } = await parse(bytes);
   await expect(book).rejects.toThrow();
   expect(await (await file.original()).text()).toBe("broken");
+});
+
+test("a predefined Japanese character map makes the text available to Find", async () => {
+  const contents = "BT /F 12 Tf 30 300 Td <82A0> Tj ET";
+  const { book } = await parse(
+    documentBytes([
+      "/Type /Catalog /Pages 2 0 R",
+      "/Type /Pages /Count 1 /Kids [3 0 R]",
+      "/Type /Page /Parent 2 0 R /MediaBox [0 0 360 440] /Resources << /Font << /F 4 0 R >> >> /Contents 6 0 R",
+      "/Type /Font /Subtype /Type0 /BaseFont /HeiseiMin-W3 /Encoding /90ms-RKSJ-H /DescendantFonts [5 0 R]",
+      "/Type /Font /Subtype /CIDFontType0 /BaseFont /HeiseiMin-W3 /CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) /Supplement 2 >>",
+      `/Length ${contents.length} >>\nstream\n${contents}\nendstream`,
+    ]),
+  );
+  const page = await (await book).getPage(1);
+  expect((await page.getTextContent()).items).toContainEqual(
+    expect.objectContaining({ str: "あ" }),
+  );
+});
+
+test.each([
+  ["fax", "/BPC 1 /F [/AHx /CCF] /DP [null << /Columns 8 /Rows 1 >>] ID 3514"],
+  [
+    "JPEG 2000",
+    "/BPC 8 /F [/AHx /JPXDecode] ID " +
+      "ff4fff510029000000000008000000010000000000000000000000080000000100000000000000000001070101" +
+      "ff52000c00000001000004040001ff5c00044040ff90000a0000000000140001ff93df801809667fffd9",
+  ],
+])("a %s scan decodes to a black row instead of a blank page", async (_, image) => {
+  const contents = `BI /W 8 /H 1 /CS /G ${image}> EI`;
+  const { book } = await parse(
+    documentBytes([
+      "/Type /Catalog /Pages 2 0 R",
+      "/Type /Pages /Count 1 /Kids [3 0 R]",
+      "/Type /Page /Parent 2 0 R /MediaBox [0 0 8 1] /Resources <<>> /Contents 4 0 R",
+      `/Length ${contents.length} >>\nstream\n${contents}\nendstream`,
+    ]),
+  );
+  const page = await (await book).getPage(1);
+  const { argsArray } = await page.getOperatorList();
+  expect(argsArray).toContainEqual([
+    expect.objectContaining({
+      width: 8,
+      height: 1,
+      data: new Uint8ClampedArray(Array.from({ length: 32 }, (_, i) => (i % 4 === 3 ? 255 : 0))),
+    }),
+  ]);
 });

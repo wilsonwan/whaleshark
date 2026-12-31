@@ -2,6 +2,7 @@ import { ChevronDown, ChevronUp, Download, Minus, Plus } from "lucide-react";
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist";
 import {
   type ReactNode,
+  type RefObject,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -162,6 +163,7 @@ function Reader({
   const [percent, setZoom] = useState<number>();
   const zoom = percent ?? 100;
   const [find, setFind] = useState(false);
+  const pending = useRef<Occurrence | undefined>(undefined);
   const [hit, setHit] = useState<Occurrence>();
   const [ratios, setRatios] = useState(new Map<number, number>());
   const [size, setSize] = useState({ width: 600, height: 500 });
@@ -265,6 +267,7 @@ function Reader({
   }, []);
   const show = useCallback(
     (match?: Occurrence) => {
+      pending.current = match;
       setHit(match);
       if (match) go(match.page);
     },
@@ -272,6 +275,7 @@ function Reader({
   );
   const closeFind = useCallback(() => {
     setFind(false);
+    pending.current = undefined;
     setHit(undefined);
     area.current?.focus();
   }, []);
@@ -410,6 +414,7 @@ function Reader({
                   width={width}
                   measure={measure}
                   broken={broken}
+                  pending={pending}
                   hit={hit?.page === n ? hit : undefined}
                 />
               ))}
@@ -433,6 +438,7 @@ function Sheet({
   measure,
   broken,
   hit,
+  pending,
 }: {
   book: PDFDocumentProxy;
   page: number;
@@ -441,6 +447,7 @@ function Sheet({
   measure: (n: number, ratio: number) => void;
   broken: () => void;
   hit?: Occurrence;
+  pending: RefObject<Occurrence | undefined>;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [natural, setNatural] = useState(0);
@@ -486,7 +493,7 @@ function Sheet({
           Loading…
         </span>
       )}
-      {hit && natural > 0 && <Highlight hit={hit} scale={width / natural} />}
+      {hit && natural > 0 && <Highlight pending={pending} hit={hit} scale={width / natural} />}
     </div>
   );
 }

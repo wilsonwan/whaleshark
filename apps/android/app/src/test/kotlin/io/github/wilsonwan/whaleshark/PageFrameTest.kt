@@ -243,14 +243,31 @@ class PageFrameTest {
         assertTrue(view.settings.builtInZoomControls)
         assertFalse(view.isSaveEnabled)
         assertEquals(client.address, shadowOf(view).lastLoadedUrl)
-        for (name in listOf("reader.html", "reader.js", "pdf.min.mjs", "pdf.worker.min.mjs")) {
+        val assets =
+            listOf(
+                "reader.html",
+                "reader.js",
+                "pdf.min.mjs",
+                "pdf.worker.min.mjs",
+                "jbig2_nowasm_fallback.js",
+                "openjpeg_nowasm_fallback.js",
+                "90ms-RKSJ-H.bcmap",
+                "Adobe-Japan1-UCS2.bcmap",
+                "UniGB-UTF16-H.bcmap",
+                "UniKS-UTF16-H.bcmap",
+            )
+        for (name in assets) {
             val response =
                 view.request(
                     client.address.substringBeforeLast('/') + "/" + name,
                     name == "reader.html",
                 )
             assertTrue(response!!.data.use { it.read() >= 0 })
+            if (name.endsWith(".bcmap")) assertEquals("application/octet-stream", response.mimeType)
+            if (name.endsWith(".js")) assertEquals("text/javascript", response.mimeType)
         }
+        assertNull(view.request("https://example.org/90ms-RKSJ-H.bcmap", false)!!.data)
+        assertNull(view.request("https://pdf.invalid/other/90ms-RKSJ-H.bcmap", false)!!.data)
         assertNull(view.request("https://example.org/reader.js", false)!!.data)
         assertNull(view.request("file:///report.pdf")!!.data)
         frame.release()

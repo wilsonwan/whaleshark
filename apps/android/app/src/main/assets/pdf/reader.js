@@ -33,12 +33,16 @@ window.addEventListener("message", ({ ports: [port] }) => {
         range(start, end).then((part) => this.onDataRange(start, part)).catch(broken);
       }
     }
+    const assets = new URL("./", location.href).href;
     const task = pdf.getDocument({
       range: new Source(size, data, true),
       rangeChunkSize: 65536,
       disableStream: true,
       disableAutoFetch: true,
       useWasm: false,
+      wasmUrl: assets,
+      cMapUrl: assets,
+      useWorkerFetch: false,
       verbosity: 0,
     });
     task.onPassword = (submit, reason) => {
