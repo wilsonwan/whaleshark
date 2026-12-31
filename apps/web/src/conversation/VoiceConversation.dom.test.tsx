@@ -1000,13 +1000,14 @@ test.each(["opening a search result", "sending a message"])(
       expect(source.send).toHaveBeenCalledOnce();
     }
     const next = screen.getByText("Second.");
-    next.scrollIntoView = vi.fn();
+    const scroll = vi.fn();
+    next.scrollIntoView = scroll;
     await act(async () => ending.shift()?.());
     expect(spoken).toEqual(["First.", "Second."]);
     expect(document.querySelector("[data-reading]")).toBe(next);
-    expect(next.scrollIntoView).not.toHaveBeenCalled();
+    expect(scroll).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Follow reading" }));
-    expect(next.scrollIntoView).toHaveBeenCalledOnce();
+    expect(scroll).toHaveBeenCalledOnce();
   },
 );
 
