@@ -8,6 +8,7 @@ import { readPages, type DesktopPages } from "../pages/desktop";
 import { validReport, validVersion, textField, type SetupReport } from "../machines/setup-report";
 export type { SetupReport } from "../machines/setup-report";
 import { parseVersion } from "@whaleshark/protocol";
+import { readBackground, type DesktopBackground } from "./linux-background";
 import { readLinux, type DesktopLinux } from "./linux";
 import { readMachines, type DesktopMachines } from "../machines/interface";
 import { readQuitKey, type DesktopQuitKey } from "./quit-key";
@@ -41,6 +42,7 @@ export interface Desktop {
   droppedPath?: (file: File) => Promise<string>;
   /** Present on Windows, where the server of this computer runs in Linux. */
   linux?: DesktopLinux;
+  background?: DesktopBackground;
   sandboxOff?: boolean;
   microphoneDenied?: () => Promise<boolean>;
   sshMultiplexing?: boolean;
@@ -61,6 +63,10 @@ export interface Desktop {
   /** The local server's logs folder. `open` gives why it could not open it, or "" once open. */
   logs?: { open(): Promise<string> };
   releaseNotes?: DesktopReleaseNotes;
+}
+
+export function backgroundOf(desktop: Desktop) {
+  return desktop.background ?? desktop.linux?.background;
 }
 
 const windowMethods = [
@@ -156,6 +162,7 @@ export function readDesktop(source: unknown): Desktop {
     "localServer",
   );
   const linux = part(readLinux, "linux");
+  const background = platform === "linux" && part(readBackground, "background");
   const path = part((value) => (callable(value) ? value : undefined), "droppedPath");
   const denied = part((value) => (callable(value) ? value : undefined), "microphoneDenied");
   const carriedServer =
@@ -202,6 +209,7 @@ export function readDesktop(source: unknown): Desktop {
     ...(part((value) => value === true, "sandboxOff") && { sandboxOff: true }),
     ...(localServer === undefined ? {} : { localServer }),
     ...(linux && { linux }),
+    ...(background && { background }),
     ...(platform === "windows" &&
       denied && { microphoneDenied: async () => (await denied()) === true }),
     ...(sshMultiplexing === undefined ? {} : { sshMultiplexing }),

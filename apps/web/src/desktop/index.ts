@@ -1,5 +1,6 @@
 export {
   type Desktop,
+  backgroundOf,
   type DesktopPlatform,
   type DesktopWindow,
   type DesktopSetup,

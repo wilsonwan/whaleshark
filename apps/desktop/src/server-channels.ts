@@ -104,7 +104,7 @@ export const linuxPhonesChannels = {
   stopAllowing: "linux-phones:stop-allowing",
 } as const;
 
-/** Staying open on Windows while the window is closed. */
+/** Staying open while the window is closed. */
 export const backgroundChannels = {
   state: "background:state",
   changed: "background:changed",

@@ -20,7 +20,7 @@ import {
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { quitKeyChannels, windowChannels } from "./window-channels";
-import { startupSwitch } from "./server-channels";
+import { backgroundChannels, startupSwitch } from "./server-channels";
 import { identity, linuxImage } from "./update/installation";
 import { keptPath, lastingName } from "./update/images";
 import { UpdateStore } from "./update/store";
@@ -65,13 +65,20 @@ vi.mock("./carried-server", async (original) => ({
 }));
 const setApplicationMenu = vi.fn<(menu: { submenu: MenuItemConstructorOptions[] }[]) => void>();
 const show = vi.fn();
+const hide = vi.fn();
+const isVisible = vi.fn(() => true);
+const trayCheck = vi.fn(async (_icon: boolean) => false);
+const resizeTray = vi.fn(() => ({ isEmpty: () => false }));
+const createFromPath = vi.fn(() => ({ resize: resizeTray }));
+const destroyTray = vi.fn();
+vi.mock("./linux-tray", () => ({ linuxTrayProbe: () => trayCheck }));
 const openWindow = vi.fn<(options: BrowserWindowConstructorOptions) => void>();
 const handle = vi.fn();
 const on = vi.fn();
 const showMessageBox =
   vi.fn<(parent: unknown, options: MessageBoxOptions) => Promise<{ response: number }>>();
 const windowEvents = new EventEmitter();
-const display = { workArea: { x: 0, y: 0, width: 1440, height: 900 } };
+const display = { scaleFactor: 1.5, workArea: { x: 0, y: 0, width: 1440, height: 900 } };
 const maximize = vi.fn();
 const trayMenu = vi.fn<(items: { label: string; click(): void }[]) => void>();
 const isMaximized = vi.fn(() => true);
@@ -99,9 +106,12 @@ vi.mock("electron", () => ({
   Tray: class extends EventEmitter {
     setToolTip = vi.fn();
     setContextMenu = trayMenu;
-    destroy = vi.fn();
+    destroy = destroyTray;
   },
-  nativeImage: { createFromPath: () => ({ resize: vi.fn() }) },
+  nativeImage: { createFromPath },
+  Notification: class extends EventEmitter {
+    show = vi.fn();
+  },
   BrowserWindow: class {
     static getAllWindows = getAllWindows;
     constructor(options: BrowserWindowConstructorOptions) {
@@ -114,7 +124,8 @@ vi.mock("electron", () => ({
     isMaximized = isMaximized;
     isFullScreen = () => false;
     isMinimized = () => false;
-    isVisible = () => true;
+    isVisible = isVisible;
+    hide = hide;
     focus = focus;
     show = show;
     maximize = maximize;
@@ -163,6 +174,8 @@ afterEach(async () => {
   endProcess();
   app.removeAllListeners();
   app.isPackaged = false;
+  trayCheck.mockResolvedValue(false);
+  isVisible.mockReturnValue(true);
   windowEvents.removeAllListeners();
   contents.removeAllListeners();
   vi.clearAllMocks();
@@ -388,6 +401,45 @@ test("the window opens again where it was closed", async () => {
   expect(maximize).toHaveBeenCalledOnce();
 });
 
+test("packaged Linux starts visibly with the saved tray, opens the same window and quits normally", async () => {
+  vi.spyOn(app, "whenReady").mockResolvedValue();
+  vi.spyOn(app.commandLine, "hasSwitch").mockImplementation((name) => name === "in-background");
+  trayCheck.mockResolvedValue(true);
+  const folder = join(root, "app", "whaleshark");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "background.json"), JSON.stringify({ on: true, told: false }));
+  await startPackaged();
+  await until(
+    () => contents.send.mock.calls.some(([channel]) => channel === backgroundChannels.changed),
+    "the Linux tray",
+  );
+  windowEvents.emit("ready-to-show");
+  expect(show).toHaveBeenCalledOnce();
+  expect(createFromPath).toHaveBeenCalledWith(join(process.resourcesPath, "icon.png"));
+  expect(resizeTray).toHaveBeenCalledWith({ width: 24, height: 24, quality: "best" });
+  expect(trayMenu).toHaveBeenCalledOnce();
+  const items = trayMenu.mock.calls[0]![0];
+  expect(items.map((item) => item.label)).toEqual(["Open", undefined, "Quit"]);
+  expect(items[1]).toEqual({ type: "separator" });
+  const preventDefault = vi.fn();
+  windowEvents.emit("close", { preventDefault });
+  await until(() => hide.mock.calls.length === 1, "the window to hide");
+  expect(preventDefault).toHaveBeenCalledOnce();
+  expect(contents.send).toHaveBeenCalledWith(backgroundChannels.closed);
+  isVisible.mockReturnValue(false);
+  items[0]!.click();
+  expect(show).toHaveBeenCalledTimes(2);
+  expect(focus).toHaveBeenCalledOnce();
+  app.emit("second-instance", {}, []);
+  expect(focus).toHaveBeenCalledTimes(2);
+  expect(openWindow).toHaveBeenCalledOnce();
+  app.emit("before-quit");
+  windowEvents.emit("close", { preventDefault });
+  expect(preventDefault).toHaveBeenCalledOnce();
+  app.emit("will-quit");
+  expect(destroyTray).toHaveBeenCalledOnce();
+});
+
 test("quitting from the tray before first show keeps the maximised window", async () => {
   const original = Object.getOwnPropertyDescriptor(process, "platform")!;
   try {
@@ -557,6 +609,10 @@ test.each([
       platform: enabled ? "linux" : "windows",
     });
     expect(JSON.parse(startup.slice(startupSwitch.length)).linux).toBe(enabled ? undefined : true);
+    for (const channel of [backgroundChannels.state, backgroundChannels.set])
+      expect(handle.mock.calls.filter(([name]) => name === channel)).toHaveLength(1);
+    expect(trayCheck.mock.calls.length > 0).toBe(enabled);
+    expect(trayMenu).not.toHaveBeenCalled();
     for (const action of [path, socket, bundle, menu, installer])
       expect(action).toHaveBeenCalledTimes(Number(enabled));
     expect(start).toHaveBeenCalledOnce();

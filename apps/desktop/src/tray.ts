@@ -8,37 +8,40 @@ import type {
   Tray,
 } from "electron";
 
-/** Windows draws icons next to the clock at this size, times the scale of the screen. */
+/** Tray size in device-independent pixels. */
 const iconSize = 16;
 
-/** The app's own icon. Windows gives only a general picture for a program that just started. */
 export function trayImage(
   images: { createFromPath(path: string): NativeImage },
   appFolder: string,
   scale: number,
+  path = join(appFolder, "assets", "icon.png"),
 ): NativeImage {
   const size = Math.round(iconSize * scale);
-  return images
-    .createFromPath(join(appFolder, "assets", "icon.png"))
-    .resize({ width: size, height: size, quality: "best" });
+  return images.createFromPath(path).resize({ width: size, height: size, quality: "best" });
 }
 
-/** Windows shows an icon next to the clock. It goes when the returned function is called. */
+/** The icon goes when the returned function is called. */
 export function showTray(
   electron: { Tray: typeof Tray; Menu: typeof Menu },
   icon: NativeImage,
   { open, quit }: { open: () => void; quit: () => void },
 ): () => void {
   const tray = new electron.Tray(icon);
-  tray.setToolTip("Whaleshark");
-  tray.setContextMenu(
-    electron.Menu.buildFromTemplate([
-      { label: "Open", click: open },
-      { type: "separator" },
-      { label: "Quit", click: quit },
-    ]),
-  );
-  tray.on("click", open);
+  try {
+    tray.setToolTip("Whaleshark");
+    tray.setContextMenu(
+      electron.Menu.buildFromTemplate([
+        { label: "Open", click: open },
+        { type: "separator" },
+        { label: "Quit", click: quit },
+      ]),
+    );
+    tray.on("click", open);
+  } catch (error) {
+    tray.destroy();
+    throw error;
+  }
   return () => tray.destroy();
 }
 
@@ -48,22 +51,29 @@ let told: Pick<Notification, "on" | "show"> | undefined;
 export function tellWhere(
   create: (options: NotificationConstructorOptions) => Pick<Notification, "on" | "show">,
   open: () => void,
+  linux = false,
 ): void {
   told = create({
     title: "Whaleshark is still running",
-    body: "Its icon is next to the clock, maybe behind the small arrow. To stop it, right-click the icon and choose Quit.",
+    body: linux
+      ? "Open Whaleshark from the system tray. To stop the app, choose Quit from its icon menu."
+      : "Its icon is next to the clock, maybe behind the small arrow. To stop it, right-click the icon and choose Quit.",
   });
   told.on("click", open);
   told.show();
 }
 
-export async function askToQuit(dialog: Pick<Dialog, "showMessageBox">): Promise<boolean> {
+export async function askToQuit(
+  dialog: Pick<Dialog, "showMessageBox">,
+  linux = false,
+): Promise<boolean> {
   const { response } = await dialog.showMessageBox({
     type: "question",
     title: "Whaleshark",
     message: "Quit Whaleshark?",
-    detail:
-      "Your phones cannot connect and automations do not run until you open it again. Agents that are working finish first, and then the server stops.",
+    detail: linux
+      ? "Desktop notifications will stop. The Linux server will keep running independently."
+      : "Your phones cannot connect and automations do not run until you open it again. Agents that are working finish first, and then the server stops.",
     buttons: ["Cancel", "Quit"],
     defaultId: 1,
     cancelId: 0,

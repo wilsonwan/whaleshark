@@ -1,11 +1,12 @@
 import type { ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import type { NativeImage, Notification } from "electron";
-import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
-import { Background, type BackgroundState } from "./background";
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vite-plus/test";
+import { Background, type BackgroundOptions, type BackgroundState } from "./background";
+import { linuxTrayProbe } from "./linux-tray";
 import { platformFor } from "./platform";
 import type { Spawn } from "./ssh/run-limited";
 import { temporaryFolder } from "./ssh/test-support";
@@ -46,7 +47,7 @@ function registry() {
   return { world, spawn };
 }
 
-function fixture(started: Partial<{ program: string | undefined; entry: string }> = { program }) {
+function fixture(started: Partial<BackgroundOptions> = { program }) {
   const { world, spawn } = registry();
   const app = Object.assign(new EventEmitter(), { quit: vi.fn() });
   const hideIcon = vi.fn();
@@ -74,6 +75,198 @@ function fixture(started: Partial<{ program: string | undefined; entry: string }
   };
   return { world, app, hideIcon, showIcon, ask, tellWhere, make, window, close };
 }
+
+function native() {
+  const check = vi.fn(async (_icon: boolean) => true);
+  const restore = vi.fn();
+  const ordinaryClose = vi.fn();
+  const base = fixture({
+    platform: platformFor("linux"),
+    tray: { check, restore, close: ordinaryClose },
+  });
+  const background = base.make();
+  background.attach(base.window);
+  onTestFinished(() => background.stop());
+  return { ...base, background, check, restore, ordinaryClose };
+}
+
+test("Linux confirms a registered host and the item belonging to this process", async () => {
+  const query = vi.fn<() => Promise<string>>();
+  const check = linuxTrayProbe(query);
+  const signal = new AbortController().signal;
+  for (const answer of ["", "b false", "b true or false"]) {
+    query.mockResolvedValueOnce(answer);
+    expect(await check(false, signal)).toBe(false);
+  }
+  query.mockResolvedValueOnce("b true\n");
+  expect(await check(false, signal)).toBe(true);
+  query.mockResolvedValueOnce(
+    'b true\nas 2 ":1.12/StatusNotifierItem" ":1.55/StatusNotifierItem"\n',
+  );
+  query.mockResolvedValueOnce(":1.12 0 other\n:1.55 " + process.pid + " app\n");
+  expect(await check(true, signal)).toBe(true);
+  query.mockResolvedValueOnce('b true\nas 1 ":1.12/StatusNotifierItem"\n');
+  expect(await check(true, signal)).toBe(false);
+});
+
+test("Linux starts off, hides only with its icon, and remembers the first notice across runs", async () => {
+  const { background, close, window, showIcon, hideIcon, tellWhere, world } = native();
+  const closed = vi.fn();
+  background.onClosed(closed);
+  expect(close()).toBe(false);
+  await background.start();
+  expect(background.state).toEqual({ on: false, trayAvailable: true });
+  expect(showIcon).not.toHaveBeenCalled();
+  expect(await background.set(true)).toEqual({ ok: true });
+  await background.set(true);
+  expect(showIcon).toHaveBeenCalledOnce();
+  expect(world.entry).toBeUndefined();
+  expect(close()).toBe(true);
+  await background.look();
+  expect(window.hide).toHaveBeenCalledOnce();
+  expect(closed).toHaveBeenCalledOnce();
+  expect(tellWhere).toHaveBeenCalledOnce();
+  expect(JSON.parse(readFileSync(join(folder, "background.json"), "utf8"))).toEqual({
+    on: true,
+    told: true,
+  });
+  background.stop();
+  expect(hideIcon).toHaveBeenCalledOnce();
+  const next = native();
+  expect(next.close()).toBe(false);
+  await next.background.start();
+  expect(next.showIcon).toHaveBeenCalledOnce();
+  expect(next.close()).toBe(true);
+  await next.background.look();
+  expect(next.window.hide).toHaveBeenCalledOnce();
+  expect(next.tellWhere).not.toHaveBeenCalled();
+  next.background.opened();
+  expect(await next.background.set(false)).toEqual({ ok: true });
+  expect(next.hideIcon).toHaveBeenCalledOnce();
+  expect(next.close()).toBe(false);
+  expect(next.restore).not.toHaveBeenCalled();
+});
+
+test("Linux never hides when detection fails or an icon fails to register", async () => {
+  const { background, close, check, showIcon, hideIcon } = native();
+  check.mockRejectedValueOnce(new Error("No session bus"));
+  await background.start();
+  expect(background.state).toEqual({ on: false, trayAvailable: false });
+  expect(close()).toBe(false);
+  expect(showIcon).not.toHaveBeenCalled();
+  check.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+  expect((await background.set(true)).ok).toBe(false);
+  expect(hideIcon).toHaveBeenCalledOnce();
+  expect(close()).toBe(false);
+  const next = native();
+  await next.background.start();
+  expect(next.showIcon).not.toHaveBeenCalled();
+});
+
+test("Linux rolls back an icon or save failure and keeps an already working icon on a failed save", async () => {
+  const { background, showIcon, hideIcon, close } = native();
+  await background.start();
+  showIcon.mockImplementationOnce(() => {
+    throw new Error("Could not draw");
+  });
+  expect(await background.set(true)).toMatchObject({
+    ok: false,
+    message: expect.stringContaining("icon"),
+  });
+  expect(background.state).toEqual({ on: false, trayAvailable: true });
+  expect(close()).toBe(false);
+  expect(await background.set(true)).toEqual({ ok: true });
+  mkdirSync(join(folder, "background.json." + process.pid));
+  expect((await background.set(false)).ok).toBe(false);
+  expect(background.state.on).toBe(true);
+  expect(hideIcon).not.toHaveBeenCalled();
+  const next = native();
+  expect((await next.background.set(true)).ok).toBe(false);
+  expect(next.hideIcon).toHaveBeenCalledOnce();
+  expect(next.close()).toBe(false);
+});
+
+test("a close cannot hide the window after it is reopened or quit while checking the tray", async () => {
+  const { background, close, window, app } = native();
+  await background.set(true);
+  close();
+  background.opened();
+  await background.look();
+  expect(window.hide).not.toHaveBeenCalled();
+  close();
+  app.emit("before-quit");
+  await background.look();
+  expect(window.hide).not.toHaveBeenCalled();
+  expect(close()).toBe(false);
+});
+
+test("a lost Linux tray restores the hidden window and allows a normal close", async () => {
+  vi.useFakeTimers();
+  try {
+    const { background, check, close, restore, hideIcon } = native();
+    await background.set(true);
+    close();
+    await background.look();
+    check.mockResolvedValue(false);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(restore).toHaveBeenCalledOnce();
+    expect(hideIcon).toHaveBeenCalledOnce();
+    expect(background.state).toEqual({ on: false, trayAvailable: false });
+    expect(close()).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a tray lost just before close falls back to closing without a hide or notice", async () => {
+  const { background, check, close, ordinaryClose, window, tellWhere } = native();
+  await background.set(true);
+  check.mockResolvedValue(false);
+  close();
+  await background.look();
+  expect(ordinaryClose).toHaveBeenCalledOnce();
+  expect(window.hide).not.toHaveBeenCalled();
+  expect(tellWhere).not.toHaveBeenCalled();
+  expect(close()).toBe(false);
+});
+
+test("Linux leaves the tray working on Cancel and lets a confirmed Quit or shutdown through", async () => {
+  const { background, app, close, ask } = native();
+  await background.set(true);
+  await background.quit();
+  expect(app.quit).not.toHaveBeenCalled();
+  expect(close()).toBe(true);
+  await background.look();
+  ask.mockResolvedValueOnce(true);
+  await background.quit();
+  expect(app.quit).toHaveBeenCalledOnce();
+  app.emit("before-quit");
+  expect(close()).toBe(false);
+  background.cancelQuit();
+  background.shutDown();
+  expect(close()).toBe(false);
+});
+
+test("the Linux notice opens the window and Quit explains that the server stays up", async () => {
+  const notice = Object.assign(new EventEmitter(), { show: vi.fn() });
+  const create = vi.fn(() => notice as unknown as Notification);
+  const open = vi.fn();
+  tellWhere(create, open, true);
+  expect(create).toHaveBeenCalledWith(
+    expect.objectContaining({ body: expect.stringMatching(/system tray.*Quit/) }),
+  );
+  notice.emit("click");
+  expect(open).toHaveBeenCalledOnce();
+  const showMessageBox = vi.fn(async () => ({ response: 0, checkboxChecked: false }));
+  expect(await askToQuit({ showMessageBox }, true)).toBe(false);
+  expect(showMessageBox).toHaveBeenCalledWith(
+    expect.objectContaining({
+      buttons: ["Cancel", "Quit"],
+      cancelId: 0,
+      detail: expect.stringMatching(/notifications will stop.*Linux server will keep running/),
+    }),
+  );
+});
 
 test("is off until the person chooses it, and closing the window then quits", async () => {
   const { make, window, close, showIcon, world } = fixture();

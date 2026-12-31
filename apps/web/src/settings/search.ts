@@ -70,6 +70,12 @@ export const settingsItems: readonly SettingsItem[] = [
     name: "Same settings on all my devices",
     terms: "sync synchronise share everywhere computers phone",
   },
+  {
+    page: "general",
+    name: "Keep running in the background",
+    systems: ["linux"],
+    terms: "system tray background close window notifications quit",
+  },
   ...Object.values(confirmations).map(({ name, terms }) => ({
     page: "general" as const,
     name,
