@@ -1,11 +1,15 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { mediaFeature } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
 import { Markdown, ProjectLinkContext, projectLink } from "../markdown";
 import { ProjectLink, ProjectLinks } from "../missions";
 import { ok } from "../sessions";
-import { setup } from "../test/files";
+import { createAgentSource } from "../test/agents";
+import { renderApp } from "../test/app";
+import { createMockFilesSource, setup } from "../test/files";
 import { openSession } from "../test/git";
 import { projectsSource } from "../test/missions";
+import { session } from "../test/sessions";
 import { agentItem } from "../test/timeline";
 import { selectedStart, wordRange } from "./positions";
 import { spokenUnits } from "./speech";
@@ -43,6 +47,49 @@ test.each([
   selection.selectNodeContents(leaf.querySelector("strong")!);
   expect(selectedStart(article, units, selection)).toEqual({ unit: 0, offset });
 });
+
+test.each(["lake.webm", "lake.wav"])(
+  "the player for %s leaves words in the next table cell aligned",
+  async (name) => {
+    const text = `| File | Description |
+| --- | --- |
+| ${name} | waves **reach** the shore |`;
+    const source = createAgentSource({
+      features: [mediaFeature],
+      sessions: [session("s1")],
+      timelines: { s1: [agentItem(1, text)] },
+    });
+    vi.spyOn(source, "openMedia").mockResolvedValue(
+      ok({ url: "blob:" + name, save: async () => true, close() {} }),
+    );
+    const files = createMockFilesSource({ [name]: { hidden: "binary", size: 42 } });
+    renderApp({ source, files });
+    await openSession("s1");
+    const player = await screen.findByLabelText(name);
+    Object.defineProperty(player, "duration", { value: 12 });
+    fireEvent.loadedMetadata(player);
+    const row = player.closest("tr")!;
+    expect(row.textContent).toContain("0:00 / 0:12");
+    const article = row.closest("article")!;
+    const units = spokenUnits(text, true);
+    const unit = units[1]!;
+    expect(unit.words!.map((word) => wordRange(row, word)?.toString())).toEqual([
+      ...name.split("."),
+      "waves",
+      "reach",
+      "the",
+      "shore",
+    ]);
+    const selection = document.createRange();
+    selection.selectNodeContents(row.querySelector("strong")!);
+    expect(selectedStart(article, units, selection)).toEqual({
+      unit: 1,
+      offset: unit.text.indexOf("reach"),
+    });
+    selection.selectNodeContents(screen.getByText("0:00 / 0:12"));
+    expect(selectedStart(article, units, selection)).toBeUndefined();
+  },
+);
 
 test.each(["$E=mc^2$", projectLink(project)])(
   "highlighting and selecting repeated words after %s use the displayed occurrences",
