@@ -112,7 +112,7 @@ sealed class RequestDetails(val kind: String) {
         val label: String,
         val reason: String?,
         val mcp: McpDestination? = null,
-        val mcpSaveFailed: Boolean = false,
+        val mcpSaveFailed: Boolean? = null,
     ) : RequestDetails("secret")
 
     data class Trust(val folder: String, val why: String?) : RequestDetails("trust")
@@ -231,7 +231,7 @@ private fun readDetails(f: Fields): RequestDetails =
                         invalid(path, "invalid MCP destination")
                     McpDestination(name, data.one("scope", "project", "all"), variable)
                 },
-                f.optional("mcpSaveFailed", ::readBoolean) == true,
+                f.optional("mcpSaveFailed", ::readBoolean),
             )
         "trust" ->
             RequestDetails.Trust(

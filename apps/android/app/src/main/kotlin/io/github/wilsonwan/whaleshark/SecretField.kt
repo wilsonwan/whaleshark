@@ -36,8 +36,10 @@ private class Mask(private val source: CharSequence) : CharSequence {
     override fun toString() = subSequence(0, length)
 }
 
-internal class SecretField(context: Context, mcp: Boolean = false) :
+internal class SecretField(context: Context, mcp: Boolean) :
     EditText(context, null, 0, R.style.SecretInput) {
+    constructor(context: Context) : this(context, mcp = false)
+
     var visible by mutableStateOf(false)
         private set
 

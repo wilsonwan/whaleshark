@@ -63,12 +63,15 @@ class SecretTest {
                         put("scope", destination.scope)
                     },
                 )
-                .with("mcpSaveFailed", JsonPrimitive(true))
-        val details =
-            (item.with("details", fields).item().content as ItemContent.Request).details
+        fun read(raw: JsonObject) =
+            (item.with("details", raw).item().content as ItemContent.Request).details
                 as RequestDetails.Secret
+        val pending = read(fields)
+        assertEquals(destination, pending.mcp)
+        assertNull(pending.mcpSaveFailed)
+        val details = read(fields.with("mcpSaveFailed", JsonPrimitive(true)))
         assertEquals(destination, details.mcp)
-        assertTrue(details.mcpSaveFailed)
+        assertEquals(true, details.mcpSaveFailed)
         for (value in listOf(null, "abcd", "é".repeat(4096))) assertEquals(
             answerSecret("s", "r", secret, value).params,
             answerSecret("s", "r", key, value).params,
