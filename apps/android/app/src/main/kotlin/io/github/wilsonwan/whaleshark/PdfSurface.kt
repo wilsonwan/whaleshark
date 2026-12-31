@@ -1,7 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
 import android.content.Context
-import android.net.Uri
 import android.webkit.*
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
@@ -9,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.net.toUri
 import java.io.IOException
 import kotlinx.coroutines.launch
 
@@ -73,7 +73,7 @@ internal class PdfClient(
                 }
             }
         )
-        view.postWebMessage(WebMessage("open", arrayOf(there)), Uri.parse(ORIGIN))
+        view.postWebMessage(WebMessage("open", arrayOf(there)), ORIGIN.toUri())
     }
 
     override fun onReceivedError(
