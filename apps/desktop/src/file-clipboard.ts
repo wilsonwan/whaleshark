@@ -11,9 +11,11 @@ export const linuxFormats = (path: string) => {
 };
 
 // GTK requests each advertised target separately from the owner, including on repeated pastes.
-const gtkOwner = `
+export const gtkOwner = `
 from ctypes import CDLL, Structure, CFUNCTYPE, c_void_p, c_char_p, c_uint
-import sys
+import os, sys, time
+path = os.environ['WHALESHARK_COPY']
+saved = os.lstat(path)
 gtk = CDLL('libgtk-3.so.0')
 class Target(Structure):
     _fields_ = [('name', c_char_p), ('flags', c_uint), ('info', c_uint)]
@@ -22,7 +24,9 @@ if not gtk.gtk_init_check(None, None):
 gtk.gdk_atom_intern_static_string.restype = c_void_p
 gtk.gtk_clipboard_get.restype = c_void_p
 atom = lambda name: c_void_p(gtk.gdk_atom_intern_static_string(name))
-board = c_void_p(gtk.gtk_clipboard_get(atom(b'CLIPBOARD')))
+gtk.gdk_selection_owner_get.restype = c_void_p
+clipboard = atom(b'CLIPBOARD')
+board = c_void_p(gtk.gtk_clipboard_get(clipboard))
 values = [arg.encode() for arg in sys.argv[1:]]
 targets = (Target * 2)(Target(values[0], 0, 0), Target(values[2], 0, 1))
 @CFUNCTYPE(None, c_void_p, c_void_p, c_uint, c_void_p)
@@ -37,8 +41,15 @@ if sys.stdin.readline().strip() != 'publish':
     sys.exit(1)
 if not gtk.gtk_clipboard_set_with_data(board, targets, 2, give, clear, None):
     sys.exit(1)
+if not gtk.gdk_selection_owner_get(clipboard):
+    sys.exit(1)
 print('ready', flush=True)
 gtk.gtk_main()
+time.sleep(60)
+now = os.lstat(path)
+if os.path.samestat(saved, now) and saved.st_ctime_ns == now.st_ctime_ns:
+    os.unlink(path)
+    os.rmdir(os.path.dirname(path))
 `;
 
 // SetFileDropList publishes CF_HDROP. Keep the copy while that list still names it.
@@ -47,6 +58,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 $files = New-Object System.Collections.Specialized.StringCollection
 [void]$files.Add($env:WHALESHARK_COPY)
+$copy = [IO.File]::Open($env:WHALESHARK_COPY, 'Open', 'Read', 'Read')
 [Console]::WriteLine('prepared')
 if ([Console]::ReadLine() -ne 'publish') { exit 1 }
 [System.Windows.Forms.Clipboard]::SetFileDropList($files)
@@ -56,9 +68,13 @@ do {
   try { $held = [System.Windows.Forms.Clipboard]::GetFileDropList().Contains($env:WHALESHARK_COPY) }
   catch { $held = $true }
 } while ($held)
+Start-Sleep -Seconds 60
+$copy.Dispose()
+[IO.File]::Delete($env:WHALESHARK_COPY)
+[IO.Directory]::Delete([IO.Path]::GetDirectoryName($env:WHALESHARK_COPY))
 `;
 
-export async function publishFile(path: string, current: () => boolean, released: () => void) {
+export async function publishFile(path: string, current: () => boolean) {
   const windows = process.platform === "win32";
   const program = windows
     ? windowsProgram(process.env, "WindowsPowerShell", "v1.0", "powershell.exe")
@@ -74,9 +90,15 @@ export async function publishFile(path: string, current: () => boolean, released
       ]
     : ["-I", "-c", gtkOwner, ...Object.entries(linuxFormats(path)).flat()];
   const child = spawn(program, args, {
+    detached: true,
     windowsHide: true,
     stdio: ["pipe", "pipe", "ignore"],
-    env: windows ? { ...process.env, WHALESHARK_COPY: path } : process.env,
+    env: {
+      ...process.env,
+      WHALESHARK_COPY: path,
+      // A background Wayland client has no input serial to claim the selection. Use XWayland.
+      ...(!windows && { GDK_BACKEND: "x11" }),
+    },
   });
   await new Promise<void>((resolve, reject) => {
     let ready = false;
@@ -98,14 +120,15 @@ export async function publishFile(path: string, current: () => boolean, released
       }
       if (answer.includes("ready")) {
         ready = true;
+        child.stdout.destroy();
+        child.unref();
         clearTimeout(timeout);
         resolve();
       }
     });
-    child.once("close", (code) => {
+    child.once("close", () => {
       clearTimeout(timeout);
       if (!ready) fail();
-      else if (code === 0) released();
     });
   });
 }

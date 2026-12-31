@@ -11,18 +11,21 @@ import type { MachineServers } from "./ssh/machines";
 import { fromOwnPage } from "./window-controls";
 import type { LinuxHere } from "./wsl/local";
 
-export function safeFilename(name: string) {
-  const leaf = (name.split(/[\\/]/).at(-1) ?? "")
-    .replace(/[<>:"|?*\p{Cc}\p{Cf}]/gu, "_")
-    .replace(/[ .]+$/, "");
-  if (!leaf) return "file";
-  const safe = /^(con|prn|aux|nul|com[1-9]|lpt[1-9]) *(\.|$)/i.test(leaf) ? "_" + leaf : leaf;
-  if (Buffer.byteLength(safe) <= 240) return safe;
-  const extension = extname(safe);
+export function safeFilename(name: string, platform: NodeJS.Platform = process.platform) {
+  const windows = platform === "win32";
+  let leaf = (name.split(windows ? /[\\/]/ : "/").at(-1) ?? "").replace(/[\p{Cc}\p{Cf}]/gu, "_");
+  if (windows) {
+    leaf = leaf.replace(/[<>:"|?*]/g, "_").replace(/[ .]+$/, "");
+    if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9]) *(\.|$)/i.test(leaf)) leaf = "_" + leaf;
+  }
+  if (!leaf || leaf === "." || leaf === "..") return "file";
+  const limit = windows ? 240 : 255;
+  if (Buffer.byteLength(leaf) <= limit) return leaf;
+  const extension = extname(leaf);
   const tail = Buffer.byteLength(extension) < 120 ? extension : "";
   let short = "";
-  for (const point of safe) {
-    if (Buffer.byteLength(short + point + tail) > 240) break;
+  for (const point of leaf) {
+    if (Buffer.byteLength(short + point + tail) > limit) break;
     short += point;
   }
   return short + tail;
@@ -33,6 +36,36 @@ const existing = async (path: string) =>
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
     throw error;
   });
+
+async function publishNew(path: string, target: string, current: () => boolean) {
+  try {
+    await link(path, target);
+    return path;
+  } catch (error) {
+    if (!current() || (error instanceof Error && "code" in error && error.code === "EEXIST"))
+      throw error;
+  }
+
+  // FAT and some network mounts support exclusive creation and rename but not hard links.
+  const reservation = await open(target, "wx", 0o600);
+  const saved = await reservation.stat({ bigint: true }).finally(() => reservation.close());
+  async function reserved() {
+    const now = await existing(target);
+    return (
+      now?.dev === saved.dev &&
+      now.ino === saved.ino &&
+      now.ctimeNs === saved.ctimeNs &&
+      now.size === 0n
+    );
+  }
+  try {
+    if (!(await reserved()) || !current()) throw new Error("Destination changed");
+    await rename(path, target);
+  } catch (error) {
+    if (await reserved()) await unlink(target);
+    throw error;
+  }
+}
 
 async function destination(window: BrowserWindow, name: string) {
   const choice = await dialog.showSaveDialog(window, {
@@ -223,31 +256,11 @@ export function installFileTransfers(
               return "write";
             await rename(path, place.target);
             partial = undefined;
-          } else await link(path, place.target);
+          } else partial = await publishNew(path, place.target, current);
         } else {
           if (!current()) return lost();
-          const owned = folder!;
-          const saved = await lstat(path, { bigint: true });
-          if (!current()) return lost();
           publishing = true;
-          await publishFile(path, current, () => {
-            setTimeout(
-              () =>
-                void existing(path)
-                  .then(async (now) => {
-                    if (
-                      now?.dev !== saved.dev ||
-                      now.ino !== saved.ino ||
-                      now.ctimeNs !== saved.ctimeNs
-                    )
-                      return;
-                    await unlink(path);
-                    await rmdir(owned);
-                  })
-                  .catch(() => undefined),
-              60000,
-            ).unref();
-          });
+          await publishFile(path, current);
           partial = folder = undefined;
         }
         return "done";

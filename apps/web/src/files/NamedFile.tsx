@@ -60,7 +60,6 @@ function FileButton({
     words !== undefined && line !== undefined && !new RegExp(`(?:#L|:)${line}(?!\\d)`).test(words);
   return (
     <>
-      {" "}
       <button
         {...actions.events}
         type="button"

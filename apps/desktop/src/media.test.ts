@@ -6,12 +6,16 @@ import { serverChannels } from "./server-channels";
 import { installMedia } from "./media";
 import type { BrowserWindow, IpcMain } from "electron";
 import type { MachineServers } from "./ssh/machines";
-import { mkdtemp, readFile, rm, writeFile, readdir, symlink } from "node:fs/promises";
+import { link, mkdtemp, readFile, rm, writeFile, readdir, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { mediaPageBytes } from "@whaleshark/protocol";
 const choose = vi.hoisted(() => vi.fn());
 const replace = vi.hoisted(() => vi.fn());
 const userData = vi.hoisted(() => vi.fn());
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...fs, link: vi.fn(fs.link) };
+});
 vi.mock("electron", () => ({
   app: { getPath: userData },
   dialog: { showSaveDialog: choose, showMessageBox: replace },
@@ -171,6 +175,31 @@ test("save pins the file version, reports progress and publishes complete binary
   expect(bytes.equals(await readFile(target))).toBe(true);
 });
 
+test.each(["unused", "taken"])(
+  "a drive without hard links saves only to a free name (%s)",
+  async (state) => {
+    const racing = state === "taken";
+    const { run, root, target } = await transfers(Buffer.from("new"));
+    choose.mockResolvedValueOnce({ filePath: target });
+    vi.mocked(link).mockImplementationOnce(async () => {
+      if (racing) await writeFile(target, "other");
+      throw Object.assign(new Error("Links unavailable"), { code: "EOPNOTSUPP" });
+    });
+    expect(await run("save")).toBe(racing ? "write" : "done");
+    expect(await readFile(target, "utf8")).toBe(racing ? "other" : "new");
+    expect(await readdir(root)).toEqual([upload.name]);
+  },
+);
+
+test.each([
+  ["Notes 12:30?.md", "Notes 12_30_.md"],
+  ["aux.c", "_aux.c"],
+  ["name. ", "name"],
+])("only Windows needs to change %s", (name, windows) => {
+  expect(safeFilename(name, "linux")).toBe(name);
+  expect(safeFilename(name, "win32")).toBe(windows);
+});
+
 test("zero-byte clipboard copies have private safe paths and native file formats", async () => {
   const { run, root } = await transfers(Buffer.alloc(0));
   expect(await run("copy", { ...upload, name: "../../folder\\lake one.zip" })).toBe("done");
@@ -182,8 +211,9 @@ test("zero-byte clipboard copies have private safe paths and native file formats
   expect(formats["text/uri-list"]).toMatch(/^file:\/\/\/.*lake%20one.zip\r\n$/);
   expect(formats["x-special/gnome-copied-files"]).toBe("copy\n" + formats["text/uri-list"].trim());
   expect(windowsDrop).toContain("::SetFileDropList(");
+  expect(windowsDrop).toContain("[IO.File]::Delete($env:WHALESHARK_COPY)");
   expect(safeFilename("x/..")).toBe("file");
-  expect(safeFilename("CON.txt")).toBe("_CON.txt");
+  expect(safeFilename("CON.txt", "win32")).toBe("_CON.txt");
   expect(safeFilename("🎣".repeat(100) + ".gif")).toMatch(/\.gif$/);
 });
 

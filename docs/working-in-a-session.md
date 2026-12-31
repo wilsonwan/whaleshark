@@ -631,7 +631,8 @@ a file in **Files**. Escape closes the menu.
   follows your browser settings.
 - On desktop, **Copy file** lets you paste the file into a folder or attach it to an email.
   **Copy contents** copies text and **Copy picture** copies pixels. Use **Copy file** to keep
-  the original format and animation.
+  the original format and animation. On Linux, **Copy file** needs Python 3 and GTK 3 with
+  X11 or XWayland.
 - **Copy path** starts at the session folder. **Copy full path** includes the folder on the
   computer holding the file, including a worktree when the session uses one. A sent attachment
   has **Copy filename**. For a picture or recording on the web, **Copy web address** copies

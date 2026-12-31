@@ -53,6 +53,12 @@ const links = (body: HTMLElement) =>
     .queryAllByRole("button")
     .map((link) => `${link.textContent}: ${link.title}`);
 
+test("file links keep the spacing around opening punctuation", async () => {
+  const body = await read("See (src/pay/retry.ts) and “[the guide](docs/guide.md)”.");
+  expect(links(body)).toHaveLength(2);
+  expect(body.textContent).toContain("See (src/pay/retry.ts) and “the guide”.");
+});
+
 test("the files that an answer names open at their line, and other names stay words", async () => {
   const body = await read(answer);
   expect(links(body)).toEqual([
