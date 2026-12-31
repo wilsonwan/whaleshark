@@ -191,6 +191,7 @@ function Header({ entry }: { entry: JoinedProject }) {
           trigger={
             <IconButton
               ref={actions}
+              focusableWhenDisabled
               data-folder-actions=""
               label={`Actions for ${entry.name}`}
               icon={<Ellipsis />}
