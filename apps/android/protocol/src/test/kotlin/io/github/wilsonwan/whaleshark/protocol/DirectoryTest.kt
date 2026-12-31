@@ -42,6 +42,18 @@ class DirectoryTest {
     }
 
     @Test
+    fun onlyRemovedWorktreesCanBeMarkedAsCleaned() {
+        fun tree(state: String, more: String = "") =
+            readSession(""","worktree":{"branch":"topic","state":"$state"$more}""")
+
+        assertEquals(false, tree("removed").worktreeCleaned)
+        assertEquals(false, tree("ready", ""","cleaned":true""").worktreeCleaned)
+        val removed = tree("removed", ""","cleaned":true""")
+        assertEquals(WorktreeState.REMOVED, removed.worktree)
+        assertTrue(removed.worktreeCleaned)
+    }
+
+    @Test
     fun linkedPullIsNullableAndDistinguishesUnavailableWatchingFromOff() {
         assertEquals(readSession(), readSession(""","pullRequest":null"""))
         fun link(extra: String) =

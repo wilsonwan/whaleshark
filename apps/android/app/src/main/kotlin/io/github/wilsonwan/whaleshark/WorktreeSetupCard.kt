@@ -99,7 +99,7 @@ private fun SetupAttempt(
         latest = next
         now = System.currentTimeMillis() + connection.clockAhead
     }
-    LaunchedEffect(lifecycle, workingSince, revision) {
+    LaunchedEffect(lifecycle, worktree, workingSince, revision) {
         if (busy) return@LaunchedEffect
         val requested = revision
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {

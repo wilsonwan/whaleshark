@@ -223,6 +223,7 @@ describe("client connection", () => {
           "project-removal-count",
           "folder-commands",
           "command-pages",
+          "worktree-restore",
           "worktree-setup",
           "worktree-setup-wait",
           "folder-pins",

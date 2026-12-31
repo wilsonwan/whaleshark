@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { errorCode, type SessionEntity } from "@whaleshark/protocol";
@@ -271,6 +271,80 @@ describe("automatic setup in a new worktree", () => {
         { text: expect.stringContaining("plan.txt 4") },
       ]);
       expect((await setup(back, session)).steps.at(-1)?.state).toBe("succeeded");
+    },
+  );
+
+  test.each([0, 3])(
+    "restores after cleanup and delivers once when setup exits %i",
+    async (code) => {
+      repository();
+      await start("worktree-cleanup", { ...serverEnvironment(), SHELL: "/bin/sh" });
+      const project = await addProject(await terminalClient(), folder);
+      const client = await connect();
+      const runs = join(root, "setup-runs");
+      await approve(client, project, `pwd >> "${runs}"`);
+      const {
+        session: { id },
+      } = await startInWorktree(client, project);
+      const tree = await client.client.call("sessions.worktree", { session: id });
+      const first = await vi.waitFor(async () => {
+        const attempt = await setup(client, id);
+        expect(attempt.state).toBe("succeeded");
+        return attempt.attempt;
+      }, wait);
+      await client.client.call("sessions.archive", { session: id, archived: true });
+      writeFileSync(join(home, "advance"), String(15 * 86_400_000));
+      await client.client.call("ping", {});
+      const { plan, proposed } = await client.client.call("worktrees.cleanupPlan", {});
+      expect(proposed.map((row) => row.session)).toContain(id);
+      const { results } = await client.client.call("worktrees.cleanUp", {
+        plan,
+        remove: [id],
+        deleteBranches: [],
+      });
+      expect(results).toMatchObject([{ outcome: "removed" }]);
+      const archived = await client.client.call("sessions.get", { sessions: [id] });
+      expect(archived.sessions[0]?.data.worktree).toMatchObject({
+        state: "removed",
+        cleaned: true,
+      });
+      expect(existsSync(tree.folder)).toBe(false);
+      const line = `test -f .env || exit 9; pwd >> "${runs}"; exit ${code}`;
+      await approve(client, project, line);
+      const older = await connect(undefined, "worktree-restore");
+      expect(
+        (await refusal(older.client.call("sessions.send", { session: id, text: "folder" }))).code,
+      ).toBe(errorCode.worktreeRemoved);
+      expect(existsSync(tree.folder)).toBe(false);
+      expect(await turn(client, id, "folder")).toBe("done");
+      const second = await vi.waitFor(async () => {
+        const attempt = await setup(client, id);
+        expect(attempt.attempt).not.toBe(first);
+        expect(attempt).toMatchObject({
+          state: code === 0 ? "succeeded" : "failed",
+          exitCode: code,
+          command: { line },
+        });
+        return attempt.attempt;
+      }, wait);
+      expect(readFileSync(runs, "utf8").trim().split("\n")).toEqual([
+        tree.sessionFolder,
+        tree.sessionFolder,
+      ]);
+      const back = await connect();
+      expect((await setup(back, id)).attempt).toBe(second);
+      const items = known(await timeline(back, id));
+      expect(items.filter((item) => item.kind === "user")).toHaveLength(1);
+      expect(items.flatMap((item) => (item.kind === "agent" ? [item.text] : []))).toEqual([
+        `Working in ${tree.sessionFolder}`,
+      ]);
+      const notices = items.filter(
+        (item) => item.kind === "notice" && item.text.startsWith("Restored the worktree"),
+      );
+      expect(notices).toHaveLength(1);
+      expect(items.indexOf(notices[0]!)).toBeLessThan(
+        items.findIndex((item) => item.kind === "agent"),
+      );
     },
   );
 

@@ -1,5 +1,6 @@
 import { GitBranch, Info, Trash2 } from "lucide-react";
 import { createContext, useContext, useRef, useState, type ReactNode } from "react";
+import { canRestoreWorktree } from "../composer/worktree-block";
 import { composerOf } from "../composer/focus";
 import { commandById, runCommand } from "../commands/registry";
 import { PathText } from "../git/PathText";
@@ -197,6 +198,13 @@ function LostWorktree({ session, state }: { session: Session; state: "missing" |
   const { disabled, reason, open } = useActions(session);
   const button = useRef<HTMLButtonElement>(null);
   const archived = useFolderArchived(session.project);
+  const restore = canRestoreWorktree(session, useConnection());
+  if (restore)
+    return (
+      <p className="box-row" aria-live="polite">
+        Sending a message will try to restore this worktree.
+      </p>
+    );
   if (state === "removed" && archived)
     return <p className="box-row">This session's worktree was removed.</p>;
   return (

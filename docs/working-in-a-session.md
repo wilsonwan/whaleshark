@@ -1170,6 +1170,17 @@ at the same time, or when the folder itself must stay as it is.
   Whaleshark leaves the session and changes in place.
 - When you are done, choose **Remove worktree…**. Whaleshark warns you if work would be lost.
 
+After automatic cleanup, **Clean up worktrees**, or removal with Git, send a message in the same
+conversation to restore the worktree. Opening the conversation leaves the folder alone. Sending
+also works in an archived session. **Remove worktree…** is final for that session.
+
+Whaleshark uses the original folder and the latest commit on the local branch. If the branch
+is gone, it recreates it at the last known commit when that commit is still on the computer.
+A line in the conversation tells you which happened. Uncommitted changes cannot be recovered.
+The usual ignored files are copied again and the currently approved setup command runs again.
+If the path is occupied, the branch is in use elsewhere or the commit is unavailable, your
+message stays available to try again.
+
 When you delete a session that has a worktree, Whaleshark says what happens to it and offers to
 remove it too if no work would be lost. A worktree with changes always stays. To remove one with
 changes, choose **Remove worktree…** in the session's menu on the desktop before you delete the

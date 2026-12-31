@@ -155,9 +155,10 @@ export class WorktreeSetups {
     permission: Permission | undefined,
     started: number,
     measured: WorktreeSetupStep[],
+    restored = false,
   ) {
     const command = this.#options.approved(project);
-    if (!command || this.#latest(session)?.worktree === worktree) return;
+    if (!command || (!restored && this.#latest(session)?.worktree === worktree)) return;
     this.#begin(session, worktree, command, started, preparation(measured, false), permission);
   }
 

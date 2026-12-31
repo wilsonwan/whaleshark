@@ -5,6 +5,7 @@ import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.Delivery
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
+import io.github.wilsonwan.whaleshark.protocol.WORKTREE_RESTORE
 import io.github.wilsonwan.whaleshark.protocol.WorktreeState
 import io.github.wilsonwan.whaleshark.sessions.PAUSED_REFUSAL
 import java.util.UUID
@@ -41,6 +42,8 @@ internal fun MachineSessions.messageWay(
             MessageWay.Closed(
                 "Whaleshark can’t find this session’s worktree. Check its folder or start a new session."
             )
+        row.worktree == WorktreeState.REMOVED && WORKTREE_RESTORE in connection.features ->
+            MessageWay.Closed("The worktree was removed.")
         action == null -> MessageWay.Closed("The agent is busy. Send the $what when it is done.")
         else ->
             MessageWay.Open(connection, agent, action.preferred(connection, waitForEnd).delivery)

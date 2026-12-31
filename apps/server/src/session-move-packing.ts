@@ -382,12 +382,13 @@ export class SessionMovePacking implements MovePacking {
         JSON.stringify(journal),
       );
       if (checkout) await installCheckout(this.#options, checkout, controller.signal);
+      const repositoryId = checkout ? await fileIdentity(checkout.plan.repository) : undefined;
       controller.signal.throwIfAborted();
       const store = new SessionStore(db);
       inTransaction(db, () => {
         transfer.commit();
         if (checkout) {
-          store.insertWorktree(checkout.plan);
+          store.insertWorktree(checkout.plan, repositoryId);
           store.attachWorktree(transfer.session, checkout.plan.id);
         }
         for (const { path } of journal.media) {

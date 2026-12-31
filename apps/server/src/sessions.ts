@@ -933,6 +933,7 @@ export class Sessions implements ToolSessions {
   });
   #escalated = new WeakSet<object>();
   #reserved = 0;
+  #restoredSetup = new Map<string, () => void>();
   #removals = new Map<string, { done: Promise<void>; terminals: "close" | "preserve" }>();
   #worktreeWork = new Map<string, Promise<unknown>>();
   #presence: Pick<WorktreePresence, "present">;
@@ -8243,6 +8244,7 @@ export class Sessions implements ToolSessions {
     live.turn = turn;
     live.suggestion = undefined;
     live.usageTurn = { seq: firstSeq, at: null, record: turn.record };
+    this.#runRestoredSetup(next.id);
     if (cancelled && input.kind === "message" && input.automatic !== "limit-reset")
       this.#continues.schedule();
     this.#put(live);
@@ -9299,7 +9301,7 @@ export class Sessions implements ToolSessions {
       });
       if (result.removed) {
         if (detached) this.#store.setWorktreeState(worktree.id, "removed", this.#clock.now());
-        else this.#setWorktreeState(this.#get(sessionId), "removed");
+        else this.#setWorktreeState(this.#get(sessionId), "removed", terminals === "preserve");
         for (const id of users)
           if (terminals === "close") await this.#options.closeTerminals?.(id, true);
       }
@@ -9328,6 +9330,69 @@ export class Sessions implements ToolSessions {
         this.#markPresence(this.#get(stored.session), present);
       }
     }
+  }
+
+  #runRestoredSetup(id: string) {
+    const start = this.#restoredSetup.get(id);
+    if (!start) return;
+    this.#restoredSetup.delete(id);
+    start();
+  }
+
+  restoreForSend<T>(
+    params: ParsedParams<"sessions.send">,
+    restore: (
+      project: string,
+      tree: SessionWorktree,
+    ) => Promise<{ notice: string; setup: () => void } | undefined>,
+    deliver: () => T | Promise<T>,
+  ): T | Promise<T> {
+    const live = this.#get(params.session);
+    const owner = this.#owner(params.session);
+    const { worktree, project, id } = owner.record;
+    if (
+      !worktree ||
+      (worktree.state !== "missing" && !worktree.cleaned) ||
+      (params.key !== undefined && this.#hasMessage(live, params.key))
+    )
+      return deliver();
+    this.#refuseSource(live);
+    this.#options.pause?.refuse(params.session);
+    const users = [...this.#store.worktreeUsers(id)];
+    for (const user of users) {
+      this.#refuseClaim(user);
+      if (turnRuns(this.#data(this.#get(user)).state))
+        throw new MethodError(
+          errorCode.sessionBusy,
+          "Wait for the current turn to finish before restoring this worktree.",
+        );
+    }
+    let finished = () => {};
+    this.#removals.set(id, {
+      terminals: "preserve",
+      done: new Promise<void>((settle) => (finished = settle)),
+    });
+    const resume = async () => {
+      try {
+        for (const user of users)
+          await this.#closeAgent(this.#get(user), "its worktree is being restored");
+        const result = await restore(project, worktree);
+        this.#setWorktreeState(owner, "ready");
+        if (result) {
+          this.#notice(live, result.notice);
+          this.#restoredSetup.set(params.session, result.setup);
+        }
+      } finally {
+        this.#removals.delete(id);
+        finished();
+      }
+      try {
+        return await deliver();
+      } finally {
+        this.#runRestoredSetup(params.session);
+      }
+    };
+    return resume();
   }
 
   beforeStop<T>(session: string, deliver: () => T): () => T {
@@ -9418,7 +9483,7 @@ export class Sessions implements ToolSessions {
     if (state === "missing" && present) this.#setWorktreeState(live, "ready");
   }
 
-  #setWorktreeState(live: Live, state: WorktreeState): void {
+  #setWorktreeState(live: Live, state: WorktreeState, cleaned = false): void {
     const worktree = live.record.worktree;
     if (worktree === null) return;
     inTransaction(this.#options.db, () =>
@@ -9426,12 +9491,16 @@ export class Sessions implements ToolSessions {
         worktree.id,
         state,
         state === "removed" ? this.#clock.now() : null,
+        cleaned,
       ),
     );
     for (const id of this.#store.worktreeUsers(live.record.id)) {
       const user = this.#find(id);
       if (user?.record.worktree?.id !== worktree.id) continue;
-      user.record = { ...user.record, worktree: { ...user.record.worktree, state } };
+      const updated = { ...user.record.worktree, state };
+      if (cleaned) updated.cleaned = true;
+      else delete updated.cleaned;
+      user.record = { ...user.record, worktree: updated };
       this.#put(user);
     }
     this.#options.log(

@@ -23,6 +23,55 @@ import { plan, proposal } from "../test/cleanup";
 import { liveSource, result, sessionEntity } from "../test/server";
 import { restoreRealTimers } from "../test/timers";
 
+describe("restoring a worktree from the message box", () => {
+  test.each([
+    { state: "missing" as const, branch: "topic" },
+    { state: "removed" as const, branch: "topic", cleaned: true as const },
+  ])("allows Send and Enter for $state and keeps a refused draft", async (worktree) => {
+    const source = createAgentSource({
+      sessions: [session("a", { worktree })],
+      features: ["worktree-restore"],
+    });
+    const send = vi
+      .spyOn(source, "send")
+      .mockResolvedValueOnce(failed("The original path is occupied."))
+      .mockResolvedValue(ok(undefined));
+    const { user } = renderApp({ source });
+    await openSession();
+    expect(
+      await screen.findByText("Sending a message will try to restore this worktree."),
+    ).toBeTruthy();
+    const field = screen.getByRole("textbox", { name: "Message" });
+    await user.type(field, "keep this{Enter}");
+    expect(await screen.findByText("The original path is occupied.")).toBeTruthy();
+    expect(screen.getByDisplayValue("keep this")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(send.mock.calls.map((call) => call.slice(0, 3))).toEqual([
+      ["a", "keep this", "start"],
+      ["a", "keep this", "start"],
+    ]);
+  });
+  test("keeps older servers and explicit removals blocked", async () => {
+    const source = createAgentSource({
+      sessions: [session("a", { worktree: { branch: "topic", state: "missing" } })],
+      features: [],
+    });
+    const send = vi.spyOn(source, "send");
+    const { user } = renderApp({ source });
+    await openSession();
+    await user.type(screen.getByRole("textbox", { name: "Message" }), "keep this{Enter}");
+    act(() => {
+      source.put({ sessions: [session("a", { worktree: { branch: "topic", state: "removed" } })] });
+      source.reconnect(["worktree-restore"]);
+    });
+    await user.keyboard("{Enter}");
+    expect(screen.queryByText(/try to restore/)).toBeNull();
+    expect(screen.getByDisplayValue("keep this")).toBeTruthy();
+    expect(send).not.toHaveBeenCalled();
+  });
+});
+
 describe("moving a session to a worktree", () => {
   afterEach(() => restoreRealTimers());
   const command = commandById("session.moveToWorktree");

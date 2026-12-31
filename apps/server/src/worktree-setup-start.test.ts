@@ -2,9 +2,11 @@ import { join } from "node:path";
 import { errorCode, type Terminal } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
 import { goOnAfterMs } from "./cut-off.ts";
+import { git } from "./git-test-support.ts";
 import { MethodError } from "./method-error.ts";
 import { deliverPrompt, scheduleDelivery } from "./schedules/delivery.ts";
 import {
+  env,
   open,
   remoteWithClone,
   repo,
@@ -368,6 +370,60 @@ test("the copy step distinguishes unreadable, skipped and missing matches", asyn
     state: "skipped",
     reason: expect.stringMatching(/No matching files/),
   });
+});
+
+test("a restored worktree holds the message when the new setup requires waiting", async () => {
+  const scene = await open();
+  const { call, project, agent } = scene;
+  const session = await scene.start({ branch: "restore" });
+  const { folder } = await scene.details(session);
+  git(env, repo, "worktree", "remove", folder);
+  const terminals = heldSetup();
+  await call("projects.setChoices", { project, commands: [{ ...command, waitForSetup: true }] });
+  await call("sessions.send", { session, text: "continue" }, ["worktree-restore"]);
+  const { setup } = await call("sessions.worktreeSetup", { session });
+  expect(setup?.steps.at(-1)).toMatchObject({ kind: "agent", state: "pending" });
+  expect(agent.opened).toEqual([]);
+  terminals.exit(0);
+  await vi.waitFor(() => expect(agent.opened[0]?.turns).toEqual(["continue"]));
+  expect(terminals.create).toHaveBeenCalledTimes(1);
+});
+
+test("a restoration starts the current approved command once and a failed attempt can be retried", async () => {
+  const scene = await open();
+  const project = scene.project;
+  const create = vi
+    .spyOn(Terminals.prototype, "create")
+    .mockRejectedValue(new MethodError(errorCode.tooManyTerminals, "No terminal available."));
+  await scene.call("projects.setChoices", { project, commands: [command] });
+  const session = await scene.start({ branch: "again" });
+  const { folder } = await scene.details(session);
+  const setup = async () => (await scene.call("sessions.worktreeSetup", { session })).setup!;
+  const original = await setup();
+  git(env, repo, "worktree", "remove", folder);
+  const line = "pwd";
+  await scene.call("projects.setChoices", { project, commands: [{ ...command, line }] });
+  const send = () =>
+    scene.call(
+      "sessions.send",
+      { session, text: "work", key: "14544df6-a590-4814-b093-a14c928f8b35" },
+      ["worktree-restore"],
+    );
+  await Promise.all([send(), send()]);
+  await vi.waitFor(() => expect(scene.agent.last().turns).toEqual(["work"]));
+  const restored = await setup();
+  expect(restored.attempt).not.toBe(original.attempt);
+  expect(restored).toMatchObject({
+    state: "failed",
+    command: { line },
+    reason: "No terminal available.",
+  });
+  expect(restored.steps.at(-1)).toMatchObject({ kind: "agent", state: "succeeded" });
+  expect(create).toHaveBeenCalledTimes(2);
+  await scene.call("sessions.retryWorktreeSetup", { session, attempt: restored.attempt });
+  expect((await setup()).attempt).not.toBe(restored.attempt);
+  expect(create).toHaveBeenCalledTimes(3);
+  expect(scene.agent.last().turns).toEqual(["work"]);
 });
 
 test("a refused checkout and an ordinary session never reach setup", async () => {

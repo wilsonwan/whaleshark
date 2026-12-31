@@ -49,6 +49,7 @@ fun iconChoices(project: String) =
     )
 
 const val FOLDER_COMMANDS = "folder-commands"
+const val WORKTREE_RESTORE = "worktree-restore"
 const val WORKTREE_SETUP = "worktree-setup"
 const val WORKTREE_SETUP_WAIT = "worktree-setup-wait"
 const val MAX_FOLDER_COMMANDS = 20

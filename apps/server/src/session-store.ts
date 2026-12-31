@@ -104,6 +104,7 @@ export interface SessionRecord {
 }
 
 export interface SessionWorktree {
+  cleaned?: true;
   id: string;
   branch: string;
   state: WorktreeState;
@@ -119,7 +120,7 @@ export interface SessionWorktree {
 
 /** The folders and branches of the worktree records not `removed`, whatever their state. */
 export function heldWorktreeNames(db: DatabaseSync): {
-  folder(folder: string): boolean;
+  folder(folder: string, except?: string): boolean;
   branch(repository: string, branch: string, except: string): boolean;
 } {
   const holds = (condition: string, ...values: string[]) =>
@@ -127,13 +128,13 @@ export function heldWorktreeNames(db: DatabaseSync): {
       .prepare(`SELECT 1 FROM worktrees WHERE state <> 'removed' AND ${condition}`)
       .get(...values) !== undefined;
   return {
-    folder: (folder) =>
+    folder: (folder, except = "") =>
       hostPathKind(folder) === "drive"
         ? db
-            .prepare("SELECT folder FROM worktrees WHERE state <> 'removed'")
-            .all()
+            .prepare("SELECT folder FROM worktrees WHERE state <> 'removed' AND id <> ?")
+            .all(except)
             .some((row) => hostPathKey(String(row.folder)) === hostPathKey(folder))
-        : holds("folder = ?", folder),
+        : holds("folder = ? AND id <> ?", folder, except),
     branch: (repository, branch, except) =>
       hostPathKind(repository) === "drive"
         ? db
@@ -346,7 +347,8 @@ const sessionAndWorktreeColumns = `${sessionColumns
   )}, choices.fast, choices.ultracode, woken.at AS woke_at, CASE WHEN s.state = 'error' THEN
     (SELECT json_extract(body, '$.limit') FROM timeline_items WHERE session_id = s.id
       AND json_extract(body, '$.kind') IN ('turn-end','agent-switch') ORDER BY seq DESC LIMIT 1)
-    END AS last_limit, ${linkColumns}, s.worktree_id, w.branch AS worktree_branch, w.state AS worktree_state, w.folder AS worktree_folder, w.session_folder AS worktree_session_folder, w.repository AS worktree_repository, w.session_id AS worktree_owner`;
+    END AS last_limit, ${linkColumns}, s.worktree_id, w.branch AS worktree_branch, w.state AS worktree_state,
+    (SELECT cleaned FROM worktree_restore WHERE worktree_id = w.id) AS worktree_cleaned, w.folder AS worktree_folder, w.session_folder AS worktree_session_folder, w.repository AS worktree_repository, w.session_id AS worktree_owner`;
 
 const sessionsAndWorktrees =
   "sessions s LEFT JOIN session_model_choices choices ON choices.session_id = s.id LEFT JOIN session_wakes woken ON woken.session_id = s.id LEFT JOIN worktrees w ON w.id = s.worktree_id";
@@ -440,6 +442,8 @@ function sessionRecord(row: Record<string, unknown>): SessionRecord {
         ? {
             id: row.worktree_id,
             branch: String(row.worktree_branch),
+            ...(row.worktree_state === "removed" &&
+              row.worktree_cleaned === 1 && { cleaned: true as const }),
             state: worktreeStateSchema.parse(String(row.worktree_state)),
             folder: String(row.worktree_folder),
             sessionFolder: String(row.worktree_session_folder),
@@ -588,6 +592,12 @@ export class SessionStore {
     ) STRICT`);
     db.exec(`CREATE TABLE IF NOT EXISTS delayed_queues (
       session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE
+    ) STRICT`);
+    db.exec(`CREATE TABLE IF NOT EXISTS worktree_restore (
+      worktree_id TEXT PRIMARY KEY REFERENCES worktrees(id) ON DELETE CASCADE,
+      repository_id TEXT,
+      tip TEXT,
+      cleaned INTEGER NOT NULL DEFAULT 0
     ) STRICT`);
     db.exec(`CREATE TABLE IF NOT EXISTS worktree_renames (
       worktree_id TEXT PRIMARY KEY REFERENCES worktrees(id) ON DELETE CASCADE,
@@ -877,7 +887,7 @@ export class SessionStore {
     else this.#setWoken.run(session.id, session.wokeAt);
   }
 
-  insertWorktree(worktree: StoredWorktree): void {
+  insertWorktree(worktree: StoredWorktree, repositoryId?: string | null): void {
     this.db
       .prepare(
         `INSERT INTO worktrees (${worktreeColumns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -897,6 +907,28 @@ export class SessionStore {
         worktree.removed,
         worktree.lastTurnEnd,
       );
+    if (repositoryId)
+      this.db
+        .prepare("INSERT INTO worktree_restore (worktree_id,repository_id) VALUES (?,?)")
+        .run(worktree.id, repositoryId);
+  }
+
+  rememberTip(id: string, tip: string): void {
+    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(tip)) return;
+    this.db
+      .prepare(`INSERT INTO worktree_restore (worktree_id,tip) VALUES (?,?)
+      ON CONFLICT(worktree_id) DO UPDATE SET tip = excluded.tip`)
+      .run(id, tip);
+  }
+
+  worktreeRecovery(id: string) {
+    const row = this.db
+      .prepare("SELECT tip,repository_id FROM worktree_restore WHERE worktree_id=?")
+      .get(id);
+    return {
+      tip: typeof row?.tip === "string" ? row.tip : undefined,
+      repositoryId: typeof row?.repository_id === "string" ? row.repository_id : undefined,
+    };
   }
 
   endWorktreeTurn(record: SessionRecord, time: number): void {
@@ -914,6 +946,8 @@ export class SessionStore {
 
   attachWorktree(sessionId: string, worktreeId: string): void {
     this.#clearRename(worktreeId);
+    const tree = this.worktree(worktreeId);
+    if (tree) this.rememberTip(worktreeId, tree.baseCommit);
     this.db
       .prepare("UPDATE sessions SET worktree_id = ?, checkout = NULL WHERE id = ?")
       .run(worktreeId, sessionId);
@@ -993,7 +1027,16 @@ export class SessionStore {
     this.db.prepare("UPDATE sessions SET checkout = NULL WHERE worktree_id = ?").run(id);
   }
 
-  setWorktreeState(id: string, state: WorktreeState, removed: number | null): void {
+  setWorktreeState(
+    id: string,
+    state: WorktreeState,
+    removed: number | null,
+    cleaned = false,
+  ): void {
+    this.db
+      .prepare(`INSERT INTO worktree_restore (worktree_id,cleaned) VALUES (?,?)
+      ON CONFLICT(worktree_id) DO UPDATE SET cleaned = excluded.cleaned`)
+      .run(id, Number(cleaned));
     this.db
       .prepare("UPDATE worktrees SET state = ?, removed = ? WHERE id = ?")
       .run(state, removed, id);
