@@ -8,6 +8,25 @@ Open **Settings**, then **MCP servers**. With more than one computer, choose one
 
 This page describes the phone app. The desktop app has the same page and does the same.
 
+## Ask an agent to add a local program
+
+In a session, tell the agent which program to run, its public arguments and whether to use it in
+this folder or every folder on this computer. For example, “Add a local MCP server named notes.
+Run notes-reader with --local for this folder only. It needs a key named NOTES_KEY.”
+
+If asked, check the program, arguments and folders before pressing **Allow once**. For a key,
+check the destination again and use **Save key** in the private request. On the phone, press
+**Enter key** first. Even in Full access, you choose whether to save the key. **Decline** leaves
+the server out. Enter the key only in this private field. A regular secret request gives the
+value to the agent.
+
+The computer stores the key privately and supplies it to the program without giving it to the
+agent. Check the addition in **Settings** → **MCP servers**. Start a new session to use the tools.
+The program starts on demand.
+
+The agent can add a new local name with at most one key. Use Settings for web addresses, sign-in,
+other environment variables, more keys, hub sharing, edits or removal.
+
 ## Use an app in a conversation
 
 On the phone and the desktop, a tool used by Codex can show a small app under its step.

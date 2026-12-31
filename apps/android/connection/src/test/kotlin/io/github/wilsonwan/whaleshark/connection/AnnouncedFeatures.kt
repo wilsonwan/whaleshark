@@ -55,6 +55,7 @@ internal val announcedFeatures =
         "mission-folder-asks",
         "mcp-edits",
         "mcp-command-startup",
+        "mcp-agent-add",
         "start-anew",
         "restart-agent",
         "computer-use",

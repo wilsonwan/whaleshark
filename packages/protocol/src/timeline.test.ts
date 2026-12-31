@@ -352,6 +352,23 @@ describe("the request item", () => {
     const secret = { kind: "secret", label: "Package registry token", reason: null };
     const item = (fields: Record<string, unknown>) => requestItem({ details: secret, ...fields });
 
+    test("an MCP destination can accompany the legacy explanation but never the key", () => {
+      const mcp = { name: "notes", scope: "project", variable: "NOTES_KEY" };
+      const details = { ...secret, mcp };
+      expect(requestItemSchema.parse(item({ outcome: "open", details })).details).toEqual(details);
+      expect(accepts(requestItemSchema, item({ outcome: "open" }))).toBe(true);
+      for (const extra of [{ scope: "other" }, { variable: "123" }, { value: "private" }])
+        expect(
+          accepts(
+            requestItemSchema,
+            item({ outcome: "open", details: { ...details, mcp: { ...mcp, ...extra } } }),
+          ),
+        ).toBe(false);
+      expect(
+        accepts(requestItemSchema, item({ outcome: "answered", details, value: "private" })),
+      ).toBe(false);
+    });
+
     test("an answered one carries no other field, as an item or in a timeline", () => {
       for (const extra of [
         { value: "not-a-real-token-0000" },

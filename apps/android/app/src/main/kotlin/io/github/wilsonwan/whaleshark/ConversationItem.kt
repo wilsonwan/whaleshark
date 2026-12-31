@@ -675,7 +675,7 @@ private fun toolsAnswer(accepted: Boolean) =
 
 internal fun RequestDetails.heading() =
     when (this) {
-        is RequestDetails.Secret -> label
+        is RequestDetails.Secret -> mcp?.variable ?: label
         is RequestDetails.Approval -> asks ?: title
         is RequestDetails.Trust -> "Trust $folder?"
         is RequestDetails.Questions -> "The agent asked"
@@ -684,12 +684,14 @@ internal fun RequestDetails.heading() =
 private fun ItemContent.Request.words(): String {
     val result =
         when (outcome) {
-            RequestOutcome.CANCELLED -> "Cancelled"
+            RequestOutcome.CANCELLED ->
+                if ((details as? RequestDetails.Secret)?.mcpSaveFailed == true) "Could not save"
+                else "Cancelled"
             RequestOutcome.OPEN -> "Waiting for you"
             RequestOutcome.DISMISSED ->
                 if (details is RequestDetails.Secret) "Declined" else "Dismissed"
             RequestOutcome.ANSWERED ->
-                when (details) {
+                when (val asked = details) {
                     is RequestDetails.Approval ->
                         if (details.installsTools) toolsAnswer(checkNotNull(choice).allows)
                         else
@@ -702,7 +704,8 @@ private fun ItemContent.Request.words(): String {
                                         withoutEcho(it.label, it.allows)
                                 }
                     is RequestDetails.Trust -> if (trusted == true) "Trusted" else "Not trusted"
-                    is RequestDetails.Secret -> "Provided"
+                    is RequestDetails.Secret ->
+                        if (asked.mcp != null) "Saved privately" else "Provided"
                     is RequestDetails.Questions -> null
                 }
         }
@@ -725,7 +728,7 @@ internal fun RequestDetails.brief() =
                         if (installsTools) "Android tools" else subject.name
                 }
             is RequestDetails.Trust -> folder
-            is RequestDetails.Secret -> label
+            is RequestDetails.Secret -> mcp?.variable ?: label
             is RequestDetails.Questions -> questions.first().text
         }
         .trim()
@@ -734,11 +737,13 @@ internal fun RequestDetails.brief() =
 internal fun ItemContent.Request.result() =
     when (outcome) {
         RequestOutcome.OPEN -> "Waiting"
-        RequestOutcome.CANCELLED -> "Cancelled"
+        RequestOutcome.CANCELLED ->
+            if ((details as? RequestDetails.Secret)?.mcpSaveFailed == true) "Could not save"
+            else "Cancelled"
         RequestOutcome.DISMISSED ->
             if (details is RequestDetails.Secret) "Declined" else "Dismissed"
         RequestOutcome.ANSWERED ->
-            when (details) {
+            when (val asked = details) {
                 is RequestDetails.Approval ->
                     when {
                         allowedForSession() -> "Allowed for this session"
@@ -746,7 +751,7 @@ internal fun ItemContent.Request.result() =
                         else -> "Denied"
                     }
                 is RequestDetails.Trust -> if (trusted == true) "Trusted" else "Not trusted"
-                is RequestDetails.Secret -> "Provided"
+                is RequestDetails.Secret -> if (asked.mcp != null) "Saved privately" else "Provided"
                 is RequestDetails.Questions -> "Answered"
             }
     }

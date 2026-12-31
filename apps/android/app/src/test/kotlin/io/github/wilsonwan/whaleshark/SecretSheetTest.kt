@@ -106,6 +106,53 @@ class SecretSheetTest : ConversationFixture() {
     }
 
     @Test
+    fun aPrivateKeyGoesToTheNamedProgramAndLeavesOneLine() = runTest {
+        val machine = open(0) { askMcpKey("s") }
+        await(hasText("Save NOTES_KEY for notes?"))
+        text("The agent gets the value. This app does not keep it.").assertDoesNotExist()
+        tap("give-secret")
+        val field = field()
+        compose
+            .onNode(
+                hasText("The notes-reader program receives NOTES_KEY for this folder.") and
+                    hasAnyAncestor(isDialog())
+            )
+            .assertExists()
+        tag("provide-secret").assertTextContains("Save key").assertIsNotEnabled()
+        compose.runOnIdle { field.text.append("abc") }
+        tag("provide-secret").assertIsNotEnabled()
+        compose.runOnIdle { field.text.append("\u0001more") }
+        tag("provide-secret").assertIsNotEnabled()
+        compose.runOnIdle { field.setText(marker) }
+        assertFalse(field.visible)
+        tap("show-secret")
+        assertTrue(field.visible)
+        var received = false
+        machine.inspectSecret = { received = it == JsonPrimitive(marker) }
+        tap("provide-secret")
+        settle()
+        assertTrue(received)
+        assertErased(field)
+        await(hasText("Saved privately · NOTES_KEY"))
+        assertClean(machine)
+    }
+
+    @Test
+    fun decliningAMcpKeyErasesTheFieldAndSendsNull() = runTest {
+        val machine = open(0) { askMcpKey("s") }
+        await(hasTestTag("give-secret"))
+        val field = enter()
+        var declined = false
+        machine.inspectSecret = { declined = it == JsonNull }
+        tap("decline-key")
+        settle()
+        assertTrue(declined)
+        assertErased(field)
+        await(hasText("Declined · NOTES_KEY"))
+        assertClean(machine)
+    }
+
+    @Test
     fun protectedSheetIsExcludedFromState() = runTest {
         val machine = start()
         compose.onNode(hasStateDescription("Needs you: Secret")).assertExists()

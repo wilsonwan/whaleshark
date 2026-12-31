@@ -146,12 +146,28 @@ class McpPagesTest : ShellFixture() {
     }
 
     @Test
+    fun aNewFolderProgramShowsItsScopeAndKeyImmediately() = runTest {
+        val fake = open()
+        val id =
+            servers.has(
+                "notes",
+                ScriptedMcp.program("notes-reader", keys = listOf("NOTES_KEY")),
+                enabled = false,
+                keysSet = true,
+            )
+        servers.switch(id, "project", "p", true)
+        fake.change(servers.entity())
+        flush()
+        tag("mcp-$id").assertTextContains("Only in Demo · NOTES_KEY set")
+    }
+
+    @Test
     fun aRowSaysWhatItIsAndWhatItNeedsAndSwitchesTheServer() = runTest {
         servers.has("files", ScriptedMcp.program(args = listOf("-y", "files")))
         servers.has("tickets", ScriptedMcp.remote(keys = listOf("Authorization")), enabled = false)
         signedOut()
         val fake = open()
-        tag("mcp-m0").assertTextContains("npx -y files")
+        tag("mcp-m0").assertTextContains("npx -y files").assertTextContains("All folders")
         tag("mcp-solve-m0").assertDoesNotExist()
         tag("mcp-m1").assertTextContains("docs.example.com").assertTextContains("Needs a key")
         tag("mcp-solve-m1").assertContentDescriptionEquals("Add the key: tickets")

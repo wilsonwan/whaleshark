@@ -1,4 +1,4 @@
-import type { Attachment, ChoiceReach } from "@whaleshark/protocol";
+import type { Attachment, ChoiceReach, RequestDetails as WireDetails } from "@whaleshark/protocol";
 import { placed, type Hunk, type FileChange } from "../diff";
 import { lineChanges } from "../git/line-diff";
 import { count } from "../ui/count";
@@ -108,6 +108,8 @@ export interface SecretDetails {
   kind: "secret";
   what: string;
   why: string | null;
+  mcp?: Extract<WireDetails, { kind: "secret" }>["mcp"];
+  mcpSaveFailed?: true;
 }
 
 export interface TrustDetails {
@@ -238,7 +240,9 @@ export function requestTitle(details: RequestDetails, agent: string): string {
       return length === 1 ? `${agent} has a question` : `${agent} has ${length} questions`;
     }
     case "secret":
-      return `Give ${agent} a secret?`;
+      return details.mcp
+        ? `Save ${details.mcp.variable} for ${details.mcp.name}?`
+        : `Give ${agent} a secret?`;
     case "trust":
       return "Trust this folder?";
   }
@@ -347,6 +351,13 @@ function messageWords(
 /** How a request that no longer waits ended, as one sentence. A question another session answered has no name in it. */
 export function endedWords(record: Exclude<RequestRecord, { outcome: "open" }>): string {
   const { details } = record;
+  if (details.kind === "secret" && details.mcp) {
+    const { variable } = details.mcp;
+    if (details.mcpSaveFailed) return `${variable} could not be saved`;
+    if (record.outcome === "cancelled") return `${variable} request cancelled`;
+    if (record.outcome === "declined") return `${variable} declined`;
+    return `${variable} saved privately`;
+  }
   const questions =
     details.kind === "question" && details.questions.length > 1
       ? `${details.questions.length} questions`

@@ -234,6 +234,7 @@ export function followUp(record: ClosedRecord, context: ReplyContext): ScriptSte
     ];
   }
   if (details.kind === "secret") {
+    if (details.mcp) return [done];
     return [
       ...say(
         id("f-reply"),

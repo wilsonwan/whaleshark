@@ -1264,6 +1264,52 @@ describe("a secret", () => {
     expect(input.type).toBe("password");
   };
 
+  test.each([true, false])(
+    "an MCP key stays private when saving or declining (save %s)",
+    async (save) => {
+      const mcp = { name: "notes", variable: "NOTES_KEY", scope: "project" as const };
+      const { source, user } = start([
+        asking({
+          ...secretRequest(),
+          mcp,
+          why: "The program notes-reader receives NOTES_KEY for the current folder.",
+        }),
+      ]);
+      const answer = vi.spyOn(source, "answer");
+      await open();
+      const region = card("Save NOTES_KEY for notes?");
+      const input = within(region).getByLabelText<HTMLInputElement>("NOTES_KEY");
+      const submit = within(region).getByRole("button", { name: "Save key" });
+      expect(region.textContent).toContain("notes-reader");
+      expect(region.textContent).toContain("The agent never receives it");
+      expect(input.type).toBe("password");
+      for (const value of ["abc", "abcd\u0001", "🐋".repeat(2049)]) {
+        fireEvent.change(input, { target: { value } });
+        expect(submit.getAttribute("aria-disabled")).toBe("true");
+      }
+      fireEvent.change(input, { target: { value: "sample-notes-key" } });
+      await user.click(within(region).getByRole("button", { name: "Show" }));
+      expect(input.type).toBe("text");
+      if (save) await user.type(input, "{Enter}");
+      else await user.click(within(region).getByRole("button", { name: "Decline" }));
+      cleared(input);
+      expect(answer).toHaveBeenCalledWith("a", "r1", {
+        kind: "secret",
+        value: save ? "sample-notes-key" : null,
+      });
+      await waitFor(() => expect(queryCard()).toBeNull());
+      await waitFor(() =>
+        expect(document.body.textContent).toContain(
+          save ? "NOTES_KEY saved privately" : "NOTES_KEY declined",
+        ),
+      );
+      expect(document.body.textContent).not.toContain("You gave a secret");
+      expect(JSON.stringify((await source.fetchTimeline("a")).items)).not.toContain(
+        "sample-notes-key",
+      );
+    },
+  );
+
   test("a hidden null character makes the secret invalid and explains how to retry", async () => {
     start([asking(secretRequest())]);
     await open();

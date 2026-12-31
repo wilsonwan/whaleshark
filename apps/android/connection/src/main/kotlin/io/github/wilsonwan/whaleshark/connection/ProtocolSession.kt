@@ -85,6 +85,7 @@ import io.github.wilsonwan.whaleshark.protocol.KEEP_RUNS
 import io.github.wilsonwan.whaleshark.protocol.ListedComputer
 import io.github.wilsonwan.whaleshark.protocol.MANUAL_WAKE
 import io.github.wilsonwan.whaleshark.protocol.MAX_WAITING_CALLS
+import io.github.wilsonwan.whaleshark.protocol.MCP_AGENT_ADD
 import io.github.wilsonwan.whaleshark.protocol.MCP_APPS
 import io.github.wilsonwan.whaleshark.protocol.MCP_COMMAND_STARTUP
 import io.github.wilsonwan.whaleshark.protocol.MCP_EDITS
@@ -276,6 +277,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         MISSION_FOLDER_ASKS,
         MCP_EDITS,
         MCP_COMMAND_STARTUP,
+        MCP_AGENT_ADD,
         START_ANEW,
         RESTART_AGENT,
         COMPUTER_USE,

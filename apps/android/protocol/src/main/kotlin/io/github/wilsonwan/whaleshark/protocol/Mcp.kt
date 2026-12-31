@@ -10,6 +10,7 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 
 const val MCP_EDITS = "mcp-edits"
+const val MCP_AGENT_ADD = "mcp-agent-add"
 const val MCP_COMMAND_STARTUP = "mcp-command-startup"
 const val MAX_MCP_SERVERS = 50
 const val MAX_MCP_ARGUMENTS = 64

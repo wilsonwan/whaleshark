@@ -801,6 +801,7 @@ function serverHandlers(
   });
   const toolConversation = (): Conversation => ({
     ...sessions.conversation(),
+    mcpList: () => mcp.list,
     computers: linkedWork.computers,
     schedules,
     missions,

@@ -19,6 +19,7 @@ import androidx.compose.runtime.*
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits.MAX_SECRET_BYTES
 import io.github.wilsonwan.whaleshark.protocol.setupBytes
 import io.github.wilsonwan.whaleshark.protocol.validSecret
+import io.github.wilsonwan.whaleshark.protocol.validSecretValue
 
 private const val TOO_LONG = "The secret is too long"
 private const val MULTILINE = "A secret of several lines cannot be given here"
@@ -35,7 +36,8 @@ private class Mask(private val source: CharSequence) : CharSequence {
     override fun toString() = subSequence(0, length)
 }
 
-internal class SecretField(context: Context) : EditText(context, null, 0, R.style.SecretInput) {
+internal class SecretField(context: Context, mcp: Boolean = false) :
+    EditText(context, null, 0, R.style.SecretInput) {
     var visible by mutableStateOf(false)
         private set
 
@@ -83,12 +85,14 @@ internal class SecretField(context: Context) : EditText(context, null, 0, R.styl
                     val candidate = dest.replaceRange(from, to, insertion).toString()
                     val bytes = candidate.setupBytes()
                     if (bytes > MAX_SECRET_BYTES + 1) return@InputFilter reject(TOO_LONG)
-                    valid = validSecret(candidate)
+                    val invalidKey = mcp && candidate.isNotEmpty() && !validSecretValue(candidate)
+                    valid = validSecret(candidate) && !invalidKey
                     feedback =
                         when {
                             bytes > MAX_SECRET_BYTES -> TOO_LONG
                             '\u0000' in candidate ->
                                 "The secret contains a hidden null character. Clear the field and type the secret again."
+                            invalidKey -> "Use a single line without control characters"
                             limit < end -> OMITTED
                             else -> null
                         }

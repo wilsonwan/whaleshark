@@ -1,3 +1,4 @@
+import { envNameSchema, mcpNameSchema } from "./mcp.ts";
 import { sessionMoveItemSchema } from "./session-move.ts";
 import { agentIdSchema, agentText } from "./agent-identity.ts";
 import { z } from "zod";
@@ -329,11 +330,19 @@ export const trustRequestSchema = z.object({
 export const maxSecretLabelLength = 100;
 export const maxSecretReasonLength = 1000;
 
-/** A person answers with a secret, which is never stored. */
+/** The answer is never part of a request item. */
 export const secretRequestSchema = z.object({
   kind: z.literal("secret"),
   label: boundedText(maxSecretLabelLength),
   reason: boundedText(maxSecretReasonLength).nullable(),
+  mcp: z
+    .strictObject({
+      name: mcpNameSchema,
+      scope: z.enum(["project", "all"]),
+      variable: envNameSchema,
+    })
+    .optional(),
+  mcpSaveFailed: z.literal(true).optional(),
 });
 
 export const requestDetailsSchema = z.discriminatedUnion("kind", [

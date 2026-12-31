@@ -120,6 +120,7 @@ function ServerRow({
   disabled,
   open,
   offers,
+  access,
   moved,
   isShared,
 }: {
@@ -129,6 +130,7 @@ function ServerRow({
   disabled: (method: Action["method"]) => boolean;
   open: (selection: Selection) => void;
   offers: ReactNode;
+  access: string;
   moved: ReactNode;
   /** Whether it runs on the hub for other computers, too. */
   isShared: boolean;
@@ -187,6 +189,12 @@ function ServerRow({
                 <Revealed controls ignorables text={t.url} />
               )}
             </span>
+            {t.kind === "command" && (
+              <span className="text-small text-muted">
+                <Revealed text={access} />
+                {t.secretEnv.map((key) => ` · ${key.name} ${key.set ? "set" : "not set"}`)}
+              </span>
+            )}
           </span>
         </button>
         <div className="flex items-center gap-3 empty:hidden">
@@ -429,6 +437,18 @@ function Servers({
   }
   function server(row: McpServer) {
     const { id } = row;
+    const rules = switches.filter((change) => change.server === id);
+    const only =
+      rules.length === 1 && !row.enabled && rules[0]?.scope === "project" && rules[0].on
+        ? rules[0]
+        : undefined;
+    const access = only
+      ? `Only in ${projects.find((p) => p.id === only.id)?.name ?? only.id}`
+      : rules.length
+        ? "Custom access"
+        : row.enabled
+          ? "All folders"
+          : "Off";
     const move = history?.moved.find((one) => one.server === id);
     const suppressed = history?.suppressed.includes(id) === true;
     const notice = history?.review.includes(id)
@@ -440,6 +460,7 @@ function Servers({
       <ServerRow
         key={id}
         row={row}
+        access={access}
         machine={name}
         pending={store.pending.has(id)}
         disabled={(method) => disabled(id, method)}

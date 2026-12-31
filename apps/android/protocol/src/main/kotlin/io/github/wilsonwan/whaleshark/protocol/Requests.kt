@@ -18,6 +18,8 @@ enum class RequestOutcome {
     CANCELLED,
 }
 
+data class McpDestination(val name: String, val scope: String, val variable: String)
+
 sealed interface ApprovalSubject {
     data class Command(val command: String) : ApprovalSubject
 
@@ -106,7 +108,12 @@ sealed class RequestDetails(val kind: String) {
 
     data class Questions(val questions: List<Question>) : RequestDetails("question")
 
-    data class Secret(val label: String, val reason: String?) : RequestDetails("secret")
+    data class Secret(
+        val label: String,
+        val reason: String?,
+        val mcp: McpDestination? = null,
+        val mcpSaveFailed: Boolean = false,
+    ) : RequestDetails("secret")
 
     data class Trust(val folder: String, val why: String?) : RequestDetails("trust")
 }
@@ -216,6 +223,15 @@ private fun readDetails(f: Fields): RequestDetails =
             RequestDetails.Secret(
                 f.text("label", Limits.MAX_SECRET_LABEL_LENGTH),
                 f.nullableText("reason", Limits.MAX_SECRET_REASON_LENGTH),
+                f.optional("mcp") { raw, path ->
+                    val data = Fields(readObject(raw, path), path)
+                    val name = data.text("name", 32)
+                    val variable = data.text("variable", 128)
+                    if (!validMcpName(name) || !validEnvName(variable))
+                        invalid(path, "invalid MCP destination")
+                    McpDestination(name, data.one("scope", "project", "all"), variable)
+                },
+                f.optional("mcpSaveFailed", ::readBoolean) == true,
             )
         "trust" ->
             RequestDetails.Trust(

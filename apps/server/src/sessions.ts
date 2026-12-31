@@ -43,6 +43,8 @@ import {
   maxEarlierAgents,
   noHandover,
   maxSecretLabelLength,
+  mcpSecretSchema,
+  secretValueSchema,
   maxArchivedPageSessions,
   maxArchivedReads,
   maxHoldReasonLength,
@@ -843,6 +845,14 @@ export class Sessions implements ToolSessions {
         ),
       scrub: (id: string, text: string, options?: ScrubOptions) =>
         this.#find(id)?.secrets.scrub(text, options) ?? text,
+      mcpTrusted: (id: string, project: string) =>
+        this.#get(id).record.project === project && this.isTrusted(project, id),
+      askForMcpKey: (
+        id: string,
+        details: Extract<RequestDetails, { kind: "secret" }>,
+        signal: AbortSignal,
+        save: NonNullable<SecretRequest["saveMcp"]>,
+      ) => this.#waitForSecret(id, details, signal, save),
       browserTurn: (id: string) => {
         const live = this.#get(id);
         const turn = live.turn;
@@ -3644,8 +3654,13 @@ export class Sessions implements ToolSessions {
       return {};
     }
     if (request.kind === "secret") {
-      this.#closeRequests(live, turn, [request], closing);
       const value = params.answer.kind === "secret" ? params.answer.value : null;
+      if (request.saveMcp && value !== null) {
+        const saved = this.#saveMcpKey(live, turn, request, request.saveMcp, value);
+        request.settle(null, saved);
+        return {};
+      }
+      this.#closeRequests(live, turn, [request], closing);
       if (value !== null) {
         live.secrets.add(live.generation, value);
         inTransaction(this.#options.db, () => this.#options.jobSecretGiven?.(live.record.id));
@@ -6947,12 +6962,64 @@ export class Sessions implements ToolSessions {
     this.#closeRequests(live, turn, [request], { outcome: "cancelled" });
   }
 
+  #saveMcpKey(
+    live: Live,
+    turn: RequestScope,
+    request: SecretRequest,
+    save: NonNullable<SecretRequest["saveMcp"]>,
+    value: string,
+  ): ToolOutcome {
+    if (!secretValueSchema.safeParse(value).success || !mcpSecretSchema.safeParse(value).success)
+      throw new MethodError(
+        errorCode.invalidParams,
+        "Enter a valid single-line key of at least four characters and at most 8192 bytes.",
+      );
+    try {
+      return save(value, (write) => {
+        const db = this.#options.db;
+        const settings = {
+          mcpSaveFailed: false,
+          write: () => {
+            db.exec("SAVEPOINT mcp_add");
+            try {
+              write();
+            } catch {
+              db.exec("ROLLBACK TO mcp_add");
+              settings.mcpSaveFailed = true;
+            }
+            db.exec("RELEASE mcp_add");
+          },
+        };
+        this.#closeRequests(live, turn, [request], { outcome: "answered" }, settings);
+        if (settings.mcpSaveFailed) throw new Error("MCP settings could not be saved");
+      });
+    } catch {
+      if (turn.requests.has(request.id))
+        this.#closeRequests(
+          live,
+          turn,
+          [request],
+          { outcome: "cancelled" },
+          { mcpSaveFailed: true },
+        );
+      return {
+        error:
+          "The MCP server and key could not be saved. Check the name, access and private storage.",
+      };
+    }
+  }
+
   #closeRequests(
     live: Live,
     turn: RequestScope,
     requests: readonly OpenRequest[],
     closing: StoredClosing & { answeredBy?: { session: string } },
-    settings?: { write?: () => void; notices?: string[]; changes?: Partial<SessionRecord> },
+    settings?: {
+      write?: () => void;
+      notices?: string[];
+      changes?: Partial<SessionRecord>;
+      mcpSaveFailed?: boolean;
+    },
   ): void {
     const now = this.#clock.now();
     const open = openRequests(live).length - requests.length;
@@ -6966,8 +7033,10 @@ export class Sessions implements ToolSessions {
     live.timeline.commit(() => {
       if (!open && !live.turn) this.#cutOff.clearRecovery(next.id);
       settings?.write?.();
+      if (settings?.mcpSaveFailed) closing = { outcome: "cancelled" };
       this.#sendAnswered(closing, now);
-      for (const request of requests) this.#writeClosed(live, request, closing, now);
+      for (const request of requests)
+        this.#writeClosed(live, request, closing, now, settings?.mcpSaveFailed);
       for (const text of settings?.notices ?? [])
         live.timeline.addNow(randomUUID(), { kind: "notice", text }, now);
       next.seq = live.timeline.seq;
@@ -7105,7 +7174,13 @@ export class Sessions implements ToolSessions {
     for (const { request } of answered) request.settle(trusted);
   }
 
-  #writeClosed(live: Live, request: OpenRequest, closing: StoredClosing, now: number): void {
+  #writeClosed(
+    live: Live,
+    request: OpenRequest,
+    closing: StoredClosing,
+    now: number,
+    mcpSaveFailed = false,
+  ): void {
     const stored = this.#store.item(live.record.id, request.id);
     if (stored === undefined) {
       throw new Error(`The item of request ${request.id} of session ${live.record.id} is missing`);
@@ -7122,6 +7197,8 @@ export class Sessions implements ToolSessions {
       rev: number;
       time: number;
     } & ItemContent;
+    if (mcpSaveFailed && content.kind === "request" && content.details.kind === "secret")
+      content.details.mcpSaveFailed = true;
     live.timeline.rewrite({ id, seq, time }, { ...content, ...closing } as ItemContent, now);
   }
 
@@ -9829,6 +9906,19 @@ export class Sessions implements ToolSessions {
     asked: { label: string; reason: string | null },
     signal: AbortSignal,
   ): Promise<ToolOutcome> {
+    return this.#waitForSecret(
+      sessionId,
+      { kind: "secret", label: asked.label, reason: asked.reason },
+      signal,
+    );
+  }
+
+  #waitForSecret(
+    sessionId: string,
+    asked: Extract<RequestDetails, { kind: "secret" }>,
+    signal: AbortSignal,
+    saveMcp?: SecretRequest["saveMcp"],
+  ): Promise<ToolOutcome> {
     const live = this.#get(sessionId);
     const turn = live.turn;
     if (signal.aborted) return Promise.resolve({ error: cancelledText });
@@ -9837,7 +9927,7 @@ export class Sessions implements ToolSessions {
     if ([...turn.requests.values()].some((open) => open.kind === "secret")) {
       return Promise.resolve({ error: secretOpenText });
     }
-    if (live.secrets.count(live.generation) >= maxGivenSecrets) {
+    if (!saveMcp && live.secrets.count(live.generation) >= maxGivenSecrets) {
       return Promise.resolve({ error: tooManySecretsText });
     }
     if (turn.requests.size >= maxOpenRequests) {
@@ -9847,13 +9937,13 @@ export class Sessions implements ToolSessions {
       return Promise.resolve({ error: tooManyOpenRequestsText });
     }
     const label = new TextCleaner(live.secrets).line(asked.label, maxSecretLabelLength);
-    const { next, ...base } = this.#writeRequest(live, {
-      kind: "secret",
-      label,
-      reason: asked.reason,
-    });
+    const { next, ...base } = this.#writeRequest(
+      live,
+      saveMcp ? asked : { kind: "secret", label, reason: asked.reason },
+    );
     return new Promise((resolve) => {
       const withdraw = () => {
+        if (saveMcp) resolve({ error: cancelledText });
         if (this.#closed || signal.reason === stoppingText) return;
         if (live.turn !== turn || turn.requests.get(request.id) !== request) return;
         this.#guard(() => this.#closeRequests(live, turn, [request], { outcome: "cancelled" }));
@@ -9862,9 +9952,11 @@ export class Sessions implements ToolSessions {
         ...base,
         kind: "secret",
         form: { kind: "secret" },
-        settle: (value) => {
+        saveMcp,
+        settle: (value, saved) => {
           signal.removeEventListener("abort", withdraw);
-          resolve(value === null ? { error: secretRefusedText } : { text: value });
+          if (saveMcp) resolve(saved ?? { error: "The person declined to save the key." });
+          else resolve(value === null ? { error: secretRefusedText } : { text: value });
         },
       };
       this.#registerRequest(live, turn, request, next);

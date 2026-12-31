@@ -14,6 +14,10 @@ import { encodeMessage, type McpDefinition, type Result } from "@whaleshark/prot
 import { beforeAll, expect, test, vi } from "vite-plus/test";
 import {
   addProject,
+  startSession,
+  turn,
+  waitForOpenRequests,
+  waitForState,
   connect,
   dataDir,
   folder,
@@ -396,4 +400,48 @@ test("repository files are read-only previews for a person even before trust, wi
     "not_found",
   );
   expect((await snapshot(client)).servers).toEqual(servers);
+});
+
+test("a folder server added in a turn keeps its switch and private key across restart and removal", async () => {
+  const client = await connect();
+  await client.client.call("projects.setTrust", { project, trust: "trusted" });
+  const session = await startSession(client, "fake", project, "full-access");
+  expect(await turn(client, session, "tools-add-notes")).toBe("needs-you");
+  const request = (await waitForOpenRequests(client, session))[0]!;
+  const value = randomUUID();
+  await client.client.call("sessions.answer", {
+    session,
+    request: request.request,
+    answer: { kind: "secret", value },
+  });
+  await waitForState(client, session, "done");
+  const before = await snapshot(client);
+  const saved = before.servers.find((row) => row.name === "local-notes")!;
+  expect(saved).toMatchObject({
+    enabled: false,
+    status: "ok",
+    transport: { kind: "command", secretEnv: [{ name: "KEY", set: true }] },
+  });
+  const rule = { server: saved.id, scope: "project", id: project, on: true };
+  expect(before.switches).toContainEqual(rule);
+  await stop(running);
+  running = await launch();
+  const next = await connect();
+  const after = await snapshot(next);
+  expect(after.servers).toContainEqual(saved);
+  expect(after.switches).toContainEqual(rule);
+  await next.client.call("mcp.remove", { id: saved.id });
+  expect((await snapshot(next)).servers).not.toContainEqual(saved);
+  const removed = join(dataDir, "mcp", "removed");
+  const copy = join(
+    removed,
+    readdirSync(removed).find((file) => file.startsWith(saved.id + "-"))!,
+  );
+  const settings = readFileSync(join(copy, "server.json"), "utf8");
+  expect(JSON.parse(settings)).toMatchObject({
+    server: { id: saved.id, enabled: false, transport: { secretEnv: ["KEY"] } },
+    switches: [rule],
+  });
+  expect(settings).not.toContain(value);
+  expect(readFileSync(join(copy, "secrets", "env-KEY"), "utf8")).toBe(value);
 });
