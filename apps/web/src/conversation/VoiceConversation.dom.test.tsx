@@ -1,5 +1,5 @@
 import { messageKeysFeature } from "@whaleshark/protocol";
-import { appFailures, failed, newKey } from "../sessions";
+import { appFailures, failed, newKey, openSessionAt } from "../sessions";
 import { draftFor, machineOf, newSessionKey, readUnsent, writeUnsent } from "../composer";
 import { agentItem, userItem } from "../test/timeline";
 import { createAgentSource, deferred, done, startApp } from "../test/agents";
@@ -980,6 +980,35 @@ test("only readable selections in a finished answer start at the selected occurr
   await act(async () => ending.shift()?.());
   expect(document.querySelector("[data-reading]")).toBeNull();
 });
+
+test.each(["opening a search result", "sending a message"])(
+  "%s suspends following while the next paragraph is read and marked",
+  async (action) => {
+    const chat = session("a");
+    const { user, source } = startApp({
+      sessions: [chat],
+      timelines: { a: [userItem(1, "My question"), agentItem(2, "First.\n\nSecond.")] },
+    });
+    await openSession("a");
+    await user.click(await screen.findByRole("button", { name: "Read aloud" }));
+    expect(spoken).toEqual(["First."]);
+    if (action === "opening a search result") {
+      act(() => openSessionAt(source, chat, 1));
+      expect(document.querySelector("[data-target]")?.textContent).toContain("My question");
+    } else {
+      await user.type(screen.getByLabelText("Message"), "More{Enter}");
+      expect(source.send).toHaveBeenCalledOnce();
+    }
+    const next = screen.getByText("Second.");
+    next.scrollIntoView = vi.fn();
+    await act(async () => ending.shift()?.());
+    expect(spoken).toEqual(["First.", "Second."]);
+    expect(document.querySelector("[data-reading]")).toBe(next);
+    expect(next.scrollIntoView).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Follow reading" }));
+    expect(next.scrollIntoView).toHaveBeenCalledOnce();
+  },
+);
 
 test("reading the last paragraph allows a selection ending just beyond the answer", async () => {
   const { user } = startApp({

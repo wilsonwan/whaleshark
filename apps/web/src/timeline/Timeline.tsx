@@ -426,6 +426,9 @@ export function Timeline({
   );
   const readFrom = useReadFromHere(reading);
   const player = useReadAloud()?.player;
+  const stopFollowingReading = useCallback(() => {
+    if (player?.state().target?.session === session.id) player.follow(false);
+  }, [player, session.id]);
   const [scrollRoot, setScrollRoot] = useState<HTMLElement | null>(null);
   const scrollerRef = useCallback((element: HTMLElement | null) => {
     scroller.current = element;
@@ -900,6 +903,7 @@ export function Timeline({
   const scrollTo = (entry: HTMLElement | null, margin: number) => {
     const element = scroller.current;
     if (!element || !entry) return;
+    stopFollowingReading();
     returning.current = null;
     follow({ kind: "user-away" });
     element.scrollTop +=
@@ -968,7 +972,7 @@ export function Timeline({
   });
 
   const jumpToLatest = () => {
-    if (player?.state().target?.session === session.id) player.follow(false);
+    stopFollowingReading();
     if (place) arrivedAt(place);
     feed?.returnToLatest();
     const element = scroller.current;
@@ -987,6 +991,7 @@ export function Timeline({
     handle,
     () => ({
       followEnd() {
+        stopFollowingReading();
         if (place) arrivedAt(place);
         feed?.returnToLatest();
         clearNew();
@@ -1007,6 +1012,7 @@ export function Timeline({
       folder,
     }),
     [
+      stopFollowingReading,
       follow,
       feed,
       place,
