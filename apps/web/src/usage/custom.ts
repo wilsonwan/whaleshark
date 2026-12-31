@@ -79,17 +79,20 @@ export function useCustomReadings(machines: Machine[], enabled: boolean, refresh
       for (const stop of stops) stop();
     };
   }, [machines, enabled, refresh, version]);
+  return customReadings(enabled ? machines : []);
+}
+
+export function customReadings(machines: Machine[]) {
   const entries: Entry[] = [];
-  let pending = false;
-  if (enabled)
-    for (const machine of machines.filter(supports)) {
-      const entry = saved.get(machine.source);
-      if (!entry || !sameComputer(entry.machine, machine)) pending = true;
-      else if (entry.reading || entry.error) {
-        entries.push({ ...entry, machine });
-        if (entry.reading?.state === "waiting") pending = true;
-      }
+  const pending = new Set<string>();
+  for (const machine of machines.filter(supports)) {
+    const entry = saved.get(machine.source);
+    if (!entry || !sameComputer(entry.machine, machine)) pending.add(machine.id);
+    else if (entry.reading || entry.error) {
+      entries.push({ ...entry, machine });
+      if (entry.reading?.state === "waiting") pending.add(machine.id);
     }
+  }
   return { entries, pending };
 }
 

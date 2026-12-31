@@ -71,11 +71,12 @@ export const UsagePanel = memo(function UsagePanel({
     (part) =>
       stale ||
       part.pending ||
+      custom.pending.has(part.machine.id) ||
       part.report?.scanning ||
       expired.has(part) ||
       waitingPlans.some((r) => r.machine === part.machine.id),
   );
-  const waiting = held || waitingFor.length > 0 || custom.pending;
+  const waiting = held || waitingFor.length > 0;
   const filled =
     custom.entries.length > 0 ||
     (!held &&
@@ -84,7 +85,7 @@ export const UsagePanel = memo(function UsagePanel({
   const unread = missing || failures.length > 0 || errors.length > 0;
   const empty =
     !filled &&
-    !custom.pending &&
+    custom.pending.size === 0 &&
     !held &&
     !unread &&
     !asking &&

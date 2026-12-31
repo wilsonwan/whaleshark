@@ -1,3 +1,5 @@
+import { customReadings } from "./custom";
+import { machineOf } from "./usage-memory";
 import { banked } from "./usage";
 import { customLimitsFeature, type AgentLimits, type LimitWindow } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
@@ -142,4 +144,16 @@ test("custom limits need support and show the server's validation error", async 
   fake.reply(result({ source: null }));
   expect(await read).toEqual(ok({ source: null }));
   source.close();
+});
+
+test("only computers that support custom limits can be waiting for their first reading", async () => {
+  const bay = await liveSource({ state: connectedState(1, "0", [customLimitsFeature], "bay") });
+  const coast = await liveSource({ state: connectedState(1, "0", [], "coast") });
+  const machines = [
+    machineOf(bay.source, "bay", "Bay")!,
+    machineOf(coast.source, "coast", "Coast")!,
+  ];
+  expect(customReadings(machines).pending).toEqual(new Set(["bay"]));
+  bay.source.close();
+  coast.source.close();
 });

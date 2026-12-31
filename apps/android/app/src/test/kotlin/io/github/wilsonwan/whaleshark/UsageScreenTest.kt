@@ -677,6 +677,45 @@ class UsageScreenTest : ShellFixture() {
     }
 
     @Test
+    fun customLimitsStayVisibleWhileOfflineAndUntilTheSameServerReplies() = runTest {
+        val fake = usage {
+            features += CUSTOM_LIMITS
+            answers("usage.customLimits") { allowance() }
+        }
+        tap("usage-limits")
+        settle()
+        val card = "usage-custom-m-eng"
+        tag("usage-plans").performScrollToNode(hasTestTag(card))
+        holds(card, "65.5% left")
+        fake.drop()
+        settle()
+        holds(card, "65.5% left")
+
+        val held = fake.hold("usage.customLimits")
+        fake.answers("usage.customLimits") { allowance(failed = true) }
+        fake.connect()
+        settle()
+        assertEquals(2, fake.params("usage.customLimits").size)
+        holds(card, "65.5% left")
+        text("Reading custom limits").assertDoesNotExist()
+        held.complete(Unit)
+        settle()
+        holds(card, "Try later. Last read")
+        holds(card, "65.5% left")
+
+        val replacement = fake.hold("usage.customLimits")
+        fake.answers("usage.customLimits") { allowance() }
+        fake.restart()
+        settle()
+        tag(card).assertDoesNotExist()
+        replacement.complete(Unit)
+        settle()
+        tag("usage-plans").performScrollToNode(hasTestTag(card))
+        holds(card, "65.5% left")
+        text("Try later.").assertDoesNotExist()
+    }
+
+    @Test
     fun customLimitsFollowTheComputerFilterAndSkipOlderServers() = runTest {
         val office =
             FakeMachine(backgroundScope).apply {

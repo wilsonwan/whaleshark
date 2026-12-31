@@ -366,7 +366,6 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
     ) {
         val chosen = sources.chosen()
         val next = View(range, machine)
-        customLimits.observe(if (range == null && agent == null) chosen else emptyList(), refresh)
         if (next != view) asked.clear()
         this.sources = sources
         this.labels = labels
@@ -376,6 +375,7 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
         for (sessions in visible - selected) sessions.outside.stopReading()
         visible = selected
         for (sessions in selected) watch(sessions)
+        customLimits.observe(if (range == null && agent == null) chosen else emptyList(), refresh)
         memory.show(selected.map { UsageQuestion(it, next.range) }.toSet())
         prepare()
         for (source in chosen) {
@@ -431,6 +431,7 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
         if (before == now) return
         watch.origin = now
         if (before.server != now.server || before.epoch != now.epoch) {
+            customLimits.forget(sessions)
             attempts.keys.removeAll { attempts[it]?.sessions === sessions }
             answered = answered - sessions
             watch.denied = emptySet()

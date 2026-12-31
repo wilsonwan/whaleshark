@@ -272,7 +272,9 @@ test("custom cards load independently alongside agent bars and follow the two fi
   expect(card.querySelector(".text-appr-badge-fg")?.textContent).toBe("10% left");
   expect(card.textContent).toContain("↻");
   expect(await screen.findAllByRole("button", { name: /57.5% left/ })).toHaveLength(2);
+  expect(screen.getByText("Reading plan limits on Bay…")).toBeTruthy();
   await act(async () => held.resolve(ok({ source: custom() })));
+  expect(screen.queryByText(/Reading plan limits/)).toBeNull();
   expect(screen.getAllByText(heading)).toHaveLength(2);
   await user.click(screen.getByRole("combobox", { name: "Usage connection" }));
   await user.click(await screen.findByRole("option", { name: "Bay" }));

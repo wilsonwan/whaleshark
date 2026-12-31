@@ -23,19 +23,33 @@ internal class CustomLimitReads(private val clock: () -> Long) {
     private val jobs = mutableMapOf<MachineSessions, Job>()
 
     fun shown(source: UsageSource): Entry? {
-        val connection = source.connection ?: return null
+        val previous = entries[source.sessions]
+        val connection =
+            source.connection
+                ?: return previous
+                    ?.takeIf { !it.reading?.accounts.isNullOrEmpty() }
+                    ?.copy(pending = false)
         if (CUSTOM_LIMITS !in connection.features) return null
-        return entries[source.sessions]?.takeIf { it.connection === connection }
-            ?: Entry(connection)
+        return previous?.takeIf { it.connection === connection }
+            ?: Entry(connection, previous?.reading)
+    }
+
+    fun forget(machine: MachineSessions) {
+        jobs.remove(machine)?.cancel()
+        entries.remove(machine)
     }
 
     fun keepOnly(live: Set<MachineSessions>) {
-        for (machine in jobs.keys - live) jobs.remove(machine)?.cancel()
-        for (machine in entries.keys - live) entries.remove(machine)
+        for (machine in entries.keys - live) forget(machine)
     }
 
     fun observe(sources: List<UsageSource>, refresh: Boolean) {
-        val active = sources.mapNotNull { source -> shown(source)?.let { source.sessions to it } }
+        val active = sources.mapNotNull { source ->
+            if (source.connection == null) return@mapNotNull null
+            val entry = shown(source)
+            if (entry == null) forget(source.sessions)
+            entry?.let { source.sessions to it }
+        }
         for (machine in jobs.keys - active.map { it.first }) jobs.remove(machine)?.cancel()
         for ((machine, initial) in active) {
             val connection = initial.connection
