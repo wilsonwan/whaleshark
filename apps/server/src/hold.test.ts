@@ -4,11 +4,19 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { listenWindows } from "../../../packages/local-server/src/local-server.ts";
+import { standIn } from "../../../packages/local-server/src/test-system.ts";
+import { checkServer } from "./check.ts";
 import { connectWaiting } from "./attach.ts";
 import { exitCode } from "./exit.ts";
 import { agentWorks, hold } from "./hold.ts";
 import { entryPath } from "./paths.ts";
-import { isolatedEnvironment, listenFakeServer, temporaryFolder } from "./test-support.ts";
+import {
+  fakeServer,
+  isolatedEnvironment,
+  listenFakeServer,
+  temporaryFolder,
+} from "./test-support.ts";
 
 let root: string;
 let remove: () => Promise<void>;
@@ -65,7 +73,7 @@ test("a newer hold ends the older one and keeps its own claim", async () => {
 });
 
 test("a server that does not answer holds nothing", async () => {
-  expect(await agentWorks(join(root, "none.sock"))).toBe(false);
+  expect(await agentWorks(join(root, "missing"))).toBe(false);
 });
 
 test("an agent works while it rests with something in the background, and until that ends", async () => {
@@ -86,9 +94,9 @@ test("an agent works while it rests with something in the background, and until 
     reset: true,
     entities: [{ kind: "session", id: "s", seq: 1, data: { ...data, background } }],
   }));
-  expect(await agentWorks(path)).toBe(true);
+  expect(await agentWorks(root)).toBe(true);
   background = [{ ...command, end: { at: 2, how: "done" } }];
-  expect(await agentWorks(path)).toBe(false);
+  expect(await agentWorks(root)).toBe(false);
   await new Promise((resolve) => server.close(resolve));
 });
 
@@ -102,12 +110,51 @@ test("the command ends after a wrong option", async () => {
 
 test("a waiting connection reaches a socket that opens later", async () => {
   mkdirSync(root, { recursive: true });
-  const path = join(root, "late.sock");
+  const path = join(root, "server.sock");
   const server = createServer((socket) => socket.destroy());
   setTimeout(() => server.listen(path), 100);
-  const connection = await connectWaiting(path, 5_000);
+  const connection = await connectWaiting(root, 5_000);
   expect(connection.kind).toBe("ok");
   if (connection.kind === "ok") connection.socket.destroy();
   server.close();
-  expect((await connectWaiting(join(root, "none.sock"), 0)).kind).toBe("not-running");
+  expect((await connectWaiting(join(root, "missing"), 0)).kind).toBe("not-running");
+});
+
+test("Windows hold and status authenticate before the ordinary hello and calls", async () => {
+  const folder = "C:\\private";
+  const { system } = standIn();
+  const listener = await listenWindows(
+    folder,
+    system,
+    fakeServer(1, "1.0.0", (method) =>
+      method === "ping"
+        ? {}
+        : {
+            epoch: "e",
+            seq: 1,
+            reset: true,
+            entities: [
+              {
+                kind: "session",
+                id: "s",
+                seq: 1,
+                data: {
+                  project: "p",
+                  agent: "fake",
+                  title: "",
+                  state: "working",
+                  created: 1,
+                  lastActivity: 1,
+                },
+              },
+            ],
+          },
+    ),
+  );
+  try {
+    expect(await checkServer(folder, 2000, system)).toMatchObject({ kind: "answers" });
+    expect(await agentWorks(folder, system)).toBe(true);
+  } finally {
+    listener.close();
+  }
 });

@@ -5,9 +5,9 @@ import {
   worktreeSetupSchema,
   worktreeSetupStopped,
   type EventData,
-  type FolderCommand,
   type ParsedParams,
   type Result,
+  type SavedCommand,
   type Terminal,
   type WorktreeSetup,
   type WorktreeSetupStep,
@@ -27,7 +27,7 @@ interface Options {
   db: DatabaseSync;
   clock: Pick<SessionClock, "now">;
   log: (message: string) => void;
-  approved: (project: string) => FolderCommand | undefined;
+  approved: (project: string) => SavedCommand | undefined;
   sessions: Pick<
     Sessions,
     "worktreeOf" | "inWorktree" | "canRunWorktreeSetup" | "checkTerminalCreation"
@@ -81,6 +81,7 @@ function elapsed(started: number, ended: number) {
 export class WorktreeSetups {
   #options: Options;
   #opening = new Map<string, { controller: AbortController; done: Promise<void> }>();
+  #waiting = new Map<string, () => void>();
   #cancelling = new Set<string>();
   #unwatch: () => void;
   #stopped = false;
@@ -136,6 +137,7 @@ export class WorktreeSetups {
 
   stop() {
     this.#stopped = true;
+    this.#waiting.clear();
     this.#unwatch();
   }
 
@@ -159,7 +161,23 @@ export class WorktreeSetups {
     this.#begin(session, worktree, command, started, preparation(measured, false), permission);
   }
 
-  agent(session: string, state: "running" | "succeeded" | "failed") {
+  waitForSetup(session: string, resume: () => void): boolean {
+    const record = this.#latest(session);
+    if (!record?.setup.waitForSetup) return false;
+    if (record.setup.state === "succeeded" || record.setup.state === "skipped") return false;
+    const agent = stepOf(record, "agent");
+    if (agent.state === "cancelled") {
+      agent.state = "pending";
+      delete agent.reason;
+      this.#save(record);
+    }
+    if (agent.state !== "pending") return false;
+    this.#waiting.set(session, resume);
+    return true;
+  }
+
+  agent(session: string, state: "running" | "succeeded" | "failed" | "cancelled") {
+    this.#waiting.delete(session);
     if (this.#stopped) return;
     try {
       const record = this.#latest(session);
@@ -167,7 +185,9 @@ export class WorktreeSetups {
       const step = stepOf(record, "agent");
       if (step.state === "succeeded" || step.state === "skipped") return;
       const now = this.#options.clock.now();
-      if (state === "running") {
+      if (state === "cancelled") {
+        step.reason = "The turn was stopped before the agent started.";
+      } else if (state === "running") {
         record.agentAt = now;
         delete step.elapsedMs;
         delete step.reason;
@@ -309,7 +329,7 @@ export class WorktreeSetups {
   #begin(
     session: string,
     worktree: string,
-    { name, line }: FolderCommand,
+    { name, line, waitForSetup }: SavedCommand,
     started: number,
     steps: WorktreeSetupStep[],
     permission?: Permission,
@@ -329,6 +349,7 @@ export class WorktreeSetups {
         attempt,
         started,
         command: { name, line },
+        waitForSetup: previous ? !!previous.setup.waitForSetup : !!waitForSetup,
         state: allowed ? "running" : "skipped",
         ...(!allowed && { ended: commandAt, reason: restricted }),
         steps: [
@@ -464,6 +485,11 @@ export class WorktreeSetups {
     step.elapsedMs = elapsed(record.commandAt, setup.ended);
     step.reason = setup.reason;
     this.#save(record);
+    if (state === "succeeded" || state === "skipped") {
+      const resume = this.#waiting.get(record.session);
+      this.#waiting.delete(record.session);
+      if (resume) queueMicrotask(resume);
+    }
   }
 
   #latest(session: string): Attempt | undefined {

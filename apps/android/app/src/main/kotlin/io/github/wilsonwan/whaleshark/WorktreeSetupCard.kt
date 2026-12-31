@@ -37,6 +37,7 @@ import io.github.wilsonwan.whaleshark.sessions.SessionResult.Failure
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Success
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private const val REFRESH_MS = 800L
 private const val RETRY_REFRESH_MS = 3000L
@@ -56,7 +57,8 @@ private val WorktreeSetup.heading
             WorktreeSetupState.RUNNING -> "Preparing worktree"
             WorktreeSetupState.SUCCEEDED ->
                 if (waiting) "Starting agent"
-                else if (agent == WorktreeStepState.FAILED) "Setup complete. Agent did not start."
+                else if (agent == WorktreeStepState.FAILED || agent == WorktreeStepState.CANCELLED)
+                    "Setup complete. Agent did not start."
                 else null
             WorktreeSetupState.FAILED -> "Worktree setup failed"
             WorktreeSetupState.CANCELLED -> "Worktree setup cancelled"
@@ -64,24 +66,53 @@ private val WorktreeSetup.heading
         }
 
 @Composable
-internal fun WorktreeSetupCard(worktree: WorktreeState, workingSince: Long?) {
+internal fun WorktreeSetupCard(worktree: WorktreeState, workingSince: Long?, project: String) {
     val desk = LocalCardDesk.current ?: return
     val connection = desk.machine.link.state.collectAsState().value as? Connected ?: return
     if (WORKTREE_SETUP !in connection.features) return
+    key(desk, connection) {
+        SetupAttempt(desk, connection, project, worktree, workingSince)
+    }
+}
+
+@Composable
+private fun SetupAttempt(
+    desk: CardDesk,
+    connection: Connected,
+    project: String,
+    worktree: WorktreeState,
+    workingSince: Long?,
+) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var latest by remember(desk, connection) { mutableStateOf<WorktreeSetup?>(null) }
+    val scope = rememberCoroutineScope()
+    var latest by remember { mutableStateOf<WorktreeSetup?>(null) }
     var now by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(desk, connection, lifecycle, workingSince) {
+    var busy by remember { mutableStateOf(false) }
+    var revision by remember { mutableIntStateOf(0) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var readError by remember { mutableStateOf<String?>(null) }
+    var editing by remember { mutableStateOf(false) }
+    val actions = desk.machine.actions
+    fun show(next: WorktreeSetup?) {
+        if (next?.attempt != latest?.attempt) error = null
+        readError = null
+        latest = next
+        now = System.currentTimeMillis() + connection.clockAhead
+    }
+    LaunchedEffect(lifecycle, workingSince, revision) {
+        if (busy) return@LaunchedEffect
+        val requested = revision
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
-                val read = desk.machine.actions.worktreeSetup(connection, desk.session)
+                val read = actions.worktreeSetup(connection, desk.session)
+                if (revision != requested) break
                 if (read is Failure) {
+                    readError = read.displayMessage()
                     delay(RETRY_REFRESH_MS)
                     continue
                 }
                 val setup = (read as Success).value.setup
-                latest = setup
-                now = System.currentTimeMillis() + connection.clockAhead
+                show(setup)
                 if (setup == null) break
                 when {
                     setup.state == WorktreeSetupState.RUNNING || setup.waiting -> delay(REFRESH_MS)
@@ -93,10 +124,35 @@ internal fun WorktreeSetupCard(worktree: WorktreeState, workingSince: Long?) {
         }
     }
     val setup = latest ?: return
-    val heading = setup.heading ?: return
+    val heading = setup.heading ?: if (editing) "Worktree setup complete" else return
     var details by remember(setup.attempt) { mutableStateOf(false) }
     val running = setup.state == WorktreeSetupState.RUNNING
     val failed = setup.state == WorktreeSetupState.FAILED
+    val retryable = failed || setup.state == WorktreeSetupState.CANCELLED
+    val held =
+        setup.waitForSetup && setup.agent == WorktreeStepState.PENDING && (running || retryable)
+    val directory by desk.machine.link.directory.snapshot.collectAsState()
+    val folder = directory.project(project)
+    val enabled = !busy && !desk.machine.projects.busy(project)
+    fun change() {
+        if (busy || latest?.attempt != setup.attempt) return
+        busy = true
+        revision++
+        error = null
+        scope.launch {
+            val result =
+                if (running) actions.cancelWorktreeSetup(connection, desk.session, setup.attempt)
+                else actions.retryWorktreeSetup(connection, desk.session, setup.attempt)
+            if (desk.machine.connection !== connection) return@launch
+            if (latest?.attempt == setup.attempt)
+                when (result) {
+                    is Success -> show(result.value.setup)
+                    is Failure -> error = result.displayMessage()
+                }
+            busy = false
+            revision++
+        }
+    }
     val colors = MaterialTheme.colorScheme
     val terminal = setup.terminal
     val end =
@@ -127,14 +183,25 @@ internal fun WorktreeSetupCard(worktree: WorktreeState, workingSince: Long?) {
                     if (worktree == WorktreeState.READY) "The worktree is available. " else ""
                 val problem =
                     if (setup.state == WorktreeSetupState.CANCELLED)
-                        "Setup was stopped. A service the command deliberately moved to the background may still be running."
+                        "Setup was stopped. A service the command deliberately moved to the background may still be running. Check for it before retrying."
                     else setup.reason ?: setup.exitCode?.let { "The command exited with code $it." }
                 Text(
                     available + problem.orEmpty().marked(),
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
-            if (running || setup.state == WorktreeSetupState.SUCCEEDED || details) {
+            if (held)
+                Caption(
+                    if (running) "The agent is waiting for setup."
+                    else "The agent has not started. Retry setup to send your first message."
+                )
+            else if (
+                (running || retryable) &&
+                    (setup.agent == WorktreeStepState.SUCCEEDED ||
+                        setup.agent == WorktreeStepState.SKIPPED)
+            )
+                Caption("The agent has already started.")
+            if (running || held || setup.state == WorktreeSetupState.SUCCEEDED || details) {
                 for (step in setup.steps) {
                     SetupRow(step, setup.command.name)
                     if (step.kind == WorktreeStepKind.SETUP) {
@@ -143,7 +210,9 @@ internal fun WorktreeSetupCard(worktree: WorktreeState, workingSince: Long?) {
                                 TERMINAL_READ in connection.features &&
                                 (running || details)
                         )
-                            key(terminal) { SetupOutput(desk, connection, terminal, running) }
+                            key(setup.attempt, terminal) {
+                                SetupOutput(desk, connection, terminal, running)
+                            }
                     } else if (details) {
                         step.reason?.let {
                             Text(
@@ -175,7 +244,29 @@ internal fun WorktreeSetupCard(worktree: WorktreeState, workingSince: Long?) {
                     ) {
                         Text("Open terminal")
                     }
+                if ((retryable || editing) && folder != null)
+                    TextButton(
+                        onClick = { editing = !editing },
+                        enabled = enabled,
+                        modifier = Modifier.testTag("setup-edit"),
+                    ) {
+                        Text(if (editing) "Done editing" else "Edit commands")
+                    }
+                if (running || retryable)
+                    TextButton(
+                        onClick = ::change,
+                        enabled = enabled && !editing,
+                        modifier = Modifier.testTag(if (running) "setup-cancel" else "setup-retry"),
+                    ) {
+                        Text(if (running) "Cancel setup" else "Retry")
+                    }
             }
+            (error ?: readError)?.let { MessageLine(it.marked()) }
+            if (editing && folder != null)
+                FolderCommands(desk.machine, connection, project, folder.commands.orEmpty()) {
+                    editing = false
+                    error = null
+                }
         }
     }
 }

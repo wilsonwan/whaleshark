@@ -310,8 +310,11 @@ describe("abrupt peers", () => {
     const child = spawn(
       process.execPath,
       [
+        "--input-type=module",
         "-e",
-        `const s = require("node:net").connect(${JSON.stringify(socketPath)}, () => { s.write(Buffer.from(${JSON.stringify(partial)}, "base64"), () => console.log("written")); });`,
+        `import { connectLocalServer, localSystem } from "${new URL("../../../packages/local-server/src/local-server.ts", import.meta.url).href}";
+        const s = await connectLocalServer(${JSON.stringify(join(root, "data"))}, localSystem(process.platform));
+        s.write(Buffer.from(${JSON.stringify(partial)}, "base64"), () => console.log("written"));`,
       ],
       { env: isolatedEnvironment(), stdio: ["ignore", "pipe", "ignore"] },
     );

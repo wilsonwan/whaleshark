@@ -287,6 +287,8 @@ object SessionMethods {
         }
     val bases = SessionMethod("worktrees.bases", ::readBases)
     val worktreeSetup = SessionMethod("sessions.worktreeSetup", ::readWorktreeSetup)
+    val cancelWorktreeSetup = SessionMethod("sessions.cancelWorktreeSetup", ::readWorktreeSetup)
+    val retryWorktreeSetup = SessionMethod("sessions.retryWorktreeSetup", ::readWorktreeSetup)
     val worktreeFolder =
         SessionMethod("sessions.worktree") { it.text("sessionFolder", Limits.MAX_PATH_LENGTH) }
     val upload = SessionMethod("attachments.upload") { readAttachment(it.fields("attachment")) }
@@ -586,6 +588,8 @@ object SessionMethods {
                 GitWrites.writeMessage,
                 worktreeFolder,
                 worktreeSetup,
+                cancelWorktreeSetup,
+                retryWorktreeSetup,
                 readImage,
                 readMedia,
                 listPorts,

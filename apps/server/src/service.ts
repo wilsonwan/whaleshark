@@ -333,7 +333,7 @@ export async function status(
     context.out(`Starts with this computer: ${unknown}`);
   }
   const socketPath = socketPathFor(dataDir);
-  const check = await checkServer(socketPath, answerMs);
+  const check = await checkServer(dataDir, answerMs);
   context.out(`Socket: ${socketPath}`);
   switch (check.kind) {
     case "answers":

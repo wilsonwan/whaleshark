@@ -1210,6 +1210,7 @@ function serverHandlers(
     approved: (project) =>
       projects.get(project)?.choices?.commands?.find((command) => command.setup),
   });
+  sessions.waitForSetup = (session, resume) => worktreeSetups.waitForSetup(session, resume);
   sessions.onAgentStart = (session, state) => worktreeSetups.agent(session, state);
   const sessionWorktrees = new SessionWorktrees({
     moves,

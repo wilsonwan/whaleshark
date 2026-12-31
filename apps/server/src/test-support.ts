@@ -1,3 +1,7 @@
+import {
+  connectLocalServer,
+  localSystem,
+} from "../../../packages/local-server/src/local-server.ts";
 import { sessionMoveFeature } from "@whaleshark/protocol";
 import { spawn, type ChildProcess } from "node:child_process";
 import {
@@ -11,9 +15,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
-import { connect, createServer, type Server, type Socket } from "node:net";
+import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   CallError,
@@ -328,14 +332,7 @@ export function storedFiles(...folders: string[]): { path: string; bytes: Buffer
 
 /** A connected client. Rejects when the connection fails. */
 export function connectClient(path: string): Promise<Socket> {
-  return new Promise((resolve, reject) => {
-    const socket = connect(path);
-    socket.once("connect", () => {
-      socket.off("error", reject);
-      resolve(socket);
-    });
-    socket.once("error", reject);
-  });
+  return connectLocalServer(dirname(path), localSystem(process.platform));
 }
 
 /** A temporary folder with a short path, so socket paths stay within Linux's limit. */
@@ -477,7 +474,18 @@ export async function listenFakeServer(
   ) => Record<string, unknown> | Promise<Record<string, unknown>> = () => ({}),
   features: string[] = [],
 ): Promise<Server> {
-  const server = createServer((socket) => {
+  const server = createServer(fakeServer(protocol, version, answer, features));
+  await new Promise<void>((resolve) => server.listen(path, resolve));
+  return server;
+}
+
+export function fakeServer(
+  protocol: number,
+  version: string | (() => string),
+  answer: (method: string) => Record<string, unknown> | Promise<Record<string, unknown>>,
+  features: string[] = [],
+) {
+  return (socket: Socket) => {
     socket.on("error", () => {});
     const app = { name: "fake", version: typeof version === "string" ? version : version() };
     const hello: Hello = { type: "hello", protocol, features, app };
@@ -507,9 +515,7 @@ export async function listenFakeServer(
         }
       }
     });
-  });
-  await new Promise<void>((resolve) => server.listen(path, resolve));
-  return server;
+  };
 }
 
 export function concatBytes(...parts: Uint8Array[]): Buffer {
@@ -564,7 +570,7 @@ export async function connectProtocolClient(
   visualCheck?: ClientOptions["visualCheck"],
   without?: string,
 ): Promise<ProtocolClient> {
-  const server = servers.get(path);
+  const server = servers.get(socketPathFor(dirname(path)));
   const socket = await connectClient(path);
   socket.on("error", () => {});
   const events: KnownEvent[] = [];

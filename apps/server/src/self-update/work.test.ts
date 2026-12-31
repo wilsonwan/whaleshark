@@ -2,7 +2,9 @@ import type { Server } from "node:net";
 import { join } from "node:path";
 import { errorCode, sessionsGoOnFeature, settingsEntityId } from "@whaleshark/protocol";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
-import { listenFakeServer, temporaryFolder } from "../test-support.ts";
+import { listenWindows } from "../../../../packages/local-server/src/local-server.ts";
+import { standIn } from "../../../../packages/local-server/src/test-system.ts";
+import { fakeServer, listenFakeServer, temporaryFolder } from "../test-support.ts";
 import { WorkWatch } from "./work.ts";
 
 let root: string;
@@ -12,7 +14,7 @@ let watch: WorkWatch;
 
 beforeEach(async () => {
   ({ path: root, remove: removeRoot } = await temporaryFolder());
-  watch = new WorkWatch(join(root, "s"));
+  watch = new WorkWatch(root);
 });
 
 afterEach(async () => {
@@ -55,7 +57,7 @@ async function serve(
     answers.entities = [];
     return { epoch: "e", seq: ++seq, reset, entities };
   };
-  server = await listenFakeServer(join(root, "s"), protocol, "1.0.0", answer, features);
+  server = await listenFakeServer(join(root, "server.sock"), protocol, "1.0.0", answer, features);
   return answers;
 }
 
@@ -148,4 +150,32 @@ test("a server that ends the connection is silent, and is asked again after", as
   expect((await watch.look()).kind).toBe("stopped");
   await serve({});
   expect((await watch.look()).kind).toBe("idle");
+});
+
+test("Windows reports missing and refused as stopped, failed authentication as silent and retries discovery", async () => {
+  const folder = "C:\\private";
+  const { system, listeners } = standIn();
+  watch = new WorkWatch(folder, system);
+  expect(await watch.look()).toEqual({ kind: "stopped" });
+  const listener = await listenWindows(folder, system, () => {});
+  const [pipe] = listeners.keys();
+  listeners.clear();
+  expect(await watch.look()).toEqual({ kind: "stopped" });
+  listeners.set(pipe, (socket) => socket.once("data", () => socket.end(Buffer.alloc(64))));
+  expect(await watch.look()).toEqual({ kind: "silent" });
+  listener.close();
+  const restarted = await listenWindows(
+    folder,
+    system,
+    fakeServer(1, "1.0.0", (method) =>
+      method === "server.activity"
+        ? { busy: false }
+        : { epoch: "e", seq: 1, reset: true, entities: [] },
+    ),
+  );
+  try {
+    expect(await watch.look()).toMatchObject({ kind: "idle" });
+  } finally {
+    restarted.close();
+  }
 });

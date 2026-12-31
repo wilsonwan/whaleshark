@@ -1,4 +1,8 @@
-import { connect } from "node:net";
+import type { Socket } from "node:net";
+import {
+  connectLocalServer,
+  localSystem,
+} from "../../../packages/local-server/src/local-server.ts";
 import { CallError, ClientConnection, type Hello } from "@whaleshark/protocol";
 import { serverApp } from "./app.ts";
 
@@ -14,8 +18,24 @@ export type ServerCheck =
  * Connects to the socket as a client, exchanges hellos and calls `ping`. A server answers when
  * all of that happens within the time limit, counted from the start of the connection.
  */
-export async function checkServer(socketPath: string, timeoutMs = 2000): Promise<ServerCheck> {
-  const socket = connect(socketPath);
+export async function checkServer(
+  dataDir: string,
+  timeoutMs = 2000,
+  system = localSystem(process.platform),
+): Promise<ServerCheck> {
+  const deadline = new AbortController();
+  const timer = setTimeout(() => deadline.abort(), timeoutMs);
+  try {
+    const { signal } = deadline;
+    const socket = await connectLocalServer(dataDir, system, { signal }).catch(() => undefined);
+    if (!socket) return { kind: "no_answer" };
+    return await ping(socket, signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function ping(socket: Socket, signal: AbortSignal): Promise<ServerCheck> {
   const client = new ClientConnection({
     app: { name: "whaleshark-status", version: serverApp.version },
     write: (bytes) => {
@@ -26,7 +46,7 @@ export async function checkServer(socketPath: string, timeoutMs = 2000): Promise
   socket.on("data", (chunk: Buffer) => client.receive(chunk));
   socket.on("error", () => {});
   socket.on("close", () => client.streamClosed());
-  const timer = setTimeout(() => client.close(), timeoutMs);
+  signal.addEventListener("abort", () => client.close(), { once: true });
   client.open();
   try {
     const hello = await client.ready;
@@ -39,7 +59,6 @@ export async function checkServer(socketPath: string, timeoutMs = 2000): Promise
     }
     return { kind: "no_answer" };
   } finally {
-    clearTimeout(timer);
     client.close();
     socket.destroy();
   }

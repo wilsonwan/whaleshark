@@ -45,6 +45,7 @@ import io.github.wilsonwan.whaleshark.protocol.answerRequest
 import io.github.wilsonwan.whaleshark.protocol.answerSecret
 import io.github.wilsonwan.whaleshark.protocol.archiveSession
 import io.github.wilsonwan.whaleshark.protocol.archivedSessions
+import io.github.wilsonwan.whaleshark.protocol.cancelWorktreeSetup as cancelSetupCall
 import io.github.wilsonwan.whaleshark.protocol.changeSettings as settingsCall
 import io.github.wilsonwan.whaleshark.protocol.checkTitleApi
 import io.github.wilsonwan.whaleshark.protocol.compactSession
@@ -94,6 +95,7 @@ import io.github.wilsonwan.whaleshark.protocol.renameSession
 import io.github.wilsonwan.whaleshark.protocol.restartAgent as agentRestart
 import io.github.wilsonwan.whaleshark.protocol.restorePage
 import io.github.wilsonwan.whaleshark.protocol.restoreQueuedMessage
+import io.github.wilsonwan.whaleshark.protocol.retryWorktreeSetup as retrySetupCall
 import io.github.wilsonwan.whaleshark.protocol.searchConversations as searchCall
 import io.github.wilsonwan.whaleshark.protocol.searchFiles
 import io.github.wilsonwan.whaleshark.protocol.sendMessage
@@ -587,6 +589,16 @@ class SessionActions(
     suspend fun worktreeSetup(connection: Connected, session: String) =
         withContext(dispatcher) {
             client.call(worktreeSetupCall(session), writeOn = connection)
+        }
+
+    suspend fun cancelWorktreeSetup(connection: Connected, session: String, attempt: String) =
+        withContext(dispatcher) {
+            client.call(cancelSetupCall(session, attempt), writeOn = connection)
+        }
+
+    suspend fun retryWorktreeSetup(connection: Connected, session: String, attempt: String) =
+        withContext(dispatcher) {
+            client.call(retrySetupCall(session, attempt), writeOn = connection)
         }
 
     suspend fun worktreeDetails(connection: Connected, session: String) =

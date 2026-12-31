@@ -220,6 +220,46 @@ class ProjectPageTest : ComputersFixture() {
     private val withPages = listOf("folder-commands", "command-pages")
 
     @Test
+    fun waitingNeedsApprovalAndFollowsTheSelectedCommand() = runTest {
+        val build = buildJsonObject {
+            put("name", "Build")
+            put("line", "make")
+            put("setup", true)
+            put("waitForSetup", true)
+        }
+        val laptop =
+            shown("laptop" to listOf(folder(build))) {
+                    features += listOf("folder-commands", "worktree-setup", "worktree-setup-wait")
+                }
+                .getValue("laptop")
+        open("add-command")
+        tag("command-wait").assertIsOff().assertIsNotEnabled()
+        tag("command-name").performTextInput("Install")
+        tag("command-line").performTextInput("make install")
+        tag("command-setup").performScrollTo().performClick()
+        tag("command-wait").performScrollTo().performClick().assertIsOn()
+        tag("command-setup").performScrollTo().performClick()
+        tag("command-wait").assertIsOff().assertIsNotEnabled()
+        tag("command-setup").performScrollTo().performClick()
+        tag("command-wait").performScrollTo().performClick()
+        tag("save-command").performScrollTo()
+        press("save-command")
+        val sent = laptop.chosen().single()
+        assertEquals(JsonArray(listOf(build)), sent["expectedCommands"])
+        val commands = sent.getValue("commands").jsonArray
+        assertEquals(JsonPrimitive(false), commands.first().jsonObject["waitForSetup"])
+        assertEquals(JsonPrimitive(true), commands.last().jsonObject["waitForSetup"])
+        laptop.change(folder(*commands.map { it.jsonObject }.toTypedArray()))
+        settle()
+        open("command-1")
+        tag("command-wait").assertIsOn()
+        tag("command-line").performTextReplacement("make new")
+        tag("command-wait").assertIsOff().assertIsNotEnabled()
+        tag("command-setup").performScrollTo().performClick()
+        tag("command-wait").assertIsOff().assertIsEnabled()
+    }
+
+    @Test
     fun setupTransfersOnSaveAndTheNewLineNeedsApproval() = runTest {
         val page = "http://localhost:5173/"
         val dev = JsonObject(dev(page) + ("setup" to JsonPrimitive(true)))
@@ -231,6 +271,7 @@ class ProjectPageTest : ComputersFixture() {
         scrollTo("command-0").assertTextContains("Setup")
         open("add-command")
         tag("command-setup").assertIsOff().assertIsNotEnabled()
+        tag("command-wait").assertDoesNotExist()
         tag("command-name").performTextInput("Install")
         val line = "make install --prefix=local"
         tag("command-line").performTextInput(line)

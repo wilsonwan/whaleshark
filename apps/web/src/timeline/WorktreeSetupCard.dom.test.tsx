@@ -136,11 +136,37 @@ test("the first message is followed by live setup, before the reply, with the ri
   expect(screen.getByText("First task")).toBeTruthy();
 });
 
+test.each(["failed", "cancelled"] as const)(
+  "a waiting agent remains pending after setup is %s",
+  async (outcome) => {
+    const pending = (state: WorktreeSetup["state"]) => {
+      const setup = attempt(state);
+      setup.waitForSetup = true;
+      setup.steps[5] = { kind: "agent", state: "pending" };
+      return setup;
+    };
+    const { state } = await show(pending("running"));
+    expect(card()?.textContent).toContain("The agent is waiting for setup.");
+    state.setup = pending(outcome);
+    await tick();
+    expect(card()?.textContent).toContain("The agent has not started.");
+    expect(card()?.textContent).toContain("Start agent pending");
+    expect(button("Retry")).toBeTruthy();
+    state.setup = pending("succeeded");
+    await tick();
+    expect(card()?.textContent).toContain("Starting agent");
+    state.setup = attempt("succeeded");
+    await tick();
+    expect(card()).toBeNull();
+  },
+);
+
 test("failure stays compact, reveals its output, and lets the person correct setup before retrying", async () => {
   const { user, state, retry, save } = await show(attempt("failed"));
   expect(card()?.textContent).toContain("Worktree setup failed");
   expect(card()?.textContent).toContain("The worktree is available.");
   expect(card()?.textContent).toContain("code 3");
+  expect(card()?.textContent).toContain("The agent has already started.");
   expect(screen.queryByLabelText("Setup output")).toBeNull();
   await user.click(button("Details"));
   expect(screen.getByLabelText("Setup output").textContent).toContain("old");
@@ -161,6 +187,34 @@ test("failure stays compact, reveals its output, and lets the person correct set
   expect(retry).toHaveBeenLastCalledWith("a", "one");
   expect(card()?.textContent).toContain("Preparing worktree");
   expect(await within(card()!).findByText("corrected")).toBe(screen.getByLabelText("Setup output"));
+});
+
+test("a failed refresh shows its error until the next snapshot arrives", async () => {
+  const { read } = await show(attempt());
+  read.mockResolvedValueOnce(failed("Could not read setup."));
+  await tick();
+  expect(card()?.textContent).toContain("Could not read setup.");
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+  expect(card()?.textContent).not.toContain("Could not read setup.");
+});
+
+test("a delayed read from a previous attempt cannot replace the retry or its output", async () => {
+  const { user, state, read } = await show(attempt("failed"));
+  let reply!: () => void;
+  read.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        reply = () => resolve(ok(attempt("failed")));
+      }),
+  );
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+  state.output = ["fresh"];
+  await user.click(button("Retry"));
+  await act(async () => reply());
+  expect(screen.getByLabelText("Setup output").textContent).toBe("fresh");
+  state.setup = attempt("succeeded", "two");
+  await tick();
+  expect(card()).toBeNull();
 });
 
 test("cancel warns about background services before retry, including after reconnect", async () => {

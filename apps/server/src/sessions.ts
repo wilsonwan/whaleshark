@@ -1,3 +1,4 @@
+import type { ProgramTree } from "./program-tree.ts";
 import { z } from "zod";
 import type { Schedules } from "./schedules/schedules.ts";
 import { DeliveryBlockedByMove, scheduled, type Scheduled } from "./schedules/delivery.ts";
@@ -873,7 +874,7 @@ export class Sessions implements ToolSessions {
     return this.#options.adapters.find((adapter) => adapter.id === id);
   }
   readonly #agentProcesses = new Map<
-    number,
+    number | ProgramTree,
     { session: string; mark: string | undefined; controlPort?: number }
   >();
   #sessions = new Map<string, Live>();
@@ -1388,8 +1389,12 @@ export class Sessions implements ToolSessions {
   }
 
   *agentOwners(): Iterable<[number | string, string]> {
-    for (const [pid, { session, mark }] of this.#agentProcesses) {
-      yield [pid, session];
+    for (const [owner, { session, mark }] of this.#agentProcesses) {
+      if (typeof owner !== "number") {
+        for (const member of owner.members()) yield [member.pid, session];
+        continue;
+      }
+      yield [owner, session];
       if (mark) yield [agentVariable + "=" + mark, session];
     }
   }
@@ -1402,19 +1407,31 @@ export class Sessions implements ToolSessions {
   processesFor(session: string, started?: (pid: number) => void): AgentProcessRecorder {
     const recorder = this.#options.processes;
     return {
-      add: (pid, mark) => {
-        recorder.add(pid, mark);
-        this.#agentProcesses.set(pid, { session, mark });
-        if (mark) this.#options.agentLaunched?.(session, pid, mark);
-        started?.(pid);
+      add: (pid, mark, tree) => {
+        recorder.add(pid, mark, tree);
+        const owner = tree?.windows ? tree : pid;
+        this.#agentProcesses.set(owner, { session, mark });
+        try {
+          if (mark) this.#options.agentLaunched?.(session, pid, mark);
+          started?.(pid);
+        } catch (error) {
+          this.#agentProcesses.delete(owner);
+          recorder.remove(pid, tree);
+          throw error;
+        }
       },
       controlPort: (pid, port) => {
-        const agent = this.#agentProcesses.get(pid);
-        if (agent?.session === session) agent.controlPort = port;
+        for (const [owner, agent] of this.#agentProcesses) {
+          if (
+            agent.session === session &&
+            (typeof owner === "number" ? owner : owner.child.pid) === pid
+          )
+            agent.controlPort = port;
+        }
       },
-      remove: (pid) => {
-        this.#agentProcesses.delete(pid);
-        recorder.remove(pid);
+      remove: (pid, tree) => {
+        this.#agentProcesses.delete(tree?.windows ? tree : pid);
+        recorder.remove(pid, tree);
       },
     };
   }
@@ -3095,6 +3112,10 @@ export class Sessions implements ToolSessions {
       const done = new Promise<void>((settled) => (resolve = settled));
       const timer = this.#clock.setTimeout(() => this.#stopTimedOut(live, turn), stopTimeoutMs);
       turn.stop = { done, resolve, timer, by };
+      if (turn.waitingForSetup) {
+        this.#settle(live, { kind: "stopped" });
+        return {};
+      }
       turn.together?.endWait();
       this.#options.quickReplies?.()?.end(live.record.id);
       try {
@@ -7412,7 +7433,8 @@ export class Sessions implements ToolSessions {
   #settle(live: Live, outcome: TurnOutcome, retry?: Turn["queuedMessage"]): void {
     const turn = live.turn;
     if (turn === undefined) return;
-    if (live.record.worktree && !live.adapter) this.onAgentStart?.(live.record.id, "failed");
+    if (live.record.worktree && !live.adapter)
+      this.onAgentStart?.(live.record.id, turn.waitingForSetup ? "cancelled" : "failed");
     if (outcome.kind !== "done") this.#options.forgetBrief?.(live.record.id);
     if (outcome.kind === "failed")
       outcome = this.#recognised(live, { ...outcome, error: diagnostic(outcome.error) });
@@ -8221,7 +8243,6 @@ export class Sessions implements ToolSessions {
     live.turn = turn;
     live.suggestion = undefined;
     live.usageTurn = { seq: firstSeq, at: null, record: turn.record };
-    if (next.worktree && !live.adapter) this.onAgentStart?.(next.id, "running");
     if (cancelled && input.kind === "message" && input.automatic !== "limit-reset")
       this.#continues.schedule();
     this.#put(live);
@@ -8233,9 +8254,18 @@ export class Sessions implements ToolSessions {
       turn.startedIn = live.adapter;
       return;
     }
-    queueMicrotask(() => {
+    const begin = () => {
+      if (this.#closed || live.turn !== turn) return;
+      if (turn.waitingForSetup && (turn.stop || this.#stopping.has(next.id))) return;
+      turn.waitingForSetup = false;
+      if (next.worktree && !live.adapter) this.onAgentStart?.(next.id, "running");
       this.#begin(live, turn, adapter, input).catch(this.#escalate);
-    });
+    };
+    if (next.worktree && !live.adapter && this.waitForSetup?.(next.id, begin)) {
+      turn.waitingForSetup = true;
+      return;
+    }
+    queueMicrotask(begin);
   }
 
   #startOwnTurn(live: Live, after: BackgroundWork | undefined): void {
@@ -8917,7 +8947,8 @@ export class Sessions implements ToolSessions {
   onPullsSaved?: (session: string, links: number[], ended: number[]) => void;
   onPullRemoved?: (link: number) => void;
   onStartedFrom?: (session: string) => void;
-  onAgentStart?: (session: string, state: "running" | "succeeded" | "failed") => void;
+  waitForSetup?: (session: string, resume: () => void) => boolean;
+  onAgentStart?: (session: string, state: "running" | "succeeded" | "failed" | "cancelled") => void;
 
   #resetWatch(live: Live) {
     if (!live.record.links?.pulls) return;

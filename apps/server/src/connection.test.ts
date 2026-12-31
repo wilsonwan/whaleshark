@@ -73,6 +73,7 @@ describe("messages", () => {
       if (hello?.type !== "hello") throw new Error("Expected hello");
       expect(hello.features.includes("folder-commands")).toBe(offered);
       expect(hello.features.includes("worktree-setup")).toBe(offered);
+      expect(hello.features.includes("worktree-setup-wait")).toBe(offered);
     },
   );
 

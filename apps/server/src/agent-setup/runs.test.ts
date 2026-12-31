@@ -22,6 +22,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import type { AgentState, Reply, SetupRun, SetupStep } from "@whaleshark/protocol";
 import type { AgentAdapter, AgentCheck } from "../adapter.ts";
+import { TestJobs } from "../test-jobs.ts";
 import { TestClock } from "../test-sessions.ts";
 import { setupConnection, setupHandlers } from "../test-connection.ts";
 import { isRunning, waitUntilGone } from "../test-session-server.ts";
@@ -377,20 +378,22 @@ test("the first check after installation and a later fresh check see changed Win
     ["D:\\New Tools\\opencode.EXE", "2.6.0"],
     ["E:\\Updated\\opencode.EXE", "2.7.0"],
   ]);
-  const system = new Programs(true, {
-    isFile: (name) => files.has(name),
-    checkExecute: vi.fn(),
-    readLauncher: vi.fn(),
-  });
-  const start = system.start.bind(system);
-  const probes = vi.spyOn(system, "start").mockImplementation((name, args, env) => {
-    const resolved = start(name, args, env);
-    return {
-      ...resolved,
-      command: "/bin/echo",
-      args: [files.get(resolved.command)!, ...resolved.args],
-    };
-  });
+  const jobs = new TestJobs();
+  jobs.onResume = (pid) => {
+    const { command, pipes } = jobs.starts.at(-1)!;
+    pipes[1]!.end(files.get(command)!);
+    jobs.exit(pid);
+  };
+  const system = new Programs(
+    true,
+    {
+      isFile: (name) => files.has(name),
+      checkExecute: vi.fn(),
+      readLauncher: vi.fn(),
+    },
+    { jobs, clock },
+  );
+  const probes = vi.spyOn(system, "start");
   const read = vi.fn(async (): Promise<[null, { kind: string; value: string } | null]> => [
     null,
     existsSync(registryPath) ? { kind: "String", value: readFileSync(registryPath, "utf8") } : null,

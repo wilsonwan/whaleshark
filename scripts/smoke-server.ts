@@ -3,7 +3,7 @@ import { explainRecord } from "./failed-records.ts";
 import { terminalProcesses } from "./smoke-terminals.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { connect } from "node:net";
+import { connectLocalServer, localSystem } from "../packages/local-server/src/local-server.ts";
 import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -55,7 +55,7 @@ export async function addSmokeProject(
   folder: string,
   version?: string,
 ): Promise<string> {
-  const socket = connect(join(dataDir, "server.sock"));
+  const socket = await connectLocalServer(dataDir, localSystem(process.platform));
   const client = new ClientConnection({
     app: { name: "smoke", version: "0.0.0" },
     write: (bytes) => {
@@ -66,7 +66,7 @@ export async function addSmokeProject(
   socket.on("data", (chunk: Buffer) => client.receive(chunk));
   socket.once("close", () => client.streamClosed());
   const failed = new Promise<never>((_resolve, reject) => socket.once("error", reject));
-  socket.once("connect", () => client.open());
+  client.open();
   try {
     return await Promise.race([
       (async () => {

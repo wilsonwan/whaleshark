@@ -2,7 +2,6 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { constants, tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { socketPathFor } from "../apps/server/src/paths.ts";
 import {
   logsFolderName,
   rawLogFileName,
@@ -125,7 +124,7 @@ export async function runClaudeCodeCheck(options: CheckOptions = {}): Promise<nu
     if (interrupted) return interruptedCode();
     if (!first) return 1;
 
-    connection = await connectToServer(socketPathFor(dataDir), view);
+    connection = await connectToServer(dataDir, view);
     const results: CheckResult[] = [];
     let session: string;
     try {
@@ -204,7 +203,7 @@ export async function runClaudeCodeCheck(options: CheckOptions = {}): Promise<nu
     const second = await startListening(dataDir);
     if (interrupted) return interruptedCode();
     if (!second) return 1;
-    connection = await connectToServer(socketPathFor(dataDir), view);
+    connection = await connectToServer(dataDir, view);
     try {
       results.push(
         await runResumeCheck(connection.client, view, session, {

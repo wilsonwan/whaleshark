@@ -1,5 +1,8 @@
 package io.github.wilsonwan.whaleshark.protocol
 
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
 enum class WorktreeSetupState {
     RUNNING,
     SUCCEEDED,
@@ -46,6 +49,7 @@ data class WorktreeSetup(
     val exitCode: Long?,
     val reason: String?,
     val steps: List<WorktreeSetupStep>,
+    val waitForSetup: Boolean = false,
 )
 
 data class WorktreeSetupResult(val setup: WorktreeSetup?)
@@ -74,9 +78,21 @@ internal fun readWorktreeSetup(result: Fields) =
                         it.reason(),
                     )
                 },
+                setup.optional("waitForSetup", ::readBoolean) == true,
             )
         }
     )
 
 fun worktreeSetup(session: String) =
     SessionCall(SessionMethods.worktreeSetup, worktreeFolder(session).params)
+
+private fun setupAction(session: String, attempt: String) = buildJsonObject {
+    put("session", entityId(session))
+    put("attempt", entityId(attempt))
+}
+
+fun cancelWorktreeSetup(session: String, attempt: String) =
+    SessionCall(SessionMethods.cancelWorktreeSetup, setupAction(session, attempt))
+
+fun retryWorktreeSetup(session: String, attempt: String) =
+    SessionCall(SessionMethods.retryWorktreeSetup, setupAction(session, attempt))

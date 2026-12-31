@@ -1,9 +1,18 @@
+import { join } from "node:path";
 import { errorCode, type Terminal } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
+import { goOnAfterMs } from "./cut-off.ts";
 import { MethodError } from "./method-error.ts";
 import { deliverPrompt, scheduleDelivery } from "./schedules/delivery.ts";
-import { open, remoteWithClone, useWorktreeScene } from "./session-worktrees-test-support.ts";
+import {
+  open,
+  remoteWithClone,
+  repo,
+  stopScenes,
+  useWorktreeScene,
+} from "./session-worktrees-test-support.ts";
 import { sender } from "./sessions.ts";
+import { TestClock } from "./test-sessions.ts";
 import { Terminals } from "./terminals/terminals.ts";
 import * as copying from "./worktree-copy.ts";
 
@@ -66,6 +75,168 @@ test("a delayed terminal launch cannot hold the first turn or roll back a ready 
   expect(scene.failed).toEqual([]);
 });
 
+function heldSetup() {
+  let release!: (code: number) => void;
+  const terminals: Terminal[] = [];
+  vi.spyOn(Terminals.prototype, "list").mockImplementation(() => terminals);
+  const create = vi.spyOn(Terminals.prototype, "create").mockImplementation(
+    (target, size, startedBy, signal, _job, setup) =>
+      new Promise<Terminal>((resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(signal.reason));
+        release = (code) => {
+          const terminal: Terminal = {
+            id: "term-" + (terminals.length + 1),
+            target,
+            name: setup!.name,
+            command: setup,
+            title: null,
+            folder: "/work",
+            startedBy,
+            ...size,
+            state: "exited",
+            offset: 0,
+            agentInputAt: null,
+            createdAt: 0,
+            exit: { code, signal: null },
+          };
+          terminals.push(terminal);
+          resolve(terminal);
+        };
+      }),
+  );
+  return { create, exit: (code: number) => release(code) };
+}
+
+test.each(["failed", "cancelled"])(
+  "a %s setup keeps the first turn for a new approved attempt",
+  async (state) => {
+    const scene = await open();
+    const { call, project, agent } = scene;
+    const terminals = heldSetup();
+    await call("projects.setChoices", { project, commands: [{ ...command, waitForSetup: true }] });
+    const session = await scene.start({ branch: "retry" });
+    const snapshot = async () => (await call("sessions.worktreeSetup", { session })).setup!;
+    const first = { session, attempt: (await snapshot()).attempt };
+    await call("sessions.send", { session, text: "first" });
+    if (state === "failed") terminals.exit(3);
+    else await call("sessions.cancelWorktreeSetup", first);
+    expect((await snapshot()).state).toBe(state);
+    expect((await snapshot()).steps.at(-1)?.state).toBe("pending");
+    expect(agent.opened).toEqual([]);
+    await expect(call("sessions.send", { session, text: "later" })).rejects.toMatchObject({
+      code: errorCode.sessionBusy,
+    });
+    const corrected = { ...command, line: "make ready", waitForSetup: false };
+    await call("projects.setChoices", { project, commands: [corrected] });
+    const next = (await call("sessions.retryWorktreeSetup", first)).setup!;
+    expect(next.attempt).not.toBe(first.attempt);
+    expect(next.waitForSetup).toBe(true);
+    expect(next.command.line).toBe(corrected.line);
+    expect(terminals.create).toHaveBeenCalledTimes(2);
+    await expect(call("sessions.cancelWorktreeSetup", first)).rejects.toMatchObject({
+      code: errorCode.conflict,
+    });
+    expect(agent.opened).toEqual([]);
+    terminals.exit(0);
+    await vi.waitFor(() => expect(agent.opened[0]?.turns).toEqual(["first"]));
+    expect((await snapshot()).steps.at(-1)?.state).toBe("succeeded");
+    expect(agent.opened).toHaveLength(1);
+    agent.report({ type: "turn-ended", outcome: "done" });
+    expect(scene.failed).toEqual([]);
+  },
+);
+
+test("a restart keeps the waiting message and its attachment without repeating an uncertain setup", async () => {
+  const scene = await open();
+  const terminals = heldSetup();
+  const { project, db } = scene;
+  await scene.call("projects.setChoices", {
+    project,
+    commands: [{ ...command, waitForSetup: true }],
+  });
+  const session = await scene.start({ branch: "restart" });
+  const [file] = await scene.toolOptions.conversation!().attachments.copy([join(repo, "a.txt")], {
+    signal: new AbortController().signal,
+    scrub: (text) => text,
+    check: () => {},
+    deadline: scene.clock.now() + 60_000,
+  });
+  await scene.call("sessions.send", { session, text: "first", attachments: [file!.id] });
+  expect((await scene.call("timeline.fetch", { session })).items).toMatchObject([
+    { kind: "user", text: "first", attachments: [file] },
+  ]);
+  await stopScenes();
+  const clock = new TestClock();
+  const back = await open({ db, clock });
+  clock.advance(goOnAfterMs);
+  await vi.waitFor(async () => expect((await back.data(session)).state).toBe("working"));
+  const { setup } = await back.call("sessions.worktreeSetup", { session });
+  expect(setup).toMatchObject({ state: "failed", waitForSetup: true });
+  expect(setup?.steps.at(-1)?.state).toBe("pending");
+  expect(terminals.create).toHaveBeenCalledTimes(1);
+  expect(back.agent.opened).toEqual([]);
+  await back.call("sessions.retryWorktreeSetup", { session, attempt: setup!.attempt });
+  terminals.exit(0);
+  await vi.waitFor(() => expect(back.agent.opened[0]?.turns).toEqual(["first"]));
+  expect(back.agent.last().turnAttachments).toMatchObject([[{ name: "a.txt" }]]);
+  back.agent.report({ type: "turn-ended", outcome: "done" });
+  expect(back.failed).toEqual([]);
+});
+
+test.each(["before send", "after send", "after stop", "after a new turn"] as const)(
+  "waiting respects the current turn when setup finishes %s",
+  async (order) => {
+    const clock = new TestClock();
+    const scene = await open({ clock });
+    const { call, project, agent } = scene;
+    await call("projects.setChoices", { project, commands: [{ ...command, waitForSetup: true }] });
+    const terminals = heldSetup();
+    const session = await scene.start({ branch: "waiting" });
+    const snapshot = async () => (await call("sessions.worktreeSetup", { session })).setup!;
+    const finish = async () => {
+      terminals.exit(0);
+      await vi.waitFor(async () => expect((await snapshot()).state).toBe("succeeded"));
+    };
+    if (order === "before send") await finish();
+    await call("sessions.send", { session, text: "first" });
+    if (order !== "before send") {
+      clock.jump(15_000);
+      expect((await snapshot()).steps.at(-1)).toEqual({ kind: "agent", state: "pending" });
+      expect(agent.opened).toEqual([]);
+      if (order === "after send")
+        await call("sessions.send", { session, text: "second", delivery: "queue" });
+      else {
+        await call("sessions.stop", { session });
+        if (order === "after a new turn") {
+          await call("sessions.send", { session, text: "replacement" });
+          expect((await snapshot()).steps.at(-1)?.state).toBe("pending");
+          expect(agent.opened).toEqual([]);
+        }
+      }
+      await finish();
+    }
+    if (order === "after stop") {
+      expect(agent.opened).toEqual([]);
+      expect((await snapshot()).steps.at(-1)?.state).toBe("cancelled");
+      return;
+    }
+    const expected = order === "after a new turn" ? "replacement" : "first";
+    await vi.waitFor(() => expect(agent.opened[0]?.turns).toEqual([expected]));
+    expect((await snapshot()).steps.at(-1)).toEqual({
+      kind: "agent",
+      state: "succeeded",
+      elapsedMs: 0,
+    });
+    agent.report({ type: "turn-ended", outcome: "done" });
+    if (order === "after send") {
+      await vi.waitFor(() => expect(agent.last().turns).toEqual(["first", "second"]));
+      agent.report({ type: "turn-ended", outcome: "done" });
+    }
+    expect(agent.opened).toHaveLength(1);
+    expect(scene.failed).toEqual([]);
+  },
+);
+
 test.each([
   ["ask", "full-access", "skipped"],
   ["full-access", "ask", "skipped"],
@@ -78,7 +249,10 @@ test.each([
       .mockRejectedValue(new MethodError(errorCode.tooManyTerminals, "No terminal available."));
     const scene = await open();
     const project = scene.project;
-    await scene.call("projects.setChoices", { project, commands: [command] });
+    await scene.call("projects.setChoices", {
+      project,
+      commands: [{ ...command, waitForSetup: true }],
+    });
     const { session: caller } = await scene.call("sessions.start", {
       project,
       agent: "test",
@@ -100,7 +274,10 @@ test.each([
     expect(created).toHaveBeenCalledWith(session.id);
     const { setup } = await scene.call("sessions.worktreeSetup", { session: session.id });
     expect(setup?.state).toBe(state);
-    if (state === "skipped") expect(setup?.reason).toMatch(/full access/);
+    if (state === "skipped") {
+      expect(setup?.reason).toMatch(/full access/);
+      await scene.turnDone(session.id, "first");
+    }
     expect(create).toHaveBeenCalledTimes(state === "skipped" ? 0 : 1);
     expect((await scene.details(session.id)).state).toBe("ready");
   },

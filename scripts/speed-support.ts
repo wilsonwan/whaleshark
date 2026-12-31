@@ -1,3 +1,4 @@
+import { socketPathFor } from "../apps/server/src/paths.ts";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -50,8 +51,7 @@ export async function stopServer(server: ServerProcess): Promise<void> {
   await withTimeout(server.exited, waitMs, "the server to stop");
 }
 
-export const connectTo = ({ dataDir }: Computer) =>
-  connectProtocolClient(join(dataDir, "server.sock"));
+export const connectTo = ({ dataDir }: Computer) => connectProtocolClient(socketPathFor(dataDir));
 
 /** Waits for the first event after `from` that `match` accepts, and reads each event only once. */
 export function eventAfter(

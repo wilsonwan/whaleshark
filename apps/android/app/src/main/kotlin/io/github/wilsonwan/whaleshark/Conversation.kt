@@ -906,7 +906,7 @@ internal fun Conversation(
                         }
                     }
                     if (worktree != null && row.part == RowPart.ITEM && row.item.id == setupAfter)
-                        WorktreeSetupCard(worktree, session.workingSince)
+                        WorktreeSetupCard(worktree, session.workingSince, session.project)
                 }
                 val working = displayed.working
                 if (works)

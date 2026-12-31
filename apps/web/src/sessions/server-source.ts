@@ -41,6 +41,7 @@ import {
   checkedSessionActionsFeature,
   checkedReadsFeature,
   worktreeSetupFeature,
+  worktreeSetupWaitFeature,
   terminalReadFeature,
   restorePinFeature,
   mcpAppsFeature,
@@ -2496,10 +2497,13 @@ export function createServerSource(
       if (change.folderMark && !announces(folderCustomIconsFeature))
         return failed("Update the server to choose a custom folder icon.", errorCode.unsupported);
       const params = { project, ...change };
-      if (!announces(worktreeSetupFeature)) {
-        const manual = ({ setup: _, ...command }: CommandChoice) => command;
-        if (params.commands) params.commands = params.commands.map(manual);
-        if (params.expectedCommands) params.expectedCommands = params.expectedCommands.map(manual);
+      const setupSupported = announces(worktreeSetupFeature);
+      if (!setupSupported || !announces(worktreeSetupWaitFeature)) {
+        const compatible = ({ setup, waitForSetup: _, ...command }: CommandChoice) =>
+          setupSupported && setup !== undefined ? { ...command, setup } : command;
+        if (params.commands) params.commands = params.commands.map(compatible);
+        if (params.expectedCommands)
+          params.expectedCommands = params.expectedCommands.map(compatible);
       }
       return call("projects.setChoices", params, done);
     },

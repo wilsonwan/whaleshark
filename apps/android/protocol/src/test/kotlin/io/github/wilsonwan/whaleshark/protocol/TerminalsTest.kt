@@ -108,6 +108,11 @@ class TerminalsTest {
             listOf(FolderCommand("Build", "make", setup = true), FolderCommand("Dev", "make dev")),
             read("$build,$dev"),
         )
+        val waiting = """{"name":"Build","line":"make","setup":true,"waitForSetup":true}"""
+        assertEquals(true, read(waiting)?.single()?.waitForSetup)
+        assertThrows(JsonReadException::class.java) {
+            read("""{"name":"Build","line":"make","waitForSetup":true}""")
+        }
         val other = """{"name":"Extra","line":"make extra","setup":true}"""
         assertThrows(JsonReadException::class.java) { read("$build,$other") }
     }

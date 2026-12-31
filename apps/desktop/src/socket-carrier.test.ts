@@ -1,9 +1,11 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { maxUploadUnsentBytes } from "@whaleshark/protocol";
-import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { listenWindows, endpointPath } from "../../../packages/local-server/src/local-server.ts";
+import { standIn } from "../../../packages/local-server/src/test-system.ts";
 import { dataDirFromArgs, displayPath, socketPathFor } from "./data-dir";
 import type { Carrier, CarrierEvents } from "./server-connection";
 import { maxSocketPathBytes, socketCarrier } from "./socket-carrier";
@@ -27,7 +29,7 @@ function outcome(path: string) {
       data: () => {},
       closed: () => {},
     };
-    const carrier = socketCarrier(path)(events);
+    const carrier = socketCarrier(dirname(path))(events);
   });
 }
 
@@ -57,7 +59,7 @@ describe("the socket carrier", () => {
     let carrier!: Carrier;
     try {
       await new Promise<void>((resolve, reject) => {
-        carrier = socketCarrier(path)({
+        carrier = socketCarrier(folder)({
           connected: () => {
             carrier.write(new Uint8Array(maxUploadUnsentBytes));
             queued = carrier.unsentBytes();
@@ -100,5 +102,92 @@ describe("the data folder", () => {
     );
     expect(displayPath("/home/user2/server.sock", "/home/u")).toBe("/home/user2/server.sock");
     expect(displayPath("/srv/server.sock", "/")).toBe("/srv/server.sock");
+  });
+});
+
+describe("Windows socket carrier", () => {
+  const dataDir = "D:\\private";
+  const path = endpointPath(dataDir, "win32");
+
+  test("queues bytes through authentication, drains and finds the new pipe on reconnect", async () => {
+    const { system } = standIn();
+    const open = socketCarrier(dataDir, undefined, system);
+    const dial = vi.spyOn(system, "connect");
+    for (const value of [1, 2]) {
+      const listener = await listenWindows(dataDir, system, (socket) => socket.pipe(socket));
+      const bytes = Buffer.alloc(128 * 1024, value);
+      const chunks: Buffer[] = [];
+      const connected = vi.fn();
+      let carrier!: Carrier;
+      let drain!: () => void;
+      const drained = new Promise<void>((resolve) => {
+        drain = resolve;
+      });
+      const echoed = new Promise<void>((resolve, reject) => {
+        carrier = open({
+          connected,
+          data: (chunk) => {
+            chunks.push(Buffer.from(chunk));
+            if (Buffer.concat(chunks).length >= bytes.length) resolve();
+          },
+          failed: reject,
+          closed: () => reject(new Error("Closed before echo")),
+          drained: drain,
+        });
+      });
+      carrier.write(bytes);
+      expect(connected).not.toHaveBeenCalled();
+      expect(carrier.unsentBytes()).toBe(bytes.length);
+      await Promise.all([echoed, drained]);
+      expect(connected).toHaveBeenCalledOnce();
+      expect(Buffer.concat(chunks).equals(bytes)).toBe(true);
+      expect(carrier.unsentBytes()).toBe(0);
+      carrier.close();
+      listener.close();
+    }
+    expect(dial.mock.calls[0][0]).not.toBe(dial.mock.calls[1][0]);
+  });
+
+  test("distinguishes a stopped server from denied access without disclosing the address", async () => {
+    const { system } = standIn();
+    const open = socketCarrier(dataDir, undefined, system);
+    const failure = () =>
+      new Promise((resolve) =>
+        open({ connected: vi.fn(), failed: resolve, data: vi.fn(), closed: vi.fn() }),
+      );
+    expect(await failure()).toMatchObject({ code: "ENOENT" });
+    const listener = await listenWindows(dataDir, system, vi.fn());
+    system.connect = (name) => {
+      throw Object.assign(new Error(name), { code: "EACCES" });
+    };
+    expect(await failure()).toEqual({
+      code: "EACCES",
+      message: "Cannot connect to " + path + " (EACCES)",
+    });
+    listener.close();
+  });
+
+  test("cancels a pending proof and discards queued writes without reporting a connection", async () => {
+    const { system, listeners } = standIn();
+    const listener = await listenWindows(dataDir, system, vi.fn());
+    const [name] = listeners.keys();
+    const received: Buffer[] = [];
+    listeners.set(name, (socket) => socket.on("data", (bytes: Buffer) => received.push(bytes)));
+    const event = vi.fn();
+    const dial = vi.spyOn(system, "connect");
+    const carrier = socketCarrier(
+      dataDir,
+      undefined,
+      system,
+    )({ connected: event, data: event, failed: event, closed: event, drained: event });
+    carrier.write(Buffer.from("pending"));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    carrier.close();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(dial.mock.results[0].value).toMatchObject({ destroyed: true });
+    expect(carrier.unsentBytes()).toBe(0);
+    expect(Buffer.concat(received)).toHaveLength(32);
+    expect(event).not.toHaveBeenCalled();
+    listener.close();
   });
 });

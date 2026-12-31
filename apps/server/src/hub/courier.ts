@@ -88,7 +88,7 @@ export function generateKey(folder: string, comment: string, system = programs) 
   const args = ["-q", "-t", "ed25519", "-N", "", "-C", comment, "-f", keyFile];
   return new Promise<void>((resolve, reject) => {
     const start = system.start("ssh-keygen", args);
-    execProgram(start, { cwd: folder, timeout: 60_000 }, (error) => {
+    execProgram(system, start, { cwd: folder, timeout: 60_000 }, (error) => {
       if (error) reject(error);
       else resolve();
     });

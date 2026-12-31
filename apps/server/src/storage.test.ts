@@ -12,7 +12,6 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { connect } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
@@ -25,6 +24,7 @@ import { releaseFile, testSetups } from "./test-setups.ts";
 import {
   killStartedServers,
   ping,
+  connectClient,
   RawClient,
   removeIsolatedEnvironment,
   startListening,
@@ -154,14 +154,13 @@ function makeDatabase(version: number): void {
 }
 
 function connectionError(path: string): Promise<string | undefined> {
-  return new Promise((resolve) => {
-    const socket = connect(path);
-    socket.once("connect", () => {
+  return connectClient(path).then(
+    (socket) => {
       socket.destroy();
-      resolve(undefined);
-    });
-    socket.once("error", (error: NodeJS.ErrnoException) => resolve(error.code));
-  });
+      return undefined;
+    },
+    (error: unknown) => (error as NodeJS.ErrnoException).code,
+  );
 }
 
 describe("a new database", () => {

@@ -1,11 +1,12 @@
+import { connect, type Socket } from "node:net";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { ClientConnection, deviceReportSchema } from "@whaleshark/protocol";
 import { z } from "zod";
 import { serverApp } from "../app.ts";
-import { connectSocket, errorLine, phoneIdPattern, relay } from "../attach.ts";
+import { connectWaiting, errorLine, phoneIdPattern, relay } from "../attach.ts";
 import { exitCode } from "../exit.ts";
-import { resolveDataDir, socketPathFor } from "../paths.ts";
+import { maxSocketPathBytes, resolveDataDir, socketPathFor } from "../paths.ts";
 import { firstObject } from "../phones/pair-command.ts";
 import {
   hubAddressesLine,
@@ -40,7 +41,7 @@ async function runTake(member: string, dataDir: string): Promise<void> {
   process.stdout.on("error", () => process.exit(0));
   const input = parseInput(await firstObject(process.stdin, maxHubTakeBytes));
   if (!input) return done("invalid", exitCode.usage);
-  const connection = await connectSocket(socketPathFor(dataDir));
+  const connection = await connectWaiting(dataDir, 0);
   if (connection.kind !== "ok") return done("not-running", exitCode.notRunning);
   const { socket } = connection;
   const client = new ClientConnection({
@@ -71,14 +72,22 @@ async function runTake(member: string, dataDir: string): Promise<void> {
 /** Passes bytes between the computer that joined and the server, which tells what they may ask. */
 async function runSocket(member: string, dataDir: string, name: string): Promise<void> {
   process.stdout.on("error", () => process.exit(0));
-  const connection = await connectSocket(join(dirname(socketPathFor(dataDir)), name));
-  if (connection.kind !== "ok") {
+  const path = join(dirname(socketPathFor(dataDir)), name);
+  const socket =
+    Buffer.byteLength(path) > maxSocketPathBytes
+      ? undefined
+      : await new Promise<Socket | undefined>((resolve) => {
+          const line = connect(path);
+          line.once("error", () => resolve(undefined));
+          line.once("connect", () => resolve(line));
+        });
+  if (!socket) {
     process.stdout.write(hubTakeLine("not-running"), () => process.exit(exitCode.notRunning));
     return;
   }
   process.stdout.write(hubTakeLine("open"));
-  connection.socket.write(memberGreeting(member));
-  await relay(connection.socket, process.stdin, process.stdout);
+  socket.write(memberGreeting(member));
+  await relay(socket, process.stdin, process.stdout);
   process.exit(0);
 }
 

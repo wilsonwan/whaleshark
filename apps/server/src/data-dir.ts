@@ -19,7 +19,7 @@ const nativeSystem: DataDirSystem = {
   windows: windowsDataDir(programs),
 };
 
-interface DataDir {
+export interface DataDir {
   path: string;
   identity: { kind: "posix"; uid: number } | { kind: "windows"; sid: string };
 }

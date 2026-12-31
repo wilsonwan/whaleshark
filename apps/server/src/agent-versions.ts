@@ -1,7 +1,6 @@
-import { spawn } from "node:child_process";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import { programs, type Programs } from "./program.ts";
-import { killProcessGroup } from "./agent-process.ts";
+import { startTree, type ProgramTree } from "./program-tree.ts";
 import type { SessionClock } from "./timeline.ts";
 
 export type Version = readonly [number, number, number];
@@ -98,7 +97,7 @@ function run(
   const { clock, timeoutMs = readLimitMs, signal } = options;
   return new Promise((resolve) => {
     let settled = false;
-    let child: ReturnType<typeof spawn> | undefined;
+    let tree: ProgramTree | undefined;
     const settle = (output: RunResult | undefined) => {
       if (settled) return;
       settled = true;
@@ -107,7 +106,7 @@ function run(
       resolve(output);
     };
     const end = () => {
-      if (child?.pid !== undefined) killProcessGroup(child.pid);
+      tree?.force();
       settle(undefined);
     };
     const timer = clock.setTimeout(end, timeoutMs);
@@ -117,23 +116,29 @@ function run(
     }
     signal?.addEventListener("abort", end, { once: true });
     try {
-      const start = (options.system ?? programs).start(options.command, options.args, options.env);
-      child = spawn(start.command, start.args, {
-        cwd: options.cwd,
-        env: options.env,
-        detached: true,
-        ...start.options,
-        shell: false,
-        stdio: [
-          "ignore",
-          output === "stdout" ? "pipe" : "ignore",
-          output === "stderr" ? "pipe" : "ignore",
-        ],
-      });
+      const system = options.system ?? programs;
+      const start = system.start(options.command, options.args, options.env);
+      tree = startTree(
+        system,
+        start,
+        {
+          cwd: options.cwd,
+          env: options.env,
+          detached: true,
+          shell: false,
+          stdio: [
+            "ignore",
+            output === "stdout" ? "pipe" : "ignore",
+            output === "stderr" ? "pipe" : "ignore",
+          ],
+        },
+        { onExit: "force" },
+      );
     } catch {
       settle(undefined);
       return;
     }
+    const { child } = tree;
     let captured: Buffer | undefined;
     let bytes = 0;
     (output === "stderr" ? child.stderr : child.stdout)?.on("data", (chunk: Buffer) => {

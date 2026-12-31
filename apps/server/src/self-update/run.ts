@@ -48,7 +48,7 @@ export interface UpdateParts {
   bundle: RunningBundle;
   /** The entry file of the bundle. */
   entry: string;
-  socketPath: string;
+  dataDir: string;
   work: { look(): Promise<Work>; close(): void };
   times: UpdateTimes;
   now: () => number;
@@ -179,7 +179,7 @@ async function waitUntilIdle(parts: UpdateParts, files: JobFiles): Promise<"read
 
 /** Whether the server of `version` answers, and goes on for a while after its first answer. */
 async function starts(
-  { context, socketPath, times, now, sleep }: UpdateParts,
+  { context, dataDir, times, now, sleep }: UpdateParts,
   version: string,
   withinMs: number,
 ): Promise<string | undefined> {
@@ -192,7 +192,7 @@ async function starts(
     );
     if (state === "failed" || Number(restarts) >= maxRestarts)
       return `Server ${version} stopped right after its start.`;
-    const answer = await checkServer(socketPath);
+    const answer = await checkServer(dataDir);
     const right = answer.kind === "answers" && answer.hello.app.version === version;
     if (!right) steady = undefined;
     else if (steady?.pid !== pid) steady = { pid, since: now() };

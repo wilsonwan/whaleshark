@@ -13,7 +13,6 @@ import {
   home,
   known,
   refusal,
-  socketPath,
   start,
   startSession,
   stop,
@@ -108,7 +107,7 @@ test("failure and closure settle independently and a late report cannot change t
 
 test("an update waits for a child that outlives its turn", async ({ onTestFinished }) => {
   const { client, play, children, release, stopChild, session } = await open();
-  const watch = new WorkWatch(socketPath);
+  const watch = new WorkWatch(dataDir);
   onTestFinished(() => watch.close());
   const background = async () => (await entityData(client, "session", session)).background ?? [];
   expect(await play("subagent-after-turn")).toBe("done");

@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
-import { connect } from "node:net";
+import { connectLocalServer, localSystem } from "../packages/local-server/src/local-server.ts";
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { parseArgs } from "node:util";
@@ -348,7 +348,8 @@ export async function runDictate(
 ): Promise<number> {
   const server = startServer(parsed.data, deps, out);
   try {
-    const socket = connect(await server.listening);
+    await server.listening;
+    const socket = await connectLocalServer(parsed.data, localSystem(process.platform));
     socket.on("error", () => {});
     let state: DictationState | undefined;
     const texts: HeardText[] = [];

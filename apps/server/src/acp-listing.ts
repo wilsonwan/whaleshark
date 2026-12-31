@@ -1,3 +1,4 @@
+import type { ProgramTree } from "./program-tree.ts";
 import { conversationHeldText, errorCode, maxMessageAttachments } from "@whaleshark/protocol";
 import { conversationHeld } from "./failure-words.ts";
 import { MethodError } from "./method-error.ts";
@@ -15,7 +16,7 @@ import type { AcpHooks } from "./acp-hooks.ts";
 import { modelOptions } from "./acp-models.ts";
 import { AcpLink } from "./acp-stream.ts";
 import { isObject, blockText } from "./acp-updates.ts";
-import { killProcessGroup, spawnAgentProcess, type AgentProcess } from "./agent-process.ts";
+import { spawnAgentProcess, type AgentProcess } from "./agent-process.ts";
 import { readExitCode, removedOrAbsent } from "./agent-versions.ts";
 import type { SessionClock } from "./timeline.ts";
 
@@ -120,12 +121,12 @@ export async function isolatedAcp<T>(
   const deadline = title ? Infinity : clock.now() + (hooks.custom ? 120_000 : 20_000);
   let agent: AgentProcess | undefined;
   let folder: string | undefined;
-  let pid: number | undefined;
+  let tree: ProgramTree | undefined;
   let decision = false;
   let cleanupError = false;
   let ended = false;
   const remove = () => {
-    if (pid !== undefined) killProcessGroup(pid);
+    tree?.force();
     if (folder) rmSync(folder, { recursive: true, force: true });
   };
   const end = () => {
@@ -191,11 +192,12 @@ export async function isolatedAcp<T>(
       rawLog: () => {},
       clock,
       processes: title?.processes ?? {
-        add: (id) => {
-          pid = id;
+        needsTree: true,
+        add: (_pid, _mark, started) => {
+          tree = started;
         },
         remove: () => {
-          pid = undefined;
+          tree = undefined;
         },
       },
       onOutput: (text) => link.push(text),

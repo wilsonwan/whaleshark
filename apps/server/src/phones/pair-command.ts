@@ -3,9 +3,9 @@ import { parseArgs } from "node:util";
 import { ClientConnection, type PhoneAnswer } from "@whaleshark/protocol";
 import { z } from "zod";
 import { serverApp } from "../app.ts";
-import { connectSocket, errorLine, phoneIdPattern } from "../attach.ts";
+import { connectWaiting, errorLine, phoneIdPattern } from "../attach.ts";
 import { exitCode } from "../exit.ts";
-import { resolveDataDir, socketPathFor } from "../paths.ts";
+import { resolveDataDir } from "../paths.ts";
 
 /** The most a phone may send: its key and its name on one line. */
 export const maxAskBytes = 2048;
@@ -60,7 +60,7 @@ async function runPair(id: string, dataDir: string): Promise<void> {
   process.stdout.on("error", () => process.exit(0));
   const ask = parseAsk(await firstObject(process.stdin, maxAskBytes));
   if (!ask) return done("invalid", exitCode.usage);
-  const connection = await connectSocket(socketPathFor(dataDir));
+  const connection = await connectWaiting(dataDir, 0);
   if (connection.kind !== "ok") return done("not-running", exitCode.notRunning);
   const { socket } = connection;
   const client = new ClientConnection({

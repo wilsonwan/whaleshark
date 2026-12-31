@@ -1,61 +1,85 @@
 import { lstat } from "node:fs";
-import { connect } from "node:net";
+import type { Socket } from "node:net";
+import {
+  connectLocalServer,
+  endpointPath,
+  errorCode,
+  localSystem,
+  maxSocketPathBytes,
+} from "../../../packages/local-server/src/local-server.ts";
 import type { Carrier, CarrierEvents, OpenCarrier } from "./server-connection";
 
-/** Linux keeps a socket path in 108 bytes, one of them the terminating zero. */
-export const maxSocketPathBytes = 107;
+export { maxSocketPathBytes };
 
 /**
   A refused connection on a file that is not a socket is reported as `ENOTSOCK`, since Linux
   refuses both alike. The socket file is never created or removed here.
 */
-export function socketCarrier(path: string, displayPath = path): OpenCarrier {
+export function socketCarrier(
+  dataDir: string,
+  displayPath?: string,
+  system = localSystem(process.platform),
+): OpenCarrier {
+  const path = endpointPath(dataDir, system.platform);
+  const shown = displayPath ?? path;
   return (events: CarrierEvents): Carrier => {
-    let closed = false;
-    const length = Buffer.byteLength(path);
-    if (length > maxSocketPathBytes) {
-      queueMicrotask(() => {
-        if (closed) return;
-        events.failed({
-          code: "ENAMETOOLONG",
-          message: `The socket path ${displayPath} is too long: ${length} bytes, over the system's limit of ${maxSocketPathBytes}`,
+    const opening = new AbortController();
+    const { signal } = opening;
+    let socket: Socket | undefined;
+    const pending: Uint8Array[] = [];
+    let queued = 0;
+    void connectLocalServer(dataDir, system, { signal }).then(
+      (line) => {
+        if (signal.aborted) return void line.destroy();
+        socket = line;
+        line.on("drain", () => events.drained?.());
+        line.on("data", (chunk: Buffer) => events.data(chunk));
+        line.on("error", () => {});
+        line.once("close", () => events.closed());
+        for (const bytes of pending) line.write(bytes);
+        pending.length = 0;
+        queued = 0;
+        events.connected();
+      },
+      (error: unknown) => {
+        if (signal.aborted) return;
+        pending.length = 0;
+        queued = 0;
+        const code = errorCode(error);
+        const failure = { code, message: `Cannot connect to ${shown} (${code})` };
+        if (system.platform === "win32") return events.failed(failure);
+        if (code === "ENAMETOOLONG")
+          return events.failed({
+            code,
+            message: `The socket path ${shown} is too long: ${Buffer.byteLength(path)} bytes, over the system's limit of ${maxSocketPathBytes}`,
+          });
+        if (code !== "ECONNREFUSED") return events.failed(failure);
+        lstat(path, (statError, stats) => {
+          if (signal.aborted) return;
+          events.failed(
+            !statError && !stats.isSocket()
+              ? { code: "ENOTSOCK", message: `${shown} is not a socket` }
+              : failure,
+          );
         });
-      });
-      return { write: () => {}, unsentBytes: () => 0, close: () => void (closed = true) };
-    }
-    let connected = false;
-    const socket = connect(path);
-    socket.on("connect", () => {
-      connected = true;
-      events.connected();
-    });
-    socket.on("drain", () => events.drained?.());
-    socket.on("data", (chunk: Buffer) => events.data(chunk));
-    socket.on("error", (error: NodeJS.ErrnoException) => {
-      // After connecting, `close` follows and reports the end.
-      if (connected || closed) return;
-      const failure = { code: error.code, message: error.message };
-      if (error.code !== "ECONNREFUSED") return events.failed(failure);
-      lstat(path, (statError, stats) => {
-        if (closed) return;
-        events.failed(
-          !statError && !stats.isSocket()
-            ? { code: "ENOTSOCK", message: `${displayPath} is not a socket` }
-            : failure,
-        );
-      });
-    });
-    socket.on("close", () => {
-      if (connected) events.closed();
-    });
+      },
+    );
     return {
-      unsentBytes: () => socket.writableLength,
+      unsentBytes: () => socket?.writableLength ?? queued,
       write: (bytes) => {
-        if (!socket.destroyed) socket.write(bytes);
+        if (signal.aborted) return;
+        if (socket) {
+          if (!socket.destroyed) socket.write(bytes);
+        } else {
+          pending.push(bytes);
+          queued += bytes.byteLength;
+        }
       },
       close: () => {
-        closed = true;
-        socket.destroy();
+        opening.abort();
+        pending.length = 0;
+        queued = 0;
+        socket?.destroy();
       },
     };
   };
