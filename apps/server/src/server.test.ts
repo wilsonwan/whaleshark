@@ -15,8 +15,14 @@ import {
 import { connect, createServer } from "node:net";
 import { join } from "node:path";
 import { encodeFrame } from "@whaleshark/protocol";
-import { afterAll, beforeAll, describe, expect, test, vi } from "vite-plus/test";
+import { afterAll, beforeAll, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
+import { exitCode } from "./exit.ts";
+import * as lock from "./lock.ts";
 import { maxSocketPathBytes } from "./paths.ts";
+import { record } from "./record/index.ts";
+import { start } from "./server.ts";
+import * as socket from "./socket.ts";
+import * as storage from "./storage.ts";
 import { measureRetention } from "./test-session-server.ts";
 import {
   connectClient,
@@ -134,6 +140,64 @@ describe("a running server", () => {
 });
 
 describe("data folder", () => {
+  test.each([
+    { verified: false, reason: /belongs to another account/, steps: ["data_folder"] },
+    {
+      verified: true,
+      reason: /native Windows server cannot yet acquire its one-instance lock/,
+      steps: ["data_folder", "lock"],
+    },
+  ])(
+    "Windows startup stops at the right step (verified=$verified)",
+    async ({ verified, reason, steps }) => {
+      const path = "C:\\" + "long folder\\".repeat(12) + "data";
+      expect(Buffer.byteLength(path)).toBeGreaterThan(maxSocketPathBytes);
+      const sid = "S-1-5-21-11-22-33-1001";
+      const windows = {
+        read: vi.fn(async (_path: string) =>
+          JSON.stringify({
+            kind: "folder",
+            sid,
+            owner: verified ? sid : "S-1-5-21-11-22-33-1002",
+            protected: true,
+            rules: [{ sid, allow: true, fullControl: true, flags: 3 }],
+          }),
+        ),
+        create: vi.fn(),
+        realpath: () => path,
+      };
+      const getuid = vi.fn();
+      const setup = {
+        migrations: [],
+        handlers: vi.fn(),
+        hostName: { read: vi.fn(), checkIntervalMs: 1000 },
+      };
+      onTestFinished(() => {
+        vi.restoreAllMocks();
+      });
+      const nativeUid = process.getuid && vi.spyOn(process, "getuid");
+      const time = vi.spyOn(record, "time");
+      const useFolder = vi.spyOn(record, "useFolder");
+      const acquire = vi.spyOn(lock, "acquireLock");
+      const open = vi.spyOn(storage, "openStorage");
+      const listen = vi.spyOn(socket, "listen");
+      const result = start(path, setup, () => undefined, { platform: "win32", getuid, windows });
+      await expect(result).rejects.toMatchObject({
+        name: "ExitError",
+        exitCode: exitCode.unusable,
+        message: expect.stringMatching(reason),
+      });
+      expect(time.mock.calls.map(([, attrs]) => attrs["whaleshark.step"])).toEqual(steps);
+      expect(windows.read).toHaveBeenCalledExactlyOnceWith(path);
+      expect(getuid).not.toHaveBeenCalled();
+      if (nativeUid) expect(nativeUid).not.toHaveBeenCalled();
+      expect(acquire).not.toHaveBeenCalled();
+      expect(useFolder).not.toHaveBeenCalled();
+      expect(open).not.toHaveBeenCalled();
+      expect(listen).not.toHaveBeenCalled();
+    },
+  );
+
   test("a list of unfinished clones that cannot be read is logged, left alone and does not stop the server", async () => {
     const dataDir = join(root, "locked-clones");
     mkdirSync(dataDir, { mode: 0o700 });

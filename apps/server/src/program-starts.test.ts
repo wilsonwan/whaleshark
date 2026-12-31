@@ -21,6 +21,7 @@ import { VoiceEngine, voiceProgramPath } from "./read-aloud/voice-engine.ts";
 import { HostedTerminal } from "./terminals/hosted-terminal.ts";
 import { Terminals } from "./terminals/terminals.ts";
 import { systemSessionClock as clock } from "./timeline.ts";
+import { windowsDataDir } from "./windows-data-dir.ts";
 
 const calls = vi.hoisted(() => ({
   spawn: vi.fn(),
@@ -561,6 +562,51 @@ test.each([false, true])(
     ]);
   },
 );
+
+test("Windows data folder checks run hidden, bounded PowerShell with a literal path", async () => {
+  vi.stubEnv("SystemRoot", root);
+  vi.stubEnv("PATHEXT", ".EXE");
+  const exe = root + "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+  const system = new Programs(true, {
+    isFile: (file) => file === exe,
+    checkExecute: vi.fn(),
+    readLauncher: vi.fn(),
+  });
+  const start = vi.spyOn(system, "start");
+  const path = "D:\\Two words\\O'Brien & $(echo hi); [data] %TEMP%!";
+  const windows = windowsDataDir(system);
+  calls.execFile.mockImplementation((_file, _args, _options, done) => done(null, "output", ""));
+  await windows.create(path);
+  expect(await windows.read(path)).toBe("output");
+  const env = { ...process.env, WHALESHARK_DATA_DIR: path };
+  const scripts = start.mock.calls.map(([, args]) => args[3]);
+  expect(scripts).toHaveLength(2);
+  for (const [index, script] of scripts.entries()) {
+    expect(script).toContain("$env:WHALESHARK_DATA_DIR");
+    expect(script).not.toContain(path);
+    expect(script).toContain("WindowsIdentity]::GetCurrent().User");
+    const args = ["-NoProfile", "-NonInteractive", "-Command", script];
+    expect(start.mock.calls[index]).toEqual([exe, args, env]);
+    expect(calls.execFile.mock.calls[index].slice(0, 3)).toEqual([
+      exe,
+      args,
+      { ...hidden, env, timeout: 10_000, killSignal: "SIGKILL", maxBuffer: 64 * 1024 },
+    ]);
+  }
+  expect(scripts[0]).toContain("SetAccessRuleProtection($true, $false)");
+  expect(scripts[0]).toContain(
+    "$user, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow'",
+  );
+  expect(scripts[0]).toContain("CreateDirectory($path, $security)");
+  expect(scripts[1]).toContain("ReparsePoint");
+  expect(scripts[1]).toContain("GetAccessControl($path)");
+  expect(scripts[1]).toContain("DiscretionaryAcl");
+  expect(scripts[1]).not.toMatch(/SetOwner|SetAccess|CreateDirectory/);
+  calls.execFile.mockImplementationOnce((_file, _args, _options, done) =>
+    done(stopped, "output", ""),
+  );
+  await expect(windows.read(path)).rejects.toThrow(stopped);
+});
 
 test("the Windows counter reader resolves PowerShell and hides it", async () => {
   vi.stubEnv("PATH", bin);
