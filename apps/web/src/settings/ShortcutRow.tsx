@@ -124,7 +124,9 @@ export function ShortcutRow({
                     (keys ? whenAssigned(command, keys, choices) : undefined) ??
                     ""
                   }
-                  recording={index === recording}
+                  recording={
+                    index === recording ? { button: recordingButton, leave: acts.leave } : undefined
+                  }
                   save={(value) => acts.rule(keys, value)}
                 />
               ),

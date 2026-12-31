@@ -121,12 +121,12 @@ export function ShortcutWhen({
   label,
   value,
   save,
-  recording = false,
+  recording,
 }: {
   label: string;
   value: string;
   save: (text: string) => void;
-  recording?: boolean;
+  recording?: { button: () => HTMLElement | null; leave: () => void };
 }) {
   const anchor = useRef<HTMLButtonElement>(null);
   const [draft, setDraft] = useState<{ text: string; rule: Rule; error?: string }>();
@@ -146,6 +146,17 @@ export function ShortcutWhen({
   function close(escape: boolean) {
     setDraft(undefined);
     if (draft && !escape && !draft.error && draft.text.trim() !== value) save(draft.text.trim());
+    if (recording) {
+      const focus = document.activeElement;
+      const button = recording.button();
+      if (
+        focus === document.body ||
+        focus === anchor.current ||
+        focus?.closest("[data-key-condition]")
+      )
+        button?.focus();
+      else if (focus !== button) recording.leave();
+    }
   }
   return (
     <>
@@ -160,6 +171,9 @@ export function ShortcutWhen({
         aria-expanded={!!draft}
         title={value || "Always"}
         ref={anchor}
+        onBlur={(event) => {
+          if (recording && !draft && event.relatedTarget !== recording.button()) recording.leave();
+        }}
         onClick={() => edit(value)}
       >
         When <span className="truncate text-primary">{value || "Always"}</span>
@@ -169,7 +183,7 @@ export function ShortcutWhen({
           size="rule"
           label={label}
           anchor={() => anchor.current}
-          finalFocus={() => anchor.current ?? true}
+          finalFocus={() => (recording ? false : (anchor.current ?? true))}
           onClose={close}
         >
           <div data-key-condition="" className="flex flex-col gap-3">

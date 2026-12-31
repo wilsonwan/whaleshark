@@ -1,5 +1,6 @@
 import { useLayoutEffect } from "react";
 import { allCommands, overlap, recordedKeys, refusal, sameKeys, type WithKeys } from "../commands";
+import { recordingMark } from "./ShortcutRow";
 
 export const tooMany = "Too many shortcuts were changed. Reset one of them first.";
 
@@ -21,7 +22,7 @@ export function useRecordShortcut(recording?: Recording) {
     const inUse = allCommands().flatMap((other) => (overlap(id, other.id) ? other.shortcuts : []));
     if (normalShortcut) inUse.push(normalShortcut);
     function record(event: KeyboardEvent) {
-      if (document.querySelector("[data-key-condition]")) return;
+      if (!document.activeElement?.hasAttribute(recordingMark)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       if (event.repeat || event.isComposing || event.keyCode === 229) return;

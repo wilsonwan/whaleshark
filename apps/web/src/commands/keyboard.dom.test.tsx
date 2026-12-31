@@ -701,6 +701,29 @@ test("When edits blocks and text, rejecting unfinished edits and cancelling on E
   expect(control.textContent).toContain("Always");
 });
 
+test.each(["Done", "outside click", "focus only"])(
+  "leaving When for search ends shortcut recording (%s)",
+  async (close) => {
+    const { user } = renderApp();
+    act(() => openSettings("shortcuts"));
+    await choose(user, "Side panel", "Add another shortcut");
+    await waitFor(() => expect(document.activeElement).toBe(newKeys("Side panel")));
+    const trigger = whenButton("shortcut 2 for Side panel");
+    if (close === "focus only") trigger.focus();
+    else {
+      await user.click(trigger);
+      await user.type(expression(), "inComposer");
+      if (close === "Done") await user.click(screen.getByRole("button", { name: "Done" }));
+    }
+    const search = screen.getByRole<HTMLInputElement>("searchbox", { name: "Search shortcuts" });
+    await user.click(search);
+    expect(newKeys("Side panel")).toBeNull();
+    await user.keyboard("term");
+    expect(search.value).toBe("term");
+    expect(stored()).toEqual([]);
+  },
+);
+
 test("a rule set before recording avoids a conflict and survives reset and undo", async () => {
   const first = { keys: "Ctrl+Alt+Y", when: "inTerminal" };
   writeBindings({ "layout.bottom": first, "future.action": "Alt+7" });
@@ -711,7 +734,8 @@ test("a rule set before recording avoids a conflict and survives reset and undo"
   const trigger = whenButton("shortcut 2 for Side panel");
   await user.click(trigger);
   await user.type(expression(), "inComposer");
-  await user.click(screen.getByRole("searchbox", { name: "Search shortcuts" }));
+  await user.click(screen.getByRole("button", { name: "Done" }));
+  await waitFor(() => expect(document.activeElement).toBe(newKeys("Side panel")));
   await user.keyboard("{Control>}{Alt>}y{/Alt}{/Control}");
   const saved = {
     "layout.bottom": first,
