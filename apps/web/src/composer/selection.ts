@@ -1,3 +1,4 @@
+import { selectionBody } from "../ui/selection-body";
 import type { Excerpt } from "./excerpts";
 
 export interface SelectedWords {
@@ -5,29 +6,12 @@ export interface SelectedWords {
   excerpt: Excerpt;
 }
 
-const bodyAt = (node: Node) =>
-  (node instanceof Element ? node : node.parentElement)?.closest("[data-quote-body]") ?? null;
-
-/**
-  A press on a word three times also selects the start of what comes next, so a selection may end
-  outside the message as long as it holds no words there.
-*/
-export function bodyOf(range: Range) {
-  const body = bodyAt(range.startContainer);
-  if (!body || body.contains(range.endContainer)) return body;
-  const rest = range.cloneRange();
-  rest.setStartAfter(body);
-  if (!rest.toString().trim()) return body;
-  const message = body.parentElement?.closest("[data-quote-body]");
-  return message?.contains(range.endContainer) ? message : null;
-}
-
 /** The words of one message that are selected inside `root`. */
 export function selectedWords(root: HTMLElement): SelectedWords | null {
   const selection = root.ownerDocument.getSelection();
   if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
   const range = selection.getRangeAt(0);
-  const body = bodyOf(range);
+  const body = selectionBody(range);
   if (!body || !root.contains(body)) return null;
   const text = selection.toString().replace(/^\s*\n|\s+$/g, "");
   if (!text.trim()) return null;

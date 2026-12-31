@@ -1,4 +1,4 @@
-import { bodyOf } from "../composer/selection";
+import { selectionBody } from "../ui/selection-body";
 import type { ReadingStart, SpokenUnit, SpokenWord } from "./speech";
 
 const answers = new WeakMap<HTMLElement, string>();
@@ -11,7 +11,7 @@ export function registerAnswer(article: HTMLElement, text: string) {
 }
 
 export function selectedAnswer(range: Range) {
-  const body = bodyOf(range);
+  const body = selectionBody(range);
   if (!body?.hasAttribute("data-body")) return;
   const article = body.closest<HTMLElement>("article[data-answer]");
   if (!article) return;
