@@ -7,8 +7,10 @@ import { DatabaseSync } from "node:sqlite";
 import { errorCode, type FolderCommand, type Terminal } from "@whaleshark/protocol";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { MethodError } from "./method-error.ts";
+import { Programs } from "./program.ts";
 import { readProcess } from "./process-stat.ts";
 import { terminalVariable } from "./terminals/host-protocol.ts";
+import { terminalShell } from "./terminals/shell.ts";
 import { isAlive } from "./terminals/test-terminals.ts";
 import { TestClock } from "./test-sessions.ts";
 import { temporaryFolder } from "./test-support.ts";
@@ -23,7 +25,7 @@ function holdLaunch() {
   return { promise, release };
 }
 
-function scene(prefix = "term-") {
+function scene(prefix = "term-", system?: Programs) {
   const db = new DatabaseSync(":memory:");
   onTestFinished(() => db.close());
   const clock = new TestClock();
@@ -51,6 +53,7 @@ function scene(prefix = "term-") {
       await conditions.launch;
       signal?.throwIfAborted();
       check!(worktree.sessionFolder);
+      if (system) terminalShell(system, { Path: "D:\\Tools" }, "/bin/sh", command!.line);
       const terminal: Terminal = {
         id: prefix + ++count,
         target,
@@ -342,6 +345,52 @@ test("a restricted agent cannot run setup and a revoked role cannot slip through
     }),
   );
   expect(s.all.size).toBe(0);
+});
+
+test("a Windows script refusal survives Retry and a corrected, approved setup", async () => {
+  const system = new Programs(true, {
+    isFile: (file) => file === "D:\\Tools\\pwsh.exe",
+    checkExecute: vi.fn(),
+    readLauncher: vi.fn(),
+  });
+  const s = scene(undefined, system);
+  const script = { name: "Prepare", line: "#!/bin/sh" };
+  const reason =
+    "Windows cannot run a script beginning with #! here. Enter a PowerShell command instead.";
+  s.conditions.command = script;
+  s.start();
+  s.agent("succeeded");
+  const failed = await s.read();
+  expect(failed).toMatchObject({ command: script, state: "failed", reason });
+  expect(failed.steps).toContainEqual(
+    expect.objectContaining({ kind: "setup", state: "failed", reason }),
+  );
+  expect(failed.terminal).toBeUndefined();
+  expect(failed.exitCode).toBeUndefined();
+  await s.retry(failed.attempt);
+  const retried = await s.read();
+  expect(retried.attempt).not.toBe(failed.attempt);
+  expect(retried).toMatchObject({ command: script, state: "failed", reason });
+  expect(retried.terminal).toBeUndefined();
+  expect(retried.exitCode).toBeUndefined();
+  expect(s.all.size).toBe(0);
+
+  s.conditions.command = undefined;
+  await expect(s.retry(retried.attempt)).rejects.toMatchObject({ code: errorCode.notAllowed });
+  const corrected = { name: "Prepare", line: "Write-Output 'ready'" };
+  s.conditions.command = corrected;
+  await s.retry(retried.attempt);
+  const running = await s.read();
+  expect(running).toMatchObject({ state: "running", command: corrected, terminal: "term-1" });
+  expect(s.all.get("term-1")).toMatchObject({ folder: "/tree/app", cols: 100, rows: 28 });
+  s.exit("term-1", 0);
+  const done = await s.read();
+  expect(done).toMatchObject({ state: "succeeded", exitCode: 0 });
+  expect(s.history().map(({ snapshot }) => JSON.parse(String(snapshot)))).toEqual([
+    failed,
+    retried,
+    done,
+  ]);
 });
 
 test("a rejected launch can be retried and cancelled before the host is ready", async () => {

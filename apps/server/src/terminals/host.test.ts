@@ -6,9 +6,11 @@ import { connect, createServer } from "node:net";
 import { join } from "node:path";
 import headless from "@xterm/headless";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import { maxTerminalSnapshotBytes } from "@whaleshark/protocol";
+import { errorCode, maxTerminalSnapshotBytes } from "@whaleshark/protocol";
+import { Programs } from "../program.ts";
 import { endProcessesWith, processesWith } from "../test-processes.ts";
 import { TestClock } from "../test-sessions.ts";
+import { HostedTerminal } from "./hosted-terminal.ts";
 import { idleExitMs, TerminalHost } from "./host.ts";
 import { terminalsSocketName, type HostTerminal, type ReadResult } from "./host-protocol.ts";
 import { writeTestShell } from "./test-shell.ts";
@@ -58,9 +60,10 @@ async function connectHost(version?: number): Promise<HostClient> {
   return client;
 }
 
-async function listenInProcess(clock?: TestClock): Promise<number[]> {
+async function listenInProcess(clock?: TestClock, system?: Programs): Promise<number[]> {
   const exits: number[] = [];
   const inProcess = new TerminalHost({
+    system,
     dataDir,
     log: () => {},
     exit: (code) => exits.push(code),
@@ -71,8 +74,8 @@ async function listenInProcess(clock?: TestClock): Promise<number[]> {
   return exits;
 }
 
-async function connectInProcess(): Promise<HostClient> {
-  await listenInProcess();
+async function connectInProcess(system?: Programs): Promise<HostClient> {
+  await listenInProcess(undefined, system);
   client = await HostClient.connect(join(dataDir, terminalsSocketName));
   return client;
 }
@@ -203,6 +206,83 @@ describe("the terminal host", () => {
     });
     expect(reply).toMatchObject({
       error: { code: "internal", message: "The shell could not be started." },
+    });
+    connection.close();
+    client = await HostClient.connect(join(dataDir, terminalsSocketName));
+    expect((await client.hello()).terminals).toEqual([]);
+  });
+
+  test("a saved command runs in sh with its own quotes, folder and final output", async () => {
+    const folder = join(root, "a & b's project");
+    mkdirSync(folder);
+    const command = { name: "Build", line: `printf '%s\\n' 'two words & $HOME' "$PWD"; exit 17` };
+    const terminal = new HostedTerminal({
+      record: {
+        id: "t",
+        number: 1,
+        target: { session: "s" },
+        name: command.name,
+        command,
+        title: null,
+        folder,
+        startedBy: "user",
+        cols: 160,
+        rows: 28,
+        state: "running",
+        offset: 0,
+        agentInputAt: null,
+        createdAt: 1,
+      },
+      shell,
+      env: { ...environment(), SHELL: shell },
+      clock: new TestClock(),
+      onOutput: () => {},
+      onChanged: () => {},
+    });
+    try {
+      await until(() => terminal.record.state === "exited", "the command to exit");
+      expect(terminal.record.exit).toEqual({ code: 17, signal: null });
+      expect(Buffer.concat(terminal.takeOutput()).toString()).toBe(
+        `two words & $HOME\r\n${folder}\r\n`,
+      );
+      expect(terminal.read(3).lines).toEqual(["two words & $HOME", folder, ""]);
+    } finally {
+      terminal.close();
+    }
+  });
+
+  test("a Windows refusal reports the reason without creating a terminal", async () => {
+    const system = new Programs(true, {
+      isFile: () => false,
+      checkExecute: vi.fn(),
+      readLauncher: vi.fn(),
+    });
+    const connection = await connectInProcess(system);
+    const request = {
+      op: "create" as const,
+      target: { session: "s" },
+      name: "Build",
+      folder: root,
+      shell,
+      env: { Path: "D:\\Tools", SHELL: shell },
+      startedBy: "user" as const,
+      cols: 80,
+      rows: 24,
+    };
+    const missing = {
+      code: errorCode.internal,
+      message: "PowerShell could not be found. Looked for pwsh.exe and powershell.exe.",
+    };
+    expect(await connection.request(request)).toMatchObject({ error: missing });
+    const run = (line: string) =>
+      connection.request({ ...request, command: { name: request.name, line } });
+    expect(await run("Write-Output '#!'")).toMatchObject({ error: missing });
+    expect(await run("#!/bin/bash")).toMatchObject({
+      error: {
+        code: errorCode.unsupported,
+        message:
+          "Windows cannot run a script beginning with #! here. Enter a PowerShell command instead.",
+      },
     });
     connection.close();
     client = await HostClient.connect(join(dataDir, terminalsSocketName));

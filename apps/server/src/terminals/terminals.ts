@@ -51,6 +51,7 @@ import { runsProgram } from "./foreground.ts";
 import type { TerminalJobs } from "./jobs.ts";
 import type { HostLaunch } from "./launch.ts";
 import { newestLines } from "./newest-lines.ts";
+import { preferredShell } from "./shell.ts";
 import { OutputWaits, type WaitCondition, type WaitOutcome } from "./output-waits.ts";
 
 /** How long a new host has to answer on its socket. */
@@ -564,7 +565,7 @@ export class Terminals {
         name: command?.name ?? `Terminal ${n}`,
         command,
         folder,
-        shell: this.#options.shell(),
+        shell: preferredShell(this.#options.system ?? programs, this.#options.shell, command?.line),
         env,
         startedBy,
         cols: size.cols,
