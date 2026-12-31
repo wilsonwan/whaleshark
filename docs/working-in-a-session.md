@@ -683,6 +683,10 @@ even in a trusted folder. Check the branch, remote name and script paths on desk
 and the question closes on both. **Stop** cancels a pending question. In **Full access**,
 Git runs the script without asking.
 
+Git can also run a command from its settings before a push. The card can only show script paths.
+If such a command is active, the tool stops before pushing in the three modes that require approval.
+In **Full access**, Git runs configured commands too.
+
 If the branch, commit, destination or script changes while you decide, the agent must try again.
 A script can stop the push. If the push succeeds but the pull request fails, the branch stays
 on the remote and the agent is told what happened.

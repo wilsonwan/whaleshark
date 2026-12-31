@@ -31,6 +31,7 @@ import {
 } from "../forge-read-test-support.ts";
 import { run, runPath, path, detail as runDetail } from "../forge-runs-test-support.ts";
 import { token } from "../forge-test-support.ts";
+import { gitExitCode } from "../git-test-support.ts";
 import { prepare, none, sha, pulls, pull as linked, open } from "../pull-request-test-support.ts";
 import {
   addProject,
@@ -627,6 +628,24 @@ describe("on a server of its own", () => {
       expect(changes(gh)).toEqual([]);
     },
   );
+
+  test("a file approval cannot cover a configured command enabled while waiting", async ({
+    skip,
+  }) => {
+    const { env, run, ask, answer, finish, result, runs, remote, gh } = await pushing();
+    run("config", "hook.check.command", "exit 1");
+    run("config", "hook.check.event", "pre-push");
+    if (gitExitCode(env, folder, "hook", "list", "pre-push") !== 0) skip();
+    run("config", "hook.check.enabled", "false");
+    const { request } = await ask();
+    run("config", "hook.check.enabled", "true");
+    await answer(request);
+    await finish();
+    expect(result("pull_request_create")).toContain("forge_conflict:");
+    expect(runs()).toBe("");
+    expect(remote("branch", "--list")).toBe("");
+    expect(changes(gh)).toEqual([]);
+  });
 
   test("one approval cannot cover multiple push destinations", async () => {
     const { runs, run, remote, gh, result, send, finish } = await pushing();

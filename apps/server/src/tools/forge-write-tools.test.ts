@@ -185,11 +185,14 @@ test("creating a pull request only pushes for an explicit boolean true", async (
   expect(create).toHaveBeenCalledTimes(2);
 });
 
-function pushHarness(mode: PermissionMode, path = "/checkout/hidden\u202e/pre-push") {
+function pushHarness(
+  mode: PermissionMode,
+  path: string | null = "/checkout/hidden\u202e/pre-push",
+) {
   return harness(
     {
       create: async ({ tool }) => {
-        await tool.push!.approve("topic", "origin", [path]);
+        await tool.push!.approve("topic", "origin", path === null ? null : [path]);
         return createResult;
       },
     },
@@ -220,6 +223,21 @@ test.each(["ask", "auto", "accept-edits"] as const)(
     });
     h.sessions.answer({ session, request, answer: { kind: "approval", choice: "deny" } });
     expect(await pending).toEqual({ error: expect.stringMatching(/^not_allowed:/) });
+  },
+);
+
+test.each(["ask", "auto", "accept-edits", "full-access"] as const)(
+  "a configured pre-push command has no safe path preview in %s",
+  async (mode) => {
+    const h = pushHarness(mode, null);
+    await h.start();
+    const result = await h.call("pull_request_create", { ...basic, push: true });
+    expect(result).toEqual(
+      mode === "full-access"
+        ? { text: JSON.stringify(createResult) }
+        : { error: expect.stringMatching(/^not_allowed: .*configured pre-push command/) },
+    );
+    expect(h.data(h.caller).request).toBeFalsy();
   },
 );
 

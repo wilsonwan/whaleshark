@@ -551,7 +551,7 @@ export class PullRequests {
     if (!head) throw new ToolPushError(errorCode.gitFailed, "There is no commit to push.");
     const { writer, slots, forges } = this.#options;
     const expected = await inspectPush(location, remote, request.signal);
-    const paths = expected.hooks.map((hook) => hook.path);
+    const paths = expected.hooks?.map((hook) => hook.path) ?? null;
     await push.approve(branch, remote, paths);
     push.check();
     await slots.hold(gitDir, async () => {

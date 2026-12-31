@@ -32,7 +32,12 @@ export function pushApproval(
     check,
     async approve(branch, remote, hooks) {
       check();
-      if (hooks.length === 0 || mode === "full-access") return;
+      if (mode === "full-access" || hooks?.length === 0) return;
+      if (hooks === null)
+        throw new ToolPushError(
+          errorCode.notAllowed,
+          "Cannot show a configured pre-push command as a script path. Nothing was pushed.",
+        );
       const input = previewJson({ branch, remote, hooks });
       if (
         Buffer.byteLength(input) > maxResultBytes ||

@@ -1511,7 +1511,41 @@ async function hookPath({ run, repository: { root } }: HookLocation, hook: strin
   return !name || isAbsolute(name) ? name : `${root}/${name}`;
 }
 
+async function configuredPrePush({ run, repository: { root } }: HookLocation) {
+  const options = { cwd: root, maxStdout: maxSmallOutputBytes, overflow: "fail" } as const;
+  const events = await run({
+    ...options,
+    args: ["config", "-z", "--name-only", "--get-regexp", "^hook\\..*\\.event$", "^pre-push$"],
+  });
+  if (events.code === 1) return false;
+  const failed = () => new MethodError(errorCode.gitFailed, "Cannot inspect configured Git hooks.");
+  if (events.code !== 0) throw failed();
+  const list = await run({
+    ...options,
+    args: ["hook", "list", "--show-scope", "-z", "pre-push"],
+  });
+  // Older Git has no hook command or only supports 'hook run'. Neither runs configured hooks.
+  if (
+    list.code === 1 ||
+    (list.code === 129 &&
+      list.stderr.includes("usage: git hook run") &&
+      !list.stderr.includes("git hook list"))
+  )
+    return false;
+  if (list.code !== 0) throw failed();
+  const keys = new Set(events.stdout.toString().split("\0"));
+  for (const entry of list.stdout.toString().split("\0")) {
+    if (!entry || entry === "hook from hookdir") continue;
+    // Git prefixes disabled entries with "disabled\t", which can also start a hook name.
+    const name = entry.slice(entry.indexOf("\t") + 1);
+    if (!name.startsWith("disabled\t") || keys.has(`hook.${name}.event`)) return true;
+  }
+  return false;
+}
+
+/** Null means a configured command cannot be represented by a list of hook paths. */
 export async function prePushHooks(location: HookLocation, signal: AbortSignal) {
+  if (await configuredPrePush(location)) return null;
   const path = await hookPath(location, "pre-push");
   if (!path) throw new MethodError(errorCode.gitFailed, "Cannot resolve the pre-push hook.");
   const info = await stat(path, { bigint: true }).catch((error: unknown) => {
@@ -1535,6 +1569,7 @@ export async function prePushHooks(location: HookLocation, signal: AbortSignal) 
 }
 
 async function hookRuns(scene: Scene, hook: string): Promise<boolean> {
+  if (scene.tool && hook === "pre-push" && (await configuredPrePush(scene))) return true;
   const path = await hookPath(scene, hook);
   if (!path) return false;
   try {

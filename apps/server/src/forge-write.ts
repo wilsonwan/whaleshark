@@ -38,7 +38,7 @@ export class ToolPushError extends MethodError {}
 
 export interface ToolPush {
   check: () => void;
-  approve: (branch: string, remote: string, hooks: string[]) => Promise<void>;
+  approve: (branch: string, remote: string, hooks: string[] | null) => Promise<void>;
 }
 
 export interface ToolWrite {

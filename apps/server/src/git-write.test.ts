@@ -41,6 +41,7 @@ import {
 import {
   commitAll,
   git,
+  gitExitCode,
   initRepository,
   pathWith,
   testGitEnvironment,
@@ -350,6 +351,30 @@ describe("pre-push inspection", () => {
     expect(await inspect()).toEqual([]);
   });
 
+  test("a configured command prevents a path-only preview, even alongside a hook file", async () => {
+    const ran = join(root, "ran");
+    git(env, repo, "config", "hook.check.command", `echo push > '${ran}'`);
+    git(env, repo, "config", "hook.check.event", "pre-commit");
+    expect(await inspect()).toEqual([]);
+    git(env, repo, "config", "--add", "hook.check.event", "pre-push");
+    if (gitExitCode(env, repo, "hook", "list", "pre-push") !== 0) {
+      expect(await inspect()).toEqual([]);
+      return;
+    }
+    expect(await inspect()).toBeNull();
+    hook(repo, "pre-push", "exit 0");
+    expect(await inspect()).toBeNull();
+    git(env, repo, "config", "hook.check.enabled", "false");
+    expect(await inspect()).toMatchObject([{ path: join(repo, ".git/hooks/pre-push") }]);
+    git(env, repo, "config", "hook.disabled\tcheck.event", "pre-push");
+    git(env, repo, "config", "hook.disabled\tcheck.command", "true");
+    expect(await inspect()).toBeNull();
+    git(env, repo, "config", "hook.disabled\tcheck.enabled", "false");
+    git(env, repo, "config", "hook.check.event", "", "^pre-push$");
+    expect(await inspect()).toMatchObject([{ path: join(repo, ".git/hooks/pre-push") }]);
+    expect(existsSync(ran)).toBe(false);
+  });
+
   test("the shared default hook is found from a linked checkout without running it", async () => {
     write(repo, "a", "one");
     commitAll(env, repo);
@@ -367,15 +392,24 @@ describe("pre-push inspection", () => {
     expect(await inspect()).toEqual([]);
   });
 
-  test.each([0, 1])(
-    "Git runs the hook once and reports publication only on success (exit %i)",
-    async (code) => {
+  test.for([
+    { code: 0, configured: false },
+    { code: 1, configured: false },
+    { code: 1, configured: true },
+  ])(
+    "Git runs the hook once and reports publication only on success (exit $code, configured $configured)",
+    async ({ code, configured }, { skip }) => {
       const { remote, work } = remoteWithClone();
       git(env, work, "switch", "-c", "topic");
       git(env, work, "config", "push.followTags", "true");
       git(env, work, "tag", "-a", "extra", "-m", "extra");
       const ran = join(root, "ran");
-      hook(work, "pre-push", "echo push >> '" + ran + "'\nexit " + code);
+      const body = "echo push >> '" + ran + "'\nexit " + code;
+      if (configured) {
+        git(env, work, "config", "hook.check.command", body);
+        git(env, work, "config", "hook.check.event", "pre-push");
+        if (gitExitCode(env, work, "hook", "list", "pre-push") !== 0) skip();
+      } else hook(work, "pre-push", body);
       const tool = { check: vi.fn(), pushed: vi.fn() };
       const location = {
         folder: work,
