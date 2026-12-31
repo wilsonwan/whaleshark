@@ -964,6 +964,35 @@ class KeptDraftsTest {
     }
 
     @Test
+    fun aNamedComputerStaysWithTheDraftUntilAutomaticIsChosenAgain() = runTest {
+        val rows = listOf(projectEntry("p", "First"), projectEntry("q", "Second"))
+        suspend fun reopen(): MachineSessions {
+            val fake = FakeMachine(backgroundScope, rows)
+            val machine = owner(fake, load())
+            machine.newSession.open(null)
+            fake.connect()
+            testScheduler.runCurrent()
+            return machine
+        }
+        val before = reopen()
+        before.newSession.chooseProject("q")
+        before.newSession.edit("Keep this here")
+        before.newSession.nameComputer(true)
+        assertTrue(before.drafts.saveCurrent(inNew))
+
+        val after = reopen()
+        assertEquals("Keep this here", after.newSession.draft.text)
+        assertEquals("q", after.drafts.origin(inNew)?.project)
+        assertTrue(after.newSession.named)
+        after.newSession.nameComputer(false)
+        assertTrue(after.drafts.saveCurrent(inNew))
+
+        val automatic = reopen()
+        assertEquals("Keep this here", automatic.newSession.draft.text)
+        assertFalse(automatic.newSession.named)
+    }
+
+    @Test
     fun aNewSessionGoesOnWithItsProjectAndIssueAfterARestart() = runTest {
         restart(StartedFrom(false, 12))
     }

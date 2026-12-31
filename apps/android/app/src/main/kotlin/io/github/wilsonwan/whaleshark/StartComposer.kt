@@ -22,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -131,8 +132,30 @@ internal fun StartComposer(
             else -> null
         }
     val disabled = blocked ?: "Enter a message.".takeIf { !draft.sendable }
-    fun begin(sent: StartChoices): Boolean {
-        val began = connection != null && form.start(connection, sent)
+    val directories = connections.map { key(it.entry.id) { it.entry.id to it.directory() } }
+    val joinedProject =
+        remember(directories, machine.entry.id, choices.project?.id) {
+            choices.project?.id?.let { project ->
+                joinProjects(directories).forNewSessions().find {
+                    it.on(machine.entry.id)?.id == project
+                }
+            }
+        }
+    val linked = LocalHub.current?.linked
+    val picture = linked?.picture?.collectAsState()?.value
+    val ready = connections.mapNotNull { other ->
+        key(other.entry.id) {
+            val activity = other.sessions?.link?.directory?.activity?.collectAsState()?.value
+            val connected = other.state() is Connected
+            other.sessions?.takeIf { connected && activity?.current == true }
+        }
+    }
+    val automatic =
+        if (linked == null || picture?.states.isNullOrEmpty() || !form.mayShare(choices)) null
+        else
+            AutomaticStart.forFolder(sessions, joinedProject, ready) { linked.picture.value.states }
+    fun begin(sent: StartChoices, withoutFetch: Boolean = false): Boolean {
+        val began = connection != null && form.start(connection, sent, automatic, withoutFetch)
         if (began && form.shown) actions.started()
         return began
     }
@@ -233,7 +256,7 @@ internal fun StartComposer(
                             enabled = disabled == null,
                         ) {
                             form.worktree.skipFetch()
-                            start(form.choices(directory, list))
+                            begin(form.choices(directory, list), withoutFetch = true)
                         }
                     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().testTag("starting"))
                 }
@@ -242,22 +265,21 @@ internal fun StartComposer(
                     Arrangement.spacedBy(8.dp),
                 ) {
                     ProjectChip(machine, connections, choices.project, !held, actions)
-                    val projects =
-                        joinProjects(
-                                connections.map {
-                                    key(it.entry.id) { it.entry.id to it.directory() }
+                    ConnectionChip(
+                        connections,
+                        machine.takeIf { automatic == null || form.named },
+                        enabled = !held,
+                        showUse = true,
+                        automatic = automatic?.let { { form.nameComputer(false) } },
+                    ) { id ->
+                        if (id == machine.entry.id) form.nameComputer(true)
+                        else
+                            connections
+                                .find { it.entry.id == id }
+                                ?.let {
+                                    actions.move(it, joinedProject?.on(id)?.id)
+                                    it.sessions?.newSession?.nameComputer(true)
                                 }
-                            )
-                            .forNewSessions()
-                    ConnectionChip(connections, machine, enabled = !held, showUse = true) { id ->
-                        if (id == machine.entry.id) return@ConnectionChip
-                        val project =
-                            choices.project?.id?.let { here ->
-                                projects.find { it.on(machine.entry.id)?.id == here }
-                            }
-                        connections
-                            .find { it.entry.id == id }
-                            ?.let { actions.move(it, project?.on(id)?.id) }
                     }
                     if (choices.project != null && choices.project.id != NO_FOLDER)
                         PlaceChip(form.worktree, !held)
@@ -452,26 +474,18 @@ private const val LONG_LIST = 6
 /** What was sent, until the session exists and its conversation can open. */
 @Composable
 internal fun StartingPane(machine: Machine, sessions: MachineSessions, back: () -> Unit) {
-    val pending = sessions.newSession.pending
+    val form = sessions.newSession
+    val pending = form.pending
     Page(
         "New session",
         back,
         Modifier.testTag("starting-pane"),
-        detail = { PlaceLine(machine.name, pending?.project?.name) },
+        detail = { PlaceLine(form.startingOn?.name ?: machine.name, pending?.project?.name) },
     ) {
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
             Arrangement.spacedBy(20.dp),
         ) {
-            if (pending != null) {
-                if (pending.draft.text.isNotBlank()) UserText(ItemContent.User(pending.draft.text))
-                for (chip in pending.draft.chips) Text(
-                    chip.name,
-                    Modifier.align(Alignment.End),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
             Row(
                 Modifier.semantics(mergeDescendants = true) {
                     liveRegion = LiveRegionMode.Polite
@@ -481,8 +495,20 @@ internal fun StartingPane(machine: Machine, sessions: MachineSessions, back: () 
             ) {
                 RunningMark()
                 Text(
-                    if (pending?.base != null) "Creating the worktree" else "Starting",
+                    form.choosing
+                        ?: if (pending?.base != null) "Creating the worktree" else "Starting",
                     color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            if (form.choosing != null)
+                Action("Stop waiting", "stop-waiting", onClick = form::stopWaiting)
+            if (pending != null) {
+                if (pending.draft.text.isNotBlank()) UserText(ItemContent.User(pending.draft.text))
+                for (chip in pending.draft.chips) Text(
+                    chip.name,
+                    Modifier.align(Alignment.End),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
                 )
             }
         }

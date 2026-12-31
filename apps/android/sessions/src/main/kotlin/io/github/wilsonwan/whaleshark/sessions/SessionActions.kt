@@ -40,6 +40,7 @@ import io.github.wilsonwan.whaleshark.protocol.StartedFrom
 import io.github.wilsonwan.whaleshark.protocol.StatusCursor
 import io.github.wilsonwan.whaleshark.protocol.TitleEndpoint
 import io.github.wilsonwan.whaleshark.protocol.UsageGroup
+import io.github.wilsonwan.whaleshark.protocol.WorkChoice
 import io.github.wilsonwan.whaleshark.protocol.addFavorite as favoriteAdd
 import io.github.wilsonwan.whaleshark.protocol.answerRequest
 import io.github.wilsonwan.whaleshark.protocol.answerSecret
@@ -643,6 +644,9 @@ class SessionActions(
             if (connection === client.online && eligible()) client.call(call, writeOn = connection)
             else null
         }
+
+    suspend fun chooseComputer(connection: Connected, call: SessionCall<WorkChoice>) =
+        withContext(dispatcher) { client.call(call, writeOn = connection) }
 
     suspend fun start(
         project: String,

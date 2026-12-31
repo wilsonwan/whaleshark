@@ -185,7 +185,7 @@ private fun List<JoinedProject>.joinKeptPlaces(chosen: ProjectFilter?): List<Joi
 internal fun JoinedProject.computers(sources: List<HomeSource>) =
     sources.filter { on(it.id) != null }.joinToString { it.name }
 
-/** Shows and changes which connection a page is about. Absent while there is only one. */
+/** A null [current] selects [automatic] in a new session, or [all] on a list. */
 @Composable
 internal fun ConnectionChip(
     machines: List<Machine>,
@@ -194,11 +194,12 @@ internal fun ConnectionChip(
     enabled: Boolean = true,
     all: (() -> Unit)? = null,
     showUse: Boolean = false,
+    automatic: (() -> Unit)? = null,
     choose: (String) -> Unit,
 ) {
-    if (machines.size < 2) return
+    if (machines.size < 2 && automatic == null) return
     var open by rememberSaveable { mutableStateOf(false) }
-    val name = current?.name ?: "All computers"
+    val name = current?.name ?: if (automatic != null) "Automatic" else "All computers"
     Chip(
         name,
         "choose-connection",
@@ -216,6 +217,13 @@ internal fun ConnectionChip(
                 Modifier.weight(1f, fill = false),
                 contentPadding = PaddingValues(vertical = 8.dp),
             ) {
+                if (automatic != null)
+                    item {
+                        Option("Automatic", "connection-automatic", current == null) {
+                            open = false
+                            automatic()
+                        }
+                    }
                 if (all != null)
                     item {
                         Option("All computers", "connection-all", current == null) {

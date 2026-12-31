@@ -671,6 +671,8 @@ internal fun ShellScreen(shell: Shell) {
                 visited?.links?.visiting = false
                 place = Place.SESSIONS
             }
+            over == STARTING && currentMachine?.sessions?.newSession?.choosing != null ->
+                currentMachine.sessions.newSession.stopWaiting()
             over == TERMINAL_BROWSER -> over = TERMINAL
             over != null && over == fromSearch -> backToSearch()
             over == OVERVIEW && !fitsOverview -> openChat()
@@ -821,6 +823,13 @@ internal fun ShellScreen(shell: Shell) {
                     if (sessions != null && opened != null && place == Place.SESSIONS)
                         FollowDevices(sessions)
                     val started = sessions?.newSession
+                    if (
+                        over == STARTING &&
+                            place == Place.SESSIONS &&
+                            page == null &&
+                            started != null
+                    )
+                        RetainedEffect(started) { onRetire { started.stopWaiting() } }
                     LaunchedEffect(started, started?.destination, started?.pending, over) {
                         if (over != null) sessions?.visuals?.closeFull()
                         if (over != STARTING || started == null || machine?.sessions !== sessions)
@@ -828,6 +837,9 @@ internal fun ShellScreen(shell: Shell) {
                         val destination = started.destination
                         if (destination != null) {
                             threadFrom = ThreadFrom.CHAT
+                            started.startingOn
+                                ?.takeUnless { it === sessions }
+                                ?.let { selected = it.machineId }
                             session = destination
                             over = null
                         } else if (started.pending == null) {
@@ -873,7 +885,7 @@ internal fun ShellScreen(shell: Shell) {
                         RetainedEffect(form, filter) {
                             if (showStart && !wide) form.open(filter, compact = true)
                             else form.restore(filter)
-                            onRetire { form.close() }
+                            onRetire { form.close(starting = over == STARTING) }
                         }
                     }
                     fun compose(machine: Machine) {

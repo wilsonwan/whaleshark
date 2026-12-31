@@ -8,6 +8,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
@@ -19,8 +22,12 @@ import io.github.wilsonwan.whaleshark.hub.JoinProblem
 import io.github.wilsonwan.whaleshark.hub.LinkedPicture
 import io.github.wilsonwan.whaleshark.hub.SwitchAt
 import io.github.wilsonwan.whaleshark.protocol.ComputerLinkState
+import io.github.wilsonwan.whaleshark.protocol.ComputerLinks
 import io.github.wilsonwan.whaleshark.protocol.LinkSwitch
 import io.github.wilsonwan.whaleshark.protocol.NamedComputer
+import io.github.wilsonwan.whaleshark.protocol.PermissionMode
+import io.github.wilsonwan.whaleshark.protocol.ShareTurn
+import io.github.wilsonwan.whaleshark.protocol.WorkSetting
 
 private const val AWAY = "Not connected"
 private const val AWAY_STILL_ON =
@@ -53,6 +60,8 @@ internal data class LinkedPlace(
     val unconfirmed: Set<SwitchAt> = emptySet(),
     val problems: List<JoinProblem> = emptyList(),
     val retry: Boolean = false,
+    val sharing: ComputerLinkState? = null,
+    val editable: Boolean = true,
 )
 
 internal fun linkedPlaces(
@@ -104,7 +113,7 @@ private fun connected(
             LinkSwitchRow(
                 at,
                 on,
-                enabled = asked == null && (on || hears && closed == null),
+                enabled = id !in picture.saving && asked == null && (on || hears && closed == null),
                 closed
                     ?: "Whoever controls the hub can then start work on your other computers."
                         .takeIf { id == hub && switch == LinkSwitch.USES },
@@ -124,6 +133,8 @@ private fun connected(
             .toSet(),
         (failed + told.map { JoinProblem(it) }).distinct(),
         retry = failed.isNotEmpty(),
+        sharing = state.takeIf { hears && it.offersSharing },
+        editable = id !in picture.saving && picture.changing.keys.none { it.computer == id },
     )
 }
 
@@ -142,6 +153,7 @@ internal fun WorkOnOthers(
             place,
             updates = place.computer.computer !in computers.old,
             switch = owner.linked::switch,
+            change = { owner.linked.change(place.computer.computer, it) },
             confirm = { owner.linked.confirm(place.unconfirmed) },
             retry = { owner.linked.again(place.computer.computer) },
         )
@@ -165,6 +177,7 @@ private fun LinkedPlaceRows(
     place: LinkedPlace,
     updates: Boolean,
     switch: (SwitchAt, Boolean) -> Unit,
+    change: (WorkSetting) -> Unit,
     confirm: () -> Unit,
     retry: () -> Unit,
 ) {
@@ -176,6 +189,7 @@ private fun LinkedPlaceRows(
         for (one in place.switches) key(one.at.switch) {
             SwitchRow(one.label, one.tag, one.on, one.detail, one.enabled) { switch(one.at, it) }
         }
+        place.sharing?.let { SharingRows(id, it, place.editable, change) }
         if (place.unconfirmed.isNotEmpty()) {
             Warning(
                 "Switched on from another device. This phone does not link it before you say so.",
@@ -185,6 +199,7 @@ private fun LinkedPlaceRows(
                 "Use it on this phone",
                 "links-confirm-$id",
                 Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                enabled = place.editable,
                 onClick = confirm,
             )
         }
@@ -194,5 +209,103 @@ private fun LinkedPlaceRows(
         }
         if (place.retry)
             Chip("Try again", "links-retry-$id", Modifier.padding(horizontal = 12.dp)) { retry() }
+    }
+}
+
+@Composable
+private fun SharingPick(
+    title: String,
+    tag: String,
+    detail: String,
+    picks: List<PickEntry>,
+    selected: String,
+    enabled: Boolean,
+    choose: (String) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    NavRow(
+        title,
+        tag,
+        detail,
+        picks.first { it.id == selected }.name,
+        enabled,
+        detailLines = Int.MAX_VALUE,
+    ) {
+        open = true
+    }
+    if (open && enabled) PickSheet(title, tag, picks, selected, { open = false }, choose = choose)
+}
+
+@Composable
+private fun SharingRows(
+    id: String,
+    state: ComputerLinkState,
+    enabled: Boolean,
+    change: (WorkSetting) -> Unit,
+) {
+    val shares = state.shares ?: return
+    val turn = state.turn ?: return
+    val limit = state.atOnce ?: return
+    if (state.takes) {
+        SharingPick(
+            "Permissions of that work",
+            "links-most-$id",
+            "Inherit the requesting agent’s permissions or set a cap. A cap can only restrict access. Lowering it also affects running work.",
+            listOf(PickEntry("inherit", "Inherit")) +
+                PermissionMode.entries.map { PickEntry(it.wire, it.wire.modeName()) },
+            state.most?.wire ?: "inherit",
+            enabled,
+        ) { wire ->
+            change(WorkSetting.Most(PermissionMode.entries.find { it.wire == wire }))
+        }
+    }
+    if (state.uses) {
+        SwitchRow(
+            "Share the work",
+            "links-shares-$id",
+            shares,
+            "When no computer is named, work goes to the computer with the most room. That may be this one.",
+            enabled,
+        ) {
+            change(WorkSetting.Shares(it))
+        }
+    }
+    if (!state.takes && !(state.uses && shares)) return
+    SharingPick(
+        "Gets shared work",
+        "links-turn-$id",
+        "You can always choose this computer by name.",
+        ShareTurn.entries.map {
+            PickEntry(
+                it.wire,
+                when (it) {
+                    ShareTurn.PREFER -> "Preferred"
+                    ShareTurn.NORMAL -> "Normal"
+                    ShareTurn.LESS -> "Less often"
+                    ShareTurn.NEVER -> "Never chosen automatically"
+                },
+            )
+        },
+        turn.wire,
+        enabled,
+    ) { wire ->
+        change(WorkSetting.Turn(ShareTurn.entries.first { it.wire == wire }))
+    }
+    if (turn == ShareTurn.NEVER) return
+    Stepper(
+        "Agents at once",
+        limit.chosen ?: limit.bySize,
+        ComputerLinks.agentRange,
+        enabled,
+        "links-limit-$id",
+    ) {
+        change(WorkSetting.AtOnce(it))
+    }
+    Column(Modifier.padding(horizontal = 20.dp)) {
+        Caption("A full computer gets no more shared work.")
+        if (limit.chosen != null)
+            Action("Reset to ${limit.bySize} based on size", "links-reset-$id", enabled = enabled) {
+                change(WorkSetting.AtOnce(null))
+            }
     }
 }
