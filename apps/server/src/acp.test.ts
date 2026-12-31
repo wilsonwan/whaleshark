@@ -12,6 +12,7 @@ import { antigravity } from "./antigravity.ts";
 import { copilot } from "./copilot.ts";
 import { readProgramVersion } from "./agent-versions.ts";
 import { conversationHooks, acpTest } from "./test-acp-hooks.ts";
+import { Programs } from "./program.ts";
 import { TestClock } from "./test-sessions.ts";
 import {
   acpOldStandInVersion,
@@ -53,6 +54,33 @@ class CountingClock extends TestClock {
     return super.setTimeout(callback, ms);
   }
 }
+
+test.each(["refused", "ordinary"] as const)(
+  "a %s Windows start failure reaches the turn safely",
+  async (kind) => {
+    const system = new Programs(true, {
+      isFile: (file) => file.endsWith(".cmd"),
+      checkExecute: vi.fn(),
+      readLauncher: () => {
+        if (kind === "ordinary") throw new Error("private-value");
+        return undefined;
+      },
+    });
+    const program = locateProgram(acpTest, { Path: "C:\\Tools", PATHEXT: ".cmd" }, system);
+    expect(program).toEqual({ command: "C:\\Tools\\acp-test-agent.cmd", args: [] });
+    const run = await openWith(
+      { ...acpTest, readVersion: async () => acpVersions.acptest, args: ["private-value%"] },
+      { program, system },
+    );
+    expect(await failure(run, "default")).toBe(
+      kind === "refused"
+        ? "Cannot pass a line break, NUL, double quote, % or ! to a Windows batch file."
+        : acpTexts.didNotStart(acpTest.name),
+    );
+    expect(JSON.stringify([run.events, run.logs, run.raw])).not.toContain("private-value");
+    expect(sent(run, "initialize")).toEqual([]);
+  },
+);
 
 describe("finding the program", () => {
   const hooks = antigravity;

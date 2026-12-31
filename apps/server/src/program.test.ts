@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from "vite-plus/test";
-import { Programs } from "./program.ts";
+import { ProgramRefusal, Programs } from "./program.ts";
 
 const path = "C:\\My Tools";
 const nodeFolder = "D:\\Runtime";
@@ -169,6 +169,8 @@ describe("direct Windows starts", () => {
   });
 
   test.each([
+    [assigned.replaceAll(" ", "\t"), path + "\\pkg\\main.js"],
+    [branches.replaceAll(" ", "\t").replaceAll("\n", "\r\n"), "C:\\pkg\\app.cjs"],
     [assigned, path + "\\pkg\\main.js"],
     [branches, "C:\\pkg\\app.cjs"],
     [branches.replace("@set PATHEXT", "@SETLOCAL\n  @SET PATHEXT"), "C:\\pkg\\app.cjs"],
@@ -318,6 +320,19 @@ describe("ordinary Windows batch files", () => {
 
   test.each([
     "echo custom\n" + assigned,
+    "@\n" + assigned,
+    '@node "%~dp0pkg\tmain.js" %*',
+    '@set "NODE_PATH=C:\\lib\t"\n@"%~dp0tool.exe" %*',
+    assigned + "\r",
+    assigned.replace("%~dp0", "%~dp0 "),
+    branches.replace(";.JS;=;%", ";.JS;=;%\t"),
+    ...["\u00a0", "\uFEFF", "\v", "\f", "\r", "\u2028", "\u2029"].flatMap((space) => [
+      space + assigned,
+      assigned + space,
+      branches.replace("if exist", "if" + space + "exist"),
+      "@node --trace-warnings" + space + '"%~dp0main.js" %*',
+      '@"%~dp0tool.exe"' + space + "%*",
+    ]),
     branches.replace("app.cjs", "different.js"),
     branches.replace('node "', 'node --no-warnings "'),
     assigned.replace('"%_prog%"', '"%_prog%" --opt=%NAME%'),
@@ -362,6 +377,7 @@ describe("ordinary Windows batch files", () => {
     "refuses unsafe batch argument %#",
     (arg) => {
       const { system } = windows([file]);
+      expect(() => system.start(file, [arg], env)).toThrow(ProgramRefusal);
       expect(() => system.start(file, [arg], env)).toThrow(/Cannot pass .*batch file/);
     },
   );
@@ -374,6 +390,17 @@ describe("ordinary Windows batch files", () => {
   test("refuses a command that would exceed the batch command line limit", () => {
     const { system } = windows([file]);
     expect(() => system.start(file, ["a".repeat(4096), "b".repeat(4096)], env)).toThrow(/too long/);
+  });
+
+  test("a missing command and an overlong batch argument have distinct failures", () => {
+    const { system } = windows([file]);
+    expect(() => system.start("missing", [], env)).toThrow(
+      expect.objectContaining({ code: "ENOENT" }),
+    );
+    const line = system.start(file, [""], env);
+    const fits = "a".repeat(8191 - [line.command, ...line.args].join(" ").length);
+    expect(system.start(file, [fits], env).command).toBe(line.command);
+    expect(() => system.start(file, [fits + "x"], env)).toThrow(ProgramRefusal);
   });
 
   test("quotes the interpreter's own argument when its path has spaces", () => {

@@ -155,7 +155,7 @@ private fun Fields.gitPath(key: String) =
 
 internal fun Fields.realPath(key: String) =
     text(key, Limits.MAX_PATH_LENGTH).also {
-        if (!it.startsWith('/')) invalid(at(key), "expected an absolute path")
+        if (!isLocalPath(it)) invalid(at(key), "expected an absolute path")
     }
 
 private fun readEntry(f: Fields): GitEntry {

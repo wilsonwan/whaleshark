@@ -9,7 +9,9 @@ import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { Directory } from "../directory.ts";
 import { GivenSecrets } from "../given-secrets.ts";
 import { McpApps } from "../mcp/apps.ts";
+import * as commands from "../mcp/command.ts";
 import type { Command } from "../mcp/command.ts";
+import { Programs } from "../program.ts";
 import { McpList } from "../mcp/list.ts";
 import { memoryDatabase } from "../test-connection.ts";
 import { TestClock } from "../test-sessions.ts";
@@ -197,6 +199,81 @@ afterEach(async () => {
   for (const value of [folder, script, tool.arguments.file, "Found"])
     expect(logs.join("\n")).not.toContain(value);
 });
+
+test.each(["refused", "ordinary"] as const)(
+  "a %s batch start reports a safe error at initialization and on demand",
+  async (kind) => {
+    const system = new Programs(true, {
+      isFile: (file) => file.endsWith(".cmd"),
+      checkExecute: vi.fn(),
+      readLauncher: () => {
+        if (kind === "ordinary") throw new Error("private-value");
+        return undefined;
+      },
+    });
+    const message =
+      kind === "refused"
+        ? "Cannot pass a line break, NUL, double quote, % or ! to a Windows batch file."
+        : "The MCP server files could not be started.";
+    const start = commands.startCommand;
+    const starts = vi.spyOn(commands, "startCommand").mockImplementation((options) =>
+      start(
+        {
+          ...options,
+          command: {
+            ...options.command,
+            command: "C:\\Tools\\server.cmd",
+            args: ["private-value%"],
+          },
+        },
+        system,
+      ),
+    );
+    try {
+      const initial = await client("first").request("initialize", initialize);
+      expect(initial.error).toEqual({ code: -32000, message });
+      starts.mockImplementationOnce(({ output }) => {
+        const input = new Writable({
+          write(chunk: Buffer, _, done) {
+            const request = JSON.parse(chunk.toString());
+            if (request.method === "initialize") {
+              const result = {
+                protocolVersion: initialize.protocolVersion,
+                capabilities: {},
+                serverInfo: { name: "test", version: "1" },
+                instructions: "Choose a file.",
+              };
+              queueMicrotask(() =>
+                output(
+                  Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }) + "\n"),
+                ),
+              );
+            }
+            done();
+          },
+        });
+        return {
+          input,
+          async stop() {
+            input.destroy();
+          },
+        };
+      });
+      const second = client("second");
+      await second.open();
+      const replies = await Promise.all([
+        second.request("tools/call", tool),
+        second.request("tools/call", tool),
+      ]);
+      expect(replies).toMatchObject([1, 2].map((id) => ({ id, error: { code: -32000, message } })));
+      expect(starts).toHaveBeenCalledTimes(3);
+      expect(started).toEqual([]);
+      expect(logs.join("\n")).not.toContain("private-value");
+    } finally {
+      starts.mockRestore();
+    }
+  },
+);
 
 async function discover() {
   const first = client("first");

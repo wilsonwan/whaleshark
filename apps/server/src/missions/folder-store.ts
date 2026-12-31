@@ -1,11 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
-import { maxPathLength, missionFolderAskSchema, missionLimits } from "@whaleshark/protocol";
+import { missionFolderAskSchema, missionLimits } from "@whaleshark/protocol";
 import { z } from "zod";
+import { isLocalAbsolutePath, nativePlatform } from "../host-paths.ts";
 
 const wantedSchema = missionFolderAskSchema.extend({
-  places: missionFolderAskSchema.shape.places.refine((places) =>
-    places.every(({ path }) => path.startsWith("/") && path.length <= maxPathLength),
-  ),
   /** The first message of a new thread, or the one that a thread gets with its folder. */
   text: z
     .string()
@@ -16,9 +14,12 @@ const wantedSchema = missionFolderAskSchema.extend({
 /** What the coordinator wants with an ask for a folder. */
 export type WantedFolder = z.output<typeof wantedSchema>;
 
-function readWanted(text: string): WantedFolder | undefined {
+function readWanted(text: string, platform: NodeJS.Platform): WantedFolder | undefined {
   try {
-    return wantedSchema.safeParse(JSON.parse(text)).data;
+    const wanted = wantedSchema.safeParse(JSON.parse(text)).data;
+    return wanted?.places.every(({ path }) => isLocalAbsolutePath(path, platform))
+      ? wanted
+      : undefined;
   } catch {
     return undefined;
   }
@@ -34,8 +35,10 @@ export interface ThreadFolder {
 /** What the asks for a folder need beyond their rows, and the folders that one thread may use. */
 export class FolderStore {
   readonly #db: DatabaseSync;
+  readonly #platform: NodeJS.Platform;
 
-  constructor(db: DatabaseSync) {
+  constructor(db: DatabaseSync, platform: NodeJS.Platform = nativePlatform) {
+    this.#platform = platform;
     this.#db = db;
     db.exec(`CREATE TABLE IF NOT EXISTS mission_folder_asks (
       mission TEXT NOT NULL,
@@ -61,7 +64,7 @@ export class FolderStore {
       .all(mission);
     return new Map(
       rows.flatMap((row) => {
-        const wanted = readWanted(String(row.wanted));
+        const wanted = readWanted(String(row.wanted), this.#platform);
         return wanted ? [[String(row.ask), wanted] as const] : [];
       }),
     );

@@ -117,10 +117,20 @@ class MissionsTest {
         val place = folder.objects("places").single()
         fun places(vararg all: JsonObject) = folder.with("places", JsonArray(all.toList()))
         assertEquals(5, read(ask.with("folder", places(*Array(5) { place }))).folder?.places?.size)
+        for (path in listOf("C:\\Code", "d:/Code", "\\\\?\\C:\\Code", "//home/sam/a\\b")) {
+            val first = place.with("path", path).with("git", JsonPrimitive(false))
+            val proposed = read(ask.with("folder", places(first, place)))
+            assertEquals(listOf(AskedFolder(path, false), tea), proposed.folder?.places)
+        }
         val broken =
             listOf(
                 JsonNull,
                 JsonPrimitive("/home/sam"),
+                places(place, place.with("path", "C:Code")),
+                places(place, place.with("path", "~\\Code")),
+                places(place.with("path", "\\\\host\\share")),
+                places(place.with("path", "\\\\.\\C:\\Code")),
+                places(place.with("path", "\\\\?\\C:\\..\\Code")),
                 JsonObject(folder - "title"),
                 folder.with("starts", "yes"),
                 places(),

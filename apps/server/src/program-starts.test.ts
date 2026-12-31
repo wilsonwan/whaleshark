@@ -230,6 +230,36 @@ describe.each(["Linux", "macOS", "Windows launcher", "Windows batch"])("%s", (ki
     ]);
   });
 
+  if (batch) {
+    test("forge explains a batch refusal without starting the refused command or exposing input", async () => {
+      const log = vi.fn();
+      const runner = new GhRunner({
+        clock,
+        environment: async () => ({ ...env, TOKEN: "private-value" }),
+        system,
+        log,
+      });
+      output("gh version 2.62.0", 10);
+      for (const [endpoint, message] of [
+        [
+          "repos/private-value%20",
+          "Cannot pass a line break, NUL, double quote, % or ! to a Windows batch file.",
+        ],
+        [
+          "repos/" + "private-value".repeat(650),
+          "The command line is too long for a Windows batch file.",
+        ],
+      ] as const) {
+        await expect(
+          runner.api({ startedAt: clock.now(), signal }, "readIssue", endpoint, (json) => json),
+        ).rejects.toMatchObject({ code: "forge_unavailable", message });
+      }
+      expect(calls.spawn).toHaveBeenCalledTimes(1);
+      expect(calls.spawn.mock.calls[0]![1]).toContain('""' + bin + '\\gh.CMD" "--version""');
+      expect(JSON.stringify(log.mock.calls)).not.toContain("private-value");
+    });
+  }
+
   test("limits probe keeps the isolated folder and removed variables", async () => {
     output("plan");
     const args = ["usage"];
@@ -702,6 +732,27 @@ test("missing Windows programs keep the runner's unavailable results without sta
     ),
   ).toBeUndefined();
   expect(calls.execFile).not.toHaveBeenCalled();
+  expect(calls.spawn).not.toHaveBeenCalled();
+});
+
+test("forge keeps an ordinary startup error private", async () => {
+  const system = new Programs(true, {
+    isFile: (file) => file.endsWith(".CMD"),
+    checkExecute: vi.fn(),
+    readLauncher: () => {
+      throw new Error("private-value");
+    },
+  });
+  const runner = new GhRunner({
+    clock,
+    environment: async () => ({ Path: bin, SystemRoot: root }),
+    system,
+    log: vi.fn(),
+  });
+  await expect(runner.program({ startedAt: clock.now(), signal })).rejects.toMatchObject({
+    code: "forge_unavailable",
+    message: expect.stringContaining("does not start"),
+  });
   expect(calls.spawn).not.toHaveBeenCalled();
 });
 

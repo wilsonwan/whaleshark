@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark.protocol
 
 import io.github.wilsonwan.whaleshark.protocol.RepositoryAddress.Found
 import io.github.wilsonwan.whaleshark.protocol.RepositoryAddress.NoRepository
+import kotlinx.serialization.json.JsonArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -53,6 +54,18 @@ class RepositoriesTest {
             text,
             repositoryAddress(text),
         )
+    }
+
+    @Test
+    fun cloneParentsKeepTheirSpellingInRequestsAndEvents() {
+        val events = ExportedExamples.table("events").objects(CLONES_CHANGED)
+        val clone = events.flatMap { it.objects("clones") }.first()
+        for (path in listOf("/home/code", "//a/b\\c", "C:\\Code", "d:/Code", "\\\\?\\C:\\Code")) {
+            val request = CloneRequest(clone.str("url"), parent = path)
+            assertEquals(path, cloneRepository(request).params.str("parent"))
+            val rows = JsonArray(listOf(clone.with("parent", path)))
+            assertEquals(path, readClonesEvent(events.first().with("clones", rows)).single().parent)
+        }
     }
 
     @Test

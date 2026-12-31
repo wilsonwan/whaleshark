@@ -55,6 +55,36 @@ internal val itemExamples
 
 class SessionExamplesTest {
     @Test
+    fun gitStatusKeepsLocalAbsoluteFoldersAndRoots() {
+        val status = ExportedExamples.table("methods").obj("git.status").objects("result").first()
+        fun read(folder: String, root: String): GitStatus {
+            val repo = status.obj("repository").with("root", root)
+            val json = status.with("folder", folder).with("repository", repo)
+            return readGitStatus(Fields(json, "result"))
+        }
+        for (path in listOf("/home/code", "//a/b\\c", "C:\\Code", "d:/Code", "\\\\?\\C:\\Code")) {
+            val result = read(path, path)
+            assertEquals(path, result.folder)
+            assertEquals(path, result.repository?.root)
+        }
+        for (path in
+            listOf(
+                "Code",
+                "C:Code",
+                "\\Code",
+                "~/Code",
+                "~\\Code",
+                "\\\\host\\share",
+                "\\\\.\\C:\\Code",
+                "\\\\?\\C:\\..\\Code",
+                "/" + "a".repeat(4096),
+            )) {
+            assertThrows(JsonReadException::class.java) { read(path, "/code") }
+            assertThrows(JsonReadException::class.java) { read("/code", path) }
+        }
+    }
+
+    @Test
     fun thePhoneReadsBothBrowserNoticesWithoutFollowingTheDesktopPage() {
         val notice = itemExamples.first { it.str("kind") == "notice" }
         val opened = "The agent opened a page on port 5050 in Browser."

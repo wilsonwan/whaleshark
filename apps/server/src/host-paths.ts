@@ -3,6 +3,10 @@ import { errorCode, hostPathKind, networkPathError } from "@whaleshark/protocol"
 
 export const nativePlatform = process.platform;
 
+export function isLocalAbsolutePath(path: string, platform: NodeJS.Platform = nativePlatform) {
+  return hostPathKind(path) === (platform === "win32" ? "drive" : "posix");
+}
+
 export function hostPathError(path: string, platform: NodeJS.Platform): string | undefined {
   if (path === "~" || path.startsWith("~/") || path.startsWith("~\\")) return undefined;
   const kind = hostPathKind(path);

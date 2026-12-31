@@ -61,6 +61,7 @@ import {
   readProgramVersion,
   type Version,
 } from "./agent-versions.ts";
+import { ProgramRefusal, programs } from "./program.ts";
 import { serverApp } from "./app.ts";
 import { systemSessionClock, type SessionClock } from "./timeline.ts";
 import { UntrustedError } from "./untrusted.ts";
@@ -71,6 +72,7 @@ export interface AcpProgram {
 }
 
 export interface AcpOptions {
+  system?: Programs;
   /** Called each time a process is about to start and each time the agent is checked. */
   locate?: (env: AgentEnvironment, system?: Programs) => AcpProgram | undefined;
   clock?: SessionClock;
@@ -129,6 +131,7 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
       throw new Error("ACP client metadata must be a JSON object of at most 4 KiB");
     hooks = { ...hooks, clientMeta };
   }
+  const system = options.system ?? programs;
   const clock = options.clock ?? systemSessionClock;
   const versions = options.versions ?? minimumVersions;
   if (!Object.hasOwn(versions, hooks.minimumVersion)) {
@@ -158,6 +161,7 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
       args: [...program.args, ...extra],
       env,
       cwd: folder,
+      system,
       clock,
       signal,
     });
@@ -168,13 +172,13 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
     return version;
   }
   async function auxiliary({ env, signal }: CheckOptions, folder: string) {
-    const program = locate(env);
+    const program = locate(env, system);
     if (!program) throw new Error(acpTexts.notInstalled(name));
     await versionOf(program, env, folder, signal);
     return program;
   }
   async function prepareCommand(options: CheckOptions) {
-    if (!hooks.limitsEnv) return { program: locate(options.env), env: options.env };
+    if (!hooks.limitsEnv) return { program: locate(options.env, system), env: options.env };
     const env = { ...options.env, ...hooks.limitsEnv };
     return { program: await auxiliary({ ...options, env }, homeOf(env)), env };
   }
@@ -288,7 +292,7 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
       );
     },
     async open(open) {
-      const program = locate(open.env);
+      const program = locate(open.env, system);
       if (program === undefined) throw new Error(acpTexts.notInstalled(name));
       const isolation = open.trusted ? undefined : (hooks.untrusted ?? "refuse");
       if (isolation === "refuse") throw new UntrustedError(acpTexts.untrusted(name));
@@ -298,7 +302,7 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
         `Starting ${hooks.id} ${formatVersion(version)} at ${program.command} for session ${open.sessionId}`,
       );
       const create = (options: AdapterOpenOptions) =>
-        new AcpSession(options, program, hooks, clock, heard);
+        new AcpSession(options, program, hooks, clock, heard, system);
       return hooks.opening ? launchSession(open, create) : create(open);
     },
     async check({ env, clean, signal, system }) {
@@ -432,6 +436,7 @@ class AcpSession implements AdapterSession {
   #resolveExited: () => void = () => {};
 
   readonly #heard: Heard;
+  readonly #system: Programs;
 
   constructor(
     open: AdapterOpenOptions,
@@ -439,7 +444,9 @@ class AcpSession implements AdapterSession {
     hooks: AcpHooks,
     clock: SessionClock,
     heard: Heard,
+    system: Programs,
   ) {
+    this.#system = system;
     this.#heard = heard;
     this.#open = open;
     this.#program = program;
@@ -974,39 +981,43 @@ class AcpSession implements AdapterSession {
     });
     this.#link = link;
     try {
-      this.#agent = spawnAgentProcess({
-        command: this.#program.command,
-        args: [
-          ...this.#program.args,
-          ...(this.#hooks.opening?.args(this.#modes.mode) ?? this.#hooks.args),
-          ...this.#tools.args,
-          ...(this.#isolation()?.args ?? []),
-        ],
-        env: open.env,
-        folder: open.folder,
-        sessionId: open.sessionId,
-        log: open.log,
-        rawLog: (text) => link.stderr(text),
-        processes: open.processes,
-        clock: this.#clock,
-        onOutput: (text) => link.push(text),
-        onOutputEnd: () => {
-          if (this.#link !== link) return;
-          this.#outputEnded = true;
-          if (evidence && this.#phase.type === "opening") evidence.refuse("ended");
-          else evidence?.finish();
-          this.#tools.release(this.#phase.type === "opening");
-          if (this.#phase.type === "opening" && (open.tools || evidence)) link.close();
-          this.#requests.end();
-          this.#modes.close();
-          void this.#agent?.close();
+      this.#agent = spawnAgentProcess(
+        {
+          command: this.#program.command,
+          args: [
+            ...this.#program.args,
+            ...(this.#hooks.opening?.args(this.#modes.mode) ?? this.#hooks.args),
+            ...this.#tools.args,
+            ...(this.#isolation()?.args ?? []),
+          ],
+          env: open.env,
+          folder: open.folder,
+          sessionId: open.sessionId,
+          log: open.log,
+          rawLog: (text) => link.stderr(text),
+          processes: open.processes,
+          clock: this.#clock,
+          onOutput: (text) => link.push(text),
+          onOutputEnd: () => {
+            if (this.#link !== link) return;
+            this.#outputEnded = true;
+            if (evidence && this.#phase.type === "opening") evidence.refuse("ended");
+            else evidence?.finish();
+            this.#tools.release(this.#phase.type === "opening");
+            if (this.#phase.type === "opening" && (open.tools || evidence)) link.close();
+            this.#requests.end();
+            this.#modes.close();
+            void this.#agent?.close();
+          },
+          onExit: (exit) => {
+            if (this.#link === link) this.#processEnded(exit);
+          },
         },
-        onExit: (exit) => {
-          if (this.#link === link) this.#processEnded(exit);
-        },
-      });
-    } catch {
-      throw new AcpFailure(acpTexts.didNotStart(this.#hooks.name));
+        this.#system,
+      );
+    } catch (error) {
+      const reason = error instanceof ProgramRefusal ? this.#agentText(error.message) : undefined;
+      throw new AcpFailure(reason ?? acpTexts.didNotStart(this.#hooks.name));
     }
     return link;
   }

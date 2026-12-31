@@ -914,11 +914,12 @@ test.each(["linux", "darwin", "win32"] as const)(
   "folder settings match the %s host",
   (platform) => {
     const db = memoryDatabase();
+    const directory = new Directory();
     const open = () =>
       new Settings({
         platform,
         db,
-        directory: new Directory(),
+        directory,
         saved: new SavedSettings(db, Date.now),
         containsToken: () => false,
         log: () => {},
@@ -938,9 +939,37 @@ test.each(["linux", "darwin", "win32"] as const)(
       }
       expect(stored(db)).toEqual(before);
       settings.update("person", { worktreeFolder: local, projectsFolder: "~\\Code" });
-      const again = open();
-      again.load();
-      expect(again.values).toMatchObject({ worktreeFolder: local, projectsFolder: "~\\Code" });
+      expect(settings.values.projectsFolder).toBe("~/Code");
+      const savedFolder = () =>
+        db.prepare("SELECT value FROM settings WHERE name='projectsFolder'").get()?.value;
+      expect(savedFolder()).toBe(JSON.stringify("~/Code"));
+      for (const [input, expected] of [
+        ["~\\Code\\tools", "~/Code/tools"],
+        ["~/a\\b", "~/a\\b"],
+        ["~\\" + "é".repeat(2047), "~/" + "é".repeat(2047)],
+      ] as const) {
+        settings.update("person", { projectsFolder: input });
+        expect(settings.values.projectsFolder).toBe(expected);
+        expect(savedFolder()).toBe(JSON.stringify(expected));
+        expect(directory.get("settings", settingsEntityId)?.data.projectsFolder).toBe(expected);
+        const again = open();
+        again.load();
+        expect(again.values).toMatchObject({ worktreeFolder: local, projectsFolder: expected });
+      }
+      for (const path of ["~", "~\\", "~/", "~\\" + "é".repeat(2047) + "x"])
+        expect(() => settings.update("person", { projectsFolder: path })).toThrow();
+      expect(() => settings.update("person", { worktreeFolder: "~\\Code" })).toThrow();
+      settings.update("person", { projectsFolder: null });
+      expect(settings.values.projectsFolder).toBeNull();
+      settings.update("person", { projectsFolder: "~/Code" });
+      db.prepare("UPDATE settings SET value=? WHERE name='projectsFolder'").run(
+        JSON.stringify("~\\Code\\tools"),
+      );
+      const legacy = open();
+      legacy.load();
+      expect(legacy.values.projectsFolder).toBe("~/Code/tools");
+      legacy.update("person", { projectsFolder: "~\\Code\\tools" });
+      expect(savedFolder()).toBe(JSON.stringify("~/Code/tools"));
       db.prepare(
         "UPDATE settings SET value=? WHERE name IN ('worktreeFolder','projectsFolder')",
       ).run(JSON.stringify(wrong[0]));

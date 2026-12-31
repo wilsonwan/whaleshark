@@ -18,8 +18,13 @@ export function findProgram(
   return programs.find(name, env, "agent", folders);
 }
 
-export function findOnPath(name: string, env: NodeJS.ProcessEnv, after: readonly string[] = []) {
-  return findProgram(name, [...programs.folders(env), ...after], env);
+export function findOnPath(
+  name: string,
+  env: NodeJS.ProcessEnv,
+  after: readonly string[] = [],
+  system = programs,
+) {
+  return system.find(name, env, "agent", [...system.folders(env), ...after]);
 }
 
 export function localWindowsFolder(folder: string | undefined): folder is string {
