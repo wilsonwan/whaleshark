@@ -7572,6 +7572,16 @@ const imageExamples = {
         after: { version: imageVersion, offset: 262_144 },
       },
       {
+        source: {
+          kind: "change",
+          session: sessionId,
+          path: "docs/map.png",
+          side: "base",
+          comparison: "auto",
+          end: "before",
+        },
+      },
+      {
         source: { kind: "reply", session: sessionId, item: "i2", address: "./docs/map.svg" },
         svg: true,
       },
@@ -9123,7 +9133,11 @@ const gitStatus = {
 };
 
 const gitBaseFiles = {
-  params: [{ target: { session: sessionId } }],
+  params: [
+    { target: { session: sessionId } },
+    { target: { session: sessionId }, comparison: { name: "main", remote: null } },
+    { target: { session: sessionId }, commit: "a".repeat(40), details: true },
+  ],
   result: [
     {
       base: "origin/main",
@@ -9134,6 +9148,16 @@ const gitBaseFiles = {
       more: false,
     },
     { base: null, files: [], more: false },
+    {
+      base: "a".repeat(40),
+      files: [{ path: "new", oldPath: "old", change: "renamed" }],
+      more: false,
+      details: {
+        message: "Move notes\n\nKeep the full text.",
+        author: "Ada",
+        authoredAt: 1700000000000,
+      },
+    },
   ],
 };
 
@@ -9150,6 +9174,13 @@ const gitWhitespaceOnly = {
 
 const gitDiff = {
   params: [
+    {
+      target: { session: sessionId },
+      path: "new",
+      oldPath: "old",
+      side: "base",
+      comparison: { name: "main", remote: "origin" },
+    },
     { target: { session: sessionId }, path: "notes", side: "commit", commit: "a".repeat(40) },
     { target: { project: apiId }, path: "src/app.ts", side: "unstaged" },
     { target: { session: sessionId }, path: "src/app.ts", side: "base", ignoreWhitespace: true },
@@ -9859,13 +9890,17 @@ export const methodExamples: Record<
   "git.status": gitStatus,
   "git.diff": gitDiff,
   "git.commits": {
-    params: [{ target: { session: sessionId }, offset: 0 }],
+    params: [
+      { target: { session: sessionId }, offset: 0 },
+      { target: { session: sessionId }, offset: 50, comparison: "auto" },
+    ],
     result: [
       {
         base: "origin/main",
         commits: [{ id: "a".repeat(40), subject: "Add notes", at: 1700000000000 }],
         more: false,
       },
+      { base: "main", scope: "history", commits: [], more: false },
     ],
   },
   "git.baseFiles": gitBaseFiles,
@@ -9887,7 +9922,7 @@ export const methodExamples: Record<
   },
   "git.writeMessage": gitWriteMessage,
   "git.branches": {
-    params: [{ target: gitSessionTarget }],
+    params: [{ target: gitSessionTarget }, { target: gitSessionTarget, forComparison: true }],
     result: [
       {
         branches: [

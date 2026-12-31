@@ -6,6 +6,8 @@ import {
   isGitPath,
   maxGitBaseFiles,
   maxGitCommits,
+  maxGitDetailsBytes,
+  type GitComparison,
   maxGitWhitespaceOnly,
   type FileChange,
   type GitTarget,
@@ -100,6 +102,8 @@ type GitMethod =
   | "git.whitespaceOnly";
 
 interface Base {
+  tip?: string;
+  history?: boolean;
   name: string;
   commit: string;
 }
@@ -133,6 +137,10 @@ function firstLinesOfGitRecords() {
 }
 
 const remotesPrefix = "refs/remotes/";
+
+function localReview(run: Run): Run {
+  return (command) => run({ ...command, localOnly: true });
+}
 
 export class GitReader {
   #options: GitReaderOptions;
@@ -206,7 +214,12 @@ export class GitReader {
   }
 
   diff(params: ParsedParams<"git.diff">): Promise<Result<"git.diff">> {
-    return this.#logged("git.diff", params.target, async (run) => {
+    return this.#logged("git.diff", params.target, async (execute) => {
+      const run =
+        params.comparison ||
+        (params.side === "commit" && (params.oldPath || params.more?.some((file) => file.oldPath)))
+          ? localReview(execute)
+          : execute;
       const { targets } = this.#options;
       const folder = await targets.folder(params.target);
       const repository = await targets.repository(run, folder);
@@ -231,7 +244,7 @@ export class GitReader {
         params.side === "staged" || params.commit ? undefined : await this.#listed(git, paths);
       const base =
         params.side === "base"
-          ? await this.#base(run, repository, hidden, params.target)
+          ? await this.#base(run, repository, hidden, params.target, params.comparison)
           : undefined;
       const tracked = files
         .filter(({ path, oldPath }) => {
@@ -345,6 +358,16 @@ export class GitReader {
         )
       ).stdout,
     );
+    if (!staged && file.oldPath !== undefined) {
+      const [rename, ...others] = summary.records;
+      if (
+        others.length ||
+        rename?.letter !== "R" ||
+        rename.paths[0] !== latin1(file.oldPath) ||
+        rename.paths[1] !== latin1(file.path)
+      )
+        throw new MethodError(errorCode.notFound, "This rename is no longer available.");
+    }
     if (staged && summary.records.length > 1) {
       const destination = latin1(file.path);
       const added = summary.records.some(
@@ -377,7 +400,8 @@ export class GitReader {
     tooLarge: () => MethodError,
   ): Promise<{ kind: "bytes"; bytes: Buffer } | { kind: "disk"; root: string }> {
     const target = { session: change.session };
-    return this.#logged("images.read", target, async (run) => {
+    return this.#logged("images.read", target, async (execute) => {
+      const run = change.comparison ? localReview(execute) : execute;
       const { targets } = this.#options;
       const folder = await targets.folder(target);
       const repository = await targets.repository(run, folder);
@@ -391,7 +415,9 @@ export class GitReader {
       const hidden = { files: [change.path], folders: hiddenFolders(folder, root) };
       if (change.commit) await this.#checkCommit(run, root, hidden, change.commit);
       const base =
-        change.side === "base" ? await this.#base(run, repository, hidden, target) : undefined;
+        change.side === "base"
+          ? await this.#base(run, repository, hidden, target, change.comparison)
+          : undefined;
       if (base === null)
         throw new MethodError(errorCode.notFound, "The repository names no default branch.");
       if (!(await this.#differs(this.#gitIn(run, root, hidden), change, base?.commit)))
@@ -448,7 +474,8 @@ export class GitReader {
   }
 
   commits(params: ParsedParams<"git.commits">): Promise<Result<"git.commits">> {
-    return this.#logged("git.commits", params.target, async (run) => {
+    return this.#logged("git.commits", params.target, async (execute) => {
+      const run = params.comparison ? localReview(execute) : execute;
       const { targets } = this.#options;
       const folder = await targets.folder(params.target);
       const repository = await targets.repository(run, folder);
@@ -459,8 +486,11 @@ export class GitReader {
         );
       const { root } = repository;
       const hidden = { folders: hiddenFolders(folder, root) };
-      const base = await this.#base(run, repository, hidden, params.target);
-      if (!base) return { base: null, commits: [], more: false };
+      const base = await this.#base(run, repository, hidden, params.target, params.comparison);
+      const scope = params.comparison
+        ? { scope: !base || base.history ? ("history" as const) : ("branch" as const) }
+        : {};
+      if (!base) return { base: null, commits: [], more: false, ...scope };
       const output = await run({
         cwd: root,
         filterStdout: firstLinesOfGitRecords(),
@@ -472,7 +502,7 @@ export class GitReader {
           "-z",
           `--skip=${params.offset}`,
           `--max-count=${maxGitCommits + 1}`,
-          `${remotesPrefix}${base.name}..HEAD`,
+          base.history ? "HEAD" : `${base.tip ?? remotesPrefix + base.name}..HEAD`,
           "--",
         ],
         maxStdout: maxSmallOutputBytes,
@@ -488,7 +518,12 @@ export class GitReader {
         const subject = records[i + 2]!.toString();
         commits.push({ id, at, subject });
       }
-      return { base: base.name, commits, more: records.length > maxGitCommits * 3 };
+      return {
+        ...scope,
+        base: base.name === "HEAD" ? null : base.name,
+        commits,
+        more: records.length > maxGitCommits * 3,
+      };
     });
   }
 
@@ -505,8 +540,42 @@ export class GitReader {
     checkExit(result, hidden);
   }
 
+  async #details(run: Run, root: string, hidden: Hidden, commit: string) {
+    const output = await run({
+      cwd: root,
+      args: [
+        "log",
+        "-1",
+        "--no-show-signature",
+        "--format=format:%at%x00%an <%ae>%x00%B",
+        commit,
+        "--",
+      ],
+      maxStdout: maxGitDetailsBytes,
+      overflow: "cut",
+      localOnly: true,
+    });
+    checkExit(output, hidden);
+    if (output.cut)
+      throw new MethodError(
+        errorCode.tooLarge,
+        "This commit message is too large to display in full.",
+      );
+    const [seconds, author, message] = output.stdout.toString("utf8").split("\0");
+    const authoredAt = Number(seconds) * 1000;
+    if (
+      !Number.isSafeInteger(authoredAt) ||
+      authoredAt < 0 ||
+      author === undefined ||
+      message === undefined
+    )
+      throw new MethodError(errorCode.gitFailed, "Git could not read this commit.");
+    return { message, author, authoredAt };
+  }
+
   baseFiles(params: ParsedParams<"git.baseFiles">): Promise<Result<"git.baseFiles">> {
-    return this.#logged("git.baseFiles", params.target, async (run) => {
+    return this.#logged("git.baseFiles", params.target, async (execute) => {
+      const run = params.comparison || params.details ? localReview(execute) : execute;
       const { targets } = this.#options;
       const folder = await targets.folder(params.target);
       const repository = await targets.repository(run, folder);
@@ -520,14 +589,19 @@ export class GitReader {
       if (params.commit) await this.#checkCommit(run, repository.root, hidden, params.commit);
       const base = params.commit
         ? { name: params.commit, commit: params.commit }
-        : await this.#base(run, repository, hidden, params.target);
+        : await this.#base(run, repository, hidden, params.target, params.comparison);
       if (base === null) return { base: null, files: [], more: false };
+      const details =
+        params.details && params.commit
+          ? await this.#details(run, repository.root, hidden, params.commit)
+          : undefined;
+      const renames = !!(params.comparison || params.details);
       const output = await run({
         cwd: repository.root,
         args: [
           ...(params.commit ? commitDiff(params.commit) : diffCommand),
           ...summaryOptions,
-          "--no-renames",
+          ...(renames ? [] : ["--no-renames"]),
           "--name-status",
           "-z",
           ...(params.commit ? [] : [base.commit]),
@@ -541,16 +615,27 @@ export class GitReader {
       const files: Result<"git.baseFiles">["files"] = [];
       let more = output.cut;
       for (let index = 0; index + 1 < records.length; index += 2) {
+        const letter = records[index]!.toString("latin1");
+        const renamed = letter.startsWith("R");
+        const oldPath = renamed ? decodeLine(records[++index]!) : undefined;
+        if (index + 1 >= records.length) break;
         const path = decodeLine(records[index + 1]!);
         if (path === undefined || !isGitPath(path)) continue;
+        if (renamed && (!oldPath || !isGitPath(oldPath))) continue;
         if (files.length === maxGitBaseFiles) {
           more = true;
           break;
         }
-        const letter = records[index]!.toString("latin1");
         files.push({
           path,
-          change: letter === "A" ? "added" : letter === "D" ? "deleted" : "modified",
+          ...(oldPath && { oldPath }),
+          change: renamed
+            ? "renamed"
+            : letter === "A"
+              ? "added"
+              : letter === "D"
+                ? "deleted"
+                : "modified",
         });
       }
       if (!more && !params.commit) {
@@ -573,14 +658,15 @@ export class GitReader {
         }
         files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
       }
-      return { base: base.name, files, more };
+      return { base: base.name, files, more, ...(details && { details }) };
     });
   }
 
   whitespaceOnly(
     params: ParsedParams<"git.whitespaceOnly">,
   ): Promise<Result<"git.whitespaceOnly">> {
-    return this.#logged("git.whitespaceOnly", params.target, async (run) => {
+    return this.#logged("git.whitespaceOnly", params.target, async (execute) => {
+      const run = params.comparison ? localReview(execute) : execute;
       const { targets } = this.#options;
       const folder = await targets.folder(params.target);
       const repository = await targets.repository(run, folder);
@@ -595,7 +681,7 @@ export class GitReader {
       if (params.commit) await this.#checkCommit(run, root, hidden, params.commit);
       const base =
         params.side === "base"
-          ? await this.#base(run, repository, hidden, params.target)
+          ? await this.#base(run, repository, hidden, params.target, params.comparison)
           : undefined;
       if (base === null) return { paths: [], more: false };
       const git = this.#gitIn(run, root, hidden);
@@ -636,6 +722,67 @@ export class GitReader {
     repository: Repository,
     hidden: Hidden,
     target: GitTarget,
+    choice?: GitComparison,
+  ): Promise<Base | null> {
+    const { root } = repository;
+    const branch = choice ? await currentBranch(run, root, hidden) : undefined;
+    const head = choice ? await refCommit({ run, repository }, "HEAD") : null;
+    if (choice && choice !== "auto") {
+      const name = choice.remote === null ? choice.name : choice.remote + "/" + choice.name;
+      const ref = (choice.remote === null ? "refs/heads/" : remotesPrefix) + name;
+      const tip = await refCommit({ run, repository }, ref, "exact");
+      if (!tip)
+        throw new MethodError(
+          errorCode.invalidBranch,
+          `The branch ${name} is no longer available. Choose another base.`,
+        );
+      if (!head) return null;
+      return this.#mergeBase(run, root, hidden, name, tip);
+    }
+    if (choice && !head) return null;
+    const remoteBase = await this.#remoteBase(run, repository, hidden, target, branch);
+    if (remoteBase || !choice || !head) return remoteBase;
+    for (const name of ["main", "master"]) {
+      const tip = await refCommit({ run, repository }, "refs/heads/" + name, "exact");
+      if (!tip) continue;
+      if (branch === name) return { name, commit: head, history: true };
+      return this.#mergeBase(run, root, hidden, name, tip);
+    }
+    return { name: "HEAD", commit: head, history: true };
+  }
+
+  async #mergeBase(
+    run: Run,
+    root: string,
+    hidden: Hidden,
+    name: string,
+    tip: string,
+  ): Promise<Base> {
+    const merge = await run({
+      cwd: root,
+      args: ["merge-base", "HEAD", tip],
+      maxStdout: maxSmallOutputBytes,
+      overflow: "fail",
+      localOnly: true,
+    });
+    if (merge.code === 1)
+      throw new MethodError(
+        errorCode.invalidBranch,
+        `This branch shares no history with ${name}. Choose another base.`,
+      );
+    checkExit(merge, hidden);
+    const [commit] = outputLines(merge.stdout, 1);
+    if (!commit || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit))
+      throw new MethodError(errorCode.gitFailed, "Git could not find a common commit.");
+    return { name, commit, tip };
+  }
+
+  async #remoteBase(
+    run: Run,
+    repository: Repository,
+    hidden: Hidden,
+    target: GitTarget,
+    branch: string | null | undefined,
   ): Promise<Base | null> {
     const { root } = repository;
     const small = { cwd: root, maxStdout: maxSmallOutputBytes, overflow: "fail" as const };
@@ -643,6 +790,7 @@ export class GitReader {
       ? await this.#options.comparison?.(target.session, run, repository, hidden)
       : undefined;
     const remotes = await remoteNames(run, root, hidden);
+    if (branch !== undefined && !remotes.length && !comparison?.branch) return null;
     const remote =
       comparison?.remote ??
       (remotes.length > 0
@@ -672,7 +820,11 @@ export class GitReader {
       checkExit(merge, hidden);
       const [commit] = outputLines(merge.stdout, 1);
       if (!commit || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) return null;
-      return { name, commit };
+      return {
+        name,
+        commit,
+        history: !!branch && !comparison?.branch && name === remote + "/" + branch,
+      };
     }
     return null;
   }

@@ -1,4 +1,4 @@
-import { errorCode, type PullRequestSummary } from "@whaleshark/protocol";
+import { errorCode, type GitComparison, type PullRequestSummary } from "@whaleshark/protocol";
 import { appFailures, failed, ok, type Outcome } from "../sessions";
 import {
   commit,
@@ -73,12 +73,17 @@ export type GitCall =
   | { action: "putOnGitHub"; session: string; params: import("./source").RepositoryFields }
   | { action: "publish"; session: string; params: PublishFields }
   | {
-      action: "branches" | "owners" | "status" | "fetch" | "pull" | "push";
+      action: "owners" | "status" | "fetch" | "pull" | "push";
       session: string;
       params: Record<string, never>;
     }
-  | { action: "commits"; session: string; params: { offset: number } }
-  | { action: "baseFiles"; session: string; params: { commit?: string } }
+  | { action: "branches"; session: string; params: { forComparison?: true } }
+  | { action: "commits"; session: string; params: { offset: number; comparison?: GitComparison } }
+  | {
+      action: "baseFiles";
+      session: string;
+      params: { commit?: string; comparison?: GitComparison; details?: true };
+    }
   | { action: "whitespaceOnly"; session: string; params: WhitespaceSide }
   | { action: "diff"; session: string; params: DiffRequest }
   | { action: "stage" | "unstage"; session: string; params: PathsChange }
@@ -303,20 +308,30 @@ export function createMockGitSource(options: MockGitOptions): MockGitSource {
             : { ...answer, more: more.map((file) => diffOf(repository, { ...first, ...file })) },
         );
       }),
-    commits: (session, offset) =>
-      run({ action: "commits", session, params: { offset } }, (repository) =>
-        ok({
-          base: repository.remote ? "origin/main" : null,
-          commits:
-            repository.remote && !offset
-              ? [{ id: "a".repeat(40), subject: "Add a welcome note", at: 1700000000000 }]
-              : [],
-          more: false,
-        }),
+    commits: (session, offset, comparison) =>
+      run(
+        { action: "commits", session, params: { offset, ...(comparison && { comparison }) } },
+        (repository) =>
+          ok({
+            base: repository.remote ? "origin/main" : null,
+            commits:
+              repository.remote && !offset
+                ? [{ id: "a".repeat(40), subject: "Add a welcome note", at: 1700000000000 }]
+                : [],
+            more: false,
+          }),
       ),
-    baseFiles: (session, commit) =>
+    baseFiles: (session, commit, comparison, details) =>
       run<BaseFiles>(
-        { action: "baseFiles", session, params: commit ? { commit } : {} },
+        {
+          action: "baseFiles",
+          session,
+          params: {
+            ...(commit && { commit }),
+            ...(comparison && { comparison }),
+            ...(details && { details }),
+          },
+        },
         (repository) =>
           ok(
             commit
@@ -347,20 +362,24 @@ export function createMockGitSource(options: MockGitOptions): MockGitSource {
       }),
     canCreateBranch: () => true,
     canSwitch: () => true,
-    branches: (session) =>
-      run({ action: "branches", session, params: {} }, (repository) => {
-        const names = new Set([repository.branch, "main", "search", "settings"]);
-        const branches: BranchChoice[] = [];
-        for (const name of names)
-          if (name)
-            branches.push({
-              name,
-              remote: null,
-              inUse: name === "settings" && name !== repository.branch,
-            });
-        if (!names.has("mobile")) branches.push({ name: "mobile", remote: "origin", inUse: false });
-        return ok({ branches });
-      }),
+    branches: (session, forComparison) =>
+      run(
+        { action: "branches", session, params: forComparison ? { forComparison } : {} },
+        (repository) => {
+          const names = new Set([repository.branch, "main", "search", "settings"]);
+          const branches: BranchChoice[] = [];
+          for (const name of names)
+            if (name)
+              branches.push({
+                name,
+                remote: null,
+                inUse: name === "settings" && name !== repository.branch,
+              });
+          if (!names.has("mobile"))
+            branches.push({ name: "mobile", remote: "origin", inUse: false });
+          return ok({ branches });
+        },
+      ),
     switchBranch: (session, params) =>
       run({ action: "switchBranch", session, params }, (repository) => {
         repository.branch = "create" in params ? params.create : params.name;

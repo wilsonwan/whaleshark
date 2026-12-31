@@ -60,6 +60,7 @@ describe("compatibility", () => {
       "git-create-branch",
       "git-folders",
       "git-commits",
+      "git-branch-review",
       "git-whitespace-only",
       "git-auto-stage",
       "pull-publish-expected",

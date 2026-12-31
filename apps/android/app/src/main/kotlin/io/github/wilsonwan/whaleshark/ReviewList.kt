@@ -51,7 +51,7 @@ private fun GitEntry.what() =
         kind == GitEntryKind.CONFLICTED -> "Conflict"
         isNew -> "New"
         (staged == "deleted" && unstaged == null) || unstaged == "deleted" -> "Deleted"
-        staged == "renamed" -> "Renamed"
+        staged == "renamed" || unstaged == "renamed" -> "Renamed"
         staged == "copied" -> "Copied"
         else -> null
     }
@@ -155,6 +155,7 @@ private fun FileHeading(
     val spoken = buildString {
         append("${name.text}, ${what ?: "Changed"}")
         if (folder.isNotEmpty()) append(", in ${fileLabel(folder).text}")
+        if (changes.history && entry.oldPath != null) append(", from ${fileLabel(entry.oldPath.orEmpty()).text}")
         count?.said()?.let { append(", $it") }
     }
     Row(
@@ -196,6 +197,8 @@ private fun FileHeading(
             Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
+                if (changes.history && entry.oldPath != null)
+                    Caption(fileLabel("${entry.oldPath} → ${entry.path}").text)
                 Text(
                     name,
                     fontWeight = FontWeight.Medium,

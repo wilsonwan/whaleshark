@@ -134,6 +134,7 @@ import {
   gitPushResultSchema,
   gitStatusParamsSchema,
   gitStatusResultSchema,
+  gitBranchesParamsSchema,
   gitBranchesResultSchema,
   gitSwitchBranchParamsSchema,
   gitCreateBranchParamsSchema,
@@ -554,7 +555,7 @@ export const methods = {
   "git.push": { params: gitPushParamsSchema, result: gitPushResultSchema },
   /** Writes the text of a commit from the changes, with the model that writes titles. */
   "git.writeMessage": { params: gitWriteMessageParamsSchema, result: gitWriteMessageResultSchema },
-  "git.branches": { params: gitTargetParamsSchema, result: gitBranchesResultSchema },
+  "git.branches": { params: gitBranchesParamsSchema, result: gitBranchesResultSchema },
   "git.switchBranch": { params: gitSwitchBranchParamsSchema, result: gitWriteResultSchema },
   "git.createBranch": { params: gitCreateBranchParamsSchema, result: gitWriteResultSchema },
   /** Makes a branch where the HEAD is and moves to it, with the changes. */

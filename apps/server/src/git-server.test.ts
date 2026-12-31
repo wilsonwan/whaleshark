@@ -163,6 +163,10 @@ describe("switching branches", () => {
       { name: "alpha", remote: null, inUse: true },
       { name: "topic/one", remote: "origin", inUse: false },
     ]);
+    const review = await client.client.call("git.branches", { target, forComparison: true });
+    expect(review.branches).toEqual(
+      expect.arrayContaining([...branches, { name: "zebra", remote: "origin", inUse: false }]),
+    );
     const change = (name: string, remote: string | null = null) =>
       client.client.call("git.switchBranch", { target, name, remote });
     expect(await refusal(change("alpha"))).toMatchObject({

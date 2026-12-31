@@ -145,14 +145,27 @@ test("Commits pages back, shows the chosen diff and keeps the list", async () =>
     },
   }));
   await chooseRange(user, panel, "Commits");
-  await user.click(await within(panel).findByText("Show more"));
-  expect(pages).toHaveBeenLastCalledWith("s1", 1);
+  const more = await within(panel).findByText("Show more");
+  pages.mockResolvedValueOnce({
+    ok: false,
+    failure: { code: "git_failed", message: "Could not read the next page." },
+  });
+  await user.click(more);
+  await within(panel).findByText("Could not read the next page.");
+  expect(within(panel).getByText("Latest")).toBeTruthy();
+  await user.click(within(panel).getByRole("button", { name: "Try again" }));
+  await within(panel).findByText("Earlier");
+  expect(pages).toHaveBeenLastCalledWith("s1", 1, "auto");
   expect(within(panel).getByText("Latest")).toBeTruthy();
   const times = within(panel).getAllByTitle(new Date(at).toLocaleString("en-GB"));
   expect(times.map((time) => time.textContent)).toEqual(["8m", "8m"]);
   await user.click(await within(panel).findByText("cccccccc"));
   await within(panel).findByText("Welcome!");
-  expect(git.calls).toContainEqual({ action: "baseFiles", session: "s1", params: { commit: id } });
+  expect(git.calls).toContainEqual({
+    action: "baseFiles",
+    session: "s1",
+    params: { commit: id, details: true },
+  });
   expect(git.calls).toContainEqual({
     action: "diff",
     session: "s1",
@@ -1568,4 +1581,109 @@ test("a draft can be cancelled after its file leaves Not committed", async () =>
   await user.click(within(again).getByRole("button", { name: "Cancel" }));
   for (const name of ["Send 1 comment", "Add to message"])
     expect(within(again).getByRole<HTMLButtonElement>("button", { name }).disabled).toBe(false);
+});
+
+test("keyboard comparison keeps the selected worktree branch across views and ignores a late list", async () => {
+  const { user, git } = start();
+  const panel = await showChanges();
+  const choice = { name: "settings", remote: null };
+  let release = () => {};
+  const reads = vi
+    .spyOn(git, "baseFiles")
+    .mockImplementation(async (_session, _commit, comparison) => {
+      if (comparison === "auto")
+        return new Promise<Awaited<ReturnType<typeof git.baseFiles>>>((resolve) => {
+          release = () =>
+            resolve({
+              ok: true,
+              value: { base: "main", files: [{ change: "added", path: "stale" }], more: false },
+            });
+        });
+      return {
+        ok: true as const,
+        value: {
+          base: "settings",
+          files: [{ change: "modified" as const, path: "src/app.ts" }],
+          more: false,
+        },
+      };
+    });
+  const pages = vi.spyOn(git, "commits");
+  await chooseRange(user, panel, "Against base branch");
+  await waitFor(() => expect(reads).toHaveBeenCalled());
+  const base = () => within(panel).getByRole("combobox", { name: "Base" });
+  await user.click(base());
+  await user.type(await screen.findByPlaceholderText("Search branches…"), "setti");
+  await screen.findByRole("option", { name: /settings Local/ });
+  await user.keyboard("{ArrowDown}{Enter}");
+  const total = await within(panel).findByLabelText("Comparison totals");
+  expect(total.textContent).toContain("1 file");
+  expect(total.textContent).toContain("+");
+  expect(git.calls).toContainEqual({
+    action: "branches",
+    session: "s1",
+    params: { forComparison: true },
+  });
+  expect(git.calls).toContainEqual({
+    action: "diff",
+    session: "s1",
+    params: { side: "base", comparison: choice, path: "src/app.ts" },
+  });
+  await act(async () => release());
+  expect(within(panel).queryByText("stale")).toBeNull();
+  await chooseRange(user, panel, "Commits");
+  await waitFor(() => expect(pages).toHaveBeenCalledWith("s1", 0, choice));
+  await user.click(base());
+  await screen.findByRole("option", { name: "Automatic" });
+  await user.keyboard("{Escape}");
+  expect(base().textContent).toContain("settings");
+});
+
+test("commit details include the whole message, time, author and both paths even without lines", async () => {
+  const { user, git } = start();
+  const panel = await showChanges();
+  const authoredAt = 1700000000000;
+  vi.spyOn(git, "baseFiles").mockResolvedValue({
+    ok: true,
+    value: {
+      base: "a".repeat(40),
+      more: false,
+      details: { message: "Move notes\n\nKeep their contents", author: "Ada", authoredAt },
+      files: [{ path: "after.md", change: "renamed", oldPath: "before.md" }],
+    },
+  });
+  await chooseRange(user, panel, "Commits");
+  await user.click(await within(panel).findByText("Add a welcome note"));
+  await within(panel).findByText(/Keep their contents/);
+  expect(within(panel).getByText(/Ada ·/).textContent).toContain(
+    new Date(authoredAt).toLocaleString("en-GB"),
+  );
+  await within(panel).findByRole("region", { name: "after.md, Renamed from before.md" });
+  await waitFor(() =>
+    expect(git.calls.some((c) => c.action === "diff" && c.params.oldPath === "before.md")).toBe(
+      true,
+    ),
+  );
+});
+
+test("a server with only the earlier commit feature gets no review options", async () => {
+  const { user, source, git } = start();
+  vi.spyOn(source, "getConnection").mockReturnValue({
+    source: "server",
+    state: connectedState(1, "1", ["git-commits"]),
+    live: true,
+    tooOld: false,
+    machine: "Computer",
+  });
+  const panel = await showChanges();
+  await chooseRange(user, panel, "Commits");
+  await user.click(await within(panel).findByText("Add a welcome note"));
+  await within(panel).findByText("Welcome!");
+  expect(within(panel).queryByRole("combobox", { name: "Base" })).toBeNull();
+  expect(git.calls).toContainEqual({ action: "commits", session: "s1", params: { offset: 0 } });
+  expect(git.calls).toContainEqual({
+    action: "baseFiles",
+    session: "s1",
+    params: { commit: "a".repeat(40) },
+  });
 });

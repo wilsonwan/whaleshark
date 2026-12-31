@@ -14,6 +14,7 @@ import io.github.wilsonwan.whaleshark.protocol.FileTarget
 import io.github.wilsonwan.whaleshark.protocol.ForgeChange
 import io.github.wilsonwan.whaleshark.protocol.ForgeRepository
 import io.github.wilsonwan.whaleshark.protocol.ForgeWrites
+import io.github.wilsonwan.whaleshark.protocol.GitComparison
 import io.github.wilsonwan.whaleshark.protocol.GitSide
 import io.github.wilsonwan.whaleshark.protocol.ImageSource
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
@@ -514,14 +515,25 @@ class SessionActions(
             client.call(statusCall(FileTarget.Session(session), after), writeOn = connection)
         }
 
-    suspend fun commits(connection: Connected, session: String, offset: Int) =
+    suspend fun commits(
+        connection: Connected,
+        session: String,
+        offset: Int,
+        comparison: GitComparison? = null,
+    ) =
         withContext(dispatcher) {
-            client.call(gitCommits(session, offset), writeOn = connection)
+            client.call(gitCommits(session, offset, comparison), writeOn = connection)
         }
 
-    suspend fun branchChanges(connection: Connected, session: String, commit: String? = null) =
+    suspend fun branchChanges(
+        connection: Connected,
+        session: String,
+        commit: String? = null,
+        comparison: GitComparison? = null,
+        details: Boolean = false,
+    ) =
         withContext(dispatcher) {
-            client.call(gitBranchChanges(session, commit), writeOn = connection)
+            client.call(gitBranchChanges(session, commit, comparison, details), writeOn = connection)
         }
 
     suspend fun gitDiff(
@@ -531,10 +543,11 @@ class SessionActions(
         side: GitSide,
         oldPath: String?,
         commit: String? = null,
+        comparison: GitComparison? = null,
     ) =
         withContext(dispatcher) {
             client.call(
-                diffCall(FileTarget.Session(session), path, side, oldPath, commit),
+                diffCall(FileTarget.Session(session), path, side, oldPath, commit, comparison),
                 writeOn = connection,
             )
         }

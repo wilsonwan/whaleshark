@@ -262,6 +262,99 @@ class SessionChangesTest : ShellFixture() {
     }
 
     @Test
+    fun comparisonJumpsToTheEighthFileAndKeepsItsBaseAndCommitPages() = runTest {
+        val fake = machineWithCommits()
+        fake.features += "git-branch-review"
+        fake.files.commits = { params ->
+            val first = params.getValue("offset").jsonPrimitive.int == 0
+            val page = if (first) commitPage(true, "b" to "Latest") else commitPage(false, "a" to "Previous")
+            buildJsonObject {
+                for ((key, value) in page) put(key, value)
+                put("base", "stable")
+                put("scope", "branch")
+            }
+        }
+        val paths = (1..10).map { "docs/part-$it" }
+        for (path in paths) fake.files.diffs["base:$path"] = fake.files.diff(path, listOf("Body $path"))
+        fake.answers("git.branches") {
+            buildJsonObject {
+                putJsonArray("branches") {
+                    addJsonObject {
+                        put("name", "stable")
+                        put("remote", JsonNull)
+                        put("inUse", true)
+                    }
+                    addJsonObject {
+                        put("name", "stable")
+                        put("remote", "origin")
+                        put("inUse", false)
+                    }
+                }
+            }
+        }
+        fake.answers("git.baseFiles") { params ->
+            val commit = params["commit"]
+            buildJsonObject {
+                put("base", commit ?: JsonPrimitive(if (params["comparison"] is JsonObject) "stable" else "main"))
+                if (commit != null) putJsonObject("details") {
+                    put("message", "Previous\n\nA second paragraph")
+                    put("author", "Ada")
+                    put("authoredAt", 1700000000000L)
+                }
+                putJsonArray("files") {
+                    for (path in if (commit != null) listOf("docs/note") else paths)
+                        addJsonObject {
+                            put("path", path)
+                            put("change", "modified")
+                        }
+                }
+                put("more", false)
+            }
+        }
+        openList(fake)
+        openFiles()
+        menu("changes-base")
+        awaitNode(hasText("Base · Automatic · main"))
+        assertEquals(JsonPrimitive("auto"), fake.params("git.baseFiles").last()["comparison"])
+        tap("review-base")
+        awaitNode(hasTestTag("review-search")).performTextInput("sta")
+        awaitNode(hasTestTag("review-origin/stable"))
+        tag("review-stable").performClick()
+        awaitNode(hasText("Base · stable"))
+        val choice = buildJsonObject {
+            put("name", "stable")
+            put("remote", JsonNull)
+        }
+        assertEquals(JsonPrimitive(true), fake.params("git.branches").last()["forComparison"])
+        assertEquals(choice, fake.params("git.baseFiles").last()["comparison"])
+        awaitFile(0, "part-1, Changed, in docs, 1 added")
+        assertEquals(choice, fake.params("git.diff").last()["comparison"])
+        assertEquals(JsonPrimitive("base"), fake.params("git.diff").last()["side"])
+        tag("git-next").assertDoesNotExist()
+        menu("fold-all")
+        tap("jump-to-file")
+        awaitNode(hasTestTag("jump-7")).performClick()
+        awaitNode(line("Line 1, added: Body docs/part-8")).assertIsDisplayed()
+        tag("jump-7").assertDoesNotExist()
+        tag("change-7").assertIsDisplayed()
+        menu("changes-commits")
+        awaitNode(hasText("Commits outside stable"))
+        awaitNode(hasTestTag("more-commits")).performClick()
+        awaitNode(hasText("Previous")).performClick()
+        awaitNode(hasText("Previous\n\nA second paragraph"))
+        awaitNode(line("Line 1, added: saved"))
+        assertEquals(choice, fake.params("git.commits").last()["comparison"])
+        assertEquals(JsonPrimitive(true), fake.params("git.baseFiles").last()["details"])
+        assertFalse("comparison" in fake.params("git.baseFiles").last())
+        tag("git-next").assertDoesNotExist()
+        val pages = fake.params("git.commits").size
+        systemBack()
+        awaitNode(hasText("Previous"))
+        assertEquals(pages, fake.params("git.commits").size)
+        tag("more-commits").assertDoesNotExist()
+    }
+
+    @Test
     fun commitsAreReadOnlyAndPageOnTheSessionComputer() = runTest {
         val fake = withCommits()
         val id = "a".repeat(40)
@@ -278,6 +371,8 @@ class SessionChangesTest : ShellFixture() {
         awaitNode(hasText("Previous")).performClick()
         awaitNode(line("Line 1, added: saved"))
         assertEquals(id, fake.params("git.diff").last().getValue("commit").jsonPrimitive.content)
+        assertFalse("details" in fake.params("git.baseFiles").last())
+        assertFalse("comparison" in fake.params("git.commits").last())
         assertEquals(
             id,
             fake.params("git.baseFiles").last().getValue("commit").jsonPrimitive.content,

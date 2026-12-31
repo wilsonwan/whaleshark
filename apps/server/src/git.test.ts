@@ -1776,12 +1776,24 @@ describe("changes against the base branch", () => {
     const base = async () => (await reader.baseFiles({ target })).base;
     git(env, work, "remote", "rename", "origin", "team");
     expect(await base()).toBe("team/main");
+    expect(await reader.commits({ target, comparison: "auto", offset: 0 })).toMatchObject({
+      scope: "history",
+      base: "team/main",
+    });
     git(env, work, "update-ref", "refs/remotes/team/trunk", "HEAD");
     git(env, work, "remote", "set-head", "team", "trunk");
     git(env, work, "remote", "add", "origin", "fork");
     git(env, work, "update-ref", "refs/remotes/origin/main", "HEAD");
     git(env, work, "config", "branch.main.pushRemote", "origin");
     expect(await base()).toBe("team/trunk");
+    expect((await reader.baseFiles({ target, comparison: "auto" })).base).toBe("team/trunk");
+    expect(
+      await reader.commits({ target, comparison: { remote: "origin", name: "main" }, offset: 0 }),
+    ).toMatchObject({
+      base: "origin/main",
+      scope: "branch",
+      commits: [],
+    });
     expect((await reader.commits({ target, offset: 0 })).base).toBe("team/trunk");
     git(env, work, "remote", "rename", "origin", "fork");
     git(env, work, "switch", "--detach");
@@ -1795,6 +1807,10 @@ describe("changes against the base branch", () => {
     const message = join(root, "message");
     writeFileSync(message, "First line\nsecond line\n\n" + "body".repeat(300000));
     git(env, work, "commit", "--allow-empty", "-qF", message);
+    const commit = git(env, work, "rev-parse", "HEAD").trim();
+    await expect(reader.baseFiles({ target: { project }, commit, details: true })).rejects.toThrow(
+      /too large to display/,
+    );
     git(env, work, "commit", "--allow-empty", "-qm", "Later");
     const page = await reader.commits({ target: { project }, offset: 0 });
     expect(page.commits.map((item) => item.subject)).toEqual(["Later", "First line", "Earlier"]);
@@ -2385,4 +2401,126 @@ test("a staged file and directory swap keeps each rename separate", async () => 
       diff: { change: "renamed", oldPath, path, hunks: [] },
     });
   }
+});
+
+describe("local branch review", () => {
+  test("automatic uses the fork point and includes all open edits once, and explicit bases never fall back", async () => {
+    const { reader, project } = open();
+    const target = { project };
+    const comparison = "auto" as const;
+    const local = { name: "start", remote: null };
+    const files = () => reader.baseFiles({ target, comparison });
+    expect(await files()).toEqual({ base: null, files: [], more: false });
+    write(repo, "a", "one\n");
+    commitAll(env, repo);
+    expect(await files()).toEqual({ base: "main", files: [], more: false });
+    expect(await reader.baseFiles({ target })).toEqual({ base: null, files: [], more: false });
+    git(env, repo, "branch", "topic");
+    write(repo, "base-only", "main");
+    commitAll(env, repo);
+    git(env, repo, "switch", "topic");
+    expect(await reader.commits({ target, comparison, offset: 0 })).toMatchObject({
+      scope: "branch",
+      commits: [],
+    });
+    write(repo, "a", "two\n");
+    commitAll(env, repo);
+    git(env, repo, "branch", "start");
+    write(repo, "staged", "hello");
+    git(env, repo, "add", "staged");
+    write(repo, "staged", "changed again");
+    write(repo, "a", "three\n");
+    write(repo, "new", "text");
+    expect((await files()).files.map((f) => f.path)).toEqual(["a", "new", "staged"]);
+    const diff = (base: "auto" | typeof local) =>
+      reader.diff({ target, comparison: base, path: "a", side: "base" });
+    expect((await diff(comparison)).diff.hunks?.[0]?.lines).toEqual([
+      removed("one"),
+      added("three"),
+    ]);
+    expect((await diff(local)).diff.hunks?.[0]?.lines).toEqual([removed("two"), added("three")]);
+    expect((await reader.commits({ target, comparison: local, offset: 0 })).commits).toEqual([]);
+    git(env, repo, "branch", "-m", "start", "renamed");
+    await expect(diff(local)).rejects.toThrow(/no longer available/);
+    const tree = git(env, repo, "rev-parse", "HEAD^{tree}").trim();
+    const rootId = git(env, repo, "commit-tree", tree, "-m", "Unrelated").trim();
+    git(env, repo, "branch", "start", rootId);
+    await expect(reader.commits({ target, comparison: local, offset: 0 })).rejects.toThrow(
+      /no history/,
+    );
+    git(env, repo, "branch", "-m", "main", "master");
+    expect((await files()).base).toBe("master");
+    git(env, repo, "branch", "-m", "master", "original");
+    expect((await files()).base).toBe("HEAD");
+    expect((await reader.commits({ target, comparison, offset: 0 })).scope).toBe("history");
+  });
+  test("whitespace and image reads use the selected base", async () => {
+    const { reader, project, sessionIn } = open();
+    const session = sessionIn(project);
+    write(repo, "text", "original");
+    write(repo, "logo.png", Buffer.from([0, 1]));
+    commitAll(env, repo);
+    git(env, repo, "switch", "-c", "topic");
+    write(repo, "text", "next");
+    write(repo, "logo.png", Buffer.from([0, 2]));
+    commitAll(env, repo);
+    write(repo, "text", " next");
+    write(repo, "logo.png", Buffer.from([0, 3]));
+    const selected = { name: "topic", remote: null };
+    for (const comparison of ["auto", selected] as const) {
+      const side = "base" as const;
+      const hidden = await reader.whitespaceOnly({ target: { session }, side, comparison });
+      expect(hidden.paths).toEqual(comparison === "auto" ? [] : ["text"]);
+      const image = await reader.changedFile(
+        { kind: "change", path: "logo.png", session, side, comparison, end: "before" },
+        100,
+        () => new MethodError(errorCode.tooLarge, "Too large"),
+      );
+      expect(image).toEqual({
+        kind: "bytes",
+        bytes: Buffer.from([0, comparison === "auto" ? 1 : 2]),
+      });
+    }
+  });
+  test("a rename without line edits and its full message are read from the commit", async () => {
+    const { reader, project } = open();
+    const target = { project };
+    write(repo, "first", "hello\n");
+    commitAll(env, repo);
+    git(env, repo, "switch", "-c", "topic");
+    git(env, repo, "mv", "first", "last");
+    const message = "Rename\n\n" + "explanation ".repeat(500);
+    git(env, repo, "commit", "-qm", message);
+    const commit = git(env, repo, "rev-parse", "HEAD").trim();
+    const renamed = { path: "last", oldPath: "first", change: "renamed" };
+    expect((await reader.baseFiles({ target, comparison: "auto" })).files).toEqual([renamed]);
+    const baseFile = { target, side: "base" as const, comparison: "auto" as const, path: "last" };
+    expect((await reader.diff({ ...baseFile, oldPath: "first" })).diff).toMatchObject(renamed);
+    await expect(reader.diff({ ...baseFile, oldPath: "wrong" })).rejects.toThrow(/rename/);
+    write(repo, "last", "later");
+    const result = await reader.baseFiles({ target, commit, details: true });
+    expect(result.files).toEqual([renamed]);
+    expect(result.details?.message.trim()).toBe(message.trim());
+    expect(result.details?.author).toContain("Ada Test");
+    expect(result.details?.authoredAt).toBe(
+      Number(git(env, repo, "log", "-1", "--format=%at")) * 1000,
+    );
+    expect(
+      (await reader.diff({ target, side: "commit", commit, path: "last", oldPath: "first" })).diff,
+    ).toMatchObject({ ...renamed, hunks: [] });
+  });
+  test("automatic history reads 205 commits across five pages without gaps", async () => {
+    const { reader, project } = open();
+    const target = { project };
+    for (let n = 1; n <= 205; n++) git(env, repo, "commit", "--allow-empty", "-qm", "Step " + n);
+    const all: string[] = [];
+    for (let page = 0; page < 5; page++) {
+      const result = await reader.commits({ target, comparison: "auto", offset: all.length });
+      expect(result.scope).toBe("history");
+      expect(result.more).toBe(page !== 4);
+      all.push(...result.commits.map((c) => c.id));
+    }
+    expect(all).toHaveLength(205);
+    expect(all).toEqual(git(env, repo, "rev-list", "HEAD").trim().split("\n"));
+  });
 });
