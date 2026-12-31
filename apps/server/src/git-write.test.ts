@@ -375,6 +375,40 @@ describe("pre-push inspection", () => {
     expect(existsSync(ran)).toBe(false);
   });
 
+  test.each(["file", "command", "both"])(
+    "inspection matches a local push when the pre-push event is disabled and re-enabled (%s)",
+    async (kind) => {
+      const { work } = remoteWithClone();
+      const ran = join(root, "ran");
+      if (kind !== "command") hook(work, "pre-push", `echo file >> '${ran}'`);
+      if (kind !== "file") {
+        git(env, work, "config", "hook.check.event", "pre-push");
+        git(env, work, "config", "hook.check.command", `echo command >> '${ran}'`);
+      }
+      const log = () => (existsSync(ran) ? readFileSync(ran, "utf8") : "");
+      for (const enabled of ["false", "true"]) {
+        git(env, work, "config", "hook.pre-push.enabled", enabled);
+        const before = log();
+        const hooks = await inspect(work);
+        expect(log()).toBe(before);
+        git(env, work, "push", "-q", "origin", `HEAD:refs/heads/topic-${enabled}`);
+        const output = log().slice(before.length);
+        if (output.includes("command")) expect(hooks).toBeNull();
+        else if (output.includes("file"))
+          expect(hooks).toMatchObject([{ path: join(work, ".git/hooks/pre-push") }]);
+        else expect(hooks).toEqual([]);
+      }
+    },
+  );
+
+  test("an active command can start with the event-disabled marker", async () => {
+    git(env, repo, "config", "hook.event-disabled\tcheck.event", "pre-push");
+    git(env, repo, "config", "hook.event-disabled\tcheck.command", "exit 1");
+    if (gitExitCode(env, repo, "hook", "list", "pre-push") === 0)
+      expect(await inspect()).toBeNull();
+    else expect(await inspect()).toEqual([]);
+  });
+
   test("the shared default hook is found from a linked checkout without running it", async () => {
     write(repo, "a", "one");
     commitAll(env, repo);

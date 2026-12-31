@@ -1511,15 +1511,14 @@ async function hookPath({ run, repository: { root } }: HookLocation, hook: strin
   return !name || isAbsolute(name) ? name : `${root}/${name}`;
 }
 
-async function configuredPrePush({ run, repository: { root } }: HookLocation) {
-  const options = { cwd: root, maxStdout: maxSmallOutputBytes, overflow: "fail" } as const;
-  const events = await run({
-    ...options,
-    args: ["config", "-z", "--name-only", "--get-regexp", "^hook\\..*\\.event$", "^pre-push$"],
-  });
-  if (events.code === 1) return false;
+async function prePushSource(location: HookLocation): Promise<"file" | "command" | "disabled"> {
+  const { run, repository } = location;
+  const options = {
+    cwd: repository.root,
+    maxStdout: maxSmallOutputBytes,
+    overflow: "fail",
+  } as const;
   const failed = () => new MethodError(errorCode.gitFailed, "Cannot inspect configured Git hooks.");
-  if (events.code !== 0) throw failed();
   const list = await run({
     ...options,
     args: ["hook", "list", "--show-scope", "-z", "pre-push"],
@@ -1531,21 +1530,35 @@ async function configuredPrePush({ run, repository: { root } }: HookLocation) {
       list.stderr.includes("usage: git hook run") &&
       !list.stderr.includes("git hook list"))
   )
-    return false;
+    return "file";
   if (list.code !== 0) throw failed();
+  const entries = list.stdout.toString().split("\0");
+  if (entries.includes("event-disabled\thook from hookdir")) return "disabled";
+  const names = entries
+    .filter((entry) => entry && entry !== "hook from hookdir")
+    .map((entry) => entry.slice(entry.indexOf("\t") + 1));
+  if (!names.length) return "file";
+  // Git's status prefixes can also be part of a configured hook's name.
+  if (
+    names.every((name) => name.startsWith("event-disabled\t")) &&
+    (await configValue(location, "hook.pre-push.enabled", ["--type=bool"])) === "false"
+  )
+    return "disabled";
+  if (names.some((name) => !name.startsWith("disabled\t"))) return "command";
+  const events = await run({
+    ...options,
+    args: ["config", "-z", "--name-only", "--get-regexp", "^hook\\..*\\.event$", "^pre-push$"],
+  });
+  if (events.code !== 0) throw failed();
   const keys = new Set(events.stdout.toString().split("\0"));
-  for (const entry of list.stdout.toString().split("\0")) {
-    if (!entry || entry === "hook from hookdir") continue;
-    // Git prefixes disabled entries with "disabled\t", which can also start a hook name.
-    const name = entry.slice(entry.indexOf("\t") + 1);
-    if (!name.startsWith("disabled\t") || keys.has(`hook.${name}.event`)) return true;
-  }
-  return false;
+  return names.some((name) => keys.has(`hook.${name}.event`)) ? "command" : "file";
 }
 
 /** Null means a configured command cannot be represented by a list of hook paths. */
 export async function prePushHooks(location: HookLocation, signal: AbortSignal) {
-  if (await configuredPrePush(location)) return null;
+  const source = await prePushSource(location);
+  if (source === "disabled") return [];
+  if (source === "command") return null;
   const path = await hookPath(location, "pre-push");
   if (!path) throw new MethodError(errorCode.gitFailed, "Cannot resolve the pre-push hook.");
   const info = await stat(path, { bigint: true }).catch((error: unknown) => {
@@ -1569,7 +1582,10 @@ export async function prePushHooks(location: HookLocation, signal: AbortSignal) 
 }
 
 async function hookRuns(scene: Scene, hook: string): Promise<boolean> {
-  if (scene.tool && hook === "pre-push" && (await configuredPrePush(scene))) return true;
+  if (scene.tool && hook === "pre-push") {
+    const source = await prePushSource(scene);
+    if (source !== "file") return source === "command";
+  }
   const path = await hookPath(scene, hook);
   if (!path) return false;
   try {
