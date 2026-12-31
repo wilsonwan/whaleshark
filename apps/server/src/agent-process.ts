@@ -168,7 +168,9 @@ export class AgentProcess {
     this.started = new Promise<void>((resolve, reject) => {
       child.once("spawn", () => {
         try {
-          options.processes.add(this.pid as number, mark, this.#tree);
+          if (this.#tree.windows || options.processes.needsTree)
+            options.processes.add(this.pid as number, mark, this.#tree);
+          else options.processes.add(this.pid as number, mark);
         } catch (error) {
           this.#tree.force();
           reject(
@@ -240,7 +242,8 @@ export class AgentProcess {
         stderr.end();
         this.#hasEnded = true;
         if (spawned) {
-          options.processes.remove(this.pid as number, this.#tree);
+          if (this.#tree.windows) options.processes.remove(this.pid as number, this.#tree);
+          else options.processes.remove(this.pid as number);
           const exit = { code, signal };
           life?.end({
             "process.exit.code": code ?? undefined,

@@ -192,6 +192,7 @@ export async function isolatedAcp<T>(
       rawLog: () => {},
       clock,
       processes: title?.processes ?? {
+        needsTree: true,
         add: (_pid, _mark, started) => {
           tree = started;
         },

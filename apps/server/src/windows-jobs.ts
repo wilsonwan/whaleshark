@@ -27,13 +27,42 @@ function quote(word: string) {
   return '"' + word.replace(/(\\*)"/g, '$1$1\\"').replace(/\\+$/, "$&$&") + '"';
 }
 
-export function windowsInput(command: string, args: readonly string[], options: SpawnOptions) {
+// libuv supplies these variables from the parent when a Windows child environment omits them.
+const inheritedVariables = new Set([
+  "HOMEDRIVE",
+  "HOMEPATH",
+  "LOGONSERVER",
+  "PATH",
+  "SYSTEMDRIVE",
+  "SYSTEMROOT",
+  "TEMP",
+  "USERDOMAIN",
+  "USERNAME",
+  "USERPROFILE",
+  "WINDIR",
+]);
+
+export function windowsInput(
+  command: string,
+  args: readonly string[],
+  options: SpawnOptions,
+  parent: NodeJS.ProcessEnv = process.env,
+) {
   const words = [options.argv0 ?? command, ...args];
   const line = (options.windowsVerbatimArguments ? words : words.map(quote)).join(" ");
-  const env = Object.entries(options.env ?? process.env)
-    .filter(([, value]) => value !== undefined)
-    .sort(([a], [b]) => (a.toUpperCase() < b.toUpperCase() ? -1 : 1))
-    .map(([key, value]) => key + "=" + value);
+  const variables = new Map<string, string>();
+  if (options.env) {
+    for (const key of Object.keys(parent)) {
+      const name = key.toUpperCase();
+      if (!inheritedVariables.has(name)) continue;
+      const value = parent[key];
+      if (value !== undefined) variables.set(name, name + "=" + value);
+    }
+  }
+  for (const [key, value] of Object.entries(options.env ?? parent)) {
+    if (value !== undefined) variables.set(key.toUpperCase(), key + "=" + value);
+  }
+  const env = [...variables.keys()].sort().map((name) => variables.get(name)!);
   const cwd = typeof options.cwd === "string" ? win32.resolve(options.cwd) : null;
   if ([command, line, cwd, ...env].some((value) => value?.includes("\0")))
     throw new Error("CreateProcessW failed: embedded NUL.");

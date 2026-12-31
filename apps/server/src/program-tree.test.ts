@@ -177,10 +177,53 @@ test.each(["Linux", "macOS"])(
   },
 );
 
+test("Windows supplies missing launch variables to a filtered command environment", () => {
+  const parent = {
+    HOMEDRIVE: "C:",
+    HOMEPATH: "\\Users\\Ada",
+    LOGONSERVER: "\\\\Domain",
+    Path: "C:\\Tools",
+    SYSTEMDRIVE: "C:",
+    SystemRoot: "C:\\Windows",
+    TEMP: "C:\\Temp",
+    USERDOMAIN: "Domain",
+    USERNAME: "Ada",
+    UserProfile: "C:\\Users\\Ada",
+    WINDIR: "C:\\Windows",
+    UNRELATED: "private",
+  };
+  const env = { PATH: "D:\\Tools", systemROOT: "D:\\Windows", Temp: "", username: undefined };
+  const input = windowsInput("tool.exe", [], { env }, parent);
+  expect(input.env.toString("utf16le").split("\0")).toEqual([
+    "HOMEDRIVE=C:",
+    "HOMEPATH=\\Users\\Ada",
+    "LOGONSERVER=\\\\Domain",
+    "PATH=D:\\Tools",
+    "SYSTEMDRIVE=C:",
+    "systemROOT=D:\\Windows",
+    "Temp=",
+    "USERDOMAIN=Domain",
+    "USERNAME=Ada",
+    "USERPROFILE=C:\\Users\\Ada",
+    "WINDIR=C:\\Windows",
+    "",
+    "",
+  ]);
+  const defaults = windowsInput("tool.exe", [], { env: {} }, parent);
+  expect(defaults.env.toString("utf16le").split("\0")).toEqual(
+    expect.arrayContaining(["PATH=C:\\Tools", "SYSTEMROOT=C:\\Windows", "TEMP=C:\\Temp"]),
+  );
+});
+
 test("the native command line preserves empty words, embedded quotes and trailing slashes", () => {
-  const input = windowsInput("C:\\My Tools\\tool.exe", ["", "a b\\", 'a"b'], {
-    env: { z: "終", gone: undefined, A: "" },
-  });
+  const input = windowsInput(
+    "C:\\My Tools\\tool.exe",
+    ["", "a b\\", 'a"b'],
+    {
+      env: { z: "終", gone: undefined, A: "" },
+    },
+    {},
+  );
   expect(input.line.toString("utf16le")).toBe('"C:\\My Tools\\tool.exe" "" "a b\\\\" "a\\"b"\0');
   expect(input.env.toString("utf16le")).toBe("A=\0z=終\0\0");
   const batch = windowsInput("cmd.exe", ["/s", "/c", '""two words""'], {

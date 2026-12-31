@@ -369,6 +369,7 @@ export async function withListingServer<T>(
         sessionId: "the OpenCode listing",
         env: { ...env, OPENCODE_CONFIG_CONTENT: JSON.stringify({ plugins: [], policies }) },
         processes: {
+          needsTree: true,
           add: (_pid, _mark, started) => {
             tree = started;
           },

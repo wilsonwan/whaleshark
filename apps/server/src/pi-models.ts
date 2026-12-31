@@ -180,6 +180,7 @@ async function probe<T>(
       sessionId: "the Pi model listing",
       clock,
       processes: {
+        needsTree: true,
         add: (_pid, _mark, tree) => listings.set(folder, tree),
         remove: () => listings.set(folder, undefined),
       },

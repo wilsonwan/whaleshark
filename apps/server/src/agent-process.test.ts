@@ -174,6 +174,8 @@ test("a process that cannot be started rejects `started`, reports no exit, and c
 
 test("a started process has a record while it runs, and none once its exit is reported", async () => {
   const processes = new MemoryProcesses();
+  const add = vi.spyOn(processes, "add");
+  const remove = vi.spyOn(processes, "remove");
   const seen: boolean[] = [];
   const { options, done } = recording(
     ["-e", "process.stdin.on('end', () => {}); process.stdin.resume()"],
@@ -190,8 +192,22 @@ test("a started process has a record while it runs, and none once its exit is re
   expect(processes.pids).toEqual(new Set([agent.pid]));
   agent.stdin.end();
   await done;
+  expect(add).toHaveBeenCalledExactlyOnceWith(agent.pid, expect.any(String));
+  expect(remove).toHaveBeenCalledExactlyOnceWith(agent.pid);
   expect(seen).toEqual([false]);
   expect(processes.pids.size).toBe(0);
+});
+
+test("a Unix listing can keep its tree for shutdown", async () => {
+  const processes = { needsTree: true, add: vi.fn(), remove: vi.fn() };
+  const { options, done } = recording([], processes);
+  const agent = await startAgentProcess({ ...options, command: "/bin/true" });
+  await done;
+  expect(processes.add).toHaveBeenCalledExactlyOnceWith(
+    agent.pid,
+    expect.any(String),
+    expect.objectContaining({ windows: false, child: expect.objectContaining({ pid: agent.pid }) }),
+  );
 });
 
 test("a recorder that throws makes `started` reject, ends the process and reports no exit", async () => {

@@ -23,6 +23,8 @@ export const agentRecordsFolder = "agents";
 const maxRecordBytes = 4096;
 
 export interface AgentProcessRecorder {
+  /** Request the tree on Unix too, for listings that need to stop it on server exit. */
+  readonly needsTree?: boolean;
   /** Throws, with a message for people, when it cannot record. */
   add(pid: number, mark?: string, tree?: ProgramTree): void;
   /** The agent's own interface, which may listen in a child of the recorded process. */
