@@ -3,7 +3,7 @@ import { AgentToolsProgress } from "../devices";
 import { PageHeader } from "../shell";
 import { CitationIcons, cachedIcons } from "../markdown";
 import { PicturesSession, ThreadLinks } from "../pictures";
-import { ReadingSession, ReadingFollower, useReadFromHere } from "../read-aloud";
+import { ReadingSession, ReadingFollower, useReadAloud, useReadFromHere } from "../read-aloud";
 import { useModelList } from "../new-session/models";
 import { GuestEye } from "../guests";
 import { MessageActionsContext, useMessageActions, WentBack } from "../going-back";
@@ -425,6 +425,7 @@ export function Timeline({
     [session.id, session.machine],
   );
   const readFrom = useReadFromHere(reading);
+  const player = useReadAloud()?.player;
   const [scrollRoot, setScrollRoot] = useState<HTMLElement | null>(null);
   const scrollerRef = useCallback((element: HTMLElement | null) => {
     scroller.current = element;
@@ -967,6 +968,7 @@ export function Timeline({
   });
 
   const jumpToLatest = () => {
+    if (player?.state().target?.session === session.id) player.follow(false);
     if (place) arrivedAt(place);
     feed?.returnToLatest();
     const element = scroller.current;

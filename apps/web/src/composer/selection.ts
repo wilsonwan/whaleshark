@@ -12,7 +12,7 @@ const bodyAt = (node: Node) =>
   A press on a word three times also selects the start of what comes next, so a selection may end
   outside the message as long as it holds no words there.
 */
-function bodyOf(range: Range) {
+export function bodyOf(range: Range) {
   const body = bodyAt(range.startContainer);
   if (!body || body.contains(range.endContainer)) return body;
   const rest = range.cloneRange();

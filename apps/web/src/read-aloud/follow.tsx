@@ -59,7 +59,8 @@ export function ReadingFollower({
     const onKey = (event: KeyboardEvent) => {
       if (
         event.target instanceof Element &&
-        event.target.closest("button,input,textarea,select,[contenteditable]")
+        (event.target.closest("input,textarea,select,[contenteditable]") ||
+          (event.key === " " && event.target.closest("button,[role=button]")))
       )
         return;
       if (awayKeys.has(event.key)) away();

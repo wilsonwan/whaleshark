@@ -11,6 +11,7 @@ import io.github.wilsonwan.whaleshark.protocol.ReadAloudState
 import io.github.wilsonwan.whaleshark.protocol.ReadingVoice
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlin.time.Duration.Companion.minutes
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -38,6 +39,7 @@ internal class ReadAloud(
     private val hold: (MachineConnection?) -> () -> Unit,
     private val phoneVoice: suspend () -> Voice,
     scope: CoroutineScope,
+    private val worker: CoroutineDispatcher = Dispatchers.Default,
 ) {
     init {
         player.dictating = { listens }
@@ -80,9 +82,7 @@ internal class ReadAloud(
         val skip = settings.choice.skipCode
         skipCode = skip
         read(target, chooseVoice, start ?: ReadingStart(0, 0)) {
-            withContext(Dispatchers.Default) {
-                spokenParts(parseMarkdown(markdown, pictures = true), skip)
-            }
+            withContext(worker) { spokenParts(parseMarkdown(markdown, pictures = true), skip) }
         }
     }
 

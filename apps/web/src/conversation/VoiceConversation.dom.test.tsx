@@ -981,6 +981,29 @@ test("only readable selections in a finished answer start at the selected occurr
   expect(document.querySelector("[data-reading]")).toBeNull();
 });
 
+test("reading the last paragraph allows a selection ending just beyond the answer", async () => {
+  const { user } = startApp({
+    sessions: [session("a")],
+    timelines: { a: [agentItem(1, "First.\n\nLast paragraph."), userItem(2, "Another message")] },
+  });
+  await openSession("a");
+  const last = await screen.findByText("Last paragraph.");
+  const other = await screen.findByText("Another message");
+  markWords(last, other);
+  expect(screen.queryByRole("button", { name: "Read from here" })).toBeNull();
+  const range = document.createRange();
+  range.getBoundingClientRect = () => new DOMRect();
+  range.setStart(last, 0);
+  range.setEndAfter(last.closest("[data-body]")!);
+  const selection = document.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  fireEvent(document, new Event("selectionchange"));
+  const bar = await screen.findByRole("toolbar", { name: "Selected words" });
+  await user.click(within(bar).getByRole("button", { name: "Read from here" }));
+  expect(spoken).toEqual(["Last paragraph."]);
+});
+
 describe("reading a reply aloud", () => {
   class FakeAudioContext {
     static made: FakeAudioContext[] = [];
@@ -1052,6 +1075,16 @@ describe("reading a reply aloud", () => {
     const buttons = await screen.findAllByRole("button", { name: "Read aloud" });
     return { ...app, workspace, button: buttons.at(-1)! };
   }
+
+  test("page keys on the focused playback button suspend following but Space does not", async () => {
+    const { user, button } = await openReply();
+    await user.click(button);
+    expect(document.activeElement).toBe(button);
+    fireEvent.keyDown(button, { key: " " });
+    expect(screen.queryByRole("button", { name: "Follow reading" })).toBeNull();
+    fireEvent.keyDown(button, { key: "PageUp" });
+    expect(screen.getByRole("button", { name: "Follow reading" })).toBeTruthy();
+  });
 
   test("a selection starts reading, paused words stay marked and following can be restored separately", async () => {
     const marks = new Map<string, { range: Range }>();
@@ -1146,7 +1179,9 @@ describe("reading a reply aloud", () => {
     sizes.scrollHeight = 2000;
     region.scrollTop = 600;
     fireEvent.scroll(region);
-    expect(screen.getByRole("button", { name: /Jump to latest/ })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /Jump to latest/ }));
+    expect(within(player).getByRole("button", { name: "Follow reading" })).toBeTruthy();
+    expect(document.querySelector("[data-reading]")).not.toBeNull();
     region.scrollTop = 1500;
     fireEvent.scroll(region);
     expect(screen.queryByRole("button", { name: /Jump to latest/ })).toBeNull();

@@ -93,25 +93,24 @@ class SelectionTest : ConversationFixture() {
                 { {} },
                 { voice },
                 backgroundScope,
+                worker = StandardTestDispatcher(testScheduler),
             )
         around = { content ->
             CompositionLocalProvider(LocalReadAloud provides reader) { content() }
         }
-        open(2, { if (it == 1) row(it) else said(it, "First.\n\nNext words.") })
-        holdFirstWord("message 1")
+        val answer = "~~~\nSkipped\n~~~\n\nFirst.\n\nNext words."
+        open(2, { if (it == 1) row(it) else said(it, answer) })
+        holdFirstWord("Skipped")
         tag("read-selection").assertDoesNotExist()
         tag("copy-selection").performClick()
         settle()
         val clipboard = copied()
+        assertEquals("Skipped", clipboard)
         tag("message").performTextInput("Draft")
         holdFirstWord("Next words.")
         tag("read-selection").assertTextEquals("Read from here").performClick()
         settle()
-        compose.waitUntil(10_000) {
-            testScheduler.runCurrent()
-            spoken.isNotEmpty()
-        }
-        assertEquals("Next words.", spoken.first())
+        assertEquals(listOf("Next words."), spoken)
         assertEquals(1, player.markedPart)
         tag("selection-bar").assertDoesNotExist()
         tag("message").assertTextContains("Draft")

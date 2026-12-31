@@ -112,6 +112,7 @@ export interface ProjectLinkProps {
   id: string;
   /** Whether the words are only the address, so that the name of the project can stand there. */
   isBare: boolean;
+  addressLength?: number | undefined;
   children: ReactNode;
 }
 
@@ -217,7 +218,12 @@ function inlines(nodes: readonly Inline[], options: Options, linked = false): Re
         const { ProjectLink } = options;
         const children = inlines(node.children, options, true);
         return ProjectLink ? (
-          <ProjectLink key={index} id={node.id} isBare={node.isBare}>
+          <ProjectLink
+            key={index}
+            id={node.id}
+            isBare={node.isBare}
+            addressLength={node.isBare ? plain(node.children).length : undefined}
+          >
             {children}
           </ProjectLink>
         ) : (

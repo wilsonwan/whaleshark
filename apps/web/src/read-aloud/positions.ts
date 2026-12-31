@@ -1,3 +1,4 @@
+import { bodyOf } from "../composer/selection";
 import type { ReadingStart, SpokenUnit, SpokenWord } from "./speech";
 
 const answers = new WeakMap<HTMLElement, string>();
@@ -10,37 +11,59 @@ export function registerAnswer(article: HTMLElement, text: string) {
 }
 
 export function selectedAnswer(range: Range) {
-  const node = range.startContainer;
-  const article = (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>(
-    "article[data-answer]",
-  );
-  const body = article?.querySelector("[data-body]");
-  if (!article || !body?.contains(node) || !body.contains(range.endContainer)) return;
+  const body = bodyOf(range);
+  if (!body?.hasAttribute("data-body")) return;
+  const article = body.closest<HTMLElement>("article[data-answer]");
+  if (!article) return;
   const text = answers.get(article);
   if (text && article.dataset.item) return { article, item: article.dataset.item, text };
 }
 
+function* renderedNodes(block: Element): Generator<Text | HTMLElement> {
+  for (const node of block.childNodes) {
+    if (
+      node instanceof Text ||
+      (node instanceof HTMLElement && node.hasAttribute("data-reading-length"))
+    )
+      yield node;
+    else if (node instanceof Element) yield* renderedNodes(node);
+  }
+}
+
+function renderedLength(node: Text | HTMLElement) {
+  return node instanceof Text ? node.length : Number(node.dataset.readingLength);
+}
+
 export function wordRange(block: Element, word: SpokenWord) {
-  const nodes = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
   const range = document.createRange();
   let at = 0;
-  for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
-    const next = at + (node.textContent?.length ?? 0);
-    if (at <= word.renderStart && word.renderStart < next)
-      range.setStart(node, word.renderStart - at);
+  for (const node of renderedNodes(block)) {
+    const next = at + renderedLength(node);
+    if (at <= word.renderStart && word.renderStart < next) {
+      if (node instanceof Text) range.setStart(node, word.renderStart - at);
+      else range.setStartBefore(node);
+    }
     if (word.renderEnd <= next) {
-      range.setEnd(node, word.renderEnd - at);
+      if (node instanceof Text) range.setEnd(node, word.renderEnd - at);
+      else range.setEndAfter(node);
       return range;
     }
     at = next;
   }
 }
 
-function offsetIn(block: Element, node: Node, offset: number) {
+function offsetIn(block: Element, node: Node, offset: number, end = false) {
   const range = document.createRange();
   range.selectNodeContents(block);
   range.setEnd(node, offset);
-  return range.toString().length;
+  let length = 0;
+  for (const part of renderedNodes(block)) {
+    if (part === node && part instanceof Text) return length + offset;
+    if (!range.intersectsNode(part)) break;
+    if (part.contains(node) && !end) break;
+    length += renderedLength(part);
+  }
+  return length;
 }
 
 export function selectedStart(
@@ -56,7 +79,7 @@ export function selectedStart(
       ? offsetIn(block, range.startContainer, range.startOffset)
       : 0;
     const end = block.contains(range.endContainer)
-      ? offsetIn(block, range.endContainer, range.endOffset)
+      ? offsetIn(block, range.endContainer, range.endOffset, true)
       : Infinity;
     const word = passage.words?.find((word) => word.renderEnd > start && word.renderStart < end);
     if (word) return { unit, offset: word.start };
