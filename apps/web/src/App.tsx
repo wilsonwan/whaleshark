@@ -24,7 +24,7 @@ import { useGlobalShortcuts } from "./commands/keyboard";
 import { forgetBoxes, OfferedPrompt, sendUnsent, useFinishBeforeClosing } from "./composer";
 import { dropSessionDrafts, dropMissingDrafts, followDrafts, machineOf } from "./composer/drafts";
 import { SetupProvider } from "./connection";
-import { startupDesktop, type Desktop } from "./desktop/desktop";
+import { backgroundOf, startupDesktop, type Desktop } from "./desktop/desktop";
 import { dropMissingCommitDrafts } from "./git/drafts";
 import { DeviceProvider, DeviceWindow, moveDevicesOut } from "./devices";
 import { FilesProvider, type FilesSource } from "./files";
@@ -270,7 +270,7 @@ function AppContent({
     };
   }, [workspace]);
   useEffect(() => () => readAloud.player.stop(), [readAloud]);
-  const background = desktop.linux?.background;
+  const background = backgroundOf(desktop);
   useEffect(
     () =>
       background?.onClosed(() => {

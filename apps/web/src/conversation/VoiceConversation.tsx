@@ -8,7 +8,7 @@ import {
   type RefObject,
 } from "react";
 import { useDesktop } from "../connection";
-import type { Desktop } from "../desktop";
+import { backgroundOf, type Desktop } from "../desktop";
 import { localMachine } from "../desktop/server";
 import { unavailableLines } from "../dictation/display";
 import { dictationParams, finishOngoing, useUnheard } from "../dictation";
@@ -180,7 +180,7 @@ export function useStartConversation(session: string): (() => void) | null {
   const voice = useVoice(machine);
   const { machines } = useMachines();
   const own = useDictation();
-  const background = useDesktop().linux?.background;
+  const background = backgroundOf(useDesktop());
   const tooOld = own.status === "unavailable" && own.reason === "no-dictation" && !speech().ok;
   if (!tools || tooOld) return null;
   const missingVoice = () => {
@@ -313,7 +313,7 @@ function guard(conversation: Conversation, source: SessionSource, desktop: Deskt
       const status = source.getConnection();
       if (status.source === "server" && !status.live) conversation.end("Lost the connection.");
     }),
-    desktop.linux?.background?.onClosed(() => conversation.end()),
+    backgroundOf(desktop)?.onClosed(() => conversation.end()),
     desktop.window?.onScreenLock?.(() =>
       conversation.end("The screen locked or the computer went to sleep."),
     ),

@@ -1,6 +1,7 @@
 import { ChangeSettings } from "./ChangeSettings";
 import { ColourThemes } from "./ColourThemes";
 import { savedSettings } from "@whaleshark/protocol";
+import { useBackground, useSetBackground } from "../desktop";
 import { useDesktop } from "../connection";
 import { useSavedSetting } from "../saved-settings";
 import { codeFontLabels, codeFonts, fontPresetLabels, fontPresets, modeLabels } from "../theme";
@@ -97,6 +98,7 @@ export function GeneralPage() {
       </SettingsGroup>
       <SettingsGroup title="Your devices">
         <SameEverywhereSetting />
+        <LinuxBackgroundSetting />
       </SettingsGroup>
       <SettingsGroup title="Ask first">
         {(Object.keys(confirmations) as Confirmation[]).map((confirmation) => (
@@ -105,6 +107,33 @@ export function GeneralPage() {
         <QuitKeySetting />
       </SettingsGroup>
     </SettingsPageBody>
+  );
+}
+
+function LinuxBackgroundSetting() {
+  const { platform, background } = useDesktop();
+  const state = useBackground(background);
+  const { busy, failure, set } = useSetBackground(background);
+  if (platform !== "linux") return null;
+  const available = !!background && state.trayAvailable === true;
+  return (
+    <SettingsRow
+      name="Keep running in the background"
+      description={
+        available
+          ? "Closing hides the window and notifications continue. Use the system tray icon to reopen or quit Whaleshark."
+          : "This desktop has no usable system tray. Closing the window quits Whaleshark."
+      }
+      failure={failure}
+      control={(id) => (
+        <Switch
+          aria-labelledby={id}
+          checked={available && state.on}
+          disabled={!available || busy}
+          onCheckedChange={(on) => void set(on)}
+        />
+      )}
+    />
   );
 }
 

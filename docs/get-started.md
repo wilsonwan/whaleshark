@@ -16,6 +16,14 @@ Agents work in a server. This step is not there when the server runs already.
 when you close the app. It usually starts with the computer. If it starts only when you log in,
 the app shows a command an administrator can run to keep it working after you log out.
 
+To keep receiving desktop notifications when you close the window, open **Settings**, then
+**General**. Under **Your devices**, turn on **Keep running in the background**. This applies
+only to this copy of the app. Closing the window now hides it. Choose **Open** from the system
+tray icon to return to the same session, or **Quit** to stop desktop notifications. The Linux
+server keeps running. If the desktop has no usable tray, the switch is unavailable and closing
+the window quits the app. If the tray disappears, Whaleshark shows the window again. When
+the tray returns, background mode resumes automatically if you had it turned on.
+
 If the app does not open and a terminal shows **Cannot mount AppImage**, install the `fuse3` package,
 for example with `sudo apt install fuse3`.
 

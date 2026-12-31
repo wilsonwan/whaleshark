@@ -2,7 +2,7 @@ import { messageKeysFeature } from "@whaleshark/protocol";
 import { appFailures, failed, newKey } from "../sessions";
 import { draftFor, machineOf, newSessionKey, readUnsent, writeUnsent } from "../composer";
 import { createAgentSource, deferred, done } from "../test/agents";
-import type { Desktop } from "../desktop";
+import type { Desktop, DesktopBackground } from "../desktop";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
@@ -162,31 +162,35 @@ function scrollable(region: HTMLElement) {
   });
 }
 
-async function windows(model: "ready" | "absent" = "ready") {
+async function withTray(platform: "linux" | "windows", model: "ready" | "absent" = "ready") {
   const listeners = new Set<() => void>();
+  const background: DesktopBackground = {
+    state: async () => ({ on: true }),
+    onChange: () => () => {},
+    set: async () => ({ ok: true }),
+    onClosed(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
   const app = await setup({
     model,
-    desktop: {
-      platform: "windows",
-      linux: {
-        state: async () => ({ systems: [], chosen: null }),
-        onChange: () => () => {},
-        choose() {},
-        folder: async () => undefined,
-        enableSystemd: async () => ({ ok: true }),
-        setUp() {},
-        restartWindows: async () => false,
-        background: {
-          state: async () => ({ on: true }),
-          onChange: () => () => {},
-          set: async () => ({ ok: true }),
-          onClosed(listener) {
-            listeners.add(listener);
-            return () => listeners.delete(listener);
+    desktop:
+      platform === "linux"
+        ? { platform, background }
+        : {
+            platform,
+            linux: {
+              state: async () => ({ systems: [], chosen: null }),
+              onChange: () => () => {},
+              choose() {},
+              folder: async () => undefined,
+              enableSystemd: async () => ({ ok: true }),
+              setUp() {},
+              restartWindows: async () => false,
+              background,
+            },
           },
-        },
-      },
-    },
   });
   const close = () =>
     act(() => {
@@ -221,44 +225,43 @@ test("a voice conversation cannot start while the app restarts", async () => {
   expect(start).toHaveBeenCalledOnce();
 });
 
-test.each(["Voice conversation", "Dictate"])(
-  "closing to the Windows tray during a download keeps the microphone off for %s",
-  async (name) => {
-    const { user, start, close, tick } = await windows("absent");
-    const begin = () => user.click(screen.getByRole("button", { name }));
-    await begin();
-    await user.click(await screen.findByRole("button", { name: "Download and start" }));
-    expect(screen.getByRole("progressbar")).toBeTruthy();
+describe.each(["windows", "linux"] as const)("closing to the %s tray", (platform) => {
+  test.each(["Voice conversation", "Dictate"])(
+    "a download keeps the microphone off for %s",
+    async (name) => {
+      const { user, start, close, tick } = await withTray(platform, "absent");
+      const begin = () => user.click(screen.getByRole("button", { name }));
+      await begin();
+      await user.click(await screen.findByRole("button", { name: "Download and start" }));
+      expect(screen.getByRole("progressbar")).toBeTruthy();
+      close();
+      for (let i = 0; i < ticksPerDownload; i++) await tick();
+      expect(start).not.toHaveBeenCalled();
+      await begin();
+      await waitFor(() => expect(start).toHaveBeenCalledOnce());
+    },
+  );
+
+  test("finishes dictation without starting a waiting conversation", async () => {
+    const { source, start, tick, close } = await withTray(platform);
+    act(() => source.put({ sessions: [session("b")] }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Dictate" }));
+    });
+    await openSession("b");
+    await act(async () => {
+      fireEvent.click(talk());
+    });
     close();
-    for (let i = 0; i < ticksPerDownload; i++) await tick();
-    expect(start).not.toHaveBeenCalled();
-    await begin();
-    await waitFor(() => expect(start).toHaveBeenCalledOnce());
-  },
-);
-
-test("closing to the Windows tray finishes dictation without starting a waiting conversation", async () => {
-  const { source, start, tick, close } = await windows();
-  act(() => source.put({ sessions: [session("b")] }));
-  await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Dictate" }));
+    await tick();
+    expect(screen.queryByRole("region", { name: "Voice conversation" })).toBeNull();
+    expect(start).toHaveBeenCalledOnce();
+    await openSession("a");
+    expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe("Run the tests");
   });
-  await openSession("b");
-  await act(async () => {
-    fireEvent.click(talk());
-  });
-  close();
-  await tick();
-  expect(screen.queryByRole("region", { name: "Voice conversation" })).toBeNull();
-  expect(start).toHaveBeenCalledOnce();
-  await openSession("a");
-  expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe("Run the tests");
-});
 
-test.each(["listening", "writing"])(
-  "closing to the Windows tray ends a conversation while %s",
-  async (stage) => {
-    const { speak, tick, stop, send, close } = await windows();
+  test.each(["listening", "writing"])("ends a conversation while %s", async (stage) => {
+    const { speak, tick, stop, send, close } = await withTray(platform);
     fireEvent.click(talk());
     await waitFor(() => expect(phase()).toBe("listening"));
     const speech = joined(hush(600), voice(1200), hush(1200));
@@ -270,8 +273,8 @@ test.each(["listening", "writing"])(
     expect(send).not.toHaveBeenCalled();
     expect(stop).toHaveBeenCalledOnce();
     expect(screen.queryByRole("region", { name: "Voice conversation" })).toBeNull();
-  },
-);
+  });
+});
 
 test("spoken follow-ups switch from waiting to sending at once during the same turn", async () => {
   vi.spyOn(answeringAgent, "reply").mockReturnValue([]);

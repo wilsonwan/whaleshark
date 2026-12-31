@@ -4,6 +4,7 @@ import { notificationChannels } from "./notification-channels";
 import { maxFileBytes } from "@whaleshark/protocol";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import {
+  backgroundChannels,
   linuxChannels,
   mcpSignInChannels,
   setupChannels,
@@ -40,6 +41,34 @@ beforeEach(async () => {
   vi.resetModules();
   vi.clearAllMocks();
   await import("./preload");
+});
+
+test("native Linux exposes the background channels independently of the Windows subsystem", async () => {
+  expect(exposed.background).toBeUndefined();
+  process.argv.push(startupSwitch + JSON.stringify({ platform: "linux" }));
+  try {
+    vi.resetModules();
+    await import("./preload");
+    expect(exposed.linux).toBeUndefined();
+    const background = exposed.background!;
+    await background.state!();
+    await background.set!(true);
+    expect(ipcRenderer.invoke.mock.calls).toEqual([
+      [backgroundChannels.state],
+      [backgroundChannels.set, true],
+    ]);
+    const closed = vi.fn();
+    const stop = background.onClosed!(closed) as () => void;
+    const forward = ipcRenderer.on.mock.calls.find(
+      ([channel]) => channel === backgroundChannels.closed,
+    )![1];
+    forward({});
+    expect(closed).toHaveBeenCalledOnce();
+    stop();
+    expect(ipcRenderer.off).toHaveBeenCalledWith(backgroundChannels.closed, forward);
+  } finally {
+    process.argv.pop();
+  }
 });
 
 test("restart waits for the current page's answer", async () => {
@@ -418,6 +447,8 @@ test("a server in Linux on Windows brings the choice of a system and no carried 
     await import("./preload");
     expect(exposed).toMatchObject({ platform: "windows", localServer: true });
     expect(exposed.server).not.toHaveProperty("install");
+    expect(exposed.background).toBeUndefined();
+    expect(exposed.linux).toHaveProperty("background");
     const linux = exposed.linux as unknown as Record<string, (...args: unknown[]) => unknown>;
     const path = exposed.droppedPath as unknown as (file: File) => Promise<string>;
     const unc = "\\\\wsl.localhost\\Ubuntu\\home\\me";

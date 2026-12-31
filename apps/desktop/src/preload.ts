@@ -63,6 +63,13 @@ const startup = argument
   ? (JSON.parse(argument.slice(startupSwitch.length)) as Startup)
   : undefined;
 
+const background = {
+  state: () => ipcRenderer.invoke(backgroundChannels.state),
+  onChange: (listener: unknown) => listen(backgroundChannels.changed, listener),
+  set: (on: unknown) => ipcRenderer.invoke(backgroundChannels.set, on),
+  onClosed: (listener: unknown) => listen(backgroundChannels.closed, listener),
+};
+
 let updatePage: unknown;
 function updateAction(action: string) {
   return (...args: unknown[]) => ipcRenderer.invoke(updates.action, updatePage, action, ...args);
@@ -114,6 +121,7 @@ contextBridge.exposeInMainWorld("whaleshark", {
       : "";
   },
   platform: startup?.platform,
+  ...(startup?.platform === "linux" && { background }),
   localServer: startup?.localServer,
   ...(startup?.sandboxOff && { sandboxOff: true }),
   ...(startup?.platform === "windows" && {
@@ -149,12 +157,7 @@ contextBridge.exposeInMainWorld("whaleshark", {
         stopAllowing: (network: unknown) =>
           ipcRenderer.invoke(linuxPhonesChannels.stopAllowing, network),
       },
-      background: {
-        state: () => ipcRenderer.invoke(backgroundChannels.state),
-        onChange: (listener: unknown) => listen(backgroundChannels.changed, listener),
-        set: (on: unknown) => ipcRenderer.invoke(backgroundChannels.set, on),
-        onClosed: (listener: unknown) => listen(backgroundChannels.closed, listener),
-      },
+      background,
     },
   }),
   releaseNotes: { read: () => ipcRenderer.invoke(releaseNotesChannel) },

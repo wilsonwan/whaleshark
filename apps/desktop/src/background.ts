@@ -10,13 +10,21 @@ const signInKey = `${current}\\Run`;
 /** Where Windows notes what the person turned off under Startup apps. */
 const turnedOffKey = `${current}\\Explorer\\StartupApproved\\Run`;
 const registryMs = 10_000;
+const saveFailed = {
+  ok: false,
+  message: "Whaleshark could not save this. Check that the disk is not full, then try again.",
+} as const;
+const noTray = {
+  ok: false,
+  message: "Whaleshark could not confirm its system tray icon.",
+} as const;
 
 /** Windows starts the app with this when the person signs in. The window then stays closed. */
 export const backgroundSwitch = "in-background";
 
 export interface BackgroundState {
-  /** Closing the window leaves the app running, and Windows starts it at sign-in. */
   on: boolean;
+  trayAvailable?: boolean;
   /** Windows does not start the app at sign-in, because the person turned that off there. */
   notAtSignIn?: true;
 }
@@ -50,6 +58,11 @@ export interface BackgroundOptions {
   entry?: string;
   /** Puts an icon next to the clock until the returned function is called. */
   showIcon: () => () => void;
+  tray?: {
+    check(icon: boolean, signal: AbortSignal): Promise<boolean>;
+    restore(): void;
+    close(): void;
+  };
   /** Whether the person wants to quit, after they read what stops. */
   askToQuit: () => Promise<boolean>;
   /** Tells where the app is, the first time that it goes on without its window. */
@@ -66,6 +79,13 @@ export class Background {
   #options: BackgroundOptions;
   #quitting = false;
   #asking = false;
+  readonly #savedOn: boolean;
+  #checking?: Promise<void>;
+  #enabling = false;
+  #closing = false;
+  #hidden = false;
+  #monitor?: ReturnType<typeof setInterval>;
+  #lifetime = new AbortController();
   #told: boolean;
   #hideIcon?: () => void;
   #changed = new Set<(state: BackgroundState) => void>();
@@ -74,15 +94,36 @@ export class Background {
   constructor(options: BackgroundOptions) {
     this.#options = options;
     const { on, told } = this.#saved();
-    this.state = { on };
+    this.#savedOn = on;
+    this.state = options.platform.name === "linux" ? { on: false, trayAvailable: false } : { on };
     this.#told = told;
-    options.app.on("before-quit", () => {
-      this.#quitting = true;
-    });
+    options.app.on("before-quit", () => this.shutDown());
   }
 
-  /** Call when the app is ready. An update moves the program, so its entry is written again. */
+  shutDown(): void {
+    this.#closing = false;
+    this.#quitting = true;
+  }
+
+  stop(): void {
+    this.shutDown();
+    this.#lifetime.abort();
+    this.#stopMonitoring();
+    this.#removeIcon();
+  }
+
+  opened(): void {
+    this.#closing = false;
+    this.#hidden = false;
+  }
+
+  /** Call once when the app is ready. */
   async start(): Promise<void> {
+    if (this.#options.platform.name === "linux") {
+      if (this.#savedOn) this.#monitorTray();
+      await this.look();
+      return;
+    }
     if (!this.state.on) return;
     this.#hideIcon ??= this.#options.showIcon();
     await this.#startAtSignIn(true);
@@ -90,16 +131,29 @@ export class Background {
   }
 
   attach(window: BackgroundWindow): void {
-    window.on("session-end", () => {
-      this.#quitting = true;
-    });
+    window.on("session-end", () => this.shutDown());
     window.on("close", (event) => {
       if (!this.state.on || this.#quitting) return;
+      if (this.#options.platform.name === "linux" && !this.state.trayAvailable) return;
       event.preventDefault();
-      window.hide();
-      this.#tellOnce();
-      for (const listener of this.#closed) listener();
+      const tray = this.#options.tray;
+      if (!tray) return this.#hide(window);
+      if (this.#closing) return;
+      this.#closing = true;
+      void this.look().then(() => {
+        if (!this.#closing || this.#quitting) return;
+        this.#closing = false;
+        if (this.state.on && this.state.trayAvailable) this.#hide(window);
+        else tray.close();
+      });
     });
+  }
+
+  #hide(window: BackgroundWindow): void {
+    window.hide();
+    this.#hidden = true;
+    this.#tellOnce();
+    for (const listener of this.#closed) listener();
   }
 
   onChange(listener: (state: BackgroundState) => void): void {
@@ -112,21 +166,26 @@ export class Background {
   }
 
   async set(on: boolean): Promise<BackgroundReply> {
-    const failed = {
-      ok: false,
-      message: "Whaleshark could not save this. Check that the disk is not full, then try again.",
-    } as const;
+    if (this.#options.platform.name === "linux") {
+      if (this.#enabling) return { ok: false, message: "Wait for the tray icon to appear." };
+      if (on) return this.#enable(true);
+      try {
+        this.#save({ on, told: this.#told });
+      } catch {
+        return saveFailed;
+      }
+      this.#stopMonitoring();
+      this.#disable(this.state.trayAvailable === true);
+      return { ok: true };
+    }
     try {
       this.#save({ on, told: this.#told });
     } catch {
-      return failed;
+      return saveFailed;
     }
     this.#show({ on });
     if (on) this.#hideIcon ??= this.#options.showIcon();
-    else {
-      this.#hideIcon?.();
-      this.#hideIcon = undefined;
-    }
+    else this.#removeIcon();
     const kept = await this.#startAtSignIn(on);
     await this.look();
     return kept
@@ -139,8 +198,91 @@ export class Background {
         };
   }
 
-  /** Reads whether Windows starts the app at sign-in, which the person can change there. */
+  async #available(icon: boolean): Promise<boolean> {
+    try {
+      return (await this.#options.tray?.check(icon, this.#lifetime.signal)) === true;
+    } catch {
+      return false;
+    }
+  }
+
+  async #enable(save: boolean): Promise<BackgroundReply> {
+    if (this.state.on) return { ok: true };
+    this.#enabling = true;
+    try {
+      await this.#checking;
+      if (!(await this.#available(false)) || this.#quitting) {
+        this.#show({ on: false, trayAvailable: false });
+        return noTray;
+      }
+      try {
+        this.#hideIcon = this.#options.showIcon();
+      } catch {
+        this.#show({ on: false, trayAvailable: true });
+        return { ok: false, message: "Whaleshark could not create its system tray icon." };
+      }
+      if (!(await this.#available(true)) || this.#quitting) {
+        this.#disable(false);
+        return noTray;
+      }
+      if (save) {
+        try {
+          this.#save({ on: true, told: this.#told });
+        } catch {
+          this.#disable(true);
+          return saveFailed;
+        }
+        this.#monitorTray();
+      }
+      this.#show({ on: true, trayAvailable: true });
+      return { ok: true };
+    } finally {
+      this.#enabling = false;
+    }
+  }
+
+  #monitorTray(): void {
+    this.#monitor ??= setInterval(() => void this.look(), 5000);
+  }
+
+  #stopMonitoring(): void {
+    clearInterval(this.#monitor);
+    this.#monitor = undefined;
+  }
+
+  #removeIcon(): void {
+    this.#hideIcon?.();
+    this.#hideIcon = undefined;
+  }
+
+  #disable(trayAvailable: boolean): void {
+    this.#show({ on: false, trayAvailable });
+    if (this.#hidden && !this.#quitting) {
+      this.#hidden = false;
+      this.#options.tray?.restore();
+    }
+    this.#removeIcon();
+  }
+
+  async #lookForTray(): Promise<void> {
+    const { on } = this.state;
+    const trayAvailable = await this.#available(on);
+    if (this.#quitting || this.state.on !== on) return;
+    if (!trayAvailable && on) this.#disable(false);
+    else this.#show({ on, trayAvailable });
+  }
+
   async look(): Promise<void> {
+    if (this.#options.platform.name === "linux") {
+      if (this.#enabling || this.#quitting) return;
+      if (this.#monitor && !this.state.on) {
+        await this.#enable(false);
+        return;
+      }
+      return (this.#checking ??= this.#lookForTray().finally(() => {
+        this.#checking = undefined;
+      }));
+    }
     if (!this.state.on || !this.#options.program) return;
     const run = await this.#registry("query", turnedOffKey, "/v", entryName);
     const value = run?.exitCode === 0 ? /REG_BINARY\s+([0-9A-F]{2})/i.exec(run.output)?.[1] : "";
@@ -172,7 +314,13 @@ export class Background {
   #tellOnce(): void {
     if (this.#told) return;
     this.#told = true;
-    this.#options.tellWhere();
+    try {
+      this.#options.tellWhere();
+    } catch (error) {
+      this.#options.log(`Could not show the tray notification: ${String(error)}`);
+      this.#told = false;
+      return;
+    }
     try {
       this.#save({ on: this.state.on, told: true });
     } catch (error) {
