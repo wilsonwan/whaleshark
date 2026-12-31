@@ -1,3 +1,4 @@
+import type { BuiltInSsh } from "./phones/built-in-ssh.ts";
 import { createHash } from "node:crypto";
 import { ComputerMoves, noMoves } from "./session-moves.ts";
 import type { MovePacking, MovePackingOptions } from "./session-move-pack.ts";
@@ -257,6 +258,7 @@ export type Handlers = {
 };
 
 export interface ServerParts {
+  builtInSsh?: BuiltInSsh | undefined;
   platform?: NodeJS.Platform;
   directory: Directory;
   db: DatabaseSync;
@@ -331,7 +333,7 @@ export interface HandlerOptions {
   /** The server leaves the computer's sleep alone when absent. */
   sleepBlock?: (clock: SessionClock) => SleepBlock;
   /** Where phones are let in. Without it the server lets none in, and touches no SSH file. */
-  phones?: Pick<PhonesOptions, "home" | "program" | "ssh" | "user">;
+  phones?: Pick<PhonesOptions, "home" | "program" | "ssh" | "user" | "builtInSsh">;
   /** How the program that serves guests is started. Under the service manager when absent. */
   guestLauncher?: Launcher;
   webhookLocalPort?: number;
@@ -432,7 +434,21 @@ function serverHandlers(
 ): Handlers & ConversationHandlers {
   parts.machine.start(archivedSessionCount(parts.db), readServerId(parts.db));
   const adapters = [...options.adapters];
-  options = { ...options, adapters };
+  const builtInSsh = parts.builtInSsh ?? options.phones?.builtInSsh;
+  options = {
+    ...options,
+    adapters,
+    ...(builtInSsh && {
+      phones: {
+        home: parts.home,
+        user: builtInSsh.user,
+        builtInSsh,
+        program: () => {
+          throw new Error("Built-in SSH uses no key commands.");
+        },
+      },
+    }),
+  };
   const custom = new CustomAcp(
     parts.db,
     parts.dataDir,
@@ -954,6 +970,7 @@ function serverHandlers(
   const browser = new BrowserShares(sessions, sessionClock);
   const visuals = new VisualChecks(sessionClock);
   const forwards = new PortForwards({
+    builtInSsh,
     sessions,
     clock: sessionClock,
     allowed: () => settings.values.allowPortForwardStreams === true,
@@ -1789,6 +1806,7 @@ function serverHandlers(
     log: parts.log,
   };
   const guestLinks = new Guests({
+    doors: builtInSsh?.doors,
     checkComputerMove: (id) => sessions.checkComputerMove(id),
     db: parts.db,
     directory: parts.directory,

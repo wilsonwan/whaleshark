@@ -1,9 +1,10 @@
+import { Socket } from "node:net";
 import { MoveStream, moveGreeting } from "./move-stream.ts";
-import type { Socket } from "node:net";
+import type { Duplex } from "node:stream";
 import { join } from "node:path";
 import type { ListedComputer } from "@whaleshark/protocol";
 import { LineReader } from "../hub/mcp-requests.ts";
-import { MemberDoor, type Caller } from "../hub/member-door.ts";
+import { MemberDoor, type MemberDoors, type Caller } from "../hub/member-door.ts";
 import { linksSocketName } from "../hub/program.ts";
 import type { SessionClock } from "../timeline.ts";
 import {
@@ -27,6 +28,7 @@ export const maxLinesPerMinute = 600;
 const maxUnsentBytes = 1024 * 1024;
 
 export interface TakerOptions {
+  doors?: MemberDoors | undefined;
   ready?: () => boolean;
   move?: (computer: string, stream: MoveStream) => Promise<void>;
   dataDir: string;
@@ -49,13 +51,14 @@ export interface TakerOptions {
 /** Where the computers arrive whose agents may use this one. */
 export class Taker {
   readonly #options: TakerOptions;
-  readonly #pending = new Map<Socket, string>();
+  readonly #pending = new Map<Duplex, string>();
   readonly #door: MemberDoor;
   readonly #lines = new Map<string, TakenLine>();
 
   constructor(options: TakerOptions) {
     this.#options = options;
     this.#door = new MemberDoor({
+      doors: options.doors,
       path: join(options.dataDir, linksSocketName),
       clock: options.clock,
       log: options.log,
@@ -141,7 +144,7 @@ export class Taker {
 
 interface TakenLineOptions extends Pick<TakerOptions, "addresses"> {
   moves: () => boolean;
-  socket: Socket;
+  socket: Duplex;
   clock: SessionClock;
   isAllowed: () => boolean;
   left: () => void;
@@ -194,7 +197,8 @@ class TakenLine {
     clock.clearTimeout(this.#watch);
     for (const call of this.#calls.values()) call.abort();
     this.#calls.clear();
-    socket.destroySoon();
+    if (socket instanceof Socket) socket.destroySoon();
+    else socket.end();
     over(problem);
   }
 

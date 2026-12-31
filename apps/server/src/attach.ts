@@ -24,7 +24,7 @@ export function phoneGreeting(id: string): string {
 }
 
 /** The one line written before the relay; the app reads up to it and discards what came before. */
-export function statusLine(connection: Connection): string {
+export function statusLine(connection: Connection | { kind: "ok" }): string {
   const reason = connection.kind === "unusable" ? `unusable ${connection.code}` : connection.kind;
   return `WHALESHARK-ATTACH 1 ${reason}\n`;
 }

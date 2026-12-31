@@ -1,5 +1,7 @@
+import { basename } from "node:path";
+import type { Duplex } from "node:stream";
 import { rmSync } from "node:fs";
-import type { Server, Socket } from "node:net";
+import { type Server, Socket } from "node:net";
 import { osReason } from "../exit.ts";
 import { listen, socketIdentity } from "../socket.ts";
 import type { SessionClock } from "../timeline.ts";
@@ -11,7 +13,7 @@ const maxGreetingBytes = 64;
 
 /** A computer that joined, at the socket its key's program leads to. */
 export interface Caller {
-  socket: Socket;
+  socket: Duplex;
   computer: string;
   /** The id of its line in `authorized_keys`. */
   line: string;
@@ -19,7 +21,17 @@ export interface Caller {
   rest: Buffer;
 }
 
+export function endOnEof(socket: Duplex, ended: () => void) {
+  socket.once("end", () => {
+    if (socket instanceof Socket || socket.destroyed) ended();
+    else socket.end(ended);
+  });
+}
+
+export type MemberDoors = Map<string, (line: string) => ((socket: Duplex) => void) | undefined>;
+
 export interface MemberDoorOptions {
+  doors?: MemberDoors | undefined;
   path: string;
   clock: SessionClock;
   log: (line: string) => void;
@@ -47,6 +59,24 @@ export class MemberDoor {
 
   open(isOpen: boolean): Promise<void> {
     const { path, prepare, log, offers } = this.#options;
+    const { doors, computerOf, accept } = this.#options;
+    if (doors) {
+      const name = basename(path);
+      if (!isOpen) doors.delete(name);
+      else if (!doors.has(name)) {
+        try {
+          prepare?.();
+          doors.set(name, (line) => {
+            const computer = computerOf(line);
+            if (computer === undefined) return;
+            return (socket) => accept({ socket, computer, line, rest: Buffer.alloc(0) });
+          });
+        } catch (error) {
+          log(`${offers} are not offered: ${osReason(error)}`);
+        }
+      }
+      return Promise.resolve();
+    }
     this.#isOpen = isOpen;
     if (!isOpen) for (const socket of this.#nameless) socket.destroy();
     this.#changing = this.#changing

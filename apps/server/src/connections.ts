@@ -1,4 +1,4 @@
-import type { Socket } from "node:net";
+import type { Duplex } from "node:stream";
 import { ServerConnection } from "./connection.ts";
 import type { Handlers } from "./methods.ts";
 import { GreetingReader } from "./phones/greeting.ts";
@@ -87,7 +87,7 @@ export class HeldOutput {
  * held once. Every piece is held in `held` until the socket has sent it or the output is gone.
  */
 export class Output {
-  #socket: Socket;
+  #socket: Duplex;
   #held: HeldOutput;
   #chunks: Hold[] = [];
   #tail: Hold[] = [];
@@ -100,7 +100,7 @@ export class Output {
   #scheduled = false;
   #discarded = false;
 
-  constructor(socket: Socket, held: HeldOutput) {
+  constructor(socket: Duplex, held: HeldOutput) {
     this.#socket = socket;
     this.#held = held;
   }
@@ -217,7 +217,7 @@ export class Output {
 
 export class ConnectionPool {
   #options: PoolOptions;
-  #sockets = new Map<Socket, { connection: ServerConnection; output: Output }>();
+  #sockets = new Map<Duplex, { connection: ServerConnection; output: Output }>();
   #held = new HeldOutput();
   #served = 0;
 
@@ -235,7 +235,7 @@ export class ConnectionPool {
     return this.#held.bytes;
   }
 
-  accept(socket: Socket): void {
+  accept(socket: Duplex, phone?: string): void {
     socket.on("error", () => {});
     const output = new Output(socket, this.#held);
     const connection = new ServerConnection({
@@ -278,8 +278,18 @@ export class ConnectionPool {
       connection.refuseBusy(maxConnections);
       return;
     }
-    socket.once("end", () => connection.closed());
-    let greeting: GreetingReader | undefined = new GreetingReader();
+    if (phone !== undefined) {
+      if (!this.#options.handlers.phoneConnected) return void socket.destroy();
+      if (!this.#nameConnection(phone, socket, connection)) return;
+    }
+    socket.once("end", () => {
+      connection.closed();
+      if (phone !== undefined && !socket.writableEnded) {
+        output.flush(true);
+        socket.end();
+      }
+    });
+    let greeting = phone === undefined ? new GreetingReader() : undefined;
     socket.on("data", (chunk: Buffer) => {
       if (!greeting) return connection.receive(chunk);
       const read = greeting.push(chunk);
@@ -297,7 +307,7 @@ export class ConnectionPool {
   }
 
   /** False when the phone may not connect, after ending the connection. */
-  #nameConnection(phone: string, socket: Socket, connection: ServerConnection): boolean {
+  #nameConnection(phone: string, socket: Duplex, connection: ServerConnection): boolean {
     const { phoneConnected } = this.#options.handlers;
     if (!phoneConnected) return true;
     const ended = phoneConnected(
@@ -324,7 +334,7 @@ export class ConnectionPool {
     for (;;) {
       const total = this.#held.bytes;
       if (total <= limit) return;
-      let largest: { socket: Socket; connection: ServerConnection; output: Output } | undefined;
+      let largest: { socket: Duplex; connection: ServerConnection; output: Output } | undefined;
       let most = 0;
       let next = 0;
       for (const [socket, { connection, output }] of this.#sockets) {
@@ -368,7 +378,7 @@ function limitText(bytes: number): string {
   return bytes % mib === 0 ? `${bytes / mib} MiB` : `${bytes} bytes`;
 }
 
-function closeSocket(socket: Socket): void {
+function closeSocket(socket: Duplex): void {
   socket.end();
   // Read and discard whatever still arrives, so that the peer's close is seen.
   socket.removeAllListeners("data");

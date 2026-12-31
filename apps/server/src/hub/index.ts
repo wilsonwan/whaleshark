@@ -13,6 +13,8 @@ import {
   type McpServer,
   type Notification,
   type Params,
+  type ParsedParams,
+  type Result,
 } from "@whaleshark/protocol";
 import type { Directory } from "../directory.ts";
 import type { ComputerLinks, HubForLinks } from "../computer-links/index.ts";
@@ -74,7 +76,7 @@ export interface HubOptions {
   shown: () => { icon: MachineIcon | undefined };
   displayName: () => string | undefined;
   automationName: (id: string) => string | undefined;
-  account: Pick<PhonesOptions, "home" | "program" | "ssh" | "user"> | undefined;
+  account: Pick<PhonesOptions, "home" | "program" | "ssh" | "user" | "builtInSsh"> | undefined;
   notify: (notice: ChangeNotice) => void;
   inWsl?: boolean;
   deliver?: typeof deliver;
@@ -128,6 +130,7 @@ export class Hub {
     const { id, db, dataDir, uid, directory, clock, log, displayName, account } = options;
     this.#inWsl = options.inWsl ?? runsInWsl();
     this.#closed = this.#inWsl ? inWindows : account ? undefined : otherHome;
+    if (account?.builtInSsh) account.builtInSsh.take = (params) => this.#take(params);
     const changed = () => this.#changed();
     this.#reachSwitch = new ReachSwitch(db);
     this.#keeper = new Keeper({
@@ -194,6 +197,7 @@ export class Hub {
     const shares = new McpShares(db, list, clock);
     this.#shares = shares;
     this.#counter = new McpCounter({
+      doors: this.#options.account?.builtInSsh?.doors,
       ...options,
       dataDir,
       clock,
@@ -234,6 +238,7 @@ export class Hub {
     const changed = () => this.#changed();
     const leftOut = () => savedSettings[leftOutSetting].read(saved.value(leftOutSetting)) ?? [];
     const desk = new ReachDesk({
+      doors: this.#options.account?.builtInSsh?.doors,
       dataDir,
       clock,
       log,
@@ -250,6 +255,7 @@ export class Hub {
       way: () => this.#member.way,
     });
     const leads = new LeadDesk({
+      doors: this.#options.account?.builtInSsh?.doors,
       dataDir,
       clock,
       log,
@@ -458,7 +464,25 @@ export class Hub {
     };
   }
 
+  async #take(params: ParsedParams<"hub.take">): Promise<Result<"hub.take">> {
+    const result = this.#keeper.takeFrom(params);
+    if (result.state === "gone") return result;
+    let computer;
+    if (params.devices && this.#devices) {
+      computer = this.#keeper.computerOf(params.member);
+      if (!computer) return { state: "gone" };
+      const devices = await this.#devices.report(params.member, computer, params.devices);
+      if (!devices) return { state: "gone" };
+      result.devices = devices;
+    }
+    const addresses = await this.#addresses?.();
+    if (computer && this.#keeper.computerOf(params.member) !== computer) return { state: "gone" };
+    if (addresses?.length) result.addresses = addresses;
+    return result;
+  }
+
   #changed(): void {
+    this.#options.account?.builtInSsh?.recheck();
     if (!this.#followers.size) return;
     const state = this.#state();
     for (const follower of this.#followers) follower(state);
@@ -518,22 +542,7 @@ export class Hub {
       this.#setReach(on);
       return {};
     },
-    "hub.take": async (params) => {
-      const result = this.#keeper.takeFrom(params);
-      if (result.state === "gone") return result;
-      let computer;
-      if (params.devices && this.#devices) {
-        computer = this.#keeper.computerOf(params.member);
-        if (!computer) return { state: "gone" };
-        const devices = await this.#devices.report(params.member, computer, params.devices);
-        if (!devices) return { state: "gone" };
-        result.devices = devices;
-      }
-      const addresses = await this.#addresses?.();
-      if (computer && this.#keeper.computerOf(params.member) !== computer) return { state: "gone" };
-      if (addresses?.length) result.addresses = addresses;
-      return result;
-    },
+    "hub.take": (params) => this.#take(params),
     "hub.follow": ({ after }, call) => {
       const { epoch } = this.#keeper;
       const { result, unsubscribe } = this.#keeper.follow(after, {

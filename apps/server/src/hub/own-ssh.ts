@@ -1,10 +1,11 @@
 import { userInfo } from "node:os";
 import { listedUserSchema, maxComputerAddresses } from "@whaleshark/protocol";
+import type { OwnLine } from "../phones/key-lines.ts";
 import type { PhonesOptions } from "../phones/phones.ts";
 import { systemSsh } from "../phones/ssh.ts";
 import { admitProblem, type AdmitProblem } from "./admit-problems.ts";
 
-export type Account = Pick<PhonesOptions, "home" | "program" | "ssh" | "user">;
+export type Account = Pick<PhonesOptions, "home" | "program" | "ssh" | "user" | "builtInSsh">;
 
 /** How another computer gets to the SSH server of this one. */
 interface OwnSsh {
@@ -12,7 +13,7 @@ interface OwnSsh {
   /** Best first, and empty when no other computer can reach it by itself. */
   addresses: { address: string; port: number }[];
   /** Says why the SSH server does not take the key of a line that is there now. */
-  accepts: (line: string) => Promise<AdmitProblem | undefined>;
+  accepts: (line: string | OwnLine) => Promise<AdmitProblem | undefined>;
 }
 
 const problemOf = (account: Account, name: string, reached?: string) =>
@@ -25,6 +26,18 @@ export async function findOwnSsh(
   signal: AbortSignal,
   reached?: string,
 ): Promise<AdmitProblem | OwnSsh> {
+  const builtIn = account.builtInSsh;
+  if (builtIn) {
+    const unavailable = {
+      message: "Whaleshark could not start its SSH listener on this computer.",
+    };
+    if (!builtIn.endpoint) return unavailable;
+    return {
+      user: builtIn.user,
+      addresses: builtIn.addresses,
+      accepts: async () => (builtIn.endpoint ? undefined : unavailable),
+    };
+  }
   const ssh = account.ssh ?? systemSsh;
   const user = account.user ?? userInfo().username;
   const problem = problemOf(account, name, reached);
@@ -44,6 +57,7 @@ export async function findOwnSsh(
       .slice(0, maxComputerAddresses)
       .map(({ address, port }) => ({ address, port })),
     accepts: async (line) => {
+      if (typeof line !== "string") return problem("refused");
       const taken = await ssh.accepts(server, own, user, line, signal);
       return taken === "accepted" || taken === "unknown" ? undefined : problem(taken);
     },

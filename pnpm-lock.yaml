@@ -271,12 +271,19 @@ importers:
       onnxruntime-node:
         specifier: 1.31.1
         version: 1.31.1
+      ssh2:
+        specifier: 2.0.0
+        version: 2.0.0
       transcribe-cpp:
         specifier: 0.6.0
         version: 0.6.0
       zod:
         specifier: 4.6.7
         version: 4.6.7
+    devDependencies:
+      '@types/ssh2':
+        specifier: 1.15.6
+        version: 1.15.6
 
   apps/web:
     dependencies:

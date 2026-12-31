@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { SessionClock } from "../timeline.ts";
 import { openLead } from "./lead-stream.ts";
 import { LineReader } from "./mcp-requests.ts";
-import { MemberDoor, type Caller } from "./member-door.ts";
+import { MemberDoor, type MemberDoors, type Caller } from "./member-door.ts";
 import { leadSocketName, maxLeads } from "./program.ts";
 
 export const maxLeadLineBytes = 256;
@@ -31,6 +31,7 @@ function parsed<T>(line: Uint8Array, schema: z.ZodType<T>): T | undefined {
 }
 
 export interface LeadDeskOptions {
+  doors?: MemberDoors | undefined;
   dataDir: string;
   clock: SessionClock;
   log: (line: string) => void;
@@ -51,6 +52,7 @@ export class LeadDesk {
   constructor(options: LeadDeskOptions) {
     this.#options = options;
     this.#door = new MemberDoor({
+      doors: options.doors,
       path: join(options.dataDir, leadSocketName),
       clock: options.clock,
       log: options.log,

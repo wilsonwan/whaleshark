@@ -1,3 +1,4 @@
+import type { MemberDoors } from "../hub/member-door.ts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   errorCode,
@@ -90,6 +91,7 @@ export interface HubForGuests {
 }
 
 export interface GuestsOptions {
+  doors?: MemberDoors | undefined;
   db: DatabaseSync;
   directory: Directory;
   checkComputerMove?: (id: string) => void;
@@ -210,6 +212,7 @@ export class Guests {
     const { directory, sessions, around, hider, clock, log, home, dataDir, hub } = options;
     this.#copies = { directory, sessions, around, hider, clock };
     this.#desk = new LoanDesk({
+      doors: options.doors,
       dataDir,
       clock,
       log,
