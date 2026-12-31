@@ -642,7 +642,7 @@ internal fun readSession(data: Fields): EntityData.Session {
         ultracode = "ultracode" in data.json && data.boolean("ultracode"),
         worktree = worktree,
         worktreeCleaned =
-            worktree == WorktreeState.REMOVED && tree?.optional("cleaned", ::readBoolean) == true,
+            worktree == WorktreeState.REMOVED && tree.optional("cleaned", ::readBoolean) == true,
         archivedAt = archived,
         pullRequest =
             data.nullable("pullRequest") { _, _ -> readSessionPull(data.fields("pullRequest")) },
