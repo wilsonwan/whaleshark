@@ -186,23 +186,26 @@ describe("the colours of changes", () => {
   });
 });
 
-test.each(["light", "dark"] as const)("a %s preview is local and restores the latest choice", (scheme) => {
-  writeSavedSetting("theme", scheme === "light" ? "dark" : "light");
-  initAppearance();
-  const write = vi.spyOn(Storage.prototype, "setItem");
-  const theme = { ...presets[scheme][1]!, selection: "#777777" };
-  previewTheme(theme);
-  expect(root.dataset.mode).toBe(scheme);
-  expect(getAppearance().mode).toBe(scheme);
-  expect(root.style.getPropertyValue("--bg-window")).toContain(theme.background);
-  expect(write).not.toHaveBeenCalled();
-  writeSavedSetting("theme", "system");
-  writeSavedSetting("theme.dark", "Ember");
-  expect(root.dataset.mode).toBe(scheme);
-  previewTheme();
-  expect(root.dataset.mode).toBe("system");
-  expect(root.style.getPropertyValue("--bg-window")).toContain(presets.dark[3]!.background);
-});
+test.each(["light", "dark"] as const)(
+  "a %s preview is local and restores the latest choice",
+  (scheme) => {
+    writeSavedSetting("theme", scheme === "light" ? "dark" : "light");
+    initAppearance();
+    const write = vi.spyOn(Storage.prototype, "setItem");
+    const theme = { ...presets[scheme][1]!, selection: "#777777" };
+    previewTheme(theme);
+    expect(root.dataset.mode).toBe(scheme);
+    expect(getAppearance().mode).toBe(scheme);
+    expect(root.style.getPropertyValue("--bg-window")).toContain(theme.background);
+    expect(write).not.toHaveBeenCalled();
+    writeSavedSetting("theme", "system");
+    writeSavedSetting("theme.dark", "Ember");
+    expect(root.dataset.mode).toBe(scheme);
+    previewTheme();
+    expect(root.dataset.mode).toBe("system");
+    expect(root.style.getPropertyValue("--bg-window")).toContain(presets.dark[3]!.background);
+  },
+);
 
 test("selection and terminal overrides round-trip beside the unchanged base", () => {
   const base = presets.dark[1]!;

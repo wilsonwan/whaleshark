@@ -30,8 +30,16 @@ export function Inspector({ pick }: { pick: (role: ColourRole) => void }) {
       });
     }
     const events = [
-      "pointermove", "mousemove", "pointerdown", "pointerup", "mousedown", "mouseup", "click",
-      "auxclick", "contextmenu", "dblclick",
+      "pointermove",
+      "mousemove",
+      "pointerdown",
+      "pointerup",
+      "mousedown",
+      "mouseup",
+      "click",
+      "auxclick",
+      "contextmenu",
+      "dblclick",
     ] as const;
     for (const name of events) window.addEventListener(name, handle, true);
     return () => {
@@ -76,14 +84,32 @@ export function Highlights({ role }: { role: ColourRole }) {
       });
     }
     const observer = new MutationObserver((records) => {
-      if (records.some(({ target }) =>
-        !(target instanceof Element ? target : target.parentElement)?.closest("[data-theme-editor]"),
-      )) update();
+      if (
+        records.some(
+          ({ target }) =>
+            !(target instanceof Element ? target : target.parentElement)?.closest(
+              "[data-theme-editor]",
+            ),
+        )
+      )
+        update();
     });
-    observer.observe(document.body, { subtree: true, attributes: true, childList: true, characterData: true });
+    observer.observe(document.body, {
+      subtree: true,
+      attributes: true,
+      childList: true,
+      characterData: true,
+    });
     const events = [
-      "scroll", "resize", "transitionend", "animationend", "pointerover", "pointerout",
-      "focusin", "focusout", "load",
+      "scroll",
+      "resize",
+      "transitionend",
+      "animationend",
+      "pointerover",
+      "pointerout",
+      "focusin",
+      "focusout",
+      "load",
     ] as const;
     for (const name of events) window.addEventListener(name, update, true);
     update();
@@ -99,7 +125,9 @@ export function Highlights({ role }: { role: ColourRole }) {
         <defs>
           <mask id={id}>
             <rect width="100%" height="100%" fill="white" />
-            {areas.map((area, index) => <rect key={index} {...area} fill="black" />)}
+            {areas.map((area, index) => (
+              <rect key={index} {...area} fill="black" />
+            ))}
           </mask>
         </defs>
         <rect width="100%" height="100%" fill="var(--backdrop)" mask={"url(#" + id + ")"} />

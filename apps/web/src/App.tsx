@@ -339,8 +339,10 @@ function AppContent({
                                             }
                                             gitFor={(machine) =>
                                               workspace
-                                                ? (workspace.tools.get(machine) ?? workspace.fallback)
-                                                    .git
+                                                ? (
+                                                    workspace.tools.get(machine) ??
+                                                    workspace.fallback
+                                                  ).git
                                                 : git
                                             }
                                             forge={forge}

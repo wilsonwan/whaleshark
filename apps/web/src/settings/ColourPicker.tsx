@@ -10,9 +10,13 @@ function components(hex: string) {
   const [r, g, b] = values as [number, number, number];
   const high = Math.max(...values);
   const range = high - Math.min(...values);
-  const sixths = !range ? 0 :
-    high === r ? (g - b) / range :
-    high === g ? (b - r) / range + 2 : (r - g) / range + 4;
+  const sixths = !range
+    ? 0
+    : high === r
+      ? (g - b) / range
+      : high === g
+        ? (b - r) / range + 2
+        : (r - g) / range + 4;
   return {
     Hue: (sixths * 60 + 360) % 360,
     Saturation: high ? (range / high) * 100 : 0,
@@ -54,7 +58,9 @@ export function ColourPicker({
           <br />
           RGB {channels(value).join(", ")}
         </span>
-        <Button size="small" onClick={done}>Done</Button>
+        <Button size="small" onClick={done}>
+          Done
+        </Button>
       </div>
       {(["Hue", "Saturation", "Brightness"] as const).map((key) => (
         <label key={key} className="flex items-center gap-2">
@@ -74,7 +80,8 @@ export function ColourPicker({
             }}
           />
           <span className="w-10 text-right tabular-nums text-muted">
-            {Math.round(parts[key])}{key === "Hue" ? "°" : "%"}
+            {Math.round(parts[key])}
+            {key === "Hue" ? "°" : "%"}
           </span>
         </label>
       ))}

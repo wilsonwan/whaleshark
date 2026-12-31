@@ -289,7 +289,11 @@ test("accent uses follow roles, count each element once and update through zero"
 
 test("an imported theme, its copy and automatic selection keep the terminal palette", async () => {
   initAppearance();
-  const { container } = render(<ThemeEditorHost><ColourThemes /></ThemeEditorHost>);
+  const { container } = render(
+    <ThemeEditorHost>
+      <ColourThemes />
+    </ThemeEditorHost>,
+  );
   const source = JSON.stringify({
     name: "Estuary",
     selection: "#e0cbcb",

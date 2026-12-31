@@ -251,9 +251,11 @@ function ThemeEditor({
     if (existing && !sameValue(saved, start.theme)) {
       edit(undefined);
       change(unique(theme));
-      fail(saved
-        ? "This theme changed elsewhere. Save again to keep a separate copy."
-        : "This theme was deleted elsewhere. Save again to keep a separate copy.");
+      fail(
+        saved
+          ? "This theme changed elsewhere. Save again to keep a separate copy."
+          : "This theme was deleted elsewhere. Save again to keep a separate copy.",
+      );
       return;
     }
     const replaceId = switching ? undefined : existing;
@@ -359,11 +361,18 @@ function ThemeEditor({
         close={() => close()}
         footer={
           <>
-            {error && <p role="alert" className="w-full text-small text-error">{error}</p>}
+            {error && (
+              <p role="alert" className="w-full text-small text-error">
+                {error}
+              </p>
+            )}
             {bad && (
               <p role="alert" className="w-full text-small text-error">
                 Use # and six hexadecimal digits for{" "}
-                {Object.keys(invalid).map((key) => labels[key as ColourRole]).join(", ")}.
+                {Object.keys(invalid)
+                  .map((key) => labels[key as ColourRole])
+                  .join(", ")}
+                .
               </p>
             )}
             {result.changed && (
@@ -372,7 +381,9 @@ function ThemeEditor({
               </p>
             )}
             <Button onClick={() => close()}>Cancel</Button>
-            <Button variant="primary" disabled={bad} onClick={save}>Save theme</Button>
+            <Button variant="primary" disabled={bad} onClick={save}>
+              Save theme
+            </Button>
           </>
         }
       >
@@ -433,12 +444,15 @@ function ThemeEditor({
                 }}
               />
               {shown.every(({ roles }) => !roles.length) && <p>No matching colours</p>}
-              {shown.map(({ title, roles }) => roles.length > 0 && (
-                <div key={title} className="space-y-2">
-                  <h3 className="text-small font-medium text-muted">{title}</h3>
-                  {roles.map(field)}
-                </div>
-              ))}
+              {shown.map(
+                ({ title, roles }) =>
+                  roles.length > 0 && (
+                    <div key={title} className="space-y-2">
+                      <h3 className="text-small font-medium text-muted">{title}</h3>
+                      {roles.map(field)}
+                    </div>
+                  ),
+              )}
             </>
           ) : (
             <>
@@ -457,13 +471,17 @@ function ThemeEditor({
           open
           title="Save changes to this theme?"
           description="Discarding changes restores the latest saved colours."
-          onOpenChange={(open) => { if (!open) ask(undefined); }}
+          onOpenChange={(open) => {
+            if (!open) ask(undefined);
+          }}
           showClose={false}
           footer={
             <>
               <Button onClick={() => ask(undefined)}>Keep editing</Button>
               <Button onClick={() => replace(next)}>Discard</Button>
-              <Button variant="primary" disabled={bad} onClick={save}>Save changes</Button>
+              <Button variant="primary" disabled={bad} onClick={save}>
+                Save changes
+              </Button>
             </>
           }
         />

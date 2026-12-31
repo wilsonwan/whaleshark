@@ -24,12 +24,15 @@ function fit({ left, top, width, height }: Box, collapsed: boolean) {
 function initial() {
   const width = Math.min(416, window.innerWidth - 32);
   const height = Math.min(608, window.innerHeight - 32);
-  return fit({
-    width,
-    height,
-    left: window.innerWidth - width - 16,
-    top: window.innerHeight - height - 16,
-  }, false);
+  return fit(
+    {
+      width,
+      height,
+      left: window.innerWidth - width - 16,
+      top: window.innerHeight - height - 16,
+    },
+    false,
+  );
 }
 
 export function ThemePanel({
@@ -70,9 +73,14 @@ export function ThemePanel({
       const bottom = box.top + box.height;
       const width = clamp(box.width - dx, Math.min(324, right), right);
       const height = clamp(box.height - dy, Math.min(280, bottom), bottom);
-      place(fit(resizing
-        ? { left: right - width, top: bottom - height, width, height }
-        : { ...box, left: box.left + dx, top: box.top + dy }, collapsed));
+      place(
+        fit(
+          resizing
+            ? { left: right - width, top: bottom - height, width, height }
+            : { ...box, left: box.left + dx, top: box.top + dy },
+          collapsed,
+        ),
+      );
     };
     const stop = () => {
       handle.removeEventListener("pointermove", move);

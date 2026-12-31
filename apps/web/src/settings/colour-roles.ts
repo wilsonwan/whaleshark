@@ -32,9 +32,10 @@ function token(name: string, inWindow: boolean): ColourRole | undefined {
 }
 
 function roles(element: Element) {
-  const inWindow = element.parentElement
-    ?.closest(".bg-window,.bg-sheet,.bg-float,.floating-layer,.bg-fill,.bg-user-msg")
-    ?.classList.contains("bg-window") ?? false;
+  const inWindow =
+    element.parentElement
+      ?.closest(".bg-window,.bg-sheet,.bg-float,.floating-layer,.bg-fill,.bg-user-msg")
+      ?.classList.contains("bg-window") ?? false;
   const floating = element.classList.contains("floating-layer");
   let background: ColourRole | undefined = floating ? "surface" : undefined;
   let foreground: ColourRole | undefined = floating ? "text" : undefined;
@@ -56,14 +57,20 @@ function roles(element: Element) {
     else if (property === "border" || parts.length) border = role;
   }
   const style = element.getAttribute("style") ?? "";
-  if (/(?:^|;)\s*(?:background(?:-color)?|color|fill|stroke)\s*:\s*(?!\s|var\(|currentColor|inherit|transparent)/i.test(style))
+  if (
+    /(?:^|;)\s*(?:background(?:-color)?|color|fill|stroke)\s*:\s*(?!\s|var\(|currentColor|inherit|transparent)/i.test(
+      style,
+    )
+  )
     fixed = true;
   for (const [, field, variable] of style.matchAll(
     /(?:^|;)\s*(background(?:-color)?|color|border-color|fill|stroke)\s*:\s*var\(--([\w-]+)\)/g,
   )) {
     const name = variable!
-      .replace(/^bg-window-hover$/, "window").replace(/^bg-|^text-/, "")
-      .replace(/^border-(subtle|strong)$/, "line").replace(/^user-msg-bg$/, "user-msg");
+      .replace(/^bg-window-hover$/, "window")
+      .replace(/^bg-|^text-/, "")
+      .replace(/^border-(subtle|strong)$/, "line")
+      .replace(/^user-msg-bg$/, "user-msg");
     const role = variable === "bg-window-chosen" ? "selection" : token(name, inWindow);
     if (field!.startsWith("background")) background = role;
     else if (field === "border-color") border = role;
@@ -102,8 +109,12 @@ export function inspectColour(element: Element, x?: number, y?: number): ColourR
 }
 
 function paintsText(node: Element) {
-  return node.matches("svg,input,textarea") ||
-    [...node.childNodes].some((child) => child.nodeType === Node.TEXT_NODE && child.textContent?.trim());
+  return (
+    node.matches("svg,input,textarea") ||
+    [...node.childNodes].some(
+      (child) => child.nodeType === Node.TEXT_NODE && child.textContent?.trim(),
+    )
+  );
 }
 
 function uses(element: Element, wanted: ColourRole) {
@@ -146,7 +157,10 @@ export function visibleUses(role: ColourRole) {
         right = left;
         break;
       }
-      if (parent === node || !/(hidden|clip|scroll|auto)/.test(style.overflow + style.overflowY + style.overflowX))
+      if (
+        parent === node ||
+        !/(hidden|clip|scroll|auto)/.test(style.overflow + style.overflowY + style.overflowX)
+      )
         continue;
       const clip = parent.getBoundingClientRect();
       left = Math.max(left, clip.left);
