@@ -315,6 +315,7 @@ export const worktreeSetupStopped =
 export const worktreeSetupSchema = z.object({
   attempt: entityIdSchema,
   command: folderCommandSchema,
+  waitForSetup: z.boolean().optional(),
   state: setupState,
   /** Server times in milliseconds since the epoch. */
   started: safeCount(),

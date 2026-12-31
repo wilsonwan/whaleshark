@@ -408,6 +408,7 @@ internal class MachineProjects(private val machine: MachineSessions) {
                 expected,
                 COMMAND_PAGES in features,
                 WORKTREE_SETUP in features,
+                WORKTREE_SETUP_WAIT in features,
             )
         send(id, change, failed, done)
     }

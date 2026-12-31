@@ -383,7 +383,10 @@ test.each([true, false])(
     const command = { name: "Preview", line: "make preview", page: "http://localhost:3000/" };
     const commands = [{ ...command, setup: true }];
     const expectedCommands = [{ ...command, setup: false }];
-    const save = source.setProjectChoices("p", { commands, expectedCommands });
+    const save = source.setProjectChoices("p", {
+      commands: commands.map((row) => ({ ...row, waitForSetup: true })),
+      expectedCommands: expectedCommands.map((row) => ({ ...row, waitForSetup: false })),
+    });
     expect(fake.requests[0]?.params).toStrictEqual({
       project: "p",
       commands: supported ? commands : [command],

@@ -1085,7 +1085,8 @@ A worktree does not hold files that Git ignores, such as installed packages. In 
 ### Run a command in each new worktree
 
 In the folder’s settings on the desktop or phone, open **Commands**. Add or edit a command,
-read the whole line and turn on **Run when creating a worktree**. Choose **Save**. The command
+read the whole line and turn on **Run when creating a worktree**. Choose when the agent
+should start and select **Save**. The command
 now has a **Setup** mark. Only one command per folder can have it. If you choose another,
 the editor names the command it will replace before you save.
 
@@ -1095,8 +1096,16 @@ larger repository, the command runs in that same part of the new worktree. It ru
 when a schedule starts the session. An agent that creates a worktree needs full access for
 setup to run. A saved page stays closed.
 
-**The agent can start before setup finishes.** Below your first message, **Preparing worktree**
-shows the steps, their times and the latest output. A dash marks a skipped step. Choose
+On desktop and Android, choose how the agent starts for this folder.
+
+- Leave **Wait for setup before starting the agent** off to let the agent work alongside the
+  command. A failure or cancellation leaves the agent running.
+- Turn it on if the agent needs setup to finish first. Your first message and its attachments
+  appear right away. The agent waits until setup succeeds, and later messages stay behind the
+  first one. If setup is skipped, the card explains why and the agent can start.
+
+Below your first message, **Preparing worktree** shows the steps, their times and the latest
+four lines of output. A dash marks a skipped step. Choose
 **Details** for the branch, base, working folder and exact command, or **Open terminal** for
 more output. You can keep writing or close the app. When setup succeeds and the agent has
 started, the card goes away. The terminal stays in the session until its place is needed: when
@@ -1105,18 +1114,22 @@ nobody has open is closed. The card then says that the setup output is no longer
 Cleaning up worktrees can offer one whose setup has finished, but not while a program that setup
 started still runs there.
 
-If setup fails, the worktree and your first message stay in place. Open **Details** to see what
-happened. On the desktop, choose **Edit commands** to correct the line. Changing the line
-turns the switch off, so read it and turn the switch back on before saving. **Retry** runs the
-currently approved command in the same worktree. If the terminal was lost, check what finished
-before retrying.
+Choose **Cancel** on desktop or **Cancel setup** on Android to stop the setup terminal and
+the processes it manages. A service that detached itself may still be running. Check for it
+before retrying so you don’t start a second copy.
 
-On the desktop, **Cancel** stops setup. A service the command deliberately moved to the
-background may still be running. Check for it before choosing **Retry** so you don’t start a
-second copy. Neither action restarts the agent.
+After failure or cancellation, the worktree, branch and first message stay in place. On either
+device, open **Details** for up to 16 lines of finished output. If the terminal was lost, check
+what finished before trying again. Choose **Edit commands** to correct the line. Changing it
+turns off both switches. Read the whole line, approve it again, choose whether future worktrees
+should wait and save.
 
-To stop automatic setup for future worktrees, edit the marked command, turn the switch off
-and save. You can still run the command yourself from the terminal menu.
+**Retry** runs the currently approved command in the same worktree. The original waiting choice
+still applies here. When setup succeeds, a waiting agent gets the first message once. An agent
+that already started keeps going. Stopping the turn prevents setup from starting that turn later.
+
+To stop automatic setup for future worktrees, edit the marked command, turn off
+**Run when creating a worktree** and save. You can still run the command yourself from the terminal menu.
 
 ## Keep order
 

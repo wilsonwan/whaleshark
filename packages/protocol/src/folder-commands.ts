@@ -46,12 +46,19 @@ export function readCommandPage(text: string): string | undefined {
   return commandPageSchema.safeParse(page).data;
 }
 
-const saved = folderCommandSchema.extend({ setup: z.boolean().optional() });
-
-export const savedCommandSchema = saved.extend({
-  /** The address of its page, absent when it has none. One that cannot be read is left out. */
-  page: commandPageSchema.optional().catch(undefined),
+const saved = folderCommandSchema.extend({
+  setup: z.boolean().optional(),
+  waitForSetup: z.boolean().optional(),
 });
+const validWait = ({ setup, waitForSetup }: z.output<typeof saved>) =>
+  !waitForSetup || setup === true;
+
+export const savedCommandSchema = saved
+  .extend({
+    /** The address of its page, absent when it has none. One that cannot be read is left out. */
+    page: commandPageSchema.optional().catch(undefined),
+  })
+  .refine(validWait);
 export type SavedCommand = z.output<typeof savedCommandSchema>;
 
 const commandList = <T extends z.ZodType<FolderCommand & { setup?: boolean }>>(command: T) =>
@@ -71,9 +78,11 @@ export const savedCommandsSchema = commandList(savedCommandSchema);
 
 /** A command as `projects.setChoices` takes it. */
 export const commandChoicesSchema = commandList(
-  saved.extend({
-    /** Null for no page. Left out by a client that does not know this field. */
-    page: commandPageSchema.nullable().optional(),
-  }),
+  saved
+    .extend({
+      /** Null for no page. Left out by a client that does not know this field. */
+      page: commandPageSchema.nullable().optional(),
+    })
+    .refine(validWait),
 );
 export type CommandChoice = z.output<typeof commandChoicesSchema>[number];

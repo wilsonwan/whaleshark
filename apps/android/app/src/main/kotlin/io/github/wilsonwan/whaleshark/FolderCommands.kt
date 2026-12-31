@@ -11,11 +11,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.COMMAND_PAGES
 import io.github.wilsonwan.whaleshark.protocol.FolderCommand
 import io.github.wilsonwan.whaleshark.protocol.MAX_COMMAND_PAGE_LENGTH
 import io.github.wilsonwan.whaleshark.protocol.MAX_FOLDER_COMMANDS
 import io.github.wilsonwan.whaleshark.protocol.WORKTREE_SETUP
+import io.github.wilsonwan.whaleshark.protocol.WORKTREE_SETUP_WAIT
 import io.github.wilsonwan.whaleshark.protocol.readCommandPage
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
@@ -26,11 +28,19 @@ internal class CommandEdit(val original: FolderCommand?) {
         private set
 
     var setup by mutableStateOf(original?.setup == true)
+        private set
+
+    var waitForSetup by mutableStateOf(original?.waitForSetup == true)
+
+    fun approve(automatic: Boolean) {
+        setup = automatic
+        if (!automatic) waitForSetup = false
+    }
 
     fun changeLine(text: String) {
         if (text != line && text.length <= 1024 && text.none(Char::isISOControl)) {
             line = text
-            setup = false
+            approve(false)
         }
     }
 
@@ -58,7 +68,7 @@ internal class CommandEdit(val original: FolderCommand?) {
                     read
                 }
             }
-        return FolderCommand(name.trim(), line, address, setup)
+        return FolderCommand(name.trim(), line, address, setup, waitForSetup)
     }
 }
 
@@ -66,16 +76,32 @@ private const val NOT_A_PAGE = "The page takes a port or an address on this sess
 
 @Composable
 internal fun FolderCommands(one: StartPlace, several: Boolean) {
-    val commands = one.project.data.commands.orEmpty()
-    val setupSupported = WORKTREE_SETUP in one.connection.features
-    val enabled = !one.projects.busy(one.project.id)
-    val edits = one.projects.commandEdits
-    val id = one.project.id
+    FolderCommands(
+        one.sessions,
+        one.connection,
+        one.project.id,
+        one.project.data.commands.orEmpty(),
+        several,
+    )
+}
+
+@Composable
+internal fun FolderCommands(
+    sessions: MachineSessions,
+    connection: Connected,
+    id: String,
+    commands: List<FolderCommand>,
+    several: Boolean = false,
+    onSaved: () -> Unit = {},
+) {
+    val setupSupported = WORKTREE_SETUP in connection.features
+    val enabled = !sessions.projects.busy(id)
+    val edits = sessions.projects.commandEdits
     fun close() {
         edits.remove(id)
     }
     Column {
-        Group("Commands", if (several) one.sessions.name else null)
+        Group("Commands", if (several) sessions.name else null)
         commands.forEachIndexed { index, command ->
             NavRow(
                 command.name.marked(),
@@ -95,8 +121,11 @@ internal fun FolderCommands(one: StartPlace, several: Boolean) {
     edits[id]?.let { edit ->
         fun save(next: List<FolderCommand>) {
             edit.failure = null
-            one.projects.setCommands(id, next, commands, { edit.failure = it }) {
-                if (edits[id] === edit) close()
+            sessions.projects.setCommands(id, next, commands, { edit.failure = it }) {
+                if (edits[id] === edit) {
+                    close()
+                    onSaved()
+                }
             }
         }
         val index = if (edit.original == null) commands.size else commands.indexOf(edit.original)
@@ -128,7 +157,7 @@ internal fun FolderCommands(one: StartPlace, several: Boolean) {
                     enabled = enabled,
                     singleLine = true,
                 )
-                if (COMMAND_PAGES in one.connection.features)
+                if (COMMAND_PAGES in connection.features)
                     OutlinedTextField(
                         edit.page,
                         {
@@ -153,7 +182,12 @@ internal fun FolderCommands(one: StartPlace, several: Boolean) {
                         singleLine = true,
                     )
                 if (setupSupported)
-                    SetupSwitch(edit, others.firstOrNull { it.setup }, enabled && !stale)
+                    SetupSwitch(
+                        edit,
+                        others.firstOrNull { it.setup },
+                        enabled && !stale,
+                        WORKTREE_SETUP_WAIT in connection.features,
+                    )
                 if (stale) MessageLine("This command changed or was removed.")
                 else edit.failure?.let { MessageLine(it) }
                 Row {
@@ -170,7 +204,9 @@ internal fun FolderCommands(one: StartPlace, several: Boolean) {
                             edit.command()?.let { command ->
                                 val next =
                                     if (setupSupported && command.setup)
-                                        others.map { it.copy(setup = false) }
+                                        others.map {
+                                            it.copy(setup = false, waitForSetup = false)
+                                        }
                                     else others
                                 save(next.toMutableList().apply { add(index, command) })
                             }
@@ -193,7 +229,12 @@ internal fun FolderCommands(one: StartPlace, several: Boolean) {
 }
 
 @Composable
-private fun SetupSwitch(edit: CommandEdit, previous: FolderCommand?, enabled: Boolean) {
+private fun SetupSwitch(
+    edit: CommandEdit,
+    previous: FolderCommand?,
+    enabled: Boolean,
+    waitSupported: Boolean,
+) {
     if (edit.line.isNotEmpty())
         Text(
             edit.line.marked(),
@@ -205,14 +246,26 @@ private fun SetupSwitch(edit: CommandEdit, previous: FolderCommand?, enabled: Bo
         "Run when creating a worktree",
         "command-setup",
         edit.setup,
-        "Runs automatically on this computer in each new worktree, alongside the agent.",
+        if (waitSupported) "Runs automatically on this computer in each new worktree."
+        else "Runs automatically on this computer in each new worktree, alongside the agent.",
         enabled = enabled && edit.line.isNotBlank(),
         side = 0.dp,
-    ) {
-        edit.setup = it
-    }
+        change = edit::approve,
+    )
+    if (waitSupported)
+        SwitchRow(
+            "Wait for setup before starting the agent",
+            "command-wait",
+            edit.waitForSetup,
+            if (edit.waitForSetup) "The agent waits until the command succeeds."
+            else "The agent starts alongside the automatic command.",
+            enabled = enabled && edit.setup,
+            side = 0.dp,
+        ) {
+            edit.waitForSetup = it
+        }
     if (edit.setup && previous != null)
         Caption("Saving will stop ${previous.name.marked()} from running automatically.")
     if (!edit.setup && edit.original?.setup == true && edit.line != edit.original.line)
-        Caption("Turn this on again to approve the changed command.")
+        Caption("Turn on automatic setup again to approve the changed command.")
 }

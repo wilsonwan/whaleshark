@@ -675,7 +675,7 @@ test("setup keeps its exact approval across an old editor and a reload", () => {
   const other = { name: "Dev", line: "make dev" };
   const page = "http://localhost:5173/";
   const saved = () => projects.get(project)?.choices?.commands;
-  const approved = { ...install, page, setup: true };
+  const approved = { ...install, page, setup: true, waitForSetup: true };
   projects.setChoices({ project, commands: [approved, other] });
   projects.setChoices({ project, commands: [other, install], expectedCommands: [install, other] });
   expect(saved()).toEqual([other, approved]);
@@ -688,6 +688,17 @@ test("setup keeps its exact approval across an old editor and a reload", () => {
       }),
     ),
   ).toMatchObject({ code: "conflict" });
+  const concurrent = { ...approved, waitForSetup: false };
+  projects.setChoices({ project, commands: [other, { ...install, setup: true }] });
+  expect(saved()).toEqual([other, approved]);
+  expect(
+    refusal(() =>
+      projects.setChoices({ project, commands: [], expectedCommands: [other, concurrent] }),
+    ),
+  ).toMatchObject({ code: "conflict" });
+  projects.setChoices({ project, commands: [concurrent], expectedCommands: [other, approved] });
+  expect(saved()).toEqual([{ ...install, page, setup: true }]);
+  projects.setChoices({ project, commands: [approved] });
   const changed = { ...install, line: "make all" };
   projects.setChoices({ project, commands: [changed, other] });
   expect(saved()).toEqual([{ ...changed, page }, other]);
@@ -696,7 +707,7 @@ test("setup keeps its exact approval across an old editor and a reload", () => {
   projects.setChoices({ project, commands: [renamed, other] });
   expect(saved()).toEqual([{ ...renamed, page }, other]);
   projects.setChoices({ project, commands: [approved, other] });
-  const transferred = { ...other, setup: true };
+  const transferred = { ...other, setup: true, waitForSetup: true };
   projects.setChoices({ project, commands: [install, transferred] });
   expect(saved()).toEqual([{ ...install, page }, transferred]);
   const loaded = new Projects({

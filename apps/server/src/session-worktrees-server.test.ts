@@ -199,6 +199,81 @@ describe("automatic setup in a new worktree", () => {
   const approve = (client: ProtocolClient, project: string, line: string) =>
     client.client.call("projects.setChoices", { project, commands: [command(line)] });
 
+  test.each(["failed", "cancelled"])(
+    "a %s setup holds the original message across reconnect until a corrected retry succeeds",
+    async (outcome) => {
+      repository();
+      await serve();
+      const client = await connect();
+      const project = await addProject(await terminalClient(), folder);
+      const first = { ...command("read answer; exit 3"), waitForSetup: true };
+      await client.client.call("projects.setChoices", { project, commands: [first] });
+      const {
+        session: { id: session },
+      } = await startInWorktree(client, project);
+      const tree = await client.client.call("sessions.worktree", { session });
+      const { attachment } = await client.client.upload({
+        name: "plan.txt",
+        bytes: Buffer.from("plan"),
+      });
+      await client.client.call("sessions.send", {
+        session,
+        text: "attachments",
+        attachments: [attachment.id],
+      });
+      const action = { session, attempt: (await setup(client, session)).attempt };
+      const terminal = await vi.waitFor(async () => {
+        const running = await setup(client, session);
+        expect(running.terminal).toBeDefined();
+        expect(running.steps.at(-1)?.state).toBe("pending");
+        return running.terminal!;
+      }, wait);
+      client.close();
+      const back = await connect();
+      if (outcome === "cancelled") await back.client.call("sessions.cancelWorktreeSetup", action);
+      else await back.client.call("terminals.input", { terminal, data: "go\r" });
+      await vi.waitFor(async () => {
+        const stopped = await setup(back, session);
+        expect(stopped.state).toBe(outcome);
+        if (outcome === "failed") expect(stopped.exitCode).toBe(3);
+        expect(stopped.steps.at(-1)?.state).toBe("pending");
+      }, wait);
+      const items = async () => known(await timeline(back, session));
+      expect(await items()).toMatchObject([
+        { kind: "user", text: "attachments", attachments: [{ id: attachment.id }] },
+      ]);
+      expect(
+        await refusal(back.client.call("sessions.send", { session, text: "later" })),
+      ).toMatchObject({ code: errorCode.sessionBusy });
+      await back.client.call("projects.setChoices", {
+        project,
+        commands: [{ ...first, setup: false, waitForSetup: false }],
+      });
+      expect(await refusal(back.client.call("sessions.retryWorktreeSetup", action))).toMatchObject({
+        code: errorCode.notAllowed,
+      });
+      await approve(back, project, "echo ready");
+      const retry = (await back.client.call("sessions.retryWorktreeSetup", action)).setup!;
+      expect(retry.attempt).not.toBe(action.attempt);
+      expect(retry.waitForSetup).toBe(true);
+      for (const method of ["sessions.retryWorktreeSetup", "sessions.cancelWorktreeSetup"] as const)
+        expect(await refusal(back.client.call(method, action))).toMatchObject({
+          code: errorCode.conflict,
+        });
+      await vi.waitFor(
+        async () => expect((await entityData(back, "session", session)).state).toBe("done"),
+        wait,
+      );
+      expect(await back.client.call("sessions.worktree", { session })).toEqual(tree);
+      const delivered = await items();
+      expect(delivered.filter((item) => item.kind === "user")).toHaveLength(1);
+      expect(delivered.filter((item) => item.kind === "agent")).toMatchObject([
+        { text: expect.stringContaining("plan.txt 4") },
+      ]);
+      expect((await setup(back, session)).steps.at(-1)?.state).toBe("succeeded");
+    },
+  );
+
   test("starts once in the project subfolder, keeps the first turn and retries there after a restart", async () => {
     repository();
     const env = { ...testGitEnvironment(root), GIT_CONFIG_GLOBAL: join(home, ".gitconfig") };

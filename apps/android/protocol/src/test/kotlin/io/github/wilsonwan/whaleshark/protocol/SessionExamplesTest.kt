@@ -400,6 +400,8 @@ class SessionExamplesTest {
                                         .firstNotNullOf(fields::get)
                                 value is PullReading && it.name == "supportsWatch" ->
                                     JsonPrimitive("watch" in fields)
+                                value is WorktreeSetup && it.name == "waitForSetup" ->
+                                    fields[it.name] ?: JsonPrimitive(false)
                                 value is FullWatch && it.name == "summary" -> fields
                                 field is ToolOutput ||
                                     field is ForgeTask ||
@@ -1035,6 +1037,8 @@ class SessionExamplesTest {
                 restorePage(session(), p.str("page"), p.getValue("version").jsonPrimitive.long)
             "sessions.worktree" -> worktreeFolder(session())
             "sessions.worktreeSetup" -> worktreeSetup(session())
+            "sessions.cancelWorktreeSetup" -> cancelWorktreeSetup(session(), p.str("attempt"))
+            "sessions.retryWorktreeSetup" -> retryWorktreeSetup(session(), p.str("attempt"))
             "sessions.cli" -> listCli()
             "sessions.continueCli" -> continueCli(p.str("id"))
             "sessions.start" ->
@@ -1447,6 +1451,8 @@ class SessionExamplesTest {
                 "files.locate",
                 "sessions.worktree",
                 "sessions.worktreeSetup",
+                "sessions.cancelWorktreeSetup",
+                "sessions.retryWorktreeSetup",
                 "images.read",
                 "media.read",
                 "ports.list",
@@ -2190,6 +2196,8 @@ class SessionExamplesTest {
                 "agents.setupProviders",
                 "sessions.commands",
                 "sessions.worktreeSetup",
+                "sessions.cancelWorktreeSetup",
+                "sessions.retryWorktreeSetup",
                 "skills.list",
                 "skills.read",
                 "files.list",

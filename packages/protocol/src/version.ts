@@ -111,6 +111,7 @@ import { speechRecommendationFeature } from "./speech-recommendation.ts";
  */
 export const protocolMajor = 1;
 export const worktreeSetupFeature = "worktree-setup";
+export const worktreeSetupWaitFeature = "worktree-setup-wait";
 export const agentUpdatesFeature = "agent-updates";
 export const acpDetailsFeature = "acp-details";
 export const customAcpFeature = "custom-acp";
@@ -308,6 +309,7 @@ export const supportedFeatures: readonly string[] = [
   folderCommandsFeature,
   commandPagesFeature,
   worktreeSetupFeature,
+  worktreeSetupWaitFeature,
   folderPinsFeature,
   folderOrderFeature,
   folderArchiveFeature,
@@ -513,6 +515,7 @@ export const androidAppName = "whaleshark-android";
  * `skill-text`: it offers local skill instructions as editable text with `skills.read`.
  * `folder-commands`: saves commands with `projects.setChoices` and runs one with `terminals.create`.
  * `command-pages`: a saved command has the address of its page in `page`.
+ * `worktree-setup-wait`: the first agent turn can wait for approved setup to succeed.
  * `worktree-setup`: a folder can run one approved command in a new worktree and track its attempts.
  * `project-choices`: a project keeps the agent, model and permission mode of its new sessions and its
  * icon, with `projects.setChoices` and `projects.icons`.
@@ -735,6 +738,7 @@ export const serverFeatures: readonly string[] = [
   folderCommandsFeature,
   commandPagesFeature,
   worktreeSetupFeature,
+  worktreeSetupWaitFeature,
   folderPinsFeature,
   folderOrderFeature,
   folderArchiveFeature,
