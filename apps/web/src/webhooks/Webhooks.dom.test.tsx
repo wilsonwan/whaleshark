@@ -466,6 +466,12 @@ test("grouping validates the window, preserves the prompt, previews on demand an
   field("JSON body", "{");
   await user.click(button("Preview"));
   expect(screen.getByText(/not valid JSON/)).toBeTruthy();
+  field("JSON body", '{"issue":{"id":{"number":42}}}');
+  await user.click(button("Preview"));
+  expect(await screen.findByText(/Would start immediately/)).toBeTruthy();
+  field("JSON body", '{"issue":{"id":false}}');
+  await user.click(button("Preview"));
+  expect((await screen.findByText(/Would wait/)).textContent).toContain("false");
   field("JSON body", '{"issue":{"id":"<script>42</script>"}}');
   await user.click(button("Preview"));
   expect(await screen.findByText(/Would wait/)).toBeTruthy();

@@ -76,13 +76,13 @@ internal fun WebhookInspection(
 private fun problem(event: String?, body: String): String? {
     if (event != null && !event.within(256)) return "Use an event of up to 256 characters."
     if (body.encodeToByteArray().size > Webhooks.MAX_BODY_BYTES) return "Use a body up to 256 KiB."
-    return try {
-        require(jsonTextProblem(body) == null)
-        Json.parseToJsonElement(body)
-        null
-    } catch (_: IllegalArgumentException) {
-        "The body is not valid JSON."
-    }
+    val parsed =
+        try {
+            if (jsonTextProblem(body) == null) Json.parseToJsonElement(body) else null
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    return if (parsed == null) "The body is not valid JSON." else null
 }
 
 @Composable

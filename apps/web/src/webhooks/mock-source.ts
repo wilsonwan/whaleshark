@@ -7,7 +7,6 @@ import {
   webhookPort,
   webhookValue,
   webhookMismatch,
-  webhookContainer,
   type Webhook,
   type WebhookDelivery,
   type WebhookStatus,
@@ -194,14 +193,16 @@ export function mockWebhooks(
       const row = get(id);
       const value: unknown = JSON.parse(body);
       const reason = webhookMismatch(row.filter, event, value);
-      const key = row.coalesce && webhookValue(value, row.coalesce.path);
+      const key = !reason && row.coalesce ? webhookValue(value, row.coalesce.path) : undefined;
       const group =
-        reason || key == null || webhookContainer(key) || !String(key).trim() ? null : String(key);
+        typeof key === "string" || typeof key === "number" || typeof key === "boolean"
+          ? String(key)
+          : null;
       const mark = newKey();
       return {
         matches: !reason,
         reason,
-        group,
+        group: group?.trim() ? group : null,
         prompt: reason
           ? null
           : [
