@@ -279,7 +279,8 @@ test.runIf(process.platform === "linux")(
     await input(client, terminal.id, "python3 -m webbrowser http://localhost:4321\r");
     await client.waitForEvent("terminals.openPage", (data) => data.transfer === 2);
     await client.client.call("terminals.detach", { transfer: 2 });
-    await input(client, terminal.id, "xdg-open '" + url + "'\r");
+    // Some shells disable bracketed paste after Enter, leaving escape bytes before the output.
+    await input(client, terminal.id, "echo; xdg-open '" + url + "'\r");
     await client.waitForEvent("terminals.openPage", (data) => data.url === url);
     await client.waitForText(1, "\r\n" + url + "\r\n");
     await older.waitForText(1, "\r\n" + url + "\r\n");
