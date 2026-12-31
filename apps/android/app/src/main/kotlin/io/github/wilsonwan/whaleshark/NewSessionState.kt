@@ -154,11 +154,15 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
     fun nameComputer(value: Boolean) {
         stopWaiting()
         named = value
+        machine.drafts.origin(key)?.let {
+            machine.drafts.belongsTo(key, it.copy(namedComputer = value))
+        }
         retryAt = null
         fetchFailed = false
     }
 
-    fun mayShare(sent: StartChoices) = sent.canShare() && (proposal == null || proposedFrom == null)
+    fun mayShare(sent: StartChoices) =
+        conversation == null && sent.canShare() && (proposal == null || proposedFrom == null)
 
     private var selection: Job? = null
     var choosing by mutableStateOf<String?>(null)
@@ -237,6 +241,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         machine.drafts.settle(key)
         if (origin == null) return
         projectId = origin.project
+        named = origin.namedComputer
         if (origin.from != null) {
             val data = snapshot.project(origin.project) ?: return
             proposal = epoch to Project(origin.project, data.copy(archived = false))
@@ -247,7 +252,10 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
     private fun noteOrigin() {
         val project = projectId ?: return
         if (machine.drafts.restored(key)) return
-        machine.drafts.belongsTo(key, Origin(project, proposedFrom.takeIf { proposal != null }))
+        machine.drafts.belongsTo(
+            key,
+            Origin(project, proposedFrom.takeIf { proposal != null }, named),
+        )
     }
 
     private fun matches(snapshot: DirectorySnapshot): Boolean {
@@ -418,7 +426,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         worktree.propose(null)
         machine.drafts.settle(key)
         val project = projectId ?: machine.drafts.origin(key)?.project
-        if (project != null) machine.drafts.belongsTo(key, Origin(project))
+        if (project != null) machine.drafts.belongsTo(key, Origin(project, namedComputer = named))
         draft = next
     }
 

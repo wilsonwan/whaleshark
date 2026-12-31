@@ -9,6 +9,7 @@ import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.protocol.ComputerLinks
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import io.github.wilsonwan.whaleshark.sessions.Turn
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -21,13 +22,14 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 class StartComposerTest : ComputersFixture() {
-    private suspend fun TestScope.sharedFolder(): Map<String, FakeMachine> {
+    private suspend fun TestScope.sharedFolder(voice: Boolean = false): Map<String, FakeMachine> {
         val fakes =
             computers(
                 "office" to (SharingExample.office + FakeMachine.session("s")),
                 "studio" to SharingExample.studio,
             ) {
                 features += ComputerLinks.FEATURE
+                if (voice) features += "dictation"
                 answers("computerLinks.subscribe") { SharingExample.links }
                 answers(SharingExample.CHOOSE) { SharingExample.chosen }
             }
@@ -36,7 +38,7 @@ class StartComposerTest : ComputersFixture() {
             app.hub.linked.picture.value.states.size == 2
         }
         press("new-session")
-        tag("message").performTextReplacement("On either copy")
+        if (!voice) tag("message").performTextReplacement("On either copy")
         tag("choose-connection").assertContentDescriptionEquals("Connection: Automatic")
         return fakes
     }
@@ -1178,9 +1180,7 @@ class StartComposerTest : ComputersFixture() {
         tag("new-session").assertIsNotFocused()
     }
 
-    @Test
-    fun theEmptyFormStartsAVoiceConversationThatOpensItsSession() = runTest {
-        val (fake, sessions, microphone) = listen()
+    private suspend fun TestScope.sayFirstMessage(fake: FakeMachine, microphone: TestMicrophone) {
         tag("start").assertDoesNotExist()
         assertTrue(microphone.samples(ShortArray(16 * 400)))
         assertTrue(microphone.samples(ShortArray(16 * 400) { if (it % 2 == 0) 4000 else -4000 }))
@@ -1191,6 +1191,41 @@ class StartComposerTest : ComputersFixture() {
         fake.ended()
         flush()
         flush()
+    }
+
+    @Test
+    fun aVoiceConversationStaysOnItsComputerEvenWhenAutomaticWouldSendItElsewhere() = runTest {
+        val fakes = sharedFolder(voice = true)
+        val office = fakes.getValue("office")
+        val sessions = shell.machines.value!!.single { it.entry.id == "office" }.sessions!!
+        val microphone = TestMicrophone()
+        val speaker = SilentSpeaker()
+        sessions.microphone = microphone
+        sessions.speaker = { speaker }
+        press("talk")
+        tag("conversation-phase").assertTextEquals("Listening")
+        sayFirstMessage(office, microphone)
+        assertTrue(fakes.values.all { it.params(SharingExample.CHOOSE).isEmpty() })
+        assertTrue(fakes.getValue("studio").params("sessions.start").isEmpty())
+        assertEquals(1, office.params("sessions.start").size)
+        loaded("conversation-phase")
+        tag("conversation-phase").assertTextEquals("The agent is working")
+        val composer = checkNotNull(sessions.composer)
+        assertNotNull(composer.conversation)
+        office.play(composer.id, Turn.REPLY)
+        settle()
+        assertEquals(listOf("Hello world"), speaker.said)
+        kotlinx.coroutines.delay(1_000)
+        settle()
+        tag("conversation-phase").assertTextEquals("Listening")
+        assertEquals(2, microphone.starts)
+        press("conversation-end")
+    }
+
+    @Test
+    fun theEmptyFormStartsAVoiceConversationThatOpensItsSession() = runTest {
+        val (fake, sessions, microphone) = listen()
+        sayFirstMessage(fake, microphone)
         loaded("conversation-phase")
         tag("conversation-phase").assertTextEquals("The agent is working")
         assertEquals(1, fake.params("sessions.start").size)

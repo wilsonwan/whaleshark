@@ -15,7 +15,11 @@ import kotlinx.serialization.json.*
 /**
  * The project of a draft's session, or the one a new session starts in, and the item it is from.
  */
-internal data class Origin(val project: String, val from: StartedFrom? = null)
+internal data class Origin(
+    val project: String,
+    val from: StartedFrom? = null,
+    val namedComputer: Boolean = false,
+)
 
 /**
  * [since] is when the server had the file, in milliseconds since the epoch. The file of a message
@@ -256,6 +260,7 @@ internal class DraftFiles(folder: () -> File) {
         if (draft.unchangedEdit) put("unchangedEdit", true)
         draft.origin?.let { origin ->
             put("project", origin.project)
+            if (origin.namedComputer) put("namedComputer", true)
             origin.from?.let {
                 put("pull", it.pull)
                 put("number", it.number)
@@ -300,7 +305,13 @@ internal class DraftFiles(folder: () -> File) {
             SavedDraft(
                 DraftKey(row.needed("machine"), row.text("session")),
                 row.needed("text"),
-                row["project"]?.let { Origin(it.jsonPrimitive.content, from) },
+                row["project"]?.let {
+                    Origin(
+                        it.jsonPrimitive.content,
+                        from,
+                        namedComputer = row["namedComputer"]?.jsonPrimitive?.booleanOrNull == true,
+                    )
+                },
                 files(row),
                 row.needed("hidden").toBooleanStrict(),
                 row["edits"]?.jsonPrimitive?.contentOrNull,

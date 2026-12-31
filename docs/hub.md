@@ -264,12 +264,13 @@ On the phone and in the desktop app, a new session begins with **Automatic** whe
 the folder shares its work. The app asks that computer to choose among connected computers with
 an active copy of the folder. The conversation opens on the one it chooses. Tap **Automatic** and
 pick a name to decide for yourself, including the computer you started on. You can switch back
-to **Automatic** in the same list.
+to **Automatic** in the same list. On Android, a saved draft remembers the computer you picked
+even after the app restarts.
 
-On the phone, sessions without a folder, messages with files, work on an issue or pull request
-and sessions using ultracode stay on the original computer. A new worktree can run elsewhere
-only when it starts from a remote branch. If fetching that branch fails, **Start without fetching**
-retries on the computer already chosen while the request stays the same.
+On the phone, voice conversations, sessions without a folder, messages with files, work on an
+issue or pull request and sessions using ultracode stay on the original computer. A new worktree
+can run elsewhere only when it starts from a remote branch. If fetching that branch fails,
+**Start without fetching** retries on the computer already chosen while the request stays the same.
 
 - **A computer is left out** when it cannot be reached, does not have the folder, or the agent is not
   signed in there or is at its limit.
