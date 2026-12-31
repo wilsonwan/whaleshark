@@ -46,6 +46,7 @@ export function PictureButton({
     <span
       {...actions.events}
       ref={place}
+      data-reading-length={picture.kind === "reply" ? label.length : undefined}
       className={cx(
         classes.place,
         picture.kind === "reply" && "w-fit",

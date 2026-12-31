@@ -1,12 +1,48 @@
-import { render } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import { Markdown, ProjectLinkContext, projectLink } from "../markdown";
 import { ProjectLink, ProjectLinks } from "../missions";
+import { ok } from "../sessions";
+import { setup } from "../test/files";
+import { openSession } from "../test/git";
 import { projectsSource } from "../test/missions";
+import { agentItem } from "../test/timeline";
 import { selectedStart, wordRange } from "./positions";
 import { spokenUnits } from "./speech";
 
 const project = "Qa2Ws3Ed4Rf5Tg6Yh7Uj8_";
+
+test.each([
+  ["[the retry code](src/pay/retry.ts#L3)", /the retry code\s*:3/],
+  ["[retry](src/pay/retry.ts) and [other](src/old/retry.ts)", /other.*src\/old/],
+  ["![At dusk](<out/a b.png>)", /Open picture, At dusk/],
+])("words after %s stay aligned when the answer shows its buttons", async (inline, name) => {
+  const { source } = setup({
+    "src/pay/retry.ts": { text: "new" },
+    "src/old/retry.ts": { text: "old" },
+  });
+  vi.spyOn(source, "readPicture").mockResolvedValue(ok("data:image/png;base64,AAAA"));
+  const text = `Look at ${inline}, **so** payments work again today.`;
+  await openSession("s1");
+  await act(async () => source.write("s1", agentItem(1, text)));
+  const button = await screen.findByRole("button", { name });
+  const article = button.closest("article")!;
+  const leaf = button.closest("[data-leaf]")!;
+  const units = spokenUnits(text, true);
+  const unit = units[0]!;
+  const offset = unit.text.indexOf("so payments");
+  const words = unit.words!.filter((word) => word.start >= offset);
+  expect(words.map((word) => wordRange(leaf, word)?.toString())).toEqual([
+    "so",
+    "payments",
+    "work",
+    "again",
+    "today",
+  ]);
+  const selection = document.createRange();
+  selection.selectNodeContents(leaf.querySelector("strong")!);
+  expect(selectedStart(article, units, selection)).toEqual({ unit: 0, offset });
+});
 
 test.each(["$E=mc^2$", projectLink(project)])(
   "highlighting and selecting repeated words after %s use the displayed occurrences",
