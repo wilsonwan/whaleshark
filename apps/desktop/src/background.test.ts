@@ -90,7 +90,7 @@ function native() {
   return { ...base, background, check, restore, ordinaryClose };
 }
 
-test("Linux confirms a registered host and the item belonging to this process", async () => {
+test("Linux requires a registered tray host", async () => {
   const query = vi.fn<() => Promise<string>>();
   const check = linuxTrayProbe(query);
   const signal = new AbortController().signal;
@@ -100,14 +100,21 @@ test("Linux confirms a registered host and the item belonging to this process", 
   }
   query.mockResolvedValueOnce("b true\n");
   expect(await check(false, signal)).toBe(true);
-  query.mockResolvedValueOnce(
-    'b true\nas 2 ":1.12/StatusNotifierItem" ":1.55/StatusNotifierItem"\n',
-  );
-  query.mockResolvedValueOnce(":1.12 0 other\n:1.55 " + process.pid + " app\n");
-  expect(await check(true, signal)).toBe(true);
-  query.mockResolvedValueOnce('b true\nas 1 ":1.12/StatusNotifierItem"\n');
-  expect(await check(true, signal)).toBe(false);
 });
+
+test.each([":1.55", ":1.55/StatusNotifierItem", ":1.55@/StatusNotifierItem"])(
+  "Linux confirms the tray item %s belongs to this process",
+  async (item) => {
+    const query = vi.fn(async () => "");
+    const check = linuxTrayProbe(query);
+    const signal = new AbortController().signal;
+    query.mockResolvedValueOnce(`b true\nas 2 ":1.12/StatusNotifierItem" "${item}"\n`);
+    query.mockResolvedValueOnce(":1.12 0 other\n:1.55 " + process.pid + " app\n");
+    expect(await check(true, signal)).toBe(true);
+    query.mockResolvedValueOnce('b true\nas 2 ":1.12@/StatusNotifierItem" ":1.55@"\n');
+    expect(await check(true, signal)).toBe(false);
+  },
+);
 
 test("Linux starts off, hides only with its icon, and remembers the first notice across runs", async () => {
   const { background, close, window, showIcon, hideIcon, tellWhere, world } = native();

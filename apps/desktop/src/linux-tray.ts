@@ -41,7 +41,7 @@ export function linuxTrayProbe(query = bus) {
       if (!icon) return true;
       if (!items?.startsWith("as ")) return false;
       const services = new Set(
-        Array.from(items.matchAll(/"([\w.:-]+)(?:\/\w*)*"/g), (match) => match[1]),
+        Array.from(items.matchAll(/"([\w.:-]+)(?:@?\/[\w/]*)?"/g), (match) => match[1]),
       );
       if (owner) return services.has(owner);
       if (!services.size) continue;
