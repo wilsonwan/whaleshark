@@ -13,6 +13,7 @@ import { ToolsEndpoint } from "./tools/endpoint.ts";
 import { ConnectionPool, type PoolOptions } from "./connections.ts";
 import { recoverCommitIndexes } from "./git-commit-index.ts";
 import { recoverClones } from "./clone.ts";
+import { programs } from "./program.ts";
 import { AgentRecords, endLeftoverAgents, prepareRecordsFolder } from "./agent-records.ts";
 import { removeEmptyTitleFolders } from "./title-queue.ts";
 import { prepareDataDir, type DataDirSystem, type DataDir } from "./data-dir.ts";
@@ -292,8 +293,10 @@ async function openSession(
     process.exit(exitCode.stopped);
   }
   db.watchDisk({ free: () => freeSpace(realDataDir), log, fail });
-  const recordsFolder = prepareRecordsFolder(realDataDir);
-  await step("leftover_agents", () => endLeftoverAgents({ folder: recordsFolder, log, clock }));
+  const recordsFolder = prepareRecordsFolder(realDataDir, programs);
+  await step("leftover_agents", () =>
+    endLeftoverAgents({ folder: recordsFolder, log, clock, system: programs }),
+  );
   await recoverCommitIndexes(realDataDir, log);
   await step("clones", () =>
     recoverClones(realDataDir).catch((error: unknown) =>
@@ -305,7 +308,7 @@ async function openSession(
       log("Could not check for empty session title folders"),
     ),
   );
-  const processes = new AgentRecords({ folder: recordsFolder, log });
+  const processes = new AgentRecords({ folder: recordsFolder, log, system: programs });
   const tools = await step("tools_endpoint", () =>
     ToolsEndpoint.open({ log, version: serverApp.version }),
   );

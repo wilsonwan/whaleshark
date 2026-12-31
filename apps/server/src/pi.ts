@@ -15,7 +15,7 @@ import {
 } from "./adapter.ts";
 import type { Programs } from "./program.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
-import { killGraceMs, killProcessGroup, startAgentProcess } from "./agent-process.ts";
+import { killGraceMs, startAgentProcess } from "./agent-process.ts";
 import { PiConversation } from "./pi-conversation.ts";
 import {
   checkPi,
@@ -232,7 +232,7 @@ async function startPi(
     conversation.close();
     process.extraPipe?.destroy();
     const timer = clock.setTimeout(() => {
-      if (process.pid !== undefined) killProcessGroup(process.pid);
+      process.force();
     }, killGraceMs);
     await ended;
     clock.clearTimeout(timer);

@@ -1,3 +1,4 @@
+import type { ProgramTree } from "./program-tree.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -11,7 +12,7 @@ import {
   type AgentModel,
 } from "@whaleshark/protocol";
 import type { CheckOptions, ModelSwitch } from "./adapter.ts";
-import { killProcessGroup, startAgentProcess, type AgentProcess } from "./agent-process.ts";
+import { startAgentProcess, type AgentProcess } from "./agent-process.ts";
 import type { TextCleaner } from "./clean-text.ts";
 import type { PiProgram } from "./pi-program.ts";
 import { dialog, fields, PiLines, PiRpc, type Fields } from "./pi-rpc.ts";
@@ -119,10 +120,10 @@ export function piModels(
   return models;
 }
 
-const listings = new Map<string, number | undefined>();
+const listings = new Map<string, ProgramTree | undefined>();
 
 function stopListings() {
-  for (const pid of listings.values()) if (pid !== undefined) killProcessGroup(pid);
+  for (const tree of listings.values()) tree?.force();
   for (const folder of listings.keys()) {
     try {
       rmSync(folder, { recursive: true, force: true });
@@ -179,7 +180,8 @@ async function probe<T>(
       sessionId: "the Pi model listing",
       clock,
       processes: {
-        add: (pid) => listings.set(folder, pid),
+        needsTree: true,
+        add: (_pid, _mark, tree) => listings.set(folder, tree),
         remove: () => listings.set(folder, undefined),
       },
       log: () => {},

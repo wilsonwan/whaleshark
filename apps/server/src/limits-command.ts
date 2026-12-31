@@ -1,23 +1,18 @@
-import { spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
-import { killGraceMs, killProcessGroup } from "./agent-process.ts";
+import { killGraceMs, startTree, type ProgramTree } from "./program-tree.ts";
 import { programs } from "./program.ts";
 import { limitsExchange, type LimitsExchange } from "./limits-exchange.ts";
 
 const maxStdout = 256 * 1024;
 const failed = "Could not read the plan limits.";
 
-async function waitForGroup(pid: number) {
+async function waitForGroup(tree: ProgramTree) {
   const deadline = Date.now() + killGraceMs;
   for (;;) {
-    try {
-      process.kill(-pid, 0);
-    } catch {
-      return;
-    }
+    if (!tree.alive()) return;
     if (Date.now() >= deadline) throw new Error(failed);
     await wait(10);
   }
@@ -39,20 +34,25 @@ export async function limitsCommand(
     signal.throwIfAborted();
     const env = environment(folder);
     const start = system.start(command, args, env);
-    const child = spawn(start.command, start.args, {
-      cwd: folder,
-      detached: true,
-      stdio: [exchange ? "pipe" : "ignore", "pipe", "pipe"],
-      env,
-      ...start.options,
-    });
+    const tree = startTree(
+      system,
+      start,
+      {
+        cwd: folder,
+        detached: true,
+        stdio: [exchange ? "pipe" : "ignore", "pipe", "pipe"],
+        env,
+      },
+      { onExit: "force" },
+    );
+    const { child } = tree;
     const chunks: Buffer[] = [];
     let stdout = 0;
     let stderr = 0;
     const diagnostics: Buffer[] = [];
     let invalid = false;
     const kill = () => {
-      if (child.pid !== undefined) killProcessGroup(child.pid);
+      tree.force();
     };
     const stop = () => {
       invalid = true;
@@ -94,7 +94,7 @@ export async function limitsCommand(
     });
     const code = await new Promise<number | null>((resolve) => child.once("close", resolve));
     signal.removeEventListener("abort", stop);
-    if (child.pid !== undefined) await waitForGroup(child.pid);
+    if (child.pid !== undefined) await waitForGroup(tree);
     if (signal.aborted || invalid || code !== 0) throw new Error(failed);
     const decoder = new TextDecoder("utf-8", { fatal: true });
     if (diagnostics.length) decoder.decode(Buffer.concat(diagnostics));

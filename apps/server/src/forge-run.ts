@@ -1,8 +1,7 @@
 import { errorCode, redactForgeTokens as redact } from "@whaleshark/protocol";
 import { isUtf8 } from "node:buffer";
-import { spawn } from "node:child_process";
 import type { AgentEnvironment, EnvironmentReader } from "./agent-environment.ts";
-import { killProcessGroup } from "./agent-process.ts";
+import { startTree, type ProgramTree } from "./program-tree.ts";
 import { programs, type Programs } from "./program.ts";
 import { compareVersions, formatVersion, parseVersion, type Version } from "./agent-versions.ts";
 import { ForgeSlots } from "./forge-slots.ts";
@@ -567,43 +566,44 @@ function execute(
 ): Promise<Output> {
   return new Promise((resolve, reject) => {
     const failed = () => reject(new MethodError(errorCode.forgeUnavailable, doesNotStart));
-    let start;
+    let tree: ProgramTree;
     try {
-      start = system.start(program.command, args, program.env);
+      const start = system.start(program.command, args, program.env);
+      tree = startTree(
+        system,
+        start,
+        {
+          cwd: "/",
+          env: program.env,
+          detached: true,
+        },
+        { onExit: "force" },
+      );
     } catch {
       return failed();
     }
-    const child = spawn(start.command, start.args, {
-      cwd: "/",
-      env: program.env,
-      detached: true,
-      ...start.options,
-    });
+    const { child } = tree;
     child.once("error", failed);
     if (child.pid === undefined) return;
     onSpawn?.();
-    const pid = child.pid;
+
     const chunks: Buffer[] = [];
     let size = 0;
     let tail: Buffer = Buffer.alloc(0);
     let partialLine = false;
     let failure: MethodError | undefined;
-    let groupStopped = false;
-    const stopGroup = () => {
-      if (!groupStopped) killProcessGroup(pid);
-      groupStopped = true;
-    };
+    const stopGroup = () => tree.force();
     const stop = () => {
       stopGroup();
-      child.stdout.destroy();
-      child.stderr.destroy();
+      child.stdout!.destroy();
+      child.stderr!.destroy();
     };
     signal.addEventListener("abort", stop, { once: true });
-    child.stdin.on("error", () => {});
-    child.stdin.end(input);
+    child.stdin!.on("error", () => {});
+    child.stdin!.end(input);
     const consume = async () => {
       try {
-        const streamBytes: AsyncIterable<Buffer> = child.stdout;
+        const streamBytes: AsyncIterable<Buffer> = child.stdout!;
         for await (const chunk of streamBytes) {
           if (stream) await untilAborted(stream.push(chunk), signal);
           else {
@@ -618,12 +618,12 @@ function execute(
       }
     };
     const consumed = consume();
-    child.stderr.on("data", (chunk: Buffer) => {
+    child.stderr!.on("data", (chunk: Buffer) => {
       const bytes = chunk.length > maxStderr ? chunk : Buffer.concat([tail, chunk]);
       if (bytes.length > maxStderr) partialLine = bytes[bytes.length - maxStderr - 1] !== 10;
       tail = bytes.subarray(-maxStderr);
     });
-    child.stderr.on("error", () => {
+    child.stderr!.on("error", () => {
       if (stream) {
         failure = badLog();
         stop();

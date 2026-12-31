@@ -20,6 +20,8 @@ import { generateKey, openLineToHub, startSsh } from "./hub/courier.ts";
 import { limitsCommand } from "./limits-command.ts";
 import { commandEnvironment, startCommand, type Command } from "./mcp/command.ts";
 import { runTool } from "./phones/ssh.ts";
+import { TestJobs } from "./test-jobs.ts";
+import { TestClock } from "./test-sessions.ts";
 import { Programs } from "./program.ts";
 import { VoiceEngine, voiceProgramPath } from "./read-aloud/voice-engine.ts";
 import { HostedTerminal } from "./terminals/hosted-terminal.ts";
@@ -71,6 +73,12 @@ function output(text: string, pid?: number) {
   });
 }
 
+function jobsForStarts() {
+  const jobs = new TestJobs();
+  jobs.launch = calls.spawn;
+  return jobs;
+}
+
 const signal = new AbortController().signal;
 const bin = "D:\\Some Tools";
 const root = "C:\\Windows";
@@ -84,12 +92,17 @@ describe.each(["Linux", "Windows launcher", "Windows batch"])("%s", (kind) => {
   const batch = kind === "Windows batch";
   const path = windows ? bin : "/tools";
   const env = { PATH: path, SystemRoot: root };
-  const system = new Programs(windows, {
-    isFile: (file) =>
-      windows ? file.endsWith(".CMD") || file === bin + "\\node.EXE" : file.startsWith("/tools/"),
-    checkExecute: () => {},
-    readLauncher: () => (batch ? undefined : launcher),
-  });
+  const system = new Programs(
+    windows,
+    {
+      isFile: (file) =>
+        windows ? file.endsWith(".CMD") || file === bin + "\\node.EXE" : file.startsWith("/tools/"),
+      checkExecute: () => {},
+      readLauncher: () => (batch ? undefined : launcher),
+    },
+    windows ? { jobs: jobsForStarts() } : undefined,
+  );
+  const exec = windows ? calls.spawn : calls.execFile;
 
   function expected(
     name: string,
@@ -383,12 +396,16 @@ describe.each(["Linux", "Windows launcher", "Windows batch"])("%s", (kind) => {
 
   test("phone tools preserve timeouts and absolute PATH entries", async () => {
     const args = ["-T", "5"];
-    calls.execFile.mockImplementationOnce((_file, _args, _options, done) => done(null, "out", ""));
+    if (windows) output("out");
+    else
+      calls.execFile.mockImplementationOnce((_file, _args, _options, done) =>
+        done(null, "out", ""),
+      );
     const source = { ...env, PATH: (windows ? ".;relative;" : ".:relative:") + path };
     expect(
       await runTool("ssh-keyscan", args, { timeoutMs: 500, env: source, signal }, system),
     ).toMatchObject({ code: 0, stdout: "out" });
-    expect(calls.execFile.mock.calls[0]!.slice(0, 3)).toEqual(
+    expect(exec.mock.calls[0]!.slice(0, 3)).toEqual(
       expected("ssh-keyscan", args, {
         env: { ...env, LC_ALL: "C" },
         timeout: 500,
@@ -401,9 +418,10 @@ describe.each(["Linux", "Windows launcher", "Windows batch"])("%s", (kind) => {
 
   test("hub and link key generation preserves the empty argument", async () => {
     inherited();
-    calls.execFile.mockImplementationOnce((_file, _args, _options, done) => done(null));
+    if (windows) output("");
+    else calls.execFile.mockImplementationOnce((_file, _args, _options, done) => done(null));
     await generateKey(path, "comment", system);
-    expect(calls.execFile.mock.calls[0]!.slice(0, 3)).toEqual(
+    expect(exec.mock.calls[0]!.slice(0, 3)).toEqual(
       expected("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", "comment", "-f", "key"], {
         cwd: path,
         timeout: 60000,
@@ -414,7 +432,7 @@ describe.each(["Linux", "Windows launcher", "Windows batch"])("%s", (kind) => {
   test("Pi provider discovery preserves its extension and limits", async () => {
     const home = folder();
     const source = { ...env, HOME: home };
-    calls.execFile.mockImplementationOnce(() => {
+    exec.mockImplementationOnce(() => {
       throw stopped;
     });
     await expect(
@@ -426,10 +444,10 @@ describe.each(["Linux", "Windows launcher", "Windows batch"])("%s", (kind) => {
         system,
       ),
     ).rejects.toThrow(/Pi providers/);
-    const args = calls.execFile.mock.calls[0]![1] as string[];
+    const args = exec.mock.calls[0]![1] as string[];
     const script = batch ? /"([^"]+providers\.js)""$/.exec(args[3]!)?.[1] : args.at(-1);
     expect(script).toMatch(/providers\.js$/);
-    expect(calls.execFile.mock.calls[0]!.slice(0, 3)).toEqual(
+    expect(exec.mock.calls[0]!.slice(0, 3)).toEqual(
       expected("pi", ["--mode", "rpc", "--no-session", "--extension", script!], {
         env: source,
         cwd: home,
@@ -571,16 +589,21 @@ test("Windows data folder checks run hidden, bounded PowerShell with a literal p
   vi.stubEnv("SystemRoot", root);
   vi.stubEnv("PATHEXT", ".EXE");
   const exe = root + "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
-  const system = new Programs(true, {
-    isFile: (file) => file === exe,
-    checkExecute: vi.fn(),
-    readLauncher: vi.fn(),
-  });
+  const system = new Programs(
+    true,
+    {
+      isFile: (file) => file === exe,
+      checkExecute: vi.fn(),
+      readLauncher: vi.fn(),
+    },
+    { jobs: jobsForStarts() },
+  );
   const start = vi.spyOn(system, "start");
   const path = "D:\\Two words\\O'Brien & $(echo hi); [data] %TEMP%!";
   const windows = windowsDataDir(system);
-  calls.execFile.mockImplementation((_file, _args, _options, done) => done(null, "output", ""));
+  output("");
   await windows.create(path);
+  output("output");
   expect(await windows.read(path)).toBe("output");
   const env = { ...process.env, WHALESHARK_DATA_DIR: path };
   const scripts = start.mock.calls.map(([, args]) => args[3]);
@@ -591,7 +614,7 @@ test("Windows data folder checks run hidden, bounded PowerShell with a literal p
     expect(script).toContain("WindowsIdentity]::GetCurrent().User");
     const args = ["-NoProfile", "-NonInteractive", "-Command", script];
     expect(start.mock.calls[index]).toEqual([exe, args, env]);
-    expect(calls.execFile.mock.calls[index].slice(0, 3)).toEqual([
+    expect(calls.spawn.mock.calls[index]).toEqual([
       exe,
       args,
       { ...hidden, env, timeout: 10_000, killSignal: "SIGKILL", maxBuffer: 64 * 1024 },
@@ -606,9 +629,9 @@ test("Windows data folder checks run hidden, bounded PowerShell with a literal p
   expect(scripts[1]).toContain("GetAccessControl($path)");
   expect(scripts[1]).toContain("DiscretionaryAcl");
   expect(scripts[1]).not.toMatch(/SetOwner|SetAccess|CreateDirectory/);
-  calls.execFile.mockImplementationOnce((_file, _args, _options, done) =>
-    done(stopped, "output", ""),
-  );
+  calls.spawn.mockImplementationOnce(() => {
+    throw stopped;
+  });
   await expect(windows.read(path)).rejects.toThrow(stopped);
 });
 
@@ -674,11 +697,15 @@ test("missing Windows programs keep the runner's unavailable results without sta
 });
 
 test("Git refuses an unsupported batch argument before the command can run", async () => {
-  const system = new Programs(true, {
-    isFile: (file) => file.endsWith(".BAT"),
-    checkExecute: vi.fn(),
-    readLauncher: () => undefined,
-  });
+  const system = new Programs(
+    true,
+    {
+      isFile: (file) => file.endsWith(".BAT"),
+      checkExecute: vi.fn(),
+      readLauncher: () => undefined,
+    },
+    { jobs: jobsForStarts() },
+  );
   const env = { Path: bin, ComSpec: cmd };
   output("git version 2.49.1");
   const run = gitRunner({ clock, environment: async () => env, system });
@@ -700,11 +727,16 @@ test.each(["success", "failure", "too much stdout", "too much stderr"])(
   async (outcome) => {
     const env = { PATH: bin, SystemRoot: "C:\\My Windows" };
     const interpreter = env.SystemRoot + "\\System32\\cmd.exe";
-    const system = new Programs(true, {
-      isFile: (path) => path === bin + "\\tool.BAT",
-      checkExecute: vi.fn(),
-      readLauncher: () => undefined,
-    });
+    const jobs = jobsForStarts();
+    const system = new Programs(
+      true,
+      {
+        isFile: (path) => path === bin + "\\tool.BAT",
+        checkExecute: vi.fn(),
+        readLauncher: () => undefined,
+      },
+      { jobs },
+    );
     const child = Object.assign(new EventEmitter(), {
       stdout: new PassThrough(),
       stderr: new PassThrough(),
@@ -723,6 +755,7 @@ test.each(["success", "failure", "too much stdout", "too much stderr"])(
           windowsVerbatimArguments: true,
           env: { ...env, LC_ALL: "C", NoDefaultCurrentDirectoryInExePath: "1" },
           timeout: 1000,
+          maxBuffer: 1024 * 1024,
           killSignal: "SIGKILL",
           signal,
         },
@@ -733,7 +766,8 @@ test.each(["success", "failure", "too much stdout", "too much stderr"])(
     const code = outcome === "failure" ? 3 : 0;
     child.emit("close", code);
     if (outcome.startsWith("too much")) {
-      expect(child.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL");
+      expect(jobs.killed).toEqual([jobs.starts[0]!.jobs[1]]);
+      expect(child.kill).not.toHaveBeenCalled();
       expect(await result).toMatchObject({ code: null });
     } else {
       expect(child.kill).not.toHaveBeenCalled();
@@ -756,11 +790,15 @@ test("a single hidden registry query supplies the agent, its npm runtime and ord
     '  node "%~dp0\\node_modules\\cli\\run.js" %*',
     ")",
   ].join("\r\n");
-  const system = new Programs(true, {
-    isFile: (name) => [shell, node, git, shim].includes(name),
-    checkExecute: vi.fn(),
-    readLauncher: (name) => (name === shim ? source : undefined),
-  });
+  const system = new Programs(
+    true,
+    {
+      isFile: (name) => [shell, node, git, shim].includes(name),
+      checkExecute: vi.fn(),
+      readLauncher: (name) => (name === shim ? source : undefined),
+    },
+    { jobs: jobsForStarts() },
+  );
   const inherited = { systemRoot: root, Path: "D:\\old", AppData: "E:\\User Tools" };
   const read = environmentReader({ system, env: inherited });
   const environments = new AgentEnvironments({
@@ -825,11 +863,15 @@ test("a single hidden registry query supplies the agent, its npm runtime and ord
 
 test("all built-in checks run the discovered Windows executable before deciding it is outdated", async () => {
   const env = { Path: bin, PATHEXT: ".exe" };
-  const system = new Programs(true, {
-    isFile: (name) => name.startsWith(bin + "\\") && name.endsWith(".exe"),
-    checkExecute: vi.fn(),
-    readLauncher: vi.fn(),
-  });
+  const system = new Programs(
+    true,
+    {
+      isFile: (name) => name.startsWith(bin + "\\") && name.endsWith(".exe"),
+      checkExecute: vi.fn(),
+      readLauncher: vi.fn(),
+    },
+    { jobs: jobsForStarts() },
+  );
   for (const adapter of agents) {
     output("v0.0.1");
     expect(await adapter.check({ env, system, signal, clean: plainText })).toMatchObject({
@@ -858,11 +900,15 @@ test("all built-in checks run the discovered Windows executable before deciding 
 
 test("a Windows file needs a readable version and the agent's own sign-in check", async () => {
   const claude = agents.find((adapter) => adapter.id === "claudecode")!;
-  const system = new Programs(true, {
-    isFile: (name) => name === bin + "\\claude.EXE",
-    checkExecute: vi.fn(),
-    readLauncher: vi.fn(),
-  });
+  const system = new Programs(
+    true,
+    {
+      isFile: (name) => name === bin + "\\claude.EXE",
+      checkExecute: vi.fn(),
+      readLauncher: vi.fn(),
+    },
+    { jobs: jobsForStarts() },
+  );
   const check = (Path: string) => claude.check({ env: { Path }, system, clean: plainText, signal });
   expect(await check("")).toMatchObject({ state: "missing", version: null });
   expect(calls.spawn).not.toHaveBeenCalled();
@@ -877,4 +923,122 @@ test("a Windows file needs a readable version and the agent's own sign-in check"
     });
     expect(calls.spawn.mock.calls.at(-1)?.[1]).toEqual(["auth", "status", "--json"]);
   }
+});
+
+describe.each(["launcher", "batch"])("Windows %s cleanup", (kind) => {
+  function setup() {
+    const jobs = new TestJobs();
+    const clock = new TestClock();
+    const system = new Programs(
+      true,
+      {
+        isFile: (file) => file.endsWith(".CMD") || file === bin + "\\node.EXE",
+        checkExecute: vi.fn(),
+        readLauncher: () => (kind === "launcher" ? launcher : undefined),
+      },
+      { jobs, clock },
+    );
+    const env = { PATH: bin, SystemRoot: root };
+    const processes = { add: vi.fn(), remove: vi.fn() };
+    return { jobs, clock, system, env, processes };
+  }
+
+  test.each(["timeout", "abort", "overflow", "record"])(
+    "hung Git settles after %s and releases its job even with inherited pipes",
+    async (reason) => {
+      const { jobs, clock, system, env, processes } = setup();
+      const controller = new AbortController();
+      const run = gitRunner({ clock, system, processes, environment: async () => env });
+      let resolve!: () => void;
+      const running = new Promise<void>((done) => (resolve = done));
+      jobs.onResume = (pid) => {
+        const start = jobs.starts.at(-1)!;
+        if (pid === 100) {
+          start.pipes[1]!.end("git version 2.49.1");
+          jobs.exit(pid);
+        } else {
+          jobs.join(pid, 200);
+          resolve();
+        }
+      };
+      if (reason === "record")
+        processes.add.mockImplementation(() => {
+          resolve();
+          throw new Error("cannot record");
+        });
+      const result = run({
+        cwd: bin,
+        args: ["fetch"],
+        startedAt: clock.now(),
+        timeLimitMs: 5000,
+        maxStdout: 3,
+        overflow: "fail",
+        signal: controller.signal,
+      });
+      await running;
+      const command = jobs.starts[1]!;
+      const cancelled = new Error("cancelled");
+      if (reason === "abort") controller.abort(cancelled);
+      if (reason === "overflow") command.pipes[1]!.write("long");
+      if (reason === "timeout") clock.advance(5000);
+      expect(jobs.killed).toContain(command.jobs[1]);
+      expect(jobs.jobs.get(1n)?.size).toBe(0);
+      clock.advance(20);
+      if (reason === "abort") await expect(result).rejects.toBe(cancelled);
+      else
+        await expect(result).rejects.toMatchObject({
+          code: reason === "timeout" ? "timed_out" : reason === "overflow" ? "too_large" : "failed",
+        });
+      expect(processes.remove).toHaveBeenCalledTimes(1);
+      expect(command.pipes.every((pipe) => !pipe || pipe.destroyed)).toBe(true);
+      expect(clock.pending).toBe(0);
+    },
+  );
+
+  test("an MCP server ignoring EOF gets one deadline and one removal", async () => {
+    const { jobs, clock, system, env, processes } = setup();
+    const ended = vi.fn();
+    const child = startCommand(
+      {
+        command: { kind: "command", command: "tool", args: [], env: {}, secretEnv: [] },
+        env,
+        folder: bin,
+        session: "s",
+        server: "tool",
+        log: vi.fn(),
+        processes,
+        output: vi.fn(),
+        ended,
+      },
+      system,
+    )!;
+    await Promise.resolve();
+    jobs.join(100, 200);
+    expect(processes.add).toHaveBeenCalledTimes(1);
+    const stopping = child.stop();
+    expect(child.stop()).toBe(stopping);
+    expect(child.input.writableEnded).toBe(true);
+    clock.advance(1999);
+    expect(jobs.killed).toEqual([]);
+    clock.advance(1);
+    expect(jobs.killed).toEqual([2n]);
+    clock.advance(20);
+    await stopping;
+    expect(processes.remove).toHaveBeenCalledTimes(1);
+    expect(ended).toHaveBeenCalledExactlyOnceWith(false);
+    expect(jobs.jobs.get(1n)?.size).toBe(0);
+    expect(clock.pending).toBe(0);
+  });
+
+  test("an exec deadline ends the job immediately", async () => {
+    const { jobs, clock, system, env } = setup();
+    const result = runTool("tool", [], { env, timeoutMs: 125 }, system);
+    await Promise.resolve();
+    jobs.join(100, 200);
+    clock.advance(125);
+    expect(jobs.killed).toEqual([2n]);
+    clock.advance(20);
+    await expect(result).resolves.toMatchObject({ code: null });
+    expect(clock.pending).toBe(0);
+  });
 });

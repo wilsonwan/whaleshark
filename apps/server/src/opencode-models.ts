@@ -1,3 +1,4 @@
+import type { ProgramTree } from "./program-tree.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,7 +17,7 @@ import {
   type SetupProviderList,
 } from "@whaleshark/protocol";
 import type { CheckOptions } from "./adapter.ts";
-import { killProcessGroup } from "./agent-process.ts";
+
 import type { TextCleaner } from "./clean-text.ts";
 import { fields, OpenCodeError, readEvents, type OpenCodeHttp } from "./opencode-http.ts";
 import { startOpenCode, type OpenCodeProgram, type PrivateServer } from "./opencode-process.ts";
@@ -350,10 +351,10 @@ export async function withListingServer<T>(
 ) {
   signal.throwIfAborted();
   const folder = mkdtempSync(join(tmpdir(), "whaleshark-opencode-"));
-  let pid: number | undefined;
+  let tree: ProgramTree | undefined;
   let server: PrivateServer | undefined;
   const cleanup = () => {
-    if (pid !== undefined) killProcessGroup(pid);
+    tree?.force();
     rmSync(folder, { recursive: true, force: true });
   };
   process.once("exit", cleanup);
@@ -368,11 +369,12 @@ export async function withListingServer<T>(
         sessionId: "the OpenCode listing",
         env: { ...env, OPENCODE_CONFIG_CONTENT: JSON.stringify({ plugins: [], policies }) },
         processes: {
-          add: (value) => {
-            pid = value;
+          needsTree: true,
+          add: (_pid, _mark, started) => {
+            tree = started;
           },
           remove: () => {
-            pid = undefined;
+            tree = undefined;
           },
         },
         log: () => {},
