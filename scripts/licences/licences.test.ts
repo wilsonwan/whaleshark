@@ -5,6 +5,7 @@ import { normalizePath } from "vite-plus";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import type { Licence } from "../../apps/web/src/licences/list.ts";
 import { modelList } from "../../apps/server/src/dictation/models.ts";
+import { findPackage } from "../installed-package.ts";
 import { grammarsEntry } from "./desktop.ts";
 import { downloadEntries } from "./downloads.ts";
 import { finishEntries } from "./entries.ts";
@@ -43,6 +44,12 @@ test("a package that ships without a licence name or text fails, and each one is
   expect(() => finishEntries([bare, unnamed])).toThrow(
     "bare 1.0.0 has no licence text\nunnamed 2.0.0 has no licence name",
   );
+});
+
+test("the server licence list includes ssh2 under MIT with its own licence text", () => {
+  const folder = findPackage(join(import.meta.dirname, "../../apps/server"), "ssh2");
+  const [ssh] = finishEntries([packageEntry(folder, ["Server"])]);
+  expect(ssh).toMatchObject({ name: "ssh2", licence: "MIT" });
 });
 
 test("a notice written by hand fails once its package changes, has a licence of its own or no longer ships", () => {
