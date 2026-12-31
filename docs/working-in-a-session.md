@@ -972,6 +972,26 @@ The menu also opens another terminal, makes the text larger or smaller, and clos
 the connection is lost, the terminal goes on when it is back. When the phone reconnects or the
 terminal changes width, typing pauses until the screen is ready.
 
+## Browse beside a conversation
+
+On the desktop, open **Browser** in the session. In **Your page**, type a web address,
+search words or a port and press Enter. For example, `example.com/guide` opens over HTTPS.
+A port or a loopback address such as `localhost:3000` opens a development page on the
+session’s computer. Public websites open from your desktop, even in a remote session.
+
+Use Ctrl+L to select the address and Escape to cancel an edit. The current address stays
+visible as you type. Use **Back** and **Forward** to move between pages, **Reload** to retry
+a visit, or **Open in system browser** to open the current website outside the app.
+
+In **Settings → Browser**, choose where to search. For **Custom**, enter a full HTTP or HTTPS
+address such as `https://example.com/search?q=%s`. Use `%s` once for the search words.
+You can also use a local search server on the session’s computer. While the address is
+missing or invalid, Browser uses DuckDuckGo. **Reset** selects DuckDuckGo again.
+
+Close the page to see **Recent pages** above the servers and ports. Select an entry to open
+it again. Each session keeps up to ten different addresses while the desktop window is open.
+You can close and reopen the Browser tab without losing the list.
+
 ## Find words on a page
 
 On the desktop, click the page in **Browser** or its address bar and press Ctrl+F (Command+F on a Mac

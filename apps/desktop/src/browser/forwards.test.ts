@@ -1333,6 +1333,7 @@ test.each([true, false])(
     const first = choose("00080")!;
     expect(first.preview).toBe(false);
     expect(first.url.href).toBe("http://127.0.0.1:43889/");
+    expect(first.remoteOrigin).toBe("http://localhost");
     expect(choose("http://[::1]:43889/")).toBeUndefined();
     expect(choose("https://localhost:43889/a?x#b")?.url.href).toBe("https://127.0.0.1:43889/a?x#b");
     for (const text of ["http://127.0.0.1/", "43889", "0", "65536", "-1", " 80", "000080"])
@@ -1472,4 +1473,18 @@ test("opening a failed forward again retries it after forwarding returns", async
   expect(f.listeners).toHaveLength(2);
   f.listeners[1]!.bound();
   expect((await f.listening()).local).toBe(4000);
+});
+
+test("browsing uses the live session even when forwarding is disabled", async () => {
+  const f = await fixture(true, true);
+  await f.list();
+  f.change(1, [policy(false)]);
+  const url = new URL("https://example.test/");
+  const choice = f.forwards.website(target, 1, url);
+  expect(choice?.current()).toBe(true);
+  expect(choice?.browser).toBeUndefined();
+  expect(f.forwards.website({ ...target, route: 2 }, 1, url)).toBeUndefined();
+  expect(f.forwards.website({ ...target, session: "missing" }, 1, url)).toBeUndefined();
+  expect(f.forwards.website(target, 2, url)).toBeUndefined();
+  expect(f.listeners).toHaveLength(0);
 });

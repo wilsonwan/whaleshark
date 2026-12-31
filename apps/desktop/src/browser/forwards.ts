@@ -19,6 +19,7 @@ export interface Target {
   session: string;
 }
 export type Choice = NonNullable<ReturnType<Forwards["select"]>> & {
+  website?: true;
   serverOrigin?: string;
   streamResult?: () => StreamStatus | undefined;
   release?: () => void;
@@ -204,6 +205,28 @@ export class Forwards {
     if (directory && !directory.watching) directory.watch();
   }
 
+  website(scope: Target, connection: number, url: URL): Choice | undefined {
+    const target = this.#target(scope);
+    if (!target) return;
+    const client = target.connection;
+    if (!client.directory.watching) client.directory.watch();
+    const current = () =>
+      !this.#closed &&
+      this.#target(scope)?.connection === client &&
+      client.liveConnection === connection &&
+      client.directory.session(scope.session) === "present" &&
+      client.directory.interrupted(scope.session) !== "retired";
+    if (current())
+      return {
+        website: true,
+        url,
+        current,
+        signal: target.signal,
+        browser: undefined,
+        preview: true,
+      };
+  }
+
   select(scope: Target, connection: number, text: string, forAgent = false) {
     const target = this.#target(scope);
     if (!target) return;
@@ -253,6 +276,13 @@ export class Forwards {
     const url = parsed ?? new URL("http://localhost:" + actual);
     if (!local) url.hostname = "127.0.0.1";
     return {
+      ...(record &&
+        !forAgent && {
+          streamResult: () => (record.status.state === "open" ? record.status.result : undefined),
+          remoteOrigin: new URL(
+            `${url.protocol}//${record.family === 6 ? "[::1]" : record.family === 4 ? "127.0.0.1" : "localhost"}:${record.remote}`,
+          ).origin,
+        }),
       browser: client.browser,
       preview: client.browserPreview,
       url,

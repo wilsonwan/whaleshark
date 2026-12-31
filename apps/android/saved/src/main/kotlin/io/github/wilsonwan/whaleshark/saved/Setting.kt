@@ -337,6 +337,8 @@ object SettingNames {
             "forge.width",
             "automations.width",
             "keyboard.shortcuts",
+            "browser.searchEngine",
+            "browser.searchUrl",
             Settings.dictationEnabled.name,
             "dictation.shortcut",
             "dictation.microphone",

@@ -1,4 +1,6 @@
-import { EventEmitter } from "node:events";
+import { publicDestination, websiteNetwork, websitePort } from "./website-network";
+import { EventEmitter, once } from "node:events";
+import { connect } from "node:net";
 import type { Session, WebContents } from "electron";
 import { test, expect, vi } from "vite-plus/test";
 import { address, bounded, destination } from "./address";
@@ -211,4 +213,102 @@ test("IPv6 loopback pages keep HTTP and WebSocket requests on their exact origin
       proxyBypassRules: "<-loopback>,http://[::1]:5173,ws://[::1]:5173",
     }),
   );
+});
+
+test("website redirects, frames, resources and sockets stay on public destinations", () => {
+  const onBeforeRequest = vi.fn(),
+    onHeadersReceived = vi.fn(),
+    blocked = vi.fn();
+  requests(
+    { webRequest: { onBeforeRequest, onHeadersReceived } } as unknown as Session,
+    undefined,
+    () => true,
+    blocked,
+  );
+  for (const [url, resourceType, ok] of [
+    ["https://example.test/", "mainFrame", true],
+    ["https://redirect.test/guide", "mainFrame", true],
+    ["https://cdn.test/a.js", "script", true],
+    ["https://cdn.test/image?" + "a".repeat(2500), "image", true],
+    ["https://media.test/", "subFrame", true],
+    ["wss://events.test/", "webSocket", true],
+    ["ws://127.0.0.1/", "webSocket", false],
+    [origin, "mainFrame", false],
+    ["https://private.local/", "image", false],
+    ["http://[::ffff:127.0.0.1]/", "xhr", false],
+    ["http://169.254.169.254/", "subFrame", false],
+    ["http://10.0.0.1/", "script", false],
+    ["http://192.168.1.2/", "image", false],
+    ["file:///", "image", false],
+    ["whaleshark-page://example.test/", "subFrame", false],
+  ]) {
+    for (const fn of [onBeforeRequest, onHeadersReceived]) {
+      const done = vi.fn();
+      fn.mock.calls[0]![0]({ url, resourceType }, done);
+      expect(!done.mock.calls[0]![0].cancel).toBe(ok);
+    }
+  }
+  expect(blocked).toHaveBeenCalledOnce();
+});
+
+test("the website connection uses only checked addresses and refuses a mixed DNS answer", async () => {
+  const remote = { address: "93.184.216.34", family: 4 };
+  const resolve = vi.fn(async () => [remote]);
+  expect(await publicDestination("docs.example.test", resolve)).toBe(remote.address);
+  expect(resolve).toHaveBeenCalledOnce();
+  for (const address of [
+    "127.0.0.1",
+    "::1",
+    "::ffff:192.168.1.2",
+    "fc00::1",
+    "fe80::1",
+    "100.64.0.1",
+    "172.16.0.1",
+  ]) {
+    expect(await publicDestination(address, resolve)).toBeUndefined();
+    expect(
+      await publicDestination("docs.example.test", async () => [
+        remote,
+        { address, family: address.includes(":") ? 6 : 4 },
+      ]),
+    ).toBeUndefined();
+  }
+});
+
+test("website partitions send even loopback through the filter and reject direct fallback", async () => {
+  let proxy = "";
+  const partition = {
+    getPreloadScripts: () => [],
+    setProxy: vi.fn(({ proxyRules }: { proxyRules: string }) => {
+      proxy = proxyRules.replace("socks5://", "SOCKS5 ");
+    }),
+    forceReloadProxyConfig: vi.fn(),
+    resolveProxy: vi.fn(() => proxy),
+  };
+  const problem = vi.fn();
+  const setup = () => websiteNetwork(partition as unknown as Session, () => true, problem);
+  const stop = await setup();
+  const port = Number(proxy.split(":").at(-1));
+  try {
+    expect(websitePort(port)).toBe(true);
+    expect(proxy).toMatch(/^SOCKS5 127\.0\.0\.1:\d+$/);
+    expect(partition.resolveProxy).toHaveBeenCalledWith("http://127.0.0.1/");
+    const client = connect(port, "127.0.0.1");
+    try {
+      const greeting = once(client, "data");
+      client.write(Buffer.from([5, 1, 0]));
+      expect((await greeting)[0]).toEqual(Buffer.from([5, 0]));
+      const closed = once(client, "close");
+      client.write(Buffer.from([5, 1, 0, 1, 127, 0, 0, 1, 0, 80]));
+      await closed;
+      expect(problem).toHaveBeenCalledWith("127.0.0.1", 80, "blocked");
+    } finally {
+      client.destroy();
+    }
+  } finally {
+    stop();
+  }
+  expect(websitePort(port)).toBe(false);
+  partition.resolveProxy.mockReturnValue("DIRECT");
+  await expect(setup()).rejects.toThrow("unavailable");
 });

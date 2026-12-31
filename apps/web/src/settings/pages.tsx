@@ -16,6 +16,7 @@ import {
   BookA,
   BotMessageSquare,
   Folder,
+  Globe,
   GitBranch,
   GitPullRequestArrow,
   Info,
@@ -39,6 +40,7 @@ import { HubPage, hubPages } from "../hub";
 import { LicencesPage, OwnLicencePage } from "../licences";
 import { McpPage } from "../mcp";
 import type { SettingsPage } from "../shell";
+import { BrowserPage } from "./BrowserPage";
 import { AboutPage } from "./AboutPage";
 import { AgentTools } from "./AgentTools";
 import { ConnectionsPage } from "./ConnectionsPage";
@@ -136,6 +138,13 @@ const categories: readonly Category[] = [
         title: "Notifications",
         terms: "alert sound badge icon approval question finished failed test",
         render: () => <NotificationsPage />,
+      },
+      {
+        id: "browser",
+        icon: Globe,
+        title: "Browser",
+        systems: ["linux", "windows", "macos"],
+        render: () => <BrowserPage />,
       },
       {
         id: "shortcuts",

@@ -1,4 +1,5 @@
 import {
+  websiteAddress,
   agentIdSchema,
   browserPreview,
   browserOpenInput,
@@ -32,6 +33,7 @@ import { bounded, destination } from "./address";
 import { filmPage, type PageFilm } from "./film";
 import type { FilmedLine, Withdraw } from "./shares";
 import { newWindows } from "./new-window";
+import { websiteNetwork, websitePort } from "./website-network";
 import { guard, keepDocument, pin, requests, sink } from "./network";
 
 interface AgentPage {
@@ -76,6 +78,9 @@ interface View {
   load: number;
   state: State;
   pending?: string;
+  stopNetwork?: () => void;
+  refused?: true;
+  denied?: true;
   attempted?: string;
   retryFamily?: () => true | undefined;
   committed?: number;
@@ -135,13 +140,14 @@ export async function clean(partition: Session) {
 
 export function browsers(
   win: BrowserWindow,
-  forwards: Pick<Forwards, "select" | "selectAgent" | "request" | "watch">,
+  forwards: Pick<Forwards, "select" | "selectAgent" | "request" | "watch" | "website">,
   devPort: number,
 ) {
   const live = new Map<string, View>();
   const previews = new Map<string, { preview: BrowserPreview; scheme: "light" | "dark" }>();
   const ended = new Map<string, ReturnType<typeof snapshot>>();
-  const slots: Slot[] = [];
+  const development: Slot[] = [];
+  const websites: Slot[] = [];
   const maxViews = 4;
   let serial = 0;
   let bindings: ReturnType<typeof shortcuts> = [];
@@ -155,7 +161,10 @@ export function browsers(
     return live.get(key(row.target, row.agentPage?.id)) === row && row.choice.current();
   }
   function allowed(row: View, url: string) {
-    return current(row) && destination(url, row.choice.url.origin);
+    return (
+      current(row) &&
+      (row.choice.website ? !!websiteAddress(url) : destination(url, row.choice.url.origin))
+    );
   }
   function historyAddress(row: View, offset: number) {
     const h = row.wc?.navigationHistory;
@@ -164,9 +173,18 @@ export function browsers(
     if (entry && allowed(row, entry.url)) return entry.url;
   }
   function snapshot(row: View) {
+    const { remoteOrigin, website } = row.choice;
+    const local = row.pending ? row.attempted : row.address;
+    const original =
+      row.state !== "empty" && remoteOrigin && local?.startsWith(row.choice.url.origin + "/")
+        ? remoteOrigin + local.slice(row.choice.url.origin.length)
+        : undefined;
     const active = !!row.wc && !row.wc.isDestroyed() && current(row);
     return {
       ...row.target,
+      ...(website && { website }),
+      ...(original && { original }),
+      ...(row.refused && { refused: true }),
       ...(row.agentPage && { agentPage: row.agentPage.id }),
       view: row.view,
       load: row.load,
@@ -447,6 +465,7 @@ export function browsers(
     if (live.get(id) !== row) return;
     stopFind(row);
     live.delete(id);
+    row.stopNetwork?.();
     if (row.agentPage) {
       if (by === "retry") row.film?.interrupt();
       else row.agentPage.opening?.failed(new BrowserReadError());
@@ -495,7 +514,8 @@ export function browsers(
   }
   function usesLocalPort(port: number) {
     return [...live.values()].some(
-      (row) => row.target.machine === "local" && pagePort(row.choice.url) === port,
+      (row) =>
+        !row.choice.website && row.target.machine === "local" && pagePort(row.choice.url) === port,
     );
   }
   function stopFind(row: View) {
@@ -510,6 +530,7 @@ export function browsers(
     row.document = undefined;
     row.action?.navigation(url);
     row.retryFamily = undefined;
+    row.refused = row.denied = undefined;
     row.pending = url;
     row.attempted = attempted;
     row.placement?.place(null);
@@ -527,6 +548,7 @@ export function browsers(
     row.reading?.cancel();
     row.action?.cancel("not_allowed");
     if (state === "blocked") {
+      if (row.choice.website && row.pending) return end(row, "blocked");
       clearTimeout(row.timer);
       row.pending = undefined;
     } else {
@@ -557,19 +579,42 @@ export function browsers(
       : code === -102 || code === "ERR_CONNECTION_REFUSED";
     if (refused) return row.retryFamily();
   }
+  function failedLoad(row: View, code: unknown) {
+    if (retryConnection(row, code)) return;
+    if (
+      code === -102 ||
+      code === "ERR_CONNECTION_REFUSED" ||
+      row.choice.streamResult?.() === "connect_failed"
+    )
+      row.refused = true;
+    if (row.denied) return end(row, "blocked");
+    if (
+      row.choice.streamResult?.() === "timed_out" ||
+      code === -7 ||
+      code === -118 ||
+      code === "ERR_TIMED_OUT" ||
+      code === "ERR_CONNECTION_TIMED_OUT"
+    )
+      return end(row, "timeout");
+    if (
+      (typeof code === "number" && code <= -200 && code > -300) ||
+      (typeof code === "string" && code.startsWith("ERR_CERT_"))
+    )
+      return end(row, "certificate");
+    end(row, "failed");
+  }
   function loadAddress(row: View, wc: WebContents, url: string) {
     const load = row.load;
     void wc.loadURL(url).catch((error: unknown) => {
       if (!current(row) || row.load !== load || row.state !== "loading") return;
-      if (error instanceof Error && "code" in error && retryConnection(row, error.code)) return;
-      end(row, "failed");
+      failedLoad(row, error instanceof Error && "code" in error ? error.code : undefined);
     });
   }
   async function attach(row: View) {
     const partition = row.slot.partition;
     requests(
       partition,
-      row.choice.url.origin,
+      row.choice.website ? undefined : row.choice.url.origin,
       () => current(row),
       () => report(row, "blocked"),
     );
@@ -640,6 +685,7 @@ export function browsers(
       wc,
       (url) => allowed(row, url),
       (state) => report(row, state),
+      (url) => !row.choice.website || row.pending === url,
     );
     row.presses = newWindows(wc, (url) => follow(row, url));
     wc.on("did-start-navigation", (event) => {
@@ -689,6 +735,7 @@ export function browsers(
       if (row.address) commit(row.address);
     });
     wc.on("dom-ready", () => {
+      if (row.choice.website) return;
       const document = row.committed;
       keepDocument(wc, () => {
         if (!current(row) || document !== row.committed) return false;
@@ -718,7 +765,7 @@ export function browsers(
       setImmediate(() => {
         if (load !== row.load || !current(row) || wc.getURL() !== url) return;
         if (!refused && row.pending !== url) return;
-        if (retryConnection(row, code)) return;
+        if (!refused && row.state === "loading") return failedLoad(row, code);
         if (refused && row.address && allowed(row, row.address)) {
           navigate(row, row.address);
           report(row, "blocked");
@@ -739,7 +786,7 @@ export function browsers(
     if (row.preview) send(row);
     loadAddress(row, wc, row.choice.url.href);
   }
-  function acquire() {
+  function acquire(slots: Slot[]) {
     let slot = slots.find((s) => !s.busy && !s.broken);
     if (!slot && slots.length < maxViews) {
       const partition = session.fromPartition(randomBytes(16).toString("hex"), { cache: false });
@@ -820,7 +867,8 @@ export function browsers(
     personalOnly = false,
   ) {
     const port = pagePort(choice.url);
-    if (port === devPort || port === reservedPort) return;
+    const slots = choice.website ? websites : development;
+    if (!choice.website && (port === devPort || port === reservedPort || websitePort(port))) return;
     const id = key(target, page?.id);
     const old = live.get(id);
     if (personalOnly && (old?.sharing === "shared" || old?.sharing === "starting")) return;
@@ -856,7 +904,8 @@ export function browsers(
       if (
         current(old) &&
         old.wc &&
-        old.choice.url.origin === choice.url.origin &&
+        old.choice.website === choice.website &&
+        (choice.website || old.choice.url.origin === choice.url.origin) &&
         old.choice.serverOrigin === choice.serverOrigin
       ) {
         old.agentPage = page;
@@ -870,7 +919,10 @@ export function browsers(
         end(old, "empty", "retry");
       } else end(old, "empty");
     }
-    if (slots.length === maxViews && !slots.some((s) => !s.busy && !s.broken)) {
+    if (
+      live.size >= maxViews ||
+      (slots.length === maxViews && !slots.some((s) => !s.busy && !s.broken))
+    ) {
       if (page) throw new BrowserReadError("limit_reached");
       if (personalOnly) return;
       const oldest = live.values().next().value;
@@ -878,7 +930,7 @@ export function browsers(
     }
     let slot: Slot | undefined;
     try {
-      slot = acquire();
+      slot = acquire(slots);
     } catch {
       return;
     }
@@ -914,17 +966,40 @@ export function browsers(
         return;
       }
     }
-    const proxy = (listener ??= sink().then((active) => {
-      reservedPort = active.port;
-      return active;
-    }));
+    const proxy = choice.website
+      ? undefined
+      : (listener ??= sink().then((active) => {
+          reservedPort = active.port;
+          return active;
+        }));
     slot.ready = slot.ready
       .then(async (ok) => {
         if (!ok) throw Error("Unavailable");
-        const active = await proxy;
         if (!current(row)) return true;
-        if (port === active.port) throw Error("Reserved");
-        await pin(slot.partition, choice.url.origin, active.port);
+        if (proxy) {
+          const active = await proxy;
+          if (!current(row)) return true;
+          if (port === active.port) throw Error("Reserved");
+          await pin(slot.partition, choice.url.origin, active.port);
+        } else {
+          const stop = await websiteNetwork(
+            slot.partition,
+            () => current(row),
+            (host, port, reason) => {
+              if (!current(row) || !row.pending) return;
+              const pending = new URL(row.pending);
+              if (
+                (pending.hostname !== host && pending.hostname !== "[" + host + "]") ||
+                pagePort(pending) !== port
+              )
+                return;
+              if (reason === "blocked") row.denied = true;
+              else row.refused = true;
+            },
+          );
+          if (!current(row)) stop();
+          else row.stopNetwork = stop;
+        }
         if (current(row)) await attach(row);
         return true;
       })
@@ -956,6 +1031,14 @@ export function browsers(
     if ((action === "status" || action === "peek") && count === 4) {
       if (action === "status") forwards.watch(target);
       return row ? snapshot(row) : ended.get(id);
+    }
+    if (action === "website") {
+      if (count !== 6 || !positive(connection)) return;
+      const url = websiteAddress(data.url);
+      if (!url) return;
+      const choice = forwards.website(target, connection, url);
+      if (choice?.website && choice.current() && loadPage(target, choice, url.href)) return true;
+      return;
     }
     if (
       (action === "load" || action === "loadPersonal") &&
@@ -1029,7 +1112,7 @@ export function browsers(
         return;
       }
       const agent = agentIdSchema.safeParse(data.agent);
-      if (!row.agentPage && row.load === load && agent.success) {
+      if (!row.choice.website && !row.agentPage && row.load === load && agent.success) {
         if (count === 7) share(row, agent.data);
         if (count === 8 && data.actions === true) share(row, agent.data, true);
       }

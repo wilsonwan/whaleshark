@@ -196,7 +196,7 @@ export function readDesktop(source: unknown): Desktop {
   };
   const update = part((value) => readUpdate(value, platform, app?.version), "update");
   const notifications = part(readNotifications, "notifications");
-  const browser = part(readBrowser, "browser");
+  const browser = part((value) => readBrowser(value, desktop?.websites === true), "browser");
   const pages = part(readPages, "pages");
   const mcpSignIn = part(readSignIn, "mcpSignIn");
   const prompts = part(readPrompts, "prompts");

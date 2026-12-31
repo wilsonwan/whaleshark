@@ -24,6 +24,12 @@ export interface SettingsItem {
 const everyDesktop: Systems = ["windows", "linux", "macos"];
 
 export const settingsItems: readonly SettingsItem[] = [
+  {
+    page: "browser",
+    name: "Search engine",
+    terms: "browser web address duckduckgo google bing brave kagi ecosia custom url",
+    systems: everyDesktop,
+  },
   { page: "general", name: "Colours", terms: "colour mode color theme light dark appearance look" },
   { page: "general", name: "Light theme", terms: "make your own import export colours" },
   { page: "general", name: "Dark theme", terms: "make your own import export colours" },

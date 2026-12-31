@@ -41,6 +41,13 @@ your own computers.
 - When a computer has no tools for Android, **Device** in the tools pane asks Google for the list of
   them, and downloads them from Google once you accept. The list of versions for a new emulator does the same. Google sees the address of that computer, as with any
   download, and nothing of what you do.
+- In the desktop **Browser**, public websites receive requests from your desktop. Your chosen
+  search engine receives search words only when you press Enter. The search settings stay on
+  this device. **Recent pages** keeps titles and addresses, including search queries, in the
+  window’s memory. The list stays out of conversations, settings sync and agent tools.
+- Websites use temporary storage separate from development pages, agent pages and your system
+  browser. Closing the page clears that storage. Switching from a shared development page to
+  a website stops sharing. Websites have no **Share with agent** switch.
 - When an agent films the browser that you share, the film goes from your app to the computer of the
   session and stays there. One that the agent never shows you is deleted after a day. Whaleshark's record
   holds nothing of the page.

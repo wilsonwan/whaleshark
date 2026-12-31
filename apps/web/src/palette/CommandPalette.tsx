@@ -407,7 +407,7 @@ export function CommandPalette() {
   const source = useSource();
   const state = useOrderedFolders();
   const machines = useMachinesStore();
-  const { platform } = useDesktop();
+  const { platform, browser } = useDesktop();
   const deliveryChoice = useDeliveryChoice();
   const mergeArchive = useMergeArchive();
   const serverDiscovery = useServerDiscovery();
@@ -680,7 +680,9 @@ export function CommandPalette() {
         mergeArchive,
         serverDiscovery,
         titleInstructions,
-      ).map(settingChoice);
+      )
+        .filter((item) => item.page !== "browser" || browser?.pane?.website)
+        .map(settingChoice);
       if (settings.length) found.push({ value: "Settings", items: choiceItems(settings) });
     }
     const allShown = commandsOnly && !text ? new Set(["Commands"]) : expandedGroups;

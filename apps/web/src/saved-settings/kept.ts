@@ -13,21 +13,22 @@ import {
 
 const prefix = "whaleshark.setting.";
 // Earlier versions send unknown names under the settings prefix to every connected server.
-const shortcutsKey = "whaleshark.keyboard.shortcuts";
+const separate = new Set([
+  "keyboard.shortcuts",
+  "session.summaryLayout",
+  "browser.searchEngine",
+  "browser.searchUrl",
+]);
+const devicePrefix = "whaleshark.";
 const conditionsKey = "whaleshark.keyboard.conditions";
-const layoutKey = "whaleshark.session.summaryLayout";
-const storageKey = (name: string) =>
-  name === "keyboard.shortcuts"
-    ? shortcutsKey
-    : name === "session.summaryLayout"
-      ? layoutKey
-      : prefix + name;
+const storageKey = (name: string) => (separate.has(name) ? devicePrefix : prefix) + name;
 const settingName = (key: string) =>
-  key === shortcutsKey || key === conditionsKey
+  key === conditionsKey
     ? "keyboard.shortcuts"
-    : key === layoutKey
-      ? "session.summaryLayout"
-      : key.slice(prefix.length);
+    : key.slice(key.startsWith(prefix) ? prefix.length : devicePrefix.length);
+const isKey = (key: string) =>
+  key.startsWith(prefix) ||
+  (key.startsWith(devicePrefix) && separate.has(key.slice(devicePrefix.length)));
 const deviceKey = "whaleshark.device";
 
 const hex = (bytes: number) =>
@@ -174,8 +175,7 @@ export function createKept(storage: () => Storage, now: () => number = () => Dat
         const stored = storage();
         for (let index = 0; index < stored.length; index++) {
           const key = stored.key(index);
-          if (key === shortcutsKey || key === layoutKey || key?.startsWith(prefix))
-            names.add(settingName(key));
+          if (key && isKey(key)) names.add(settingName(key));
         }
       } catch {
         return [...names];
@@ -239,12 +239,7 @@ export function createKept(storage: () => Storage, now: () => number = () => Dat
       if (key === null) {
         unsaved.clear();
         for (const listener of listeners) listener("");
-      } else if (
-        key === shortcutsKey ||
-        key === conditionsKey ||
-        key === layoutKey ||
-        key.startsWith(prefix)
-      ) {
+      } else if (key === conditionsKey || isKey(key)) {
         if (newestCopy(key) === "mine") return;
         unsaved.delete(key);
         announce(settingName(key));
