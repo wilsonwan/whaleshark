@@ -348,7 +348,10 @@ export class GitReader {
     command: readonly string[],
   ): Promise<GitDiffAnswer> {
     const paths = file.oldPath === undefined ? [file.path] : [file.oldPath, file.path];
-    const forFile = (args: string[]) => excludingData(args, undefined, "", ...paths);
+    const forFile = (args: string[]) => {
+      if (!staged && file.oldPath !== undefined) args.push("--diff-filter=R");
+      return excludingData(args, undefined, "", ...paths);
+    };
     const summary = parseSummary(
       (
         await git(

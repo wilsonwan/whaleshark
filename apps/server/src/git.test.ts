@@ -2570,6 +2570,52 @@ describe("local branch review", () => {
       });
     }
   });
+  test.each(["base", "commit"] as const)(
+    "%s reviews a rename into the old path's new directory",
+    async (side) => {
+      const { reader, project } = open();
+      const target = { project };
+      write(repo, "notes", "original line\n");
+      commitAll(env, repo);
+      git(env, repo, "switch", "-c", "topic");
+      git(env, repo, "rm", "notes");
+      write(repo, "notes/main", "original line\nextra\n");
+      write(repo, "notes/other", "child\n");
+      commitAll(env, repo);
+      const commit = git(env, repo, "rev-parse", "HEAD").trim();
+      const list =
+        side === "base"
+          ? await reader.baseFiles({ target, comparison: "auto" })
+          : await reader.baseFiles({ target, commit, details: true });
+      const file = { path: "notes/main", oldPath: "notes" };
+      const child = { path: "notes/other" };
+      expect(list.files).toContainEqual({ ...file, change: "renamed" });
+      expect(list.files).toContainEqual({ ...child, change: "added" });
+      const request =
+        side === "base" ? { target, side, comparison: "auto" as const } : { target, side, commit };
+      const result = await reader.diff({ ...request, ...file, more: [child] });
+      expect(result).toMatchObject({
+        added: 1,
+        removed: 0,
+        diff: {
+          ...file,
+          change: "renamed",
+          hunks: [{ lines: [context("original line"), added("extra")] }],
+        },
+      });
+      expect(result.more).toMatchObject([
+        {
+          added: 1,
+          removed: 0,
+          diff: { ...child, change: "added", hunks: [{ lines: [added("child")] }] },
+        },
+      ]);
+      await expect(reader.diff({ ...request, ...child, oldPath: "notes" })).rejects.toThrow(
+        /rename/,
+      );
+    },
+  );
+
   test("a rename without line edits and its full message are read from the commit", async () => {
     const { reader, project } = open();
     const target = { project };
