@@ -333,6 +333,15 @@ describe("Projects page", () => {
       drafts("Folders");
     });
 
+    test("a folder shortcut records when clicking the button leaves focus in the command", async () => {
+      const { user, panel, press } = await openCommands();
+      await press("Add command");
+      await user.type(panel.getByLabelText("Command"), "make");
+      fireEvent.click(panel.getByLabelText("Shortcut"));
+      await user.keyboard("{Alt>}j{/Alt}");
+      expect(panel.getByLabelText("Shortcut").textContent).toBe("AltJ");
+    });
+
     test("folder shortcuts follow successful saves, renames and undo, keeping the other keys", async () => {
       const { user, panel, press, save } = await openCommands();
       const build = folderCommandId("local", "Build");

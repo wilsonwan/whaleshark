@@ -1,8 +1,14 @@
-import { readSavedSetting, writeSavedSetting } from "../saved-settings";
+import { commandBindings, nativeCommand } from "./native";
+import {
+  readBindings,
+  writeBindings,
+  readSavedSetting,
+  writeSavedSetting,
+} from "../saved-settings";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test } from "vite-plus/test";
 import { getLayout } from "../layout/layout";
-import { commandById, commandForKey } from "./registry";
+import { commandById, commandForKey, shortcutContext } from "./registry";
 import { getOverlays, openSettings } from "../shell/overlays";
 import { project, session } from "../test/sessions";
 import { folderCommandId } from "./folder-id";
@@ -276,6 +282,14 @@ async function addKeys(user: User, name: string, keys: string) {
 
 const alt = (key: string) => `{Alt>}${key}{/Alt}`;
 
+test("a click that leaves focus elsewhere still starts recording", async () => {
+  const { user } = renderApp();
+  act(() => openSettings("shortcuts"));
+  fireEvent.click(changeKeys("Side panel"));
+  await user.keyboard(alt("j"));
+  expect(readBindings()["layout.tools"]).toBe("Alt+J");
+});
+
 test("a command without a usual key gets one and a second, both work at once, and removing them ends that", async () => {
   const { user } = renderApp();
   act(() => openSettings("shortcuts"));
@@ -441,7 +455,7 @@ test("moving a key takes only that one, also when it is the second key of the ot
   expect(stored()).toEqual([["git.pull", "Alt+J"]]);
 });
 
-test("a control of the browser and the usual key of Send and go to next cannot be shared", async () => {
+test("an unrestricted shortcut cannot share a browser control or the usual send and go key", async () => {
   const { user } = renderApp();
   act(() => openSettings("shortcuts"));
   for (const keys of ["{Control>}r{/Control}", "{Control>}{Shift>}{Enter}{/Shift}{/Control}"]) {
@@ -607,4 +621,261 @@ test("Commit by its key ends in the message field, and a command that takes away
   await user.keyboard(alt("k"));
   await waitFor(() => expect(currentView(getHistory()).kind).toBe("coming-soon"));
   await waitFor(() => expect(document.activeElement).not.toBe(document.body));
+});
+
+test("terminal and composer can share a shortcut without taking it elsewhere", async () => {
+  const keys = "Ctrl+Alt+Y";
+  writeBindings({
+    "layout.bottom": { keys, when: "inTerminal" },
+    "layout.tools": { keys, when: "inComposer" },
+  });
+  const { user } = renderApp({
+    source: createMockSource({ projects: [project("p1")], sessions: [session("s1")] }),
+  });
+  await openSession("s1");
+  const box = screen.getByRole("textbox", { name: "Message" });
+  await user.click(box);
+  expect(shortcutContext()).toMatchObject({
+    inTextField: true,
+    inComposer: true,
+    composerEmpty: true,
+  });
+  await user.type(box, "Hello");
+  expect(shortcutContext().composerEmpty).toBe(false);
+  await user.keyboard("{Control>}{Alt>}y{/Alt}{/Control}");
+  expect(getLayout().state.tools).toBe(true);
+  const field = document.createElement("textarea");
+  document.body.append(field);
+  try {
+    field.focus();
+    expect(press("y", { altKey: true }).defaultPrevented).toBe(false);
+    field.setAttribute("data-terminal-input", "");
+    expect(shortcutContext()).toMatchObject({
+      inTerminal: true,
+      inTextField: false,
+      inComposer: false,
+    });
+    act(() => {
+      expect(press("y", { altKey: true }).defaultPrevented).toBe(true);
+    });
+    expect(getLayout().state.bottom).toBe(true);
+  } finally {
+    field.remove();
+  }
+  act(() => openSettings("shortcuts"));
+  for (const name of ["Side panel", "Terminal"])
+    expect(row(name).textContent).not.toContain("also used");
+});
+
+const whenButton = (name: string) => screen.getByRole("button", { name: "When for " + name });
+const expression = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Expression" });
+
+test("a conditional second shortcut can share the usual key of Send and go to next", async () => {
+  const { user } = renderApp();
+  act(() => openSettings("shortcuts"));
+  await choose(user, "Side panel", "Add another shortcut");
+  await user.click(whenButton("shortcut 2 for Side panel"));
+  fireEvent.change(expression(), { target: { value: "composerEmpty" } });
+  await user.click(screen.getByRole("button", { name: "Done" }));
+  await user.keyboard("{Control>}{Shift>}{Enter}{/Shift}{/Control}");
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Use Ctrl+Shift+Enter" })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Use for both" }));
+  expect(readBindings()["layout.tools/2"]).toEqual({
+    keys: "Ctrl+Shift+Enter",
+    when: "composerEmpty",
+  });
+  expect(changeKeys("Send and go to next").textContent).toBe("CtrlShiftEnter");
+  for (const name of ["Side panel", "Send and go to next"])
+    expect(row(name).textContent).toContain("Where both can run, Side panel does.");
+});
+
+test("restoring the usual send and go key can keep a conditional shortcut", async () => {
+  const keys = "Ctrl+Shift+Enter";
+  const conditional = { keys, when: "composerEmpty" };
+  writeBindings({ "session.sendNext": null, "layout.tools/2": conditional });
+  const { user } = renderApp();
+  act(() => openSettings("shortcuts"));
+  await user.click(resetKeys("Send and go to next"));
+  await user.click(screen.getByRole("button", { name: "Use for both" }));
+  expect(readBindings()).toEqual({ "layout.tools/2": conditional });
+  expect(commandById("session.sendNext").shortcut).toBe(keys);
+});
+
+test("When edits blocks and text, rejecting unfinished edits and cancelling on Escape", async () => {
+  const { user } = renderApp();
+  act(() => openSettings("shortcuts"));
+  const control = whenButton("Sidebar");
+  await user.click(control);
+  const add = () => screen.getAllByRole("button", { name: "Add condition" })[0]!;
+  await user.click(add());
+  await user.click(screen.getByRole("button", { name: "Not" }));
+  expect(expression().value).toBe("!inTerminal");
+  await user.click(add());
+  await user.click(screen.getAllByRole("combobox", { name: "Condition" })[1]!);
+  await user.type(await screen.findByLabelText("Search options"), "sidePanelOpen");
+  await user.click(screen.getByRole("option", { name: /sidePanelOpen/ }));
+  expect(expression().value).toBe("!inTerminal && sidePanelOpen");
+  const nested = "!inTerminal && (sidePanelOpen || inComposer)";
+  fireEvent.change(expression(), { target: { value: nested } });
+  expect(screen.getAllByRole("combobox", { name: "Match" })).toHaveLength(2);
+  await user.click(screen.getByRole("searchbox", { name: "Search shortcuts" }));
+  expect(control.textContent).toContain(nested);
+  expect(readSavedSetting("keyboard.shortcuts")["layout.sidebar"]).toBeNull();
+  await user.click(control);
+  fireEvent.change(expression(), { target: { value: "inTerminal &&" } });
+  expect(screen.getByRole("alert").textContent).toContain("Expected a condition");
+  expect(expression().getAttribute("aria-invalid")).toBe("true");
+  expect(add().matches(":disabled")).toBe(true);
+  await user.click(screen.getByRole("searchbox", { name: "Search shortcuts" }));
+  await user.click(control);
+  expect(expression().value).toBe(nested);
+  await user.click(screen.getByRole("button", { name: "Clear rule" }));
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(control));
+  expect(control.textContent).toContain(nested);
+  await user.click(control);
+  await user.click(screen.getByRole("button", { name: "Clear rule" }));
+  await user.click(screen.getByRole("searchbox", { name: "Search shortcuts" }));
+  expect(stored()).toEqual([]);
+  expect(control.textContent).toContain("Always");
+});
+
+test.each(["Done", "outside click", "focus only"])(
+  "leaving When for search ends shortcut recording (%s)",
+  async (close) => {
+    const { user } = renderApp();
+    act(() => openSettings("shortcuts"));
+    await choose(user, "Side panel", "Add another shortcut");
+    await waitFor(() => expect(document.activeElement).toBe(newKeys("Side panel")));
+    const trigger = whenButton("shortcut 2 for Side panel");
+    if (close === "focus only") trigger.focus();
+    else {
+      await user.click(trigger);
+      await user.type(expression(), "inComposer");
+      if (close === "Done") await user.click(screen.getByRole("button", { name: "Done" }));
+    }
+    const search = screen.getByRole<HTMLInputElement>("searchbox", { name: "Search shortcuts" });
+    await user.click(search);
+    expect(newKeys("Side panel")).toBeNull();
+    await user.keyboard("term");
+    expect(search.value).toBe("term");
+    expect(stored()).toEqual([]);
+  },
+);
+
+test("a rule set before recording avoids a conflict and survives reset and undo", async () => {
+  const first = { keys: "Ctrl+Alt+Y", when: "inTerminal" };
+  writeBindings({ "layout.bottom": first, "future.action": "Alt+7" });
+  const { user } = renderApp();
+  act(() => openSettings("shortcuts"));
+  await choose(user, "Side panel", "Add another shortcut");
+  await waitFor(() => expect(document.activeElement).toBe(newKeys("Side panel")));
+  const trigger = whenButton("shortcut 2 for Side panel");
+  await user.click(trigger);
+  await user.type(expression(), "inComposer");
+  await user.click(screen.getByRole("button", { name: "Done" }));
+  await waitFor(() => expect(document.activeElement).toBe(newKeys("Side panel")));
+  await user.keyboard("{Control>}{Alt>}y{/Alt}{/Control}");
+  const saved = {
+    "layout.bottom": first,
+    "future.action": "Alt+7",
+    "layout.tools/2": { ...first, when: "inComposer" },
+  };
+  expect(readBindings()).toEqual(saved);
+  await user.click(screen.getByRole("button", { name: "Reset all" }));
+  expect(readBindings()).toEqual({ "future.action": "Alt+7" });
+  await user.click(screen.getByRole("button", { name: "Undo" }));
+  expect(readBindings()).toEqual(saved);
+  await user.click(whenButton("shortcut 2 for Side panel"));
+  fireEvent.change(expression(), { target: { value: "terminalOpen" } });
+  await user.click(screen.getByRole("searchbox", { name: "Search shortcuts" }));
+  await user.click(screen.getByRole("button", { name: "Use for both" }));
+  for (const name of ["Terminal", "Side panel"])
+    expect(row(name).textContent).toContain("Where both can run, Side panel does.");
+});
+
+test("a forwarded key is in the preview even when a field has focus in the app", () => {
+  writeBindings({
+    "layout.sidebar": { keys: "Alt+Y", when: "inPreview && !inTextField" },
+    "layout.tools": { keys: "Alt+J", when: "inComposer" },
+  });
+  renderApp();
+  const field = document.createElement("input");
+  document.body.append(field);
+  try {
+    field.focus();
+    const forwarded = commandBindings("browser");
+    const combo = forwarded.find((one) => one.key === "y" && one.alt);
+    expect(combo).toBeDefined();
+    expect(forwarded.some((one) => one.key === "j" && one.alt && !one.ctrl)).toBe(false);
+    expect(shortcutContext()).toMatchObject({ inPreview: false, inTextField: true });
+    act(() => nativeCommand(combo!));
+    expect(getLayout().state.sidebar).toBe(false);
+    expect(shortcutContext().inPreview).toBe(false);
+  } finally {
+    field.remove();
+  }
+});
+
+test("the side panel condition follows visibility without moving focus into the panel", async () => {
+  writeBindings({
+    "layout.sidebar": { keys: "Alt+Y", when: "!inTerminal && sidePanelOpen" },
+  });
+  const { user } = renderApp();
+  const toggle = () => press("y", { altKey: true, ctrlKey: false }).defaultPrevented;
+  expect(toggle()).toBe(false);
+  await user.keyboard(tools);
+  act(() => {
+    expect(toggle()).toBe(true);
+  });
+  expect(getLayout().state.sidebar).toBe(false);
+  await user.keyboard(tools);
+  expect(toggle()).toBe(false);
+});
+
+test("a folder command keeps its rule in its own slot after a conflict or removal", async () => {
+  const name = "Check build";
+  const id = folderCommandId("local", name);
+  const source = createMockSource({
+    projects: [{ ...project("p1"), commands: [{ name, line: "make" }] }],
+    sessions: [],
+  });
+  const keys = "Ctrl+Alt+Y";
+  writeBindings({
+    "layout.bottom": { keys, when: "inTerminal" },
+    [id + "/3"]: "Alt+P",
+  });
+  const { user } = renderApp({ source });
+  act(() => openSettings("shortcuts"));
+  await user.click(whenButton(name));
+  fireEvent.change(expression(), { target: { value: "inComposer" } });
+  await user.click(screen.getByRole("button", { name: "Done" }));
+  expect(readBindings()[id + "/3"]).toEqual({ keys: "Alt+P", when: "inComposer" });
+  await addKeys(user, name, "{Control>}{Alt>}y{/Alt}{/Control}");
+  await user.click(whenButton("proposed Ctrl+Alt+Y for Check build"));
+  fireEvent.change(expression(), { target: { value: "!inTerminal" } });
+  await user.click(screen.getByRole("button", { name: "Done" }));
+  expect(readBindings()[id]).toEqual({ keys, when: "!inTerminal" });
+  await choose(user, name, "Remove Ctrl+Alt+Y");
+  expect(whenButton(name).textContent).toContain("inComposer");
+  expect(readBindings()[id]).toBeUndefined();
+  expect(readBindings()[id + "/3"]).toEqual({ keys: "Alt+P", when: "inComposer" });
+});
+
+test("a change in another window cannot redirect a recording to the next rule", async () => {
+  const third = { keys: "Alt+P", when: "inComposer" };
+  writeBindings({ "layout.tools": "Alt+H", "layout.tools/3": third });
+  const { user } = renderApp();
+  act(() => openSettings("shortcuts"));
+  await user.click(changeKeys("Side panel"));
+  const key = "whaleshark.keyboard.shortcuts";
+  const value = { "layout.tools": null, "layout.tools/3": null };
+  localStorage.setItem(key, JSON.stringify({ value }));
+  act(() => {
+    window.dispatchEvent(new StorageEvent("storage", { key }));
+  });
+  expect(changeKeys("Side panel").textContent).toBe("AltP");
+  await user.keyboard(alt("j"));
+  expect(readBindings()).toEqual({ "layout.tools": null, "layout.tools/3": third });
 });

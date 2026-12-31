@@ -1,3 +1,4 @@
+import { canMeet } from "./conditions";
 import { isFolderCommand } from "./folder-id";
 import { eventKey, parseShortcut, withoutShift, type KeyEventLike } from "./shortcuts";
 
@@ -49,8 +50,11 @@ export function acceptsNative(id: string, place: "browser" | "page") {
   );
 }
 
-export function overlap(a: string, b: string) {
-  return [true, false].some((terminal) => acceptsFocus(a, terminal) && acceptsFocus(b, terminal));
+export function overlap(a: string, b: string, left?: string, right?: string) {
+  return [true, false].some(
+    (terminal) =>
+      acceptsFocus(a, terminal) && acceptsFocus(b, terminal) && canMeet(terminal, left, right),
+  );
 }
 
 const labels: Record<string, string> = {

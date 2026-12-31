@@ -11,16 +11,21 @@ const controls =
 
 const remembered = new Map<Part, HTMLElement>();
 let webPage: Element | null = null;
+let forwarded = false;
 
 /** Runs something as a key that was pressed in a web page, which lies in `place`. */
 export function pressedIn(place: Element | null, run: () => void) {
   webPage = place;
+  forwarded = true;
   try {
     run();
   } finally {
     webPage = null;
+    forwarded = false;
   }
 }
+
+export const fromPreview = () => forwarded;
 
 function partOf(element: Element | null): Part | undefined {
   if (!element) return undefined;

@@ -29,6 +29,7 @@ import { focusRequestAfterPalette, hasNextRequest, openNextRequest } from "../re
 import {
   chooseVisit,
   commandSource,
+  currentConversationId,
   entryNamed,
   families,
   hasFeature,
@@ -47,8 +48,8 @@ import {
 import { plainText } from "../git";
 import { stopAgent } from "../composer/StopDialog";
 import { actOnOpenSession, canActOnOpenSession } from "../sessions/open-actions";
-import { sessionDraft } from "../composer/drafts";
-import { composerOf, focusComposer } from "../composer/focus";
+import { draftFor, sessionDraft } from "../composer/drafts";
+import { composerOf, focusComposer, isMessageBox } from "../composer/focus";
 import {
   publishTarget,
   canPublish,
@@ -79,7 +80,12 @@ import {
 } from "../history/history";
 import { cliConversationsFeature } from "@whaleshark/protocol";
 import { capabilitiesOf, newMachine, memoryFor, newSessionKey } from "../new-session";
-import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
+import {
+  readBindings,
+  type Bindings,
+  readSavedSetting,
+  writeSavedSetting,
+} from "../saved-settings/store";
 import {
   canCreate,
   canClose,
@@ -114,14 +120,17 @@ import {
   reopenTab,
 } from "../shell";
 import { openHelp } from "../help/dialogs";
+import { layerVisible } from "../ui/dialog-open";
 import { columnFocus } from "../ui/ListDetail";
 import { hasOpenThread, switchChatAndThread } from "./chat-or-thread";
 import { acceptsFocus, overlap, placeIds } from "./choices";
-import { differentKeys, keysInPlace, sameKeys, type KeyChoices } from "./chosen-keys";
+import { differentKeys, keysInPlace, sameKeys } from "./chosen-keys";
 import { currentFolderCommands, folderCommands } from "./folder-commands";
 import { isFolderCommand } from "./folder-id";
 import { isCovered } from "./covered";
 import { isInDesktopApp } from "./in-desktop";
+import { applies, readRule, type Context } from "./conditions";
+import { windowContext } from "./shortcut-context";
 import { goToPart } from "./window-parts";
 import { eventKey, matchesShortcut, withoutShift, type KeyEventLike } from "./shortcuts";
 
@@ -971,26 +980,26 @@ const definitions: readonly Command[] = [
 ];
 
 /** The usual key of a command, unless the command does without it for now. */
-function usualKeys(id: string, shortcut: string | undefined, choices: KeyChoices) {
+function usualKeys(id: string, shortcut: string | undefined, choices: Bindings) {
   if (id !== "session.sendNext" || !shortcut) return shortcut;
   const isElsewhere =
     Object.keys(choices).some(
       (place) =>
         isFolderCommand(place) &&
-        keysInPlace(place, choices).some(({ keys }) => sameKeys(keys, shortcut)),
+        keysInPlace(place, choices).some(({ keys, when }) => !when && sameKeys(keys, shortcut)),
     ) ||
     definitions.some(
       (other) =>
         other.id !== id &&
         overlap(id, other.id) &&
-        keysInPlace(other.id, choices).some(({ keys }) => sameKeys(keys, shortcut)),
+        keysInPlace(other.id, choices).some(({ keys, when }) => !when && sameKeys(keys, shortcut)),
     );
   return readSavedSetting("composer.returnKey") === "newline" || isElsewhere ? undefined : shortcut;
 }
 
 export const commands: readonly AppCommand[] = definitions.map((command) => {
   const shortcuts = () => {
-    const choices = readSavedSetting("keyboard.shortcuts");
+    const choices = readBindings();
     return differentKeys(command.id, choices, usualKeys(command.id, command.shortcut, choices));
   };
   const own: Pick<AppCommand, "normalShortcut" | "shortcut" | "shortcuts"> = {
@@ -1028,6 +1037,26 @@ export function shownComposer() {
   return composerOf(isNew ? newSessionKey : (currentConversation()?.session.id ?? ""));
 }
 
+export function shortcutContext(terminal?: boolean): Context {
+  const view = currentView(getHistory());
+  const newSession = view.kind === "new";
+  const current = currentConversation();
+  const id = newSession ? newSessionKey : currentConversationId();
+  const box = id === null ? null : composerOf(id);
+  const draft = !box
+    ? undefined
+    : newSession
+      ? draftFor(newSessionKey, newMachine())
+      : current && sessionDraft(current.source, current.session.id);
+  return {
+    ...windowContext(isMessageBox, terminal),
+    usageOpen: view.kind === "usage",
+    agentRunning: !!current && agentRunning(current.session),
+    composerEmpty: !!box && layerVisible(box) && box.value === "" && !draft?.occupied,
+    newSession,
+  };
+}
+
 /** Runs a command when it is available. Returns whether it ran. */
 export function runCommand(command: Command): boolean {
   if (!command.available()) return false;
@@ -1042,13 +1071,19 @@ export function runCommand(command: Command): boolean {
 export function commandsWith(
   isMeant: (keys: string) => boolean,
   candidates: readonly AppCommand[] = allCommands(),
+  context?: () => Context,
 ): AppCommand[] {
-  const choices = readSavedSetting("keyboard.shortcuts");
+  const choices = readBindings();
   const places = Object.keys(choices);
   return candidates
     .flatMap((command) => {
       const usual = usualKeys(command.id, command.normalShortcut, choices);
-      const found = keysInPlace(command.id, choices, usual).filter(({ keys }) => isMeant(keys));
+      const found = keysInPlace(command.id, choices, usual).filter(({ keys, when }) => {
+        if (!isMeant(keys)) return false;
+        if (!context || !when) return true;
+        const rule = readRule(when);
+        return !!rule && applies(rule, context());
+      });
       if (!found.length) return [];
       const chosen = found.map(({ place, isUsual }) => (isUsual ? -1 : places.indexOf(place)));
       return [{ command, chosen: Math.max(...chosen) }];
@@ -1064,11 +1099,13 @@ export function commandForKey(
   canRun: (command: Command) => boolean = (command) => command.available(),
 ): Command | undefined {
   if (event.getModifierState?.("AltGraph")) return undefined;
-  const candidates = Object.keys(readSavedSetting("keyboard.shortcuts")).some(isFolderCommand)
+  const candidates = Object.keys(readBindings()).some(isFolderCommand)
     ? [...commands, ...currentFolderCommands()]
     : commands;
+  let context: Context | undefined;
+  const current = () => (context ??= shortcutContext(terminal));
   const matching = (pressed: KeyEventLike) =>
-    commandsWith((keys) => matchesShortcut(pressed, keys), candidates).filter(
+    commandsWith((keys) => matchesShortcut(pressed, keys), candidates, current).filter(
       ({ id }) => terminal === undefined || acceptsFocus(id, terminal),
     );
   const unshifted = withoutShift(event);
