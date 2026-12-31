@@ -16,6 +16,7 @@ import {
 } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
+import { isInsideHostFolder } from "@whaleshark/protocol";
 import type { DataDir } from "./data-dir.ts";
 import { ExitError, exitCode } from "./exit.ts";
 
@@ -24,6 +25,13 @@ const verified = new AsyncLocalStorage<DataDir>();
 /** Scope the server's asynchronous work to the folder checked by prepareDataDir. */
 export function withPrivateFiles<T>(folder: DataDir, work: () => T): T {
   return verified.run(folder, work);
+}
+
+/** Run later file operations in the scope verified when they were registered. */
+export function bindPrivateFiles<A extends unknown[], T>(work: (...args: A) => T) {
+  const folder = verified.getStore();
+  if (!folder) return work;
+  return (...args: A) => withPrivateFiles(folder, () => work(...args));
 }
 
 export function windowsFiles() {
@@ -69,6 +77,13 @@ export function folderMode(path: string) {
   if (!windowsFiles()) return 0o700;
   inherited(path, true);
   return undefined;
+}
+
+/** Git owns its folders outside the data directory, where Windows uses the parent's permissions. */
+export function gitFolderMode(path: string) {
+  const root = verified.getStore()?.path;
+  if (root && windowsFiles() && !isInsideHostFolder(path, root)) return undefined;
+  return folderMode(path);
 }
 
 export function tightenFolder(path: string | number) {

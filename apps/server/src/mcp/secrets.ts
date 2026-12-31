@@ -443,7 +443,7 @@ export class Secrets {
   }
 
   prune(servers: ReadonlyMap<string, { transport: Transport }>) {
-    if (!hasDescriptors()) return;
+    if (windowsFiles()) return;
     try {
       const root = this.#folder(undefined, false);
       if (!root) return;
@@ -461,13 +461,15 @@ export class Secrets {
     transport?: Transport,
     { previous, expired }: { previous?: Transport; expired?: string } = {},
   ) {
-    if (!hasDescriptors()) return;
+    if (windowsFiles()) return;
     try {
       if (!transport) return this.remove(id);
       const folder = this.#folder(id, false);
       if (!folder) return;
       const kept = filenames(transport);
-      if (oauth(transport) && (!previous || sameClient(previous, transport))) {
+      const sameOAuth = oauth(transport) && (!previous || sameClient(previous, transport));
+      const unreadableOAuth = sameOAuth && !hasDescriptors();
+      if (sameOAuth && !unreadableOAuth) {
         if (this.#hasManual(id, transport)) {
           kept.add("oauth-clientSecret");
           kept.add("oauth-binding");
@@ -482,7 +484,7 @@ export class Secrets {
         }
       }
       for (const file of readdirSync(folder)) {
-        if (kept.has(file)) continue;
+        if (kept.has(file) || (unreadableOAuth && file.startsWith("oauth-"))) continue;
         try {
           rmSync(join(folder, file), { force: true });
         } catch {
@@ -530,7 +532,7 @@ export class Secrets {
     it leaves out. Only folders whose names `owner` accepts are touched.
   */
   retain(kept: ReadonlyMap<string, ReadonlySet<string>>, owner: (name: string) => boolean) {
-    if (!hasDescriptors()) return;
+    if (windowsFiles()) return;
     try {
       const root = this.#folder(undefined, false);
       if (!root) return;

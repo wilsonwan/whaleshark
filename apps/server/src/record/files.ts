@@ -1,5 +1,6 @@
 import type { DataDir } from "../data-dir.ts";
 import {
+  bindPrivateFiles,
   openPrivate,
   openPrivateSync,
   owned,
@@ -28,6 +29,7 @@ const maxSmallFileBytes = 1024 * 1024;
 
 const written = [tracesFile, eventsFile] as const;
 export type WrittenFile = (typeof written)[number];
+type SmallFile = typeof openFile | typeof modelsFile;
 
 /** The names of a file's pieces, the newest first. */
 export const pieceNames = (name: WrittenFile): string[] => [
@@ -60,7 +62,7 @@ export class RecordFiles {
     }
   }
 
-  async append(name: WrittenFile, text: string): Promise<void> {
+  readonly append = bindPrivateFiles(async (name: WrittenFile, text: string): Promise<void> => {
     this.#prepare();
     let file = this.#open.get(name);
     if (file && !(await this.#isThere(name, file.inode))) {
@@ -86,16 +88,16 @@ export class RecordFiles {
     await file.handle.appendFile(text);
     file.size += Buffer.byteLength(text);
     if (file.size >= this.#maxPieceBytes) await this.#rotate(name);
-  }
+  });
 
   /** Appends at once, for a process that is about to end. */
-  appendNow(name: WrittenFile, text: string): void {
+  readonly appendNow = bindPrivateFiles((name: WrittenFile, text: string): void => {
     this.#prepare();
     this.#writeNow(name, text, appendFlags);
-  }
+  });
 
   /** Replaces one of the small files as a whole. */
-  async replace(name: typeof openFile | typeof modelsFile, value: unknown): Promise<void> {
+  readonly replace = bindPrivateFiles(async (name: SmallFile, value: unknown) => {
     this.#prepare();
     const partial = join(this.folder, `${name}.new`);
     const handle = await openPrivate(partial, replaceFlags);
@@ -107,15 +109,15 @@ export class RecordFiles {
     }
     fileMode(join(this.folder, name));
     await rename(partial, join(this.folder, name));
-  }
+  });
 
-  replaceNow(name: typeof openFile | typeof modelsFile, value: unknown): void {
+  readonly replaceNow = bindPrivateFiles((name: SmallFile, value: unknown): void => {
     this.#prepare();
     this.#writeNow(name, JSON.stringify(value), replaceFlags);
-  }
+  });
 
   /** A small file's content, or undefined when there is none that can be read. */
-  read(name: typeof openFile | typeof modelsFile): unknown {
+  readonly read = bindPrivateFiles((name: SmallFile): unknown => {
     try {
       const path = join(this.folder, name);
       fileMode(path);
@@ -126,7 +128,7 @@ export class RecordFiles {
     } catch {
       return undefined;
     }
-  }
+  });
 
   /** When anything was last written here, in milliseconds since 1970. */
   lastWritten(): number | undefined {
@@ -147,7 +149,7 @@ export class RecordFiles {
   }
 
   /** Removes every file of the record, and its folder when nothing else is in it. */
-  async remove(): Promise<void> {
+  readonly remove = bindPrivateFiles(async (): Promise<void> => {
     await this.close();
     this.#prepared = false;
     if (!this.exists()) return;
@@ -156,7 +158,7 @@ export class RecordFiles {
     for (const name of [...written.flatMap(pieceNames), ...small])
       await rm(join(this.folder, name), { force: true });
     await rmdir(this.folder).catch(() => {});
-  }
+  });
 
   async #isThere(name: WrittenFile, inode: number): Promise<boolean> {
     fileMode(join(this.folder, name));

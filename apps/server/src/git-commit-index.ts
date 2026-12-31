@@ -1,4 +1,4 @@
-import { folderMode, fileMode } from "./private-files.ts";
+import { gitFolderMode, fileMode } from "./private-files.ts";
 import { randomUUID } from "node:crypto";
 import { link, mkdir, readFile, readdir, rm, rmdir, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
@@ -50,7 +50,7 @@ export async function lockCommitIndex(dataDir: string, gitDir: string) {
   const record = join(dataDir, name);
   const temp = join(gitDir, name);
   const lock = join(temp, "lock");
-  await mkdir(temp, { mode: folderMode(temp) });
+  await mkdir(temp, { mode: gitFolderMode(temp) });
   try {
     await writeFile(lock, "", { flag: "wx" });
     const tempId = await fileIdentity(temp);

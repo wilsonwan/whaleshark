@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -18,6 +19,8 @@ import { preparePrivateFolder } from "./backup.ts";
 import { CloudAccess } from "./dictation/cloud-access.ts";
 import { writeJsonFile } from "./dictation/json-file.ts";
 import { Secrets } from "./mcp/secrets.ts";
+import { lockCommitIndex } from "./git-commit-index.ts";
+import { prepareWorktreeFolders } from "./worktrees.ts";
 import { RawLog } from "./raw-log.ts";
 import { PendingStops } from "./pending-stops.ts";
 import {
@@ -163,5 +166,34 @@ test("Windows cannot read, change or prune descriptor-based credentials", () => 
     expect(cloud.readKey("title-api")).toBeUndefined();
     expect(() => cloud.removeKey("title-api")).toThrow();
     expect(readFileSync(key, "utf8")).toBe("keep");
+  });
+});
+
+test("Windows keeps the commit index in the repository and its recovery record in the data folder", async () => {
+  const gitDir = join(root, ".git");
+  mkdirSync(gitDir);
+  await withPrivateFiles({ path, identity }, async () => {
+    const lock = await lockCommitIndex(path, gitDir);
+    expect(lock).toBeDefined();
+    try {
+      expect(readdirSync(path)).toEqual([expect.stringMatching(/^commit-index-/)]);
+      expect(statSync(join(gitDir, "index.lock")).isFile()).toBe(true);
+      expect(() => fileMode(lock!.temporary)).toThrow();
+      expect(await lockCommitIndex(path, gitDir)).toBeUndefined();
+    } finally {
+      await lock?.release();
+    }
+    expect(readdirSync(path)).toEqual([]);
+    expect(readdirSync(gitDir)).toEqual([]);
+  });
+});
+
+test("Windows can prepare a chosen worktree folder without treating it as private storage", async () => {
+  const base = join(root, "chosen");
+  const folder = join(base, "repo");
+  await withPrivateFiles({ path, identity }, async () => {
+    await prepareWorktreeFolders({ base, folder });
+    expect(statSync(folder).isDirectory()).toBe(true);
+    expect(() => folderMode(folder)).toThrow();
   });
 });
