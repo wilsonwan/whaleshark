@@ -50,6 +50,7 @@ fun iconChoices(project: String) =
 
 const val FOLDER_COMMANDS = "folder-commands"
 const val WORKTREE_SETUP = "worktree-setup"
+const val WORKTREE_SETUP_WAIT = "worktree-setup-wait"
 const val MAX_FOLDER_COMMANDS = 20
 
 /** [page] is the full address of its page, or null when it has none. */
@@ -58,12 +59,23 @@ data class FolderCommand(
     val line: String,
     val page: String? = null,
     val setup: Boolean = false,
+    val waitForSetup: Boolean = false,
 ) {
-    internal fun json(pages: Boolean = false, setupSupported: Boolean = false) = buildJsonObject {
+    internal fun json(
+        pages: Boolean = false,
+        setupSupported: Boolean = false,
+        waitSupported: Boolean = false,
+    ) = buildJsonObject {
         put("name", name)
         put("line", line)
         if (pages) put("page", page)
-        if (setupSupported) put("setup", setup)
+        if (setupSupported) {
+            put("setup", setup)
+            if (waitSupported) {
+                require(!waitForSetup || setup)
+                put("waitForSetup", waitForSetup)
+            }
+        }
     }
 }
 
@@ -74,15 +86,18 @@ fun setFolderCommands(
     expectedCommands: List<FolderCommand>,
     pages: Boolean,
     setupSupported: Boolean = false,
+    waitSupported: Boolean = false,
 ) =
     choose(project) {
         if (setupSupported) {
             require(commands.count { it.setup } <= 1)
             require(expectedCommands.count { it.setup } <= 1)
         }
-        putJsonArray("commands") { commands.forEach { add(it.json(pages, setupSupported)) } }
+        putJsonArray("commands") {
+            commands.forEach { add(it.json(pages, setupSupported, waitSupported)) }
+        }
         putJsonArray("expectedCommands") {
-            expectedCommands.forEach { add(it.json(pages, setupSupported)) }
+            expectedCommands.forEach { add(it.json(pages, setupSupported, waitSupported)) }
         }
     }
 

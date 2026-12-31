@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.protocol.WORKTREE_SETUP
+import io.github.wilsonwan.whaleshark.protocol.WORKTREE_SETUP_WAIT
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedTerminals
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -21,10 +22,19 @@ class WorktreeSetupCardTest : ShellFixture() {
     private var attempt = 1
     private var state = "running"
     private var agent = "succeeded"
+    private var waitForSetup = false
+    private val cancel = "sessions.cancelWorktreeSetup"
+    private val retry = "sessions.retryWorktreeSetup"
+
+    private fun action(number: Int) = buildJsonObject {
+        put("session", "s1")
+        put("attempt", "attempt-$number")
+    }
 
     private fun setup() = buildJsonObject {
         putJsonObject("setup") {
             put("attempt", "attempt-$attempt")
+            if (waitForSetup) put("waitForSetup", true)
             putJsonObject("command") {
                 put("name", "Prepare")
                 put("line", "make prepare --verbose")
@@ -88,7 +98,17 @@ class WorktreeSetupCardTest : ShellFixture() {
         terminals.add("other", "Other")
         terminals.add("setup-1", "Prepare")
         terminals.givesText(lines)
-        if (supported) fake.features = fake.features + WORKTREE_SETUP
+        if (supported) fake.features = fake.features + WORKTREE_SETUP + "folder-commands"
+        if (waitForSetup) fake.features = fake.features + WORKTREE_SETUP_WAIT
+        fake.answers(cancel) {
+            state = "cancelled"
+            setup()
+        }
+        fake.answers(retry) {
+            attempt++
+            state = "running"
+            setup()
+        }
         fake.answers("sessions.worktreeSetup") { setup() }
         fake.answers("sessions.worktree") {
             buildJsonObject {
@@ -150,7 +170,7 @@ class WorktreeSetupCardTest : ShellFixture() {
     }
 
     @Test
-    fun reconnectShowsTheFailedAttemptWithItsOutputAndNoPhoneControls() = runTest {
+    fun reconnectShowsTheFailedAttemptAndRetriesWithoutWaitingSupport() = runTest {
         enter()
         loaded("setup-output")
         val calls = fake.params("sessions.worktreeSetup").size
@@ -171,8 +191,26 @@ class WorktreeSetupCardTest : ShellFixture() {
         tag("setup-details").performScrollTo().performClick()
         flush()
         tag("setup-output").assertTextContains("install stopped", substring = true)
-        compose.onNodeWithText("Retry").assertDoesNotExist()
-        compose.onNodeWithText("Cancel").assertDoesNotExist()
+        compose.onNodeWithText("The agent has already started.").assertExists()
+        tag("setup-edit").performScrollTo().performClick()
+        tag("setup-retry").assertIsNotEnabled()
+        tag("add-command").performScrollTo().performClick()
+        tag("command-wait").assertDoesNotExist()
+        tag("command-name").performTextInput("Prepare")
+        tag("command-line").performTextInput("make new")
+        tag("command-setup").performScrollTo().performClick()
+        tag("save-command").performScrollTo().performClick()
+        repeat(3) { flush() }
+        terminals.add("setup-2", "Prepare")
+        val response = fake.hold(retry)
+        tag("setup-retry").performScrollTo().performClick()
+        flush()
+        tag("setup-retry").assertIsNotEnabled()
+        tag("setup-edit").assertIsNotEnabled()
+        response.complete(Unit)
+        repeat(3) { flush() }
+        assertEquals(action(1), fake.params(retry).single())
+        tag("setup-cancel").assertExists()
         assertTrue(fake.params("terminals.create").isEmpty())
     }
 
@@ -189,8 +227,9 @@ class WorktreeSetupCardTest : ShellFixture() {
         val warning =
             "Setup was stopped. A service the command deliberately moved to the background may still be running."
         compose.onNodeWithText(warning, substring = true).assertExists()
-        compose.onNodeWithText("Retry").assertDoesNotExist()
-        compose.onNodeWithText("Cancel").assertDoesNotExist()
+        tag("setup-retry").assertIsEnabled()
+        tag("setup-edit").assertIsEnabled()
+        tag("setup-cancel").assertDoesNotExist()
         attempt = 3
         terminals.add("setup-3", "Prepare")
         lines.clear()
@@ -205,6 +244,53 @@ class WorktreeSetupCardTest : ShellFixture() {
         refresh()
         tag("worktree-setup").assertDoesNotExist()
         tag("item-first").assertExists()
+    }
+
+    @Test
+    fun cancellingAndRetryingUseTheDisplayedAttemptAndKeepTheFirstMessage() = runTest {
+        agent = "pending"
+        waitForSetup = true
+        enter()
+        compose.onNodeWithText("The agent is waiting for setup.").assertExists()
+        tag("setup-cancel").performScrollTo().performClick()
+        repeat(3) { flush() }
+        assertEquals(action(1), fake.params(cancel).single())
+        compose.onNodeWithText("Check for it before retrying.", substring = true).assertExists()
+        compose.onNodeWithText("The agent has not started.", substring = true).assertExists()
+        fake.failNext(retry, "not_allowed", "Approve a command first.")
+        tag("setup-retry").performScrollTo().performClick()
+        repeat(3) { flush() }
+        compose.onNodeWithText("Approve a command first.").assertExists()
+        terminals.add("setup-2", "Prepare")
+        lines.clear()
+        lines += "new attempt"
+        tag("setup-retry").performScrollTo().performClick()
+        repeat(3) { flush() }
+        assertEquals(listOf(action(1), action(1)), fake.params(retry))
+        tag("setup-output").assertTextEquals("new attempt")
+        tag("setup-cancel").performScrollTo().performClick()
+        repeat(3) { flush() }
+        assertEquals(action(2), fake.params(cancel).last())
+        tag("item-first").assertExists()
+        assertTrue(fake.params("sessions.send").isEmpty())
+    }
+
+    @Test
+    fun aLateReadCannotReplaceTheRetriedAttempt() = runTest {
+        state = "failed"
+        enter()
+        val read = fake.hold("sessions.worktreeSetup")
+        repeat(3) { refresh() }
+        terminals.add("setup-2", "Prepare")
+        tag("setup-retry").performScrollTo().performClick()
+        repeat(3) { flush() }
+        tag("setup-cancel").assertExists()
+        read.complete(Unit)
+        repeat(3) { flush() }
+        tag("setup-retry").assertDoesNotExist()
+        tag("setup-cancel").performScrollTo().performClick()
+        repeat(3) { flush() }
+        assertEquals(action(2), fake.params(cancel).single())
     }
 
     @Test

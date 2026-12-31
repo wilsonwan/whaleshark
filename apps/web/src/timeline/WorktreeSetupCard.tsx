@@ -211,6 +211,7 @@ function LiveSetup({ session, ahead }: { session: string; ahead: number }) {
   const [setup, setSetup] = useState<WorktreeSetup | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, fail] = useState("");
+  const [readError, setReadError] = useState("");
   const [details, expand] = useState(false);
   const [editing, edit] = useState(false);
   const shown = useRef<string | undefined>(undefined);
@@ -231,9 +232,11 @@ function LiveSetup({ session, ahead }: { session: string; ahead: number }) {
       const result = await source.worktreeSetup(session);
       if (!active) return;
       if (!result.ok) {
+        setReadError(result.failure.message);
         timer = setTimeout(() => void refresh(), retryRefreshMs);
         return;
       }
+      setReadError("");
       const next = result.value;
       if (shown.current === next?.attempt) setSetup(next);
       else showAttempt(next);
@@ -250,7 +253,8 @@ function LiveSetup({ session, ahead }: { session: string; ahead: number }) {
 
   if (!setup) return null;
   const { attempt, state, command, steps, terminal, started, ended, reason, exitCode } = setup;
-  const agentFailed = agentState(setup) === "failed";
+  const agent = agentState(setup);
+  const agentFailed = agent === "failed" || agent === "cancelled";
   const running = state === "running";
   const preparing = running || state === "succeeded";
   const startingAgent = state === "succeeded" && preparingWorktree(setup);
@@ -261,6 +265,7 @@ function LiveSetup({ session, ahead }: { session: string; ahead: number }) {
   const now = Date.now() + ahead;
   const total = (startingAgent ? now : (ended ?? now)) - started;
   const canRetry = retryable(state);
+  const waiting = setup.waitForSetup && agent === "pending" && (running || canRetry);
   const problem =
     reason ??
     (exitCode !== undefined
@@ -269,6 +274,7 @@ function LiveSetup({ session, ahead }: { session: string; ahead: number }) {
   async function change() {
     if (busy) return;
     setBusy(true);
+    setReadError("");
     fail("");
     const result = running
       ? await source.cancelWorktreeSetup(session, attempt)
@@ -304,7 +310,16 @@ function LiveSetup({ session, ahead }: { session: string; ahead: number }) {
           <Revealed text={state === "cancelled" ? retryWarning : problem} />
         </p>
       )}
-      {((preparing && !complete) || details) && (
+      {waiting ? (
+        <p className="text-muted">
+          {running
+            ? "The agent is waiting for setup."
+            : "The agent has not started. Retry setup to send your first message."}
+        </p>
+      ) : (running || canRetry) && (agent === "succeeded" || agent === "skipped") ? (
+        <p className="text-muted">The agent has already started.</p>
+      ) : null}
+      {((preparing && !complete) || waiting || details) && (
         <div className="flex flex-col gap-1">
           {steps.map((step) => (
             <div key={step.kind}>
@@ -373,9 +388,9 @@ function LiveSetup({ session, ahead }: { session: string; ahead: number }) {
           }}
         />
       )}
-      {error && (
+      {(error || readError) && (
         <p role="alert" className="text-error wrap-anywhere">
-          <Revealed text={error} />
+          <Revealed text={error || readError} />
         </p>
       )}
     </section>

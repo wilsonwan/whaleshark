@@ -220,6 +220,7 @@ describe("client connection", () => {
           "folder-commands",
           "command-pages",
           "worktree-setup",
+          "worktree-setup-wait",
           "folder-pins",
           "folder-order",
           "folder-archive",

@@ -595,9 +595,12 @@ internal fun readProject(data: Fields) =
                                 ?.content
                                 ?.takeIf(::validCommandPage),
                             it.optional("setup", ::readBoolean) == true,
+                            it.optional("waitForSetup", ::readBoolean) == true,
                         )
                     }
                     .also { commands ->
+                        if (commands.any { it.waitForSetup && !it.setup })
+                            invalid(data.at("commands"), "only setup can delay the agent")
                         if (commands.count { it.setup } > 1)
                             invalid(data.at("commands"), "expected at most one setup command")
                     }

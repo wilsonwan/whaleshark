@@ -136,6 +136,7 @@ export interface Turn {
   /** When it started, moved on by the time it waited for the person. */
   workingSince: number;
   askedAt?: number;
+  waitingForSetup?: boolean;
   preparing: boolean;
   /** Told once whether the new agent has it, or why it could not start. */
   begun?: (failure?: string) => void;

@@ -5,6 +5,7 @@ import {
   maxFolderCommands,
   readCommandPage,
   worktreeSetupFeature,
+  worktreeSetupWaitFeature,
   type CommandChoice,
   type SavedCommand,
 } from "@whaleshark/protocol";
@@ -25,6 +26,7 @@ interface Draft {
   line: string;
   page: string;
   setup: boolean;
+  waitForSetup: boolean;
   original?: SavedCommand;
 }
 
@@ -41,17 +43,25 @@ export function ProjectCommands({
   const rows = project.commands ?? [];
   const hasPages = hasFeature(source.getConnection(), commandPagesFeature);
   const hasSetup = hasFeature(source.getConnection(), worktreeSetupFeature);
+  const hasWait = hasSetup && hasFeature(source.getConnection(), worktreeSetupWaitFeature);
   const approved = rows.find((row) => row.setup);
   const hint = useId();
   const [draft, edit] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, fail] = useState<string | null>(null);
   const locked = busy || offline;
-  const choiceOf = ({ name, line, page = null, setup = false }: CommandChoice): CommandChoice => ({
+  const choiceOf = ({
+    name,
+    line,
+    page = null,
+    setup = false,
+    waitForSetup = false,
+  }: CommandChoice): CommandChoice => ({
     name,
     line,
     ...(hasPages && { page }),
     ...(hasSetup && { setup }),
+    ...(hasWait && { waitForSetup: setup && waitForSetup }),
   });
   async function save(commands: CommandChoice[]) {
     if (locked) return;
@@ -95,6 +105,7 @@ export function ProjectCommands({
                 ...row,
                 page: shortPage(row.page),
                 setup: hasSetup && !!row.setup,
+                waitForSetup: hasWait && !!row.waitForSetup,
                 original: row,
               })
             }
@@ -124,16 +135,18 @@ export function ProjectCommands({
               line: draft.line,
               page,
               setup: hasSetup && draft.setup,
+              waitForSetup: hasWait && draft.setup && draft.waitForSetup,
             };
             const index = rows.findIndex(
-              ({ name, line, page, setup }) =>
+              ({ name, line, page, setup, waitForSetup }) =>
                 name === draft.original?.name &&
                 line === draft.original.line &&
                 page === draft.original.page &&
-                (!hasSetup || !!setup === !!draft.original.setup),
+                (!hasSetup || !!setup === !!draft.original.setup) &&
+                (!hasWait || !!waitForSetup === !!draft.original.waitForSetup),
             );
             const next: CommandChoice[] = rows.map((row) =>
-              command.setup && row.setup ? { ...row, setup: false } : row,
+              command.setup && row.setup ? { ...row, setup: false, waitForSetup: false } : row,
             );
             if (!draft.original) next.push(command);
             else if (index === -1) return fail("This command changed or was removed.");
@@ -162,7 +175,9 @@ export function ProjectCommands({
             className="min-w-40 flex-1"
             mono
             value={draft.line}
-            onChange={(e) => edit({ ...draft, line: e.target.value, setup: false })}
+            onChange={(e) =>
+              edit({ ...draft, line: e.target.value, setup: false, waitForSetup: false })
+            }
           />
           {hasPages && (
             <div className="flex w-full flex-col gap-1">
@@ -198,10 +213,23 @@ export function ProjectCommands({
                 label="Run when creating a worktree"
                 checked={draft.setup}
                 disabled={locked || !draft.line.trim()}
-                onCheckedChange={(setup) => edit({ ...draft, setup })}
+                onCheckedChange={(setup) => edit({ ...draft, setup, waitForSetup: false })}
               />
+              {hasWait && (
+                <Switch
+                  label="Wait for setup before starting the agent"
+                  className="max-w-full [&>span]:whitespace-normal"
+                  checked={draft.waitForSetup}
+                  disabled={locked || !draft.setup}
+                  onCheckedChange={(waitForSetup) => edit({ ...draft, waitForSetup })}
+                />
+              )}
               <p className="text-small text-muted">
-                Runs automatically on this computer in each new worktree, alongside the agent.
+                {!draft.setup
+                  ? "Turn on automatic setup to run this command in each new worktree on this computer."
+                  : hasWait && draft.waitForSetup
+                    ? "The agent waits until the command succeeds in the new worktree."
+                    : "The agent starts alongside the automatic command in each new worktree."}
               </p>
               {draft.setup && approved && approved.name !== draft.original?.name && (
                 <p className="text-small wrap-anywhere" role="status">
@@ -210,7 +238,7 @@ export function ProjectCommands({
               )}
               {!draft.setup && draft.original?.setup && draft.original.line !== draft.line && (
                 <p className="text-small" role="status">
-                  Turn this on again to approve the changed command.
+                  Turn on automatic setup again to approve the changed command.
                 </p>
               )}
             </div>
@@ -235,7 +263,9 @@ export function ProjectCommands({
           <Button
             className="self-start"
             disabled={locked}
-            onClick={() => edit({ name: "", line: "", page: "", setup: false })}
+            onClick={() =>
+              edit({ name: "", line: "", page: "", setup: false, waitForSetup: false })
+            }
           >
             Add command
           </Button>
