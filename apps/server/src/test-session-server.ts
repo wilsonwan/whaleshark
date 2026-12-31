@@ -466,7 +466,9 @@ export async function waitForUpdate<T>(
   }
 }
 
-function retainedBytes({ child }: ServerProcess): Promise<number> {
+function retainedBytes(server: ServerProcess): Promise<number> {
+  if (!("send" in server.child)) throw new Error("Measuring memory needs an IPC channel");
+  const child = server.child;
   return new Promise((resolve, reject) => {
     function disconnect() {
       child.off("message", measured);

@@ -180,7 +180,19 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/install
-      - run: pnpm test:windows
+      - run: pnpm test:windows desktop
+  windows-server:
+    name: Server tests on Windows
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.test == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install
+      - run: pnpm test:windows server
   wsl-servers:
     name: "Servers for WSL"
     needs: changes
