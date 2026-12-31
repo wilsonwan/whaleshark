@@ -200,3 +200,62 @@ describe("the snooze choices", () => {
     expect(read([{ after: 60 }, time])).toBeUndefined();
   });
 });
+
+describe("the session summary layout", () => {
+  const setting = savedSettings["session.summaryLayout"];
+  test("one layout on this device starts with eleven of sixteen rows", () => {
+    expect([setting.belongs, setting.perComputer]).toEqual(["device", false]);
+    const rows = setting.initial.flatMap((s) => s.rows);
+    expect(rows).toHaveLength(16);
+    expect(rows.filter((r) => !r.shown).map((r) => r.id)).toEqual([
+      "git",
+      "plan",
+      "limits",
+      "context",
+      "resources",
+    ]);
+    expect(setting.read([])).toEqual(setting.initial);
+    expect(savedSettings["session.summary"].initial).toBe(true);
+  });
+  test("invalid structures fall back through the store", () => {
+    for (const bad of [
+      null,
+      true,
+      "folder",
+      {},
+      [{}],
+      [{ id: "workspace", rows: [{ id: "computer", shown: 1 }] }],
+      [{ id: "", rows: [] }],
+    ])
+      expect(setting.read(bad)).toBeUndefined();
+  });
+  test("the first occurrence wins, missing defaults return and future entries survive an edit", () => {
+    const newer = { id: "more", shown: true };
+    const future = { id: "newSection", rows: [newer] };
+    const changes = { id: "changes", shown: false };
+    const layout = setting.read([
+      future,
+      {
+        id: "repository",
+        rows: [changes, newer, { ...changes, shown: true }, { id: "branch", shown: true }],
+      },
+      { id: "repository", rows: [] },
+      future,
+    ])!;
+    expect(layout.filter((s) => s.id === "newSection")).toEqual([future]);
+    expect(layout.filter((s) => s.id === "repository")).toEqual([
+      {
+        id: "repository",
+        rows: [
+          changes,
+          newer,
+          { id: "branch", shown: true },
+          { id: "git", shown: false },
+          { id: "repository", shown: true },
+        ],
+      },
+    ]);
+    expect(layout.find((s) => s.id === "workspace")).toEqual(setting.initial[0]);
+    expect(setting.read(layout)).toEqual(layout);
+  });
+});

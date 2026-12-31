@@ -1,3 +1,4 @@
+import { SummaryChoices } from "../session-summary";
 import { ChangeSettings } from "./ChangeSettings";
 import { ColourThemes } from "./ColourThemes";
 import { savedSettings } from "@whaleshark/protocol";
@@ -90,6 +91,11 @@ export function GeneralPage() {
         <PixelSetting setting="messageTextSize" name="Message size" />
         <PixelSetting setting="codeTextSize" name="Code size" />
         <PanelMovement />
+        <SettingsRow
+          name="Session summary"
+          description="Right-click the card to choose details, or drag its handles to arrange them."
+          control={(id) => <SummaryChoices labelledBy={id} />}
+        />
       </SettingsGroup>
       <ChangeSettings />
       <ConversationSettings />

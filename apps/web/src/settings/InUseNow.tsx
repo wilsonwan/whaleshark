@@ -1,16 +1,12 @@
-import { useEffect, useState } from "react";
 import { ChevronRight } from "lucide-react";
-import { computerUseFeature, type ComputerUse } from "@whaleshark/protocol";
+import { type ComputerUse } from "@whaleshark/protocol";
 import { formatSize } from "../dictation";
-import { rememberWarning, warningWords } from "../machines";
+import { useComputerReading, warningWords } from "../machines";
 import {
-  hasFeature,
-  ready,
   openSession,
   sessionTitle,
   useSessionReference,
   useSource,
-  useConnection,
   SourceProvider,
 } from "../sessions";
 
@@ -98,43 +94,8 @@ export function Reading({ reading }: { reading: ComputerUse }) {
 }
 
 function Monitor() {
-  const source = useSource();
-  const connection = useConnection();
-  const [answer, setAnswer] = useState<{
-    connection: typeof connection;
-    reading: ComputerUse | undefined;
-  }>();
-  useEffect(() => {
-    if (!ready(connection) || !hasFeature(connection, computerUseFeature)) return;
-    let live = true;
-    let pending = false;
-    let timer: number | undefined;
-    async function update() {
-      if (document.hidden || pending) return;
-      pending = true;
-      const result = await source.computerUse();
-      pending = false;
-      if (!live) return;
-      const reading = result.ok ? result.value : undefined;
-      rememberWarning(connection, reading && warningWords(reading));
-      setAnswer({ connection, reading });
-      timer = window.setTimeout(() => void update(), 2000);
-    }
-    function visibility() {
-      window.clearTimeout(timer);
-      if (!document.hidden) void update();
-    }
-    document.addEventListener("visibilitychange", visibility);
-    void update();
-    return () => {
-      live = false;
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", visibility);
-    };
-  }, [source, connection]);
-  return answer?.connection === connection && answer.reading ? (
-    <Reading reading={answer.reading} />
-  ) : null;
+  const reading = useComputerReading(true);
+  return reading ? <Reading reading={reading} /> : null;
 }
 
 export function InUseNow({ machine }: { machine: string }) {

@@ -164,7 +164,7 @@ export function showTerminals(create: boolean | FolderCommand = false) {
       };
     }
   }
-  toggleBottom();
+  if (!getLayout().state.bottom) toggleBottom();
 }
 export function openTerminals() {
   if (!getLayout().state.bottom) showTerminals();
@@ -185,8 +185,8 @@ export function newTerminal() {
   startTerminal();
 }
 export function startTerminal(command?: FolderCommand) {
-  if (!getLayout().state.bottom) showTerminals(command ?? true);
-  else if (current?.shown) {
+  if (!getLayout().state.bottom || !current?.shown) showTerminals(command ?? true);
+  else {
     requestFocus();
     void current.shown.create(command);
   }
