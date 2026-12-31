@@ -187,6 +187,11 @@ test.each([
 test.each([
   ["Send it to Priya, no, I mean Marcus.", "Priya", "Send it to Marcus."],
   ["Ask Priya first, no, I mean Marcus first.", "Priya", "Ask Marcus first."],
+  [
+    "Review the budget for next quarter, no, I mean forecast.",
+    "budget for next quarter",
+    "Review the forecast.",
+  ],
   ["Deploy it to Kubernetes, no, I mean Docker.", "Kubernetes", "Deploy it to Docker."],
 ])("a spoken correction can supersede a listed term in %s", (spoken, term, revised) => {
   expect(checkFinalRevision(spoken, [{ term }], revised)).toEqual({ revised });
@@ -194,17 +199,73 @@ test.each([
 
 test.each([
   ["Meet at", "3:30", "4:30", "4:35"],
+  ["Meet at", "3 p.m.", "4 p.m.", "4 a.m."],
+  ["Meet at", "9 a.m.", "10 a.m.", "10"],
+  ["Meet at", "3:30pm", "4:30pm", "4:30"],
+  ["Meet at", "9:30AM", "10:30AM", "10:30PM"],
+  ["Meet at", "3:30p.m.", "4:30p.m.", "4:30a.m."],
   ["Pay", "$30", "$40", "40"],
+  ["Pay", "$3k", "$4k", "$4"],
   ["Give", "20%", "30%", "30"],
   ["Pay", "1,200", "1,300", "1,200"],
   ["Pay", "€1,200.50", "€1,300.50", "€1,300.05"],
 ])("a correction from %s %s keeps the entire spoken value", (prefix, old, next, wrong) => {
-  const spoken = `${prefix} ${old}, no, I mean ${next}.`;
-  const revised = `${prefix} ${next}.`;
+  const sentence = (value: string) => `${prefix} ${value}` + (value.endsWith(".") ? "" : ".");
+  const spoken = sentence(`${old}, no, I mean ${next}`);
+  const revised = sentence(next);
   expect(checkFinalRevision(spoken, [], revised)).toEqual({ revised });
   expect(typeof checkRevision(spoken, [], revised)).toBe("string");
-  expect(typeof checkFinalRevision(spoken, [], `${prefix} ${wrong}.`)).toBe("string");
-  expect(typeof checkFinalRevision(`${prefix} ${old}.`, [], revised)).toBe("string");
+  expect(typeof checkFinalRevision(spoken, [], sentence(wrong))).toBe("string");
+  expect(typeof checkFinalRevision(sentence(old), [], revised)).toBe("string");
+});
+
+test.each([
+  ["Call", "Dr. Smith", "Dr. Jones"],
+  ["Book a flight to", "New York", "San Francisco"],
+  ["Send it to", "Priya Patel", "Marcus Jones"],
+  ["Meet", "next Tuesday", "this Friday"],
+  ["Use", "Visual Studio Code", "Docker"],
+  ["Visit", "New York City Hall", "City Hall West"],
+])("a whole phrase can replace %s %s with or without a word list", (prefix, old, next) => {
+  const spoken = `${prefix} ${old}, no, I mean ${next}.`;
+  const revised = `${prefix} ${next}.`;
+  for (const entries of [[], [{ term: old }]]) {
+    expect(checkFinalRevision(spoken, entries, revised)).toEqual({ revised });
+    expect(typeof checkFinalRevision(`${prefix} ${old}.`, entries, revised)).toBe("string");
+  }
+});
+
+test("a restatement can change both a listed recipient and an amount", () => {
+  const spoken = "Send Priya four folders, no, I mean send Marcus six folders.";
+  const revised = "Send Marcus six folders.";
+  for (const entries of [[], [{ term: "Priya" }]]) {
+    expect(checkFinalRevision(spoken, entries, revised)).toEqual({ revised });
+    for (const wrong of [
+      "Send six folders.",
+      "Send Marcus four folders.",
+      "Send Alex six folders.",
+    ])
+      expect(typeof checkFinalRevision(spoken, entries, wrong)).toBe("string");
+  }
+});
+
+test.each([
+  ["Keep this. Call Dr. Smith, no, I mean Dr. Jones.", "Call Dr. Jones."],
+  ["Keep this. New York, no, I mean San Francisco.", "San Francisco."],
+  ["Send Priya four folders, no, I mean six folders tomorrow.", "Send six folders tomorrow."],
+  ["Send Priya four folders, no, I mean send six folders tomorrow.", "Send six folders tomorrow."],
+  ["Send Priya four folders, no, I mean six folders. Wait.", "Send six folders. Wait."],
+  ["Send Priya four folders, no, I mean folders. Six more.", "Send Priya folders. Six more."],
+])("a correction cannot borrow words from elsewhere in %s", (spoken, answer) => {
+  for (const entries of [[], [{ term: "Priya" }]]) {
+    expect(typeof checkFinalRevision(spoken, entries, answer)).toBe("string");
+  }
+});
+
+test.each(["no,", "sorry,", "try again"])("a short phrase can follow the cue %s", (cue) => {
+  const spoken = `Meet next Tuesday, ${cue} this Friday.`;
+  const revised = "Meet this Friday.";
+  expect(checkFinalRevision(spoken, [], revised, "try again")).toEqual({ revised });
 });
 
 test("correcting a quantity keeps the recipient and other amounts", () => {

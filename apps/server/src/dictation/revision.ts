@@ -72,8 +72,9 @@ function unwrap(text: string, answer: string) {
 }
 
 const tokenPattern = new RegExp(`(${dictationWord.source})|\\S`, "gu");
-const quantity = /\p{Sc}?\p{Nd}+(?:[.,:]\p{Nd}+)*%?(?![\p{L}\p{Nd}]|['._/-][\p{L}\p{Nd}])/u;
-const finalTokenPattern = new RegExp(`(${quantity.source}|${dictationWord.source})|\\S`, "gu");
+const quantity =
+  /\p{Sc}?\p{Nd}+(?:[.,:]\p{Nd}+)*(?: ?[ap]\.?m|[kmbt%])?(?![\p{L}\p{Nd}]|['._/-][\p{L}\p{Nd}])/iu;
+const finalTokenPattern = new RegExp(`(${quantity.source}|${dictationWord.source})|\\S`, "giu");
 
 function tokens(text: string, pattern = tokenPattern) {
   const parts = Array.from(text.matchAll(/[\p{L}\p{Nd}]+/gu));
@@ -276,6 +277,29 @@ function termSpans(words: Token[], start: number, fixed?: Set<number>) {
   return spans;
 }
 
+function sentenceBreak(text: string, previous: Token, next: Token) {
+  const gap = text.slice(previous.end, next.start);
+  if (/^(?:Dr|Mr|Mrs|Ms|Prof)$/iu.test(previous.value) && gap.trim() === ".") return false;
+  return /[.!?。！？]/u.test(gap);
+}
+
+function accountsForNumbersAndNegations(
+  old: Token[],
+  replacement: Token[],
+  same: (a: Token, b: Token) => boolean,
+) {
+  const amounts = old.filter((t) => t.number).length;
+  if (amounts > replacement.filter((t) => t.number).length) return false;
+  if (amounts) {
+    const changed = replacement.findIndex((word, i) => !same(old[i], word));
+    if (changed >= 0 && replacement[changed].number && !old[changed].number) return false;
+  }
+  return (
+    !old.some((t) => t.negation) ||
+    replacement.some((t) => old.some((o) => !o.negation && !o.number && same(o, t)))
+  );
+}
+
 export function checkFinalRevision(
   text: string,
   entries: readonly { term: string }[],
@@ -304,6 +328,7 @@ export function checkFinalRevision(
   if (source.length < target.length) return strict;
   if (source.length === target.length && source.every((t, i) => same(t, target[i])))
     return { revised };
+  const terms = new Set(entries.map(({ term }) => term));
   const continuations = source.map((_, i) => [i]);
   const cues = [phrase, ...correctionCues]
     .map((cue) => content(cue.toLowerCase()).map((t) => t.value))
@@ -317,45 +342,43 @@ export function checkFinalRevision(
       )
         continue;
       const limit = Math.min(at, 12, source.length - target.length - cue.length);
+      let end = next;
+      while (
+        end < next + limit &&
+        source[end]?.word &&
+        (end === next || !sentenceBreak(text, source[end - 1], source[end]))
+      )
+        end++;
+      if (end === next) continue;
+      const cueText = cue.join(" ");
+      const punctuated = /[,!]/u.test(text.slice(source[next - 1].end, source[next].start));
       for (let removed = 1; removed <= limit; removed++) {
         const start = at - removed;
+        if (
+          !source[start].word ||
+          (removed > 1 && sentenceBreak(text, source[start], source[start + 1]))
+        )
+          break;
         const old = source.slice(start, at);
-        const replacement = source.slice(next, next + removed);
-        if (!replacement.length || [...old, ...replacement].some((t) => !t.word)) continue;
-        if (/[.!?。！？]/u.test(text.slice(old[0].start, old.at(-1)!.end).replace(/\d\.\d/gu, "")))
-          continue;
-        if (
-          old.some((t) => fixed.has(t.start)) &&
-          (replacement.length !== old.length ||
-            old.filter((t, i) => !same(t, replacement[i])).length > 1)
-        )
-          continue;
-        if (old.filter((t) => t.number).length > replacement.filter((t) => t.number).length)
-          continue;
-        if (
-          old.some((t) => t.negation) &&
-          !replacement.some((t) => old.some((o) => !o.negation && !o.number && same(o, t)))
-        )
-          continue;
-        if (
-          removed > 1 &&
-          !replacement.some((t) => old.some((o) => same(o, t))) &&
-          cue.join(" ") !== "scratch that"
-        )
-          continue;
-        if (
-          cue.length === 1 &&
-          cue[0] === "no" &&
-          !/[,!]/u.test(text.slice(source[at].end, source[next].start)) &&
-          !(old[0].number && replacement[0].number)
-        )
-          continue;
+        const replacement = source.slice(next, Math.min(end, next + removed));
+        if (!accountsForNumbersAndNegations(old, replacement, same)) continue;
+        if (cueText === "no" && !punctuated && !(old[0].number && replacement[0].number)) continue;
+        const wholePhrase =
+          removed <= maxTermWords &&
+          (cueText !== "sorry" || punctuated) &&
+          (replacement.length === removed ||
+            terms.has(text.slice(old[0].start, old.at(-1)!.end)) ||
+            old.every((t) => /^\p{Lu}/u.test(t.value)));
+        if (!wholePhrase && removed > 1) {
+          if (old.some((t) => fixed.has(t.start)) && replacement.length !== removed) continue;
+          if (cueText !== "scratch that" && !replacement.some((t) => old.some((o) => same(o, t))))
+            continue;
+        }
         continuations[start].push(next);
       }
     }
   }
 
-  const terms = new Set(entries.map(({ term }) => term));
   const spellings = target.map((first, j) =>
     termSpans(target, j).filter((span) => terms.has(revised.slice(first.start, span.at(-1)!.end))),
   );

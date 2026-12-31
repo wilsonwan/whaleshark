@@ -822,6 +822,29 @@ test("one final correction across a pause with no list, five recordings", async 
   expect(client.events("dictation.cleaning")).toHaveLength(5);
 });
 
+test("final clean-up follows a restated name and time across a pause", async () => {
+  const first = "Keep this. Call Priya Patel at 3 p.m.";
+  const second = "No, I mean call Marcus Jones at 4:30pm.";
+  const replacement = "Keep this. Call Marcus Jones at 4:30pm.";
+  const made = world({ ...testAdapter().adapter, cleanUp: async () => replacement }, [
+    first,
+    second,
+  ]);
+  made.configure();
+  made.add("Priya Patel");
+  const client = made.connect(["dictation-corrections"]);
+  const recording = begin(client, undefined, "test", { finalCleanUp: true });
+  recording.send(join16(pause, speech(500)));
+  recording.finish();
+  expect(await recording.untilEnded()).toMatchObject({
+    reason: "finished",
+    replacement,
+    cleanUp: { ...counts, revised: 1 },
+  });
+  expect(recording.pieces()).toEqual([first, second]);
+  expect(recording.revisions()).toEqual([]);
+});
+
 test.each(["skip", "timeout", "failure", "protected", "custom"])(
   "final clean-up keeps originals and ignores late results on %s",
   async (action) => {
