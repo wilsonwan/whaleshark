@@ -256,8 +256,12 @@ function custom(): CustomReading {
 
 test("custom cards load independently alongside agent bars and follow the two filters", async () => {
   writeSavedSetting("usage.figures", "Limits");
-  const bay = computer();
-  const coast = computer();
+  const settings = {
+    ...sampleSettings,
+    usageSources: { ...sampleSettings.usageSources, "sample-careful": false },
+  };
+  const bay = createMockSource({ projects: [], sessions: [], settings });
+  const coast = createMockSource({ projects: [], sessions: [], settings });
   const held = deferred<Outcome<{ source: CustomReading | null }>>();
   vi.spyOn(bay, "customLimits").mockReturnValue(held.promise);
   vi.spyOn(coast, "customLimits").mockResolvedValue(ok({ source: custom() }));
