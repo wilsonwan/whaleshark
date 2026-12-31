@@ -1,12 +1,13 @@
 import { createHmac } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, win32 } from "node:path";
 import { duplexPair, PassThrough } from "node:stream";
 import type { Socket } from "node:net";
 import { afterEach, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { connectLocalServer, listenWindows, localSystem } from "./local-server.ts";
+import { recordIdentity } from "./system.ts";
 import { standIn } from "./test-system.ts";
 
 const folder = "C:\\" + "a long path\\".repeat(12) + "data";
@@ -181,6 +182,20 @@ test.each([
   expect(listeners.size).toBe(0);
   expect(records.size).toBe(1);
   expect(system.files.read(path).text).toBe(text);
+});
+
+test("a rename that inherits the previous record's creation time keeps the file identity", () => {
+  const dir = mkdtempSync(join(tmpdir(), "records-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const temp = join(dir, "record.tmp");
+  const published = join(dir, "server.pipe.json");
+  const files = localSystem("win32").files;
+  const id = files.write(temp, JSON.stringify(record));
+  const previousBirthtime = statSync(temp, { bigint: true }).birthtimeNs - 1_000_000_000n;
+  files.rename(temp, published);
+  const stat = statSync(published, { bigint: true });
+  stat.birthtimeNs = previousBirthtime;
+  expect(recordIdentity(stat)).toBe(id);
 });
 
 test("the file reader refuses directories, links and records over 512 bytes", () => {

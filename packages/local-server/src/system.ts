@@ -21,17 +21,18 @@ export function errorCode(error: unknown) {
   return typeof code === "string" && /^[A-Z0-9_]{1,32}$/.test(code) ? code : "UNKNOWN";
 }
 
-function identity(stat: BigIntStats) {
+export function recordIdentity(stat: BigIntStats) {
   if (!stat.isFile() || stat.nlink !== 1n || stat.size > 512n) throw failure("EINVAL");
-  return `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`;
+  // Windows can restore the previous file’s creation time when a rename reuses its name.
+  return `${stat.dev}:${stat.ino}`;
 }
 
 function read(path: string) {
-  const id = identity(lstatSync(path, { bigint: true }));
+  const id = recordIdentity(lstatSync(path, { bigint: true }));
   const fd = openSync(path, "r");
   try {
     const stat = fstatSync(fd, { bigint: true });
-    if (id !== identity(stat)) throw failure("EINVAL");
+    if (id !== recordIdentity(stat)) throw failure("EINVAL");
     const bytes = Buffer.alloc(Number(stat.size));
     if (readSync(fd, bytes) !== bytes.length || fstatSync(fd).size !== bytes.length)
       throw failure("EINVAL");
@@ -46,7 +47,7 @@ function write(path: string, text: string) {
   try {
     try {
       writeFileSync(fd, text);
-      return identity(fstatSync(fd, { bigint: true }));
+      return recordIdentity(fstatSync(fd, { bigint: true }));
     } finally {
       closeSync(fd);
     }
