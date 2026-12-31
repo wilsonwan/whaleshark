@@ -22,6 +22,7 @@ import io.github.wilsonwan.whaleshark.protocol.COMPUTER_PROCESSES
 import io.github.wilsonwan.whaleshark.protocol.COMPUTER_USE
 import io.github.wilsonwan.whaleshark.protocol.CONVERSATION_SEARCH
 import io.github.wilsonwan.whaleshark.protocol.CUSTOM_ACP
+import io.github.wilsonwan.whaleshark.protocol.CUSTOM_LIMITS
 import io.github.wilsonwan.whaleshark.protocol.CallException
 import io.github.wilsonwan.whaleshark.protocol.CallFailure
 import io.github.wilsonwan.whaleshark.protocol.ClientConnection
@@ -332,6 +333,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         CHANGED_SETTINGS,
         CHANGED_QUICK_REPLIES,
         USAGE_CHOICE,
+        CUSTOM_LIMITS,
         SCHEDULE_DELIVERY,
         GIT_TEXT_RULES,
         SESSION_TITLE_INSTRUCTIONS,

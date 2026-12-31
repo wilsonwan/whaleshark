@@ -1,3 +1,4 @@
+import { CustomLimits } from "./CustomLimits";
 import { AddAgent, CustomActions } from "./AddAgent";
 import { useUpdateAll } from "./UpdateAll";
 import { agentUpdatesFeature } from "@whaleshark/protocol";
@@ -79,6 +80,7 @@ export function AgentsPage({ inUse }: { inUse?: string }) {
           <Agents agent={place.agent} focus={place.focus} counted />
         </SourceProvider>
       )}
+      {place.agent === null && <CustomLimits />}
     </EditingComputer>
   );
 }

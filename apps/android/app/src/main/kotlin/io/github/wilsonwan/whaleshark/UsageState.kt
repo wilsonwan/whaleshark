@@ -251,6 +251,7 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
 
     private data class View(val range: UsageRange?, val machine: String?)
 
+    val customLimits = CustomLimitReads(clock)
     private val memory = UsageMemory()
     private val reads = mutableStateMapOf<MachineSessions, Read>()
 
@@ -365,6 +366,7 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
     ) {
         val chosen = sources.chosen()
         val next = View(range, machine)
+        customLimits.observe(if (range == null && agent == null) chosen else emptyList(), refresh)
         if (next != view) asked.clear()
         this.sources = sources
         this.labels = labels
@@ -460,6 +462,7 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
     }
 
     fun leave() {
+        customLimits.observe(emptyList(), false)
         view = null
         for (sessions in visible) sessions.outside.stopReading()
         visible = emptySet()
@@ -472,6 +475,7 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
     /** Drops what is kept of every connection but [machines], by the connection's id. */
     fun keepOnly(machines: Map<String, MachineSessions>) {
         val live = machines.values.toSet()
+        customLimits.keepOnly(live)
         sources = sources.filter { it.sessions in live }
         if (!live.containsAll(visible)) {
             visible = visible intersect live

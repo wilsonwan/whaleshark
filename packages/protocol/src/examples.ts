@@ -5718,6 +5718,37 @@ const reading = {
   message: null,
   spendReset: true,
 };
+const limitAddress = "https://limits.example.org/team";
+const customExamples = {
+  "usage.limitSource": {
+    params: [{}],
+    result: [{ address: limitAddress, name: "Team", keySet: true, enabled: true }],
+  },
+  "usage.setLimitSource": { params: [{ address: limitAddress, name: "Team" }], result: [{}] },
+  "usage.enableLimitSource": { params: [{ enabled: false }], result: [{}] },
+  "usage.disconnectLimitSource": { params: [{}], result: [{}] },
+  "usage.customLimits": {
+    params: [{}, { refresh: true }],
+    result: [
+      { source: null },
+      {
+        source: {
+          name: "Team",
+          state: "ok",
+          accounts: [
+            {
+              id: "engineering",
+              label: "Engineering",
+              windows: [{ id: "week", label: "Weekly", percentUsed: 34.5, resetsAt: null }],
+            },
+          ],
+          readAt: 1800230400000,
+          message: null,
+        },
+      },
+    ],
+  },
+};
 const usageLimits = {
   params: [{}, { refresh: true }],
   result: [
@@ -8508,6 +8539,15 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("pages.list", 1200, pagesList.params),
     ...requests("pages.read", 1210, pagesRead.params),
     ...requests("pages.restore", 1215, pagesRestore.params),
+    ...requests("usage.limitSource", 39800, customExamples["usage.limitSource"].params),
+    ...requests("usage.setLimitSource", 39801, customExamples["usage.setLimitSource"].params),
+    ...requests("usage.enableLimitSource", 39802, customExamples["usage.enableLimitSource"].params),
+    ...requests(
+      "usage.disconnectLimitSource",
+      39803,
+      customExamples["usage.disconnectLimitSource"].params,
+    ),
+    ...requests("usage.customLimits", 39804, customExamples["usage.customLimits"].params),
     ...requests("usage.limits", 1780, usageLimits.params),
     ...requests("usage.spendReset", 1782, usageSpendReset.params),
     ...requests("usage.report", 1370, usageReport.params),
@@ -8758,6 +8798,11 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(1200, pagesList.result),
     ...replies(1210, pagesRead.result),
     ...replies(1215, pagesRestore.result),
+    ...replies(39800, customExamples["usage.limitSource"].result),
+    ...replies(39801, customExamples["usage.setLimitSource"].result),
+    ...replies(39802, customExamples["usage.enableLimitSource"].result),
+    ...replies(39803, customExamples["usage.disconnectLimitSource"].result),
+    ...replies(39804, customExamples["usage.customLimits"].result),
     ...replies(1780, usageLimits.result),
     ...replies(1782, usageSpendReset.result),
     refusal(1783, "failed", "The agent has no banked resets"),
@@ -10054,6 +10099,7 @@ export const methodExamples: Record<
   "pages.restore": pagesRestore,
   "browser.announce": announce,
   "browser.filmEnded": filmEnded,
+  ...customExamples,
   "usage.limits": usageLimits,
   "usage.spendReset": usageSpendReset,
   "usage.report": usageReport,

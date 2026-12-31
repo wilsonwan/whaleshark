@@ -180,6 +180,7 @@ import { ownNetwork } from "./phones/addresses.ts";
 import { phoneHandlers } from "./phones/handlers.ts";
 import type { PhonesOptions } from "./phones/phones.ts";
 import { planForClient } from "./usage/plan-for-client.ts";
+import { customLimitHandlers } from "./usage/custom-limits.ts";
 import { PlanLimits } from "./usage/limits.ts";
 import { usageReport } from "./usage/report.ts";
 import { NativeHistory, conversationRoot } from "./usage/native.ts";
@@ -2287,6 +2288,7 @@ function serverHandlers(
       if (projects.setTrust(params.project, params.trust)) sessions.trustChanged(params.project);
       return {};
     },
+    ...customLimitHandlers(parts.dataDir),
     "usage.limits": async (params, call) => {
       const { agents } = await limits.list(params.refresh, call.transfers);
       return {

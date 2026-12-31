@@ -131,6 +131,7 @@ internal fun UsageScreen(frame: Frame, state: UsageState, sources: List<UsageSou
         sources,
         links,
         state.range,
+        state.agent,
         state.machine,
         outsideAnswers,
         state.revision,
@@ -855,6 +856,12 @@ private fun Limits(
         ?.let { plan ->
             AccountSheet(plan, now, state, source(plan))
         }
+    val custom =
+        if (state.agent != null) emptyList()
+        else
+            shown.mapNotNull { one ->
+                state.customLimits.shown(one.source)?.let { one.source to it }
+            }
     val failures = plans?.failures.orEmpty()
     val rows = (if (split) plans?.wide else plans?.narrow).orEmpty()
     UsageList(state, Modifier.fillMaxSize(), "usage-plans") {
@@ -863,7 +870,10 @@ private fun Limits(
             state,
             shown,
             progress,
-            rows.isEmpty(),
+            rows.isEmpty() &&
+                custom.none { (_, entry) ->
+                    entry.pending || entry.reading != null || entry.error != null
+                },
             "No plan limits reported".takeUnless { failures.isNotEmpty() || asking },
             plans = true,
         )
@@ -884,6 +894,32 @@ private fun Limits(
                     },
                 )
                 if (row.size == 1 && split) Spacer(Modifier.weight(1f))
+            }
+        }
+        for ((computer, entry) in custom) {
+            val reading = entry.reading
+            val warning = entry.error ?: reading?.message
+            if (reading == null || reading.accounts.isEmpty()) {
+                if (warning != null) note { MessageLine("${computer.name} · $warning") }
+                else if (entry.pending || reading != null)
+                    note { Muted("Reading custom limits on ${computer.name}…") }
+                continue
+            }
+            for (account in reading.accounts) {
+                val id = "custom/${computer.id}/${reading.name.length}/${reading.name}/${account.id}"
+                item(id) {
+                    Section(Modifier.testTag("usage-custom-${computer.id}-${account.id}")) {
+                        CardTitle("${reading.name} · ${account.label}")
+                        for (window in account.windows)
+                            LimitPart("", window, now, MaterialTheme.colorScheme.primary)
+                        if (warning != null) {
+                            val ago = reading.readAt?.let { timeLeft(now - it) }.orEmpty()
+                            val age = if (ago.isEmpty()) "just now" else "$ago ago"
+                            MessageLine("$warning Last read $age.")
+                        }
+                        Muted(computer.name)
+                    }
+                }
             }
         }
         counted()

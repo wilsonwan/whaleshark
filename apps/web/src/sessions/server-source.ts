@@ -86,6 +86,8 @@ import {
   archiveAfterMergeFeature,
   quickRepliesFeature,
   skillTextFeature,
+  customLimitMethods,
+  customLimitsFeature,
   usageChoiceFeature,
   deleteSessionWorktreeFeature,
   gitTextRulesFeature,
@@ -1641,6 +1643,8 @@ export function createServerSource(
     value: (result: Result<M>) => T,
     timeoutMs?: number,
   ): Promise<Outcome<T>> {
+    if (Object.hasOwn(customLimitMethods, method) && !announces(customLimitsFeature))
+      return failed("Update the server to use custom limits.", errorCode.unsupported);
     if (Object.hasOwn(sessionMoveMethods, method) && !announces(sessionMoveFeature))
       return failed("Update Whaleshark to move a session.", errorCode.unsupported);
     const outcome = await ask(method, params, timeoutMs === undefined ? undefined : { timeoutMs });
@@ -1651,6 +1655,7 @@ export function createServerSource(
             method === "sessions.switchAgent" ||
             method === "sessions.restartAgent" ||
             method === "sessions.suggestName" ||
+            Object.hasOwn(customLimitMethods, method) ||
             method === "usage.report" ||
             method === "usage.limits" ||
             method === "usage.spendReset") &&
@@ -2788,6 +2793,11 @@ export function createServerSource(
         : Promise.resolve(
             failed("Update the server to choose what Usage reads.", errorCode.unsupported),
           ),
+    limitSource: () => call("usage.limitSource", {}, (result) => result),
+    setLimitSource: (params) => call("usage.setLimitSource", params, done, 15_000),
+    enableLimitSource: (enabled) => call("usage.enableLimitSource", { enabled }, done),
+    disconnectLimitSource: () => call("usage.disconnectLimitSource", {}, done),
+    customLimits: (params) => call("usage.customLimits", params, (result) => result, 15_000),
     usageLimits: (params) => call("usage.limits", params, (result) => result),
     spendReset: (params) => call("usage.spendReset", params, (result) => result, 120_000),
     changeAcp: (change) =>

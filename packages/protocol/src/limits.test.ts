@@ -1,4 +1,5 @@
 import { expect, test } from "vite-plus/test";
+import { customLimitsSchema } from "./custom-limits.ts";
 import { maxFrameLength } from "./frame.ts";
 import { encodeMessage } from "./messages.ts";
 import {
@@ -118,4 +119,32 @@ test("an entry says when nobody answered or the answer is no", () => {
     expect(agentLimitsSchema.parse({ ...entry, choice })).toEqual({ ...entry, choice });
   expect(agentLimitsSchema.parse(entry)).toEqual(entry);
   expect(agentLimitsSchema.safeParse({ ...entry, choice: "yes" }).success).toBe(false);
+});
+
+test("custom accounts share window rules and can reuse ids across accounts", () => {
+  const windows = Array.from({ length: 16 }, (_, i) => ({
+    id: String(i),
+    label: text,
+    percentUsed: i === 0 ? 0 : 100,
+    resetsAt: i === 0 ? null : max,
+  }));
+  const accounts = windows.map(({ id }) => ({ id, label: text, windows }));
+  expect(customLimitsSchema.parse({ accounts })).toEqual({ accounts });
+  const check = (changes: object) =>
+    customLimitsSchema.safeParse({ accounts: [{ ...accounts[0], ...changes }] }).success;
+  expect(check({ id: "s".repeat(65) })).toBe(false);
+  expect(check({ label: text + "!" })).toBe(false);
+  expect(check({ windows: [...windows, { ...windows[0], id: "extra" }] })).toBe(false);
+  for (const change of [{ label: " " }, { resetsAt: -1 }, { percentUsed: 0.01 }])
+    expect(check({ windows: [{ ...windows[0], ...change }] })).toBe(false);
+});
+
+test("custom settings only accept service addresses and printable bearer keys", () => {
+  const { params } = methods["usage.setLimitSource"];
+  const address = "https://example.org/allowance";
+  for (const key of [null, undefined, "sample-key"])
+    expect(params.safeParse({ address, key }).success).toBe(true);
+  expect(params.safeParse({ address, key: "one two" }).success).toBe(false);
+  expect(params.safeParse({ address: "http://example.org" }).success).toBe(false);
+  expect(params.safeParse({ address: "http://[::1]:3000/path" }).success).toBe(true);
 });

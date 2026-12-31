@@ -1,9 +1,9 @@
 import { banked } from "./usage";
-import type { AgentLimits, LimitWindow } from "@whaleshark/protocol";
+import { customLimitsFeature, type AgentLimits, type LimitWindow } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
 import { sampleAgents } from "../sessions/mock";
 import { appFailures, failed, ok } from "../sessions";
-import { liveSource, result, sessionEntity } from "../test/server";
+import { connectedState, liveSource, result, sessionEntity } from "../test/server";
 
 const window: LimitWindow = {
   id: "~".repeat(64),
@@ -110,4 +110,33 @@ test("a reset requires both offers, a current matching reading and a ready, limi
   ])
     expect(banked(ready, { ...entry, ...change })).toBe(0);
   expect(banked(ready)).toBe(0);
+});
+
+test("custom limits need support and show the server's validation error", async () => {
+  const params = { address: "https://limits.example.org", key: "sample-secret" };
+  const old = await liveSource();
+  for (const result of await Promise.all([
+    old.source.customLimits({}),
+    old.source.limitSource(),
+    old.source.setLimitSource(params),
+    old.source.enableLimitSource(false),
+    old.source.disconnectLimitSource(),
+  ]))
+    expect(result).toMatchObject({ ok: false, failure: { code: "unsupported" } });
+  expect(old.fake.waiting()).toEqual([]);
+  old.source.close();
+
+  const { source, fake } = await liveSource({
+    state: connectedState(1, "0.0.0", [customLimitsFeature]),
+  });
+  const save = source.setLimitSource(params);
+  expect(fake.requests[0]).toMatchObject({ method: "usage.setLimitSource", params });
+  const message = "Expected a JSON object containing accounts.";
+  fake.reply({ outcome: "error", code: "failed", message });
+  expect(await save).toEqual(failed(message, "failed"));
+  const read = source.customLimits({ refresh: true });
+  expect(fake.requests[0]).toMatchObject({ method: "usage.customLimits", params: { refresh: true } });
+  fake.reply(result({ source: null }));
+  expect(await read).toEqual(ok({ source: null }));
+  source.close();
 });

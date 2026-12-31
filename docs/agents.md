@@ -173,6 +173,46 @@ The switch says what Whaleshark would read: saved conversations, plan limits or 
 Whaleshark always count. The switch is not there when the agent has neither, or when the server is an
 older one.
 
+## Custom limits
+
+To see a company allowance or your own counter, open **Settings → Agents** on desktop and
+choose one computer. Under **Custom limits**, choose **Add source**. Enter the full HTTPS
+address, a bearer key if needed and a name if you want one. A service on the same computer
+can also use loopback HTTP. Leave the name blank to show the host and port.
+
+Choose **Check and save**. The selected computer reads the address and checks the whole
+answer before changing anything. It keeps the key in a private file there. When you edit,
+leave the key blank to keep it at the same address. A different address needs its own key.
+
+The address should return JSON like this.
+
+```json
+{
+  "accounts": [
+    {
+      "id": "engineering",
+      "label": "Engineering",
+      "windows": [
+        {
+          "id": "week",
+          "label": "Weekly allowance",
+          "percentUsed": 34.5,
+          "resetsAt": 1800230400000
+        }
+      ]
+    }
+  ]
+}
+```
+
+That gives Engineering **65.5% left** under **Usage → Limits → All agents** on desktop
+and Android. You can return up to 16 accounts with up to 16 limits each. Give each a stable
+ID and a short label. Use Unix milliseconds for the next reset, or `null` if unknown.
+If a refresh fails, the card shows when the figures were last read and what went wrong.
+
+Turn the source off to stop requests and hide its cards. **Disconnect** also clears the key.
+The address and name stay available under **Edit**.
+
 ## Permission modes
 
 The permission mode says how much an agent may do without asking you.

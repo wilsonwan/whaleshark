@@ -8,3 +8,4 @@ export { SourcesSwitch } from "./SourcesSwitch";
 export { useUsageSources } from "./sources";
 export { connectionId } from "./usage";
 export { UsageWorkspace } from "./UsageWorkspace";
+export { customSourceChanged } from "./custom";

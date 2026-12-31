@@ -55,7 +55,7 @@ export type Service = CloudProvider | ReadAloudService;
 const ownSlots = ["title-api", "record-receiver"] as const;
 type KeySlot = Service | (typeof ownSlots)[number];
 /** What the keys are for, as messages say it. */
-type Purpose = "dictation" | "reading aloud" | "title API" | "record receiver";
+type Purpose = "dictation" | "reading aloud" | "title API" | "record receiver" | "custom limits";
 
 function checkPrivateFile(stats: Stats, purpose: Purpose): void {
   if (!privateFile(stats, process.getuid?.())) {
@@ -94,6 +94,29 @@ function writePrivate(path: string, content: string, purpose: Purpose): void {
     rmSync(next, { force: true });
     throw error;
   }
+}
+
+export function privateLimitSource(folder: string) {
+  function access<T>(create: boolean, use: (path: string) => T) {
+    return inFolder(folder, create, (dir, stats) => {
+      if (stats.uid !== process.getuid?.() || (stats.mode & 0o7777) !== 0o700)
+        throw new Error("The limits folder must belong to this user and have mode 0700");
+      return use(join(dir, "source.json"));
+    });
+  }
+  return {
+    read() {
+      try {
+        return access(false, (path) => readPrivate(path, maxJsonFileBytes, "custom limits"));
+      } catch (error) {
+        if (isSystemError(error) && error.code === "ENOENT") return;
+        throw error;
+      }
+    },
+    write(value: string) {
+      access(true, (path) => writePrivate(path, value, "custom limits"));
+    },
+  };
 }
 
 export class CloudAccess {

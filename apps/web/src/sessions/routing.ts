@@ -463,6 +463,11 @@ export function routed(
         return currentPrices(shown, source) ? reply : stale();
       }),
     usageSources: (machine) => call(machine, (s) => s.usageSources()),
+    limitSource: (machine) => call(machine, (s) => s.limitSource()),
+    setLimitSource: (machine, params) => call(machine, (s) => s.setLimitSource(params)),
+    enableLimitSource: (machine, enabled) => call(machine, (s) => s.enableLimitSource(enabled)),
+    disconnectLimitSource: (machine) => call(machine, (s) => s.disconnectLimitSource()),
+    customLimits: (machine, params) => call(machine, (s) => s.customLimits(params)),
     usageLimits: (machine, params) => call(machine, (s) => s.usageLimits(params)),
     spendReset: (machine, params) => {
       const target = part(machine);
@@ -608,6 +613,11 @@ export function bind(source: Explicit, machine: string): SessionSource {
     testRecordReceiver: (params) => source.testRecordReceiver(machine, params),
     usageReport: (params) => source.usageReport(machine, params),
     usageSources: () => source.usageSources(machine),
+    limitSource: () => source.limitSource(machine),
+    setLimitSource: (params) => source.setLimitSource(machine, params),
+    enableLimitSource: (enabled) => source.enableLimitSource(machine, enabled),
+    disconnectLimitSource: () => source.disconnectLimitSource(machine),
+    customLimits: (params) => source.customLimits(machine, params),
     usageLimits: (params) => source.usageLimits(machine, params),
     spendReset: (params) => source.spendReset(machine, params),
     changeAcp: (change) => source.changeAcp(machine, change),

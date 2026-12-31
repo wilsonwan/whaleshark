@@ -327,6 +327,59 @@ internal fun readAgentLimits(f: Fields) =
         f.optional("choice") { _, _ -> f.enum<LimitChoice>("choice") },
     )
 
+data class CustomAccount(val id: String, val label: String, val windows: List<LimitWindow>)
+
+data class CustomReading(
+    val name: String,
+    val state: LimitState,
+    val accounts: List<CustomAccount>,
+    val readAt: Long?,
+    val message: String?,
+)
+
+data class CustomLimits(val source: CustomReading?)
+
+internal fun readCustomLimits(f: Fields) =
+    CustomLimits(
+        f.orNull("source") { _, _ ->
+            val source = f.fields("source")
+            CustomReading(
+                source.text("name", 2048),
+                source.enum("state"),
+                source.list("accounts", max = 16) { account ->
+                    CustomAccount(
+                        account.string("id"),
+                        account.text("label", 100),
+                        account.list("windows", min = 1, max = 16) { window ->
+                            val share =
+                                readShare(
+                                    window.required("percentUsed"),
+                                    window.at("percentUsed"),
+                                    100.0,
+                                )
+                            LimitWindow(
+                                window.string("id"),
+                                window.text("label", 100),
+                                null,
+                                share,
+                                window.orNull("resetsAt", ::readCount),
+                                null,
+                            )
+                        },
+                    )
+                },
+                source.orNull("readAt", ::readCount),
+                source.orNull("message") { v, p -> readText(v, p, 400) },
+            )
+        }
+    )
+
+fun customLimits(refresh: Boolean = false) =
+    SessionCall(
+        SessionMethods.customLimits,
+        buildJsonObject { if (refresh) put("refresh", true) },
+    )
+
 internal fun readUsageLimits(f: Fields) = f.list("agents", read = ::readAgentLimits)
 
 internal fun readUsageSources(f: Fields) =

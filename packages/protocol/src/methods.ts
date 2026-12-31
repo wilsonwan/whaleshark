@@ -16,6 +16,7 @@ import { deviceEvents, deviceMethods } from "./devices.ts";
 import { computerUseMethods } from "./computer-use.ts";
 import { diagnosticsMethods } from "./diagnostics.ts";
 import { recordMethods } from "./record.ts";
+import { customLimitMethods } from "./custom-limits.ts";
 import { recordReceiverMethods } from "./record-receiver.ts";
 import { linkMethods } from "./links.ts";
 import { pullRequestMethods } from "./pull-requests.ts";
@@ -373,6 +374,7 @@ export const methods = {
   "settings.update": { params: settingsUpdateParamsSchema, result: settingsUpdateResultSchema },
   /** Answered by a server whose settings have `onlyHere`. */
   "settings.follow": { params: settingsFollowParamsSchema, result: settingsUpdateResultSchema },
+  ...customLimitMethods,
   "usage.limits": { params: usageLimitsParamsSchema, result: usageLimitsResultSchema },
   "usage.spendReset": { params: usageSpendResetParamsSchema, result: agentLimitsSchema },
   "usage.report": { params: usageReportParamsSchema, result: usageReportResultSchema },

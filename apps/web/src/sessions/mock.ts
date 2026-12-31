@@ -1964,6 +1964,12 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   }
 
   let titleKeySet = false;
+  let limits: Result<"usage.limitSource"> = {
+    address: null,
+    name: null,
+    enabled: false,
+    keySet: false,
+  };
   let recordReceiver: Result<"record.receiver"> = { address: null, keySet: false };
 
   const sharedSettings: Partial<MachineSettings> = {};
@@ -2569,6 +2575,25 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     diagnostics: ({ range }) =>
       Promise.resolve(ok(sampleDiagnostics(range, sample.sessions, Date.now()))),
     exportRecord: (hours) => Promise.resolve(ok({ text: '{"whaleshark":"record"}\n', hours })),
+    limitSource: async () => ok(limits),
+    setLimitSource: async ({ address, key, name }) => {
+      limits = {
+        address,
+        name: name ?? new URL(address).host,
+        enabled: true,
+        keySet: !!key || (key === undefined && address === limits.address && limits.keySet),
+      };
+      return ok(undefined);
+    },
+    enableLimitSource: async (enabled) => {
+      limits = { ...limits, enabled };
+      return ok(undefined);
+    },
+    disconnectLimitSource: async () => {
+      limits = { ...limits, enabled: false, keySet: false };
+      return ok(undefined);
+    },
+    customLimits: async () => ok({ source: null }),
     recordReceiver: () => Promise.resolve(ok(recordReceiver)),
     setRecordReceiver: ({ address, key }) => {
       const keySet = key ? true : key === undefined && recordReceiver.keySet;

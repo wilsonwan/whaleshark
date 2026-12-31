@@ -109,6 +109,7 @@ internal val announcedFeatures =
         "changed-settings",
         "changed-quick-replies",
         "usage-choice",
+        "custom-limits",
         "schedule-delivery",
         "git-text-rules",
         "session-title-instructions",

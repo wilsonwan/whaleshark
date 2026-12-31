@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { usageChoiceFeature } from "@whaleshark/protocol";
+import { customLimitsFeature, usageChoiceFeature } from "@whaleshark/protocol";
 import { beforeEach, describe, expect, test } from "vite-plus/test";
 import { startFoldersFile } from "../claude-code-stand-in-scripts.ts";
 import { openStorage } from "../storage.ts";
@@ -144,6 +144,26 @@ test("the previous database is backed up with usage intact and no continues sche
 describe("usage limits on a running server", () => {
   beforeEach(async () => {
     await start();
+  });
+
+  test("only clients with custom limits can read or edit a source", async () => {
+    const { client } = await connect();
+    expect(await client.call("usage.limitSource", {})).toEqual({
+      name: null,
+      address: null,
+      keySet: false,
+      enabled: false,
+    });
+    expect(await client.call("usage.customLimits", {})).toEqual({ source: null });
+    const { client: old } = await connect(undefined, customLimitsFeature);
+    for (const request of [
+      () => old.call("usage.limitSource", {}),
+      () => old.call("usage.setLimitSource", { address: "http://localhost/custom" }),
+      () => old.call("usage.enableLimitSource", { enabled: true }),
+      () => old.call("usage.disconnectLimitSource", {}),
+      () => old.call("usage.customLimits", {}),
+    ])
+      expect((await refusal(request())).code).toBe("unsupported");
   });
 
   test("no program is asked before a yes, and an app that cannot ask says so", async () => {
