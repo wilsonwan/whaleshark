@@ -136,9 +136,9 @@ export function spokenDraft(draft: Draft, initial: HTMLTextAreaElement) {
 
   function replaceAll(text: string) {
     follow();
+    undo ??= snapshot();
     const change = speech.replaceAll(text, (next) => !problem(next));
     if (!change) return;
-    undo ??= snapshot();
     draft.update(apply([change]), change.start);
   }
 

@@ -247,6 +247,36 @@ test.each(["skip", "escape", "edited", "finish", "stop"])(
   },
 );
 
+test("undo restores the spoken words and selection after typing during final clean-up", async () => {
+  const { dictation } = await setup([]);
+  act(() => dictation.update({ cleanUp: true }));
+  change("Buy:");
+  await click("Dictate");
+  const id = "sample-1";
+  act(() =>
+    dictation.emit({
+      name: "dictation.text",
+      data: { dictation: id, piece: 0, text: "four no six" },
+    }),
+  );
+  await click("Stop dictation");
+  act(() => dictation.emit({ name: "dictation.cleaning", data: { dictation: id } }));
+  expect(field().value).toBe("Buy: four no six");
+  change("Buy: four no six today");
+  field().setSelectionRange(17, 22);
+  await act(async () => {
+    dictation.emit({
+      name: "dictation.ended",
+      data: { dictation: id, reason: "finished", message: null, replacement: "six" },
+    });
+  });
+  expect(field().value).toBe("Buy: six today");
+  expect([field().selectionStart, field().selectionEnd]).toEqual([9, 14]);
+  fireEvent.keyDown(field(), { key: "z", ctrlKey: true });
+  expect(field().value).toBe("Buy: four no six today");
+  expect([field().selectionStart, field().selectionEnd]).toEqual([17, 22]);
+});
+
 describe("Send while the microphone is on", () => {
   test("Send stands in an empty box that listens, takes the place of the voice button, and sends the words without another press", async () => {
     const { tick, send, finish } = await setup();

@@ -166,3 +166,37 @@ test("final revisions require a spoken replacement and keep unrelated wording an
   ])
     expect(typeof checkFinalRevision(spoken, [{ term: "Minke" }], answer)).toBe("string");
 });
+
+test.each([
+  ["Deploy it to cooper netties today", "Deploy it to Kubernetes today."],
+  [
+    "Deploy it to cooper netties on Monday, no, I mean Tuesday",
+    "Deploy it to Kubernetes on Tuesday",
+  ],
+  [
+    "Order four folders, no, I mean six folders. Send them Monday, no, I mean Tuesday.",
+    "Order six folders. Send them Tuesday.",
+  ],
+  ["send four try again six to cooper netties", "Send six to Kubernetes."],
+])("final clean-up combines safe changes in %s", (spoken, revised) => {
+  expect(checkFinalRevision(spoken, [{ term: "Kubernetes" }], revised, "try again")).toEqual({
+    revised,
+  });
+});
+
+test("one valid correction cannot excuse an unrelated change", () => {
+  const spoken =
+    "Keep Minke. Do not send four, no I mean six to cooper netties on Monday, no I mean Tuesday.";
+  const entries = [{ term: "Minke" }, { term: "Kubernetes" }];
+  const revised = "Keep Minke. Do not send six to Kubernetes on Tuesday.";
+  expect(checkFinalRevision(spoken, entries, revised)).toEqual({ revised });
+  for (const answer of [
+    "Keep Minke. Do send six to Kubernetes on Tuesday.",
+    "Keep Minke. Do not send seven to Kubernetes on Tuesday.",
+    "Keep minke. Do not send six to Kubernetes on Tuesday.",
+    "Keep Minke. Do not send six to Kubernetes on Wednesday.",
+    "Keep Minke. Do not send six to Kubernetes on Tuesday. Done!",
+  ]) {
+    expect(typeof checkFinalRevision(spoken, entries, answer)).toBe("string");
+  }
+});

@@ -180,7 +180,7 @@ export class TitleService {
       const anthropic = endpoint.kind === "anthropic";
       const body = JSON.stringify({
         model: params.model,
-        max_tokens: 16,
+        ...(anthropic && { max_tokens: 16 }),
         messages: [{ role: "user", content: "Reply with the single word Ready." }],
       });
       const result = await send(

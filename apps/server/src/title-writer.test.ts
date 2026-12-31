@@ -182,7 +182,7 @@ test.each(["anthropic", "openai"] as const)(
           expect(path).toBe(kind === "openai" ? "/chat/completions" : "/messages");
           expect(JSON.parse(body!)).toEqual({
             model: "selected",
-            max_tokens: 16,
+            ...(kind === "anthropic" && { max_tokens: 16 }),
             messages: [{ role: "user", content: "Reply with the single word Ready." }],
           });
           return result;
@@ -233,7 +233,6 @@ test("testing a model generates fixed text and rejects a key in the response", a
       "/chat/completions",
       {
         model: "selected",
-        max_tokens: 16,
         messages: [{ role: "user", content: "Reply with the single word Ready." }],
       },
     ],
