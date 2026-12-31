@@ -29,6 +29,7 @@ import { focusRequestAfterPalette, hasNextRequest, openNextRequest } from "../re
 import {
   chooseVisit,
   commandSource,
+  currentConversationId,
   entryNamed,
   families,
   hasFeature,
@@ -47,8 +48,8 @@ import {
 import { plainText } from "../git";
 import { stopAgent } from "../composer/StopDialog";
 import { actOnOpenSession, canActOnOpenSession } from "../sessions/open-actions";
-import { sessionDraft } from "../composer/drafts";
-import { composerOf, focusComposer } from "../composer/focus";
+import { draftFor, sessionDraft } from "../composer/drafts";
+import { composerOf, focusComposer, isMessageBox } from "../composer/focus";
 import {
   publishTarget,
   canPublish,
@@ -119,6 +120,7 @@ import {
   reopenTab,
 } from "../shell";
 import { openHelp } from "../help/dialogs";
+import { layerVisible } from "../ui/dialog-open";
 import { columnFocus } from "../ui/ListDetail";
 import { hasOpenThread, switchChatAndThread } from "./chat-or-thread";
 import { acceptsFocus, overlap, placeIds } from "./choices";
@@ -128,7 +130,7 @@ import { isFolderCommand } from "./folder-id";
 import { isCovered } from "./covered";
 import { isInDesktopApp } from "./in-desktop";
 import { applies, readRule, type Context } from "./conditions";
-import { shortcutContext } from "./shortcut-context";
+import { windowContext } from "./shortcut-context";
 import { goToPart } from "./window-parts";
 import { eventKey, matchesShortcut, withoutShift, type KeyEventLike } from "./shortcuts";
 
@@ -1033,6 +1035,26 @@ export function commandById(id: string): AppCommand {
 export function shownComposer() {
   const isNew = currentView(getHistory()).kind === "new";
   return composerOf(isNew ? newSessionKey : (currentConversation()?.session.id ?? ""));
+}
+
+export function shortcutContext(terminal?: boolean): Context {
+  const view = currentView(getHistory());
+  const newSession = view.kind === "new";
+  const current = currentConversation();
+  const id = newSession ? newSessionKey : currentConversationId();
+  const box = id === null ? null : composerOf(id);
+  const draft = !box
+    ? undefined
+    : newSession
+      ? draftFor(newSessionKey, newMachine())
+      : current && sessionDraft(current.source, current.session.id);
+  return {
+    ...windowContext(isMessageBox, terminal),
+    usageOpen: view.kind === "usage",
+    agentRunning: !!current && agentRunning(current.session),
+    composerEmpty: !!box && layerVisible(box) && box.value === "" && !draft?.occupied,
+    newSession,
+  };
 }
 
 /** Runs a command when it is available. Returns whether it ran. */

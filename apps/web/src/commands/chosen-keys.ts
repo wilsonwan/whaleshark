@@ -1,4 +1,4 @@
-import { legacyKeys, type Bindings } from "../saved-settings/store";
+import { legacyKeys, type Bindings } from "../saved-settings";
 import { readRule } from "./conditions";
 import { savedSettings } from "@whaleshark/protocol";
 import { refusal } from "./choices";

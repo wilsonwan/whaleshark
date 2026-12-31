@@ -1,10 +1,9 @@
 import { arePlaceCapsShown, holdOrder, letOrderGo, placedRows, showPlaceCaps } from "../sessions";
 import { capsOf } from "../ui/key-caps";
-import { shortcutContext } from "./shortcut-context";
 import { isPlace } from "./choices";
 import { sameKeys } from "./chosen-keys";
 import { isCovered } from "./covered";
-import { commandForKey, commands, commandsWith } from "./registry";
+import { commandForKey, commands, commandsWith, shortcutContext } from "./registry";
 import { parseShortcut, type KeyEventLike } from "./shortcuts";
 
 /** In milliseconds. */

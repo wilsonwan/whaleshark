@@ -7,7 +7,7 @@ import {
   type Condition,
   type Rule,
   type Group,
-} from "../commands/conditions";
+} from "../commands";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { Input } from "../ui/Input";

@@ -1,5 +1,4 @@
 import { commandBindings, nativeCommand } from "./native";
-import { shortcutContext } from "./shortcut-context";
 import {
   readBindings,
   writeBindings,
@@ -9,7 +8,7 @@ import {
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test } from "vite-plus/test";
 import { getLayout } from "../layout/layout";
-import { commandById, commandForKey } from "./registry";
+import { commandById, commandForKey, shortcutContext } from "./registry";
 import { getOverlays, openSettings } from "../shell/overlays";
 import { project, session } from "../test/sessions";
 import { folderCommandId } from "./folder-id";
