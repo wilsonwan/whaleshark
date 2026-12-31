@@ -106,6 +106,7 @@ private class SelectionBarProvider : TextContextMenuProvider {
 internal fun Selectable(
     modifier: Modifier = Modifier,
     source: ((List<AnnotatedString>) -> String?)? = null,
+    read: ((ReadingStart) -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     var copied by remember { mutableStateOf(false) }
@@ -134,7 +135,9 @@ internal fun Selectable(
             val shown = bar.shown
             val within = place?.takeIf { it.isAttached }
             if (shown != null && within != null)
-                SelectionBar(shown.contentBounds(within), selection, source) { copied = true }
+                SelectionBar(shown.contentBounds(within), selection, source, read) {
+                    copied = true
+                }
         }
     }
 }
@@ -162,6 +165,7 @@ private fun SelectionBar(
     words: Rect,
     selection: SelectionState,
     source: ((List<AnnotatedString>) -> String?)?,
+    read: ((ReadingStart) -> Unit)?,
     tableCopied: () -> Unit,
 ) {
     val table =
@@ -199,6 +203,12 @@ private fun SelectionBar(
                 BarAction(LineIcons.copy, "Copy", "copy-selection") {
                     take { context.copyText(it) }
                 }
+                val start = if (read == null) null else selectedStart(selection.selectedTexts)
+                if (start != null && read != null)
+                    BarAction(LineIcons.volume2, "Read from here", "read-selection") {
+                        selection.clear()
+                        read(start)
+                    }
                 if (table != null)
                     BarAction(LineIcons.copy, "Copy table", "copy-table") {
                         selection.clear()

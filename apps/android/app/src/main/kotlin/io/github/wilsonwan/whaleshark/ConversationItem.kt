@@ -190,12 +190,23 @@ private fun Answer(
     val context = LocalContext.current
     val choose = LocalQuoteParts.current?.takeIf { parsed.blocks.hasParts() }
     val quote = remember(choose, parsed) { choose?.let { { it(parsed.blocks) } } }
+    val reader = LocalReadAloud.current
+    val active = speech?.on == true
+    val skip = if (active) reader?.skipCode else reader?.settings?.choice?.skipCode
+    val readable = speech?.from != null && !parsed.source.streaming
+    val shown =
+        remember(parsed, readable, skip) {
+            if (!readable || skip == null) parsed
+            else ParsedMarkdown(parsed.source, SpokenAnswer(parsed.blocks, skip).rendered)
+        }
+    val marked = if (active) reader?.player?.markedPart else null
     Selectable(
         remember(context, source.text, speech, quote) {
             Modifier.answerActions(context, source.text, speech, quote)
-        }
+        },
+        read = speech?.from,
     ) {
-        Markdown(parsed)
+        CompositionLocalProvider(LocalReadingPart provides marked) { Markdown(shown) }
     }
     below()
     if (last && parsed.blocks.isNotEmpty() && !source.streaming)

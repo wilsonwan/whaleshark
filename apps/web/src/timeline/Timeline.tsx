@@ -3,7 +3,7 @@ import { AgentToolsProgress } from "../devices";
 import { PageHeader } from "../shell";
 import { CitationIcons, cachedIcons } from "../markdown";
 import { PicturesSession, ThreadLinks } from "../pictures";
-import { ReadingSession, ReadingFollower } from "../read-aloud";
+import { ReadingSession, ReadingFollower, useReadFromHere } from "../read-aloud";
 import { useModelList } from "../new-session/models";
 import { GuestEye } from "../guests";
 import { MessageActionsContext, useMessageActions, WentBack } from "../going-back";
@@ -424,6 +424,7 @@ export function Timeline({
     () => ({ session: session.id, machine: session.machine }),
     [session.id, session.machine],
   );
+  const readFrom = useReadFromHere(reading);
   const [scrollRoot, setScrollRoot] = useState<HTMLElement | null>(null);
   const scrollerRef = useCallback((element: HTMLElement | null) => {
     scroller.current = element;
@@ -1275,7 +1276,7 @@ export function Timeline({
         {chatThreads && cardStore && <NewCards threads={chatThreads} cards={cardStore} />}
         {chatThreads && <SuggestedNews chat={chatThreads} />}
         {chatThreads && <ThreadCard chat={chatThreads} list={scroller} />}
-        <SelectionBar root={scrollRoot} ask={ask} askAside={askAside} />
+        <SelectionBar readFrom={readFrom} root={scrollRoot} ask={ask} askAside={askAside} />
         <ReadingFollower scroller={scroller} session={session.id} leaveEnd={leaveEnd} />
         <div aria-live="polite" className="sr-only">
           {said.map((entry) => (

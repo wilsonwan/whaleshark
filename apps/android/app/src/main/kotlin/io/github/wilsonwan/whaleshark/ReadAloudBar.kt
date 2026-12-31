@@ -16,7 +16,11 @@ import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 /** Reading one message aloud, and [on] while it is being read. */
-internal class Speech(val on: Boolean, val toggle: () -> Unit) {
+internal class Speech(
+    val on: Boolean,
+    val from: ((ReadingStart) -> Unit)? = null,
+    val toggle: () -> Unit,
+) {
     val label
         get() = if (on) "Stop reading" else "Read aloud"
 }
@@ -30,7 +34,10 @@ internal fun rememberSpeech(machine: String, session: String, row: ConversationR
     val target = ReadTarget(machine, session, source.id)
     val on = reader.player.target == target
     return remember(reader, target, source.text, on, open) {
-        Speech(on) {
+        val from = { start: ReadingStart ->
+            reader.read(target, source.text, start) { open("read-aloud") }
+        }
+        Speech(on, from) {
             if (on) reader.player.stop()
             else reader.read(target, source.text) { open("read-aloud") }
         }

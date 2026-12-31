@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark
 import android.content.ClipboardManager
 import android.content.Intent
 import androidx.activity.ComponentDialog
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
@@ -10,6 +11,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -55,6 +57,67 @@ class SelectionTest : ConversationFixture() {
             ?.getItemAt(0)
             ?.text
             ?.toString()
+
+    @Test
+    fun theSelectedOccurrenceSurvivesFormattingSkippedCodeAndClipping() = runTest {
+        val blocks = parseMarkdown("Title\n\n~~~\nhidden\n~~~\n\n🍏 **same**   same end.")
+        val answer = SpokenAnswer(blocks, skipCode = true)
+        val text = (answer.rendered.last() as MarkdownBlock.Prose).text
+        assertEquals("🍏 same same end.", answer.parts[1])
+        assertEquals(ReadingStart(1, 8), selectedStart(listOf(text.subSequence(8, 12))))
+        assertEquals(ReadingStart(1, 8), selectedStart(listOf(text.subSequence(11, 13))))
+        assertNull(selectedStart(listOf(text.subSequence(7, 10))))
+        assertNull(selectedStart(listOf((answer.rendered[1] as MarkdownBlock.Code).words)))
+    }
+
+    @Test
+    fun readingASelectionClearsTheBarAndLeavesTheDraftAndClipboardAlone() = runTest {
+        val speakers = FakeSpeakers()
+        val player = ReadAloudPlayer(backgroundScope, { speakers }, speakers.turn) { 1.0 }
+        val settings = ReadAloudSettings().apply { choose { copy(with = ReadWith.DEVICE) } }
+        val spoken = mutableListOf<String>()
+        val voice =
+            object : Voice {
+                override fun say(text: String): Utterance {
+                    spoken += text
+                    return object : Utterance {
+                        override suspend fun next() = Sound(ShortArray(2), 24_000)
+                    }
+                }
+            }
+        val reader =
+            ReadAloud(
+                settings,
+                MutableStateFlow(emptyList()),
+                player,
+                { {} },
+                { voice },
+                backgroundScope,
+            )
+        around = { content ->
+            CompositionLocalProvider(LocalReadAloud provides reader) { content() }
+        }
+        open(2, { if (it == 1) row(it) else said(it, "First.\n\nNext words.") })
+        holdFirstWord("message 1")
+        tag("read-selection").assertDoesNotExist()
+        tag("copy-selection").performClick()
+        settle()
+        val clipboard = copied()
+        tag("message").performTextInput("Draft")
+        holdFirstWord("Next words.")
+        tag("read-selection").assertTextEquals("Read from here").performClick()
+        settle()
+        compose.waitUntil(10_000) {
+            testScheduler.runCurrent()
+            spoken.isNotEmpty()
+        }
+        assertEquals("Next words.", spoken.first())
+        assertEquals(1, player.markedPart)
+        tag("selection-bar").assertDoesNotExist()
+        tag("message").assertTextContains("Draft")
+        assertEquals(clipboard, copied())
+        player.stop()
+    }
 
     @Test
     fun aTableOffersItsMarkdownAlongsideActionsOnSelectedWords() = runTest {

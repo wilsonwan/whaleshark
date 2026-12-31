@@ -76,6 +76,60 @@ class ReadAloudPlayerTest {
     }
 
     @Test
+    fun aSelectedOccurrenceKeepsItsParagraphAndBackRestoresTheWholeText() = runTest {
+        val paragraphs = listOf("First.", "Again again here.", "Last.")
+        val voice = Script(paragraphs)
+        val player = player(Script(texts), texts)
+        player.read(target, ReadingStart(1, 6)) { Prepared(paragraphs, voice) }
+        assertEquals(3, player.parts)
+        assertEquals(1, player.part)
+        assertEquals(1, player.markedPart)
+        assertEquals("again here.0", voice.made.first())
+        player.pause()
+        assertEquals(1, player.markedPart)
+        player.back()
+        assertEquals(0, player.markedPart)
+        player.forward()
+        assertEquals(1, order.last())
+        speed = 1.75
+        player.speedChanged()
+        assertTrue(player.jump(target, ReadingStart(1, 12)))
+        assertEquals(1.75, speakers.speed, 0.0)
+        assertTrue("here.0" in voice.made)
+        repeat(2) { speakers.next() }
+        assertEquals(2, player.markedPart)
+        repeat(2) { speakers.next() }
+        assertNull(player.markedPart)
+    }
+
+    @Test
+    fun aRequestBoundaryDoesNotStartAnotherParagraph() = runTest {
+        val paragraphs = listOf("word ".repeat(4000) + "end.", "Next.")
+        val voice = Script(paragraphs)
+        val player = player(voice, paragraphs)
+        assertEquals(2, player.parts)
+        repeat(2) { speakers.next() }
+        assertTrue("end.0" in voice.made)
+        assertEquals(0, player.markedPart)
+        repeat(2) { speakers.next() }
+        assertEquals(1, player.markedPart)
+        player.stop()
+        assertNull(player.markedPart)
+    }
+
+    @Test
+    fun aRequestBoundaryKeepsBothHalvesOfACharacterTogether() = runTest {
+        val prefix = "x".repeat(19999)
+        val voice = Script(listOf(prefix, "🍏."))
+        val player = player(voice, listOf(prefix + "🍏."))
+        assertEquals(prefix + "0", voice.made.first())
+        repeat(2) { speakers.next() }
+        assertEquals(1, order.last())
+        assertEquals(0, player.markedPart)
+        player.stop()
+    }
+
+    @Test
     fun onlyAPieceAheadIsMade() = runTest {
         val voice = Script(texts)
         player(voice, texts)
@@ -191,6 +245,7 @@ class ReadAloudPlayerTest {
         assertEquals(ReadingPhase.STARTING, player.phase)
         player.toggle()
         ready.complete(Unit)
+        assertNull(player.markedPart)
         assertEquals(ReadingPhase.PAUSED, player.phase)
         assertTrue(speakers.paused)
         player.toggle()
@@ -206,6 +261,7 @@ class ReadAloudPlayerTest {
         voice.fails = Int.MAX_VALUE
         repeat(2) { speakers.next() }
         assertEquals("No voice.", player.failure)
+        assertNull(player.markedPart)
         assertTrue(player.canRetry)
         voice.fails = 0
         player.resume()
