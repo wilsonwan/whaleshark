@@ -1,12 +1,12 @@
 import { acceptsNative } from "./choices";
 import { handleShortcut } from "./keyboard";
-import { commands } from "./registry";
+import { allCommands } from "./registry";
 import { pressedIn } from "./window-parts";
 import { parseShortcut, shortcutCode, shortcutId } from "./shortcuts";
 import type { KeyCombo } from "./shortcuts";
 export function commandBindings(place: "browser" | "page" = "page") {
   const bindings = new Map<string, KeyCombo & { code: string | undefined; release: boolean }>();
-  for (const command of commands) {
+  for (const command of allCommands()) {
     if (!acceptsNative(command.id, place)) continue;
     const release =
       "press" in command || !!command.release || (!command.normalShortcut && !!command.focusAfter);

@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { currentView, getHistory } from "../history";
 import { closePalette, getOverlays, overlayOpen, subscribeOverlays } from "../shell/overlays";
 import { holdOrder, leaveVisits, letOrderGo, visitKeyDown, visitKeyUp } from "../sessions";
+import { isFolderCommand } from "./folder-id";
 import { actsInForge, goesToSession } from "./choices";
 import { isCovered } from "./covered";
 import { commandForKey, runCommand, type Command } from "./registry";
@@ -54,13 +55,14 @@ function canRun(command: Command, target: EventTarget | null) {
 export function handleShortcut(event: KeyboardEvent, isReleaseSeen = false) {
   const { target } = event;
   if (target instanceof HTMLElement && target.hasAttribute("data-desktop-input")) return;
-  if (getOverlays().settings === "shortcuts" && document.querySelector("[data-record-shortcut]"))
-    return;
+  if (document.querySelector("[data-record-shortcut]")) return;
   const terminal = target instanceof HTMLElement && target.hasAttribute("data-terminal-input");
   const command = commandForKey(event, terminal, (each) => canRun(each, target));
   if (!command) return;
   if (
-    (command.id === "session.sendNext" || command.id === "thread.resolve") &&
+    (isFolderCommand(command.id) ||
+      command.id === "session.sendNext" ||
+      command.id === "thread.resolve") &&
     (event.isComposing || event.keyCode === 229 || !command.available())
   )
     return;
@@ -103,6 +105,7 @@ export function handleShortcut(event: KeyboardEvent, isReleaseSeen = false) {
 }
 
 function keyDown(event: KeyboardEvent) {
+  if (document.querySelector("[data-record-shortcut]")) return;
   if (visitKeyDown(event, eventKey(event))) return;
   placesKeyDown(event);
   handleShortcut(event, true);

@@ -760,6 +760,18 @@ After a command finishes, you can return to its terminal to see the output and e
 until you close it or the server restarts.
 The palette hides these commands while the terminal list loads or a terminal starts.
 
+On desktop, choose **Shortcut** between **Name** and **Command**, press a combination such as
+`Ctrl+Shift+U`, then choose **Save**. While recording, Escape cancels and Backspace clears the key.
+If another command uses it, you can cancel, move the key or share it where offered.
+**Settings → Keyboard shortcuts → Folder commands** shows which command goes first and lets you
+set up to four shortcuts. The folder editor changes the first one.
+
+The shortcut stays on this device. Folders on the same computer share it when the command names
+match exactly. Each session runs its own folder’s command line, in its worktree if it has one.
+Press the shortcut again to focus the running terminal. Clearing a shortcut leaves the command
+and its terminal in place. Removing the last command with that name frees its keys.
+Choose **Undo** in the folder to restore it.
+
 If a command starts a server with a web page, write its address in **Page**: a port such as `5173`,
 or an address on the session’s computer such as `localhost:5173/admin`. Leave it empty for no page.
 

@@ -118,6 +118,8 @@ import { columnFocus } from "../ui/ListDetail";
 import { hasOpenThread, switchChatAndThread } from "./chat-or-thread";
 import { acceptsFocus, overlap, placeIds } from "./choices";
 import { differentKeys, keysInPlace, sameKeys, type KeyChoices } from "./chosen-keys";
+import { currentFolderCommands, folderCommands } from "./folder-commands";
+import { isFolderCommand } from "./folder-id";
 import { isCovered } from "./covered";
 import { isInDesktopApp } from "./in-desktop";
 import { goToPart } from "./window-parts";
@@ -969,21 +971,27 @@ const definitions: readonly Command[] = [
 ];
 
 /** The usual key of a command, unless the command does without it for now. */
-function usualKeys({ id, shortcut }: Command, choices: KeyChoices) {
+function usualKeys(id: string, shortcut: string | undefined, choices: KeyChoices) {
   if (id !== "session.sendNext" || !shortcut) return shortcut;
-  const isElsewhere = definitions.some(
-    (other) =>
-      other.id !== id &&
-      overlap(id, other.id) &&
-      keysInPlace(other.id, choices).some(({ keys }) => sameKeys(keys, shortcut)),
-  );
+  const isElsewhere =
+    Object.keys(choices).some(
+      (place) =>
+        isFolderCommand(place) &&
+        keysInPlace(place, choices).some(({ keys }) => sameKeys(keys, shortcut)),
+    ) ||
+    definitions.some(
+      (other) =>
+        other.id !== id &&
+        overlap(id, other.id) &&
+        keysInPlace(other.id, choices).some(({ keys }) => sameKeys(keys, shortcut)),
+    );
   return readSavedSetting("composer.returnKey") === "newline" || isElsewhere ? undefined : shortcut;
 }
 
 export const commands: readonly AppCommand[] = definitions.map((command) => {
   const shortcuts = () => {
     const choices = readSavedSetting("keyboard.shortcuts");
-    return differentKeys(command.id, choices, usualKeys(command, choices));
+    return differentKeys(command.id, choices, usualKeys(command.id, command.shortcut, choices));
   };
   const own: Pick<AppCommand, "normalShortcut" | "shortcut" | "shortcuts"> = {
     get normalShortcut() {
@@ -1002,8 +1010,14 @@ export const commands: readonly AppCommand[] = definitions.map((command) => {
   });
 });
 
+export function allCommands(source = commandSource()) {
+  return [...commands, ...folderCommands(source)];
+}
+
 export function commandById(id: string): AppCommand {
-  const command = commands.find((candidate) => candidate.id === id);
+  const command = (isFolderCommand(id) ? allCommands() : commands).find(
+    (candidate) => candidate.id === id,
+  );
   if (!command) throw new Error(`No command ${id}`);
   return command;
 }
@@ -1025,12 +1039,15 @@ export function runCommand(command: Command): boolean {
   The commands that have the keys, in the order in which they are tried: first those somebody chose
   them for, the newest in front, then those that have them from the start.
 */
-export function commandsWith(isMeant: (keys: string) => boolean): AppCommand[] {
+export function commandsWith(
+  isMeant: (keys: string) => boolean,
+  candidates: readonly AppCommand[] = allCommands(),
+): AppCommand[] {
   const choices = readSavedSetting("keyboard.shortcuts");
   const places = Object.keys(choices);
-  return commands
-    .flatMap((command, index) => {
-      const usual = usualKeys(definitions[index]!, choices);
+  return candidates
+    .flatMap((command) => {
+      const usual = usualKeys(command.id, command.normalShortcut, choices);
       const found = keysInPlace(command.id, choices, usual).filter(({ keys }) => isMeant(keys));
       if (!found.length) return [];
       const chosen = found.map(({ place, isUsual }) => (isUsual ? -1 : places.indexOf(place)));
@@ -1047,8 +1064,11 @@ export function commandForKey(
   canRun: (command: Command) => boolean = (command) => command.available(),
 ): Command | undefined {
   if (event.getModifierState?.("AltGraph")) return undefined;
+  const candidates = Object.keys(readSavedSetting("keyboard.shortcuts")).some(isFolderCommand)
+    ? [...commands, ...currentFolderCommands()]
+    : commands;
   const matching = (pressed: KeyEventLike) =>
-    commandsWith((keys) => matchesShortcut(pressed, keys)).filter(
+    commandsWith((keys) => matchesShortcut(pressed, keys), candidates).filter(
       ({ id }) => terminal === undefined || acceptsFocus(id, terminal),
     );
   const unshifted = withoutShift(event);

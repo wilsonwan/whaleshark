@@ -15,7 +15,10 @@ import type { Excerpt } from "../composer";
 import { connectionSummary, UpdateAfter } from "../connection";
 import { plainText } from "../git/paths";
 import { beginCommandPage, useDiscovery, useOpenAddress } from "../browser";
-import { currentView, useHistory } from "../history";
+import { differentKeys } from "../commands/chosen-keys";
+import { folderCommandId } from "../commands/folder-id";
+import { useSavedSetting } from "../saved-settings";
+import { currentView, useHistory, type View } from "../history";
 import {
   connectionId,
   hasFeature,
@@ -25,6 +28,9 @@ import {
   useConnection,
   useSourceState,
   type Session,
+  type SessionSource,
+  type SourceState,
+  ready,
 } from "../sessions";
 
 import type { RelocateFolder as FolderRecovery } from "../projects";
@@ -342,12 +348,31 @@ export function useFolderCommands() {
   const source = useSource();
   const state = useSourceState();
   const view = currentView(useHistory());
+  const [choices] = useSavedSetting("keyboard.shortcuts");
+  return folderCommandsOf(source, state, view).map((item) => ({
+    ...item,
+    shortcut: differentKeys(item.shortcutId, choices)[0],
+  }));
+}
+
+export function folderCommandsOf(
+  source: SessionSource,
+  state: SourceState | undefined,
+  view: View,
+) {
   const session = view.kind === "session" && state?.sessions.find((s) => s.id === view.id);
   if (!session || session.archivedAt !== null || goneWorktree(session, state?.sessions)) return [];
   const machine = source.forMachine?.(session.machine) ?? source;
-  if (!hasFeature(machine.getConnection(), folderCommandsFeature)) return [];
-  const commands = state?.projects.find((p) => p.id === session.project)?.commands ?? [];
+  if (
+    !ready(machine.getConnection()) ||
+    !hasFeature(machine.getConnection(), folderCommandsFeature)
+  )
+    return [];
+  const commands =
+    state?.projects.find((p) => p.id === session.project && p.machine === session.machine)
+      ?.commands ?? [];
   return commands.map((command) => ({
+    shortcutId: folderCommandId(session.machine, command.name),
     id: "terminal.saved." + JSON.stringify([session.machine, session.project, command.name]),
     command,
   }));
@@ -367,8 +392,13 @@ export function TerminalCommands({
       wide
       trigger={<IconButton label="Terminal commands" icon={<ChevronDown />} disabled={disabled} />}
     >
-      {commands.map(({ id, command }) => (
-        <MenuItem key={id} detail={command.line} onClick={() => startTerminal(command)}>
+      {commands.map(({ id, command, shortcut }) => (
+        <MenuItem
+          key={id}
+          hint={shortcut}
+          detail={command.line}
+          onClick={() => startTerminal(command)}
+        >
           {command.name}
         </MenuItem>
       ))}

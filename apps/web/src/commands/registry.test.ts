@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "vite-plus/test";
 import { resetSavedSettings, writeSavedSetting } from "../saved-settings";
 import { freePlace, type KeyChoices, withKeys, withoutKeys, withUsualKeys } from "./chosen-keys";
+import { folderCommandId } from "./folder-id";
 import { setInDesktopApp } from "./in-desktop";
 import { commandById, commandForKey, commands } from "./registry";
 import { matchesShortcut, shortcutId } from "./shortcuts";
@@ -24,6 +25,15 @@ describe("the command registry", () => {
 });
 
 describe("shortcuts", () => {
+  test("folder names keep case, punctuation and all four places within the setting limit", () => {
+    const machine = "123456789abc";
+    const id = folderCommandId(machine, "T".repeat(32));
+    expect((id + "/4").length).toBeLessThanOrEqual(64);
+    expect(folderCommandId(machine, " Build ")).toBe(folderCommandId(machine, "Build"));
+    expect(folderCommandId(machine, "Build")).not.toBe(folderCommandId(machine, "build"));
+    expect(folderCommandId(machine, "Test./2")).not.toBe(folderCommandId(machine, "Test") + "/2");
+  });
+
   test("match the exact modifiers", () => {
     expect(matchesShortcut(key({ key: "b", code: "KeyB", ctrlKey: true }), "Ctrl+B")).toBe(true);
     expect(matchesShortcut(key({ key: "B", code: "KeyB", ctrlKey: true }), "Ctrl+B")).toBe(true);

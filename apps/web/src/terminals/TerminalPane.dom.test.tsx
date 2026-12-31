@@ -1,3 +1,4 @@
+import { folderCommandId } from "../commands/folder-id";
 import { writeSavedSetting } from "../saved-settings/store";
 import { FitAddon } from "@xterm/addon-fit";
 import { connectedState, fakeServer, result } from "../test/server";
@@ -100,17 +101,110 @@ test("editing the first line of a long draft keeps Send with the editor above th
   expect(column.parentElement!.className).toContain("flex-col-reverse");
 });
 
+const buildKeys = "{Control>}{Shift>}u{/Shift}{/Control}";
+const bindBuild = () =>
+  act(() =>
+    writeSavedSetting("keyboard.shortcuts", {
+      [folderCommandId("local", "Build")]: "Ctrl+Shift+U",
+    }),
+  );
+
+test("a folder key focuses a running command and clearing it leaves the terminal alone", async () => {
+  const build = { name: "Build", line: "make" };
+  const { user, port } = await start([build]);
+  bindBuild();
+  for (const init of [{ repeat: true }, { isComposing: true }, { keyCode: 229 }])
+    fireEvent.keyDown(document.body, { key: "u", ctrlKey: true, shiftKey: true, ...init });
+  expect(getLayout().state.bottom).toBe(false);
+  await user.keyboard(buildKeys);
+  await ready("Build");
+  await waitFor(() => expect(document.activeElement).toBe(input()));
+  await user.click(button("New terminal"));
+  await ready();
+  await user.keyboard(buildKeys);
+  await ready("Build");
+  expect(await port.list()).toMatchObject({
+    value: { terminals: [{ command: build }, { name: "Terminal 1" }] },
+  });
+  await user.click(toggle());
+  act(() => writeSavedSetting("keyboard.shortcuts", {}));
+  await user.keyboard(buildKeys);
+  expect(getLayout().state.bottom).toBe(false);
+  expect(await port.list()).toMatchObject({
+    value: { terminals: [{ command: build, state: "running" }, { name: "Terminal 1" }] },
+  });
+  expect(button("Terminal commands")).toBeTruthy();
+});
+
+test("a folder key resolves the command from each open session and skips unrelated folders", async () => {
+  const build = { name: "Build", line: "make" };
+  const other = { ...build, line: "make site" };
+  const source = createMockSource({
+    projects: [
+      { ...project("p1"), commands: [build] },
+      { ...project("p2"), commands: [other] },
+      project("p3"),
+    ],
+    sessions: [
+      session("s1"),
+      session("s2", { worktree: { branch: "topic", state: "ready" } }),
+      session("site", { project: "p2" }),
+      session("empty", { project: "p3" }),
+    ],
+  });
+  const terminals = createMockTerminalSource(source);
+  const { user } = renderApp({ source, terminals });
+  bindBuild();
+  for (const [id, command] of [
+    ["s1", build],
+    ["s2", build],
+    ["site", other],
+  ] as const) {
+    await openSession(id);
+    fireEvent.keyDown(document.body, { key: "u", ctrlKey: true, shiftKey: true });
+    await ready("Build");
+    expect(await terminals("local", 0, id).list()).toMatchObject({
+      value: { terminals: [{ command }] },
+    });
+    await user.click(toggle());
+  }
+  await openSession("empty");
+  await user.keyboard(buildKeys);
+  expect(getLayout().state.bottom).toBe(false);
+});
+
+test("a shortcut skips archived sessions and removed worktrees", async () => {
+  const { user } = await start([{ name: "Test", line: "make test" }]);
+  act(() =>
+    writeSavedSetting("keyboard.shortcuts", { [folderCommandId("local", "Test")]: "Ctrl+Shift+U" }),
+  );
+  for (const id of ["s3", "s4"]) {
+    await openSession(id);
+    await user.keyboard("{Control>}{Shift>}u{/Shift}{/Control}");
+    expect(getLayout().state.bottom).toBe(false);
+  }
+});
+
 test("the terminal menu and palette open the same command without an extra shell", async () => {
   const command = { name: "Build site", line: "make site" };
   const { user, port } = await start([command]);
+  act(() =>
+    writeSavedSetting("keyboard.shortcuts", {
+      [folderCommandId("local", command.name)]: "Ctrl+Shift+U",
+    }),
+  );
   await user.click(button("Terminal commands"));
-  await user.click(await screen.findByRole("menuitem", { name: /Build site/ }));
+  const item = await screen.findByRole("menuitem", { name: /Build site/ });
+  expect(item.textContent).toContain("Ctrl+Shift+U");
+  await user.click(item);
   await ready(command.name);
   await user.click(button("New terminal"));
   await ready("Terminal 1");
   await user.click(toggle());
   await user.keyboard("{Control>}k{/Control}");
-  await user.click(await screen.findByRole("option", { name: /Build site/ }));
+  const option = await screen.findByRole("option", { name: /Build site/ });
+  expect(option.textContent).toContain("Ctrl+Shift+U");
+  await user.click(option);
   await ready(command.name);
   expect(await port.list()).toMatchObject({
     value: { terminals: [{ command }, { name: "Terminal 1" }] },

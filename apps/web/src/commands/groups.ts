@@ -1,4 +1,5 @@
 import { capsOf } from "../ui/key-caps";
+import { isFolderCommand } from "./folder-id";
 import { placeIds } from "./choices";
 import type { AppCommand } from "./registry";
 
@@ -171,7 +172,7 @@ const keysHold = (keys: string, word: string) =>
   /\+.$/.test(word) ? keys === word : keys.includes(word);
 
 /**
- * The commands, by where they belong. One that no group knows is in the last. With a query, only
+ * The commands, by where they belong. One that no group knows is under Other. With a query, only
  * those whose name, title, extra words, keys or group name contain every word of it.
  */
 export function shortcutGroups(
@@ -181,8 +182,12 @@ export function shortcutGroups(
 ): ShortcutGroup[] {
   const words = query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
   const byId = new Map(commands.map((command) => [command.id, command]));
-  const unknown = commands.filter(({ id }) => !listed.has(id)).map(({ id, title }) => [id, title]);
-  return groups
+  const unknown = commands
+    .filter(({ id }) => !listed.has(id) && !isFolderCommand(id))
+    .map(({ id, title }) => [id, title]);
+  const folders = commands.filter(({ id }) => isFolderCommand(id));
+  const names = Object.fromEntries(folders.map(({ id, title }) => [id, title]));
+  return [...groups, { name: "Folder commands", names }]
     .map((group, index) => ({
       name: group.name,
       shortcuts: [

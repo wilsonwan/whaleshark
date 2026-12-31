@@ -4,7 +4,9 @@ import { describe, expect, test } from "vite-plus/test";
 import { getLayout } from "../layout/layout";
 import { commandById, commandForKey } from "./registry";
 import { getOverlays, openSettings } from "../shell/overlays";
-import { currentView, getHistory, renderApp } from "../test/app";
+import { project, session } from "../test/sessions";
+import { folderCommandId } from "./folder-id";
+import { currentView, getHistory, renderApp, createMockSource } from "../test/app";
 import { openSession, startGit } from "../test/git";
 
 const palette = "{Control>}k{/Control}";
@@ -328,6 +330,77 @@ test("Backspace removes a second key alone, only ends the recording of a new one
   expect(changeKeys("Sidebar").textContent).toBe("AltJ");
   await user.click(resetKeys("Sidebar"));
   expect(changeKeys("Sidebar").textContent).toBe("CtrlB");
+  expect(stored()).toEqual([]);
+});
+
+test("a folder command is searchable by name and key, shares Ctrl+K only where available and can free it", async () => {
+  const build = { name: "Build app", line: "make" };
+  const source = createMockSource({
+    projects: [{ ...project("p1"), commands: [build] }, project("p2")],
+    sessions: [session("s1"), session("s2", { project: "p2" })],
+  });
+  const { user } = renderApp({ source });
+  await openSession("s1");
+  act(() => openSettings("shortcuts"));
+  const search = screen.getByRole("searchbox", { name: "Search shortcuts" });
+  await user.type(search, "build app");
+  expect(screen.getByRole("region", { name: "Folder commands" })).toBeTruthy();
+  await user.click(changeKeys(build.name));
+  await user.keyboard("a");
+  expect(screen.getByRole("alert").textContent).toContain("writing");
+  await user.keyboard(palette);
+  expect(
+    screen.getByText("Move Ctrl+K from Search sessions and commands to Build app?"),
+  ).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Use for both" }));
+  expect(stored()).toEqual([[folderCommandId("local", "Build app"), "Ctrl+K"]]);
+  await user.clear(search);
+  await user.type(search, "Ctrl+K");
+  const other = "Search sessions and commands";
+  for (const name of [build.name, other]) {
+    expect(row(name).textContent).toContain("Where both can run, Build app does.");
+  }
+  await user.keyboard("{Escape}{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(commandForKey(new KeyboardEvent("keydown", { key: "k", ctrlKey: true }))?.title).toBe(
+    build.name,
+  );
+  await openSession("s2");
+  await user.keyboard(palette);
+  expect(await screen.findByRole("dialog", { name: "Command palette" })).toBeTruthy();
+  await user.keyboard("{Escape}");
+  await openSession("s1");
+  act(() => openSettings("shortcuts"));
+  await user.click(resetKeys(build.name));
+  expect(stored()).toEqual([]);
+  await user.keyboard("{Escape}");
+  await user.keyboard(palette);
+  expect(await screen.findByRole("dialog", { name: "Command palette" })).toBeTruthy();
+});
+
+test("a folder command has four slots even with a quoted name ending in /2", async () => {
+  const name = 'Build "site"/2';
+  const source = createMockSource({
+    projects: [{ ...project("p1"), commands: [{ name, line: "make" }] }],
+    sessions: [],
+  });
+  const { user } = renderApp({ source });
+  act(() => openSettings("shortcuts"));
+  await user.click(changeKeys(name));
+  await user.keyboard(alt("j"));
+  for (const key of ["k", "u", "y"]) await addKeys(user, name, alt(key));
+  const id = folderCommandId("local", name);
+  expect(stored()).toEqual([
+    [id, "Alt+J"],
+    [id + "/2", "Alt+K"],
+    [id + "/3", "Alt+U"],
+    [id + "/4", "Alt+Y"],
+  ]);
+  await user.click(screen.getByRole("button", { name: "More for " + name }));
+  expect(screen.queryByRole("menuitem", { name: "Add another shortcut" })).toBeNull();
+  await user.click(await screen.findByRole("menuitem", { name: "Remove Alt+J" }));
+  expect(changeKeys(name).textContent).toBe("AltK");
+  await user.click(resetKeys(name));
   expect(stored()).toEqual([]);
 });
 
